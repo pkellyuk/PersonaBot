@@ -187,8 +187,8 @@ public static class AutomatonDebug
                 {
                     Initialize(new SyslogConfig
                     {
-                        SyslogEnabled = true,
-                        SyslogServerIp = "192.0.2.11",
+                        SyslogEnabled = false,
+                        SyslogServerIp = "",
                         SyslogServerPort = 514,
                         SyslogMinimumSeverity = "debug",
                         SyslogAsyncLogging = true,

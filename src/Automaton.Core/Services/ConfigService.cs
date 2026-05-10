@@ -196,7 +196,7 @@ public class ConfigService : IConfigService
                 {
                     // this api key is fake and only for testing purposes. It won't work if you try to use it.
                     Type = "openai-compatible",
-                    BaseUrl = "https://relay.example.com/v1",
+                    BaseUrl = "https://your.provider/v1",
                     ApiKey = "h87h8dh8273dh82hdi3u2hd278hd23dh2378hd8237dh2378dh",
                     DefaultModel = "llama2"
                 }

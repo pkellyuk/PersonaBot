@@ -3,6 +3,7 @@
 public static class UiText
 {
     public const string AppTitle = "Automaton";
+    public const string AppVersion = "v0.6";
     public const string SettingsTitle = "Settings";
     public const string SaveChanges = "Save Changes";
     public const string ResetChanges = "Reset Changes";

@@ -57,6 +57,12 @@
                                FontWeight="Bold"
                                VerticalAlignment="Center"
                                Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Text="{x:Static shared:UiText.AppVersion}"
+                               FontSize="12"
+                               FontStyle="Italic"
+                               VerticalAlignment="Center"
+                               Margin="6,0,0,0"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
                 </StackPanel>
                 
                 <TextBlock Grid.Column="2" 

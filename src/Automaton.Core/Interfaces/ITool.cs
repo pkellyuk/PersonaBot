@@ -1,0 +1,340 @@
+﻿using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Automaton.Core.Interfaces;
+
+/// <summary>
+/// Represents a tool that can be executed by an agent.
+/// </summary>
+public interface ITool
+{
+    /// <summary>
+    /// Unique identifier for the tool.
+    /// </summary>
+    string Id { get; }
+
+    /// <summary>
+    /// Human-readable description of what the tool does.
+    /// </summary>
+    string Description { get; }
+
+    /// <summary>
+    /// JSON schema describing the tool's input parameters.
+    /// </summary>
+    JsonSchema Parameters { get; }
+
+    /// <summary>
+    /// Executes the tool with the given arguments.
+    /// </summary>
+    /// <param name="args">Tool arguments as JSON string.</param>
+    /// <param name="context">Execution context containing session information.</param>
+    /// <returns>Tool execution result.</returns>
+    Task<ToolResult> ExecuteAsync(string args, ToolContext context);
+}
+
+/// <summary>
+/// JSON schema definition for tool parameters.
+/// </summary>
+public class JsonSchema
+{
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = "object";
+
+    [JsonPropertyName("properties")]
+    public Dictionary<string, JsonSchemaProperty> Properties { get; set; } = new();
+
+    [JsonPropertyName("required")]
+    public List<string> Required { get; set; } = new();
+
+    [JsonPropertyName("additionalProperties")]
+    public bool AdditionalProperties { get; set; } = false;
+}
+
+/// <summary>
+/// JSON schema property definition.
+/// </summary>
+public class JsonSchemaProperty
+{
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = "string";
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("enum")]
+    public List<string>? Enum { get; set; }
+
+    [JsonPropertyName("items")]
+    public JsonSchema? Items { get; set; }
+
+    [JsonPropertyName("minimum")]
+    public double? Minimum { get; set; }
+
+    [JsonPropertyName("maximum")]
+    public double? Maximum { get; set; }
+}
+
+/// <summary>
+/// Result of tool execution.
+/// </summary>
+public class ToolResult
+{
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    [JsonPropertyName("output")]
+    public string Output { get; set; } = string.Empty;
+
+    [JsonPropertyName("metadata")]
+    public Dictionary<string, object> Metadata { get; set; } = new();
+
+    [JsonPropertyName("attachments")]
+    public List<ToolAttachment> Attachments { get; set; } = new();
+}
+
+/// <summary>
+/// File attachment from tool execution.
+/// </summary>
+public class ToolAttachment
+{
+    [JsonPropertyName("filename")]
+    public string Filename { get; set; } = string.Empty;
+
+    [JsonPropertyName("content")]
+    public string Content { get; set; } = string.Empty;
+
+    [JsonPropertyName("contentType")]
+    public string ContentType { get; set; } = "text/plain";
+}
+
+/// <summary>
+/// Context provided to tools during execution.
+/// </summary>
+public class ToolContext
+{
+    [JsonPropertyName("sessionId")]
+    public string SessionId { get; set; } = string.Empty;
+
+    [JsonPropertyName("messageId")]
+    public string MessageId { get; set; } = string.Empty;
+
+    [JsonPropertyName("agent")]
+    public string Agent { get; set; } = string.Empty;
+
+    [JsonPropertyName("callId")]
+    public string? CallId { get; set; }
+
+    [JsonPropertyName("directory")]
+    public string Directory { get; set; } = string.Empty;
+
+    [JsonPropertyName("worktree")]
+    public string Worktree { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Currently selected project ID (from UI treeview selection).
+    /// Null if workspace chat is active.
+    /// </summary>
+    [JsonPropertyName("projectId")]
+    public string? ProjectId { get; set; }
+
+    /// <summary>
+    /// Currently selected project name (from UI treeview selection).
+    /// Null if workspace chat is active.
+    /// </summary>
+    [JsonPropertyName("projectName")]
+    public string? ProjectName { get; set; }
+
+    /// <summary>
+    /// Currently selected project folder path (from UI treeview selection).
+    /// Null if workspace chat is active.
+    /// </summary>
+    [JsonPropertyName("projectPath")]
+    public string? ProjectPath { get; set; }
+
+    [JsonPropertyName("abort")]
+    [JsonIgnore]
+    public CancellationToken CancellationToken { get; set; }
+
+    [JsonPropertyName("messages")]
+    public List<Message> Messages { get; set; } = new();
+
+    [JsonIgnore]
+    public Action<string, Dictionary<string, object>>? MetadataCallback { get; set; }
+
+    [JsonIgnore]
+    public Func<PermissionRequest, Task>? AskPermissionCallback { get; set; }
+
+    [JsonIgnore]
+    public Func<QuestionRequest, Task<QuestionResponse>>? AskQuestionCallback { get; set; }
+
+    [JsonIgnore]
+    public Action<UIMessage>? UIMessageCallback { get; set; }
+}
+
+/// <summary>
+/// Message in a conversation.
+/// </summary>
+public class Message
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("role")]
+    public string Role { get; set; } = string.Empty; // "user", "assistant", "system", "tool"
+
+    [JsonPropertyName("content")]
+    public string Content { get; set; } = string.Empty;
+
+    [JsonPropertyName("parts")]
+    public List<MessagePart> Parts { get; set; } = new();
+}
+
+/// <summary>
+/// Part of a message (text, tool call, tool result, reasoning, etc.)
+/// </summary>
+public class MessagePart
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = string.Empty; // "text", "tool", "reasoning", "step-start", "step-finish", "patch"
+
+    [JsonPropertyName("text")]
+    public string? Text { get; set; }
+
+    [JsonPropertyName("tool")]
+    public string? Tool { get; set; }
+
+    [JsonPropertyName("callId")]
+    public string? CallId { get; set; }
+
+    [JsonPropertyName("state")]
+    public ToolCallState? State { get; set; }
+
+    [JsonPropertyName("metadata")]
+    public Dictionary<string, object> Metadata { get; set; } = new();
+}
+
+/// <summary>
+/// State of a tool call.
+/// </summary>
+public class ToolCallState
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "pending"; // "pending", "running", "completed", "error"
+
+    [JsonPropertyName("input")]
+    public Dictionary<string, object> Input { get; set; } = new();
+
+    [JsonPropertyName("output")]
+    public string? Output { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("title")]
+    public string? Title { get; set; }
+
+    [JsonPropertyName("time")]
+    public ToolCallTime? Time { get; set; }
+}
+
+/// <summary>
+/// Timing information for tool execution.
+/// </summary>
+public class ToolCallTime
+{
+    [JsonPropertyName("start")]
+    public long Start { get; set; }
+
+    [JsonPropertyName("end")]
+    public long? End { get; set; }
+}
+
+/// <summary>
+/// Permission request for accessing resources or executing actions.
+/// </summary>
+public class PermissionRequest
+{
+    [JsonPropertyName("permission")]
+    public string Permission { get; set; } = string.Empty; // "bash", "edit", "read", "external_directory", etc.
+
+    [JsonPropertyName("patterns")]
+    public List<string> Patterns { get; set; } = new();
+
+    [JsonPropertyName("always")]
+    public List<string> Always { get; set; } = new();
+
+    [JsonPropertyName("metadata")]
+    public Dictionary<string, object> Metadata { get; set; } = new();
+}
+
+public class QuestionRequest
+{
+    [JsonPropertyName("question")]
+    public string Question { get; set; } = string.Empty;
+
+    [JsonPropertyName("options")]
+    public List<QuestionChoice> Options { get; set; } = new();
+
+    [JsonPropertyName("multiSelect")]
+    public bool MultiSelect { get; set; }
+}
+
+public class QuestionChoice
+{
+    [JsonPropertyName("label")]
+    public string Label { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("markdown")]
+    public string? Markdown { get; set; }
+}
+
+public class QuestionResponse
+{
+    [JsonPropertyName("answer")]
+    public string Answer { get; set; } = string.Empty;
+
+    [JsonPropertyName("selectedOptions")]
+    public List<string> SelectedOptions { get; set; } = new();
+}
+
+/// <summary>
+/// UI message for displaying in the chat interface.
+/// </summary>
+public class UIMessage
+{
+    [JsonPropertyName("type")]
+    public UIMessageType Type { get; set; } = UIMessageType.Info;
+
+    [JsonPropertyName("content")]
+    public string Content { get; set; } = string.Empty;
+
+    [JsonPropertyName("role")]
+    public string? Role { get; set; }
+
+    [JsonPropertyName("toolName")]
+    public string? ToolName { get; set; }
+
+    [JsonPropertyName("isError")]
+    public bool IsError { get; set; }
+}
+
+/// <summary>
+/// Type of UI message.
+/// </summary>
+public enum UIMessageType
+{
+    Info,
+    UserMessage,
+    AssistantMessage,
+    SystemMessage,
+    ToolMessage,
+    ToolResult,
+    StatusUpdate,
+    Error
+}

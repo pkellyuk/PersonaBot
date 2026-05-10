@@ -1,0 +1,1237 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:services="using:Automaton.UI.Services"
+             xmlns:models="using:Automaton.UI.Models"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:converters="using:Automaton.UI.Converters"
+             xmlns:views="using:Automaton.UI.Views"
+             x:Name="SettingsRoot"
+             x:Class="Automaton.UI.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+    
+    <UserControl.Resources>
+        <converters:InverseBoolConverter x:Key="InverseBool" />
+    </UserControl.Resources>
+
+    <Grid RowDefinitions="Auto,*" Margin="20">
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="15"
+                Margin="0,0,0,15">
+            <StackPanel Spacing="10">
+                <Grid IsVisible="{Binding #SettingsRoot.UseCompactLayout, Converter={StaticResource InverseBoolConverter}}"
+                      ColumnDefinitions="Auto,*,Auto"
+                      RowDefinitions="Auto,Auto,Auto,Auto">
+                    <TextBlock Grid.Row="0" Grid.Column="0"
+                               Text="{x:Static shared:UiText.SettingsTitle}"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Grid.Row="0" Grid.Column="1"
+                               Text="{Binding StatusMessage}"
+                               Foreground="{StaticResource SuccessBrush}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Grid.Row="0" Grid.Column="2"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                VerticalAlignment="Center">
+                        <TextBlock Text="Theme:"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   VerticalAlignment="Center"/>
+                        <ComboBox ItemsSource="{Binding AvailableThemes}"
+                                  SelectedItem="{Binding SelectedTheme}"
+                                  Background="{StaticResource BgPrimaryBrush}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"
+                                  BorderBrush="{StaticResource BgBorderBrush}"
+                                  MinWidth="110"/>
+                        <TextBlock Text="Font:" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        <ComboBox ItemsSource="{Binding AvailableFonts}" SelectedItem="{Binding SelectedFontFamily}" Background="{StaticResource BgPrimaryBrush}" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BgBorderBrush}" MinWidth="130"/>
+                        <TextBlock Text="Size:" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center"/>
+                        <TextBox Text="{Binding FontSize, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Background="{StaticResource BgPrimaryBrush}" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BgBorderBrush}" Width="50" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" 
+                               Text="{Binding FontPreviewText}" 
+                               Foreground="{StaticResource TextPrimaryBrush}" 
+                               FontFamily="{Binding PreviewFontFamily}"
+                               FontSize="13" 
+                               Margin="0,8,0,0" 
+                               FontStyle="Italic"/>
+                    <TextBlock Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
+                               Text="{Binding ConfigPath}"
+                               Foreground="{StaticResource TextDimBrush}"
+                               FontSize="11"
+                               Margin="0,8,0,0"
+                               TextWrapping="Wrap"/>
+                    <StackPanel Grid.Row="3" Grid.Column="2"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                Margin="0,12,0,0"
+                                HorizontalAlignment="Right">
+                        <Button Content="{x:Static shared:UiText.SaveChanges}"
+                                Command="{Binding SaveCommand}"
+                                IsEnabled="{Binding IsSaving, Converter={StaticResource InverseBool}}"
+                                Background="{StaticResource ButtonSuccessBackgroundBrush}"
+                                Foreground="{StaticResource WhiteBrush}"
+                                CornerRadius="6"
+                                Padding="15,10"/>
+                    </StackPanel>
+                    <!-- Save Progress Indicator -->
+                    <Border Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3"
+                            IsVisible="{Binding IsSaving}"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            BorderBrush="{StaticResource BorderSecondaryBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="12,10"
+                            Margin="0,12,0,0">
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <ProgressBar IsIndeterminate="True"
+                                         Width="200"
+                                         Height="6"
+                                         HorizontalAlignment="Left"/>
+                            <TextBlock Text="{Binding SaveProgressMessage}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="13"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <StackPanel IsVisible="{Binding #SettingsRoot.UseCompactLayout}"
+                            Spacing="10">
+                    <TextBlock Text="{x:Static shared:UiText.SettingsTitle}"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Text="{Binding StatusMessage}"
+                               Foreground="{StaticResource SuccessBrush}"
+                               TextWrapping="Wrap"/>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Theme:"
+                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                        <ComboBox ItemsSource="{Binding AvailableThemes}"
+                                  SelectedItem="{Binding SelectedTheme}"
+                                  Background="{StaticResource BgPrimaryBrush}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"
+                                  BorderBrush="{StaticResource BgBorderBrush}"/>
+                    </StackPanel>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Font:"
+                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                        <ComboBox ItemsSource="{Binding AvailableFonts}"
+                                  SelectedItem="{Binding SelectedFontFamily}"
+                                  Background="{StaticResource BgPrimaryBrush}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"
+                                  BorderBrush="{StaticResource BgBorderBrush}"/>
+                    </StackPanel>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Size:"
+                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                        <TextBox Text="{Binding FontSize, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 Background="{StaticResource BgPrimaryBrush}"
+                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                 BorderBrush="{StaticResource BgBorderBrush}"
+                                 Width="80"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding FontPreviewText}"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               FontFamily="{Binding PreviewFontFamily}"
+                               FontSize="13"
+                               FontStyle="Italic"/>
+                    <Button Content="{x:Static shared:UiText.SaveChanges}"
+                            Command="{Binding SaveCommand}"
+                            IsEnabled="{Binding IsSaving, Converter={StaticResource InverseBool}}"
+                            Background="{StaticResource ButtonSuccessBackgroundBrush}"
+                            Foreground="{StaticResource WhiteBrush}"
+                            CornerRadius="6"
+                            Padding="15,10"
+                            HorizontalAlignment="Left"/>
+                    <!-- Save Progress Indicator -->
+                    <Border IsVisible="{Binding IsSaving}"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            BorderBrush="{StaticResource BorderSecondaryBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="12,10">
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <ProgressBar IsIndeterminate="True"
+                                         Width="200"
+                                         Height="6"
+                                         HorizontalAlignment="Left"/>
+                            <TextBlock Text="{Binding SaveProgressMessage}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="13"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="{Binding ConfigPath}"
+                               Foreground="{StaticResource TextDimBrush}"
+                               FontSize="11"
+                               TextWrapping="Wrap"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer Grid.Row="1"
+                      Background="{StaticResource BgTertiaryBrush}"
+                      CornerRadius="8"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="12">
+            <StackPanel Spacing="12">
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Device &amp; Connection"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                        <Grid ColumnDefinitions="*,*"
+                              ColumnSpacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Device Name"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding DeviceName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1"
+                                        Spacing="4">
+                                <TextBlock Text="Device ID"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding DeviceId}"
+                                         IsReadOnly="True"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextDimBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,*"
+                              ColumnSpacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Mode"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <ComboBox ItemsSource="{Binding AvailableConnectionModes}"
+                                          SelectedItem="{Binding SelectedConnectionMode}"
+                                          Background="{StaticResource BgPrimaryBrush}"
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          BorderBrush="{StaticResource BgBorderBrush}"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1"
+                                        Spacing="4">
+                                <TextBlock Text="Shared Key"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding SharedKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PasswordChar="*"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="{Binding DevicePlatform, StringFormat='Platform: {0}'}"
+                                   Foreground="{StaticResource TextDimBrush}"
+                                   FontSize="11"/>
+
+                        <Border Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="6"
+                                Padding="12">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Connection Runtime"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding ConnectionRuntimeState, StringFormat='State: {0}'}"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBlock Text="{Binding ConnectionRuntimeMessage}"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding ConnectionRuntimeEndpoint, StringFormat='Endpoint: {0}'}"
+                                           IsVisible="{Binding HasConnectionEndpoint}"
+                                           Foreground="{StaticResource TextDimBrush}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border IsVisible="{Binding IsMasterMode}"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="6"
+                                Padding="12">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Master Mode"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="Desktop-only listener settings for incoming slave connections."
+                                           Foreground="{StaticResource TextDimBrush}"
+                                           TextWrapping="Wrap"
+                                           FontSize="11"/>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Port"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBox Text="{Binding MasterPort, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             Background="{StaticResource BgPrimaryBrush}"
+                                             Foreground="{StaticResource TextPrimaryBrush}"
+                                             BorderBrush="{StaticResource BgBorderBrush}"/>
+                                </StackPanel>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Certificate Thumbprint"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBox Text="{Binding MasterCertificateThumbprint}"
+                                             IsReadOnly="True"
+                                             Watermark="Generate a certificate to enable HTTPS/WSS"
+                                             Background="{StaticResource BgPrimaryBrush}"
+                                             Foreground="{StaticResource TextDimBrush}"
+                                             BorderBrush="{StaticResource BgBorderBrush}"/>
+                                </StackPanel>
+                                <Button Content="Generate Certificate"
+                                        Command="{Binding GenerateMasterCertificateCommand}"
+                                        IsEnabled="{Binding CanGenerateMasterCertificate}"
+                                        HorizontalAlignment="Left"
+                                        Background="{StaticResource AccentPrimaryBrush}"
+                                        Foreground="{StaticResource WhiteBrush}"
+                                        CornerRadius="6"
+                                        Padding="12,8"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border IsVisible="{Binding IsSlaveMode}"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="6"
+                                Padding="12">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Slave Mode"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="Slave mode only needs the master server, port, and shared key."
+                                           Foreground="{StaticResource TextDimBrush}"
+                                           TextWrapping="Wrap"
+                                           FontSize="11"/>
+                                <Grid ColumnDefinitions="*,*"
+                                      ColumnSpacing="12">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="Server"
+                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                        <TextBox Text="{Binding SlaveServer, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 Background="{StaticResource BgPrimaryBrush}"
+                                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                                 BorderBrush="{StaticResource BgBorderBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1"
+                                                Spacing="4">
+                                        <TextBlock Text="Port"
+                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                        <TextBox Text="{Binding SlavePort, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 Background="{StaticResource BgPrimaryBrush}"
+                                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                                 BorderBrush="{StaticResource BgBorderBrush}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <Grid IsVisible="{Binding #SettingsRoot.UseCompactLayout, Converter={StaticResource InverseBoolConverter}}"
+                      ColumnDefinitions="*,Auto,Auto,Auto"
+                      Margin="0,0,0,10"
+                      >
+                    <TextBlock Text="LLM Providers"
+                               IsVisible="{Binding ShowProviderSettings}"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <Button Grid.Column="1"
+                            Content="+ Add Provider"
+                            IsVisible="{Binding ShowProviderSettings}"
+                            Command="{Binding AddProviderCommand}"
+                            Background="{StaticResource BgDialogBrush}"
+                            Foreground="{StaticResource WhiteBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"/>
+                    <Button Grid.Column="2"
+                            Content="Share Provider"
+                            IsVisible="{Binding ShowProviderSettings}"
+                            Command="{Binding ShareProviderCommand}"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            Foreground="{StaticResource TextPrimaryBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            Margin="8,0,0,0"/>
+                    <Button Grid.Column="3"
+                            Content="Delete Provider"
+                            IsVisible="{Binding ShowProviderSettings}"
+                            IsEnabled="{Binding CanDeleteSelectedProvider}"
+                            Command="{Binding DeleteProviderCommand}"
+                            CommandParameter="{Binding SelectedProvider.Key}"
+                            Background="{StaticResource ErrorBrush}"
+                            Foreground="{StaticResource WhiteBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            Margin="8,0,0,0"/>
+                </Grid>
+
+                <StackPanel IsVisible="{Binding #SettingsRoot.UseCompactLayout}"
+                            Spacing="10">
+                    <TextBlock Text="LLM Providers"
+                               IsVisible="{Binding ShowProviderSettings}"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <Button Content="Add Provider"
+                            IsVisible="{Binding ShowProviderSettings}"
+                            Command="{Binding AddProviderCommand}"
+                            Background="{StaticResource BgDialogBrush}"
+                            Foreground="{StaticResource WhiteBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            HorizontalAlignment="Stretch"/>
+                    <Button Content="Share Provider"
+                            IsVisible="{Binding ShowProviderSettings}"
+                            Command="{Binding ShareProviderCommand}"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            Foreground="{StaticResource TextPrimaryBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            HorizontalAlignment="Stretch"/>
+                    <Button Content="Delete Provider"
+                            IsVisible="{Binding ShowProviderSettings}"
+                            IsEnabled="{Binding CanDeleteSelectedProvider}"
+                            Command="{Binding DeleteProviderCommand}"
+                            CommandParameter="{Binding SelectedProvider.Key}"
+                            Background="{StaticResource ErrorBrush}"
+                            Foreground="{StaticResource WhiteBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            HorizontalAlignment="Stretch"/>
+                </StackPanel>
+
+                <ListBox ItemsSource="{Binding Providers}"
+                         IsVisible="{Binding ShowProviderSettings}"
+                         SelectedItem="{Binding SelectedProvider}"
+                         Background="{StaticResource TransparentBrush}"
+                         BorderThickness="1"
+                         BorderBrush="{StaticResource BgBorderBrush}"
+                         CornerRadius="6">
+                    <ListBox.Styles>
+                        <Style Selector="ListBoxItem">
+                            <Setter Property="Padding" Value="10"/>
+                            <Setter Property="Margin" Value="0,2"/>
+                            <Setter Property="Background" Value="{StaticResource TransparentBrush}"/>
+                            <Setter Property="CornerRadius" Value="4"/>
+                        </Style>
+                        <Style Selector="ListBoxItem:pointerover">
+                            <Setter Property="Background" Value="{StaticResource BgSecondaryBrush}"/>
+                        </Style>
+                        <Style Selector="ListBoxItem:selected">
+                            <Setter Property="Background" Value="{StaticResource BgBorderBrush}"/>
+                        </Style>
+                    </ListBox.Styles>
+
+                    <ListBox.ItemTemplate>
+                        <DataTemplate DataType="vm:ProviderItem">
+                            <Border Background="{StaticResource TransparentBrush}" BorderThickness="0">
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Name}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <CheckBox Grid.Column="1"
+                                                  Content="Default"
+                                                  IsChecked="{Binding IsDefault}"
+                                                  Foreground="{StaticResource TextPrimaryBrush}"
+                                                  VerticalAlignment="Center"
+                                                  Margin="10,0,0,0"/>
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding IsEnabled, StringFormat='Enabled: {0}'}"
+                                                   Foreground="{Binding IsEnabled, Converter={x:Static converters:BoolToColorConverter.Instance}}"
+                                                   Margin="10,0,0,0"
+                                                   VerticalAlignment="Center"
+                                                   FontSize="11"/>
+                                        <Button Grid.Column="3"
+                                                Command="{Binding $parent[UserControl].DataContext.MoveUpCommand}"
+                                                CommandParameter="{Binding}"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                BorderBrush="{StaticResource BgBorderBrush}"
+                                                BorderThickness="1"
+                                                Foreground="{StaticResource TextSecondaryBrush}"
+                                                Width="34"
+                                                Height="34"
+                                                CornerRadius="16"
+                                                Margin="8,0,0,0"
+                                                Padding="0"
+                                                ToolTip.Tip="Move provider up">
+                                            <PathIcon Data="{x:Static shared:UiIcons.MoveUp}"
+                                                      Width="14"
+                                                      Height="14"
+                                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        </Button>
+                                        <Button Grid.Column="4"
+                                                Command="{Binding $parent[UserControl].DataContext.MoveDownCommand}"
+                                                CommandParameter="{Binding}"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                BorderBrush="{StaticResource BgBorderBrush}"
+                                                BorderThickness="1"
+                                                Foreground="{StaticResource TextSecondaryBrush}"
+                                                Width="34"
+                                                Height="34"
+                                                CornerRadius="16"
+                                                Margin="4,0,0,0"
+                                                Padding="0"
+                                                ToolTip.Tip="Move provider down">
+                                            <PathIcon Data="{x:Static shared:UiIcons.MoveDown}"
+                                                      Width="14"
+                                                      Height="14"
+                                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        </Button>
+                                    </Grid>
+
+                                    <Grid ColumnDefinitions="*" ColumnSpacing="10">
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding BaseUrl}"
+                                                   Foreground="{StaticResource TextDimBrush}"
+                                                   FontSize="11"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <Border.IsVisible>
+                        <MultiBinding Converter="{x:Static converters:BoolAndConverter.Instance}">
+                            <Binding Path="ShowProviderSettings"/>
+                            <Binding Path="SelectedProvider" Converter="{x:Static converters:ObjectToBooleanConverter.Instance}"/>
+                        </MultiBinding>
+                    </Border.IsVisible>
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Provider Configuration"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                        <CheckBox Content="Enabled"
+                                  IsChecked="{Binding SelectedProvider.IsEnabled}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                        <CheckBox Content="Use as default"
+                                  IsChecked="{Binding SelectedProvider.IsDefault}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Name"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedProvider.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"
+                                     Watermark="Enter provider name"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Type"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <ComboBox ItemsSource="{Binding ProviderTypes}"
+                                      SelectedItem="{Binding SelectedProvider.Type}"
+                                      Background="{StaticResource BgPrimaryBrush}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      BorderBrush="{StaticResource BgBorderBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="API Key"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedProvider.ApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PasswordChar="*"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Base URL"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedProvider.BaseUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Watermark="https://api.example.com/v1"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Model"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedProvider.DefaultModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Watermark="e.g. gpt-4.1"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Max Context Tokens"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedProvider.MaxContextTokens, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Watermark="Optional"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="Request Parameters"
+                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                           VerticalAlignment="Center"/>
+                                <Button Grid.Column="1"
+                                        Content="+ Add"
+                                        Command="{Binding AddProviderRequestParameterCommand}"
+                                        Background="{StaticResource BgDialogBrush}"
+                                        Foreground="{StaticResource WhiteBrush}"
+                                        CornerRadius="6"
+                                        Padding="10,6"/>
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding SelectedProvider.RequestParameters}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="1.2*,110,2*,Auto"
+                                              ColumnSpacing="8"
+                                              Margin="0,2">
+                                            <TextBox Grid.Column="0"
+                                                     Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     Watermark="name"
+                                                     Background="{StaticResource BgPrimaryBrush}"
+                                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                                            <ComboBox Grid.Column="1"
+                                                      ItemsSource="{Binding AvailableValueTypes}"
+                                                      SelectedItem="{Binding ValueType}"
+                                                      Background="{StaticResource BgPrimaryBrush}"
+                                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                                      BorderBrush="{StaticResource BgBorderBrush}"/>
+                                            <TextBox Grid.Column="2"
+                                                     Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     Watermark="value"
+                                                     Background="{StaticResource BgPrimaryBrush}"
+                                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                                            <Button Grid.Column="3"
+                                                    Content="Remove"
+                                                    Command="{Binding $parent[UserControl].DataContext.DeleteProviderRequestParameterCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    Background="{StaticResource ErrorBrush}"
+                                                    Foreground="{StaticResource WhiteBrush}"
+                                                    CornerRadius="6"
+                                                    Padding="10,6"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Assistant System Prompt"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <Button Grid.Column="1"
+                                    Content="Reset Default"
+                                    Command="{Binding ResetSystemPromptTemplateCommand}"
+                                    Background="{StaticResource BgDialogBrush}"
+                                    Foreground="{StaticResource WhiteBrush}"
+                                    CornerRadius="6"
+                                    Padding="12,8"/>
+                        </Grid>
+
+                        <TextBlock Text="{Binding SystemPromptPlaceholderText}"
+                                   Foreground="{StaticResource TextDimBrush}"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"/>
+
+                        <TextBox Text="{Binding SystemPromptTemplate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="220"
+                                 Background="{StaticResource BgPrimaryBrush}"
+                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                 BorderBrush="{StaticResource BgBorderBrush}"
+                                 Watermark="Use placeholders like [OSVERSION] for computed values."/>
+                    </StackPanel>
+                </Border>
+
+                <Grid ColumnDefinitions="*,Auto,Auto"
+                      Margin="0,4,0,0">
+                    <TextBlock Text="Roles"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <Button Grid.Column="1"
+                            Content="+ Add Role"
+                            Command="{Binding AddRoleCommand}"
+                            Background="{StaticResource BgDialogBrush}"
+                            Foreground="{StaticResource WhiteBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"/>
+                    <Button Grid.Column="2"
+                            Content="Delete Role"
+                            IsEnabled="{Binding CanDeleteSelectedRole}"
+                            Command="{Binding DeleteRoleCommand}"
+                            CommandParameter="{Binding SelectedRole.Key}"
+                            Background="{StaticResource ErrorBrush}"
+                            Foreground="{StaticResource WhiteBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            Margin="8,0,0,0"/>
+                </Grid>
+
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Add optional review roles that can run automatically after the assistant responds."
+                                   Foreground="{StaticResource TextDimBrush}"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"/>
+
+                        <ListBox ItemsSource="{Binding Roles}"
+                                 SelectedItem="{Binding SelectedRole}"
+                                 Background="{StaticResource TransparentBrush}"
+                                 BorderThickness="1"
+                                 BorderBrush="{StaticResource BgBorderBrush}"
+                                 CornerRadius="6">
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem">
+                                    <Setter Property="Padding" Value="10"/>
+                                    <Setter Property="Margin" Value="0,2"/>
+                                    <Setter Property="Background" Value="{StaticResource TransparentBrush}"/>
+                                    <Setter Property="CornerRadius" Value="4"/>
+                                </Style>
+                                <Style Selector="ListBoxItem:pointerover">
+                                    <Setter Property="Background" Value="{StaticResource BgSecondaryBrush}"/>
+                                </Style>
+                                <Style Selector="ListBoxItem:selected">
+                                    <Setter Property="Background" Value="{StaticResource BgBorderBrush}"/>
+                                </Style>
+                            </ListBox.Styles>
+
+                            <ListBox.ItemTemplate>
+                                <DataTemplate DataType="vm:RoleItem">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding Name}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding IsEnabled, StringFormat='Enabled: {0}'}"
+                                                       Foreground="{Binding IsEnabled, Converter={x:Static converters:BoolToColorConverter.Instance}}"
+                                                       Margin="10,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="11"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*" ColumnSpacing="10">
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding InvocationOption.Label}"
+                                                       Foreground="{StaticResource TextDimBrush}"
+                                                       FontSize="11"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <Border.IsVisible>
+                        <Binding Path="SelectedRole" Converter="{x:Static converters:ObjectToBooleanConverter.Instance}"/>
+                    </Border.IsVisible>
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Role Configuration"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                        <CheckBox Content="Enabled"
+                                  IsChecked="{Binding SelectedRole.IsEnabled}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Role Name"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedRole.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"
+                                     Watermark="critic"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Invocation"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <ComboBox ItemsSource="{Binding AvailableRoleInvocationModes}"
+                                      SelectedItem="{Binding SelectedRole.InvocationOption}"
+                                      Background="{StaticResource BgPrimaryBrush}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      BorderBrush="{StaticResource BgBorderBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Description"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedRole.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"
+                                     Watermark="Optional short note about what this role is for"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="System Prompt"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedRole.SystemPrompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     MinHeight="140"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"
+                                     Watermark="You are a harsh code critic. Examine the pending changes and approve or deny with comments."/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Voice Settings -->
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Voice Recognition"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Speech-to-Text Provider"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <ComboBox ItemsSource="{Binding AvailableSttProviders}"
+                                      SelectedItem="{Binding SelectedSttProvider}"
+                                      Background="{StaticResource BgPrimaryBrush}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      BorderBrush="{StaticResource BgBorderBrush}"
+                                      MinWidth="250">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate DataType="services:SpeechToTextProviderInfo">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="{Binding Name}"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Description}"
+                                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                                       FontSize="11"
+                                                       Opacity="0.7"
+                                                       MaxWidth="300"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            
+                            <!-- API Key field for cloud providers -->
+                            <StackPanel IsVisible="{Binding SelectedSttProviderRequiresApiKey}"
+                                        Spacing="4"
+                                        Margin="0,8,0,0">
+                                <TextBlock Text="API Key"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding SttApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PasswordChar="*"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         Watermark="Enter your API key"/>
+                            </StackPanel>
+                            
+                            <!-- Download section for offline providers -->
+                            <StackPanel IsVisible="{Binding SelectedSttProviderRequiresDownload}"
+                                        Spacing="8"
+                                        Margin="0,8,0,0">
+                                
+                                <!-- Download button (shown when not downloaded and not downloading) -->
+                                <StackPanel Orientation="Horizontal" 
+                                            Spacing="10"
+                                            IsVisible="{Binding ShowDownloadButton}">
+                                    <Button Content="Download Model"
+                                            Command="{Binding DownloadSttModelCommand}"
+                                            Background="{StaticResource AccentPrimaryBrush}"
+                                            Foreground="{StaticResource WhiteBrush}"
+                                            CornerRadius="6"
+                                            Padding="12,8"/>
+                                    <TextBlock Text="{Binding SelectedSttProvider.ModelSizeDisplay, StringFormat='(~{0})'}"
+                                               Foreground="{StaticResource TextTertiaryBrush}"
+                                               VerticalAlignment="Center"
+                                               FontSize="12"/>
+                                </StackPanel>
+                                
+                                <!-- Download progress (shown while downloading) -->
+                                <!-- Model downloaded indicator -->
+                                <StackPanel Orientation="Horizontal" 
+                                            Spacing="6"
+                                            IsVisible="{Binding ShowModelDownloaded}">
+                                    <TextBlock Text="✓"
+                                               Foreground="{StaticResource SuccessBrush}"
+                                               FontSize="14"
+                                               FontWeight="Bold"/>
+                                    <TextBlock Text="Model downloaded"
+                                               Foreground="{StaticResource SuccessBrush}"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Microphone Device"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <ComboBox ItemsSource="{Binding MicrophoneDevices}"
+                                      SelectedItem="{Binding SelectedMicrophoneDevice}"
+                                      Background="{StaticResource BgPrimaryBrush}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      BorderBrush="{StaticResource BgBorderBrush}"
+                                      MinWidth="200">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate DataType="models:MicrophoneDevice">
+                                        <TextBlock Text="{Binding Name}"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Text-to-Speech Settings -->
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15"
+                        Margin="0,15,0,0">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Text-to-Speech"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Text-to-Speech Provider"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <ComboBox ItemsSource="{Binding AvailableTtsProviders}"
+                                      SelectedItem="{Binding SelectedTtsProvider}"
+                                      Background="{StaticResource BgPrimaryBrush}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      BorderBrush="{StaticResource BgBorderBrush}"
+                                      MinWidth="250">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate DataType="services:TextToSpeechProviderInfo">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="{Binding Name}"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Description}"
+                                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                                       FontSize="11"
+                                                       Opacity="0.7"
+                                                       MaxWidth="300"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            
+                            <!-- API Key field for cloud providers -->
+                            <StackPanel IsVisible="{Binding SelectedTtsProviderRequiresApiKey}"
+                                        Spacing="4"
+                                        Margin="0,8,0,0">
+                                <TextBlock Text="API Key"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding TtsApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PasswordChar="*"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         Watermark="Enter your API key"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Volume and Rate sliders -->
+                        <StackPanel Spacing="8" Margin="0,8,0,0">
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="Auto,*">
+                                    <TextBlock Grid.Column="0"
+                                               Text="Volume"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding TtsVolume, StringFormat='{}{0:P0}'}"
+                                               Foreground="{StaticResource TextTertiaryBrush}"
+                                               HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Slider Minimum="0"
+                                        Maximum="1"
+                                        Value="{Binding TtsVolume}"
+                                        TickFrequency="0.1"
+                                        IsSnapToTickEnabled="False"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="Auto,*">
+                                    <TextBlock Grid.Column="0"
+                                               Text="Speech Rate"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding TtsRate, StringFormat='{}{0:F1}x'}"
+                                               Foreground="{StaticResource TextTertiaryBrush}"
+                                               HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Slider Minimum="0.5"
+                                        Maximum="2"
+                                        Value="{Binding TtsRate}"
+                                        TickFrequency="0.1"
+                                        IsSnapToTickEnabled="False"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Syslog Settings -->
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15"
+                        Margin="0,15,0,0">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Logging (Syslog)"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <CheckBox Grid.Column="1"
+                                      Content="Enable"
+                                      IsChecked="{Binding SyslogEnabled}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"/>
+                        </Grid>
+
+                        <StackPanel IsVisible="{Binding SyslogEnabled}" Spacing="8">
+                            <TextBlock Text="Send logs to a syslog server for centralized log collection."
+                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                       TextWrapping="Wrap"
+                                       FontSize="11"/>
+
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Server IP"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBox Text="{Binding SyslogServerIp, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              Watermark="e.g. 192.168.1.100"
+                                              Background="{StaticResource BgPrimaryBrush}"
+                                              Foreground="{StaticResource TextPrimaryBrush}"
+                                              BorderBrush="{StaticResource BgBorderBrush}"/>
+                                    <TextBlock Text="{Binding SyslogServerIpError}"
+                                               IsVisible="{Binding SyslogServerIpError, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                               Foreground="{StaticResource ErrorBrush}"
+                                               FontSize="11"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock Text="Port"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBox Text="{Binding SyslogServerPortText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              Background="{StaticResource BgPrimaryBrush}"
+                                              Foreground="{StaticResource TextPrimaryBrush}"
+                                              BorderBrush="{StaticResource BgBorderBrush}"/>
+                                    <TextBlock Text="{Binding SyslogServerPortError}"
+                                               IsVisible="{Binding SyslogServerPortError, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                               Foreground="{StaticResource ErrorBrush}"
+                                               FontSize="11"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Minimum Severity"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <ComboBox ItemsSource="{Binding AvailableSyslogSeverities}"
+                                          SelectedItem="{Binding SyslogMinimumSeverity}"
+                                          Background="{StaticResource BgPrimaryBrush}"
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          BorderBrush="{StaticResource BgBorderBrush}"/>
+                            </StackPanel>
+
+                            <Border Background="{StaticResource BgTertiaryBrush}"
+                                    CornerRadius="6"
+                                    Padding="12">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Output Options"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <CheckBox Content="Async Logging"
+                                              IsChecked="{Binding SyslogAsyncLogging}"
+                                              Foreground="{StaticResource TextPrimaryBrush}"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{StaticResource BgTertiaryBrush}"
+                                    CornerRadius="6"
+                                    Padding="12">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Format Options"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto">
+                                        <CheckBox Grid.Row="0" Grid.Column="0"
+                                                  Content="Timestamp"
+                                                  IsChecked="{Binding SyslogIncludeTimestamp}"
+                                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <CheckBox Grid.Row="0" Grid.Column="1"
+                                                  Content="Severity"
+                                                  IsChecked="{Binding SyslogIncludeSeverity}"
+                                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <CheckBox Grid.Row="1" Grid.Column="0"
+                                                  Content="Hostname"
+                                                  IsChecked="{Binding SyslogIncludeHostname}"
+                                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <CheckBox Grid.Row="1" Grid.Column="1"
+                                                  Content="Thread ID"
+                                                  IsChecked="{Binding SyslogIncludeThreadId}"
+                                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border IsVisible="{Binding #SettingsRoot.UseCompactLayout}"
+                        Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="Changes save to the config file"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"/>
+                        <Button Content="{x:Static shared:UiText.SaveChanges}"
+                                Command="{Binding SaveCommand}"
+                                Background="{StaticResource ButtonSuccessBackgroundBrush}"
+                                Foreground="{StaticResource WhiteBrush}"
+                                CornerRadius="6"
+                                Padding="15,10"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Height="24"
+                        Background="{StaticResource TransparentBrush}"/>
+            </StackPanel>
+        </ScrollViewer>
+        
+        <!-- Download Dialog Overlay -->
+        <Border Grid.RowSpan="2"
+                Background="#80000000"
+                IsVisible="{Binding ShowDownloadDialog}">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="450"
+                    MaxWidth="550">
+                <views:DownloadDialog DataContext="{Binding DownloadDialogViewModel}"/>
+            </Border>
+        </Border>
+        
+        <!-- Save Confirmation Dialog Overlay -->
+        <!--<Border Grid.RowSpan="2"
+                Background="#80000000"
+                IsVisible="{Binding ShowSaveConfirmDialog}">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="450"
+                    MaxWidth="600"
+                    Background="{StaticResource SurfaceSecondaryBrush}"
+                    CornerRadius="12"
+                    Padding="24">
+                <StackPanel Spacing="16">
+                    <TextBlock Text="{Binding SaveConfirmTitle}"
+                               FontSize="18"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <ScrollViewer MaxHeight="350"
+                                  VerticalScrollBarVisibility="Auto">
+                        <TextBlock Text="{Binding SaveConfirmChangesSummary}"
+                                   TextWrapping="Wrap"
+                                   FontSize="13"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontFamily="Consolas"/>
+                    </ScrollViewer>
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Spacing="10">
+                        <Button Content="Cancel"
+                                Command="{Binding CancelSaveCommand}"
+                                Background="{StaticResource ButtonSubtleBackgroundBrush}"
+                                Foreground="{StaticResource TextPrimaryBrush}"
+                                CornerRadius="6"
+                                Padding="20,10"
+                                MinWidth="100"/>
+                        <Button Content="Confirm Save"
+                                Command="{Binding ConfirmSaveCommand}"
+                                Background="{StaticResource ButtonSuccessBackgroundBrush}"
+                                Foreground="{StaticResource WhiteBrush}"
+                                CornerRadius="6"
+                                Padding="20,10"
+                                MinWidth="100"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>-->
+    </Grid>
+</UserControl>

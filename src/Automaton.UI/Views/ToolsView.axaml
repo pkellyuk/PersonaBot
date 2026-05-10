@@ -1,0 +1,284 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:converters="using:Automaton.UI.Converters"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="600"
+             x:Class="Automaton.UI.Views.ToolsView"
+             x:Name="ToolsRoot">
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,15">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="15">
+                    <PathIcon Data="{x:Static shared:UiIcons.Tools}"
+                              Width="24"
+                              Height="24"
+                              Foreground="{StaticResource AccentPrimaryBrush}"/>
+                    <TextBlock Text="Project Tools"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <Border Background="{StaticResource BgTertiaryBrush}"
+                            CornerRadius="12"
+                            Padding="10,4"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding TotalTools, StringFormat='{}{0} tools'}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Border>
+                    <!-- Project Name Badge (if project-specific) -->
+                    <Border Background="{StaticResource AccentPrimaryBrush}"
+                            CornerRadius="12"
+                            Padding="10,4"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding ProjectName, Converter={x:Static converters:ObjectToBooleanConverter.Instance}}">
+                        <TextBlock Text="{Binding ProjectName}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource WhiteBrush}"/>
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+                    <Button Command="{Binding RefreshCommand}"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            Padding="12,8"
+                            CornerRadius="6">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Refresh}"
+                                      Width="14"
+                                      Height="14"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <TextBlock Text="Refresh"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{Binding AddToolCommand}"
+                            Background="{StaticResource AccentPrimaryBrush}"
+                            Padding="12,8"
+                            CornerRadius="6">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Add}"
+                                      Width="14"
+                                      Height="14"
+                                      Foreground="{StaticResource WhiteBrush}"/>
+                            <TextBlock Text="Add Tool"
+                                       FontSize="13"
+                                       Foreground="{StaticResource WhiteBrush}"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Loading indicator -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding IsLoading}"
+                Background="{StaticResource BgPrimaryBrush}">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="15">
+                <ProgressBar IsIndeterminate="True" Width="200"/>
+                <TextBlock Text="Loading tools..."
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Error message -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding HasError}"
+                Background="{StaticResource BgPrimaryBrush}"
+                Padding="24">
+            <Border Background="{StaticResource BgCardBrush}"
+                    BorderBrush="{StaticResource ErrorBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="20">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Error Loading Tools"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource ErrorBrush}"/>
+                    <TextBlock Text="{Binding ErrorMessage}"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <Button Content="Retry"
+                            Command="{Binding RefreshCommand}"
+                            HorizontalAlignment="Left"
+                            Margin="0,10,0,0"/>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- Tools List -->
+        <Grid Grid.Row="1"
+              IsVisible="{Binding !IsLoading}"
+              RowDefinitions="*,Auto"
+              Margin="20">
+            <ScrollViewer Grid.Row="0"
+                          VerticalScrollBarVisibility="Auto"
+                          Background="{StaticResource BgPrimaryBrush}">
+                <ItemsControl ItemsSource="{Binding Tools}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:ProjectTool}">
+                            <Border Background="{StaticResource BgCardBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Margin="0,0,0,12"
+                                    Padding="16">
+                                <Grid RowDefinitions="Auto,Auto,Auto,Auto">
+                                    <!-- Tool Header -->
+                                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
+                                            <TextBox Text="{Binding Name}"
+                                                     FontSize="15"
+                                                     FontWeight="SemiBold"
+                                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                                     Background="Transparent"
+                                                     BorderThickness="0"
+                                                     Padding="0"
+                                                     Watermark="Tool name"/>
+                                            <Border Background="{StaticResource BgTertiaryBrush}"
+                                                    CornerRadius="4"
+                                                    Padding="8,3"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding ToolType}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                            <!-- Enabled Toggle -->
+                                            <ToggleSwitch IsChecked="{Binding IsEnabled}"
+                                                          OnContent="Enabled"
+                                                          OffContent="Disabled"
+                                                          FontSize="12"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Description -->
+                                    <TextBox Grid.Row="1"
+                                             Text="{Binding Description}"
+                                             FontSize="13"
+                                             Foreground="{StaticResource TextSecondaryBrush}"
+                                             Background="Transparent"
+                                             BorderThickness="0"
+                                             Padding="0"
+                                             Margin="0,8,0,0"
+                                             Watermark="Tool description (optional)"/>
+
+                                    <!-- Configuration -->
+                                    <Border Grid.Row="2"
+                                            Background="{StaticResource BgTertiaryBrush}"
+                                            CornerRadius="6"
+                                            Padding="12"
+                                            Margin="0,12,0,0">
+                                        <StackPanel Spacing="8">
+                                            <TextBlock Text="Configuration"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                                            <TextBox Text="{Binding Configuration}"
+                                                     FontSize="12"
+                                                     FontFamily="Consolas, Courier New"
+                                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                                     AcceptsReturn="True"
+                                                     TextWrapping="Wrap"
+                                                     MinHeight="60"
+                                                     Watermark="JSON configuration..."/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Actions -->
+                                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+                                        <Button Command="{Binding $parent[ItemsControl].((vm:ToolsViewModel)DataContext).SaveToolCommand}"
+                                                CommandParameter="{Binding}"
+                                                Background="{StaticResource AccentPrimaryBrush}"
+                                                Padding="10,6"
+                                                CornerRadius="4"
+                                                ToolTip.Tip="Save changes">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <PathIcon Data="{x:Static shared:UiIcons.Save}"
+                                                          Width="14"
+                                                          Height="14"
+                                                          Foreground="{StaticResource WhiteBrush}"/>
+                                                <TextBlock Text="Save"
+                                                           FontSize="12"
+                                                           Foreground="{StaticResource WhiteBrush}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Command="{Binding $parent[ItemsControl].((vm:ToolsViewModel)DataContext).DeleteToolCommand}"
+                                                CommandParameter="{Binding}"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                Padding="10,6"
+                                                CornerRadius="4"
+                                                ToolTip.Tip="Delete tool">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <PathIcon Data="{x:Static shared:UiIcons.Delete}"
+                                                          Width="14"
+                                                          Height="14"
+                                                          Foreground="{StaticResource ErrorBrush}"/>
+                                                <TextBlock Text="Delete"
+                                                           FontSize="12"
+                                                           Foreground="{StaticResource ErrorBrush}"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <!-- Empty state -->
+            <Border Grid.Row="0"
+                    IsVisible="{Binding Tools.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}, ConverterParameter=invert}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <StackPanel Spacing="16" HorizontalAlignment="Center">
+                    <PathIcon Data="{x:Static shared:UiIcons.Tools}"
+                              Width="48"
+                              Height="48"
+                              Foreground="{StaticResource TextTertiaryBrush}"
+                              HorizontalAlignment="Center"/>
+                    <TextBlock Text="No tools yet"
+                               FontSize="18"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               HorizontalAlignment="Center"/>
+                    <TextBlock Text="Configure custom tools to automate tasks within your project."
+                               FontSize="14"
+                               Foreground="{StaticResource TextTertiaryBrush}"
+                               TextWrapping="Wrap"
+                               MaxWidth="300"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"/>
+                    <Button Command="{Binding AddToolCommand}"
+                            Background="{StaticResource AccentPrimaryBrush}"
+                            Padding="16,10"
+                            CornerRadius="6"
+                            HorizontalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Add}"
+                                      Width="14"
+                                      Height="14"
+                                      Foreground="{StaticResource WhiteBrush}"/>
+                            <TextBlock Text="Create First Tool"
+                                       FontSize="14"
+                                       Foreground="{StaticResource WhiteBrush}"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

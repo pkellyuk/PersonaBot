@@ -1,0 +1,59 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Automaton.UI.Views.ConfirmDialog"
+        Title="{Binding Title}"
+        Width="400"
+        Height="180"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDialogBrush}">
+    
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        
+        <!-- Header -->
+        <TextBlock Grid.Row="0"
+                   Text="{Binding Title}"
+                   FontSize="18"
+                   FontWeight="SemiBold"
+                   Foreground="{StaticResource TextPrimaryBrush}"
+                   Margin="0,0,0,16"/>
+        
+        <!-- Message -->
+        <TextBlock Grid.Row="1"
+                   Text="{Binding Message}"
+                   FontSize="14"
+                   Foreground="{StaticResource TextSecondaryBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,8"/>
+        
+        <!-- Spacer -->
+        <Border Grid.Row="2"/>
+        
+        <!-- Buttons -->
+        <StackPanel Grid.Row="3"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Spacing="12">
+            <Button Content="Cancel"
+                    Background="{StaticResource BgTertiaryBrush}"
+                    Foreground="{StaticResource TextSecondaryBrush}"
+                    Padding="20,10"
+                    CornerRadius="6"
+                    Click="OnCancelClick"/>
+            <Button x:Name="ConfirmButton"
+                    Content="{Binding ConfirmText}"
+                    Background="{StaticResource DangerBrush}"
+                    Foreground="White"
+                    Padding="20,10"
+                    CornerRadius="6"
+                    FontWeight="SemiBold"
+                    Click="OnConfirmClick"/>
+        </StackPanel>
+    </Grid>
+</Window>

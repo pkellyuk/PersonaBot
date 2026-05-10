@@ -1,0 +1,847 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Linq;
+using System.Net.WebSockets;
+using System.Reflection;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Automaton.Desktop.Services;
+
+public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinator
+{
+    private readonly DeviceIdentityService _deviceIdentityService;
+    private readonly ConnectionConfigService _connectionConfigService;
+    private readonly ConnectionRuntimeStatusService _connectionRuntimeStatusService;
+    private readonly DeviceTopologyService _deviceTopologyService;
+    private readonly CertificateService _certificateService;
+    private readonly RemoteSessionService _remoteSessionService;
+    private readonly ScreenViewService _screenViewService;
+    private readonly ConcurrentDictionary<string, AuthenticatedSocket> _connections = new(StringComparer.Ordinal);
+    private readonly object _screenViewStateLock = new();
+    private string? _activeScreenViewDeviceId;
+
+    public event EventHandler<ScreenFrameReceivedEventArgs>? ScreenFrameReceived;
+    private IHost? _host;
+    private X509Certificate2? _serverCertificate;
+
+    public MasterServerService(
+        DeviceIdentityService deviceIdentityService,
+        ConnectionConfigService connectionConfigService,
+        ConnectionRuntimeStatusService connectionRuntimeStatusService,
+        DeviceTopologyService deviceTopologyService,
+        CertificateService certificateService,
+        RemoteSessionService remoteSessionService,
+        ScreenViewService screenViewService)
+    {
+        AutomatonDebug.Log("MasterServerService: Constructor entry");
+        _deviceIdentityService = deviceIdentityService;
+        Assertions.AssertNotNull(_deviceIdentityService, "deviceIdentityService");
+        _connectionConfigService = connectionConfigService;
+        _connectionRuntimeStatusService = connectionRuntimeStatusService;
+        _deviceTopologyService = deviceTopologyService;
+        _certificateService = certificateService;
+        _remoteSessionService = remoteSessionService;
+        _screenViewService = screenViewService;
+        _remoteSessionService.OutboundMessageCreated += OnOutboundMessageCreated;
+        _screenViewService.FrameReady += OnScreenFrameReady;
+        AutomatonDebug.Log("MasterServerService: Constructor exit");
+    }
+
+    public async Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log("MasterServerService.StartAsync: Entry");
+        if (_host != null)
+        {
+            AutomatonDebug.Log("MasterServerService.StartAsync: Already started, no-op");
+            return;
+        }
+
+        _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Starting, "Master mode is starting.");
+        var config = _connectionConfigService.LoadOrCreate();
+        if (config.Mode != ConnectionMode.Master)
+        {
+            _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Idle, "Master mode is disabled.");
+            AutomatonDebug.Log("MasterServerService.StartAsync: Master mode disabled, exiting");
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        _serverCertificate?.Dispose();
+        _serverCertificate = _certificateService.LoadOrCreate();
+        config.Master.CertificatePath = Path.Combine(AutomatonPaths.HomeDirectory, "master-cert.pfx");
+        config.Master.CertificateThumbprint = _serverCertificate.Thumbprint;
+        _connectionConfigService.Save(config);
+
+        _deviceTopologyService.UpdateTopology(identity.DeviceId, [CreateDeviceInfo(identity, "master", "online")]);
+
+        var builder = Host.CreateDefaultBuilder()
+            .ConfigureWebHostDefaults(webBuilder =>
+            {
+                webBuilder.ConfigureKestrel(options =>
+                {
+                    options.ListenAnyIP(config.Master.ListenPort, listen => listen.UseHttps(_serverCertificate!));
+                });
+
+                webBuilder.Configure(app =>
+                {
+                    app.UseWebSockets();
+                    app.Map("/health", health => health.Run(async context => await context.Response.WriteAsync("ok")));
+                    app.Map("/ws", ConfigureSocketEndpoint);
+                });
+            });
+
+        _host = builder.Build();
+        await _host.StartAsync(cancellationToken);
+        _connectionRuntimeStatusService.Update(
+            ConnectionMode.Master,
+            ConnectionRuntimeState.Listening,
+            $"Listening for slave connections on port {config.Master.ListenPort}.",
+            $"https://0.0.0.0:{config.Master.ListenPort}/ws");
+        AutomatonDebug.Log($"MasterServerService.StartAsync: Exiting - listening on port {config.Master.ListenPort}");
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log("MasterServerService.StopAsync: Entry");
+        if (_host == null)
+        {
+            _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Idle, "Master mode stopped.");
+            return;
+        }
+
+        var host = _host;
+        _host = null;
+
+        _connections.Clear();
+        _screenViewService.StopCapture();
+        _deviceTopologyService.Clear();
+        await host.StopAsync(cancellationToken);
+        host.Dispose();
+        _serverCertificate?.Dispose();
+        _serverCertificate = null;
+        _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Idle, "Master mode stopped.");
+    }
+
+    private void ConfigureSocketEndpoint(IApplicationBuilder app)
+    {
+        app.Run(async context =>
+        {
+            if (!context.WebSockets.IsWebSocketRequest)
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            await HandleSocketAsync(socket, context.RequestAborted);
+        });
+    }
+
+    private async Task HandleSocketAsync(WebSocket socket, CancellationToken cancellationToken)
+    {
+        string? authenticatedDeviceId = null;
+
+        try
+        {
+            var helloResult = await ReceiveAsync(socket, cancellationToken);
+            if (helloResult == null || helloResult.Envelope?.Type != ConnectionMessageTypes.RegisterHello)
+            {
+                await SendErrorAsync(socket, "Expected register_hello.", cancellationToken);
+                return;
+            }
+
+            var helloEnvelope = helloResult.Envelope;
+            var helloBody = ConnectionMessageSerializer.DeserializeBody<RegisterHelloBody>(helloEnvelope);
+            if (helloBody == null)
+            {
+                await SendErrorAsync(socket, "Missing register body.", cancellationToken);
+                return;
+            }
+
+            var nonce = ConnectionAuthService.CreateNonce();
+            var masterIdentity = _deviceIdentityService.LoadOrCreate();
+            await SendAsync(socket,
+                ConnectionMessageSerializer.Serialize(
+                    ConnectionMessageTypes.AuthChallenge,
+                    masterIdentity.DeviceId,
+                    new AuthChallengeBody { Nonce = nonce },
+                    targetDeviceId: helloEnvelope.SourceDeviceId,
+                    replyTo: helloEnvelope.Id),
+                cancellationToken);
+
+            var authResult = await ReceiveAsync(socket, cancellationToken);
+            if (authResult == null || authResult.Envelope?.Type != ConnectionMessageTypes.AuthResponse)
+            {
+                await SendErrorAsync(socket, "Expected auth_response.", cancellationToken);
+                return;
+            }
+
+            var authBody = ConnectionMessageSerializer.DeserializeBody<AuthResponseBody>(authResult.Envelope);
+            var config = _connectionConfigService.LoadOrCreate();
+            if (authBody == null ||
+                string.IsNullOrWhiteSpace(config.Auth.SharedKey) ||
+                !ConnectionAuthService.VerifySignature(config.Auth.SharedKey, nonce, helloEnvelope.SourceDeviceId, authBody.TimestampUtc, authBody.Signature))
+            {
+                _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Error, $"Authentication failed for device '{helloBody.DeviceName}'.");
+                await SendErrorAsync(socket, "Authentication failed.", cancellationToken);
+                return;
+            }
+
+            authenticatedDeviceId = helloEnvelope.SourceDeviceId;
+            if (_connections.TryGetValue(authenticatedDeviceId, out var existingConnection) &&
+                !ReferenceEquals(existingConnection.Socket, socket) &&
+                existingConnection.Socket.State == WebSocketState.Open)
+            {
+                var duplicateMessage =
+                    $"Duplicate device identity detected for '{helloBody.DeviceName}' ({authenticatedDeviceId}). " +
+                    "Another connected device is already using this deviceId. Reset one device identity in settings/config.db and reconnect.";
+
+                _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Error, duplicateMessage);
+                await SendErrorAsync(socket, duplicateMessage, cancellationToken);
+                return;
+            }
+
+            _connections[authenticatedDeviceId] = new AuthenticatedSocket(
+                authenticatedDeviceId,
+                helloBody.DeviceName,
+                helloBody.Platform,
+                socket,
+                helloBody.Capabilities);
+
+            await SendAsync(socket,
+                ConnectionMessageSerializer.Serialize(
+                    ConnectionMessageTypes.RegisterAck,
+                    masterIdentity.DeviceId,
+                    new RegisterAckBody
+                    {
+                        MasterDeviceId = masterIdentity.DeviceId,
+                        Message = "Authenticated"
+                    },
+                    targetDeviceId: authenticatedDeviceId,
+                    replyTo: authResult.Envelope.Id),
+                cancellationToken);
+
+            await BroadcastTopologyAsync(cancellationToken);
+            _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{helloBody.DeviceName}' connected.", null);
+
+            while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+            {
+                var result = await ReceiveAsync(socket, cancellationToken);
+                if (result == null)
+                {
+                    break;
+                }
+
+                if (result.IsBinary)
+                {
+                    await HandleScreenViewFrameBinaryAsync(result.BinaryData!, result.SourceDeviceId, cancellationToken);
+                    continue;
+                }
+
+                var envelope = result.Envelope;
+                if (envelope == null)
+                {
+                    break;
+                }
+
+                if (envelope.Type == ConnectionMessageTypes.Pong)
+                {
+                    continue;
+                }
+
+                if (envelope.Type is ConnectionMessageTypes.SessionOpen
+                    or ConnectionMessageTypes.SessionOpened
+                    or ConnectionMessageTypes.SessionInput
+                    or ConnectionMessageTypes.SessionEvent
+                    or ConnectionMessageTypes.TreeSnapshot
+                    or ConnectionMessageTypes.ConversationUpdated
+                    or ConnectionMessageTypes.ProjectAdd
+                    or ConnectionMessageTypes.ProjectRemove
+                    or ConnectionMessageTypes.ProjectRename
+                    or ConnectionMessageTypes.ProjectClone
+                    or ConnectionMessageTypes.ThreadAdd
+                    or ConnectionMessageTypes.ThreadRemove
+                    or ConnectionMessageTypes.ThreadRename
+                    or ConnectionMessageTypes.ThreadClone
+                    or ConnectionMessageTypes.ThreadSetAutomation
+                    or ConnectionMessageTypes.ConversationCompact
+                    or ConnectionMessageTypes.ConversationSetPermissionMode
+                    or ConnectionMessageTypes.GoalAdd
+                    or ConnectionMessageTypes.GoalUpdate
+                    or ConnectionMessageTypes.GoalDelete
+                    or ConnectionMessageTypes.GoalMove
+                    or ConnectionMessageTypes.GoalSnapshot
+                    or ConnectionMessageTypes.ProviderShare
+                    or ConnectionMessageTypes.ProviderShareResult)
+                {
+                    await RouteEnvelopeAsync(envelope, cancellationToken);
+                }
+                else if (envelope.Type == ConnectionMessageTypes.ScreenViewRequest)
+                {
+                    await HandleScreenViewRequestAsync(socket, envelope, cancellationToken);
+                }
+                else if (envelope.Type == ConnectionMessageTypes.ScreenViewStop)
+                {
+                    await HandleScreenViewStopAsync(envelope, cancellationToken);
+                }
+                else if (envelope.Type == ConnectionMessageTypes.ScreenViewInput)
+                {
+                    await HandleScreenViewInputAsync(envelope, cancellationToken);
+                }
+            }
+        }
+        finally
+        {
+            if (!string.IsNullOrWhiteSpace(authenticatedDeviceId))
+            {
+                _connections.TryRemove(authenticatedDeviceId, out _);
+                await BroadcastTopologyAsync(cancellationToken);
+                _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{authenticatedDeviceId}' disconnected.", null);
+            }
+        }
+    }
+
+    private async Task BroadcastTopologyAsync(CancellationToken cancellationToken)
+    {
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        var devices = new List<ConnectedDeviceInfo>
+        {
+            CreateDeviceInfo(masterIdentity, "master", "online")
+        };
+
+        devices.AddRange(_connections.Values
+            .Select(connection => new ConnectedDeviceInfo
+            {
+                DeviceId = connection.DeviceId,
+                DeviceName = connection.DeviceName,
+                Platform = connection.Platform,
+                Role = "slave",
+                Status = "online",
+                Capabilities = connection.Capabilities
+            }));
+
+        _deviceTopologyService.UpdateTopology(masterIdentity.DeviceId, devices);
+
+        var payload = ConnectionMessageSerializer.Serialize(
+            ConnectionMessageTypes.TopologySnapshot,
+            masterIdentity.DeviceId,
+            new TopologySnapshotBody
+            {
+                MasterDeviceId = masterIdentity.DeviceId,
+                Devices = devices
+            });
+
+        foreach (var connection in _connections.Values.ToList())
+        {
+            try
+            {
+                await SendAsync(connection.Socket, payload, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[MasterServerService] Failed to broadcast topology to {connection.DeviceId}: {ex.Message}");
+            }
+        }
+
+        // Also broadcast master's tree snapshot to all slaves so they can display master's projects/threads
+        await BroadcastTreeSnapshotAsync(cancellationToken);
+    }
+
+    private async Task BroadcastTreeSnapshotAsync(CancellationToken cancellationToken)
+    {
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        var body = new TreeSnapshotBody
+        {
+            Sequence = DateTimeOffset.UtcNow.Ticks,
+            Snapshot = BuildCurrentTreeSnapshot()
+        };
+
+        var payload = ConnectionMessageSerializer.Serialize(
+            ConnectionMessageTypes.TreeSnapshot,
+            masterIdentity.DeviceId,
+            body);
+
+        foreach (var connection in _connections.Values.ToList())
+        {
+            try
+            {
+                await SendAsync(connection.Socket, payload, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[MasterServerService] Failed to broadcast tree snapshot to {connection.DeviceId}: {ex.Message}");
+            }
+        }
+    }
+
+    private static RemoteTreeSnapshot BuildCurrentTreeSnapshot()
+    {
+        var db = ConfigDatabase.Instance;
+        var projects = db.Query(@"
+            SELECT p.Id, p.Name, p.Path, COUNT(t.Id) AS ThreadCount
+            FROM Projects p
+            LEFT JOIN Threads t ON t.ProjectId = p.Id
+            GROUP BY p.Id, p.Name, p.Path
+            ORDER BY p.UpdatedAt DESC");
+
+        var threads = db.Query(@"
+            SELECT t.Id, t.Name, t.IsAutomationEnabled, t.LastModifiedAt, p.Id AS ProjectId, p.Name AS ProjectName, p.Path AS ProjectPath
+            FROM Threads t
+            INNER JOIN Projects p ON p.Id = t.ProjectId
+            ORDER BY t.LastModifiedAt DESC");
+
+        return new RemoteTreeSnapshot
+        {
+            Projects = projects
+                .Select(project => new RemoteTreeProjectItem
+                {
+                    Id = project["Id"] as string ?? string.Empty,
+                    Name = project["Name"] as string ?? "(unnamed)",
+                    Path = project["Path"] as string ?? string.Empty,
+                    ThreadCount = Convert.ToInt32(project["ThreadCount"] ?? 0)
+                })
+                .ToList(),
+            Threads = threads
+                .Select(thread => new RemoteTreeThreadItem
+                {
+                    Id = thread["Id"] as string ?? string.Empty,
+                    Name = thread["Name"] as string ?? "(thread)",
+                    ProjectId = thread["ProjectId"] as string ?? string.Empty,
+                    ProjectName = thread["ProjectName"] as string ?? "(project)",
+                    ProjectPath = thread["ProjectPath"] as string ?? string.Empty,
+                    AutomationEnabled = Convert.ToInt32(thread["IsAutomationEnabled"] ?? 0) == 1,
+                    LastModifiedAt = thread["LastModifiedAt"] as string ?? string.Empty
+                })
+                .ToList()
+        };
+    }
+
+    private async Task RouteEnvelopeAsync(ConnectionEnvelope envelope, CancellationToken cancellationToken)
+    {
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId) ||
+            string.Equals(envelope.TargetDeviceId, masterIdentity.DeviceId, StringComparison.Ordinal))
+        {
+            _remoteSessionService.HandleInboundEnvelope(envelope);
+
+            if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId))
+            {
+                await BroadcastEnvelopeAsync(envelope, envelope.SourceDeviceId, cancellationToken);
+            }
+
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(envelope.TargetDeviceId) && _connections.TryGetValue(envelope.TargetDeviceId, out var target))
+        {
+            await SendAsync(target.Socket, System.Text.Json.JsonSerializer.Serialize(envelope), cancellationToken);
+        }
+    }
+
+    public async Task SendMessageToDeviceAsync(string deviceId, string json)
+    {
+        if (_connections.TryGetValue(deviceId, out var target))
+        {
+            await SendAsync(target.Socket, json, CancellationToken.None);
+        }
+    }
+
+    public async Task BroadcastToPeersAsync(string json)
+    {
+        foreach (var connection in _connections.Values.ToList())
+        {
+            try
+            {
+                await SendAsync(connection.Socket, json, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[MasterServerService] BroadcastToSlaves failed for {connection.DeviceId}: {ex.Message}");
+            }
+        }
+    }
+
+    private void OnOutboundMessageCreated(object? sender, string json)
+    {
+        var envelope = ConnectionMessageSerializer.DeserializeEnvelope(json);
+        if (envelope == null)
+        {
+            return;
+        }
+
+        _ = RouteEnvelopeAsync(envelope, CancellationToken.None);
+    }
+
+    private async Task BroadcastEnvelopeAsync(ConnectionEnvelope envelope, string? excludedDeviceId, CancellationToken cancellationToken)
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(envelope);
+        foreach (var connection in _connections.Values.ToList())
+        {
+            if (!string.IsNullOrWhiteSpace(excludedDeviceId) &&
+                string.Equals(connection.DeviceId, excludedDeviceId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            try
+            {
+                await SendAsync(connection.Socket, json, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[MasterServerService] Failed to broadcast {envelope.Type} to {connection.DeviceId}: {ex.Message}");
+            }
+        }
+    }
+
+    private static ConnectedDeviceInfo CreateDeviceInfo(DeviceIdentity identity, string role, string status)
+    {
+        return new ConnectedDeviceInfo
+        {
+            DeviceId = identity.DeviceId,
+            DeviceName = identity.DeviceName,
+            Platform = identity.Platform.ToString().ToLowerInvariant(),
+            Role = role,
+            Status = status,
+            Capabilities = ["topology"]
+        };
+    }
+
+    private static async Task SendErrorAsync(WebSocket socket, string message, CancellationToken cancellationToken)
+    {
+        await SendAsync(socket,
+            ConnectionMessageSerializer.Serialize(ConnectionMessageTypes.Error, "master", new ErrorBody { Message = message }),
+            cancellationToken);
+        await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, message, cancellationToken);
+    }
+
+    private async Task HandleScreenViewRequestAsync(WebSocket socket, ConnectionEnvelope envelope, CancellationToken cancellationToken)
+    {
+        var request = ConnectionMessageSerializer.DeserializeBody<ScreenViewRequestBody>(envelope);
+        if (request == null)
+        {
+            AutomatonDebug.LogError("[MasterServerService] ScreenViewRequest: null body");
+            return;
+        }
+
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        var sourceDeviceId = envelope.SourceDeviceId;
+
+        lock (_screenViewStateLock)
+        {
+            _activeScreenViewDeviceId = sourceDeviceId;
+        }
+
+        _screenViewService.StartCapture(request.Width, request.Height, request.CompressQuality);
+
+        var acceptBody = new ScreenViewAcceptBody
+        {
+            Width = request.Width,
+            Height = request.Height,
+            PixelFormat = "RGB32"
+        };
+
+        var responseJson = ConnectionMessageSerializer.Serialize(
+            ConnectionMessageTypes.ScreenViewAccept,
+            masterIdentity.DeviceId,
+            acceptBody,
+            targetDeviceId: sourceDeviceId,
+            replyTo: envelope.Id);
+
+        await SendAsync(socket, responseJson, cancellationToken);
+        AutomatonDebug.Log($"[MasterServerService] ScreenViewAccept sent to {sourceDeviceId}");
+    }
+
+    private async Task HandleScreenViewStopAsync(ConnectionEnvelope envelope, CancellationToken cancellationToken)
+    {
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+
+        lock (_screenViewStateLock)
+        {
+            _activeScreenViewDeviceId = null;
+        }
+
+        _screenViewService.StopCapture();
+
+        if (!string.IsNullOrWhiteSpace(envelope.TargetDeviceId) &&
+            !string.Equals(envelope.TargetDeviceId, masterIdentity.DeviceId, StringComparison.Ordinal))
+        {
+            await RouteEnvelopeAsync(envelope, cancellationToken);
+        }
+
+        AutomatonDebug.Log("[MasterServerService] ScreenViewStop processed");
+    }
+
+    private async Task HandleScreenViewInputAsync(ConnectionEnvelope envelope, CancellationToken cancellationToken)
+    {
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        if (string.Equals(envelope.TargetDeviceId, masterIdentity.DeviceId, StringComparison.Ordinal))
+        {
+            var input = ConnectionMessageSerializer.DeserializeBody<ScreenViewInputBody>(envelope);
+            if (input == null)
+            {
+                return;
+            }
+
+            if (input.Kind == "pointer")
+            {
+                _screenViewService.ApplyPointerEvent(input.X, input.Y, input.Buttons);
+            }
+            else if (input.Kind == "key")
+            {
+                _screenViewService.ApplyKeyEvent(input.Keysym, input.Pressed);
+            }
+
+            return;
+        }
+
+        await RouteEnvelopeAsync(envelope, cancellationToken);
+    }
+
+    private static async Task SendAsync(WebSocket socket, string json, CancellationToken cancellationToken)
+    {
+        var bytes = Encoding.UTF8.GetBytes(json);
+        var dataPreview = json.Length > 200 ? json[..200] + "...[truncated]" : json;
+        AutomatonDebug.Log($"[WebSocket SEND] bytes={bytes.Length}, preview={dataPreview}");
+        try
+        {
+            await socket.SendAsync(bytes, WebSocketMessageType.Text, true, cancellationToken);
+            AutomatonDebug.Log($"[WebSocket SEND] Completed successfully, bytesSent={bytes.Length}");
+        }
+        catch (OperationCanceledException ex)
+        {
+            AutomatonDebug.LogError($"[WebSocket SEND] Cancelled: {ex.Message}");
+            throw;
+        }
+        catch (TimeoutException ex)
+        {
+            AutomatonDebug.LogError($"[WebSocket SEND] Timeout: {ex.Message}");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[WebSocket SEND] Error: {ex.Message}");
+            throw;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _remoteSessionService.OutboundMessageCreated -= OnOutboundMessageCreated;
+        _screenViewService.FrameReady -= OnScreenFrameReady;
+        await StopAsync();
+    }
+
+    private void OnScreenFrameReady(object? sender, ScreenFrameReadyEventArgs e)
+    {
+        string? targetDeviceId;
+        lock (_screenViewStateLock)
+        {
+            targetDeviceId = _activeScreenViewDeviceId;
+        }
+
+        if (string.IsNullOrWhiteSpace(targetDeviceId) ||
+            !_connections.TryGetValue(targetDeviceId, out var target) ||
+            target.Socket.State != WebSocketState.Open)
+        {
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var frameBody = new ScreenViewFrameBody
+        {
+            Sequence = e.Sequence,
+            TimestampUtc = e.TimestampUtc,
+            JpegLength = e.JpegData.Length
+        };
+
+        var frameJson = ConnectionMessageSerializer.Serialize(
+            ConnectionMessageTypes.ScreenViewFrame,
+            identity.DeviceId,
+            frameBody,
+            targetDeviceId: targetDeviceId);
+
+        var frameBytes = Encoding.UTF8.GetBytes(frameJson);
+        var combined = new byte[frameBytes.Length + e.JpegData.Length];
+        Buffer.BlockCopy(frameBytes, 0, combined, 0, frameBytes.Length);
+        Buffer.BlockCopy(e.JpegData, 0, combined, frameBytes.Length, e.JpegData.Length);
+
+        _ = target.Socket.SendAsync(combined, WebSocketMessageType.Binary, true, CancellationToken.None);
+    }
+
+    private sealed record AuthenticatedSocket(string DeviceId, string DeviceName, string Platform, WebSocket Socket, string[] Capabilities);
+
+    private sealed class ReceiveResult
+    {
+        public ConnectionEnvelope? Envelope { get; init; }
+        public byte[]? BinaryData { get; init; }
+        public bool IsBinary { get; init; }
+        public string? SourceDeviceId { get; init; }
+    }
+
+    private async Task<ReceiveResult?> ReceiveAsync(WebSocket socket, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[8192];
+        using var stream = new MemoryStream();
+
+        AutomatonDebug.Log("[WebSocket RECEIVE] Starting receive...");
+        try
+        {
+            var result = await socket.ReceiveAsync(buffer, cancellationToken);
+            if (result.MessageType == WebSocketMessageType.Close)
+            {
+                AutomatonDebug.Log("[WebSocket RECEIVE] Connection closed by remote");
+                return null;
+            }
+
+            if (result.MessageType == WebSocketMessageType.Binary)
+            {
+                stream.Write(buffer, 0, result.Count);
+                while (!result.EndOfMessage)
+                {
+                    result = await socket.ReceiveAsync(buffer, cancellationToken);
+                    stream.Write(buffer, 0, result.Count);
+                }
+
+                var data = stream.ToArray();
+                AutomatonDebug.Log($"[WebSocket RECEIVE] Binary message, bytes={data.Length}");
+                var jsonLength = FindJsonLength(data);
+                if (jsonLength > 0 && jsonLength < data.Length)
+                {
+                    var json = Encoding.UTF8.GetString(data, 0, jsonLength);
+                    var envelope = ConnectionMessageSerializer.DeserializeEnvelope(json);
+                    var jpegData = new byte[data.Length - jsonLength];
+                    Buffer.BlockCopy(data, jsonLength, jpegData, 0, jpegData.Length);
+                    AutomatonDebug.Log($"[WebSocket RECEIVE] Binary parsed - JSON={jsonLength} bytes, JPEG={jpegData.Length} bytes");
+                    return new ReceiveResult
+                    {
+                        Envelope = envelope,
+                        BinaryData = jpegData,
+                        IsBinary = true,
+                        SourceDeviceId = envelope?.SourceDeviceId
+                    };
+                }
+
+                AutomatonDebug.LogError($"[WebSocket RECEIVE] Binary data format issue, jsonLength={jsonLength}, dataLength={data.Length}");
+                return null;
+            }
+
+            stream.Write(buffer, 0, result.Count);
+            while (!result.EndOfMessage)
+            {
+                result = await socket.ReceiveAsync(buffer, cancellationToken);
+                stream.Write(buffer, 0, result.Count);
+            }
+
+            var jsonText = Encoding.UTF8.GetString(stream.ToArray());
+            var dataPreview = jsonText.Length > 200 ? jsonText[..200] + "...[truncated]" : jsonText;
+            AutomatonDebug.Log($"[WebSocket RECEIVE] Completed, bytes={stream.Length}, preview={dataPreview}");
+            var envelopeText = ConnectionMessageSerializer.DeserializeEnvelope(jsonText);
+            return new ReceiveResult
+            {
+                Envelope = envelopeText,
+                IsBinary = false,
+                SourceDeviceId = envelopeText?.SourceDeviceId
+            };
+        }
+        catch (OperationCanceledException ex)
+        {
+            AutomatonDebug.LogError($"[WebSocket RECEIVE] Cancelled: {ex.Message}");
+            throw;
+        }
+        catch (TimeoutException ex)
+        {
+            AutomatonDebug.LogError($"[WebSocket RECEIVE] Timeout: {ex.Message}");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[WebSocket RECEIVE] Error: {ex.Message}");
+            throw;
+        }
+    }
+
+    private static int FindJsonLength(byte[] data)
+    {
+        var jsonEnd = -1;
+        var braceCount = 0;
+        var inString = false;
+        var escaped = false;
+
+        for (var i = 0; i < data.Length; i++)
+        {
+            var b = data[i];
+            if (b == '\\' && !escaped)
+            {
+                escaped = true;
+                continue;
+            }
+
+            if (b == '"' && !escaped)
+            {
+                inString = !inString;
+                escaped = false;
+                continue;
+            }
+
+            if (inString)
+            {
+                escaped = false;
+                continue;
+            }
+
+            if (b == '{')
+            {
+                braceCount++;
+                if (jsonEnd == -1)
+                {
+                    jsonEnd = i;
+                }
+            }
+            else if (b == '}')
+            {
+                braceCount--;
+                if (braceCount == 0)
+                {
+                    return i + 1;
+                }
+            }
+
+            escaped = false;
+        }
+
+        return jsonEnd > 0 ? jsonEnd : 0;
+    }
+
+    private async Task HandleScreenViewFrameBinaryAsync(byte[] jpegData, string? sourceDeviceId, CancellationToken cancellationToken)
+    {
+        if (jpegData == null || jpegData.Length == 0)
+        {
+            AutomatonDebug.LogError("[MasterServerService] HandleScreenViewFrameBinaryAsync: jpegData is null or empty");
+            return;
+        }
+
+        AutomatonDebug.Log($"[MasterServerService] HandleScreenViewFrameBinaryAsync: received {jpegData.Length} bytes from {sourceDeviceId}");
+
+        var args = new ScreenFrameReceivedEventArgs
+        {
+            JpegData = jpegData,
+            SourceDeviceId = sourceDeviceId ?? string.Empty,
+            TimestampUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        };
+
+        ScreenFrameReceived?.Invoke(this, args);
+    }
+}

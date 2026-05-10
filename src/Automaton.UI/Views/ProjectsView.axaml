@@ -1,0 +1,203 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:models="using:Automaton.UI.Models"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:converters="using:Automaton.UI.Converters"
+             x:Class="Automaton.UI.Views.ProjectsView"
+             x:Name="ProjectsRoot">
+
+    <Grid RowDefinitions="Auto,*" Margin="24">
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Spacing="16" Margin="0,0,0,24">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Spacing="4">
+                    <TextBlock Text="{Binding Title}"
+                               FontSize="28"
+                               FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Text="{Binding Subtitle}"
+                               FontSize="14"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Command="{Binding AddProjectCommand}"
+                        IsVisible="{Binding CanAddProject}"
+                        Background="{StaticResource AccentPrimaryBrush}"
+                        Foreground="White"
+                        Padding="16,8"
+                        CornerRadius="6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <PathIcon Data="{x:Static shared:UiIcons.Add}"
+                                  Width="16"
+                                  Height="16"
+                                  Foreground="White"/>
+                        <TextBlock Text="Add Project" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </StackPanel>
+
+        <!-- Projects List -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding DisplayedProjects}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type models:Project}">
+                        <Border Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="16"
+                                Margin="0,0,0,12"
+                                HorizontalAlignment="Stretch">
+                            <Expander IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
+                                      Background="{StaticResource TransparentBrush}"
+                                      HorizontalAlignment="Stretch">
+                                <Expander.Header>
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto"
+                                          Tapped="OnProjectHeaderTapped">
+                                        <PathIcon Grid.Column="0"
+                                                  Data="{x:Static shared:UiIcons.Projects}"
+                                                  Width="20"
+                                                  Height="20"
+                                                  VerticalAlignment="Center"
+                                                  Margin="8,0,16,0"
+                                                  Foreground="{StaticResource AccentPrimaryBrush}"/>
+
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="{Binding Name}"
+                                                       FontSize="16"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                                            <TextBlock Text="{Binding FolderPath}"
+                                                       FontSize="12"
+                                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+
+                                        <Border Grid.Column="2"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                CornerRadius="4"
+                                                Padding="8,4"
+                                                Margin="8,0">
+                                            <TextBlock FontSize="12" Foreground="{StaticResource TextSecondaryBrush}">
+                                                <Run Text="{Binding Threads.Count, Mode=OneWay}"/>
+                                                <Run Text=" threads"/>
+                                            </TextBlock>
+                                        </Border>
+
+                                        <Button Grid.Column="3"
+                                                Command="{Binding $parent[UserControl].DataContext.RemoveProjectCommand}"
+                                                CommandParameter="{Binding}"
+                                                IsVisible="{Binding $parent[UserControl].DataContext.CanRemoveProject}"
+                                                Background="{StaticResource TransparentBrush}"
+                                                ToolTip.Tip="Remove Project"
+                                                Padding="8">
+                                            <PathIcon Data="{x:Static shared:UiIcons.Delete}"
+                                                      Width="14"
+                                                      Height="14"
+                                                      Foreground="{StaticResource TextTertiaryBrush}"/>
+                                        </Button>
+                                    </Grid>
+                                </Expander.Header>
+
+                                <StackPanel Spacing="8" Margin="20,12,0,0">
+                                    <Button Command="{Binding $parent[UserControl].DataContext.SelectProjectAndAddThreadCommand}"
+                                            CommandParameter="{Binding}"
+                                            IsVisible="{Binding $parent[UserControl].DataContext.CanAddThread}"
+                                            Background="{StaticResource BgTertiaryBrush}"
+                                            Padding="12,8"
+                                            CornerRadius="4"
+                                            HorizontalAlignment="Left">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <PathIcon Data="{x:Static shared:UiIcons.Add}"
+                                                      Width="12"
+                                                      Height="12"
+                                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                                            <TextBlock Text="New Thread"
+                                                       FontSize="12"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Button>
+
+                                    <ItemsControl ItemsSource="{Binding Threads}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type models:ChatThread}">
+                                                <Border Background="{StaticResource BgSecondaryBrush}"
+                                                        CornerRadius="4"
+                                                        Padding="12,8"
+                                                        Margin="0,4,0,0"
+                                                        Cursor="Hand">
+                                                    <Grid ColumnDefinitions="*,Auto,Auto">
+                                                        <Button Grid.Column="0"
+                                                                Command="{Binding $parent[UserControl].DataContext.SelectThreadCommand}"
+                                                                CommandParameter="{Binding}"
+                                                                Background="{StaticResource TransparentBrush}"
+                                                                HorizontalAlignment="Left">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <PathIcon Data="{x:Static shared:UiIcons.Chat}"
+                                                                          Width="14"
+                                                                          Height="14"
+                                                                          Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                                <TextBlock Text="{Binding Name}"
+                                                                           FontSize="13"
+                                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                            </StackPanel>
+                                                        </Button>
+
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding LastModifiedAt, StringFormat='{}{0:MMM dd, HH:mm}'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   Margin="8,0"/>
+
+                                                        <Button Grid.Column="2"
+                                                                Command="{Binding $parent[UserControl].DataContext.RemoveThreadCommand}"
+                                                                CommandParameter="{Binding}"
+                                                                IsVisible="{Binding $parent[UserControl].DataContext.CanRemoveThread}"
+                                                                Background="{StaticResource TransparentBrush}"
+                                                                Padding="4"
+                                                                ToolTip.Tip="Remove Thread">
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Delete}"
+                                                                      Width="12"
+                                                                      Height="12"
+                                                                      Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        </Button>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Expander>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <!-- Empty State -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding HasProjects, Converter={StaticResource InverseBoolConverter}}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+            <StackPanel Spacing="16" HorizontalAlignment="Center">
+                <PathIcon Data="{x:Static shared:UiIcons.Projects}"
+                          Width="64"
+                          Height="64"
+                          Foreground="{StaticResource TextTertiaryBrush}"
+                          HorizontalAlignment="Center"/>
+                <TextBlock Text="No Projects Yet"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           HorizontalAlignment="Center"/>
+                <TextBlock Text="Click 'Add Project' to select a folder for your first project"
+                           FontSize="14"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

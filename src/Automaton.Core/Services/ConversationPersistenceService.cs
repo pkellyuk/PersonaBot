@@ -1,0 +1,854 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Automaton.Core.Models;
+
+namespace Automaton.Core.Services;
+
+/// <summary>
+/// Service for persisting conversation state to the SQLite database.
+/// Uses normalized schema: metadata in columns, messages in separate table.
+/// </summary>
+public class ConversationPersistenceService
+{
+    private static readonly JsonSerializerOptions MessagePartsJsonOptions = new()
+    {
+        WriteIndented = false,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    private readonly string _stateId;
+    private readonly JsonSerializerOptions _jsonOptions;
+    private readonly string? _projectId;
+
+    /// <summary>
+    /// Event triggered when state is saved.
+    /// </summary>
+    public event Action<ConversationState>? OnStateSaved;
+
+    /// <summary>
+    /// Event triggered when state is loaded.
+    /// </summary>
+    public event Action<ConversationState>? OnStateLoaded;
+
+    /// <summary>
+    /// Creates a new ConversationPersistenceService instance using the centralized home directory path.
+    /// </summary>
+    public ConversationPersistenceService()
+    {
+        AutomatonDebug.Log("ConversationPersistenceService: Default constructor entry");
+        _stateId = "desktop_default";
+        _projectId = null;
+        _jsonOptions = new JsonSerializerOptions
+        {
+            WriteIndented = false,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        };
+        AutomatonDebug.Log($"ConversationPersistenceService: Default constructor exit - stateId={_stateId}");
+    }
+
+    /// <summary>
+    /// Creates a new ConversationPersistenceService instance for project-specific conversation state.
+    /// </summary>
+    /// <param name="stateId">Unique identifier for this conversation state. For project threads, use a unique per-thread value like thread.StateFilePath ("projects/{projectId}/{threadId}.json").</param>
+    /// <param name="projectId">Optional project ID to associate with the state (e.g., the project folder path).</param>
+    public ConversationPersistenceService(string stateId, string? projectId = null)
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService: Constructor entry - stateId={stateId}, projectId={projectId}");
+        _stateId = stateId;
+        _projectId = projectId;
+        _jsonOptions = new JsonSerializerOptions
+        {
+            WriteIndented = false,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        };
+        AutomatonDebug.Log("ConversationPersistenceService: Constructor exit");
+    }
+
+    /// <summary>
+    /// Saves the conversation state to the database (legacy full-replace method).
+    /// Prefer UpdateStateAsync() for better performance.
+    /// </summary>
+    /// <param name="state">The conversation state to save.</param>
+    /// <returns>True if save was successful, false otherwise.</returns>
+    public Task<bool> SaveStateAsync(ConversationState state)
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService.SaveStateAsync: Entry - stateId={_stateId}");
+        return Task.Run(() =>
+        {
+            try
+            {
+                var db = ConfigDatabase.Instance;
+                var now = DateTime.UtcNow.ToString("O");
+
+                state.Revision = Math.Max(state.Revision, LoadCurrentRevision(db)) + 1;
+                state.LastSavedAt = DateTimeOffset.UtcNow;
+                state.ProjectId = _projectId;
+                var stateJson = JsonSerializer.Serialize(state, _jsonOptions);
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] SaveStateAsync: Serialized stateJson length={stateJson.Length}, messageCount={state.Messages?.Count ?? 0}");
+
+                if (WouldOverwriteLargeConversationWithTinyState(db, stateJson))
+                {
+                    AutomatonDebug.LogError($"ConversationPersistenceService.SaveStateAsync: Refusing destructive-looking save for stateId={_stateId}");
+                    return false;
+                }
+
+                db.Execute(@"
+                    INSERT INTO ConversationState (Id, ProjectId, ThreadId, State, Revision, CreatedAt, UpdatedAt)
+                    VALUES (@Id, @ProjectId, @ThreadId, @State, @Revision, @CreatedAt, @UpdatedAt)
+                    ON CONFLICT(Id) DO UPDATE SET
+                        ProjectId = excluded.ProjectId,
+                        ThreadId = excluded.ThreadId,
+                        State = excluded.State,
+                        Revision = excluded.Revision,
+                        UpdatedAt = excluded.UpdatedAt",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@ProjectId", _projectId ?? (object)DBNull.Value),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@ThreadId", state.SessionId ?? (object)DBNull.Value),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@State", stateJson),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@Revision", state.Revision),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@CreatedAt", state.LastSavedAt.ToString("O")),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@UpdatedAt", now));
+
+                SaveNormalizedState(db, state, stateJson);
+
+                OnStateSaved?.Invoke(state);
+
+                // Also raise the global system event for cross-service communication
+                SystemEvents.RaiseConversationSaved(_stateId, state);
+
+                AutomatonDebug.Log("ConversationPersistenceService.SaveStateAsync: Save successful");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"ConversationPersistenceService.SaveStateAsync: Failed - {ex.Message}");
+                Console.Error.WriteLine($"Failed to save conversation state: {ex.Message}");
+                return false;
+            }
+        });
+    }
+
+    /// <summary>
+    /// Updates the conversation state efficiently using the normalized schema.
+    /// Updates metadata columns directly and upserts messages without re-serializing the entire state.
+    /// </summary>
+    /// <param name="state">The conversation state to update.</param>
+    /// <returns>True if update was successful, false otherwise.</returns>
+    public Task<bool> UpdateStateAsync(ConversationState state)
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService.UpdateStateAsync: Entry - stateId={_stateId}");
+        return Task.Run(() =>
+        {
+            try
+            {
+                var db = ConfigDatabase.Instance;
+                var now = DateTime.UtcNow.ToString("O");
+
+                state.Revision = Math.Max(state.Revision, LoadCurrentRevision(db)) + 1;
+                state.LastSavedAt = DateTimeOffset.UtcNow;
+                state.ProjectId = _projectId;
+
+                // First, ensure the row exists (create if not)
+                var existingRow = db.Query("SELECT Id FROM ConversationState WHERE Id = @Id",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId)).FirstOrDefault();
+
+                if (existingRow == null)
+                {
+                    var stateJson = JsonSerializer.Serialize(state, _jsonOptions);
+
+                    // Create initial row with all metadata
+                    db.Execute(@"
+                        INSERT INTO ConversationState (Id, ProjectId, ThreadId, State, SessionId, Agent, Directory, Worktree,
+                            UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled, CollapseThinkingEnabled, CollapseToolCallsEnabled,
+                            SelectedProviderKey, SelectedModelId, CompressionSettings, Revision, CreatedAt, UpdatedAt)
+                        VALUES (@Id, @ProjectId, @ThreadId, @State, @SessionId, @Agent, @Directory, @Worktree,
+                            @UseRolesEnabled, @ShowThinkingEnabled, @ShowToolCallsEnabled, @CollapseThinkingEnabled, @CollapseToolCallsEnabled,
+                            @SelectedProviderKey, @SelectedModelId, @CompressionSettings, @Revision, @CreatedAt, @UpdatedAt)",
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ProjectId", _projectId ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ThreadId", state.SessionId ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@State", stateJson),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@SessionId", state.SessionId ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Agent", state.Agent ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Directory", state.Directory ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Worktree", state.Worktree ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@UseRolesEnabled", state.UseRolesEnabled ? 1 : 0),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ShowThinkingEnabled", state.ShowThinkingEnabled ? 1 : 0),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ShowToolCallsEnabled", state.ShowToolCallsEnabled ? 1 : 0),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@CollapseThinkingEnabled", state.CollapseThinkingEnabled ? 1 : 0),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@CollapseToolCallsEnabled", state.CollapseToolCallsEnabled ? 1 : 0),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@SelectedProviderKey", state.SelectedProviderKey ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@SelectedModelId", state.SelectedModelId ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@CompressionSettings", state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Revision", state.Revision),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@CreatedAt", now),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@UpdatedAt", now));
+
+                    // Insert all messages
+                    if (state.Messages != null && state.Messages.Count > 0)
+                    {
+                        var msgDicts = ConvertMessagesToDictionaries(state.Messages);
+                        db.ReplaceConversationMessages(_stateId, msgDicts);
+                    }
+
+                    PruneNormalizedMessagesToState(db, state);
+                }
+                else
+                {
+                    // Update metadata columns only
+                    db.UpdateConversationStateMetadata(
+                        _stateId,
+                        sessionId: state.SessionId,
+                        agent: state.Agent,
+                        directory: state.Directory,
+                        worktree: state.Worktree,
+                        useRolesEnabled: state.UseRolesEnabled,
+                        showThinkingEnabled: state.ShowThinkingEnabled,
+                        showToolCallsEnabled: state.ShowToolCallsEnabled,
+                        collapseThinkingEnabled: state.CollapseThinkingEnabled,
+                        collapseToolCallsEnabled: state.CollapseToolCallsEnabled,
+                        selectedProviderKey: state.SelectedProviderKey,
+                        selectedModelId: state.SelectedModelId,
+                        compressionSettingsJson: state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : null,
+                        projectId: _projectId,
+                        threadId: state.SessionId,
+                        revision: state.Revision);
+
+                    // Upsert every message, not just brand-new IDs. Streaming can create
+                    // placeholder assistant rows before tool-call parts are attached; those
+                    // existing rows must be refreshed so later model requests see tool_calls
+                    // and matching tool outputs instead of assistant prose alone.
+                    if (state.Messages != null && state.Messages.Count > 0)
+                    {
+                        db.ReplaceConversationMessages(_stateId, ConvertMessagesToDictionaries(state.Messages));
+                    }
+
+                    PruneNormalizedMessagesToState(db, state);
+                }
+
+                OnStateSaved?.Invoke(state);
+                SystemEvents.RaiseConversationSaved(_stateId, state);
+
+                AutomatonDebug.Log($"ConversationPersistenceService.UpdateStateAsync: Update successful");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"ConversationPersistenceService.UpdateStateAsync: Failed - {ex.Message}");
+                Console.Error.WriteLine($"Failed to update conversation state: {ex.Message}");
+                return false;
+            }
+        });
+    }
+
+    private void SaveNormalizedState(ConfigDatabase db, ConversationState state, string stateJson)
+    {
+        db.UpdateConversationStateMetadata(
+            _stateId,
+            sessionId: state.SessionId,
+            agent: state.Agent,
+            directory: state.Directory,
+            worktree: state.Worktree,
+            useRolesEnabled: state.UseRolesEnabled,
+            showThinkingEnabled: state.ShowThinkingEnabled,
+            showToolCallsEnabled: state.ShowToolCallsEnabled,
+            collapseThinkingEnabled: state.CollapseThinkingEnabled,
+            collapseToolCallsEnabled: state.CollapseToolCallsEnabled,
+            selectedProviderKey: state.SelectedProviderKey,
+            selectedModelId: state.SelectedModelId,
+            compressionSettingsJson: state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : null,
+            projectId: _projectId,
+            threadId: state.SessionId,
+            revision: state.Revision);
+
+        if (state.Messages is { Count: > 0 })
+        {
+            db.ReplaceConversationMessages(_stateId, ConvertMessagesToDictionaries(state.Messages));
+        }
+
+        PruneNormalizedMessagesToState(db, state);
+    }
+
+    private void PruneNormalizedMessagesToState(ConfigDatabase db, ConversationState state)
+    {
+        db.PruneConversationMessagesExcept(
+            _stateId,
+            state.Messages?
+                .Select(message => message.Id ?? string.Empty)
+                .Where(id => !string.IsNullOrWhiteSpace(id)) ?? []);
+    }
+
+    private static List<Dictionary<string, object?>> ConvertMessagesToDictionaries(List<Automaton.Core.Interfaces.Message> messages)
+    {
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessagesToDictionaries: Entry - {messages?.Count ?? 0} messages");
+        var result = new List<Dictionary<string, object?>>();
+        foreach (var msg in messages)
+        {
+            var partsJson = msg.Parts != null ? JsonSerializer.Serialize(msg.Parts, MessagePartsJsonOptions) : null;
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessagesToDictionaries: msg role={msg.Role}, contentLen={msg.Content?.Length ?? 0}, partsCount={msg.Parts?.Count ?? 0}, partsJsonLen={partsJson?.Length ?? 0}");
+            result.Add(new Dictionary<string, object?>
+            {
+                ["Id"] = Guid.NewGuid().ToString(),
+                ["messageId"] = msg.Id,
+                ["role"] = msg.Role,
+                ["content"] = msg.Content,
+                ["parts"] = partsJson
+            });
+        }
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessagesToDictionaries: Exit - {result.Count} dicts");
+        return result;
+    }
+
+    private bool WouldOverwriteLargeConversationWithTinyState(ConfigDatabase db, string newStateJson)
+    {
+        var row = db.Query("SELECT State FROM ConversationState WHERE Id = @Id",
+            new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId))
+            .FirstOrDefault();
+
+        if (row == null || row["State"] is not string existingStateJson || string.IsNullOrWhiteSpace(existingStateJson))
+        {
+            return false;
+        }
+
+        var existingMessageCount = TryGetMessageCount(existingStateJson);
+        var newMessageCount = TryGetMessageCount(newStateJson);
+
+        if (!existingMessageCount.HasValue || !newMessageCount.HasValue)
+        {
+            return false;
+        }
+
+        return existingMessageCount.Value > 20 &&
+               newMessageCount.Value <= 2 &&
+               existingStateJson.Length > newStateJson.Length * 3;
+    }
+
+    private static int? TryGetMessageCount(string stateJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(stateJson);
+            if (!document.RootElement.TryGetProperty("messages", out var messages) &&
+                !document.RootElement.TryGetProperty("Messages", out messages))
+            {
+                return null;
+            }
+
+            return messages.ValueKind == JsonValueKind.Array ? messages.GetArrayLength() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Loads the conversation state from the database.
+    /// Prefers normalized schema, falls back to JSON blob for backward compatibility.
+    /// </summary>
+    /// <returns>The loaded conversation state, or null if no state exists.</returns>
+    public Task<ConversationState?> LoadStateAsync()
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService.LoadStateAsync: Entry - stateId={_stateId}");
+        return Task.Run(() =>
+        {
+            try
+            {
+                var db = ConfigDatabase.Instance;
+
+                // Try loading from normalized schema first
+                var metadata = db.LoadConversationStateMetadata(_stateId);
+                if (metadata != null)
+                {
+                    var state = new ConversationState
+                    {
+                        SessionId = metadata.ContainsKey("SessionId") ? metadata["SessionId"]?.ToString() ?? "" : "",
+                        Agent = metadata.ContainsKey("Agent") ? metadata["Agent"]?.ToString() ?? "" : "",
+                        Directory = metadata.ContainsKey("Directory") ? metadata["Directory"]?.ToString() ?? "" : "",
+                        Worktree = metadata.ContainsKey("Worktree") ? metadata["Worktree"]?.ToString() ?? "" : "",
+                        ProjectId = metadata.ContainsKey("ProjectId") ? metadata["ProjectId"]?.ToString() : null,
+                        UseRolesEnabled = metadata.ContainsKey("UseRolesEnabled") && Convert.ToInt32(metadata["UseRolesEnabled"]) == 1,
+                        ShowThinkingEnabled = ReadMetadataBool(metadata, "ShowThinkingEnabled", defaultValue: true),
+                        ShowToolCallsEnabled = ReadMetadataBool(metadata, "ShowToolCallsEnabled", defaultValue: true),
+                        CollapseThinkingEnabled = metadata.ContainsKey("CollapseThinkingEnabled") && Convert.ToInt32(metadata["CollapseThinkingEnabled"]) == 1,
+                        CollapseToolCallsEnabled = metadata.ContainsKey("CollapseToolCallsEnabled") && Convert.ToInt32(metadata["CollapseToolCallsEnabled"]) == 1,
+                        SelectedProviderKey = metadata.ContainsKey("SelectedProviderKey") ? metadata["SelectedProviderKey"]?.ToString() : null,
+                        SelectedModelId = metadata.ContainsKey("SelectedModelId") ? metadata["SelectedModelId"]?.ToString() : null,
+                        Revision = ReadMetadataLong(metadata, "Revision"),
+                        LastSavedAt = ReadMetadataDateTimeOffset(metadata, "UpdatedAt"),
+                        Version = 1
+                    };
+
+                    // Load compression settings if present
+                    if (metadata.ContainsKey("CompressionSettings") && metadata["CompressionSettings"] is string compJson && !string.IsNullOrEmpty(compJson))
+                    {
+                        try
+                        {
+                            state.CompressionSettings = JsonSerializer.Deserialize<ConversationCompressionSettings>(compJson, _jsonOptions);
+                        }
+                        catch (Exception ex)
+                        {
+                            AutomatonDebug.LogError("Exception in LoadStateAsync(): " + ex.Message + ex.InnerException + ex.StackTrace);
+                        }
+                    }
+
+                    // Load messages from the normalized table
+                    var msgDicts = db.LoadConversationMessages(_stateId);
+                    if ((msgDicts == null || msgDicts.Count == 0) &&
+                        TryLoadLegacyStateWithMessages(db, out var legacyStateWithMessages))
+                    {
+                        if (legacyStateWithMessages == null)
+                        {
+                            throw new InvalidOperationException("Legacy state is null after migration.");
+                        }
+
+                        db.MigrateConversationState(_stateId);
+                        OnStateLoaded?.Invoke(legacyStateWithMessages);
+                        AutomatonDebug.Log($"ConversationPersistenceService.LoadStateAsync: State loaded from legacy JSON because normalized messages were empty");
+                        return legacyStateWithMessages;
+                    }
+
+                    if (msgDicts != null && msgDicts.Count > 0)
+                    {
+                        state.Messages = new List<Automaton.Core.Interfaces.Message>();
+                        foreach (var msgDict in msgDicts)
+                        {
+                            var msgId = msgDict.ContainsKey("MessageId") ? msgDict["MessageId"]?.ToString() ?? Guid.NewGuid().ToString() : Guid.NewGuid().ToString();
+                            var role = msgDict.ContainsKey("Role") ? msgDict["Role"]?.ToString() ?? "unknown" : "unknown";
+                            var content = msgDict.ContainsKey("Content") ? msgDict["Content"]?.ToString() : null;
+                            var partsJson = msgDict.ContainsKey("Parts") ? msgDict["Parts"]?.ToString() : null;
+
+                            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] LoadStateAsync: Loading msg - role={role}, contentLen={content?.Length ?? 0}, partsJsonLen={partsJson?.Length ?? 0}");
+
+                            var parts = new List<Automaton.Core.Interfaces.MessagePart>();
+                            if (!string.IsNullOrEmpty(partsJson))
+                            {
+                                try
+                                {
+                                    parts = JsonSerializer.Deserialize<List<Automaton.Core.Interfaces.MessagePart>>(partsJson, _jsonOptions) ?? [];
+                                    AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] LoadStateAsync: Deserialized {parts.Count} parts for role={role}");
+                                }
+                                catch (Exception ex)
+                                {
+                                    AutomatonDebug.LogError("Exception in LoadStateAsync(): " + ex.Message + ex.InnerException + ex.StackTrace);
+                                }
+                            }
+
+                            state.Messages.Add(new Automaton.Core.Interfaces.Message
+                            {
+                                Id = msgId,
+                                Role = role,
+                                Content = content ?? string.Empty,
+                                Parts = parts
+                            });
+                        }
+                    }
+                    else
+                    {
+                        state.Messages = new List<Automaton.Core.Interfaces.Message>();
+                    }
+
+                    OnStateLoaded?.Invoke(state);
+                    var totalParts = state.Messages.Sum(m => m.Parts?.Count ?? 0);
+                    AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] LoadStateAsync: State loaded from normalized schema with {state.Messages.Count} messages, totalParts={totalParts}");
+                    return state;
+                }
+
+                // Fall back to JSON blob for backward compatibility
+                var row = db.Query("SELECT State FROM ConversationState WHERE Id = @Id",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId))
+                    .FirstOrDefault();
+
+                if (row == null)
+                {
+                    AutomatonDebug.Log("ConversationPersistenceService.LoadStateAsync: No state found");
+                    return null;
+                }
+
+                var json = row["State"] as string;
+                if (string.IsNullOrEmpty(json))
+                {
+                    AutomatonDebug.Log("ConversationPersistenceService.LoadStateAsync: State is null or empty");
+                    return null;
+                }
+
+                // Check if this is a legacy JSON blob that needs migration
+                var legacyState = JsonSerializer.Deserialize<ConversationState>(json, _jsonOptions);
+
+                if (legacyState != null)
+                {
+                    // Migrate to normalized schema for future loads
+                    db.MigrateConversationState(_stateId);
+                    OnStateLoaded?.Invoke(legacyState);
+                    AutomatonDebug.Log($"ConversationPersistenceService.LoadStateAsync: State loaded from JSON blob and migrated");
+                }
+
+                return legacyState;
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"ConversationPersistenceService.LoadStateAsync: Failed - {ex.Message}");
+                return null;
+            }
+        });
+    }
+
+    private bool TryLoadLegacyStateWithMessages(ConfigDatabase db, out ConversationState? state)
+    {
+        state = null;
+
+        var row = db.Query("SELECT State FROM ConversationState WHERE Id = @Id",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId))
+            .FirstOrDefault();
+
+        if (row == null || row["State"] is not string json || string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        try
+        {
+            var legacyState = JsonSerializer.Deserialize<ConversationState>(json, _jsonOptions);
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] TryLoadLegacyStateWithMessages: Deserialized legacy state, messageCount={legacyState?.Messages?.Count ?? 0}");
+            if (legacyState?.Messages is { Count: > 0 })
+            {
+                state = legacyState;
+                return true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Clears the saved conversation state.
+    /// </summary>
+    public void ClearState()
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService.ClearState: Entry - stateId={_stateId}");
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            // Delete messages first (foreign key)
+            db.Execute("DELETE FROM ConversationMessages WHERE StateId = @Id",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId));
+            // Delete state row
+            db.Execute("DELETE FROM ConversationState WHERE Id = @Id",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId));
+            AutomatonDebug.Log("ConversationPersistenceService.ClearState: State cleared");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationPersistenceService.ClearState: Failed - {ex.Message}");
+            Console.Error.WriteLine($"Failed to clear conversation state: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Gets the path to the database file.
+    /// </summary>
+    public string SaveFilePath => ConfigDatabase.Instance.DatabasePath;
+
+    /// <summary>
+    /// Checks if a saved state exists.
+    /// </summary>
+    public bool HasSavedState()
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService.HasSavedState: Entry - stateId={_stateId}");
+        var db = ConfigDatabase.Instance;
+        var result = db.ExecuteScalar<long>("SELECT COUNT(*) FROM ConversationState WHERE Id = @Id",
+            new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId)) > 0;
+        AutomatonDebug.Log($"ConversationPersistenceService.HasSavedState: Exiting - result={result}");
+        return result;
+    }
+
+    // ============================================================================
+    // STREAMING PERSISTENCE - Save incrementally during streaming to prevent data loss
+    // ============================================================================
+
+    /// <summary>
+    /// Tracks the state of a streaming message for incremental persistence.
+    /// </summary>
+    public class StreamingMessageState
+    {
+        public string MessageId { get; set; } = string.Empty;
+        public string Role { get; set; } = string.Empty;
+        public string Content { get; set; } = string.Empty;
+        public int SaveCounter { get; set; } = 0;
+    }
+
+    /// <summary>
+    /// Begins streaming persistence for a new AI response message.
+    /// Creates a placeholder message in the database that will be updated incrementally.
+    /// </summary>
+    /// <param name="messageId">Unique ID for this streaming message</param>
+    /// <param name="role">Message role (usually "assistant")</param>
+    /// <returns>Streaming state tracker, or null on failure</returns>
+    public StreamingMessageState? BeginStreamingAsync(string messageId, string role)
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService.BeginStreamingAsync: Entry - messageId={messageId}, role={role}");
+
+        try
+        {
+            var db = ConfigDatabase.Instance;
+
+            // Create the message row immediately with empty content
+            db.Execute(@"
+                INSERT INTO ConversationMessages (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, CreatedAt)
+                VALUES (@Id, @StateId, @MessageIndex, @MessageId, @Role, @Content, @Parts, @CreatedAt)",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Id", Guid.NewGuid().ToString()),
+                new Microsoft.Data.Sqlite.SqliteParameter("@StateId", _stateId),
+                new Microsoft.Data.Sqlite.SqliteParameter("@MessageIndex", -1), // Will be set properly on finalize
+                new Microsoft.Data.Sqlite.SqliteParameter("@MessageId", messageId),
+                new Microsoft.Data.Sqlite.SqliteParameter("@Role", role),
+                new Microsoft.Data.Sqlite.SqliteParameter("@Content", string.Empty),
+                new Microsoft.Data.Sqlite.SqliteParameter("@Parts", (object)DBNull.Value),
+                new Microsoft.Data.Sqlite.SqliteParameter("@CreatedAt", DateTime.UtcNow.ToString("O")));
+
+            var state = new StreamingMessageState
+            {
+                MessageId = messageId,
+                Role = role,
+                Content = string.Empty,
+                SaveCounter = 0
+            };
+
+            AutomatonDebug.Log($"ConversationPersistenceService.BeginStreamingAsync: Created placeholder for messageId={messageId}");
+            return state;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationPersistenceService.BeginStreamingAsync: Failed to create streaming placeholder - {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Appends a streaming chunk and saves incrementally.
+    /// Saves every N chunks to balance between persistence safety and database load.
+    /// </summary>
+    /// <param name="streamingState">The streaming message state tracker</param>
+    /// <param name="chunk">The new text chunk to append</param>
+    /// <param name="saveEveryNChunks">Save to DB every N chunks (default: 5)</param>
+    /// <returns>True if saved, false otherwise</returns>
+    public bool AppendStreamingChunk(StreamingMessageState streamingState, string chunk, int saveEveryNChunks = 5)
+    {
+        if (streamingState == null || string.IsNullOrEmpty(chunk))
+        {
+            AutomatonDebug.Log($"ConversationPersistenceService.AppendStreamingChunk: Skipped - streamingState={streamingState != null}, chunkLength={chunk?.Length ?? 0}");
+            return false;
+        }
+
+        // Accumulate the content in memory
+        streamingState.Content += chunk;
+        streamingState.SaveCounter++;
+
+        AutomatonDebug.Log($"ConversationPersistenceService.AppendStreamingChunk: chunk={streamingState.SaveCounter}, contentLen={streamingState.Content.Length}, newChunk='{chunk}', willSave={streamingState.SaveCounter % saveEveryNChunks == 0}");
+
+        // Only save to DB every N chunks to avoid excessive writes
+        if (streamingState.SaveCounter % saveEveryNChunks != 0)
+        {
+            return true; // Not saving this chunk, but still accumulating
+        }
+
+        // Update the message content in the database
+        try
+        {
+            var db = ConfigDatabase.Instance;
+
+            db.Execute(@"
+                UPDATE ConversationMessages
+                SET Content = @Content, CreatedAt = @CreatedAt
+                WHERE StateId = @StateId AND MessageId = @MessageId",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Content", streamingState.Content),
+                new Microsoft.Data.Sqlite.SqliteParameter("@CreatedAt", DateTime.UtcNow.ToString("O")),
+                new Microsoft.Data.Sqlite.SqliteParameter("@StateId", _stateId),
+                new Microsoft.Data.Sqlite.SqliteParameter("@MessageId", streamingState.MessageId));
+
+            AutomatonDebug.Log($"ConversationPersistenceService.AppendStreamingChunk: SAVED to DB for messageId={streamingState.MessageId}, totalLength={streamingState.Content.Length}");
+            SystemEvents.RaiseConversationStreamingUpdated(new ConversationStreamingEventInfo(
+                _stateId,
+                streamingState.MessageId,
+                streamingState.Role,
+                streamingState.Content,
+                chunk,
+                IsFinal: false));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationPersistenceService.AppendStreamingChunk: DB save failed for messageId={streamingState.MessageId} - {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Finalizes a streaming message - sets the final content and proper message index.
+    /// </summary>
+    /// <param name="streamingState">The streaming message state tracker</param>
+    /// <param name="finalContent">The final accumulated content</param>
+    /// <param name="messageIndex">The index position for this message</param>
+    /// <param name="parts">Optional message parts</param>
+    /// <returns>True if finalized successfully</returns>
+    public bool FinalizeStreamingMessage(StreamingMessageState streamingState, string finalContent, int messageIndex, List<Automaton.Core.Interfaces.MessagePart>? parts = null)
+    {
+        if (streamingState == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            var partsJson = parts != null ? JsonSerializer.Serialize(parts, _jsonOptions) : null;
+
+            // Update with final content and proper index
+            db.Execute(@"
+                UPDATE ConversationMessages
+                SET Content = @Content, MessageIndex = @MessageIndex, Parts = @Parts, CreatedAt = @CreatedAt
+                WHERE StateId = @StateId AND MessageId = @MessageId",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Content", finalContent),
+                new Microsoft.Data.Sqlite.SqliteParameter("@MessageIndex", messageIndex),
+                new Microsoft.Data.Sqlite.SqliteParameter("@Parts", partsJson ?? (object)DBNull.Value),
+                new Microsoft.Data.Sqlite.SqliteParameter("@CreatedAt", DateTime.UtcNow.ToString("O")),
+                new Microsoft.Data.Sqlite.SqliteParameter("@StateId", _stateId),
+                new Microsoft.Data.Sqlite.SqliteParameter("@MessageId", streamingState.MessageId));
+
+            AutomatonDebug.Log($"ConversationPersistenceService.FinalizeStreamingMessage: Finalized messageId={streamingState.MessageId} (length: {finalContent.Length})");
+            SystemEvents.RaiseConversationStreamingUpdated(new ConversationStreamingEventInfo(
+                _stateId,
+                streamingState.MessageId,
+                streamingState.Role,
+                finalContent,
+                string.Empty,
+                IsFinal: true));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationPersistenceService.FinalizeStreamingMessage: Failed to finalize - {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Removes a streaming placeholder when streaming fails or is interrupted.
+    /// Prevents orphaned placeholder rows from accumulating.
+    /// </summary>
+    /// <param name="messageId">The message ID of the placeholder to remove</param>
+    /// <returns>True if cleanup succeeded or placeholder didn't exist, false on error</returns>
+    public bool CleanupStreamingPlaceholder(string messageId)
+    {
+        if (string.IsNullOrEmpty(messageId))
+        {
+            return false;
+        }
+
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            db.Execute(@"
+                DELETE FROM ConversationMessages
+                WHERE StateId = @StateId AND MessageId = @MessageId AND MessageIndex = -1",
+                new Microsoft.Data.Sqlite.SqliteParameter("@StateId", _stateId),
+                new Microsoft.Data.Sqlite.SqliteParameter("@MessageId", messageId));
+
+            AutomatonDebug.Log($"ConversationPersistenceService.CleanupStreamingPlaceholder: Removed placeholder messageId={messageId}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationPersistenceService.CleanupStreamingPlaceholder: Failed - {ex.Message}");
+            return false;
+        }
+    }
+
+    private static bool ReadMetadataBool(Dictionary<string, object?> metadata, string key, bool defaultValue = false)
+    {
+        if (!metadata.TryGetValue(key, out var raw) || raw == null || raw == DBNull.Value)
+        {
+            return defaultValue;
+        }
+
+        return Convert.ToInt32(raw) == 1;
+    }
+
+    private long LoadCurrentRevision(ConfigDatabase db)
+    {
+        var metadata = db.LoadConversationStateMetadata(_stateId);
+        return metadata == null ? 0 : ReadMetadataLong(metadata, "Revision");
+    }
+
+    private static long ReadMetadataLong(Dictionary<string, object?> metadata, string key)
+    {
+        if (!metadata.TryGetValue(key, out var raw) || raw == null || raw == DBNull.Value)
+        {
+            return 0;
+        }
+
+        return raw switch
+        {
+            long longValue => longValue,
+            int intValue => intValue,
+            _ when long.TryParse(raw.ToString(), out var parsed) => parsed,
+            _ => 0
+        };
+    }
+
+    private static DateTimeOffset ReadMetadataDateTimeOffset(Dictionary<string, object?> metadata, string key)
+    {
+        if (!metadata.TryGetValue(key, out var raw) ||
+            raw == null ||
+            raw == DBNull.Value ||
+            !DateTimeOffset.TryParse(raw.ToString(), out var parsed))
+        {
+            return DateTimeOffset.UtcNow;
+        }
+
+        return parsed;
+    }
+
+    /// <summary>
+    /// Updates the conversation state metadata and timestamps (lightweight update).
+    /// </summary>
+    public bool UpdateMetadataOnly(ConversationState state)
+    {
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            state.Revision = Math.Max(state.Revision, LoadCurrentRevision(db)) + 1;
+
+            db.UpdateConversationStateMetadata(
+                _stateId,
+                sessionId: state.SessionId,
+                agent: state.Agent,
+                directory: state.Directory,
+                worktree: state.Worktree,
+                useRolesEnabled: state.UseRolesEnabled,
+                showThinkingEnabled: state.ShowThinkingEnabled,
+                showToolCallsEnabled: state.ShowToolCallsEnabled,
+                collapseThinkingEnabled: state.CollapseThinkingEnabled,
+                collapseToolCallsEnabled: state.CollapseToolCallsEnabled,
+                selectedProviderKey: state.SelectedProviderKey,
+                selectedModelId: state.SelectedModelId,
+                compressionSettingsJson: state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : null,
+                projectId: _projectId,
+                threadId: state.SessionId,
+                revision: state.Revision);
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationPersistenceService.UpdateMetadataOnly: Failed - {ex.Message}");
+            return false;
+        }
+    }
+
+    }

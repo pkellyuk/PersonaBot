@@ -1,0 +1,757 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="using:Automaton.Tools.Tools"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:views="using:Automaton.UI.Views"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="600"
+             x:Class="Automaton.UI.Views.GoalsView"
+             x:Name="GoalsRoot"
+             xmlns:converters="using:Automaton.UI.Converters">
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,15">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="15">
+                    <PathIcon Data="{x:Static shared:UiIcons.Goals}"
+                              Width="24"
+                              Height="24"
+                              Foreground="{StaticResource AccentPrimaryBrush}"/>
+                    <TextBlock Text="Goals Board"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <Border Background="{StaticResource BgTertiaryBrush}"
+                            CornerRadius="12"
+                            Padding="10,4"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding TotalGoals, StringFormat='{}{0} goals'}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+                    <Button Command="{Binding NewGoalCommand}"
+                            Background="{StaticResource AccentPrimaryBrush}"
+                            Padding="12,8"
+                            CornerRadius="6">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Add}"
+                                      Width="14"
+                                      Height="14"
+                                      Foreground="White"/>
+                            <TextBlock Text="New Goal"
+                                       FontSize="13"
+                                       Foreground="White"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{Binding RefreshCommand}"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            Padding="12,8"
+                            CornerRadius="6">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Refresh}"
+                                      Width="14"
+                                      Height="14"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <TextBlock Text="Refresh"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Kanban Board -->
+        <ScrollViewer Grid.Row="1"
+                      HorizontalScrollBarVisibility="Auto"
+                      VerticalScrollBarVisibility="Disabled"
+                      Background="{StaticResource BgPrimaryBrush}">
+            <Grid ColumnDefinitions="*,*,*,*"
+                  MinWidth="1200"
+                  Margin="15">
+                <!-- Backlog Column -->
+                <Border Grid.Column="0"
+                        Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Margin="0,0,10,0">
+                    <Grid RowDefinitions="Auto,*">
+                        <!-- Column Header -->
+                        <Border Grid.Row="0"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="8,8,0,0"
+                                Padding="15,12">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                                    <Ellipse Width="10" Height="10" Fill="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Text="Backlog"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                </StackPanel>
+                                <Border Grid.Column="1"
+                                        Background="{StaticResource BgSecondaryBrush}"
+                                        CornerRadius="10"
+                                        Padding="8,2"
+                                        MinWidth="24"
+                                        HorizontalAlignment="Center">
+                                    <TextBlock Text="{Binding BacklogGoals.Count}"
+                                               FontSize="12"
+                                               HorizontalAlignment="Center"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <!-- Cards -->
+                        <ScrollViewer x:Name="BacklogColumnDropZone"
+                                      Grid.Row="1"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Margin="10"
+                                      DragDrop.AllowDrop="True"
+                                      DragDrop.DragOver="OnColumnDragOver"
+                                      DragDrop.DragEnter="OnColumnDragEnter"
+                                      DragDrop.DragLeave="OnColumnDragLeave"
+                                      DragDrop.Drop="OnColumnDrop">
+                            <ItemsControl ItemsSource="{Binding BacklogGoals}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type models:ProjectGoal}">
+                                        <Border Background="{StaticResource BgCardBrush}"
+                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Margin="0,0,0,10"
+                                                Padding="12"
+                                                Width="250"
+                                                MinHeight="140"
+                                                MaxHeight="140"
+                                                Cursor="Hand"
+                                                PointerPressed="OnGoalCardPointerPressed"
+                                                PointerMoved="OnGoalCardPointerMoved">
+                                            <Border.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="New Goal" Command="{Binding $parent[UserControl].DataContext.NewGoalCommand}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Add}" Width="14" Height="14"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="Edit" Command="{Binding $parent[UserControl].DataContext.EditGoalCommand}" CommandParameter="{Binding}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Settings}" Width="14" Height="14"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <Separator/>
+                                                    <MenuItem Header="Delete" Command="{Binding $parent[UserControl].DataContext.DeleteGoalCommand}" CommandParameter="{Binding}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Delete}" Width="14" Height="14" Foreground="{StaticResource ErrorBrush}"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                </ContextMenu>
+                                            </Border.ContextMenu>
+                                            <StackPanel Spacing="6">
+                                                <!-- Goal Title -->
+                                                <TextBlock Text="{Binding Description}"
+                                                           FontSize="13"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           MaxLines="2"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Height="34"/>
+                                                <!-- Working Folder -->
+                                                <TextBlock Text="{Binding WorkingFolder}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Height="16"/>
+                                                <!-- Metadata Row -->
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <!-- Success Criteria Count -->
+                                                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                                                IsVisible="{Binding SuccessCriteria.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Check}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <TextBlock Text="{Binding SuccessCriteria.Count, StringFormat='{}{0} criteria'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                    </StackPanel>
+                                                    <!-- Milestones Count -->
+                                                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                                                IsVisible="{Binding Milestones.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Flag}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <TextBlock Text="{Binding Milestones.Count, StringFormat='{}{0} milestones'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <!-- Date -->
+                                                <TextBlock Text="{Binding UpdatedAt, StringFormat='Updated: {0:MMM dd, yyyy}'}"
+                                                           FontSize="10"
+                                                           Foreground="{StaticResource TextDim}"/>
+                                                <!-- Action Buttons -->
+                                                <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,4,0,0">
+                                                    <Button Command="{Binding $parent[UserControl].DataContext.MoveToActiveCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            Background="{StaticResource BgTertiaryBrush}"
+                                                            Padding="6,3"
+                                                            CornerRadius="4"
+                                                            ToolTip.Tip="Move to Active">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Active}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                    </Button>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+                
+                <!-- Active Column -->
+                <Border Grid.Column="1"
+                        Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Margin="0,0,10,0">
+                    <Grid RowDefinitions="Auto,*">
+                        <!-- Column Header -->
+                        <Border Grid.Row="0"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="8,8,0,0"
+                                Padding="15,12">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                                    <Ellipse Width="10" Height="10" Fill="{StaticResource AccentPrimaryBrush}"/>
+                                    <TextBlock Text="Active"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                </StackPanel>
+                                <Border Grid.Column="1"
+                                        Background="{StaticResource BgSecondaryBrush}"
+                                        CornerRadius="10"
+                                        Padding="8,2"
+                                        MinWidth="24"
+                                        HorizontalAlignment="Center">
+                                    <TextBlock Text="{Binding ActiveGoals.Count}"
+                                               FontSize="12"
+                                               HorizontalAlignment="Center"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <!-- Cards -->
+                        <ScrollViewer x:Name="ActiveColumnDropZone"
+                                      Grid.Row="1"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Margin="10"
+                                      DragDrop.AllowDrop="True"
+                                      DragDrop.DragOver="OnColumnDragOver"
+                                      DragDrop.DragEnter="OnColumnDragEnter"
+                                      DragDrop.DragLeave="OnColumnDragLeave"
+                                      DragDrop.Drop="OnColumnDrop">
+                            <ItemsControl ItemsSource="{Binding ActiveGoals}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type models:ProjectGoal}">
+                                        <Border Background="{StaticResource BgCardBrush}"
+                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Margin="0,0,0,10"
+                                                Padding="12"
+                                                Width="250"
+                                                MinHeight="140"
+                                                MaxHeight="140"
+                                                Cursor="Hand"
+                                                PointerPressed="OnGoalCardPointerPressed"
+                                                PointerMoved="OnGoalCardPointerMoved">
+                                            <Border.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="New Goal" Command="{Binding $parent[UserControl].DataContext.NewGoalCommand}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Add}" Width="14" Height="14"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="Edit" Command="{Binding $parent[UserControl].DataContext.EditGoalCommand}" CommandParameter="{Binding}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Settings}" Width="14" Height="14"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <Separator/>
+                                                    <MenuItem Header="Delete" Command="{Binding $parent[UserControl].DataContext.DeleteGoalCommand}" CommandParameter="{Binding}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Delete}" Width="14" Height="14" Foreground="{StaticResource ErrorBrush}"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                </ContextMenu>
+                                            </Border.ContextMenu>
+                                            <StackPanel Spacing="6">
+                                                <!-- Goal Title -->
+                                                <TextBlock Text="{Binding Description}"
+                                                           FontSize="13"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           MaxLines="2"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Height="34"/>
+                                                <!-- Working Folder -->
+                                                <TextBlock Text="{Binding WorkingFolder}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Height="16"/>
+                                                <!-- Metadata Row -->
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <!-- Success Criteria Count -->
+                                                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                                                IsVisible="{Binding SuccessCriteria.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Check}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <TextBlock Text="{Binding SuccessCriteria.Count, StringFormat='{}{0} criteria'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                    </StackPanel>
+                                                    <!-- Milestones Count -->
+                                                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                                                IsVisible="{Binding Milestones.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Flag}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <TextBlock Text="{Binding Milestones.Count, StringFormat='{}{0} milestones'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <!-- Date -->
+                                                <TextBlock Text="{Binding UpdatedAt, StringFormat='Updated: {0:MMM dd, yyyy}'}"
+                                                           FontSize="10"
+                                                           Foreground="{StaticResource TextDim}"/>
+                                                <!-- Action Buttons -->
+                                                <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,4,0,0">
+                                                    <Button Command="{Binding $parent[UserControl].DataContext.MoveToBlockedCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            Background="{StaticResource BgTertiaryBrush}"
+                                                            Padding="6,3"
+                                                            CornerRadius="4"
+                                                            ToolTip.Tip="Mark as Blocked">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Blocked}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource WarningBrush}"/>
+                                                    </Button>
+                                                    <Button Command="{Binding $parent[UserControl].DataContext.MoveToCompletedCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            Background="{StaticResource BgTertiaryBrush}"
+                                                            Padding="6,3"
+                                                            CornerRadius="4"
+                                                            ToolTip.Tip="Mark as Completed">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Complete}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource SuccessBrush}"/>
+                                                    </Button>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- Blocked Column -->
+                <Border Grid.Column="2"
+                        Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Margin="5,0,5,0">
+                    <Grid RowDefinitions="Auto,*">
+                        <!-- Column Header -->
+                        <Border Grid.Row="0"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="8,8,0,0"
+                                Padding="15,12">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                                    <Ellipse Width="10" Height="10" Fill="{StaticResource WarningBrush}"/>
+                                    <TextBlock Text="Blocked"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                </StackPanel>
+                                <Border Grid.Column="1"
+                                        Background="{StaticResource BgSecondaryBrush}"
+                                        CornerRadius="10"
+                                        Padding="8,2"
+                                        MinWidth="24"
+                                        HorizontalAlignment="Center">
+                                    <TextBlock Text="{Binding BlockedGoals.Count}"
+                                               FontSize="12"
+                                               HorizontalAlignment="Center"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <!-- Cards -->
+                        <ScrollViewer x:Name="BlockedColumnDropZone"
+                                      Grid.Row="1"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Margin="10"
+                                      DragDrop.AllowDrop="True"
+                                      DragDrop.DragOver="OnColumnDragOver"
+                                      DragDrop.DragEnter="OnColumnDragEnter"
+                                      DragDrop.DragLeave="OnColumnDragLeave"
+                                      DragDrop.Drop="OnColumnDrop">
+                            <ItemsControl ItemsSource="{Binding BlockedGoals}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type models:ProjectGoal}">
+                                        <Border Background="{StaticResource BgCardBrush}"
+                                                BorderBrush="{StaticResource WarningBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Margin="0,0,0,10"
+                                                Padding="12"
+                                                Width="250"
+                                                MinHeight="140"
+                                                MaxHeight="140"
+                                                Cursor="Hand"
+                                                PointerPressed="OnGoalCardPointerPressed"
+                                                PointerMoved="OnGoalCardPointerMoved">
+                                            <Border.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="New Goal" Command="{Binding $parent[UserControl].DataContext.NewGoalCommand}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Add}" Width="14" Height="14"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="Edit" Command="{Binding $parent[UserControl].DataContext.EditGoalCommand}" CommandParameter="{Binding}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Settings}" Width="14" Height="14"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <Separator/>
+                                                    <MenuItem Header="Delete" Command="{Binding $parent[UserControl].DataContext.DeleteGoalCommand}" CommandParameter="{Binding}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Delete}" Width="14" Height="14" Foreground="{StaticResource ErrorBrush}"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                </ContextMenu>
+                                            </Border.ContextMenu>
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Text="{Binding Description}"
+                                                           FontSize="13"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           MaxLines="2"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Height="34"/>
+                                                <TextBlock Text="{Binding WorkingFolder}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                                           TextWrapping="NoWrap"
+                                                           Height="16"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                                                IsVisible="{Binding SuccessCriteria.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Check}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <TextBlock Text="{Binding SuccessCriteria.Count, StringFormat='{}{0} criteria'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                                                IsVisible="{Binding Milestones.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Flag}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <TextBlock Text="{Binding Milestones.Count, StringFormat='{}{0} milestones'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding UpdatedAt, StringFormat='Updated: {0:MMM dd, yyyy}'}"
+                                                           FontSize="10"
+                                                           Foreground="{StaticResource TextDim}"/>
+                                                <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,4,0,0">
+                                                    <Button Command="{Binding $parent[UserControl].DataContext.MoveToActiveCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            Background="{StaticResource BgTertiaryBrush}"
+                                                            Padding="6,3"
+                                                            CornerRadius="4"
+                                                            ToolTip.Tip="Mark as Active">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Active}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                    </Button>
+                                                    <Button Command="{Binding $parent[UserControl].DataContext.MoveToCompletedCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            Background="{StaticResource BgTertiaryBrush}"
+                                                            Padding="6,3"
+                                                            CornerRadius="4"
+                                                            ToolTip.Tip="Mark as Completed">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Complete}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource SuccessBrush}"/>
+                                                    </Button>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- Completed Column -->
+                <Border Grid.Column="3"
+                        Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Margin="10,0,0,0">
+                    <Grid RowDefinitions="Auto,*">
+                        <!-- Column Header -->
+                        <Border Grid.Row="0"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="8,8,0,0"
+                                Padding="15,12">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                                    <Ellipse Width="10" Height="10" Fill="{StaticResource SuccessBrush}"/>
+                                    <TextBlock Text="Completed"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                </StackPanel>
+                                <Border Grid.Column="1"
+                                        Background="{StaticResource BgSecondaryBrush}"
+                                        CornerRadius="10"
+                                        Padding="8,2"
+                                        MinWidth="24"
+                                        HorizontalAlignment="Center">
+                                    <TextBlock Text="{Binding CompletedGoals.Count}"
+                                               FontSize="12"
+                                               HorizontalAlignment="Center"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <!-- Cards -->
+                        <ScrollViewer x:Name="CompletedColumnDropZone"
+                                      Grid.Row="1"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Margin="10"
+                                      DragDrop.AllowDrop="True"
+                                      DragDrop.DragOver="OnColumnDragOver"
+                                      DragDrop.DragEnter="OnColumnDragEnter"
+                                      DragDrop.DragLeave="OnColumnDragLeave"
+                                      DragDrop.Drop="OnColumnDrop">
+                            <ItemsControl ItemsSource="{Binding CompletedGoals}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type models:ProjectGoal}">
+                                        <Border Background="{StaticResource BgCardBrush}"
+                                                BorderBrush="{StaticResource SuccessBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Margin="0,0,0,10"
+                                                Padding="12"
+                                                Width="250"
+                                                MinHeight="140"
+                                                MaxHeight="140"
+                                                Cursor="Hand"
+                                                PointerPressed="OnGoalCardPointerPressed"
+                                                PointerMoved="OnGoalCardPointerMoved"
+                                                Opacity="0.8">
+                                            <Border.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="New Goal" Command="{Binding $parent[UserControl].DataContext.NewGoalCommand}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Add}" Width="14" Height="14"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="Edit" Command="{Binding $parent[UserControl].DataContext.EditGoalCommand}" CommandParameter="{Binding}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Settings}" Width="14" Height="14"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <Separator/>
+                                                    <MenuItem Header="Delete" Command="{Binding $parent[UserControl].DataContext.DeleteGoalCommand}" CommandParameter="{Binding}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Data="{x:Static shared:UiIcons.Delete}" Width="14" Height="14" Foreground="{StaticResource ErrorBrush}"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                </ContextMenu>
+                                            </Border.ContextMenu>
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Text="{Binding Description}"
+                                                           FontSize="13"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           MaxLines="2"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Height="34"/>
+                                                <TextBlock Text="{Binding WorkingFolder}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                                           TextWrapping="NoWrap"
+                                                           Height="16"
+                                                           MaxLines="2"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding WorkingFolder}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                                                IsVisible="{Binding SuccessCriteria.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Check}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <TextBlock Text="{Binding SuccessCriteria.Count, StringFormat='{}{0} criteria'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                                                IsVisible="{Binding Milestones.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Flag}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <TextBlock Text="{Binding Milestones.Count, StringFormat='{}{0} milestones'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding UpdatedAt, StringFormat='Completed: {0:MMM dd, yyyy}'}"
+                                                           FontSize="10"
+                                                           Foreground="{StaticResource TextDim}"/>
+                                                <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,4,0,0">
+                                                    <Button Command="{Binding $parent[UserControl].DataContext.MoveToActiveCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            Background="{StaticResource BgTertiaryBrush}"
+                                                            Padding="6,3"
+                                                            CornerRadius="4"
+                                                            ToolTip.Tip="Reactivate">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Active}"
+                                                                  Width="12"
+                                                                  Height="12"
+                                                                  Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                    </Button>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+        </ScrollViewer>
+        
+        <!-- Dialog Overlay Background (shown when any dialog is open) -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding ShowGoalEditor, FallbackValue=False}"
+                Background="#80000000">
+            <Border IsVisible="{Binding ShowGoalEditor}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <views:GoalEditorDialog DataContext="{Binding EditingGoal}"/>
+            </Border>
+        </Border>
+        
+        <!-- Delete Confirmation Dialog Overlay -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding ShowDeleteConfirm, FallbackValue=False}"
+                Background="#80000000">
+            <Border IsVisible="{Binding ShowDeleteConfirm}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="350">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <StackPanel Spacing="16">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="Delete Goal"
+                                       FontSize="18"
+                                       FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding DeletingGoal.Description}"
+                                       FontSize="14"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+                        
+                        <TextBlock Text="Are you sure you want to delete this goal? This action cannot be undone."
+                                   FontSize="13"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"/>
+                        
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+                            <Button Grid.Column="0"
+                                    Content="Cancel"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    Padding="16,10"
+                                    CornerRadius="6"
+                                    Command="{Binding CancelDeleteCommand}"/>
+                            <Button Grid.Column="1"
+                                    Content="Delete"
+                                    Background="{StaticResource ErrorBrush}"
+                                    Foreground="White"
+                                    Padding="16,10"
+                                    CornerRadius="6"
+                                    Margin="10,0,0,0"
+                                    Command="{Binding ConfirmDeleteCommand}"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Border>
+    </Grid>
+</UserControl>
+

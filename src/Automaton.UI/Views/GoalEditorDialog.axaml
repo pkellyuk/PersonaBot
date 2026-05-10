@@ -1,0 +1,113 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="using:Automaton.Tools.Tools"
+             x:Class="Automaton.UI.Views.GoalEditorDialog"
+             x:DataType="models:ProjectGoal">
+    
+    <Border Background="{StaticResource BgDialogBrush}"
+            CornerRadius="8"
+            Padding="24"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            MinWidth="400"
+            MaxWidth="600">
+        
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="16">
+                <!-- Header -->
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" Spacing="4">
+                        <TextBlock Text="{Binding Id, StringFormat='Goal \{0\}', TargetNullValue='New Goal'}"
+                                   FontSize="20"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <TextBlock Text="Create or edit a goal"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            x:Name="CloseButton"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            Padding="8"
+                            CornerRadius="4"
+                            ToolTip.Tip="Close"
+                            Click="OnCloseClick">
+                        <TextBlock Text="X"
+                                   FontSize="14"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Button>
+                </Grid>
+                
+                <!-- Divider -->
+                <Border Height="1" Background="{StaticResource BorderDividerBrush}"/>
+                
+                <!-- Description -->
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Description"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                    <TextBox Text="{Binding Description}"
+                             FontSize="14"
+                             Foreground="{StaticResource TextPrimaryBrush}"
+                             Background="{StaticResource BgSecondaryBrush}"
+                             BorderThickness="0"
+                             Padding="12"
+                             MinHeight="80"
+                             TextWrapping="Wrap"
+                             AcceptsReturn="True"
+                             Watermark="Enter goal description..."/>
+                </StackPanel>
+                
+                <!-- Working Folder -->
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Working Folder"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                    <TextBox Text="{Binding WorkingFolder}"
+                             FontSize="13"
+                             Foreground="{StaticResource TextHighlightBrush}"
+                             Background="{StaticResource BgSecondaryBrush}"
+                             BorderThickness="0"
+                             Padding="12"
+                             Watermark="Enter working folder path..."/>
+                </StackPanel>
+                
+                <!-- Status -->
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Status"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                    <ComboBox SelectedItem="{Binding Status}"
+                              Background="{StaticResource BgSecondaryBrush}"
+                              BorderThickness="0"
+                              Padding="12,8"
+                              HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="Backlog" Tag="Backlog"/>
+                        <ComboBoxItem Content="Active" Tag="Active"/>
+                        <ComboBoxItem Content="Blocked" Tag="Blocked"/>
+                        <ComboBoxItem Content="Completed" Tag="Completed"/>
+                    </ComboBox>
+                </StackPanel>
+                
+                <!-- Divider -->
+                <Border Height="1" Background="{StaticResource BorderDividerBrush}" Margin="0,8"/>
+                
+                <!-- Action Buttons -->
+                <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+                    <Button Grid.Column="1"
+                            Content="Save Goal"
+                            Background="{StaticResource AccentPrimaryBrush}"
+                            Foreground="White"
+                            Padding="20,10"
+                            CornerRadius="6"
+                            FontWeight="SemiBold"
+                            Click="OnSaveClick"/>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+    </Border>
+</UserControl>

@@ -1,0 +1,106 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             x:Class="Automaton.UI.Views.DeviceSessionView"
+             x:DataType="vm:DeviceSessionViewModel">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="24">
+        <StackPanel Spacing="4">
+            <TextBlock Text="{Binding DeviceName}"
+                       FontSize="22"
+                       FontWeight="Bold"/>
+            <TextBlock Text="{Binding Status}"
+                       Foreground="{StaticResource TextTertiaryBrush}"/>
+            <TextBlock Text="Routed through the master. Commands stay text-only and return bounded output."
+                       Foreground="{StaticResource TextDimBrush}"
+                       FontSize="11"/>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1"
+                      Margin="0,16,0,0"
+                      HorizontalScrollBarVisibility="Auto"
+                      VerticalScrollBarVisibility="Disabled">
+            <StackPanel Orientation="Horizontal"
+                        Spacing="8">
+                <Button Content="Help"
+                        Command="{Binding RunQuickActionCommand}"
+                        CommandParameter="help"
+                        IsEnabled="{Binding HasDeviceSelection}"
+                        CornerRadius="6"/>
+                <Button Content="Device"
+                        Command="{Binding RunQuickActionCommand}"
+                        CommandParameter="device"
+                        IsEnabled="{Binding HasDeviceSelection}"
+                        CornerRadius="6"/>
+                <Button Content="Devices"
+                        Command="{Binding RunQuickActionCommand}"
+                        CommandParameter="devices"
+                        IsEnabled="{Binding HasDeviceSelection}"
+                        CornerRadius="6"/>
+                <Button Content="Projects"
+                        Command="{Binding RunQuickActionCommand}"
+                        CommandParameter="projects"
+                        IsEnabled="{Binding HasDeviceSelection}"
+                        CornerRadius="6"/>
+                <Button Content="Threads"
+                        Command="{Binding RunQuickActionCommand}"
+                        CommandParameter="threads"
+                        IsEnabled="{Binding HasDeviceSelection}"
+                        CornerRadius="6"/>
+                <Button Content="Workspace"
+                        Command="{Binding RunQuickActionCommand}"
+                        CommandParameter="conversation workspace"
+                        IsEnabled="{Binding HasDeviceSelection}"
+                        CornerRadius="6"/>
+                <Button Content="Auto Status"
+                        Command="{Binding RunQuickActionCommand}"
+                        CommandParameter="automation"
+                        IsEnabled="{Binding HasDeviceSelection}"
+                        CornerRadius="6"/>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Border Grid.Row="2"
+                Margin="0,16,0,16"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding Messages}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Margin="0,0,0,8"
+                                    Padding="10"
+                                    CornerRadius="6"
+                                    Background="{StaticResource BgTertiaryBrush}">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="{Binding Direction}"
+                                               FontSize="11"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Text="{Binding Text}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+
+        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBox Text="{Binding InputText}"
+                     Watermark="Try: help, thread &lt;thread&gt;, thread automation &lt;thread&gt; on, cat &lt;path&gt;"
+                     Background="{StaticResource BgPrimaryBrush}"
+                     BorderBrush="{StaticResource BgBorderBrush}"/>
+            <Button Grid.Column="1"
+                    Content="Send"
+                    Command="{Binding SendCommand}"
+                    Background="{StaticResource AccentPrimaryBrush}"
+                    Foreground="{StaticResource WhiteBrush}"
+                    Padding="18,10"
+                    CornerRadius="6"/>
+        </Grid>
+    </Grid>
+</UserControl>

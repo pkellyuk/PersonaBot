@@ -1,0 +1,538 @@
+﻿using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Platform;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Platform;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Automaton.UI.Models;
+using Automaton.UI.ViewModels;
+using Automaton.UI.Views;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Text;
+
+namespace Automaton.UI.Views;
+
+public partial class ChatView : UserControl
+{
+    public static readonly StyledProperty<bool> UseCompactComposerProperty =
+        AvaloniaProperty.Register<ChatView, bool>(nameof(UseCompactComposer));
+
+    private IInputPane? _inputPane;
+    private bool _isRestoringScrollPosition;
+    private long _lastSendButtonPointerPressTick;
+    private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
+
+    public bool UseCompactComposer
+    {
+        get => GetValue(UseCompactComposerProperty);
+        set => SetValue(UseCompactComposerProperty, value);
+    }
+
+    public ChatView()
+    {
+        InitializeComponent();
+        AttachedToVisualTree += OnAttachedToVisualTree;
+        DetachedFromVisualTree += OnDetachedFromVisualTree;
+        DataContextChanged += OnDataContextChanged;
+    }
+
+    private void OnDataContextChanged(object? sender, EventArgs e)
+    {
+        if (ViewModel != null)
+        {
+            ViewModel.ProcessingCompleted -= OnProcessingCompleted;
+            ViewModel.RequestScrollToBottom -= OnRequestScrollToBottom;
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+        
+        if (DataContext is MainWindowViewModel newViewModel)
+        {
+            newViewModel.ProcessingCompleted += OnProcessingCompleted;
+            newViewModel.RequestScrollToBottom += OnRequestScrollToBottom;
+            newViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(MainWindowViewModel.Messages))
+        {
+            return;
+        }
+
+        RestoreScrollPositionForCurrentSession();
+    }
+
+    private void OnProcessingCompleted(object? sender, EventArgs e)
+    {
+        // Focus the appropriate input TextBox after LLM response completes
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            FocusInputTextBox();
+        });
+    }
+
+    private void FocusInputTextBox()
+    {
+        if (UseCompactComposer)
+        {
+            CompactInputTextBox?.Focus();
+        }
+        else
+        {
+            InputTextBox?.Focus();
+        }
+    }
+
+    public void ScrollToBottom()
+    {
+        Dispatcher.UIThread.Post(() => ConversationScroller?.ScrollToEnd(), DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() => ConversationScroller?.ScrollToEnd(), DispatcherPriority.Render);
+    }
+
+    private void OnRequestScrollToBottom(object? sender, EventArgs e)
+    {
+        ScrollToBottom();
+    }
+
+    private void RestoreScrollPositionForCurrentSession()
+    {
+        var viewModel = ViewModel;
+        if (viewModel == null || ConversationScroller == null)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ConversationScroller == null)
+            {
+                return;
+            }
+
+            _isRestoringScrollPosition = true;
+
+            if (viewModel.IsAtBottom)
+            {
+                ConversationScroller.ScrollToEnd();
+            }
+            else
+            {
+                var maxOffset = Math.Max(0, ConversationScroller.Extent.Height - ConversationScroller.Viewport.Height);
+                var targetOffset = Math.Clamp(viewModel.CurrentSessionScrollOffsetY, 0, maxOffset);
+                ConversationScroller.Offset = new Vector(ConversationScroller.Offset.X, targetOffset);
+            }
+
+            Dispatcher.UIThread.Post(() => _isRestoringScrollPosition = false, DispatcherPriority.Background);
+        }, DispatcherPriority.Render);
+    }
+
+    private void OnConversationScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer scrollViewer) return;
+        if (_isRestoringScrollPosition) return;
+
+        var viewModel = ViewModel;
+        if (viewModel == null) return;
+
+        bool isAtBottom = scrollViewer.Offset.Y >= scrollViewer.Extent.Height - scrollViewer.Viewport.Height - 1;
+        bool isAtTop = scrollViewer.Offset.Y <= 1;
+
+        bool hasContentToScroll = scrollViewer.Extent.Height > scrollViewer.Viewport.Height;
+        viewModel.UpdateCurrentSessionScrollState(
+            scrollViewer.Offset.Y,
+            isAtBottom,
+            isAtTop,
+            !isAtBottom && hasContentToScroll,
+            !isAtTop && hasContentToScroll);
+    }
+
+    private void OnScrollDownButtonClick(object? sender, RoutedEventArgs e)
+    {
+        ConversationScroller.ScrollToEnd();
+        ViewModel?.OnRequestScrollToBottom();
+    }
+
+    private void OnScrollUpButtonClick(object? sender, RoutedEventArgs e)
+    {
+        ConversationScroller.ScrollToHome();
+    }
+
+    private void OnInputGotFocus(object? sender, RoutedEventArgs e)
+    {
+        ScrollToBottom();
+    }
+
+    private async void OnLinkClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Avalonia.Controls.Button button || button.CommandParameter is not string rawUrl)
+        {
+            return;
+        }
+
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
+        {
+            return;
+        }
+
+        if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher)
+        {
+            await launcher.LaunchUriAsync(uri);
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo(uri.ToString())
+        {
+            UseShellExecute = true
+        });
+    }
+
+    private async void OnOpenLinksClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.CommandParameter is not ChatMessage message || !message.HasLinks)
+        {
+            return;
+        }
+
+        if (message.Links.Count == 1)
+        {
+            await LaunchUrlAsync(message.Links[0]);
+            return;
+        }
+
+        var contextMenu = new ContextMenu
+        {
+            ItemsSource = BuildLinkMenuItems(message.Links)
+        };
+        contextMenu.Open(button);
+    }
+
+    private void OnOpenToolCallsClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.CommandParameter is not ChatMessage message || !message.HasToolEntries)
+        {
+            return;
+        }
+
+        var owner = TopLevel.GetTopLevel(this) as Window;
+        if (owner != null)
+        {
+            // Desktop: open a separate window
+            var window = ToolCallsPopupWindow.Create(message);
+            window.Show(owner);
+            return;
+        }
+
+        // Android / single-window fallback: use overlay
+        ViewModel?.OpenToolCallsOverlay(message);
+    }
+
+    private void OnNetButtonClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel == null)
+        {
+            return;
+        }
+
+        var owner = TopLevel.GetTopLevel(this) as Window;
+        if (owner != null)
+        {
+            // Desktop: open a separate window
+            var window = NetQueueWindow.Create(ViewModel);
+            window.Show(owner);
+            return;
+        }
+
+        // Android / single-window fallback: use overlay
+        ViewModel.OpenNetQueueOverlay();
+    }
+
+    private static SyslogWindow? _syslogWindow = null;
+
+    private void OnSyslogButtonClick(object? sender, RoutedEventArgs e)
+    {
+        var owner = TopLevel.GetTopLevel(this) as Window;
+        if (owner == null)
+        {
+            ViewModel?.OpenSyslogOverlay();
+            return;
+        }
+
+        if (_syslogWindow == null || !_syslogWindow.IsVisible)
+        {
+            _syslogWindow = new SyslogWindow();
+            _syslogWindow.Closed += (s, args) =>
+            {
+                Core.Services.AutomatonDebug.LogWritten -= _syslogWindow!.AppendLog;
+                _syslogWindow = null;
+            };
+            
+            Core.Services.AutomatonDebug.LogWritten += _syslogWindow.AppendLog;
+            
+            _syslogWindow.Show();
+        }
+        else
+        {
+            // Window already open, bring to front
+            _syslogWindow.Focus();
+        }
+    }
+
+    private void OnSyslogOverlayCloseClick(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.CloseSyslogOverlay();
+    }
+
+    private void OnSyslogOverlayClearClick(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.ClearSyslogOverlay();
+    }
+
+    private void OnSyslogOverlayWrapClick(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.ToggleSyslogOverlayWrap();
+    }
+
+    private void OnLoadOlderMessagesPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (ViewModel == null)
+        {
+            return;
+        }
+
+        ViewModel.LoadOlderMessagesCommand.Execute(null);
+    }
+
+    private async void OnCopyMessageClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.CommandParameter is not ChatMessage message)
+        {
+            return;
+        }
+
+        var text = BuildClipboardText(message);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard != null)
+        {
+            ClipboardExtensions.SetTextAsync(clipboard, text);
+        }
+    }
+
+    private void OnInputKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox textBox) return;
+
+        var viewModel = ViewModel;
+        if (viewModel == null) return;
+
+        if (e.Key == Key.Enter)
+        {
+            if (e.KeyModifiers == KeyModifiers.Control || !viewModel.IsMultiline)
+            {
+                viewModel.SendMessageCommand.Execute(null);
+                textBox.Clear();
+            }
+        }
+        else if (e.Key == Key.Up && textBox.Text?.Length == 0)
+        {
+            viewModel.NavigateInputHistory(-1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Down && textBox.Text?.Length == 0)
+        {
+            viewModel.NavigateInputHistory(1);
+            e.Handled = true;
+        }
+    }
+
+    private void OnSendButtonPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(sender as Control ?? this);
+        if (point.Pointer.Type == PointerType.Mouse && !point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        _lastSendButtonPointerPressTick = Environment.TickCount64;
+        ExecuteSendFromComposer();
+        e.Handled = true;
+    }
+
+    private void OnSendButtonClick(object? sender, RoutedEventArgs e)
+    {
+        if (Environment.TickCount64 - _lastSendButtonPointerPressTick < 500)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        ExecuteSendFromComposer();
+    }
+
+    private void ExecuteSendFromComposer()
+    {
+        var viewModel = ViewModel;
+        if (viewModel == null)
+        {
+            return;
+        }
+
+        var inputTextBox = UseCompactComposer ? CompactInputTextBox : InputTextBox;
+        viewModel.InputText = inputTextBox?.Text ?? viewModel.InputText;
+
+        if (!viewModel.SendMessageCommand.CanExecute(null))
+        {
+            return;
+        }
+
+        viewModel.SendMessageCommand.Execute(null);
+    }
+
+    private void OnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        Console.WriteLine("[ChatView] OnAttachedToVisualTree");
+        
+        var vm = ViewModel;
+        if (vm != null)
+        {
+            Console.WriteLine($"[ChatView] ViewModel attached, Messages count: {vm.Messages.Count}");
+        }
+        
+        if (Avalonia.Application.Current is { } app)
+        {
+            app.ActualThemeVariantChanged += OnActualThemeVariantChanged;
+        }
+
+        RefreshMessageThemeColors();
+
+        var inputPane = TopLevel.GetTopLevel(this)?.PlatformImpl?.TryGetFeature<IInputPane>();
+        if (inputPane == null)
+        {
+            return;
+        }
+
+        _inputPane = inputPane;
+        _inputPane.StateChanged += OnInputPaneStateChanged;
+        ApplyInputPaneInset(_inputPane);
+    }
+
+    private void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (Avalonia.Application.Current is { } app)
+        {
+            app.ActualThemeVariantChanged -= OnActualThemeVariantChanged;
+        }
+
+        if (_inputPane != null)
+        {
+            _inputPane.StateChanged -= OnInputPaneStateChanged;
+            _inputPane = null;
+        }
+
+        RootGrid.Margin = default;
+    }
+
+    private void OnInputPaneStateChanged(object? sender, EventArgs e)
+    {
+        if (_inputPane == null)
+        {
+            return;
+        }
+
+        ApplyInputPaneInset(_inputPane);
+    }
+
+    private void ApplyInputPaneInset(IInputPane inputPane)
+    {
+        var bottomInset = Math.Max(0, inputPane.OccludedRect.Height);
+        RootGrid.Margin = new Thickness(0, 0, 0, bottomInset);
+
+        if (bottomInset > 0)
+        {
+            ScrollToBottom();
+        }
+    }
+
+    private void OnActualThemeVariantChanged(object? sender, EventArgs e)
+    {
+        RefreshMessageThemeColors();
+    }
+
+    private void RefreshMessageThemeColors()
+    {
+        var viewModel = ViewModel;
+        if (viewModel == null)
+        {
+            return;
+        }
+
+        foreach (var message in viewModel.Messages)
+        {
+            message.RefreshThemeColors();
+        }
+    }
+
+    private static string BuildClipboardText(ChatMessage message)
+    {
+        if (!string.IsNullOrWhiteSpace(message.Content))
+        {
+            return message.Content.TrimEnd();
+        }
+
+        if (message.ToolEntries.Count > 0)
+        {
+            return string.Join(
+                Environment.NewLine + Environment.NewLine,
+                message.ToolEntries.Select(entry =>
+                    string.IsNullOrWhiteSpace(entry.Details)
+                        ? entry.Summary
+                        : $"{entry.Summary}{Environment.NewLine}{entry.Details}")).Trim();
+        }
+
+        return string.Empty;
+    }
+
+    private IEnumerable<MenuItem> BuildLinkMenuItems(IEnumerable<string> links)
+    {
+        foreach (var link in links)
+        {
+            var menuItem = new MenuItem
+            {
+                Header = link
+            };
+            menuItem.Click += async (_, _) => await LaunchUrlAsync(link);
+            yield return menuItem;
+        }
+    }
+
+    private async Task LaunchUrlAsync(string rawUrl)
+    {
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
+        {
+            return;
+        }
+
+        if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher)
+        {
+            await launcher.LaunchUriAsync(uri);
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo(uri.ToString())
+        {
+            UseShellExecute = true
+        });
+    }
+}

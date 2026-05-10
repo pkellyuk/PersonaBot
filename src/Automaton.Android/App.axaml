@@ -1,0 +1,30 @@
+﻿<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="using:Automaton.UI.Converters"
+             x:Class="Automaton.Android.App"
+             RequestedThemeVariant="Default">
+   <Application.Resources>
+     <ResourceDictionary>
+         <ResourceDictionary.MergedDictionaries>
+             <ResourceInclude Source="avares://Automaton.UI/Styles/ColorPalette.axaml"/>
+             <ResourceInclude Source="avares://Automaton.UI/Styles/AppStyles.axaml"/>
+         </ResourceDictionary.MergedDictionaries>
+         <converters:InverseBoolConverter x:Key="InverseBoolConverter"/>
+         <converters:ThemeColorConverter x:Key="ThemeColorConverter"/>
+         <converters:BoolAndConverter x:Key="BoolAndConverter"/>
+         <converters:IsNullConverter x:Key="IsNullConverter"/>
+     </ResourceDictionary>
+   </Application.Resources>
+   <Application.Styles>
+     <FluentTheme />
+     <StyleInclude Source="avares://Automaton.UI/Styles/ScrollBarStyles.axaml"/>
+     <Style Selector="ScrollBar[Orientation=Vertical]">
+       <Setter Property="Width" Value="28"/>
+       <Setter Property="MinWidth" Value="28"/>
+     </Style>
+     <Style Selector="ScrollBar[Orientation=Horizontal]">
+       <Setter Property="Height" Value="18"/>
+       <Setter Property="MinHeight" Value="18"/>
+     </Style>
+   </Application.Styles>
+</Application>

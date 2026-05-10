@@ -1,0 +1,2816 @@
+﻿using System.Collections.Concurrent;
+using System.Text.Json;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Microsoft.Data.Sqlite;
+
+namespace Automaton.Core.Services;
+
+public sealed class RemoteSessionService
+{
+    private sealed class PendingRemoteQuery
+    {
+        public required string RemoteDeviceId { get; init; }
+        public required TaskCompletionSource<RemoteCommandResult> Completion { get; init; }
+        public bool RecordInSession { get; init; }
+        public Action<string>? OnChunk { get; init; }
+        public Action<SessionEventBody>? OnEvent { get; init; }
+        public bool IsStreaming { get; init; }
+        public List<string> StreamingChunks { get; init; } = [];
+        public bool StreamingCompleted { get; set; }
+    }
+
+    private readonly object _lock = new();
+    private readonly DeviceIdentityService _deviceIdentityService;
+    private readonly IRemoteCommandHandler _remoteCommandHandler;
+    private readonly IRemoteConversationService? _remoteConversationService;
+    private readonly DeviceTopologyService? _deviceTopologyService;
+    private readonly Dictionary<string, RemoteDeviceSession> _sessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _sessionSequences = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingRemoteQuery> _pendingQueries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<bool>> _pendingPermissionResponses = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> _activeSessionInputCancellations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, byte> _activeGenerationStateIds = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<ConnectionEnvelope> _inboundStateUpdates = new();
+    private readonly object _stateUpdateHistoryLock = new();
+    private readonly List<RemoteSessionQueueSnapshotItem> _stateUpdateHistory = [];
+    private int _stateUpdateProcessorActive;
+    private long _treeSnapshotSequence;
+
+    public RemoteSessionService(
+        DeviceIdentityService deviceIdentityService,
+        IRemoteCommandHandler remoteCommandHandler,
+        IRemoteConversationService? remoteConversationService = null,
+        DeviceTopologyService? deviceTopologyService = null)
+    {
+        AutomatonDebug.Log("RemoteSessionService: Constructor entry");
+        _deviceIdentityService = deviceIdentityService;
+        Assertions.AssertNotNull(_deviceIdentityService, "deviceIdentityService");
+        _remoteCommandHandler = remoteCommandHandler;
+        _remoteConversationService = remoteConversationService;
+        _deviceTopologyService = deviceTopologyService;
+        SystemEvents.OnProjectTreeChanged += PublishCurrentTreeSnapshot;
+        SystemEvents.OnConversationSavedDetailed += OnConversationSavedDetailed;
+        SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
+        SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
+        AutomatonDebug.Log("RemoteSessionService: Constructor exit");
+    }
+
+    public event EventHandler? SessionsChanged;
+    public event EventHandler<string>? SessionChanged;
+    public event EventHandler<string>? OutboundMessageCreated;
+    public event EventHandler<RemoteTreeSnapshotEnvelope>? TreeSnapshotReceived;
+    public event EventHandler<RemoteConversationUpdatedEnvelope>? ConversationUpdatedReceived;
+    
+    // Provider share events
+    public event EventHandler<ProviderShareEventArgs>? ProviderShareSent;
+    public event EventHandler<ProviderShareReceivedEventArgs>? ProviderShareReceived;
+
+    public IReadOnlyList<RemoteDeviceSession> Sessions
+    {
+        get
+        {
+            AutomatonDebug.Log("RemoteSessionService.Sessions: Get entry");
+            lock (_lock)
+            {
+                var result = _sessions.Values
+                    .OrderByDescending(session => session.Messages.LastOrDefault()?.TimestampUtc ?? DateTime.MinValue)
+                    .ToList();
+                AutomatonDebug.Log($"RemoteSessionService.Sessions: Get exit - count={result.Count}");
+                return result;
+            }
+        }
+    }
+
+    public RemoteDeviceSession GetOrCreateSession(string remoteDeviceId, string remoteDeviceName)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.GetOrCreateSession: Entry - remoteDeviceId={remoteDeviceId}");
+        lock (_lock)
+        {
+            if (_sessions.TryGetValue(remoteDeviceId, out var existing))
+            {
+                if (!string.IsNullOrWhiteSpace(remoteDeviceName))
+                {
+                    existing.RemoteDeviceName = remoteDeviceName;
+                }
+
+                var result = Clone(existing);
+                AutomatonDebug.Log($"RemoteSessionService.GetOrCreateSession: Exiting - reused existing session");
+                return result;
+            }
+
+            var created = new RemoteDeviceSession
+            {
+                RemoteDeviceId = remoteDeviceId,
+                RemoteDeviceName = remoteDeviceName,
+                Messages = []
+            };
+            _sessions[remoteDeviceId] = created;
+            RaiseChanged(created.SessionId);
+            var result2 = Clone(created);
+            AutomatonDebug.Log($"RemoteSessionService.GetOrCreateSession: Exiting - created new session");
+            return result2;
+        }
+    }
+
+    public RemoteDeviceSession? GetSessionByRemoteDeviceId(string remoteDeviceId)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.GetSessionByRemoteDeviceId: Entry - remoteDeviceId={remoteDeviceId}");
+        lock (_lock)
+        {
+            var result = _sessions.TryGetValue(remoteDeviceId, out var session) ? Clone(session) : null;
+            AutomatonDebug.Log($"RemoteSessionService.GetSessionByRemoteDeviceId: Exiting - found={result != null}");
+            return result;
+        }
+    }
+
+    public void OpenSession(string remoteDeviceId, string remoteDeviceName)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.OpenSession: Entry - remoteDeviceId={remoteDeviceId}, remoteDeviceName={remoteDeviceName}");
+        Assertions.AssertNotNullOrEmpty(remoteDeviceId, "remoteDeviceId");
+        var identity = _deviceIdentityService.LoadOrCreate();
+        RemoteDeviceSession session;
+        lock (_lock)
+        {
+            if (!_sessions.TryGetValue(remoteDeviceId, out session!))
+            {
+                session = new RemoteDeviceSession
+                {
+                    RemoteDeviceId = remoteDeviceId,
+                    RemoteDeviceName = remoteDeviceName
+                };
+                _sessions[remoteDeviceId] = session;
+            }
+
+            AddMessage(session, "system", $"Opening session with {remoteDeviceName}...");
+        }
+
+        RaiseChanged(session.SessionId);
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionOpen,
+            identity.DeviceId,
+            new SessionOpenBody { Title = $"Remote session with {remoteDeviceName}" },
+            targetDeviceId: remoteDeviceId));
+        AutomatonDebug.Log("RemoteSessionService.OpenSession: Exiting");
+    }
+
+    public void SendInput(string remoteDeviceId, string text)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.SendInput: Entry - remoteDeviceId={remoteDeviceId}");
+        Assertions.AssertNotNullOrEmpty(remoteDeviceId, "remoteDeviceId");
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            AutomatonDebug.Log("RemoteSessionService.SendInput: Exiting - empty text, no-op");
+            return;
+        }
+
+        Assertions.AssertNotNullOrEmpty(remoteDeviceId, "remoteDeviceId");
+        var identity = _deviceIdentityService.LoadOrCreate();
+        RemoteDeviceSession session;
+        lock (_lock)
+        {
+            if (!_sessions.TryGetValue(remoteDeviceId, out session!))
+            {
+                session = new RemoteDeviceSession
+                {
+                    RemoteDeviceId = remoteDeviceId,
+                    RemoteDeviceName = remoteDeviceId
+                };
+                _sessions[remoteDeviceId] = session;
+            }
+
+            AddMessage(session, "outgoing", text.Trim());
+        }
+
+        RaiseChanged(session.SessionId);
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionInput,
+            identity.DeviceId,
+            new SessionInputBody { Text = text.Trim() },
+            targetDeviceId: remoteDeviceId));
+        AutomatonDebug.Log("RemoteSessionService.SendInput: Exiting");
+    }
+
+    public async Task<RemoteCommandResult> QueryAsync(
+        string remoteDeviceId,
+        string remoteDeviceName,
+        string text,
+        bool recordInSession = false,
+        CancellationToken cancellationToken = default)
+    {
+        return await QueryAsync(
+            remoteDeviceId,
+            remoteDeviceName,
+            new SessionInputBody
+            {
+                Kind = SessionInputBody.KindText,
+                Text = text
+            },
+            recordInSession,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RemoteCommandResult> QueryAsync(
+        string remoteDeviceId,
+        string remoteDeviceName,
+        SessionInputBody input,
+        bool recordInSession = false,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.QueryAsync: Entry - remoteDeviceId={remoteDeviceId}, recordInSession={recordInSession}");
+        if (string.IsNullOrWhiteSpace(remoteDeviceId))
+        {
+            throw new ArgumentException("Remote device id is required.", nameof(remoteDeviceId));
+        }
+
+        if (input == null)
+        {
+            throw new ArgumentNullException(nameof(input));
+        }
+
+        var displayText = GetDisplayText(input);
+        if (string.IsNullOrWhiteSpace(displayText))
+        {
+            throw new ArgumentException("Query input is required.", nameof(input));
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+
+        // Local loopback: when the target is this device, handle the query directly
+        // without going through the network transport.  This matches the shortcut
+        // that QueryStreamingAsync already takes, and ensures that local chat
+        // loading (LoadConversationTranscriptAsync) works even when no master is
+        // connected (e.g. on Android in slave mode).
+        if (string.Equals(remoteDeviceId, identity.DeviceId, StringComparison.Ordinal))
+        {
+            var loopbackResult = await HandleSessionInputAsync(input).ConfigureAwait(false);
+            AutomatonDebug.Log($"RemoteSessionService.QueryAsync: Exiting (loopback) - success={loopbackResult.Success}");
+            return loopbackResult;
+        }
+
+        var requestId = Guid.NewGuid().ToString();
+        var completion = new TaskCompletionSource<RemoteCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        lock (_lock)
+        {
+            if (!_sessions.TryGetValue(remoteDeviceId, out var session))
+            {
+                session = new RemoteDeviceSession
+                {
+                    RemoteDeviceId = remoteDeviceId,
+                    RemoteDeviceName = remoteDeviceName
+                };
+                _sessions[remoteDeviceId] = session;
+            }
+            else if (!string.IsNullOrWhiteSpace(remoteDeviceName))
+            {
+                session.RemoteDeviceName = remoteDeviceName;
+            }
+
+            if (recordInSession)
+            {
+                AddMessage(session, "outgoing", displayText);
+            }
+
+            _pendingQueries[requestId] = new PendingRemoteQuery
+            {
+                RemoteDeviceId = remoteDeviceId,
+                Completion = completion,
+                RecordInSession = recordInSession
+            };
+        }
+
+        if (recordInSession)
+        {
+            if (GetSessionByRemoteDeviceId(remoteDeviceId) is { } session)
+            {
+                RaiseChanged(session.SessionId);
+            }
+            else
+            {
+                SessionsChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        using var registration = cancellationToken.Register(() =>
+        {
+            PendingRemoteQuery? pending;
+            lock (_lock)
+            {
+                if (!_pendingQueries.TryGetValue(requestId, out pending))
+                {
+                    return;
+                }
+
+                _pendingQueries.Remove(requestId);
+            }
+
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.SessionCancel,
+                identity.DeviceId,
+                new SessionCancelBody { RequestId = requestId },
+                targetDeviceId: remoteDeviceId,
+                replyTo: requestId));
+
+            pending.Completion.TrySetCanceled(cancellationToken);
+        });
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionInput,
+            identity.DeviceId,
+            input,
+            targetDeviceId: remoteDeviceId,
+            envelopeId: requestId));
+
+        var result = await completion.Task.ConfigureAwait(false);
+        AutomatonDebug.Log($"RemoteSessionService.QueryAsync: Exiting - success={result.Success}");
+        return result;
+    }
+
+    /// <summary>
+    /// Query with incremental text delta callbacks for streaming support.
+    /// For local (loopback) queries, emits streaming events via the protocol.
+    /// For remote queries, receives SessionEvent chunks via the pending query callback.
+    /// </summary>
+    public async Task<RemoteCommandResult> QueryStreamingAsync(
+        string remoteDeviceId,
+        string remoteDeviceName,
+        SessionInputBody input,
+        Action<string>? onTextDelta,
+        Action<SessionEventBody>? onEvent = null,
+        bool recordInSession = false,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.QueryStreamingAsync: Entry - remoteDeviceId={remoteDeviceId}");
+        if (string.IsNullOrWhiteSpace(remoteDeviceId))
+        {
+            throw new ArgumentException("Remote device id is required.", nameof(remoteDeviceId));
+        }
+
+        if (input == null)
+        {
+            throw new ArgumentNullException(nameof(input));
+        }
+
+        var displayText = GetDisplayText(input);
+        if (string.IsNullOrWhiteSpace(displayText))
+        {
+            throw new ArgumentException("Query input is required.", nameof(input));
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        if (string.Equals(remoteDeviceId, identity.DeviceId, StringComparison.Ordinal))
+        {
+            // Local loopback - use streaming
+            return await ExecuteConversationSendStreamingAsync(input, onTextDelta, onEvent, null, cancellationToken).ConfigureAwait(false);
+        }
+
+        // For remote devices, use streaming via SessionEvent chunks
+        return await QueryWithStreamingAsync(remoteDeviceId, remoteDeviceName, input, onTextDelta, onEvent, recordInSession, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<RemoteCommandResult> QueryWithStreamingAsync(
+        string remoteDeviceId,
+        string remoteDeviceName,
+        SessionInputBody input,
+        Action<string>? onTextDelta,
+        Action<SessionEventBody>? onEvent,
+        bool recordInSession = false,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.QueryWithStreamingAsync: Entry - remoteDeviceId={remoteDeviceId}");
+        if (string.IsNullOrWhiteSpace(remoteDeviceId))
+        {
+            throw new ArgumentException("Remote device id is required.", nameof(remoteDeviceId));
+        }
+
+        if (input == null)
+        {
+            throw new ArgumentNullException(nameof(input));
+        }
+
+        var displayText = GetDisplayText(input);
+        if (string.IsNullOrWhiteSpace(displayText))
+        {
+            throw new ArgumentException("Query input is required.", nameof(input));
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var requestId = Guid.NewGuid().ToString();
+        var completion = new TaskCompletionSource<RemoteCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        lock (_lock)
+        {
+            if (!_sessions.TryGetValue(remoteDeviceId, out var session))
+            {
+                session = new RemoteDeviceSession
+                {
+                    RemoteDeviceId = remoteDeviceId,
+                    RemoteDeviceName = remoteDeviceName
+                };
+                _sessions[remoteDeviceId] = session;
+            }
+            else if (!string.IsNullOrWhiteSpace(remoteDeviceName))
+            {
+                session.RemoteDeviceName = remoteDeviceName;
+            }
+
+            if (recordInSession)
+            {
+                AddMessage(session, "outgoing", displayText);
+            }
+
+            _pendingQueries[requestId] = new PendingRemoteQuery
+            {
+                RemoteDeviceId = remoteDeviceId,
+                Completion = completion,
+                RecordInSession = recordInSession,
+                OnChunk = onTextDelta,
+                OnEvent = onEvent,
+                IsStreaming = true
+            };
+        }
+
+        if (recordInSession)
+        {
+            if (GetSessionByRemoteDeviceId(remoteDeviceId) is { } session)
+            {
+                RaiseChanged(session.SessionId);
+            }
+            else
+            {
+                SessionsChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        using var registration = cancellationToken.Register(() =>
+        {
+            PendingRemoteQuery? pending;
+            lock (_lock)
+            {
+                if (!_pendingQueries.TryGetValue(requestId, out pending))
+                {
+                    return;
+                }
+
+                _pendingQueries.Remove(requestId);
+            }
+
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.SessionCancel,
+                identity.DeviceId,
+                new SessionCancelBody { RequestId = requestId },
+                targetDeviceId: remoteDeviceId,
+                replyTo: requestId));
+
+            pending.Completion.TrySetCanceled(cancellationToken);
+        });
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionInput,
+            identity.DeviceId,
+            input,
+            targetDeviceId: remoteDeviceId,
+            envelopeId: requestId));
+
+        var result = await completion.Task.ConfigureAwait(false);
+        AutomatonDebug.Log($"RemoteSessionService.QueryWithStreamingAsync: Exiting - success={result.Success}");
+        return result;
+    }
+
+    public void PublishCurrentTreeSnapshot()
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var body = new TreeSnapshotBody
+        {
+            Sequence = Interlocked.Increment(ref _treeSnapshotSequence),
+            Snapshot = BuildCurrentTreeSnapshot()
+        };
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.TreeSnapshot,
+            identity.DeviceId,
+            body));
+    }
+
+    public void SendProjectAdd(string projectId, string name, string path)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ProjectAdd,
+            identity.DeviceId,
+            new ProjectAddBody { ProjectId = projectId, Path = path, Name = name }));
+    }
+
+    public void SendProjectRemove(string projectId)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ProjectRemove,
+            identity.DeviceId,
+            new ProjectRemoveBody { ProjectId = projectId }));
+    }
+
+    public void SendProjectRename(string projectId, string newName)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ProjectRename,
+            identity.DeviceId,
+            new ProjectRenameBody { ProjectId = projectId, NewName = newName }));
+    }
+
+    public void SendProjectClone(string projectId, string newName)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ProjectClone,
+            identity.DeviceId,
+            new ProjectCloneBody { ProjectId = projectId, NewName = newName }));
+    }
+
+    public void SendThreadAdd(string projectId, string name)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ThreadAdd,
+            identity.DeviceId,
+            new ThreadAddBody { ProjectId = projectId, Name = name }));
+    }
+
+    public void SendThreadRemove(string projectId, string threadId)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ThreadRemove,
+            identity.DeviceId,
+            new ThreadRemoveBody { ProjectId = projectId, ThreadId = threadId }));
+    }
+
+    public void SendThreadRename(string projectId, string threadId, string newName)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ThreadRename,
+            identity.DeviceId,
+            new ThreadRenameBody { ProjectId = projectId, ThreadId = threadId, NewName = newName }));
+    }
+
+    public void SendThreadClone(string projectId, string threadId, string newName)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ThreadClone,
+            identity.DeviceId,
+            new ThreadCloneBody { ProjectId = projectId, ThreadId = threadId, NewName = newName }));
+    }
+
+    public void SendThreadSetAutomation(string projectId, string threadId, bool enabled)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ThreadSetAutomation,
+            identity.DeviceId,
+            new ThreadSetAutomationBody { ProjectId = projectId, ThreadId = threadId, Enabled = enabled }));
+    }
+
+    public void SendConversationCompact(string stateId)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ConversationCompact,
+            identity.DeviceId,
+            new ConversationCompactBody { StateId = stateId }));
+    }
+
+    public void SendConversationSetPermissionMode(string stateId, bool fullPermissionMode)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ConversationSetPermissionMode,
+            identity.DeviceId,
+            new ConversationSetPermissionModeBody { StateId = stateId, FullPermissionMode = fullPermissionMode }));
+    }
+
+    public void SendRemotePermissionResponse(string remoteDeviceId, string requestId, bool granted)
+    {
+        if (string.IsNullOrWhiteSpace(remoteDeviceId) || string.IsNullOrWhiteSpace(requestId))
+        {
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionEvent,
+            identity.DeviceId,
+            new SessionEventBody
+            {
+                Kind = "permission_response",
+                Stream = "permission_response",
+                Chunk = JsonSerializer.Serialize(new RemotePermissionResponseBody
+                {
+                    RequestId = requestId,
+                    Granted = granted
+                })
+            },
+            targetDeviceId: remoteDeviceId,
+            replyTo: requestId));
+    }
+
+    public void SendGoalAdd(string projectId, string goalId, string description, string? workingFolder, List<string>? successCriteria, List<GoalMilestoneBody>? milestones, List<string>? plan, List<GoalDownloadedDocBody>? downloadedDocs = null)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.GoalAdd,
+            identity.DeviceId,
+            new GoalAddBody
+            {
+                ProjectId = projectId,
+                GoalId = goalId,
+                Description = description,
+                WorkingFolder = workingFolder,
+                SuccessCriteria = successCriteria ?? new(),
+                Milestones = milestones ?? new(),
+                Plan = plan ?? new(),
+                DownloadedDocs = downloadedDocs ?? new()
+            }));
+    }
+
+    public void SendGoalUpdate(string projectId, string goalId, string? description = null, string? workingFolder = null, List<string>? successCriteria = null, List<GoalMilestoneBody>? milestones = null, List<string>? plan = null, List<GoalDownloadedDocBody>? downloadedDocs = null, string? status = null)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.GoalUpdate,
+            identity.DeviceId,
+            new GoalUpdateBody
+            {
+                ProjectId = projectId,
+                GoalId = goalId,
+                Description = description,
+                WorkingFolder = workingFolder,
+                SuccessCriteria = successCriteria,
+                Milestones = milestones,
+                Plan = plan,
+                DownloadedDocs = downloadedDocs,
+                Status = status
+            }));
+    }
+
+    public void SendGoalDelete(string projectId, string goalId)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.GoalDelete,
+            identity.DeviceId,
+            new GoalDeleteBody { ProjectId = projectId, GoalId = goalId }));
+    }
+
+    public void SendGoalMove(string projectId, string goalId, string newStatus)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.GoalMove,
+            identity.DeviceId,
+            new GoalMoveBody { ProjectId = projectId, GoalId = goalId, NewStatus = newStatus }));
+    }
+
+    public void SendGoalSnapshot(string projectId, List<ProjectGoalBody> goals)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.GoalSnapshot,
+            identity.DeviceId,
+            new GoalSnapshotBody { ProjectId = projectId, Goals = goals }));
+    }
+
+    /// <summary>
+    /// Shares a provider configuration with all connected devices.
+    /// Silently skips devices that already have the provider.
+    /// </summary>
+    public void ShareProvider(string providerKey, ProviderConfig providerConfig, string providerName)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var envelope = ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ProviderShare,
+            identity.DeviceId,
+            new ProviderShareBody
+            {
+                ProviderKey = providerKey,
+                ProviderConfig = providerConfig
+            });
+        
+        EmitOutbound(envelope);
+        
+        // Fire event to notify UI that share was sent
+        ProviderShareSent?.Invoke(this, new ProviderShareEventArgs
+        {
+            ProviderKey = providerKey,
+            ProviderName = providerName,
+            RecipientCount = 0 // The actual count would require knowing connected devices
+        });
+    }
+
+    /// <summary>
+    /// Handles an inbound provider share message from a remote device.
+    /// Imports the provider if it doesn't already exist.
+    /// </summary>
+    internal void HandleProviderShare(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ProviderShareBody>(envelope);
+        if (body == null)
+        {
+            AutomatonDebug.LogWarning("[RemoteSessionService] HandleProviderShare: body is null");
+            return;
+        }
+
+        var sourceDeviceId = envelope.SourceDeviceId;
+        var sourceDeviceName = ResolveDeviceName(sourceDeviceId);
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleProviderShare: provider={body.ProviderKey} from {sourceDeviceName}");
+
+        var wasImported = false;
+        var message = string.Empty;
+
+        // Import the provider (silently skip if already exists)
+        try
+        {
+            var configService = GetConfigService();
+            if (configService == null)
+            {
+                message = "Config service not available";
+                AutomatonDebug.LogError($"[RemoteSessionService] {message}");
+            }
+            else
+            {
+                var config = configService.LoadOrCreateConfig();
+            
+                if (config.Providers.ContainsKey(body.ProviderKey))
+                {
+                    message = $"Provider '{body.ProviderKey}' already exists, skipping import";
+                    AutomatonDebug.Log($"[RemoteSessionService] {message}");
+                }
+                else
+                {
+                    config.Providers[body.ProviderKey] = body.ProviderConfig;
+                    configService.SaveConfig(config);
+                    wasImported = true;
+                    message = $"Provider '{body.ProviderKey}' imported successfully";
+                    AutomatonDebug.Log($"[RemoteSessionService] {message}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            message = $"Failed to import provider: {ex.Message}";
+            AutomatonDebug.LogError($"[RemoteSessionService] {message}");
+        }
+
+        // Fire event to notify UI
+        ProviderShareReceived?.Invoke(this, new ProviderShareReceivedEventArgs
+        {
+            SourceDeviceId = sourceDeviceId,
+            SourceDeviceName = sourceDeviceName,
+            ProviderKey = body.ProviderKey,
+            ProviderName = body.ProviderConfig.DefaultModel ?? body.ProviderKey,
+            WasImported = wasImported,
+            Message = message
+        });
+
+        // Send result back to the sender
+        SendProviderShareResult(sourceDeviceId, body.ProviderKey, wasImported, message, envelope.ReplyTo);
+    }
+
+    private string ResolveDeviceName(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            return "Unknown";
+        }
+
+        var localIdentity = _deviceIdentityService.LoadOrCreate();
+        if (string.Equals(localIdentity.DeviceId, deviceId, StringComparison.Ordinal) &&
+            !string.IsNullOrWhiteSpace(localIdentity.DeviceName))
+        {
+            return localIdentity.DeviceName;
+        }
+
+        var device = _deviceTopologyService?.Devices.FirstOrDefault(candidate =>
+            string.Equals(candidate.DeviceId, deviceId, StringComparison.Ordinal));
+
+        if (!string.IsNullOrWhiteSpace(device?.DeviceName))
+        {
+            return device.DeviceName;
+        }
+
+        var session = GetSessionByRemoteDeviceId(deviceId);
+        if (!string.IsNullOrWhiteSpace(session?.RemoteDeviceName))
+        {
+            return session.RemoteDeviceName;
+        }
+
+        return deviceId;
+    }
+
+    private void SendProviderShareResult(string targetDeviceId, string providerKey, bool success, string message, string? replyTo)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ProviderShareResult,
+            identity.DeviceId,
+            new ProviderShareResultBody
+            {
+                ProviderKey = providerKey,
+                Success = success,
+                Message = message,
+                DeviceId = identity.DeviceId,
+                DeviceName = identity.DeviceName
+            },
+            targetDeviceId: targetDeviceId,
+            replyTo: replyTo));
+    }
+
+    private static IServiceProvider? _serviceProvider;
+
+    public static void SetServiceProvider(IServiceProvider? provider)
+    {
+        _serviceProvider = provider;
+    }
+
+    private static IConfigService? GetConfigService()
+    {
+        return _serviceProvider?.GetService(typeof(IConfigService)) as IConfigService;
+    }
+
+    private async Task<RemoteCommandResult> ExecuteConversationSendStreamingAsync(
+        SessionInputBody input,
+        Action<string>? onTextDelta,
+        Action<SessionEventBody>? onEvent,
+        Func<PermissionRequest, Task>? askPermission,
+        CancellationToken cancellationToken)
+    {
+        if (_remoteConversationService == null)
+        {
+            return new RemoteCommandResult
+            {
+                Success = false,
+                Output = "Remote conversation service is not available on this device."
+            };
+        }
+
+        var resolvedStateId = ResolveConversationStateId(input.StateId);
+        if (string.IsNullOrWhiteSpace(resolvedStateId))
+        {
+            return new RemoteCommandResult { Success = false, Output = "Conversation state id is required." };
+        }
+
+        if (string.IsNullOrWhiteSpace(input.UserMessage))
+        {
+            return new RemoteCommandResult { Success = false, Output = "Conversation message is required." };
+        }
+
+        SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(
+            resolvedStateId,
+            true,
+            "LLM busy"));
+
+        lock (_lock)
+        {
+            _activeGenerationStateIds[resolvedStateId] = 0;
+        }
+
+        try
+        {
+            var configureResult = await ApplyConversationSettingsAsync(
+                input,
+                resolvedStateId,
+                input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
+            if (!configureResult.Success)
+            {
+                return configureResult;
+            }
+
+            // Use streaming - OnTextDelta fires incrementally as text is generated
+            var fallbackWorkingDirectory = ResolveConversationWorkingDirectory(
+                resolvedStateId,
+                input.FallbackWorkingDirectory ?? string.Empty);
+            var transcript = await _remoteConversationService.SendMessageWithStreamingAsync(
+                resolvedStateId,
+                input.DisplayName ?? input.StateId ?? "Conversation",
+                fallbackWorkingDirectory,
+                input.UserMessage,
+                onTextDelta: onTextDelta,
+                onStreamEvent: streamEvent =>
+                {
+                    var sessionEvent = CreateSessionEventFromStreamEvent(streamEvent);
+                    if (sessionEvent != null)
+                    {
+                        onEvent?.Invoke(sessionEvent);
+                    }
+                },
+                askPermission: askPermission,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            return new RemoteCommandResult
+            {
+                Success = true,
+                Output = System.Text.Json.JsonSerializer.Serialize(transcript)
+            };
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                _activeGenerationStateIds.Remove(resolvedStateId);
+            }
+
+            SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(
+                resolvedStateId,
+                false,
+                "Ready"));
+        }
+    }
+
+    private async Task RequestPermissionFromRemoteAsync(
+        string remoteDeviceId,
+        string sessionRequestId,
+        PermissionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var permissionRequestId = Guid.NewGuid().ToString();
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        lock (_lock)
+        {
+            _pendingPermissionResponses[permissionRequestId] = completion;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] Forwarding permission request to remote device {remoteDeviceId}: requestId={permissionRequestId}, permission={request.Permission}");
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionEvent,
+            identity.DeviceId,
+            new SessionEventBody
+            {
+                Kind = "permission_request",
+                Stream = "permission_request",
+                Chunk = JsonSerializer.Serialize(new RemotePermissionRequestBody
+                {
+                    RequestId = permissionRequestId,
+                    Request = request
+                }),
+                Seq = NextSequence(remoteDeviceId)
+            },
+            targetDeviceId: remoteDeviceId,
+            replyTo: sessionRequestId));
+
+        using var registration = cancellationToken.Register(() =>
+        {
+            TaskCompletionSource<bool>? pending;
+            lock (_lock)
+            {
+                if (!_pendingPermissionResponses.TryGetValue(permissionRequestId, out pending))
+                {
+                    return;
+                }
+
+                _pendingPermissionResponses.Remove(permissionRequestId);
+            }
+
+            pending.TrySetCanceled(cancellationToken);
+        });
+
+        var granted = await completion.Task.ConfigureAwait(false);
+        if (!granted)
+        {
+            throw new UnauthorizedAccessException($"Permission denied for {request.Permission}");
+        }
+    }
+
+    private static SessionEventBody? CreateSessionEventFromStreamEvent(RemoteConversationStreamEvent? streamEvent)
+    {
+        if (streamEvent == null || string.IsNullOrWhiteSpace(streamEvent.Kind))
+        {
+            return null;
+        }
+
+        return streamEvent.Kind switch
+        {
+            "compaction_started" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "compaction_started",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "compaction_completed" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "compaction_completed",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "tool_call_started" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "tool_call_started",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "tool_call_completed" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "tool_call_completed",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "tool_call_failed" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "tool_call_failed",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "assistant_response_rejected" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "assistant_response_rejected",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            _ => null
+        };
+    }
+
+    private Task<RemoteCommandResult> ExecuteConversationGetAsync(SessionInputBody input)
+    {
+        var resolvedStateId = ResolveConversationStateId(input.StateId);
+        if (string.IsNullOrWhiteSpace(resolvedStateId))
+        {
+            return Task.FromResult(new RemoteCommandResult { Success = false, Output = "Conversation state id is required." });
+        }
+
+        var persistence = new ConversationPersistenceService(resolvedStateId);
+        return BuildTranscriptResultAsync(
+            persistence,
+            resolvedStateId,
+            input.DisplayName ?? input.StateId ?? "Conversation",
+            maxMessages: input.MaxMessages);
+    }
+
+    private async Task<RemoteCommandResult> ExecuteConversationSendAsync(SessionInputBody input, CancellationToken cancellationToken)
+    {
+        if (_remoteConversationService == null)
+        {
+            return new RemoteCommandResult
+            {
+                Success = false,
+                Output = "Remote conversation service is not available on this device."
+            };
+        }
+
+        var resolvedStateId = ResolveConversationStateId(input.StateId);
+        if (string.IsNullOrWhiteSpace(resolvedStateId))
+        {
+            return new RemoteCommandResult { Success = false, Output = "Conversation state id is required." };
+        }
+
+        if (string.IsNullOrWhiteSpace(input.UserMessage))
+        {
+            return new RemoteCommandResult { Success = false, Output = "Conversation message is required." };
+        }
+
+        SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(
+            resolvedStateId,
+            true,
+            "LLM busy"));
+
+        lock (_lock)
+        {
+            _activeGenerationStateIds[resolvedStateId] = 0;
+        }
+
+        try
+        {
+            var configureResult = await ApplyConversationSettingsAsync(
+                input,
+                resolvedStateId,
+                input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
+            if (!configureResult.Success)
+            {
+                return configureResult;
+            }
+
+            var fallbackWorkingDirectory = ResolveConversationWorkingDirectory(
+                resolvedStateId,
+                input.FallbackWorkingDirectory ?? string.Empty);
+            var transcript = await _remoteConversationService.SendMessageAsync(
+                resolvedStateId,
+                input.DisplayName ?? input.StateId ?? "Conversation",
+                fallbackWorkingDirectory,
+                input.UserMessage,
+                cancellationToken).ConfigureAwait(false);
+
+            return new RemoteCommandResult
+            {
+                Success = true,
+                Output = System.Text.Json.JsonSerializer.Serialize(transcript)
+            };
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                _activeGenerationStateIds.Remove(resolvedStateId);
+            }
+
+            SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(
+                resolvedStateId,
+                false,
+                "Ready"));
+        }
+    }
+
+    private RemoteCommandResult ExecuteConversationClear(SessionInputBody input)
+    {
+        if (_remoteConversationService == null)
+        {
+            return new RemoteCommandResult
+            {
+                Success = false,
+                Output = "Remote conversation service is not available on this device."
+            };
+        }
+
+        var resolvedStateId = ResolveConversationStateId(input.StateId);
+        if (string.IsNullOrWhiteSpace(resolvedStateId))
+        {
+            return new RemoteCommandResult { Success = false, Output = "Conversation state id is required." };
+        }
+
+        _remoteConversationService.ClearConversation(resolvedStateId);
+        return new RemoteCommandResult { Success = true, Output = "Conversation cleared." };
+    }
+
+    private async Task<RemoteCommandResult> ExecuteConversationConfigureAsync(SessionInputBody input)
+    {
+        var resolvedStateId = ResolveConversationStateId(input.StateId);
+        if (string.IsNullOrWhiteSpace(resolvedStateId))
+        {
+            return new RemoteCommandResult { Success = false, Output = "Conversation state id is required." };
+        }
+
+        var result = await ApplyConversationSettingsAsync(
+            input,
+            resolvedStateId,
+            input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
+        if (!result.Success)
+        {
+            return result;
+        }
+
+        var persistence = new ConversationPersistenceService(resolvedStateId);
+        return await BuildTranscriptResultAsync(
+            persistence,
+            resolvedStateId,
+            input.DisplayName ?? input.StateId ?? "Conversation").ConfigureAwait(false);
+    }
+
+    private static async Task<RemoteCommandResult> BuildTranscriptResultAsync(
+        ConversationPersistenceService persistence,
+        string stateId,
+        string displayName,
+        int? maxMessages = null)
+    {
+        var state = await persistence.LoadStateAsync().ConfigureAwait(false);
+        if (state == null)
+        {
+            return new RemoteCommandResult
+            {
+                Success = false,
+                Output = $"No saved conversation found for {displayName}."
+            };
+        }
+
+        var allMessages = state.Messages ?? [];
+        var totalCount = allMessages.Count;
+        var truncated = maxMessages.HasValue && maxMessages.Value > 0 && totalCount > maxMessages.Value;
+
+        var messagesToSend = truncated
+            ? allMessages.Skip(totalCount - maxMessages!.Value)
+            : allMessages;
+
+        var transcript = new RemoteConversationTranscript
+        {
+            DisplayName = displayName,
+            Revision = state.Revision,
+            StateId = stateId,
+            SessionId = state.SessionId,
+            Directory = state.Directory,
+            Worktree = state.Worktree,
+            LastSavedAt = state.LastSavedAt.ToString("O"),
+            UseRolesEnabled = state.UseRolesEnabled,
+            ShowThinkingEnabled = state.ShowThinkingEnabled,
+            ShowToolCallsEnabled = state.ShowToolCallsEnabled,
+            CollapseThinkingEnabled = state.CollapseThinkingEnabled,
+            CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
+            SelectedProviderKey = state.SelectedProviderKey,
+            SelectedModelId = state.SelectedModelId,
+            AvailableModels = BuildRemoteModelOptions(),
+            HasMore = truncated,
+            TotalMessageCount = totalCount,
+            Messages = messagesToSend
+                .Where(message => message != null)
+                .Select(message => new RemoteConversationTranscriptMessage
+                {
+                    Id = message.Id ?? string.Empty,
+                    Role = message.Role ?? string.Empty,
+                    Content = message.Content ?? string.Empty,
+                    Parts = message.Parts ?? []
+                })
+                .ToList()
+        };
+
+        return new RemoteCommandResult
+        {
+            Success = true,
+            Output = System.Text.Json.JsonSerializer.Serialize(transcript)
+        };
+    }
+
+    private static List<RemoteConversationModelOption> BuildRemoteModelOptions()
+    {
+        try
+        {
+            var config = new ConfigService().LoadOrCreateConfig();
+            return BuildRemoteModelOptions(config);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"RemoteSessionService.BuildRemoteModelOptions: failed to load config - {ex.Message}");
+            return [];
+        }
+    }
+
+    private static List<RemoteConversationModelOption> BuildRemoteModelOptions(AppConfig config)
+    {
+        var options = new List<RemoteConversationModelOption>();
+        if (config.Providers == null || !config.Providers.Values.Any(provider => provider.Enabled))
+        {
+            return options;
+        }
+
+        var defaultSelection = ResolveDefaultModelSelection(config);
+        options.Add(new RemoteConversationModelOption
+        {
+            ProviderKey = null,
+            ModelId = null,
+            Label = $"Default ({defaultSelection.ProviderKey}: {defaultSelection.ModelId})",
+            IsDefault = true
+        });
+
+        foreach (var provider in config.Providers)
+        {
+            if (!provider.Value.Enabled)
+            {
+                continue;
+            }
+
+            var modelId = ResolveProviderModelId(config, provider.Key, provider.Value);
+            if (string.Equals(provider.Key, defaultSelection.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(modelId, defaultSelection.ModelId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            options.Add(new RemoteConversationModelOption
+            {
+                ProviderKey = provider.Key,
+                ModelId = modelId,
+                Label = $"{provider.Key}: {modelId}",
+                IsDefault = false
+            });
+        }
+
+        return options;
+    }
+
+    private static (string ProviderKey, string ModelId) ResolveDefaultModelSelection(AppConfig config)
+    {
+        if (!string.IsNullOrWhiteSpace(config.DefaultProvider) &&
+            config.Providers.TryGetValue(config.DefaultProvider, out var defaultProviderConfig) &&
+            defaultProviderConfig.Enabled)
+        {
+            return (config.DefaultProvider, ResolveProviderModelId(config, config.DefaultProvider, defaultProviderConfig));
+        }
+
+        var firstEnabled = config.Providers.First(provider => provider.Value.Enabled);
+        return (firstEnabled.Key, ResolveProviderModelId(config, firstEnabled.Key, firstEnabled.Value));
+    }
+
+    private static string ResolveProviderModelId(AppConfig config, string providerKey, ProviderConfig providerConfig)
+    {
+        if (!string.IsNullOrWhiteSpace(providerConfig.DefaultModel))
+        {
+            return providerConfig.DefaultModel.Trim();
+        }
+
+        if (string.Equals(providerKey, config.DefaultProvider, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(config.Llm.Model))
+        {
+            return config.Llm.Model.Trim();
+        }
+
+        return "unknown";
+    }
+
+    private static string? ResolveConversationStateId(string? conversationId)
+    {
+        if (string.IsNullOrWhiteSpace(conversationId))
+        {
+            return null;
+        }
+
+        var trimmed = conversationId.Trim();
+
+        // Handle special desktop/default identifiers
+        if (string.Equals(trimmed, "workspace", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "desktop", StringComparison.OrdinalIgnoreCase))
+        {
+            return "desktop_default";
+        }
+
+        var db = ConfigDatabase.Instance;
+
+        // If the value is already a valid ConversationState.Id, return it directly
+        var existingState = db.Query(
+                "SELECT Id FROM ConversationState WHERE Id = @Id LIMIT 1",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Id", trimmed))
+            .FirstOrDefault();
+        if (existingState?["Id"] is string existingId && !string.IsNullOrWhiteSpace(existingId))
+        {
+            return existingId;
+        }
+
+        // If the value is a valid Thread.Id, resolve to the thread's StateFilePath
+        var thread = db.Query(@"
+                SELECT StateFilePath
+                FROM Threads
+                WHERE Id = @Id OR Name = @Id
+                ORDER BY LastModifiedAt DESC
+                LIMIT 1",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Id", trimmed))
+            .FirstOrDefault();
+
+        if (thread?["StateFilePath"] is string stateFilePath && !string.IsNullOrWhiteSpace(stateFilePath))
+        {
+            return stateFilePath;
+        }
+
+        return null;
+    }
+
+    private static string GetDisplayText(SessionInputBody input)
+    {
+        return input.Kind switch
+        {
+            SessionInputBody.KindConversationGet => $"conversation:get {input.DisplayName ?? input.StateId}",
+            SessionInputBody.KindConversationSend => input.UserMessage?.Trim() ?? string.Empty,
+            SessionInputBody.KindConversationSendStreaming => input.UserMessage?.Trim() ?? string.Empty,
+            SessionInputBody.KindConversationConfigure => $"conversation:configure {input.DisplayName ?? input.StateId}",
+            SessionInputBody.KindConversationClear => $"conversation:clear {input.DisplayName ?? input.StateId}",
+            _ => input.Text?.Trim() ?? string.Empty
+        };
+    }
+
+    public void HandleInboundEnvelope(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log($"[INBOUNDMESSAGE][{Environment.MachineName}] RemoteSessionService.HandleInboundEnvelope: Entry - type={envelope?.Type}, id={envelope?.Id} msg={envelope?.Body.ToString()}");
+        switch (envelope?.Type)
+        {
+            case ConnectionMessageTypes.TreeSnapshot:
+            case ConnectionMessageTypes.ConversationUpdated:
+                EnqueueStateUpdate(envelope);
+                break;
+            case ConnectionMessageTypes.SessionOpen:
+                HandleSessionOpen(envelope);
+                break;
+            case ConnectionMessageTypes.SessionOpened:
+                HandleSessionOpened(envelope);
+                break;
+            case ConnectionMessageTypes.SessionInput:
+                HandleSessionInput(envelope);
+                break;
+            case ConnectionMessageTypes.SessionEvent:
+                HandleSessionEvent(envelope);
+                break;
+            case ConnectionMessageTypes.SessionCancel:
+                HandleSessionCancel(envelope);
+                break;
+            case ConnectionMessageTypes.ProjectAdd:
+                HandleProjectAdd(envelope);
+                break;
+            case ConnectionMessageTypes.ProjectRemove:
+                HandleProjectRemove(envelope);
+                break;
+            case ConnectionMessageTypes.ProjectRename:
+                HandleProjectRename(envelope);
+                break;
+            case ConnectionMessageTypes.ProjectClone:
+                HandleProjectClone(envelope);
+                break;
+            case ConnectionMessageTypes.ThreadAdd:
+                HandleThreadAdd(envelope);
+                break;
+            case ConnectionMessageTypes.ThreadRemove:
+                HandleThreadRemove(envelope);
+                break;
+            case ConnectionMessageTypes.ThreadRename:
+                HandleThreadRename(envelope);
+                break;
+            case ConnectionMessageTypes.ThreadClone:
+                HandleThreadClone(envelope);
+                break;
+            case ConnectionMessageTypes.ThreadSetAutomation:
+                HandleThreadSetAutomation(envelope);
+                break;
+            case ConnectionMessageTypes.ConversationCompact:
+                HandleConversationCompact(envelope);
+                break;
+            case ConnectionMessageTypes.ConversationSetPermissionMode:
+                HandleConversationSetPermissionMode(envelope);
+                break;
+            case ConnectionMessageTypes.GoalAdd:
+                HandleGoalAdd(envelope);
+                break;
+            case ConnectionMessageTypes.GoalUpdate:
+                HandleGoalUpdate(envelope);
+                break;
+            case ConnectionMessageTypes.GoalDelete:
+                HandleGoalDelete(envelope);
+                break;
+            case ConnectionMessageTypes.GoalMove:
+                HandleGoalMove(envelope);
+                break;
+            case ConnectionMessageTypes.GoalSnapshot:
+                HandleGoalSnapshot(envelope);
+                break;
+            case ConnectionMessageTypes.ProviderShare:
+                HandleProviderShare(envelope);
+                break;
+        }
+        AutomatonDebug.Log("RemoteSessionService.HandleInboundEnvelope: Exiting");
+    }
+
+    private void EnqueueStateUpdate(ConnectionEnvelope envelope)
+    {
+        RecordStateUpdate(envelope, "Queued");
+        _inboundStateUpdates.Enqueue(envelope);
+        if (Interlocked.Exchange(ref _stateUpdateProcessorActive, 1) == 0)
+        {
+            _ = Task.Run(ProcessInboundStateUpdatesAsync);
+        }
+    }
+
+    public IReadOnlyList<RemoteSessionQueueSnapshotItem> GetInboundStateUpdateSnapshot()
+    {
+        lock (_stateUpdateHistoryLock)
+        {
+            return _stateUpdateHistory
+                .Select(item => new RemoteSessionQueueSnapshotItem
+                {
+                    Id = item.Id,
+                    Status = item.Status,
+                    Type = item.Type,
+                    SourceDeviceId = item.SourceDeviceId,
+                    TargetDeviceId = item.TargetDeviceId,
+                    SessionId = item.SessionId,
+                    ReplyTo = item.ReplyTo,
+                    TimestampUtc = item.TimestampUtc,
+                    BodyJson = item.BodyJson
+                })
+                .OrderByDescending(item => item.TimestampUtc)
+                .ToList();
+        }
+    }
+
+    private async Task ProcessInboundStateUpdatesAsync()
+    {
+        try
+        {
+            while (_inboundStateUpdates.TryDequeue(out var envelope))
+            {
+                UpdateStateUpdateStatus(envelope.Id, "Processing");
+                if (string.Equals(envelope.Type, ConnectionMessageTypes.TreeSnapshot, StringComparison.Ordinal))
+                {
+                    var body = ConnectionMessageSerializer.DeserializeBody<TreeSnapshotBody>(envelope);
+                    if (body?.Snapshot != null)
+                    {
+                        TreeSnapshotReceived?.Invoke(this, new RemoteTreeSnapshotEnvelope
+                        {
+                            SourceDeviceId = envelope.SourceDeviceId,
+                            Snapshot = body.Snapshot,
+                            Sequence = body.Sequence
+                        });
+                    }
+
+                    UpdateStateUpdateStatus(envelope.Id, "Processed");
+                    continue;
+                }
+
+                if (string.Equals(envelope.Type, ConnectionMessageTypes.ConversationUpdated, StringComparison.Ordinal))
+                {
+                    var body = ConnectionMessageSerializer.DeserializeBody<ConversationUpdatedBody>(envelope);
+                    if (body != null)
+                    {
+                        ConversationUpdatedReceived?.Invoke(this, new RemoteConversationUpdatedEnvelope
+                        {
+                            SourceDeviceId = envelope.SourceDeviceId,
+                            Revision = body.Revision,
+                            DisplayName = body.DisplayName,
+                            StateId = body.StateId,
+                            LastSavedAt = body.LastSavedAt,
+                            Messages = body.Messages,
+                            IsProcessing = body.IsProcessing,
+                            StatusText = body.StatusText,
+                            StreamingMessageId = body.StreamingMessageId,
+                            StreamingRole = body.StreamingRole,
+                            StreamingContent = body.StreamingContent,
+                            StreamingDelta = body.StreamingDelta,
+                            IsStreamingFinal = body.IsStreamingFinal
+                        });
+                    }
+
+                    UpdateStateUpdateStatus(envelope.Id, "Processed");
+                }
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _stateUpdateProcessorActive, 0);
+            if (!_inboundStateUpdates.IsEmpty && Interlocked.Exchange(ref _stateUpdateProcessorActive, 1) == 0)
+            {
+                await ProcessInboundStateUpdatesAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private void OnConversationSavedDetailed(ConversationSavedEventInfo info)
+    {
+        if (info.State == null)
+        {
+            throw new ArgumentNullException(nameof(info.State));
+        }
+        
+        AutomatonDebug.Log($"[REMOTECHAT] OnConversationSavedDetailed: stateId={info.StateId}, messageCount={info.State.Messages?.Count ?? 0}, lastSavedAt={info.State.LastSavedAt}");
+        
+        var resolvedKey = ResolveConversationBroadcastKey(info.StateId);
+        var displayName = ResolveConversationDisplayName(info.StateId);
+        AutomatonDebug.Log($"[REMOTECHAT] OnConversationSavedDetailed: resolvedKey={resolvedKey}, displayName={displayName}");
+
+        bool isActiveGeneration;
+        lock (_lock)
+        {
+            // info.StateId is the ConversationState.Id, which matches the key
+            // stored by ExecuteConversationSendStreamingAsync / ExecuteConversationSendAsync.
+            isActiveGeneration = _activeGenerationStateIds.ContainsKey(info.StateId);
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var body = new ConversationUpdatedBody
+        {
+            Revision = info.State.Revision,
+            StateId = resolvedKey,
+            DisplayName = displayName,
+            LastSavedAt = info.State.LastSavedAt.ToString("O"),
+            Messages = info.State.Messages ?? [],
+            IsProcessing = isActiveGeneration ? true : null,
+            StatusText = isActiveGeneration ? "LLM busy" : null
+        };
+
+        AutomatonDebug.Log($"[REMOTECHAT] OnConversationSavedDetailed: broadcasting ConversationUpdated to all connected devices (isActiveGeneration={isActiveGeneration})");
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ConversationUpdated,
+            identity.DeviceId,
+            body));
+        AutomatonDebug.Log($"[REMOTECHAT] OnConversationSavedDetailed: Done");
+    }
+
+    private void OnConversationStreamingUpdated(ConversationStreamingEventInfo info)
+    {
+        if (string.IsNullOrWhiteSpace(info.StateId) ||
+            string.IsNullOrWhiteSpace(info.MessageId) ||
+            !string.Equals(info.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ConversationUpdated,
+            identity.DeviceId,
+            new ConversationUpdatedBody
+            {
+                StateId = ResolveConversationBroadcastKey(info.StateId),
+                DisplayName = ResolveConversationDisplayName(info.StateId),
+                LastSavedAt = DateTimeOffset.UtcNow.ToString("O"),
+                StreamingMessageId = info.MessageId,
+                StreamingRole = info.Role,
+                StreamingContent = info.Content,
+                StreamingDelta = info.Delta,
+                IsStreamingFinal = info.IsFinal,
+                // IMPORTANT: Do NOT set IsProcessing here.  Streaming finalisation
+                // only means the current LLM text-chunk is done; the conversation
+                // turn may still have tool calls and follow-up rounds pending.
+                // ConversationGenerationStatusChanged owns the true busy/idle signal.
+                IsProcessing = null,
+                StatusText = null
+            }));
+    }
+
+    private void OnConversationGenerationStatusChanged(ConversationGenerationStatusEventInfo info)
+    {
+        if (string.IsNullOrWhiteSpace(info.StateId))
+        {
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ConversationUpdated,
+            identity.DeviceId,
+            new ConversationUpdatedBody
+            {
+                StateId = ResolveConversationBroadcastKey(info.StateId),
+                DisplayName = ResolveConversationDisplayName(info.StateId),
+                LastSavedAt = DateTimeOffset.UtcNow.ToString("O"),
+                IsProcessing = info.IsProcessing,
+                StatusText = info.StatusText
+            }));
+    }
+
+    private void HandleSessionOpen(ConnectionEnvelope envelope)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        RemoteDeviceSession session;
+        lock (_lock)
+        {
+            if (!_sessions.TryGetValue(envelope.SourceDeviceId, out session!))
+            {
+                session = new RemoteDeviceSession
+                {
+                    RemoteDeviceId = envelope.SourceDeviceId,
+                    RemoteDeviceName = envelope.SourceDeviceId
+                };
+                _sessions[envelope.SourceDeviceId] = session;
+            }
+
+            AddMessage(session, "system", $"Incoming session request from {session.RemoteDeviceName}.");
+        }
+
+        RaiseChanged(session.SessionId);
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionOpened,
+            identity.DeviceId,
+            new SessionOpenedBody { Accepted = true, Message = $"Connected to {identity.DeviceName}" },
+            targetDeviceId: envelope.SourceDeviceId,
+            replyTo: envelope.Id));
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionEvent,
+            identity.DeviceId,
+            new SessionEventBody
+            {
+                Kind = "status",
+                Stream = "session",
+                Chunk = _remoteCommandHandler.GetWelcomeText(),
+                Seq = NextSequence(envelope.SourceDeviceId)
+            },
+            targetDeviceId: envelope.SourceDeviceId,
+            replyTo: envelope.Id));
+    }
+
+    private void HandleSessionOpened(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<SessionOpenedBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        RemoteDeviceSession? session;
+        lock (_lock)
+        {
+            session = EnsureSession(envelope.SourceDeviceId);
+            AddMessage(session, "system", body.Message);
+        }
+
+        RaiseChanged(session.SessionId);
+    }
+
+    private async void HandleSessionInput(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<SessionInputBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        RemoteDeviceSession session;
+        lock (_lock)
+        {
+            session = EnsureSession(envelope.SourceDeviceId);
+        }
+
+        var displayText = GetDisplayText(body);
+        lock (_lock)
+        {
+            if (!string.IsNullOrWhiteSpace(displayText))
+            {
+                AddMessage(session, "incoming", displayText);
+            }
+        }
+        RaiseChanged(session.SessionId);
+
+        if (string.Equals(body.Kind, SessionInputBody.KindConversationSendStreaming, StringComparison.Ordinal))
+        {
+            using var inputCancellation = new CancellationTokenSource();
+            lock (_lock)
+            {
+                _activeSessionInputCancellations[envelope.Id] = inputCancellation;
+            }
+
+            try
+            {
+                var streamingResult = await ExecuteConversationSendStreamingAsync(
+                    body,
+                    delta =>
+                    {
+                        if (string.IsNullOrEmpty(delta))
+                        {
+                            return;
+                        }
+
+                        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                            ConnectionMessageTypes.SessionEvent,
+                            identity.DeviceId,
+                            new SessionEventBody
+                            {
+                                Kind = "output",
+                                Stream = "text",
+                                Chunk = delta,
+                                Seq = NextSequence(envelope.SourceDeviceId)
+                            },
+                            targetDeviceId: envelope.SourceDeviceId,
+                            replyTo: envelope.Id));
+                    },
+                    sessionEvent =>
+                    {
+                        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                            ConnectionMessageTypes.SessionEvent,
+                            identity.DeviceId,
+                            new SessionEventBody
+                            {
+                                Kind = sessionEvent.Kind,
+                                Stream = sessionEvent.Stream,
+                                Chunk = sessionEvent.Chunk,
+                                Seq = NextSequence(envelope.SourceDeviceId)
+                            },
+                            targetDeviceId: envelope.SourceDeviceId,
+                            replyTo: envelope.Id));
+                    },
+                    request => RequestPermissionFromRemoteAsync(
+                        envelope.SourceDeviceId,
+                        envelope.Id,
+                        request,
+                        inputCancellation.Token),
+                    inputCancellation.Token).ConfigureAwait(false);
+
+                EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                    ConnectionMessageTypes.SessionEvent,
+                    identity.DeviceId,
+                    new SessionEventBody
+                    {
+                        Kind = streamingResult.Success ? "status" : "error",
+                        Stream = "session",
+                        Chunk = streamingResult.Output,
+                        Seq = NextSequence(envelope.SourceDeviceId)
+                    },
+                    targetDeviceId: envelope.SourceDeviceId,
+                    replyTo: envelope.Id));
+            }
+            catch (OperationCanceledException) when (inputCancellation.IsCancellationRequested)
+            {
+                EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                    ConnectionMessageTypes.SessionEvent,
+                    identity.DeviceId,
+                    new SessionEventBody
+                    {
+                        Kind = "error",
+                        Stream = "session",
+                        Chunk = "Remote generation cancelled.",
+                        Seq = NextSequence(envelope.SourceDeviceId)
+                    },
+                    targetDeviceId: envelope.SourceDeviceId,
+                    replyTo: envelope.Id));
+            }
+            catch (Exception ex)
+            {
+                EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                    ConnectionMessageTypes.SessionEvent,
+                    identity.DeviceId,
+                    new SessionEventBody
+                    {
+                        Kind = "error",
+                        Stream = "session",
+                        Chunk = $"Remote command failed: {ex.Message}",
+                        Seq = NextSequence(envelope.SourceDeviceId)
+                    },
+                    targetDeviceId: envelope.SourceDeviceId,
+                    replyTo: envelope.Id));
+            }
+            finally
+            {
+                lock (_lock)
+                {
+                    _activeSessionInputCancellations.Remove(envelope.Id);
+                }
+            }
+
+            return;
+        }
+
+        RemoteCommandResult result;
+        try
+        {
+            result = await HandleSessionInputAsync(body);
+        }
+        catch (Exception ex)
+        {
+            result = new RemoteCommandResult
+            {
+                Success = false,
+                Output = $"Remote command failed: {ex.Message}"
+            };
+        }
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionEvent,
+            identity.DeviceId,
+            new SessionEventBody
+            {
+                Kind = result.Success ? "output" : "error",
+                Stream = "text",
+                Chunk = result.Output,
+                Seq = NextSequence(envelope.SourceDeviceId)
+            },
+            targetDeviceId: envelope.SourceDeviceId,
+            replyTo: envelope.Id));
+    }
+
+    private void HandleSessionCancel(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<SessionCancelBody>(envelope);
+        var requestId = body?.RequestId;
+        if (string.IsNullOrWhiteSpace(requestId))
+        {
+            requestId = envelope.ReplyTo;
+        }
+
+        if (string.IsNullOrWhiteSpace(requestId))
+        {
+            return;
+        }
+
+        CancellationTokenSource? cancellation;
+        lock (_lock)
+        {
+            if (!_activeSessionInputCancellations.TryGetValue(requestId, out cancellation))
+            {
+                return;
+            }
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] Cancelling active session input requestId={requestId}");
+        cancellation.Cancel();
+    }
+
+    private async Task<RemoteCommandResult> HandleSessionInputAsync(SessionInputBody body)
+    {
+        // Route conversation-specific kinds before falling back to text commands
+        if (string.Equals(body.Kind, SessionInputBody.KindConversationGet, StringComparison.Ordinal))
+        {
+            return await ExecuteConversationGetAsync(body).ConfigureAwait(false);
+        }
+
+        if (string.Equals(body.Kind, SessionInputBody.KindConversationSend, StringComparison.Ordinal))
+        {
+            return await ExecuteConversationSendAsync(body, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        if (string.Equals(body.Kind, SessionInputBody.KindConversationSendStreaming, StringComparison.Ordinal))
+        {
+            return await ExecuteConversationSendStreamingAsync(body, null, null, null, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        if (string.Equals(body.Kind, SessionInputBody.KindConversationConfigure, StringComparison.Ordinal))
+        {
+            return await ExecuteConversationConfigureAsync(body).ConfigureAwait(false);
+        }
+
+        if (string.Equals(body.Kind, SessionInputBody.KindConversationClear, StringComparison.Ordinal))
+        {
+            return ExecuteConversationClear(body);
+        }
+
+        // Fallback to command handler for text commands
+        if (string.IsNullOrEmpty(body.Text))
+        {
+            return new RemoteCommandResult { Success = false, Output = "No command received. Try `help`." };
+        }
+
+        return await _remoteCommandHandler.ExecuteAsync(body.Text, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private void HandleSessionEvent(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<SessionEventBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        if (string.Equals(body.Stream, "permission_response", StringComparison.OrdinalIgnoreCase))
+        {
+            RemotePermissionResponseBody? response = null;
+            if (!string.IsNullOrWhiteSpace(body.Chunk))
+            {
+                try
+                {
+                    response = JsonSerializer.Deserialize<RemotePermissionResponseBody>(body.Chunk);
+                }
+                catch (JsonException ex)
+                {
+                    AutomatonDebug.LogError($"[RemoteSessionService] Failed to parse permission response: {ex.Message}");
+                }
+            }
+
+            var requestId = response?.RequestId;
+            if (string.IsNullOrWhiteSpace(requestId))
+            {
+                requestId = envelope.ReplyTo;
+            }
+
+            if (!string.IsNullOrWhiteSpace(requestId))
+            {
+                TaskCompletionSource<bool>? pendingPermission = null;
+                lock (_lock)
+                {
+                    if (_pendingPermissionResponses.TryGetValue(requestId, out pendingPermission))
+                    {
+                        _pendingPermissionResponses.Remove(requestId);
+                    }
+                }
+
+                if (pendingPermission != null)
+                {
+                    AutomatonDebug.Log($"[RemoteSessionService] Received permission response: requestId={requestId}, granted={response?.Granted == true}");
+                    pendingPermission.TrySetResult(response?.Granted == true);
+                    return;
+                }
+            }
+        }
+
+        PendingRemoteQuery? pendingQuery = null;
+        if (!string.IsNullOrWhiteSpace(envelope.ReplyTo))
+        {
+            lock (_lock)
+            {
+                // Only look up and remove if this is a completion event (status or error)
+                // For streaming, we don't remove until we get the final event
+                if (_pendingQueries.TryGetValue(envelope.ReplyTo, out pendingQuery))
+                {
+                    if (string.Equals(body.Kind, "status", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(body.Kind, "error", StringComparison.OrdinalIgnoreCase) ||
+                        !pendingQuery.IsStreaming)
+                    {
+                        // This is a completion event or non-streaming query - remove now
+                        _pendingQueries.Remove(envelope.ReplyTo);
+                        pendingQuery.StreamingCompleted = true;
+                    }
+                }
+            }
+        }
+
+        if (pendingQuery != null)
+        {
+            if (pendingQuery.IsStreaming && pendingQuery.OnEvent != null)
+            {
+                try
+                {
+                    pendingQuery.OnEvent(body);
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"[RemoteSessionService] Error in OnEvent callback: {ex.Message}");
+                }
+            }
+
+            // For streaming queries, call OnChunk only for incremental text output
+            if (pendingQuery.IsStreaming &&
+                pendingQuery.OnChunk != null &&
+                string.Equals(body.Kind, "output", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(body.Stream, "text", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrEmpty(body.Chunk))
+            {
+                try
+                {
+                    pendingQuery.OnChunk(body.Chunk);
+                    pendingQuery.StreamingChunks.Add(body.Chunk);
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"[RemoteSessionService] Error in OnChunk callback: {ex.Message}");
+                }
+            }
+
+            if (pendingQuery.RecordInSession)
+            {
+                RemoteDeviceSession pendingSession;
+                lock (_lock)
+                {
+                    pendingSession = EnsureSession(envelope.SourceDeviceId);
+                    AddMessage(pendingSession, "incoming", body.Chunk ?? string.Empty);
+                }
+
+                RaiseChanged(pendingSession.SessionId);
+            }
+
+            // Only complete the query on status or error (final events), or for non-streaming queries
+            if (!pendingQuery.IsStreaming || pendingQuery.StreamingCompleted)
+            {
+                pendingQuery.Completion.TrySetResult(new RemoteCommandResult
+                {
+                    Success = !string.Equals(body.Kind, "error", StringComparison.OrdinalIgnoreCase),
+                    Output = body.Chunk ?? string.Empty
+                });
+            }
+            return;
+        }
+
+        RemoteDeviceSession session;
+        lock (_lock)
+        {
+            session = EnsureSession(envelope.SourceDeviceId);
+            AddMessage(session, "incoming", body.Chunk ?? string.Empty);
+        }
+
+        RaiseChanged(session.SessionId);
+    }
+
+    private void HandleProjectAdd(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ProjectAddBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleProjectAdd: projectId={body.ProjectId}, path={body.Path}, name={body.Name}");
+        var db = ConfigDatabase.Instance;
+        db.SaveProject(body.ProjectId, body.Name, body.Path);
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleProjectRemove(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ProjectRemoveBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleProjectRemove: projectId={body.ProjectId}");
+        var db = ConfigDatabase.Instance;
+        db.DeleteProject(body.ProjectId);
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleProjectRename(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ProjectRenameBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleProjectRename: projectId={body.ProjectId}, newName={body.NewName}");
+        var db = ConfigDatabase.Instance;
+        var project = db.GetProject(body.ProjectId);
+        if (project != null)
+        {
+            db.SaveProject(body.ProjectId, body.NewName, project["Path"] as string ?? string.Empty);
+            SystemEvents.RaiseProjectTreeChanged();
+        }
+        else
+        {
+            AutomatonDebug.Log($"[RemoteSessionService] HandleProjectRename: project not found, projectId={body.ProjectId}");
+        }
+    }
+
+    private void HandleProjectClone(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ProjectCloneBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleProjectClone: projectId={body.ProjectId}, newName={body.NewName}");
+        var db = ConfigDatabase.Instance;
+        var project = db.GetProject(body.ProjectId);
+        if (project != null)
+        {
+            var newId = Guid.NewGuid().ToString();
+            db.SaveProject(newId, body.NewName, project["Path"] as string ?? string.Empty);
+            SystemEvents.RaiseProjectTreeChanged();
+        }
+        else
+        {
+            AutomatonDebug.Log($"[RemoteSessionService] HandleProjectClone: project not found, projectId={body.ProjectId}");
+        }
+    }
+
+    private void HandleThreadAdd(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ThreadAddBody>(envelope);
+        if (body == null || string.IsNullOrWhiteSpace(body.ProjectId) || string.IsNullOrWhiteSpace(body.Name))
+        {
+            AutomatonDebug.Log($"[RemoteSessionService] HandleThreadAdd: invalid message, projectId={body?.ProjectId}, name={body?.Name}");
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleThreadAdd: projectId={body.ProjectId}, name={body.Name}");
+        var db = ConfigDatabase.Instance;
+        var newThreadId = Guid.NewGuid().ToString();
+        var stateFilePath = $"projects/{body.ProjectId}/{newThreadId}.json";
+        db.SaveThread(newThreadId, body.ProjectId, body.Name, stateFilePath, false, DateTime.UtcNow, DateTime.UtcNow);
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleThreadRemove(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ThreadRemoveBody>(envelope);
+        if (body == null || string.IsNullOrWhiteSpace(body.ProjectId) || string.IsNullOrWhiteSpace(body.ThreadId))
+        {
+            AutomatonDebug.Log($"[RemoteSessionService] HandleThreadRemove: invalid message, projectId={body?.ProjectId}, threadId={body?.ThreadId}");
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleThreadRemove: projectId={body.ProjectId}, threadId={body.ThreadId}");
+        var db = ConfigDatabase.Instance;
+        db.DeleteThread(body.ThreadId);
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleThreadRename(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ThreadRenameBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(body.ProjectId) || string.IsNullOrWhiteSpace(body.ThreadId))
+        {
+            AutomatonDebug.Log($"[RemoteSessionService] HandleThreadRename: invalid message, projectId={body.ProjectId}, threadId={body.ThreadId}");
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleThreadRename: projectId={body.ProjectId}, threadId={body.ThreadId}, newName={body.NewName}");
+        var db = ConfigDatabase.Instance;
+        var threads = db.GetThreadsForProject(body.ProjectId);
+        var thread = threads.FirstOrDefault(t => string.Equals(t["Id"] as string, body.ThreadId, StringComparison.Ordinal));
+        if (thread != null)
+        {
+            db.SaveThread(
+                body.ThreadId,
+                body.ProjectId,
+                body.NewName,
+                thread["StateFilePath"] as string ?? string.Empty,
+                Convert.ToInt32(thread["IsAutomationEnabled"] ?? 0) == 1,
+                Convert.ToDateTime(thread["CreatedAt"] ?? DateTime.UtcNow),
+                DateTime.UtcNow);
+            SystemEvents.RaiseProjectTreeChanged();
+        }
+        else
+        {
+            AutomatonDebug.Log($"[RemoteSessionService] HandleThreadRename: thread not found, threadId={body.ThreadId}");
+        }
+    }
+
+    private void HandleThreadClone(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ThreadCloneBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleThreadClone: projectId={body.ProjectId}, threadId={body.ThreadId}, newName={body.NewName}");
+        var db = ConfigDatabase.Instance;
+        var threads = db.GetThreadsForProject(body.ProjectId);
+        var sourceThread = threads.FirstOrDefault(t => string.Equals(t["Id"] as string, body.ThreadId, StringComparison.Ordinal));
+        if (sourceThread == null)
+        {
+            AutomatonDebug.Log($"[RemoteSessionService] HandleThreadClone: source thread not found, threadId={body.ThreadId}");
+            return;
+        }
+
+        var newThreadId = Guid.NewGuid().ToString();
+        var newStateFilePath = $"projects/{body.ProjectId}/{newThreadId}.json";
+        db.SaveThread(
+            newThreadId,
+            body.ProjectId,
+            body.NewName,
+            newStateFilePath,
+            Convert.ToInt32(sourceThread["IsAutomationEnabled"] ?? 0) == 1,
+            DateTime.UtcNow,
+            DateTime.UtcNow);
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleThreadSetAutomation(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ThreadSetAutomationBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleThreadSetAutomation: projectId={body.ProjectId}, threadId={body.ThreadId}, enabled={body.Enabled}");
+        var db = ConfigDatabase.Instance;
+        var threads = db.GetThreadsForProject(body.ProjectId);
+        var thread = threads.FirstOrDefault(t => string.Equals(t["Id"] as string, body.ThreadId, StringComparison.Ordinal));
+        if (thread != null)
+        {
+            db.SaveThread(
+                body.ThreadId,
+                body.ProjectId,
+                thread["Name"] as string ?? string.Empty,
+                thread["StateFilePath"] as string ?? string.Empty,
+                body.Enabled,
+                Convert.ToDateTime(thread["CreatedAt"] ?? DateTime.UtcNow),
+                DateTime.UtcNow);
+            SystemEvents.RaiseProjectTreeChanged();
+        }
+    }
+
+    private void HandleConversationCompact(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ConversationCompactBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleConversationCompact: stateId={body.StateId}");
+        // Conversation compaction is handled by the conversation service
+        // Just raise the event to trigger any listeners
+        // The actual compaction will happen when the conversation is next loaded
+    }
+
+    private async void HandleConversationSetPermissionMode(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ConversationSetPermissionModeBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleConversationSetPermissionMode: stateId={body.StateId}, fullPermissionMode={body.FullPermissionMode}");
+
+        // Persist the permission mode to the conversation state immediately
+        try
+        {
+            var stateId = body.StateId;
+            if (!string.IsNullOrWhiteSpace(stateId))
+            {
+                var persistence = new ConversationPersistenceService(stateId);
+                var state = await persistence.LoadStateAsync();
+                if (state != null)
+                {
+                    state.FullPermissionMode = body.FullPermissionMode;
+                    await persistence.SaveStateAsync(state);
+                    AutomatonDebug.Log($"[RemoteSessionService] HandleConversationSetPermissionMode: Persisted FullPermissionMode={body.FullPermissionMode} to state {stateId}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[RemoteSessionService] HandleConversationSetPermissionMode: Failed to persist: {ex.Message}");
+        }
+    }
+
+    private void HandleGoalAdd(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<GoalAddBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalAdd: projectId={body.ProjectId}, description={body.Description}");
+        var db = ConfigDatabase.Instance;
+        var now = DateTime.UtcNow.ToString("O");
+        var milestonesJson = System.Text.Json.JsonSerializer.Serialize(body.Milestones);
+        db.Execute(@"
+            INSERT INTO Goals (Id, ProjectId, Description, WorkingFolder, DownloadedDocs, SuccessCriteria, Milestones, Plan, Status, CreatedAt, UpdatedAt)
+            VALUES (@Id, @ProjectId, @Description, @WorkingFolder, @DownloadedDocs, @SuccessCriteria, @Milestones, @Plan, @Status, @CreatedAt, @UpdatedAt)",
+            new SqliteParameter("@Id", body.GoalId),
+            new SqliteParameter("@ProjectId", body.ProjectId),
+            new SqliteParameter("@Description", body.Description),
+            new SqliteParameter("@WorkingFolder", body.WorkingFolder ?? (object)DBNull.Value),
+            new SqliteParameter("@DownloadedDocs", System.Text.Json.JsonSerializer.Serialize(body.DownloadedDocs ?? new List<GoalDownloadedDocBody>())),
+            new SqliteParameter("@SuccessCriteria", System.Text.Json.JsonSerializer.Serialize(body.SuccessCriteria)),
+            new SqliteParameter("@Milestones", milestonesJson),
+            new SqliteParameter("@Plan", System.Text.Json.JsonSerializer.Serialize(body.Plan)),
+            new SqliteParameter("@Status", 0), // Active
+            new SqliteParameter("@CreatedAt", now),
+            new SqliteParameter("@UpdatedAt", now));
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleGoalUpdate(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<GoalUpdateBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalUpdate: projectId={body.ProjectId}, goalId={body.GoalId}");
+        var db = ConfigDatabase.Instance;
+        var now = DateTime.UtcNow.ToString("O");
+
+        // First get existing goal to merge changes
+        var existing = db.Query("SELECT * FROM Goals WHERE Id = @Id AND ProjectId = @ProjectId",
+            new SqliteParameter("@Id", body.GoalId),
+            new SqliteParameter("@ProjectId", body.ProjectId)).FirstOrDefault();
+
+        if (existing == null)
+        {
+            return;
+        }
+
+        var description = body.Description ?? existing["Description"] as string ?? string.Empty;
+        var workingFolder = body.WorkingFolder ?? existing["WorkingFolder"] as string;
+        var successCriteria = body.SuccessCriteria ?? System.Text.Json.JsonSerializer.Deserialize<List<string>>(existing["SuccessCriteria"] as string ?? "[]") ?? new();
+        var milestones = body.Milestones ?? System.Text.Json.JsonSerializer.Deserialize<List<GoalMilestoneBody>>(existing["Milestones"] as string ?? "[]") ?? new();
+        var plan = body.Plan ?? System.Text.Json.JsonSerializer.Deserialize<List<string>>(existing["Plan"] as string ?? "[]") ?? new();
+        var downloadedDocs = body.DownloadedDocs ?? System.Text.Json.JsonSerializer.Deserialize<List<GoalDownloadedDocBody>>(existing["DownloadedDocs"] as string ?? "[]") ?? new();
+        int status;
+        if (!string.IsNullOrEmpty(body.Status) && Enum.TryParse<GoalStatus>(body.Status, true, out var parsedStatus))
+        {
+            status = (int)parsedStatus;
+        }
+        else
+        {
+            status = Convert.ToInt32(existing["Status"] ?? 0);
+        }
+
+        db.Execute(@"
+            UPDATE Goals SET
+                Description = @Description,
+                WorkingFolder = @WorkingFolder,
+                SuccessCriteria = @SuccessCriteria,
+                Milestones = @Milestones,
+                Plan = @Plan,
+                DownloadedDocs = @DownloadedDocs,
+                Status = @Status,
+                UpdatedAt = @UpdatedAt
+            WHERE Id = @Id AND ProjectId = @ProjectId",
+            new SqliteParameter("@Description", description),
+            new SqliteParameter("@WorkingFolder", workingFolder ?? (object)DBNull.Value),
+            new SqliteParameter("@SuccessCriteria", System.Text.Json.JsonSerializer.Serialize(successCriteria)),
+            new SqliteParameter("@Milestones", System.Text.Json.JsonSerializer.Serialize(milestones)),
+            new SqliteParameter("@Plan", System.Text.Json.JsonSerializer.Serialize(plan)),
+            new SqliteParameter("@DownloadedDocs", System.Text.Json.JsonSerializer.Serialize(downloadedDocs)),
+            new SqliteParameter("@Status", status),
+            new SqliteParameter("@UpdatedAt", now),
+            new SqliteParameter("@Id", body.GoalId),
+            new SqliteParameter("@ProjectId", body.ProjectId));
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleGoalDelete(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<GoalDeleteBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalDelete: projectId={body.ProjectId}, goalId={body.GoalId}");
+        var db = ConfigDatabase.Instance;
+        db.Execute("DELETE FROM Goals WHERE Id = @Id AND ProjectId = @ProjectId",
+            new SqliteParameter("@Id", body.GoalId),
+            new SqliteParameter("@ProjectId", body.ProjectId));
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleGoalMove(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<GoalMoveBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalMove: projectId={body.ProjectId}, goalId={body.GoalId}, newStatus={body.NewStatus}");
+        var db = ConfigDatabase.Instance;
+        var now = DateTime.UtcNow.ToString("O");
+
+        if (!Enum.TryParse<GoalStatus>(body.NewStatus, true, out var newStatus))
+        {
+            AutomatonDebug.Log($"[RemoteSessionService] HandleGoalMove: invalid status '{body.NewStatus}', expected one of: Backlog, Active, Completed, Blocked, Cancelled");
+            return;
+        }
+
+        db.Execute("UPDATE Goals SET Status = @Status, UpdatedAt = @UpdatedAt WHERE Id = @Id AND ProjectId = @ProjectId",
+            new SqliteParameter("@Status", (int)newStatus),
+            new SqliteParameter("@UpdatedAt", now),
+            new SqliteParameter("@Id", body.GoalId),
+            new SqliteParameter("@ProjectId", body.ProjectId));
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleGoalSnapshot(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<GoalSnapshotBody>(envelope);
+        if (body == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalSnapshot: projectId={body.ProjectId}, goalCount={body.Goals?.Count}");
+        // GoalSnapshot is used for full sync - apply all goals for the project
+        var db = ConfigDatabase.Instance;
+        var now = DateTime.UtcNow.ToString("O");
+
+        // Delete existing goals for this project
+        db.Execute("DELETE FROM Goals WHERE ProjectId = @ProjectId",
+            new SqliteParameter("@ProjectId", body.ProjectId));
+
+        if (body.Goals != null)
+        {
+            foreach (var goal in body.Goals)
+            {
+                var status = int.TryParse(goal.Status, out var s) ? s : 0;
+                db.Execute(@"
+                    INSERT INTO Goals (Id, ProjectId, Description, WorkingFolder, DownloadedDocs, SuccessCriteria, Milestones, Plan, Status, CreatedAt, UpdatedAt)
+                    VALUES (@Id, @ProjectId, @Description, @WorkingFolder, @DownloadedDocs, @SuccessCriteria, @Milestones, @Plan, @Status, @CreatedAt, @UpdatedAt)",
+                    new SqliteParameter("@Id", goal.Id),
+                    new SqliteParameter("@ProjectId", goal.ProjectId),
+                    new SqliteParameter("@Description", goal.Description),
+                    new SqliteParameter("@WorkingFolder", goal.WorkingFolder ?? (object)DBNull.Value),
+                    new SqliteParameter("@DownloadedDocs", System.Text.Json.JsonSerializer.Serialize(goal.DownloadedDocs ?? new List<GoalDownloadedDocBody>())),
+                    new SqliteParameter("@SuccessCriteria", System.Text.Json.JsonSerializer.Serialize(goal.SuccessCriteria)),
+                    new SqliteParameter("@Milestones", System.Text.Json.JsonSerializer.Serialize(goal.Milestones)),
+                    new SqliteParameter("@Plan", System.Text.Json.JsonSerializer.Serialize(goal.Plan)),
+                    new SqliteParameter("@Status", status),
+                    new SqliteParameter("@CreatedAt", goal.CreatedAt ?? now),
+                    new SqliteParameter("@UpdatedAt", goal.UpdatedAt ?? now));
+            }
+        }
+
+        SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private RemoteDeviceSession EnsureSession(string remoteDeviceId)
+    {
+        if (_sessions.TryGetValue(remoteDeviceId, out var session))
+        {
+            return session;
+        }
+
+        session = new RemoteDeviceSession
+        {
+            RemoteDeviceId = remoteDeviceId,
+            RemoteDeviceName = remoteDeviceId
+        };
+        _sessions[remoteDeviceId] = session;
+        return session;
+    }
+
+    private static void AddMessage(RemoteDeviceSession session, string direction, string text)
+    {
+        session.Messages.Add(new RemoteDeviceSessionMessage
+        {
+            Direction = direction,
+            Text = text
+        });
+    }
+
+    private int NextSequence(string remoteDeviceId)
+    {
+        lock (_lock)
+        {
+            var next = _sessionSequences.TryGetValue(remoteDeviceId, out var current) ? current + 1 : 1;
+            _sessionSequences[remoteDeviceId] = next;
+            return next;
+        }
+    }
+
+    private void EmitOutbound(ConnectionEnvelope envelope)
+    {
+        var json = ConnectionMessageSerializer.Serialize(envelope);
+        RecordOutboundMessage(envelope);
+        OutboundMessageCreated?.Invoke(this, json);
+    }
+
+    private void RecordOutboundMessage(ConnectionEnvelope envelope)
+    {
+        lock (_stateUpdateHistoryLock)
+        {
+            _stateUpdateHistory.Add(new RemoteSessionQueueSnapshotItem
+            {
+                Id = envelope.Id,
+                Status = "Outbound",
+                Type = envelope.Type,
+                SourceDeviceId = envelope.SourceDeviceId,
+                TargetDeviceId = envelope.TargetDeviceId,
+                SessionId = envelope.SessionId,
+                ReplyTo = envelope.ReplyTo,
+                TimestampUtc = envelope.TsUtc,
+                BodyJson = envelope.Body.ValueKind == JsonValueKind.Undefined ? string.Empty : envelope.Body.GetRawText()
+            });
+
+            if (_stateUpdateHistory.Count > 200)
+            {
+                _stateUpdateHistory.RemoveRange(0, _stateUpdateHistory.Count - 200);
+            }
+        }
+    }
+
+    private static RemoteTreeSnapshot BuildCurrentTreeSnapshot()
+    {
+        var db = ConfigDatabase.Instance;
+        var projects = db.Query(@"
+            SELECT p.Id, p.Name, p.Path, COUNT(t.Id) AS ThreadCount
+            FROM Projects p
+            LEFT JOIN Threads t ON t.ProjectId = p.Id
+            GROUP BY p.Id, p.Name, p.Path
+            ORDER BY p.UpdatedAt DESC");
+
+        var threads = db.Query(@"
+            SELECT t.Id, t.Name, t.IsAutomationEnabled, t.LastModifiedAt, p.Id AS ProjectId, p.Name AS ProjectName, p.Path AS ProjectPath
+            FROM Threads t
+            INNER JOIN Projects p ON p.Id = t.ProjectId
+            ORDER BY t.LastModifiedAt DESC");
+
+        return new RemoteTreeSnapshot
+        {
+            Projects = projects
+                .Select(project => new RemoteTreeProjectItem
+                {
+                    Id = project["Id"] as string ?? string.Empty,
+                    Name = project["Name"] as string ?? "(unnamed)",
+                    Path = project["Path"] as string ?? string.Empty,
+                    ThreadCount = Convert.ToInt32(project["ThreadCount"] ?? 0)
+                })
+                .ToList(),
+            Threads = threads
+                .Select(thread => new RemoteTreeThreadItem
+                {
+                    Id = thread["Id"] as string ?? string.Empty,
+                    Name = thread["Name"] as string ?? "(thread)",
+                    ProjectId = thread["ProjectId"] as string ?? string.Empty,
+                    ProjectName = thread["ProjectName"] as string ?? "(project)",
+                    ProjectPath = thread["ProjectPath"] as string ?? string.Empty,
+                    AutomationEnabled = Convert.ToInt32(thread["IsAutomationEnabled"] ?? 0) == 1,
+                    LastModifiedAt = thread["LastModifiedAt"] as string ?? string.Empty
+                })
+                .ToList()
+        };
+    }
+
+    private static string ResolveConversationBroadcastKey(string stateId)
+    {
+        if (string.Equals(stateId, "desktop_default", StringComparison.Ordinal))
+        {
+            return "desktop_default";
+        }
+
+        var db = ConfigDatabase.Instance;
+        var row = db.Query(@"
+                SELECT Id
+                FROM Threads
+                WHERE StateFilePath = @StateFilePath
+                LIMIT 1",
+                new Microsoft.Data.Sqlite.SqliteParameter("@StateFilePath", stateId))
+            .FirstOrDefault();
+
+        return row?["Id"] as string ?? stateId;
+    }
+
+    private static string ResolveConversationDisplayName(string stateId)
+    {
+        if (string.Equals(stateId, "desktop_default", StringComparison.Ordinal))
+        {
+            return "Workspace Chat";
+        }
+
+        var db = ConfigDatabase.Instance;
+        var row = db.Query(@"
+                SELECT t.Name, p.Name AS ProjectName
+                FROM Threads t
+                INNER JOIN Projects p ON p.Id = t.ProjectId
+                WHERE t.StateFilePath = @StateFilePath
+                LIMIT 1",
+                new Microsoft.Data.Sqlite.SqliteParameter("@StateFilePath", stateId))
+            .FirstOrDefault();
+
+        if (row == null)
+        {
+            return stateId;
+        }
+
+        var threadName = row["Name"] as string ?? "Conversation";
+        var projectName = row["ProjectName"] as string;
+        return string.IsNullOrWhiteSpace(projectName) ? threadName : $"{projectName} / {threadName}";
+    }
+
+    private static string ResolveConversationWorkingDirectory(string stateId, string fallbackWorkingDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(fallbackWorkingDirectory))
+        {
+            return fallbackWorkingDirectory;
+        }
+
+        if (string.Equals(stateId, "desktop_default", StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        var db = ConfigDatabase.Instance;
+        var row = db.Query(@"
+                SELECT p.Path
+                FROM Threads t
+                INNER JOIN Projects p ON p.Id = t.ProjectId
+                WHERE t.StateFilePath = @StateFilePath OR t.Id = @StateFilePath
+                LIMIT 1",
+                new SqliteParameter("@StateFilePath", stateId))
+            .FirstOrDefault();
+
+        return row?["Path"] as string ?? string.Empty;
+    }
+
+    private static async Task<RemoteCommandResult> ApplyConversationSettingsAsync(
+        SessionInputBody input,
+        string resolvedStateId,
+        string fallbackWorkingDirectory)
+    {
+        if (input.UseRolesEnabled is null &&
+            input.ShowThinkingEnabled is null &&
+            input.ShowToolCallsEnabled is null &&
+            input.CollapseThinkingEnabled is null &&
+            input.CollapseToolCallsEnabled is null &&
+            input.SelectedProviderKey is null &&
+            input.SelectedModelId is null &&
+            input.SystemPrompt is null)
+        {
+            return new RemoteCommandResult { Success = true, Output = string.Empty };
+        }
+
+        var workingDirectory = ResolveConversationWorkingDirectory(resolvedStateId, fallbackWorkingDirectory);
+        var persistence = new ConversationPersistenceService(resolvedStateId);
+        var state = await persistence.LoadStateAsync().ConfigureAwait(false) ?? new ConversationState
+        {
+            Directory = workingDirectory,
+            Worktree = workingDirectory
+        };
+        state.Messages ??= [];
+
+        if (string.IsNullOrWhiteSpace(state.Directory))
+        {
+            state.Directory = workingDirectory;
+        }
+
+        if (string.IsNullOrWhiteSpace(state.Worktree))
+        {
+            state.Worktree = string.IsNullOrWhiteSpace(state.Directory) ? workingDirectory : state.Directory;
+        }
+
+        if (input.UseRolesEnabled.HasValue)
+        {
+            state.UseRolesEnabled = input.UseRolesEnabled.Value;
+        }
+
+        if (input.ShowThinkingEnabled.HasValue)
+        {
+            state.ShowThinkingEnabled = input.ShowThinkingEnabled.Value;
+        }
+
+        if (input.ShowToolCallsEnabled.HasValue)
+        {
+            state.ShowToolCallsEnabled = input.ShowToolCallsEnabled.Value;
+        }
+
+        if (input.SelectedProviderKey != null)
+        {
+            state.SelectedProviderKey = string.IsNullOrWhiteSpace(input.SelectedProviderKey)
+                ? null
+                : input.SelectedProviderKey.Trim();
+        }
+
+        if (input.SelectedModelId != null)
+        {
+            state.SelectedModelId = string.IsNullOrWhiteSpace(input.SelectedModelId)
+                ? null
+                : input.SelectedModelId.Trim();
+        }
+
+        if (input.SystemPrompt != null)
+        {
+            UpsertSystemPrompt(state.Messages, input.SystemPrompt);
+        }
+
+        var saved = await persistence.SaveStateAsync(state).ConfigureAwait(false);
+        return saved
+            ? new RemoteCommandResult { Success = true, Output = string.Empty }
+            : new RemoteCommandResult { Success = false, Output = "Failed to save remote conversation settings." };
+    }
+
+    private static void UpsertSystemPrompt(List<Message> messages, string systemPrompt)
+    {
+        messages.RemoveAll(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase));
+
+        if (string.IsNullOrWhiteSpace(systemPrompt))
+        {
+            return;
+        }
+
+        messages.Insert(0, new Message
+        {
+            Id = Guid.NewGuid().ToString(),
+            Role = "system",
+            Content = systemPrompt
+        });
+    }
+
+    private void RaiseChanged(string sessionId)
+    {
+        SessionsChanged?.Invoke(this, EventArgs.Empty);
+        SessionChanged?.Invoke(this, sessionId);
+    }
+
+    private void RecordStateUpdate(ConnectionEnvelope envelope, string status)
+    {
+        lock (_stateUpdateHistoryLock)
+        {
+            _stateUpdateHistory.Add(new RemoteSessionQueueSnapshotItem
+            {
+                Id = envelope.Id,
+                Status = status,
+                Type = envelope.Type,
+                SourceDeviceId = envelope.SourceDeviceId,
+                TargetDeviceId = envelope.TargetDeviceId,
+                SessionId = envelope.SessionId,
+                ReplyTo = envelope.ReplyTo,
+                TimestampUtc = envelope.TsUtc,
+                BodyJson = envelope.Body.ValueKind == JsonValueKind.Undefined ? string.Empty : envelope.Body.GetRawText()
+            });
+
+            if (_stateUpdateHistory.Count > 200)
+            {
+                _stateUpdateHistory.RemoveRange(0, _stateUpdateHistory.Count - 200);
+            }
+        }
+    }
+
+    private void UpdateStateUpdateStatus(string envelopeId, string status)
+    {
+        lock (_stateUpdateHistoryLock)
+        {
+            var item = _stateUpdateHistory.LastOrDefault(candidate => string.Equals(candidate.Id, envelopeId, StringComparison.Ordinal));
+            if (item != null)
+            {
+                item.Status = status;
+            }
+        }
+    }
+
+    private static RemoteDeviceSession Clone(RemoteDeviceSession session)
+    {
+        return new RemoteDeviceSession
+        {
+            SessionId = session.SessionId,
+            RemoteDeviceId = session.RemoteDeviceId,
+            RemoteDeviceName = session.RemoteDeviceName,
+            Messages = session.Messages
+                .Select(message => new RemoteDeviceSessionMessage
+                {
+                    TimestampUtc = message.TimestampUtc,
+                    Direction = message.Direction,
+                    Text = message.Text
+                })
+                .ToList()
+        };
+    }
+}

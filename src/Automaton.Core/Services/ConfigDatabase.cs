@@ -1,0 +1,977 @@
+﻿using System.IO;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace Automaton.Core.Services;
+
+/// <summary>
+/// Centralized SQLite database for all Automaton configuration and state.
+/// Single file: %USERPROFILE%\.automaton\config.db
+/// </summary>
+public sealed class ConfigDatabase : IDisposable
+{
+    private static readonly object _lock = new();
+    private static ConfigDatabase? _instance;
+    private readonly string _connectionString;
+    private bool _disposed;
+
+    /// <summary>
+    /// Gets the singleton instance of ConfigDatabase.
+    /// </summary>
+    public static ConfigDatabase Instance
+    {
+        get
+        {
+            if (_instance == null)
+            {
+                lock (_lock)
+                {
+                    _instance ??= new ConfigDatabase();
+                }
+            }
+            return _instance;
+        }
+    }
+
+    /// <summary>
+    /// Gets the database file path.
+    /// </summary>
+    public string DatabasePath { get; }
+
+    private ConfigDatabase()
+    {
+        AutomatonDebug.Log("ConfigDatabase: Constructor entry");
+        // Ensure directory exists
+        Directory.CreateDirectory(AutomatonPaths.HomeDirectory);
+
+        DatabasePath = Path.Combine(AutomatonPaths.HomeDirectory, "config.db");
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = DatabasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Shared,
+            Pooling = true,
+            DefaultTimeout = 30
+        }.ToString();
+
+        using var connection = CreateOpenConnection();
+
+        // Enable WAL mode for better concurrency.
+        using var walCommand = connection.CreateCommand();
+        walCommand.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
+        walCommand.ExecuteNonQuery();
+
+        // Create tables
+        CreateTables(connection);
+        EnsureConversationSchema(connection);
+        AutomatonDebug.Log($"ConfigDatabase: Constructor exit - DatabasePath={DatabasePath}");
+    }
+
+    private SqliteConnection CreateOpenConnection()
+    {
+        var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=30000;";
+        command.ExecuteNonQuery();
+
+        return connection;
+    }
+
+    private static SqliteCommand CreateCommand(SqliteConnection connection, SqliteTransaction? transaction, string sql, params SqliteParameter[] parameters)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+
+        foreach (var param in parameters)
+        {
+            command.Parameters.Add(param);
+        }
+
+        return command;
+    }
+
+    private static List<Dictionary<string, object?>> ExecuteQuery(SqliteConnection connection, SqliteTransaction? transaction, string sql, params SqliteParameter[] parameters)
+    {
+        var results = new List<Dictionary<string, object?>>();
+
+        using var command = CreateCommand(connection, transaction, sql, parameters);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var row = new Dictionary<string, object?>();
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+            }
+
+            results.Add(row);
+        }
+
+        return results;
+    }
+
+    private static int ExecuteNonQuery(SqliteConnection connection, SqliteTransaction? transaction, string sql, params SqliteParameter[] parameters)
+    {
+        using var command = CreateCommand(connection, transaction, sql, parameters);
+        return command.ExecuteNonQuery();
+    }
+
+    private static T? ExecuteScalarInternal<T>(SqliteConnection connection, SqliteTransaction? transaction, string sql, params SqliteParameter[] parameters)
+    {
+        using var command = CreateCommand(connection, transaction, sql, parameters);
+        var scalarResult = command.ExecuteScalar();
+        if (scalarResult == null || scalarResult == DBNull.Value)
+        {
+            return default;
+        }
+
+        return (T)Convert.ChangeType(scalarResult, typeof(T));
+    }
+
+    private void ExecuteInTransaction(Action<SqliteConnection, SqliteTransaction> action)
+    {
+        using var connection = CreateOpenConnection();
+        using var transaction = connection.BeginTransaction();
+        action(connection, transaction);
+        transaction.Commit();
+    }
+
+    private static void CreateTables(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+            CREATE TABLE IF NOT EXISTS Config (
+                Key TEXT PRIMARY KEY,
+                Value TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS Settings (
+                Key TEXT PRIMARY KEY,
+                Value TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS Goals (
+                Id TEXT PRIMARY KEY,
+                ProjectId TEXT NOT NULL,
+                Description TEXT NOT NULL,
+                WorkingFolder TEXT,
+                DownloadedDocs TEXT,
+                SuccessCriteria TEXT,
+                Milestones TEXT,
+                Plan TEXT,
+                Status INTEGER NOT NULL,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_goals_projectid ON Goals(ProjectId);
+            CREATE INDEX IF NOT EXISTS idx_goals_status ON Goals(Status);
+
+            CREATE TABLE IF NOT EXISTS Projects (
+                Id TEXT PRIMARY KEY,
+                Name TEXT NOT NULL,
+                Path TEXT NOT NULL,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS ConversationState (
+                Id TEXT PRIMARY KEY,
+                ProjectId TEXT,
+                ThreadId TEXT,
+                State TEXT NOT NULL,
+                SessionId TEXT,
+                Agent TEXT,
+                Directory TEXT,
+                Worktree TEXT,
+                UseRolesEnabled INTEGER DEFAULT 0,
+                ShowThinkingEnabled INTEGER DEFAULT 1,
+                ShowToolCallsEnabled INTEGER DEFAULT 1,
+                CollapseThinkingEnabled INTEGER DEFAULT 0,
+                CollapseToolCallsEnabled INTEGER DEFAULT 0,
+                SelectedProviderKey TEXT,
+                SelectedModelId TEXT,
+                CompressionSettings TEXT,
+                Revision INTEGER DEFAULT 0,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS ConversationMessages (
+                Id TEXT PRIMARY KEY,
+                StateId TEXT NOT NULL,
+                MessageIndex INTEGER NOT NULL,
+                MessageId TEXT NOT NULL,
+                Role TEXT NOT NULL,
+                Content TEXT,
+                Parts TEXT,
+                CreatedAt TEXT NOT NULL,
+                FOREIGN KEY (StateId) REFERENCES ConversationState(Id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_conversation_messages_stateid ON ConversationMessages(StateId);
+            CREATE INDEX IF NOT EXISTS idx_conversation_messages_index ON ConversationMessages(StateId, MessageIndex);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_conversation_messages_unique ON ConversationMessages(StateId, MessageId);
+
+            CREATE TABLE IF NOT EXISTS InputHistory (
+                Id TEXT PRIMARY KEY,
+                Input TEXT NOT NULL,
+                CreatedAt TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS ProjectFiles (
+                Id TEXT PRIMARY KEY,
+                ProjectId TEXT NOT NULL,
+                Name TEXT NOT NULL,
+                Content TEXT,
+                Description TEXT,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_projectfiles_projectid ON ProjectFiles(ProjectId);
+
+            CREATE TABLE IF NOT EXISTS ProjectTools (
+                Id TEXT PRIMARY KEY,
+                ProjectId TEXT NOT NULL,
+                Name TEXT NOT NULL,
+                Description TEXT,
+                ToolType TEXT,
+                Configuration TEXT,
+                IsEnabled INTEGER NOT NULL DEFAULT 1,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_projecttools_projectid ON ProjectTools(ProjectId);
+
+            CREATE TABLE IF NOT EXISTS Threads (
+                Id TEXT PRIMARY KEY,
+                ProjectId TEXT NOT NULL,
+                Name TEXT NOT NULL,
+                StateFilePath TEXT NOT NULL,
+                IsAutomationEnabled INTEGER NOT NULL DEFAULT 0,
+                CreatedAt TEXT NOT NULL,
+                LastModifiedAt TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_threads_projectid ON Threads(ProjectId);
+        ";
+        command.ExecuteNonQuery();
+    }
+
+    private static void EnsureConversationSchema(SqliteConnection connection)
+    {
+        var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA table_info(ConversationState);";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                existingColumns.Add(reader.GetString(1));
+            }
+        }
+
+        var columnsToAdd = new (string Name, string Definition)[]
+        {
+            ("SessionId", "TEXT"),
+            ("Agent", "TEXT"),
+            ("Directory", "TEXT"),
+            ("Worktree", "TEXT"),
+            ("UseRolesEnabled", "INTEGER DEFAULT 0"),
+            ("ShowThinkingEnabled", "INTEGER DEFAULT 1"),
+            ("ShowToolCallsEnabled", "INTEGER DEFAULT 1"),
+            ("CollapseThinkingEnabled", "INTEGER DEFAULT 0"),
+            ("CollapseToolCallsEnabled", "INTEGER DEFAULT 0"),
+            ("SelectedProviderKey", "TEXT"),
+            ("SelectedModelId", "TEXT"),
+            ("CompressionSettings", "TEXT"),
+            ("Revision", "INTEGER DEFAULT 0")
+        };
+
+        foreach (var (name, definition) in columnsToAdd)
+        {
+            if (existingColumns.Contains(name))
+            {
+                continue;
+            }
+
+            using var alterCommand = connection.CreateCommand();
+            alterCommand.CommandText = $"ALTER TABLE ConversationState ADD COLUMN {name} {definition};";
+            alterCommand.ExecuteNonQuery();
+        }
+
+        using var messagesCommand = connection.CreateCommand();
+        messagesCommand.CommandText = @"
+            CREATE TABLE IF NOT EXISTS ConversationMessages (
+                Id TEXT PRIMARY KEY,
+                StateId TEXT NOT NULL,
+                MessageIndex INTEGER NOT NULL,
+                MessageId TEXT NOT NULL,
+                Role TEXT NOT NULL,
+                Content TEXT,
+                Parts TEXT,
+                CreatedAt TEXT NOT NULL,
+                FOREIGN KEY (StateId) REFERENCES ConversationState(Id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_conversation_messages_stateid ON ConversationMessages(StateId);
+            CREATE INDEX IF NOT EXISTS idx_conversation_messages_index ON ConversationMessages(StateId, MessageIndex);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_conversation_messages_unique ON ConversationMessages(StateId, MessageId);
+        ";
+        messagesCommand.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Executes a SQL query and returns the results as a list of dictionaries.
+    /// </summary>
+    public List<Dictionary<string, object?>> Query(string sql, params SqliteParameter[] parameters)
+    {
+        AutomatonDebug.Log($"ConfigDatabase.Query: Entry - sql={(sql.Length > 100 ? sql.Substring(0, 100) + "..." : sql)}");
+        using var connection = CreateOpenConnection();
+        var results = ExecuteQuery(connection, transaction: null, sql, parameters);
+
+        var resultsJson = JsonSerializer.Serialize(results);
+        AutomatonDebug.Log($"ConfigDatabase.Query: Exit - {results.Count} rows returned: {resultsJson}");
+        return results;
+    }
+
+    /// <summary>
+    /// Executes a SQL command (INSERT, UPDATE, DELETE).
+    /// </summary>
+    public int Execute(string sql, params SqliteParameter[] parameters)
+    {
+        var truncatedSql = sql.Length > 100 ? sql.Substring(0, 100) + "..." : sql;
+        var paramsStr = parameters.Length > 0 
+            ? $" params=[{string.Join(", ", parameters.Select(p => $"{p.ParameterName}={p.Value}"))}]" 
+            : "";
+        AutomatonDebug.Log($"ConfigDatabase.Execute: Entry - sql={truncatedSql}{paramsStr}");
+        using var connection = CreateOpenConnection();
+        var result = ExecuteNonQuery(connection, transaction: null, sql, parameters);
+        AutomatonDebug.Log($"ConfigDatabase.Execute: Exit - {result} rows affected");
+        return result;
+    }
+
+    /// <summary>
+    /// Executes a SQL command and returns the first column of the first row.
+    /// </summary>
+    public T? ExecuteScalar<T>(string sql, params SqliteParameter[] parameters)
+    {
+        AutomatonDebug.Log($"ConfigDatabase.ExecuteScalar: Entry - sql={(sql.Length > 100 ? sql.Substring(0, 100) + "..." : sql)}");
+        using var connection = CreateOpenConnection();
+        var result = ExecuteScalarInternal<T>(connection, transaction: null, sql, parameters);
+        AutomatonDebug.Log($"ConfigDatabase.ExecuteScalar: Exit");
+        return result;
+    }
+
+    public void Dispose()
+    {
+        AutomatonDebug.Log("ConfigDatabase.Dispose: Entry");
+        if (_disposed) return;
+        _disposed = true;
+        AutomatonDebug.Log("ConfigDatabase.Dispose: Exit");
+    }
+
+    #region Projects Table Helpers
+
+    /// <summary>
+    /// Gets all projects from the database.
+    /// </summary>
+    public List<Dictionary<string, object?>> GetAllProjects()
+    {
+        return Query("SELECT * FROM Projects ORDER BY UpdatedAt DESC");
+    }
+
+    /// <summary>
+    /// Gets a project by ID.
+    /// </summary>
+    public Dictionary<string, object?>? GetProject(string id)
+    {
+        return Query("SELECT * FROM Projects WHERE Id = @Id",
+            new SqliteParameter("@Id", id)).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Saves or updates a project.
+    /// </summary>
+    public void SaveProject(string id, string name, string path)
+    {
+        var now = DateTime.UtcNow.ToString("O");
+        Execute(@"
+            INSERT INTO Projects (Id, Name, Path, CreatedAt, UpdatedAt)
+            VALUES (@Id, @Name, @Path, @CreatedAt, @UpdatedAt)
+            ON CONFLICT(Id) DO UPDATE SET
+                Name = @Name,
+                Path = @Path,
+                UpdatedAt = @UpdatedAt",
+            new SqliteParameter("@Id", id),
+            new SqliteParameter("@Name", name),
+            new SqliteParameter("@Path", path),
+            new SqliteParameter("@CreatedAt", now),
+            new SqliteParameter("@UpdatedAt", now));
+    }
+
+    /// <summary>
+    /// Deletes a project and all its associated data (cascades to Goals, ProjectFiles, ProjectTools, Threads).
+    /// </summary>
+    public void DeleteProject(string id)
+    {
+        ExecuteInTransaction((connection, transaction) =>
+        {
+            // Delete in order to respect foreign key constraints (if any)
+            // or just delete in the correct order manually
+            ExecuteNonQuery(connection, transaction, "DELETE FROM Goals WHERE ProjectId = @Id", new SqliteParameter("@Id", id));
+            ExecuteNonQuery(connection, transaction, "DELETE FROM ProjectFiles WHERE ProjectId = @Id", new SqliteParameter("@Id", id));
+            ExecuteNonQuery(connection, transaction, "DELETE FROM ProjectTools WHERE ProjectId = @Id", new SqliteParameter("@Id", id));
+            ExecuteNonQuery(connection, transaction, "DELETE FROM Threads WHERE ProjectId = @Id", new SqliteParameter("@Id", id));
+            ExecuteNonQuery(connection, transaction, "DELETE FROM Projects WHERE Id = @Id", new SqliteParameter("@Id", id));
+        });
+    }
+
+    #endregion
+
+    #region Threads Table Helpers
+
+    /// <summary>
+    /// Gets all threads for a project from the database, ordered by LastModifiedAt descending.
+    /// </summary>
+    public List<Dictionary<string, object?>> GetThreadsForProject(string projectId)
+    {
+        return Query("SELECT * FROM Threads WHERE ProjectId = @ProjectId ORDER BY LastModifiedAt DESC",
+            new SqliteParameter("@ProjectId", projectId));
+    }
+
+    /// <summary>
+    /// Saves or updates a thread.
+    /// </summary>
+    public void SaveThread(string id, string projectId, string name, string stateFilePath, bool isAutomationEnabled, DateTime createdAt, DateTime lastModifiedAt)
+    {
+        var now = DateTime.UtcNow.ToString("O");
+        Execute(@"
+            INSERT INTO Threads (Id, ProjectId, Name, StateFilePath, IsAutomationEnabled, CreatedAt, LastModifiedAt)
+            VALUES (@Id, @ProjectId, @Name, @StateFilePath, @IsAutomationEnabled, @CreatedAt, @LastModifiedAt)
+            ON CONFLICT(Id) DO UPDATE SET
+                Name = @Name,
+                StateFilePath = @StateFilePath,
+                IsAutomationEnabled = @IsAutomationEnabled,
+                LastModifiedAt = @LastModifiedAt",
+            new SqliteParameter("@Id", id),
+            new SqliteParameter("@ProjectId", projectId),
+            new SqliteParameter("@Name", name),
+            new SqliteParameter("@StateFilePath", stateFilePath),
+            new SqliteParameter("@IsAutomationEnabled", isAutomationEnabled ? 1 : 0),
+            new SqliteParameter("@CreatedAt", createdAt.ToString("O")),
+            new SqliteParameter("@LastModifiedAt", lastModifiedAt.ToString("O")));
+    }
+
+    /// <summary>
+    /// Deletes a thread.
+    /// </summary>
+    public void DeleteThread(string id)
+    {
+        Execute("DELETE FROM Threads WHERE Id = @Id", new SqliteParameter("@Id", id));
+    }
+
+    #endregion
+
+    #region InputHistory Table Helpers
+
+    /// <summary>
+    /// Gets input history entries ordered by most recent.
+    /// </summary>
+    public List<string> GetInputHistory(int limit = 200)
+    {
+        var rows = Query(
+            "SELECT Input FROM InputHistory ORDER BY CreatedAt DESC LIMIT @Limit",
+            new SqliteParameter("@Limit", limit));
+        return rows.Select(r => r["Input"] as string ?? "").Where(s => !string.IsNullOrEmpty(s)).ToList();
+    }
+
+    /// <summary>
+    /// Saves the entire input history (replaces all existing entries).
+    /// </summary>
+    public void SaveInputHistory(IEnumerable<string> entries)
+    {
+        var now = DateTime.UtcNow.ToString("O");
+        ExecuteInTransaction((connection, transaction) =>
+        {
+            ExecuteNonQuery(connection, transaction, "DELETE FROM InputHistory");
+
+            foreach (var entry in entries)
+            {
+                if (string.IsNullOrWhiteSpace(entry))
+                {
+                    continue;
+                }
+
+                ExecuteNonQuery(connection, transaction, @"
+                    INSERT INTO InputHistory (Id, Input, CreatedAt)
+                    VALUES (@Id, @Input, @CreatedAt)",
+                    new SqliteParameter("@Id", Guid.NewGuid().ToString()),
+                    new SqliteParameter("@Input", entry),
+                    new SqliteParameter("@CreatedAt", now));
+            }
+        });
+    }
+
+    #endregion
+
+    #region Goals Table Helpers
+
+    /// <summary>
+    /// Gets all active goals with their working folders for documentation policy checks.
+    /// </summary>
+    public List<(string Id, string Description, string WorkingFolder, int Status)> GetAllActiveGoals()
+    {
+        var rows = Query(@"
+            SELECT Id, Description, WorkingFolder, Status
+            FROM Goals
+            WHERE WorkingFolder IS NOT NULL AND WorkingFolder != ''");
+
+        return rows.Select(r => (
+            Id: r["Id"] as string ?? "",
+            Description: r["Description"] as string ?? "",
+            WorkingFolder: r["WorkingFolder"] as string ?? "",
+            Status: (int)(r["Status"] as long? ?? 0)
+        )).ToList();
+    }
+
+    #endregion
+
+    #region ProjectFiles Table Helpers
+
+    /// <summary>
+    /// Gets all project files for a given project, ordered by most recently updated.
+    /// </summary>
+    public List<Dictionary<string, object?>> GetProjectFiles(string projectId)
+    {
+        return Query(
+            "SELECT * FROM ProjectFiles WHERE ProjectId = @ProjectId ORDER BY UpdatedAt DESC",
+            new SqliteParameter("@ProjectId", projectId));
+    }
+
+    /// <summary>
+    /// Saves or updates a project file.
+    /// </summary>
+    public void SaveProjectFile(string id, string projectId, string name, string? content, string? description, DateTime createdAt)
+    {
+        var now = DateTime.UtcNow.ToString("O");
+        Execute(@"
+            INSERT INTO ProjectFiles (Id, ProjectId, Name, Content, Description, CreatedAt, UpdatedAt)
+            VALUES (@Id, @ProjectId, @Name, @Content, @Description, @CreatedAt, @UpdatedAt)
+            ON CONFLICT(Id) DO UPDATE SET
+                Name = @Name,
+                Content = @Content,
+                Description = @Description,
+                UpdatedAt = @UpdatedAt",
+            new SqliteParameter("@Id", id),
+            new SqliteParameter("@ProjectId", projectId),
+            new SqliteParameter("@Name", name),
+            new SqliteParameter("@Content", content ?? (object)DBNull.Value),
+            new SqliteParameter("@Description", description ?? (object)DBNull.Value),
+            new SqliteParameter("@CreatedAt", createdAt.ToString("O")),
+            new SqliteParameter("@UpdatedAt", now));
+    }
+
+    /// <summary>
+    /// Deletes a project file.
+    /// </summary>
+    public void DeleteProjectFile(string id)
+    {
+        Execute("DELETE FROM ProjectFiles WHERE Id = @Id", new SqliteParameter("@Id", id));
+    }
+
+    /// <summary>
+    /// Deletes all project files for a given project.
+    /// </summary>
+    public void DeleteProjectFilesForProject(string projectId)
+    {
+        Execute("DELETE FROM ProjectFiles WHERE ProjectId = @ProjectId", new SqliteParameter("@ProjectId", projectId));
+    }
+
+    #endregion
+
+    #region Syslog Settings Helpers
+
+    private const string SyslogSettingsKey = "syslog_settings";
+
+    /// <summary>
+    /// Gets the syslog configuration from settings.
+    /// </summary>
+    public SyslogConfig? GetSyslogSettings()
+    {
+        try
+        {
+            var row = Query("SELECT Value FROM Settings WHERE Key = @Key",
+                new SqliteParameter("@Key", SyslogSettingsKey)).FirstOrDefault();
+
+            if (row != null && row["Value"] is string json)
+            {
+                return System.Text.Json.JsonSerializer.Deserialize<SyslogConfig>(json);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError("Exception in GetSyslogSettings(): " + ex.Message + ex.InnerException + ex.StackTrace);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Saves the syslog configuration to settings.
+    /// </summary>
+    public void SaveSyslogSettings(SyslogConfig config)
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(config);
+        Execute(@"
+            INSERT OR REPLACE INTO Settings (Key, Value, UpdatedAt)
+            VALUES (@Key, @Value, @UpdatedAt)",
+            new SqliteParameter("@Key", SyslogSettingsKey),
+            new SqliteParameter("@Value", json),
+            new SqliteParameter("@UpdatedAt", DateTime.UtcNow.ToString("O")));
+    }
+
+    #endregion
+
+    #region ProjectTools Table Helpers
+
+    /// <summary>
+    /// Gets all project tools for a given project, ordered by name.
+    /// </summary>
+    public List<Dictionary<string, object?>> GetProjectTools(string projectId)
+    {
+        return Query(
+            "SELECT * FROM ProjectTools WHERE ProjectId = @ProjectId ORDER BY Name ASC",
+            new SqliteParameter("@ProjectId", projectId));
+    }
+
+    /// <summary>
+    /// Saves or updates a project tool.
+    /// </summary>
+    public void SaveProjectTool(string id, string projectId, string name, string? description, string? toolType, string? configuration, bool isEnabled, DateTime createdAt)
+    {
+        var now = DateTime.UtcNow.ToString("O");
+        Execute(@"
+            INSERT INTO ProjectTools (Id, ProjectId, Name, Description, ToolType, Configuration, IsEnabled, CreatedAt, UpdatedAt)
+            VALUES (@Id, @ProjectId, @Name, @Description, @ToolType, @Configuration, @IsEnabled, @CreatedAt, @UpdatedAt)
+            ON CONFLICT(Id) DO UPDATE SET
+                Name = @Name,
+                Description = @Description,
+                ToolType = @ToolType,
+                Configuration = @Configuration,
+                IsEnabled = @IsEnabled,
+                UpdatedAt = @UpdatedAt",
+            new SqliteParameter("@Id", id),
+            new SqliteParameter("@ProjectId", projectId),
+            new SqliteParameter("@Name", name),
+            new SqliteParameter("@Description", description ?? (object)DBNull.Value),
+            new SqliteParameter("@ToolType", toolType ?? (object)DBNull.Value),
+            new SqliteParameter("@Configuration", configuration ?? (object)DBNull.Value),
+            new SqliteParameter("@IsEnabled", isEnabled ? 1 : 0),
+            new SqliteParameter("@CreatedAt", createdAt.ToString("O")),
+            new SqliteParameter("@UpdatedAt", now));
+    }
+
+    /// <summary>
+    /// Deletes a project tool.
+    /// </summary>
+    public void DeleteProjectTool(string id)
+    {
+        Execute("DELETE FROM ProjectTools WHERE Id = @Id", new SqliteParameter("@Id", id));
+    }
+
+    /// <summary>
+    /// Deletes all project tools for a given project.
+    /// </summary>
+    public void DeleteProjectToolsForProject(string projectId)
+    {
+        Execute("DELETE FROM ProjectTools WHERE ProjectId = @ProjectId", new SqliteParameter("@ProjectId", projectId));
+    }
+
+    #endregion
+
+    #region ConversationState Helpers (Normalized)
+
+    /// <summary>
+    /// Updates conversation metadata columns only (no JSON blob).
+    /// </summary>
+    public void UpdateConversationStateMetadata(string stateId, string? sessionId, string? agent, string? directory, string? worktree,
+        bool useRolesEnabled, bool showThinkingEnabled, bool showToolCallsEnabled,
+        bool collapseThinkingEnabled, bool collapseToolCallsEnabled,
+        string? selectedProviderKey, string? selectedModelId, string? compressionSettingsJson,
+        string? projectId, string? threadId, long revision)
+    {
+        Execute(@"
+            UPDATE ConversationState
+            SET SessionId = @SessionId,
+                Agent = @Agent,
+                Directory = @Directory,
+                Worktree = @Worktree,
+                UseRolesEnabled = @UseRolesEnabled,
+                ShowThinkingEnabled = @ShowThinkingEnabled,
+                ShowToolCallsEnabled = @ShowToolCallsEnabled,
+                CollapseThinkingEnabled = @CollapseThinkingEnabled,
+                CollapseToolCallsEnabled = @CollapseToolCallsEnabled,
+                SelectedProviderKey = @SelectedProviderKey,
+                SelectedModelId = @SelectedModelId,
+                CompressionSettings = @CompressionSettings,
+                ProjectId = @ProjectId,
+                ThreadId = @ThreadId,
+                Revision = @Revision,
+                UpdatedAt = @UpdatedAt
+            WHERE Id = @StateId",
+            new SqliteParameter("@StateId", stateId),
+            new SqliteParameter("@SessionId", sessionId ?? (object)DBNull.Value),
+            new SqliteParameter("@Agent", agent ?? (object)DBNull.Value),
+            new SqliteParameter("@Directory", directory ?? (object)DBNull.Value),
+            new SqliteParameter("@Worktree", worktree ?? (object)DBNull.Value),
+            new SqliteParameter("@UseRolesEnabled", useRolesEnabled ? 1 : 0),
+            new SqliteParameter("@ShowThinkingEnabled", showThinkingEnabled ? 1 : 0),
+            new SqliteParameter("@ShowToolCallsEnabled", showToolCallsEnabled ? 1 : 0),
+            new SqliteParameter("@CollapseThinkingEnabled", collapseThinkingEnabled ? 1 : 0),
+            new SqliteParameter("@CollapseToolCallsEnabled", collapseToolCallsEnabled ? 1 : 0),
+            new SqliteParameter("@SelectedProviderKey", selectedProviderKey ?? (object)DBNull.Value),
+            new SqliteParameter("@SelectedModelId", selectedModelId ?? (object)DBNull.Value),
+            new SqliteParameter("@CompressionSettings", compressionSettingsJson ?? (object)DBNull.Value),
+            new SqliteParameter("@ProjectId", projectId ?? (object)DBNull.Value),
+            new SqliteParameter("@ThreadId", threadId ?? (object)DBNull.Value),
+            new SqliteParameter("@Revision", revision),
+            new SqliteParameter("@UpdatedAt", DateTime.UtcNow.ToString("O")));
+    }
+
+    /// <summary>
+    /// Inserts or refreshes messages in the ConversationMessages table.
+    /// </summary>
+    public void InsertConversationMessages(string stateId, List<Dictionary<string, object?>> messages)
+    {
+        if (messages == null || messages.Count == 0) return;
+
+        ExecuteInTransaction((connection, transaction) =>
+        {
+            var maxIndexResult = ExecuteScalarInternal<long>(connection, transaction,
+                "SELECT COALESCE(MAX(MessageIndex), -1) FROM ConversationMessages WHERE StateId = @StateId",
+                new SqliteParameter("@StateId", stateId));
+
+            long nextIndex = maxIndexResult + 1;
+
+            foreach (var msg in messages)
+            {
+                var msgId = msg.ContainsKey("messageId") ? msg["messageId"]?.ToString() : msg.ContainsKey("Id") ? msg["Id"]?.ToString() : Guid.NewGuid().ToString();
+                var role = msg.ContainsKey("role") ? msg["role"]?.ToString() : msg.ContainsKey("Role") ? msg["Role"]?.ToString() : "unknown";
+                var content = msg.ContainsKey("content") ? msg["content"]?.ToString() : msg.ContainsKey("Content") ? msg["Content"]?.ToString() : null;
+                var parts = msg.ContainsKey("parts") ? msg["parts"]?.ToString() : msg.ContainsKey("Parts") ? msg["Parts"]?.ToString() : null;
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] InsertConversationMessages: msgId={msgId}, role={role}, parts length={parts?.Length ?? 0}, parts=[{TruncateForLog(parts)}]");
+
+                ExecuteNonQuery(connection, transaction, @"
+                    INSERT INTO ConversationMessages (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, CreatedAt)
+                    VALUES (@Id, @StateId, @MessageIndex, @MessageId, @Role, @Content, @Parts, @CreatedAt)
+                    ON CONFLICT(StateId, MessageId) DO UPDATE SET
+                        Role = excluded.Role,
+                        Content = excluded.Content,
+                        Parts = excluded.Parts,
+                        MessageIndex = CASE
+                            WHEN ConversationMessages.MessageIndex < 0 THEN excluded.MessageIndex
+                            ELSE ConversationMessages.MessageIndex
+                        END",
+                    new SqliteParameter("@Id", Guid.NewGuid().ToString()),
+                    new SqliteParameter("@StateId", stateId),
+                    new SqliteParameter("@MessageIndex", nextIndex),
+                    new SqliteParameter("@MessageId", msgId ?? (object)DBNull.Value),
+                    new SqliteParameter("@Role", role ?? (object)DBNull.Value),
+                    new SqliteParameter("@Content", content ?? (object)DBNull.Value),
+                    new SqliteParameter("@Parts", parts ?? (object)DBNull.Value),
+                    new SqliteParameter("@CreatedAt", DateTime.UtcNow.ToString("O")));
+
+                nextIndex++;
+            }
+        });
+    }
+
+    /// <summary>
+    /// Replaces the normalized message rows for a conversation with the supplied full-state order.
+    /// </summary>
+    public void ReplaceConversationMessages(string stateId, List<Dictionary<string, object?>> messages)
+    {
+        ExecuteInTransaction((connection, transaction) =>
+        {
+            ExecuteNonQuery(connection, transaction,
+                "DELETE FROM ConversationMessages WHERE StateId = @StateId",
+                new SqliteParameter("@StateId", stateId));
+
+            for (var i = 0; i < messages.Count; i++)
+            {
+                var msg = messages[i];
+                var msgId = msg.ContainsKey("messageId") ? msg["messageId"]?.ToString() : msg.ContainsKey("Id") ? msg["Id"]?.ToString() : Guid.NewGuid().ToString();
+                var role = msg.ContainsKey("role") ? msg["role"]?.ToString() : msg.ContainsKey("Role") ? msg["Role"]?.ToString() : "unknown";
+                var content = msg.ContainsKey("content") ? msg["content"]?.ToString() : msg.ContainsKey("Content") ? msg["Content"]?.ToString() : null;
+                var parts = msg.ContainsKey("parts") ? msg["parts"]?.ToString() : msg.ContainsKey("Parts") ? msg["Parts"]?.ToString() : null;
+
+                ExecuteNonQuery(connection, transaction, @"
+                    INSERT INTO ConversationMessages (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, CreatedAt)
+                    VALUES (@Id, @StateId, @MessageIndex, @MessageId, @Role, @Content, @Parts, @CreatedAt)",
+                    new SqliteParameter("@Id", Guid.NewGuid().ToString()),
+                    new SqliteParameter("@StateId", stateId),
+                    new SqliteParameter("@MessageIndex", i),
+                    new SqliteParameter("@MessageId", msgId ?? (object)DBNull.Value),
+                    new SqliteParameter("@Role", role ?? (object)DBNull.Value),
+                    new SqliteParameter("@Content", content ?? (object)DBNull.Value),
+                    new SqliteParameter("@Parts", parts ?? (object)DBNull.Value),
+                    new SqliteParameter("@CreatedAt", DateTime.UtcNow.ToString("O")));
+            }
+        });
+    }
+
+    /// <summary>
+    /// Removes normalized conversation messages that are not present in the supplied full state.
+    /// </summary>
+    public void PruneConversationMessagesExcept(string stateId, IEnumerable<string> messageIds)
+    {
+        var ids = messageIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (ids.Count == 0)
+        {
+            Execute("DELETE FROM ConversationMessages WHERE StateId = @StateId",
+                new SqliteParameter("@StateId", stateId));
+            return;
+        }
+
+        var parameters = new List<SqliteParameter>
+        {
+            new("@StateId", stateId)
+        };
+        var placeholders = new List<string>();
+        for (var i = 0; i < ids.Count; i++)
+        {
+            var name = $"@MessageId{i}";
+            placeholders.Add(name);
+            parameters.Add(new SqliteParameter(name, ids[i]));
+        }
+
+        Execute($@"
+            DELETE FROM ConversationMessages
+            WHERE StateId = @StateId
+              AND MessageId NOT IN ({string.Join(", ", placeholders)})",
+            parameters.ToArray());
+    }
+
+    /// <summary>
+    /// Loads conversation messages from the normalized table.
+    /// </summary>
+    public List<Dictionary<string, object?>> LoadConversationMessages(string stateId)
+    {
+        var results = Query(@"
+            SELECT MessageId, Role, Content, Parts
+            FROM ConversationMessages
+            WHERE StateId = @StateId
+            ORDER BY MessageIndex ASC",
+            new SqliteParameter("@StateId", stateId));
+
+        for (var i = 0; i < results.Count; i++)
+        {
+            var parts = results[i].ContainsKey("Parts") ? results[i]["Parts"]?.ToString() : results[i].ContainsKey("parts") ? results[i]["parts"]?.ToString() : null;
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] LoadConversationMessages: row[{i}] Parts length={parts?.Length ?? 0}, Parts=[{TruncateForLog(parts)}]");
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// Loads conversation metadata from the normalized columns.
+    /// </summary>
+    public Dictionary<string, object?>? LoadConversationStateMetadata(string stateId)
+    {
+        return Query(@"
+            SELECT Id, ProjectId, ThreadId, SessionId, Agent, Directory, Worktree,
+                   UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
+                   CollapseThinkingEnabled, CollapseToolCallsEnabled,
+                   SelectedProviderKey, SelectedModelId, CompressionSettings, Revision, UpdatedAt
+            FROM ConversationState
+            WHERE Id = @Id",
+            new SqliteParameter("@Id", stateId)).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Migrates existing JSON-based conversation state to the normalized schema.
+    /// </summary>
+    public void MigrateConversationState(string stateId)
+    {
+        var row = Query("SELECT State FROM ConversationState WHERE Id = @Id",
+            new SqliteParameter("@Id", stateId)).FirstOrDefault();
+
+        if (row == null || row["State"] is not string json || string.IsNullOrWhiteSpace(json))
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            var sessionId = root.TryGetProperty("sessionId", out var sessionIdProp) ? sessionIdProp.GetString() : null;
+            var agent = root.TryGetProperty("agent", out var agentProp) ? agentProp.GetString() : null;
+            var directory = root.TryGetProperty("directory", out var dirProp) ? dirProp.GetString() : null;
+            var worktree = root.TryGetProperty("worktree", out var workProp) ? workProp.GetString() : null;
+            var useRoles = root.TryGetProperty("useRolesEnabled", out var rolesProp) && rolesProp.GetBoolean();
+            var showThinking = root.TryGetProperty("showThinkingEnabled", out var thinkProp) && thinkProp.GetBoolean();
+            var showTools = root.TryGetProperty("showToolCallsEnabled", out var toolsProp) && toolsProp.GetBoolean();
+            var collapseThinking = root.TryGetProperty("collapseThinkingEnabled", out var collapseThinkProp) && collapseThinkProp.GetBoolean();
+            var collapseTools = root.TryGetProperty("collapseToolCallsEnabled", out var collapseToolsProp) && collapseToolsProp.GetBoolean();
+            var providerKey = root.TryGetProperty("selectedProviderKey", out var provProp) ? provProp.GetString() : null;
+            var modelId = root.TryGetProperty("selectedModelId", out var modelProp) ? modelProp.GetString() : null;
+            var compressionSettings = root.TryGetProperty("compressionSettings", out var compProp) ? compProp.GetRawText() : null;
+            var revision = root.TryGetProperty("revision", out var revisionProp) && revisionProp.TryGetInt64(out var parsedRevision)
+                ? parsedRevision
+                : 0L;
+
+            var messages = new List<Dictionary<string, object?>>();
+            if (root.TryGetProperty("messages", out var msgsProp) && msgsProp.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var msg in msgsProp.EnumerateArray())
+                {
+                    var msgDict = new Dictionary<string, object?>();
+                    foreach (var prop in msg.EnumerateObject())
+                    {
+                        msgDict[prop.Name] = prop.Value.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? prop.Value.GetString()
+                            : prop.Value.GetRawText();
+                    }
+                    messages.Add(msgDict);
+                }
+            }
+
+            UpdateConversationStateMetadata(
+                stateId, sessionId, agent, directory, worktree,
+                useRoles, showThinking, showTools, collapseThinking, collapseTools,
+                providerKey, modelId, compressionSettings, null, null, revision);
+
+            if (messages.Count > 0)
+            {
+                InsertConversationMessages(stateId, messages);
+            }
+
+            AutomatonDebug.Log($"ConfigDatabase.MigrateConversationState: Migrated {messages.Count} messages for stateId={stateId}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConfigDatabase.MigrateConversationState: Failed to migrate stateId={stateId}: {ex.Message}");
+        }
+    }
+
+    #endregion
+
+    private static string TruncateForLog(string? value, int maxLength = 200)
+    {
+        if (string.IsNullOrEmpty(value)) return "(empty/null)";
+        return value.Length <= maxLength ? value : value[..maxLength] + "...";
+    }
+}

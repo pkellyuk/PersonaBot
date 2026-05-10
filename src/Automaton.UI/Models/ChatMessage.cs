@@ -1,0 +1,648 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Automaton.Core.Services;
+
+namespace Automaton.UI.Models;
+
+public partial class ChatMessage : ObservableObject
+{
+    public enum ChatMessageKind
+    {
+        User,
+        Assistant,
+        System,
+        Error,
+        Tool
+    }
+
+    [ObservableProperty]
+    private string _role = string.Empty;
+
+    /// <summary>
+    /// Sequential message index within a conversation, assigned when messages are built/restored.
+    /// -1 means not numbered (e.g., system messages, or messages created during streaming).
+    /// </summary>
+    [ObservableProperty]
+    private int _messageIndex = -1;
+
+    /// <summary>
+    /// Total number of messages in the conversation, used for "X of Y" display.
+    /// -1 means the total is not known yet.
+    /// </summary>
+    [ObservableProperty]
+    private int _messageIndexTotal = -1;
+
+    /// <summary>
+    /// Display text for the message index (e.g. "#42" or "#42 of 755"). Empty when not numbered.
+    /// </summary>
+    public string MessageIndexDisplay => MessageIndex >= 0
+        ? (MessageIndexTotal > 0 ? $"#{MessageIndex} of {MessageIndexTotal}" : $"#{MessageIndex}")
+        : string.Empty;
+
+    /// <summary>
+    /// True when the message has a valid message index (for visibility bindings).
+    /// </summary>
+    public bool HasMessageIndex => MessageIndex >= 0;
+
+    private string _content = string.Empty;
+    private List<DisplayMessagePart> _messageParts = new();
+    private List<string> _links = [];
+    private readonly ObservableCollection<ToolActivityEntry> _toolEntries = new();
+    private readonly StringBuilder _pendingStreamingContent = new();
+    private bool _appendParagraphBreakBeforeNextText;
+    private bool _showThinking = true;
+    private bool _showToolCalls = true;
+    private bool _collapseThinking;
+    private bool _collapseToolCalls;
+    private long _lastStreamingFlushTick;
+    private const int StreamingFlushIntervalMs = 250;
+    private const int StreamingFlushSizeThreshold = 512;
+
+    // Tool call counting — consecutive tool entries are collapsed into a count block
+    // that updates in-place until real (non-tool) content arrives.
+    private int _pendingToolCount;
+    private int _toolCountContentStartIndex = -1;
+    
+    // Async reparsing for streaming to avoid UI lockups.
+    private CancellationTokenSource? _reparseCts;
+    private int _reparseVersion;
+    private long _lastReparseTime;
+    private const int MinReparseIntervalMs = 100;
+
+    public string Content
+    {
+        get => _pendingStreamingContent.Length == 0
+            ? _content
+            : string.Concat(_content, _pendingStreamingContent.ToString());
+        set
+        {
+            if (Content != value)
+            {
+                _pendingStreamingContent.Clear();
+                _content = value ?? string.Empty;
+                ResetPendingToolCount();
+                // Immediate reparse for non-streaming (direct content setting)
+                ReparseDerivedContentStateImmediate();
+            }
+        }
+    }
+
+    [ObservableProperty]
+    private string _backgroundColor = "#252540";
+
+    [ObservableProperty]
+    private string _foregroundColor = "#e0e0e0";
+
+    [ObservableProperty]
+    private Avalonia.Layout.HorizontalAlignment _horizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+
+    [ObservableProperty]
+    private bool _isStreaming = false;
+
+    [ObservableProperty]
+    private ChatMessageKind _kind = ChatMessageKind.Assistant;
+
+    /// <summary>
+    /// Parsed message parts (text and code blocks)
+    /// </summary>
+    public List<DisplayMessagePart> MessageParts => _messageParts;
+    public List<string> Links => _links;
+
+    public ObservableCollection<ToolActivityEntry> ToolEntries => _toolEntries;
+
+    public bool HasToolEntries => _toolEntries.Count > 0;
+    public bool HasLinks => _links.Count > 0;
+
+    partial void OnIsStreamingChanged(bool value)
+    {
+        if (!value)
+        {
+            // FlushStreamingContent already calls ReparseDerivedContentState which
+            // triggers an async reparse; no need for an extra call here.
+            FlushStreamingContent();
+        }
+    }
+
+    partial void OnMessageIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(MessageIndexDisplay));
+        OnPropertyChanged(nameof(HasMessageIndex));
+    }
+
+    partial void OnMessageIndexTotalChanged(int value)
+    {
+        OnPropertyChanged(nameof(MessageIndexDisplay));
+    }
+
+    public void UpdateMessagePartVisibilitySettings(bool showThinking, bool showToolCalls, bool? collapseThinking = null, bool? collapseToolCalls = null)
+    {
+        _showThinking = showThinking;
+        _showToolCalls = showToolCalls;
+        if (collapseThinking.HasValue) _collapseThinking = collapseThinking.Value;
+        if (collapseToolCalls.HasValue) _collapseToolCalls = collapseToolCalls.Value;
+        ApplyMessagePartVisibilitySettings();
+    }
+
+    /// <summary>
+    /// Append content (for streaming)
+    /// </summary>
+    public void AppendContent(string delta)
+    {
+        if (string.IsNullOrEmpty(delta))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"ChatMessage.AppendContent: content append delta={delta.Length} chars");
+
+        ResetPendingToolCount();
+
+        var prefix = _appendParagraphBreakBeforeNextText && !string.IsNullOrEmpty(_content)
+            ? $"{Environment.NewLine}{Environment.NewLine}"
+            : string.Empty;
+
+        _appendParagraphBreakBeforeNextText = false;
+        Content += prefix + delta;
+    }
+
+    public void AppendStreamingContent(string delta)
+    {
+        if (string.IsNullOrEmpty(delta))
+        {
+            return;
+        }
+
+        ResetPendingToolCount();
+
+        var prefix = _appendParagraphBreakBeforeNextText && !string.IsNullOrEmpty(Content)
+            ? $"{Environment.NewLine}{Environment.NewLine}"
+            : string.Empty;
+
+        _appendParagraphBreakBeforeNextText = false;
+        _pendingStreamingContent.Append(prefix);
+        _pendingStreamingContent.Append(delta);
+
+        if (ShouldFlushStreamingContent())
+        {
+            FlushStreamingContent();
+        }
+    }
+
+    public void FlushStreamingContent()
+    {
+        if (_pendingStreamingContent.Length == 0)
+        {
+            return;
+        }
+
+        _content = string.Concat(_content, _pendingStreamingContent.ToString());
+        _pendingStreamingContent.Clear();
+        _lastStreamingFlushTick = Environment.TickCount64;
+        ReparseDerivedContentState();
+    }
+
+    public void AppendThinkBlock(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        ResetPendingToolCount();
+        AppendStructuredBlock($"<think>{Environment.NewLine}{text.Trim()}{Environment.NewLine}</think>");
+    }
+
+    public void AddToolEntry(ToolActivityEntry entry)
+    {
+        FlushStreamingContent();
+        _toolEntries.Add(entry);
+        OnPropertyChanged(nameof(ToolEntries));
+        OnPropertyChanged(nameof(HasToolEntries));
+
+        _pendingToolCount++;
+        _appendParagraphBreakBeforeNextText = true;
+
+        // Build or update the collapsed count block so the chat shows
+        // "[called tool(s): N]" instead of an individual entry per tool call.
+        var countBlock = $"<toolcall>[called tool(s): {_pendingToolCount}]</toolcall>";
+
+        if (_toolCountContentStartIndex >= 0 && _toolCountContentStartIndex <= _content.Length)
+        {
+            // Replace the existing count block in-place.
+            _content = _content[.._toolCountContentStartIndex] + countBlock;
+        }
+        else
+        {
+            if (_toolCountContentStartIndex > _content.Length)
+            {
+                _pendingToolCount = 1;
+                countBlock = $"<toolcall>[called tool(s): {_pendingToolCount}]</toolcall>";
+            }
+
+            // First tool entry in a batch — record the position and append.
+            if (!string.IsNullOrWhiteSpace(_content))
+            {
+                _content += Environment.NewLine + Environment.NewLine;
+            }
+            _toolCountContentStartIndex = _content.Length;
+            _content += countBlock;
+        }
+
+        ReparseDerivedContentState();
+    }
+
+    /// <summary>
+    /// Resets the pending tool count when real (non-tool) content is about to be
+    /// appended. The count block already shows the final tally, so we just clear
+    /// our tracking state so the next batch starts at 1 again.
+    /// </summary>
+    private void ResetPendingToolCount()
+    {
+        _pendingToolCount = 0;
+        _toolCountContentStartIndex = -1;
+    }
+
+    private void AppendStructuredBlock(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        var normalizedText = text.Trim();
+        _appendParagraphBreakBeforeNextText = true;
+
+        if (string.IsNullOrWhiteSpace(_content))
+        {
+            Content = normalizedText;
+            return;
+        }
+
+        Content += $"{Environment.NewLine}{Environment.NewLine}{normalizedText}";
+    }
+
+    private bool ShouldFlushStreamingContent()
+    {
+        // Always flush if we've accumulated enough content to make UI update worthwhile
+        if (_pendingStreamingContent.Length >= StreamingFlushSizeThreshold)
+        {
+            return true;
+        }
+
+        // Do not flush just because a delta contains a newline. Some providers stream
+        // line-oriented fragments, and reparsing the growing message on each linefeed
+        // gets increasingly expensive as the chat lengthens.
+        return Environment.TickCount64 - _lastStreamingFlushTick >= StreamingFlushIntervalMs;
+    }
+
+    /// <summary>
+    /// Asynchronous reparse for non-streaming contexts (direct content setting, stream finalization).
+    /// Fires Content property change immediately, then parses on a background thread to avoid
+    /// blocking the UI when many messages are created in quick succession (e.g. conversation load).
+    /// </summary>
+    private void ReparseDerivedContentStateImmediate()
+    {
+        _reparseCts?.Cancel();
+        _reparseCts = new CancellationTokenSource();
+        var token = _reparseCts.Token;
+        var reparseVersion = Interlocked.Increment(ref _reparseVersion);
+
+        // Fire Content change immediately so text appears without delay
+        OnPropertyChanged(nameof(Content));
+
+        // Parse on background thread to avoid blocking UI
+        Task.Run(async () =>
+        {
+            try
+            {
+                if (token.IsCancellationRequested)
+                    return;
+
+                var contentCopy = _content;
+                var parts = MessageParser.ParseContent(contentCopy);
+                var links = MessageParser.ExtractUrls(contentCopy);
+
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (token.IsCancellationRequested || reparseVersion != Volatile.Read(ref _reparseVersion))
+                        return;
+
+                    _messageParts = parts;
+                    ApplyMessagePartVisibilitySettings();
+                    _links = links;
+                    _lastReparseTime = Environment.TickCount64;
+
+                    OnPropertyChanged(nameof(MessageParts));
+                    OnPropertyChanged(nameof(Links));
+                    OnPropertyChanged(nameof(HasLinks));
+                }, DispatcherPriority.Background);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_WARNING, $"ChatMessage reparse failed: {ex.Message}");
+            }
+        }, token);
+    }
+
+    /// <summary>
+    /// Called for streaming content flushes - uses async throttling to avoid UI lockups.
+    /// The reparse happens off the UI thread and results are posted back.
+    /// </summary>
+    private void ReparseDerivedContentState()
+    {
+        // Cancel any pending async reparse
+        _reparseCts?.Cancel();
+        _reparseCts = new CancellationTokenSource();
+        var token = _reparseCts.Token;
+        var reparseVersion = Interlocked.Increment(ref _reparseVersion);
+
+        // Throttle reparses: skip if we just reparsed (within MinReparseIntervalMs).
+        // Stream completion will go through the else branch below since IsStreaming is false.
+        var now = Environment.TickCount64;
+        var timeSinceLastReparse = now - _lastReparseTime;
+
+        // If very recent reparse and we're still in streaming mode, skip this one
+        if (IsStreaming && timeSinceLastReparse < MinReparseIntervalMs)
+        {
+            // Still update Content property for immediate visual feedback
+            OnPropertyChanged(nameof(Content));
+            return;
+        }
+
+        // For streaming, use async reparse to avoid blocking UI
+        if (IsStreaming)
+        {
+            Task.Run(async () =>
+            {
+                try
+                {
+                    // Small delay to batch rapid updates
+                    await Task.Delay(MinReparseIntervalMs / 2, token);
+
+                    if (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    // Perform reparse on background thread
+                    var contentCopy = _content;
+                    var parts = MessageParser.ParseContent(contentCopy);
+                    var links = MessageParser.ExtractUrls(contentCopy);
+
+                    // Post results back to UI thread
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (token.IsCancellationRequested || reparseVersion != Volatile.Read(ref _reparseVersion))
+                        {
+                            return;
+                        }
+
+                        _messageParts = parts;
+                        ApplyMessagePartVisibilitySettings();
+                        _links = links;
+                        _lastReparseTime = Environment.TickCount64;
+
+                        OnPropertyChanged(nameof(Content));
+                        OnPropertyChanged(nameof(MessageParts));
+                        OnPropertyChanged(nameof(Links));
+                        OnPropertyChanged(nameof(HasLinks));
+                    }, DispatcherPriority.Background);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }, token);
+        }
+        else
+        {
+            // Non-streaming: async reparse (Content fires immediately, parts arrive shortly after)
+            ReparseDerivedContentStateImmediate();
+        }
+    }
+
+    public void RefreshThemeColors()
+    {
+        switch (Kind)
+        {
+            case ChatMessageKind.User:
+                BackgroundColor = ThemeColors.ToHexString(ThemeColors.UserMessageBackground);
+                ForegroundColor = ThemeColors.ToHexString(ThemeColors.UserMessageForeground);
+                break;
+            case ChatMessageKind.Assistant:
+                BackgroundColor = ThemeColors.ToHexString(ThemeColors.AssistantMessageBackground);
+                ForegroundColor = ThemeColors.ToHexString(ThemeColors.AssistantMessageForeground);
+                break;
+            case ChatMessageKind.System:
+                BackgroundColor = ThemeColors.ToHexString(ThemeColors.SystemMessageBackground);
+                ForegroundColor = ThemeColors.ToHexString(ThemeColors.SystemMessageForeground);
+                break;
+            case ChatMessageKind.Error:
+                BackgroundColor = ThemeColors.ToHexString(ThemeColors.ErrorMessageBackground);
+                ForegroundColor = ThemeColors.ToHexString(ThemeColors.ErrorMessageForeground);
+                break;
+            case ChatMessageKind.Tool:
+                BackgroundColor = ThemeColors.ToHexString(ThemeColors.ToolMessageBackground);
+                ForegroundColor = ThemeColors.ToHexString(ThemeColors.ToolMessageForeground);
+                break;
+        }
+    }
+
+    public static ChatMessage UserMessage(string content)
+    {
+        var message = new ChatMessage
+        {
+            Role = "You",
+            Content = content,
+            Kind = ChatMessageKind.User,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right
+        };
+        message.RefreshThemeColors();
+        return message;
+    }
+
+    public static ChatMessage AssistantMessage(string content)
+    {
+        var message = new ChatMessage
+        {
+            Role = "Assistant",
+            Content = content,
+            Kind = ChatMessageKind.Assistant,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
+        };
+        message.RefreshThemeColors();
+        return message;
+    }
+
+    public static ChatMessage RoleAssistantMessage(string roleName, string content)
+    {
+        var message = new ChatMessage
+        {
+            Role = roleName,
+            Content = content,
+            Kind = ChatMessageKind.Assistant,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
+        };
+        message.RefreshThemeColors();
+        return message;
+    }
+
+    public static ChatMessage SystemMessage(string content)
+    {
+        var message = new ChatMessage
+        {
+            Role = UiText.SystemRole,
+            Content = content,
+            Kind = ChatMessageKind.System,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center
+        };
+        message.RefreshThemeColors();
+        return message;
+    }
+
+    public static ChatMessage ErrorMessage(string content)
+    {
+        var message = new ChatMessage
+        {
+            Role = UiText.ErrorRole,
+            Content = content,
+            Kind = ChatMessageKind.Error,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
+        };
+        message.RefreshThemeColors();
+        return message;
+    }
+
+    public static ChatMessage ToolMessage(string content)
+    {
+        var message = new ChatMessage
+        {
+            Role = UiText.ToolRole,
+            Content = content,
+            Kind = ChatMessageKind.Tool,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
+        };
+        message.RefreshThemeColors();
+        return message;
+    }
+
+    public static ChatMessage ToolActivityMessage(ToolActivityEntry entry)
+    {
+        var message = new ChatMessage
+        {
+            Role = UiText.ToolRole,
+            Content = string.Empty,
+            Kind = ChatMessageKind.Tool,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
+        };
+        message.AddToolEntry(entry);
+        message.RefreshThemeColors();
+        return message;
+    }
+
+    private void ApplyMessagePartVisibilitySettings()
+    {
+        for (var i = 0; i < _messageParts.Count; i++)
+        {
+            var part = _messageParts[i];
+            part.UpdateVisibilitySettings(_showThinking, _showToolCalls, _collapseThinking, _collapseToolCalls);
+            part.CollapseWhenWhitespaceOnly = ShouldCollapseWhitespacePart(i);
+            part.TrimLeadingWhitespace = ShouldTrimLeadingWhitespace(i);
+            part.TrimTrailingWhitespace = ShouldTrimTrailingWhitespace(i);
+        }
+    }
+
+    private bool ShouldCollapseWhitespacePart(int index)
+    {
+        var part = _messageParts[index];
+        if (part.IsCode || part.IsThink || part.IsToolCall || !string.IsNullOrWhiteSpace(part.Text))
+        {
+            return false;
+        }
+
+        return HasHiddenStructuredPartBefore(index) || HasHiddenStructuredPartAfter(index);
+    }
+
+    private bool ShouldTrimLeadingWhitespace(int index)
+    {
+        var part = _messageParts[index];
+        if (part.IsCode || part.IsThink || part.IsToolCall || string.IsNullOrEmpty(part.Text))
+        {
+            return false;
+        }
+
+        return HasHiddenStructuredPartBefore(index);
+    }
+
+    private bool ShouldTrimTrailingWhitespace(int index)
+    {
+        var part = _messageParts[index];
+        if (part.IsCode || part.IsThink || part.IsToolCall || string.IsNullOrEmpty(part.Text))
+        {
+            return false;
+        }
+
+        return HasHiddenStructuredPartAfter(index);
+    }
+
+    private bool HasHiddenStructuredPartBefore(int index)
+    {
+        for (var i = index - 1; i >= 0; i--)
+        {
+            var candidate = _messageParts[i];
+            if (candidate.IsCode)
+            {
+                return false;
+            }
+
+            if (candidate.IsThink || candidate.IsToolCall)
+            {
+                return IsHiddenStructuredPart(candidate);
+            }
+
+            if (!string.IsNullOrWhiteSpace(candidate.Text))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private bool HasHiddenStructuredPartAfter(int index)
+    {
+        for (var i = index + 1; i < _messageParts.Count; i++)
+        {
+            var candidate = _messageParts[i];
+            if (candidate.IsCode)
+            {
+                return false;
+            }
+
+            if (candidate.IsThink || candidate.IsToolCall)
+            {
+                return IsHiddenStructuredPart(candidate);
+            }
+
+            if (!string.IsNullOrWhiteSpace(candidate.Text))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsHiddenStructuredPart(DisplayMessagePart candidate)
+    {
+        return (candidate.IsThink && !_showThinking) || (candidate.IsToolCall && !_showToolCalls);
+    }
+}

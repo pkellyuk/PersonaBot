@@ -1,0 +1,63 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             x:Class="Automaton.UI.Views.RemoteScreenView"
+             x:DataType="vm:RemoteScreenViewModel"
+             Focusable="True"
+             KeyDown="OnRemoteScreenKeyDown"
+             KeyUp="OnRemoteScreenKeyUp">
+    <Grid RowDefinitions="Auto,*">
+        <Border Background="{StaticResource SurfaceBrush}"
+                Padding="12,8">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <TextBlock Text="Viewing:"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <TextBlock Text="{Binding DeviceName}"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"/>
+                    <Border Background="{StaticResource PrimaryBrush}"
+                            CornerRadius="4"
+                            Padding="8,2"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding FrameSequence, StringFormat='Frame {0}'}"
+                                   FontSize="11"
+                                   Foreground="White"/>
+                    </Border>
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Content="Stop Viewing"
+                        Click="OnStopViewingClick"
+                        Classes="Secondary"
+                        CornerRadius="6"/>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="1"
+                x:Name="ViewportBorder"
+                Background="#1a1a1a"
+                ClipToBounds="True"
+                Focusable="True"
+                KeyDown="OnRemoteScreenKeyDown"
+                KeyUp="OnRemoteScreenKeyUp"
+                PointerPressed="OnViewportPointerPressed"
+                PointerMoved="OnViewportPointerMoved"
+                PointerReleased="OnViewportPointerReleased">
+            <Panel>
+                <TextBlock Text="Connecting to remote screen..."
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Foreground="#666666"
+                           FontSize="14"
+                           IsVisible="{Binding !IsViewingActive}"/>
+                <Image x:Name="ScreenImage"
+                       Source="{Binding ScreenBitmap}"
+                       Stretch="Uniform"
+                       RenderOptions.BitmapInterpolationMode="HighQuality"
+                       IsHitTestVisible="False"
+                       IsVisible="{Binding IsViewingActive}"/>
+            </Panel>
+        </Border>
+    </Grid>
+</UserControl>

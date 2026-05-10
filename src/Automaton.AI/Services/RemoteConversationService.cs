@@ -1,0 +1,865 @@
+﻿using System.Text.Json;
+using System.Text;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+
+namespace Automaton.AI.Services;
+
+public sealed class RemoteConversationService : IRemoteConversationService
+{
+    private readonly ConversationTurnProcessor _conversationTurnProcessor;
+    private readonly ConversationCompressionSettings _compressionSettings;
+    private readonly Automaton.AI.Interfaces.IProviderFactory _providerFactory;
+    private readonly AppConfig _appConfig;
+    private readonly LlmConfig _llmConfig;
+
+    /// <summary>
+    /// Optional callback for tool permission requests.
+    /// When set, ASK mode will invoke this callback instead of throwing.
+    /// When null, ASK mode falls back to throwing (remote clients without UI).
+    /// </summary>
+    public Func<PermissionRequest, Task>? AskPermissionCallback { get; set; }
+
+    /// <summary>
+    /// Optional callback for interactive questions from tools.
+    /// When null, the question tool will return an error.
+    /// </summary>
+    public Func<QuestionRequest, Task<QuestionResponse>>? AskQuestionCallback { get; set; }
+
+    /// <summary>
+    /// Optional callback for UI status messages during tool execution.
+    /// When null, UI messages are silently dropped.
+    /// </summary>
+    public Action<UIMessage>? UIMessageCallback { get; set; }
+
+    public RemoteConversationService(
+        ConversationTurnProcessor conversationTurnProcessor,
+        ConversationCompressionSettings compressionSettings,
+        Automaton.AI.Interfaces.IProviderFactory providerFactory,
+        AppConfig appConfig,
+        LlmConfig llmConfig)
+    {
+        AutomatonDebug.Log("RemoteConversationService: Constructor entry");
+        _conversationTurnProcessor = conversationTurnProcessor;
+        _compressionSettings = compressionSettings;
+        _providerFactory = providerFactory;
+        _appConfig = appConfig;
+        _llmConfig = llmConfig;
+        AutomatonDebug.Log("RemoteConversationService: Constructor exit");
+    }
+
+    public async Task<RemoteConversationTranscript> SendMessageAsync(
+        string stateId,
+        string displayName,
+        string fallbackWorkingDirectory,
+        string userMessage,
+        CancellationToken cancellationToken = default)
+    {
+        return await SendMessageWithStreamingAsync(
+            stateId,
+            displayName,
+            fallbackWorkingDirectory,
+            userMessage,
+            onTextDelta: null,
+            onStreamEvent: null,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RemoteConversationTranscript> SendMessageWithStreamingAsync(
+        string stateId,
+        string displayName,
+        string fallbackWorkingDirectory,
+        string userMessage,
+        Action<string>? onTextDelta = null,
+        Action<RemoteConversationStreamEvent>? onStreamEvent = null,
+        Func<PermissionRequest, Task>? askPermission = null,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Entry - stateId={stateId}, messageLength={userMessage?.Length ?? 0}, streaming={onTextDelta != null}");
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            throw new InvalidOperationException("Conversation state id is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(userMessage))
+        {
+            throw new InvalidOperationException("Message is empty.");
+        }
+
+        var persistence = new ConversationPersistenceService(stateId);
+        var state = await persistence.LoadStateAsync().ConfigureAwait(false);
+        if (state == null)
+        {
+            state = new ConversationState
+            {
+                Directory = fallbackWorkingDirectory,
+                Worktree = fallbackWorkingDirectory
+            };
+        }
+        else
+        {
+            state.Directory = string.IsNullOrWhiteSpace(state.Directory) ? fallbackWorkingDirectory : state.Directory;
+            state.Worktree = string.IsNullOrWhiteSpace(state.Worktree) ? state.Directory : state.Worktree;
+        }
+        state.Messages ??= [];
+        NormalizeConversationMessages(state.Messages);
+
+        var modelSelection = ResolveModelSelection(state);
+
+        state.Messages.Add(new Message
+        {
+            Id = Guid.NewGuid().ToString(),
+            Role = "user",
+            Content = userMessage.Trim()
+        });
+
+        // Capture the registered callbacks at this point in time.
+        // They may be null (no UI registered) or set to interactive handlers.
+        var effectiveAskPermission = askPermission ?? this.AskPermissionCallback;
+        var askQuestion = this.AskQuestionCallback;
+        var uiMessage = this.UIMessageCallback;
+
+        var toolContext = new ToolContext
+        {
+            SessionId = string.IsNullOrWhiteSpace(state.SessionId) ? Guid.NewGuid().ToString() : state.SessionId,
+            MessageId = Guid.NewGuid().ToString(),
+            Agent = string.IsNullOrWhiteSpace(state.Agent) ? "remote-chat" : state.Agent,
+            Directory = state.Directory,
+            Worktree = state.Worktree,
+            ProjectId = state.ProjectId,
+            CancellationToken = cancellationToken,
+            Messages = state.Messages ?? [],
+            AskPermissionCallback = async request =>
+            {
+                if (state.FullPermissionMode)
+                {
+                    // FULL mode: auto-approve all tool permission requests
+                    AutomatonDebug.Log($"[RemoteConversationService] Auto-allowing permission (FULL mode): {request.Permission}");
+                    return;
+                }
+
+                // ASK mode: delegate to registered callback if available
+                if (effectiveAskPermission != null)
+                {
+                    AutomatonDebug.Log($"[RemoteConversationService] Delegating permission request to interactive handler: {request.Permission}");
+                    await effectiveAskPermission(request).ConfigureAwait(false);
+                    return;
+                }
+
+                // Fallback: deny with a clear message (remote clients without UI)
+                AutomatonDebug.LogWarning($"[RemoteConversationService] Denying permission in ASK mode (no interactive handler): {request.Permission}. Switch to FULL mode to allow tools.");
+                throw new UnauthorizedAccessException(
+                    $"Permission denied for '{request.Permission}'. The conversation is in ASK mode. " +
+                    "Click the 'Perm: ASK' button in Chat Controls to switch to FULL mode and allow tool execution.");
+            },
+            AskQuestionCallback = askQuestion,
+            UIMessageCallback = uiMessage ?? (_ => { })
+        };
+
+        // Save user message BEFORE processing so it's preserved even if processing fails
+        var saveSuccess = await persistence.SaveStateAsync(state).ConfigureAwait(false);
+        if (!saveSuccess)
+        {
+            AutomatonDebug.LogError($"RemoteConversationService.SendMessageWithStreamingAsync: Failed to persist user message for {stateId}");
+        }
+
+        // Streaming state must be hoisted to method scope so the catch block can clean up orphaned placeholders
+        ConversationPersistenceService.StreamingMessageState? streamingState = null;
+        string? streamingMessageId = null;
+
+        Exception? processingException = null;
+        try
+        {
+            // Compress conversation if needed before processing
+            await CompressConversationIfNeededAsync(toolContext, modelSelection, onStreamEvent, cancellationToken).ConfigureAwait(false);
+
+            await _conversationTurnProcessor.ProcessAsync(
+                toolContext,
+                new ConversationTurnProcessorHooks
+                {
+                    MaxToolRoundTripsPerUserMessage = 64,
+                    BeforeRoundTripAsync = (_, _, _) =>
+                    {
+                        streamingState = null;
+                        streamingMessageId = null;
+                        return Task.CompletedTask;
+                    },
+                    CreateAssistantMessageId = () => streamingMessageId ?? Guid.NewGuid().ToString(),
+                    OnTextDelta = onTextDelta,
+                    OnToolCallStarting = toolCall =>
+                        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                        {
+                            Kind = "tool_call_started",
+                            ToolName = toolCall.Tool,
+                            ToolArguments = ConversationMessageFactory.DeserializeToolArgumentsSafely(toolCall.Arguments)
+                        }),
+                    OnToolCallCompleted = (toolCall, result) =>
+                        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                        {
+                            Kind = "tool_call_completed",
+                            ToolName = toolCall.Tool,
+                            ToolResult = result
+                        }),
+                    OnToolCallFailed = (toolCall, ex) =>
+                        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                        {
+                            Kind = "tool_call_failed",
+                            ToolName = toolCall.Tool,
+                            ErrorMessage = ex.Message
+                        }),
+                    OnAssistantResponseRejected = (_, reason) =>
+                    {
+                        if (streamingState != null && streamingMessageId != null && persistence != null)
+                        {
+                            persistence.CleanupStreamingPlaceholder(streamingMessageId);
+                        }
+
+                        streamingState = null;
+                        streamingMessageId = null;
+
+                        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                        {
+                            Kind = "assistant_response_rejected",
+                            ErrorMessage = reason
+                        });
+                    },
+                    GenerateResponseAsync = async (messages, toolSchemas, textDelta, token) =>
+                    {
+                        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] RemoteConversationService GenerateResponseAsync: Entry - {messages?.Count ?? 0} messages, toolSchemas={toolSchemas?.Count ?? 0}");
+                        var streamedText = new StringBuilder();
+
+                        Action<string>? forwardingTextDelta = null;
+                        if (textDelta != null)
+                        {
+                            forwardingTextDelta = delta =>
+                            {
+                                if (!string.IsNullOrEmpty(delta))
+                                {
+                                    streamedText.Append(delta);
+
+                                    // Create streaming placeholder on first chunk
+                                    if (streamingMessageId == null && persistence != null)
+                                    {
+                                        streamingMessageId = Guid.NewGuid().ToString();
+                                        streamingState = persistence.BeginStreamingAsync(streamingMessageId, "assistant");
+                                        if (streamingState == null)
+                                        {
+                                            AutomatonDebug.LogError($"RemoteConversationService: Failed to create streaming placeholder");
+                                        }
+                                    }
+
+                                    if (streamingState != null && persistence != null)
+                                    {
+                                        persistence.AppendStreamingChunk(streamingState, delta, saveEveryNChunks: 1);
+                                    }
+
+                                    textDelta(delta);
+                                }
+                            };
+                        }
+
+                        var response = await modelSelection.Provider.GenerateResponseAsync(
+                            messages,
+                            toolSchemas,
+                            modelSelection.ModelId,
+                            temperature: _llmConfig.Temperature,
+                            maxTokens: _llmConfig.MaxTokens,
+                            cancellationToken: token,
+                            textDeltaCallback: forwardingTextDelta).ConfigureAwait(false);
+
+                        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] RemoteConversationService GenerateResponseAsync: got response - textLen={response?.Text?.Length ?? 0}, toolCalls={response?.ToolCalls?.Count ?? 0}");
+
+                        if (response != null &&
+                            string.IsNullOrEmpty(response.Text) &&
+                            streamedText.Length > 0)
+                        {
+                            response.Text = streamedText.ToString();
+                            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] RemoteConversationService GenerateResponseAsync: used streamedText fallback, len={streamedText.Length}");
+                        }
+
+                        // Finalize streaming message with accumulated text
+                        if (streamingState != null && streamingMessageId != null)
+                        {
+                            var finalContent = streamedText.ToString();
+                            persistence.FinalizeStreamingMessage(streamingState, finalContent, messageIndex: messages.Count);
+                            AutomatonDebug.Log($"RemoteConversationService: Finalized streaming message {streamingMessageId} with {finalContent.Length} chars");
+                        }
+
+                        return response;
+                    }
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Clean up any orphaned streaming placeholder if it exists
+            if (streamingState != null && streamingMessageId != null && persistence != null)
+            {
+                try
+                {
+                    persistence.CleanupStreamingPlaceholder(streamingMessageId);
+                }
+                catch (Exception exx)
+                {
+                    AutomatonDebug.LogError("Exception in SendMessageWithStreamingAsync(): " + exx.Message + exx.InnerException + exx.StackTrace);
+                }
+            }
+
+            // Processing failed - user message was already saved above
+            // Re-throw so the caller knows processing failed, but the user message is safe
+            processingException = ex;
+            AutomatonDebug.LogError($"RemoteConversationService.SendMessageWithStreamingAsync: Processing failed but user message was preserved: {ex.Message}");
+        }
+
+        state.SessionId = toolContext.SessionId;
+        state.MessageId = toolContext.MessageId;
+        state.Agent = toolContext.Agent;
+        state.Directory = toolContext.Directory;
+        state.Worktree = toolContext.Worktree;
+        state.Messages = toolContext.Messages;
+
+        if (state.Messages == null)
+        {
+            throw new InvalidOperationException("Messages list is null.");
+        }
+        
+        // Save the full state (with AI response or error) after processing
+        saveSuccess = persistence != null && await persistence.SaveStateAsync(state).ConfigureAwait(false);
+        if (!saveSuccess)
+        {
+            AutomatonDebug.LogError($"RemoteConversationService.SendMessageWithStreamingAsync: Failed to persist final conversation state for {stateId} with {state.Messages.Count} messages");
+        }
+
+        AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Exiting - messageCount={state.Messages?.Count ?? 0}, saveSuccess={saveSuccess}, processingFailed={processingException != null}");
+
+        if (processingException != null)
+        {
+            throw processingException;
+        }
+        return new RemoteConversationTranscript
+        {
+            DisplayName = displayName,
+            Revision = state.Revision,
+            StateId = stateId,
+            SessionId = state.SessionId,
+            Directory = state.Directory,
+            Worktree = state.Worktree,
+            LastSavedAt = state.LastSavedAt.ToString("O"),
+            UseRolesEnabled = state.UseRolesEnabled,
+            ShowThinkingEnabled = state.ShowThinkingEnabled,
+            ShowToolCallsEnabled = state.ShowToolCallsEnabled,
+            CollapseThinkingEnabled = state.CollapseThinkingEnabled,
+            CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
+            SelectedProviderKey = state.SelectedProviderKey,
+            SelectedModelId = state.SelectedModelId,
+            AvailableModels = BuildRemoteModelOptions(),
+            TotalMessageCount = state.Messages?.Count ?? 0,
+            Messages = (state.Messages ?? [])
+                .Where(message => message != null)
+                .Select(message => new RemoteConversationTranscriptMessage
+                {
+                    Id = message.Id ?? string.Empty,
+                    Role = message.Role ?? string.Empty,
+                    Content = message.Content ?? string.Empty,
+                    Parts = message.Parts ?? []
+                })
+                .ToList()
+        };
+    }
+
+    private List<RemoteConversationModelOption> BuildRemoteModelOptions()
+    {
+        var options = new List<RemoteConversationModelOption>();
+        var defaultSelection = ResolveDefaultModelSelection();
+
+        options.Add(new RemoteConversationModelOption
+        {
+            ProviderKey = null,
+            ModelId = null,
+            Label = $"Default ({defaultSelection.ProviderKey}: {defaultSelection.ModelId})",
+            IsDefault = true
+        });
+
+        foreach (var provider in _appConfig.Providers)
+        {
+            if (!provider.Value.Enabled)
+            {
+                continue;
+            }
+
+            var modelId = ResolveProviderModelId(provider.Key, provider.Value);
+            if (string.Equals(provider.Key, defaultSelection.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(modelId, defaultSelection.ModelId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            options.Add(new RemoteConversationModelOption
+            {
+                ProviderKey = provider.Key,
+                ModelId = modelId,
+                Label = $"{provider.Key}: {modelId}",
+                IsDefault = false
+            });
+        }
+
+        return options;
+    }
+
+    private (string ProviderKey, string ModelId) ResolveDefaultModelSelection()
+    {
+        var providerKey = string.IsNullOrWhiteSpace(_appConfig.DefaultProvider)
+            ? _llmConfig.Provider
+            : _appConfig.DefaultProvider;
+
+        if (!string.IsNullOrWhiteSpace(providerKey) &&
+            _appConfig.Providers.TryGetValue(providerKey, out var providerConfig) &&
+            providerConfig.Enabled)
+        {
+            return (providerKey, ResolveProviderModelId(providerKey, providerConfig));
+        }
+
+        var firstEnabled = _appConfig.Providers.FirstOrDefault(provider => provider.Value.Enabled);
+        if (!string.IsNullOrWhiteSpace(firstEnabled.Key))
+        {
+            return (firstEnabled.Key, ResolveProviderModelId(firstEnabled.Key, firstEnabled.Value));
+        }
+
+        return (string.IsNullOrWhiteSpace(_llmConfig.Provider) ? "unknown" : _llmConfig.Provider, ResolveProviderModelId("unknown", new ProviderConfig()));
+    }
+
+    public void ClearConversation(string stateId)
+    {
+        AutomatonDebug.Log($"RemoteConversationService.ClearConversation: Entry - stateId={stateId}");
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            throw new InvalidOperationException("Conversation state id is required.");
+        }
+
+        var persistence = new ConversationPersistenceService(stateId);
+        persistence.ClearState();
+        AutomatonDebug.Log("RemoteConversationService.ClearConversation: Exiting - cleared");
+    }
+
+    private async Task CompressConversationIfNeededAsync(
+        ToolContext context,
+        ResolvedConversationModelSelection modelSelection,
+        Action<RemoteConversationStreamEvent>? onStreamEvent,
+        CancellationToken cancellationToken)
+    {
+        var estimatedTokens = CompressionSupport.EstimateTokens(context.Messages);
+        var triggerTokens = modelSelection.CompressionSettings.GetCompressionTriggerTokens();
+
+        AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: estimated={estimatedTokens}, trigger={triggerTokens}");
+
+        if (estimatedTokens <= triggerTokens)
+        {
+            AutomatonDebug.Log("[CONTEXT] Not compacting as triggertokens: " + triggerTokens+ "  < estimatedTokens: " + estimatedTokens);
+            return;
+        }
+
+        AutomatonDebug.Log("[CONTEXT] RemoteConversationService.CompressConversationIfNeededAsync: Compression needed, invoking compressor");
+        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+        {
+            Kind = "compaction_started",
+            EstimatedTokens = estimatedTokens,
+            TriggerTokens = triggerTokens
+        });
+
+        var result = await CompressionSupport.CompressAsync(
+            context,
+            modelSelection.CompressionSettings,
+            force: false,
+            buildFallbackSummary: (messages, settings, estTokens, trigTokens) =>
+                BuildFallbackSummary(messages, settings, estTokens, trigTokens) ?? string.Empty,
+            buildSummaryAsync: async (messages, settings, estTokens, trigTokens, token) =>
+                await GenerateSummaryAsync(messages, settings, estTokens, trigTokens, modelSelection, token),
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.Applied)
+        {
+            AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: Compression applied, new token count ~{result.EstimatedTokens}");
+            onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+            {
+                Kind = "compaction_completed",
+                EstimatedTokens = result.EstimatedTokens,
+                TriggerTokens = result.TriggerTokens
+            });
+        }
+    }
+
+    private async Task<string?> GenerateSummaryAsync(
+        IReadOnlyList<Message> messages,
+        ConversationCompressionSettings settings,
+        int estimatedTokens,
+        int triggerTokens,
+        ResolvedConversationModelSelection modelSelection,
+        CancellationToken cancellationToken)
+    {
+        if (messages.Count == 0)
+        {
+            return null;
+        }
+
+        var targetCharacters = settings.GetAdaptiveSummaryCharacterLimit();
+        var promptMessages = new List<Message>
+        {
+            new()
+            {
+                Id = Guid.NewGuid().ToString(),
+                Role = "system",
+                Content =
+                    "You compress older coding-assistant conversation history into a compact working-memory block for the same model to read later. " +
+                    "Output only terse bullet lines with no markdown fence and no leading header. " +
+                    "Collapse repetition into one bullet, drop filler wording, and keep exact file paths or settings when they matter. " +
+                    "Do not invent facts."
+            },
+            new()
+            {
+                Id = Guid.NewGuid().ToString(),
+                Role = "user",
+                Content =
+                    $"Compact the following older conversation into a concise summary the assistant can rely on later. " +
+                    $"Estimated tokens at compaction: {estimatedTokens}. Safe threshold: {triggerTokens}. " +
+                    $"Stay under {targetCharacters} characters total. If a detail is repetitive or low value, omit it.\n\n" +
+                    BuildCompressionTranscript(messages, settings)
+            }
+        };
+
+        var response = await modelSelection.Provider.GenerateResponseAsync(
+            promptMessages,
+            new Dictionary<string, JsonSchema>(),
+            modelSelection.ModelId,
+            temperature: 0.1,
+            maxTokens: GetCompressionResponseTokenBudget(targetCharacters),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return ClampCompressionResponse(response.Text, targetCharacters);
+    }
+
+    private static string? BuildFallbackSummary(
+        IReadOnlyList<Message> messages,
+        ConversationCompressionSettings settings,
+        int estimatedTokens,
+        int triggerTokens)
+    {
+        if (messages.Count == 0)
+        {
+            return null;
+        }
+
+        var recentMessages = messages
+            .Where(m => m.Role is "user" or "assistant")
+            .TakeLast(4)
+            .ToList();
+
+        if (recentMessages.Count == 0)
+        {
+            return null;
+        }
+
+        var lines = new List<string> { "[Compressed conversation summary]" };
+        lines.Add($"TOK {estimatedTokens}>{triggerTokens}; older ctx compacted.");
+        lines.Add(string.Empty);
+        lines.Add("Recent messages:");
+        foreach (var message in recentMessages)
+        {
+            var preview = message.Content?.Length > 100
+                ? message.Content[..100] + "..."
+                : message.Content ?? "(empty)";
+            lines.Add($"- {message.Role}: {preview}");
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string BuildCompressionTranscript(
+        IReadOnlyList<Message> messages,
+        ConversationCompressionSettings settings)
+    {
+        var sb = new System.Text.StringBuilder();
+        var maxCharacters = Math.Max(settings.SummaryMaxCharacters * 4, 12000);
+
+        foreach (var message in messages ?? [])
+        {
+            if (message == null)
+            {
+                continue;
+            }
+
+            var role = string.IsNullOrWhiteSpace(message.Role) ? "message" : message.Role;
+            sb.Append(role);
+            sb.AppendLine(":");
+
+            if (!string.IsNullOrWhiteSpace(message.Content))
+            {
+                sb.AppendLine(message.Content.Trim());
+            }
+
+            foreach (var part in message.Parts ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(part.Text))
+                {
+                    sb.Append('[');
+                    sb.Append(part.Type ?? "part");
+                    sb.Append("] ");
+                    sb.AppendLine(part.Text.Trim());
+                }
+
+                if (!string.IsNullOrWhiteSpace(part.Tool))
+                {
+                    sb.Append("[tool] ");
+                    sb.Append(part.Tool);
+
+                    var inputSummary = CompressionSupport.SummarizeToolInput(part.State?.Input);
+                    if (!string.IsNullOrWhiteSpace(inputSummary))
+                    {
+                        sb.Append(" ");
+                        sb.Append(inputSummary);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(part.State?.Title))
+                    {
+                        sb.Append(" title=");
+                        sb.Append(CompressionSupport.Truncate(part.State.Title, 80));
+                    }
+
+                    sb.AppendLine();
+
+                    if (!string.IsNullOrWhiteSpace(part.State?.Output))
+                    {
+                        sb.AppendLine(CompressionSupport.Truncate(part.State.Output, 800));
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(part.State?.Error))
+                    {
+                        sb.Append("[tool-error] ");
+                        sb.AppendLine(CompressionSupport.Truncate(part.State.Error, 400));
+                    }
+                }
+            }
+
+            sb.AppendLine();
+
+            if (sb.Length >= maxCharacters)
+            {
+                sb.AppendLine("[Transcript truncated for compaction prompt]");
+                break;
+            }
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    private static string ClampCompressionResponse(string? text, int maxCharacters)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        return text.Length <= maxCharacters
+            ? text
+            : text[..(maxCharacters - 3)] + "...";
+    }
+
+    private static int GetCompressionResponseTokenBudget(int targetCharacters)
+    {
+        // Rough estimate: 4 characters per token
+        return Math.Max(targetCharacters / 4, 100);
+    }
+
+    private ResolvedConversationModelSelection ResolveModelSelection(ConversationState state)
+    {
+        var providerKey = string.IsNullOrWhiteSpace(state.SelectedProviderKey)
+            ? (_llmConfig.Provider ?? _appConfig.DefaultProvider)
+            : state.SelectedProviderKey.Trim();
+
+        AutomatonDebug.Log($"[RemoteConversationService] ResolveModelSelection: state.SelectedProviderKey={state.SelectedProviderKey}, resolved providerKey={providerKey}");
+
+        if (!_appConfig.Providers.TryGetValue(providerKey, out var providerConfig) || !providerConfig.Enabled)
+        {
+            providerKey = string.IsNullOrWhiteSpace(_appConfig.DefaultProvider)
+                ? _llmConfig.Provider
+                : _appConfig.DefaultProvider;
+
+            if (string.IsNullOrWhiteSpace(providerKey) ||
+                !_appConfig.Providers.TryGetValue(providerKey, out providerConfig) ||
+                !providerConfig.Enabled)
+            {
+                providerConfig = _appConfig.Providers.First(kvp => kvp.Value.Enabled).Value;
+                providerKey = _appConfig.Providers.First(kvp => kvp.Value.Enabled).Key;
+            }
+        }
+
+        AutomatonDebug.Log($"[RemoteConversationService] ResolveModelSelection: using provider={providerKey}, MaxContextTokens={providerConfig.MaxContextTokens}");
+
+        var modelId = string.IsNullOrWhiteSpace(state.SelectedModelId)
+            ? ResolveProviderModelId(providerKey, providerConfig)
+            : state.SelectedModelId.Trim();
+
+        return new ResolvedConversationModelSelection(
+            providerKey,
+            modelId,
+            _providerFactory.CreateProvider(providerKey, providerConfig),
+            BuildCompressionSettings(providerConfig));
+    }
+
+    private string ResolveProviderModelId(string providerKey, ProviderConfig providerConfig)
+    {
+        if (!string.IsNullOrWhiteSpace(providerConfig.DefaultModel))
+        {
+            return providerConfig.DefaultModel.Trim();
+        }
+
+        if (string.Equals(providerKey, _appConfig.DefaultProvider, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(_appConfig.Llm.Model))
+        {
+            return _appConfig.Llm.Model.Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(_llmConfig.Model) ? "unknown" : _llmConfig.Model;
+    }
+
+    private static void NormalizeConversationMessages(List<Message> messages)
+    {
+        NormalizeSystemMessages(messages);
+        MoveToolResultsAfterAssistantCalls(messages);
+        RemoveAdjacentDuplicateUserMessages(messages);
+    }
+
+    private static void NormalizeSystemMessages(List<Message> messages)
+    {
+        var systemMessages = messages
+            .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (systemMessages.Count <= 1)
+        {
+            return;
+        }
+
+        var systemMessageToKeep = systemMessages.Last();
+        messages.RemoveAll(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase));
+        messages.Insert(0, systemMessageToKeep);
+    }
+
+    private static void MoveToolResultsAfterAssistantCalls(List<Message> messages)
+    {
+        var toolMessagesByCallId = messages
+            .Where(IsToolMessage)
+            .Select(message => new
+            {
+                Message = message,
+                CallId = GetPrimaryToolCallId(message)
+            })
+            .Where(item => !string.IsNullOrWhiteSpace(item.CallId))
+            .GroupBy(item => item.CallId!, StringComparer.Ordinal)
+            .ToDictionary(
+                group => group.Key,
+                group => new Queue<Message>(group.Select(item => item.Message)),
+                StringComparer.Ordinal);
+
+        if (toolMessagesByCallId.Count == 0)
+        {
+            return;
+        }
+
+        var reordered = new List<Message>(messages.Count);
+        var placedToolMessages = new HashSet<Message>(ReferenceEqualityComparer.Instance);
+
+        foreach (var message in messages)
+        {
+            if (IsToolMessage(message))
+            {
+                continue;
+            }
+
+            reordered.Add(message);
+
+            if (!string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            foreach (var callId in GetAssistantToolCallIds(message))
+            {
+                if (!toolMessagesByCallId.TryGetValue(callId, out var toolMessages))
+                {
+                    continue;
+                }
+
+                while (toolMessages.Count > 0)
+                {
+                    var toolMessage = toolMessages.Dequeue();
+                    reordered.Add(toolMessage);
+                    placedToolMessages.Add(toolMessage);
+                }
+            }
+        }
+
+        foreach (var message in messages.Where(IsToolMessage))
+        {
+            if (!placedToolMessages.Contains(message))
+            {
+                reordered.Add(message);
+            }
+        }
+
+        messages.Clear();
+        messages.AddRange(reordered);
+    }
+
+    private static void RemoveAdjacentDuplicateUserMessages(List<Message> messages)
+    {
+        for (var i = messages.Count - 1; i > 0; i--)
+        {
+            var current = messages[i];
+            var previous = messages[i - 1];
+            if (string.Equals(current.Role, "user", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(previous.Role, "user", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(current.Content?.Trim(), previous.Content?.Trim(), StringComparison.Ordinal))
+            {
+                messages.RemoveAt(i);
+            }
+        }
+    }
+
+    private static bool IsToolMessage(Message message)
+    {
+        return string.Equals(message.Role, "tool", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? GetPrimaryToolCallId(Message message)
+    {
+        return message.Parts?
+            .Select(part => part.CallId)
+            .FirstOrDefault(callId => !string.IsNullOrWhiteSpace(callId));
+    }
+
+    private static IEnumerable<string> GetAssistantToolCallIds(Message message)
+    {
+        return message.Parts?
+            .Where(part => string.Equals(part.Type, "tool", StringComparison.OrdinalIgnoreCase))
+            .Select(part => part.CallId)
+            .Where(callId => !string.IsNullOrWhiteSpace(callId))
+            .Cast<string>() ?? [];
+    }
+
+    private ConversationCompressionSettings BuildCompressionSettings(ProviderConfig providerConfig)
+    {
+        AutomatonDebug.Log($"[RemoteConversationService] BuildCompressionSettings: MaxContextTokens={providerConfig.MaxContextTokens}, fallback ContextLimitTokens={_compressionSettings.ContextLimitTokens}");
+        return new ConversationCompressionSettings
+        {
+            ContextLimitTokens = providerConfig.MaxContextTokens ?? _compressionSettings.ContextLimitTokens,
+            RecentMessagesToKeep = _compressionSettings.RecentMessagesToKeep,
+            SummaryMaxCharacters = _compressionSettings.SummaryMaxCharacters
+        };
+    }
+
+    private sealed record ResolvedConversationModelSelection(
+        string ProviderKey,
+        string ModelId,
+        AI.Interfaces.IAIProvider Provider,
+        ConversationCompressionSettings CompressionSettings);
+}

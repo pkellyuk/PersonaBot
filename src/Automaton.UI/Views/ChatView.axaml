@@ -1,0 +1,896 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:local="using:Automaton.UI.Views"
+             xmlns:c="using:Automaton.UI.Converters"
+             x:Name="ChatRoot"
+             x:Class="Automaton.UI.Views.ChatView"
+             x:DataType="vm:MainWindowViewModel">
+
+    <Grid x:Name="RootGrid" RowDefinitions="Auto,*,Auto,Auto,Auto">
+        <!-- Session Header (compact) -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,6">
+            <StackPanel Spacing="8">
+                <StackPanel Spacing="2">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Border Background="{StaticResource AccentPrimaryBrush}"
+                                CornerRadius="999"
+                                Padding="6,2">
+                            <TextBlock Text="{Binding ActiveProjectName}"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource WhiteBrush}"/>
+                        </Border>
+                        <Border Background="{StaticResource BgTertiaryBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"
+                                CornerRadius="999"
+                                Padding="6,2">
+                            <TextBlock Text="{Binding ActiveThreadName}"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="{Binding ActiveConversationPath}"
+                               FontSize="10"
+                               Foreground="{StaticResource TextTertiaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               MaxWidth="200"/>
+                </StackPanel>
+
+                <Border
+                        Background="{StaticResource BgCardBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="8,4"
+                        HorizontalAlignment="Stretch">
+                    <StackPanel Spacing="6">
+                        <Grid ColumnDefinitions="*,Auto"
+                              ColumnSpacing="8">
+                            <TextBlock Text="Chat Controls"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center"/>
+                            <Button Grid.Column="1"
+                                    Content="{Binding ChatControlsToggleLabel}"
+                                    Command="{Binding ToggleChatControlsPanelCommand}"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1"
+                                    Padding="8,2"
+                                    FontSize="10"
+                                    ToolTip.Tip="Show or hide the chat controls"/>
+                        </Grid>
+                        <StackPanel Spacing="6"
+                                    IsVisible="{Binding IsChatControlsExpanded}">
+                            <ToggleSwitch IsChecked="{Binding ActiveThreadAutomationEnabled}"
+                                          IsVisible="{Binding IsProjectThreadActive}"
+                                          OnContent="Auto"
+                                          OffContent="Manual"
+                                          Margin="0,0,0,0"/>
+                            <StackPanel Spacing="4"
+                                        Margin="0,2,0,0">
+                                <CheckBox Content="Use Roles"
+                                          IsChecked="{Binding ActiveChatUseRoles}"
+                                          IsVisible="{Binding CanUseRolesForCurrentChat}"
+                                          VerticalAlignment="Center"
+                                          FontSize="10"
+                                          ToolTip.Tip="Allow configured reviewer roles to run for this chat"/>
+                                <CheckBox Content="Show Thinking"
+                                          IsChecked="{Binding ActiveChatShowThinking}"
+                                          IsVisible="{Binding CanShowUiControlsForCurrentChat}"
+                                          VerticalAlignment="Center"
+                                          FontSize="10"
+                                          ToolTip.Tip="Show thinking blocks in the chat"/>
+                                <CheckBox Content="Show Tool Calls"
+                                          IsChecked="{Binding ActiveChatShowToolCalls}"
+                                          IsVisible="{Binding CanShowUiControlsForCurrentChat}"
+                                          VerticalAlignment="Center"
+                                          FontSize="10"
+                                          ToolTip.Tip="Show tool call entries in the chat"/>
+                                <CheckBox Content="Collapse Thinking"
+                                          IsChecked="{Binding ActiveChatCollapseThinking}"
+                                          IsVisible="{Binding CanShowUiControlsForCurrentChat}"
+                                          VerticalAlignment="Center"
+                                          FontSize="10"
+                                          ToolTip.Tip="Start thinking blocks collapsed"/>
+                                <CheckBox Content="Collapse Toolcalls"
+                                          IsChecked="{Binding ActiveChatCollapseToolCalls}"
+                                          IsVisible="{Binding CanShowUiControlsForCurrentChat}"
+                                          VerticalAlignment="Center"
+                                          FontSize="10"
+                                          ToolTip.Tip="Start tool call blocks collapsed"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="8"
+                                        Margin="0,2,0,0">
+                                <Button Content="{Binding PermissionModeLabel}"
+                                        Command="{Binding TogglePermissionModeCommand}"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        Padding="8,2"
+                                        HorizontalAlignment="Stretch"
+                                        FontSize="10"
+                                        ToolTip.Tip="Toggle tool permissions between ask and full"/>
+                                <Button Content="Compact"
+                                        Command="{Binding CompactConversationCommand}"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        Padding="8,2"
+                                        HorizontalAlignment="Stretch"
+                                        FontSize="10"
+                                        ToolTip.Tip="Force context compaction now"/>
+                                <Button Content="Net"
+                                        Click="OnNetButtonClick"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        Padding="8,2"
+                                        HorizontalAlignment="Stretch"
+                                        FontSize="10"
+                                        ToolTip.Tip="Open the internal network queue viewer"/>
+                                <Button Content="Log"
+                                        Click="OnSyslogButtonClick"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        Padding="8,2"
+                                        HorizontalAlignment="Stretch"
+                                        FontSize="10"
+                                        ToolTip.Tip="Open the system log window (Windows only)"/>
+                                <Button Content="Reload"
+                                        Command="{Binding ReloadCurrentChatCommand}"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        Padding="8,2"
+                                        HorizontalAlignment="Stretch"
+                                        FontSize="10"
+                                        ToolTip.Tip="Reload the current chat from disk"/>
+                                <Button Content="Clear"
+                                        Command="{Binding ClearConversationCommand}"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        Padding="8,2"
+                                        HorizontalAlignment="Stretch"
+                                        FontSize="10"
+                                        ToolTip.Tip="Clear the conversation"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- Conversation Area -->
+        <Border Grid.Row="1" Background="{StaticResource BgPrimaryBrush}" BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,0,0,1">
+            <Grid RowDefinitions="Auto,*">
+                <!-- "Load older messages" banner -->
+                <Border Grid.Row="0"
+                        IsVisible="{Binding HasOlderMessages}"
+                        Background="{StaticResource AccentSecondaryBrush}"
+                        BorderBrush="{StaticResource AccentPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12,8"
+                        Margin="10,8,10,6"
+                        Cursor="Hand"
+                        PointerPressed="OnLoadOlderMessagesPointerPressed">
+                    <TextBlock Text="{Binding OlderMessageDisplayText}"
+                               FontSize="12"
+                               Foreground="{StaticResource WhiteBrush}"
+                               TextWrapping="Wrap"/>
+                </Border>
+                <ScrollViewer Name="ConversationScroller" 
+                              Grid.Row="1"
+                              Background="{StaticResource TransparentBrush}"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto"
+                              ScrollChanged="OnConversationScrollChanged">
+                    <StackPanel>
+                        <ItemsControl ItemsSource="{Binding Messages}" Margin="10">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{Binding BackgroundColor}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="14"
+                                        Padding="14,10"
+                                        Margin="0,4"
+                                        MaxWidth="700"
+                                        HorizontalAlignment="{Binding HorizontalAlignment}">
+                                    <StackPanel>
+                                        <Grid ColumnDefinitions="*,Auto,Auto,Auto"
+                                              ColumnSpacing="8">
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Role}" 
+                                                           FontSize="11" 
+                                                           Foreground="{Binding ForegroundColor}"
+                                                           Opacity="0.72"
+                                                           FontWeight="Bold"
+                                                           VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding MessageIndexDisplay}"
+                                                           FontSize="11"
+                                                           Foreground="{Binding ForegroundColor}"
+                                                           Opacity="0.6"
+                                                           VerticalAlignment="Center"
+                                                           IsVisible="{Binding HasMessageIndex}"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Click="OnOpenLinksClick"
+                                                    CommandParameter="{Binding .}"
+                                                    Background="{StaticResource TransparentBrush}"
+                                                    BorderBrush="{StaticResource TransparentBrush}"
+                                                    BorderThickness="0"
+                                                    Padding="2"
+                                                    MinWidth="24"
+                                                    MinHeight="24"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Center"
+                                                    IsVisible="{Binding HasLinks}"
+                                                    ToolTip.Tip="Open link">
+                                                <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"
+                                                          Width="14"
+                                                          Height="14"
+                                                          Foreground="{Binding ForegroundColor}"/>
+                                            </Button>
+                                            <Button Grid.Column="2"
+                                                    Click="OnCopyMessageClick"
+                                                    CommandParameter="{Binding .}"
+                                                    Background="{StaticResource TransparentBrush}"
+                                                    BorderBrush="{StaticResource TransparentBrush}"
+                                                    BorderThickness="0"
+                                                    Padding="2"
+                                                    MinWidth="24"
+                                                    MinHeight="24"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Center"
+                                                    ToolTip.Tip="Copy to clipboard">
+                                                <PathIcon Data="{x:Static shared:UiIcons.Copy}"
+                                                          Width="14"
+                                                          Height="14"
+                                                          Foreground="{Binding ForegroundColor}"/>
+                                            </Button>
+                                            <Button Grid.Column="3"
+                                                    Click="OnOpenToolCallsClick"
+                                                    CommandParameter="{Binding .}"
+                                                    Background="{StaticResource TransparentBrush}"
+                                                    BorderBrush="{StaticResource TransparentBrush}"
+                                                    BorderThickness="0"
+                                                    Padding="2"
+                                                    MinWidth="24"
+                                                    MinHeight="24"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Center"
+                                                    IsVisible="{Binding HasToolEntries}"
+                                                    ToolTip.Tip="View tool calls">
+                                                <PathIcon Data="{x:Static shared:UiIcons.ToolCalls}"
+                                                          Width="14"
+                                                          Height="14"
+                                                          Foreground="{Binding ForegroundColor}"/>
+                                            </Button>
+                                        </Grid>
+                                        <ItemsControl ItemsSource="{Binding MessageParts}"
+                                                      Margin="0,4,0,0">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel>
+                                                        <!-- Regular text stays in one selectable surface so drag-selection flows through URLs -->
+                                                        <SelectableTextBlock Text="{Binding DisplayText}"
+                                                                             TextWrapping="Wrap"
+                                                                             
+                                                                             Foreground="{Binding ForegroundColor}">
+                                                            <SelectableTextBlock.IsVisible>
+                                                                <MultiBinding Converter="{StaticResource BoolAndConverter}">
+                                                                    <Binding Path="IsCode" Converter="{StaticResource InverseBoolConverter}"/>
+                                                                    <Binding Path="IsThink" Converter="{StaticResource InverseBoolConverter}"/>
+                                                                    <Binding Path="IsToolCall" Converter="{StaticResource InverseBoolConverter}"/>
+                                                                    <Binding Path="IsEffectivelyVisible"/>
+                                                                </MultiBinding>
+                                                            </SelectableTextBlock.IsVisible>
+                                                        </SelectableTextBlock>
+                                                        <!-- Code blocks -->
+                                                        <Border IsVisible="{Binding IsCode}"
+                                                                Background="{StaticResource BgPrimaryBrush}"
+                                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="10"
+                                                                Padding="8"
+                                                                Margin="0,4,0,4">
+                                                            <TextBox Text="{Binding Text}"
+                                                                     FontFamily="Consolas, Courier New, monospace"
+                                                                     FontSize="12"
+                                                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                                                     Background="{StaticResource TransparentBrush}"
+                                                                     IsReadOnly="True"
+                                                                     BorderThickness="0"
+                                                                     TextWrapping="Wrap"/>
+                                                        </Border>
+                                                        <!-- Think blocks -->
+                                                        <Border Background="{StaticResource BgTertiaryBrush}"
+                                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="10"
+                                                                Padding="10"
+                                                                Margin="0,4,0,4">
+                                                            <Border.IsVisible>
+                                                                <MultiBinding Converter="{StaticResource BoolAndConverter}">
+                                                                    <Binding Path="IsThink"/>
+                                                                    <Binding Path="IsEffectivelyVisible"/>
+                                                                </MultiBinding>
+                                                            </Border.IsVisible>
+                                                            <StackPanel>
+                                                                <Button Command="{Binding ToggleExpandedCommand}"
+                                                                        Background="Transparent"
+                                                                        BorderThickness="0"
+                                                                        Padding="0"
+                                                                        HorizontalAlignment="Stretch">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                        <PathIcon Data="{Binding IsExpanded, Converter={x:Static c:BoolToCollapseExpandIconConverter.Instance}}"
+                                                                                  Width="12"
+                                                                                  Height="12"
+                                                                                  Foreground="{StaticResource TextAccentBrush}"/>
+                                                                        <TextBlock Text="&lt;think&gt;"
+                                                                                   FontSize="10"
+                                                                                   FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource TextAccentBrush}"/>
+                                                                    </StackPanel>
+                                                                </Button>
+                                                                <StackPanel IsVisible="{Binding IsExpanded}">
+                                                                    <SelectableTextBlock Text="{Binding Text}"
+                                                                                         FontSize="12"
+                                                                                         Foreground="{StaticResource TextTertiaryBrush}"
+                                                                                         TextWrapping="Wrap"
+                                                                                         FontStyle="Italic"
+                                                                                         Margin="0,4,0,0"/>
+                                                                    <TextBlock Text="&lt;/think&gt;"
+                                                                               FontSize="10"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{StaticResource TextAccentBrush}"
+                                                                               Margin="0,4,0,0"
+                                                                               HorizontalAlignment="Right"/>
+                                                                </StackPanel>
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <!-- Tool call blocks -->
+                                                        <Border Background="{StaticResource ToolMessageBackgroundBrush}"
+                                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="10"
+                                                                Padding="10"
+                                                                Margin="0,4,0,4">
+                                                            <Border.IsVisible>
+                                                                <MultiBinding Converter="{StaticResource BoolAndConverter}">
+                                                                    <Binding Path="IsToolCall"/>
+                                                                    <Binding Path="IsEffectivelyVisible"/>
+                                                                </MultiBinding>
+                                                            </Border.IsVisible>
+                                                            <StackPanel>
+                                                                <Button Command="{Binding ToggleExpandedCommand}"
+                                                                        Background="Transparent"
+                                                                        BorderThickness="0"
+                                                                        Padding="0"
+                                                                        HorizontalAlignment="Stretch">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                        <PathIcon Data="{Binding IsExpanded, Converter={x:Static c:BoolToCollapseExpandIconConverter.Instance}}"
+                                                                                  Width="12"
+                                                                                  Height="12"
+                                                                                  Foreground="{StaticResource TextAccentBrush}"/>
+                                                                        <TextBlock Text="&lt;toolcall&gt;"
+                                                                                   FontSize="10"
+                                                                                   FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource TextAccentBrush}"/>
+                                                                    </StackPanel>
+                                                                </Button>
+                                                                <StackPanel IsVisible="{Binding IsExpanded}">
+                                                                    <SelectableTextBlock Text="{Binding Text}"
+                                                                                         FontSize="12"
+                                                                                         Foreground="{StaticResource ToolMessageForegroundBrush}"
+                                                                                         TextWrapping="Wrap"
+                                                                                         Margin="0,4,0,0"/>
+                                                                    <TextBlock Text="&lt;/toolcall&gt;"
+                                                                               FontSize="10"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{StaticResource TextAccentBrush}"
+                                                                               Margin="0,4,0,0"
+                                                                               HorizontalAlignment="Right"/>
+                                                                </StackPanel>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+                <Canvas Grid.Row="1" Panel.ZIndex="1">
+                    <Button Name="ScrollDownButton"
+                            Click="OnScrollDownButtonClick"
+                            IsVisible="{Binding ShowScrollArrow}"
+                            Width="40"
+                            Height="40"
+                            CornerRadius="20"
+                            Background="{StaticResource BgSecondaryBrush}"
+                            BorderBrush="{StaticResource TextDimBrush}"
+                            BorderThickness="1"
+                            Padding="0"
+                            Canvas.Bottom="20"
+                            Canvas.Right="20">
+                        <TextBlock Text="{x:Static shared:UiText.ScrollDown}" FontSize="20" Foreground="{StaticResource WhiteBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Button>
+                    <Button Name="ScrollUpButton"
+                            Click="OnScrollUpButtonClick"
+                            IsVisible="{Binding ShowScrollUpArrow}"
+                            Width="40"
+                            Height="40"
+                            CornerRadius="20"
+                            Background="{StaticResource BgSecondaryBrush}"
+                            BorderBrush="{StaticResource TextDimBrush}"
+                            BorderThickness="1"
+                            Padding="0"
+                            Canvas.Top="20"
+                            Canvas.Right="20">
+                        <TextBlock Text="{x:Static shared:UiText.ScrollUp}" FontSize="20" Foreground="{StaticResource WhiteBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Button>
+                </Canvas>
+            </Grid>
+        </Border>
+
+        <!-- Queue Panel -->
+        <Border Grid.Row="2" 
+                Background="{StaticResource BgTertiaryBrush}" 
+                Padding="10,8" 
+                BorderBrush="{StaticResource BorderPrimaryBrush}" 
+                BorderThickness="0,1,0,0"
+                IsVisible="{Binding HasQueuedItems}">
+            <StackPanel>
+                <!-- Queue Header -->
+                <Grid ColumnDefinitions="Auto,*">
+                    <TextBlock Grid.Column="0" 
+                               Text="{Binding QueueStatusText}" 
+                               FontSize="12" 
+                               FontWeight="SemiBold" 
+                               Foreground="{StaticResource TextAccentBrush}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,10,0"/>
+                    <TextBlock Grid.Column="1"
+                               Text="You can continue typing. Messages will be sent in order."
+                               FontSize="11"
+                               Foreground="{StaticResource TextTertiaryBrush}"
+                               VerticalAlignment="Center"/>
+                </Grid>
+                
+                <!-- Queue Items -->
+                <ItemsControl ItemsSource="{Binding QueuedMessages}" Margin="0,8,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{StaticResource BgSecondaryBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="10,6"
+                                    Margin="0,0,0,6">
+                                <Grid ColumnDefinitions="*,Auto,Auto">
+                                    <!-- Queue number and preview -->
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Border Background="{StaticResource AccentPrimaryBrush}"
+                                                CornerRadius="4"
+                                                Padding="6,2"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Index, StringFormat='#{0}'}" 
+                                                       FontSize="10" 
+                                                       FontWeight="Bold"
+                                                       Foreground="{StaticResource WhiteBrush}"/>
+                                        </Border>
+                                        <TextBlock Text="{Binding Preview}"
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxWidth="400"
+                                                   VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    
+                                    <!-- Immediate Button -->
+                                    <Button Grid.Column="1"
+                                            Content="Immediate"
+                                            Command="{Binding #ChatRoot.DataContext.MakeQueuedInputImmediateCommand}"
+                                            CommandParameter="{Binding Id}"
+                                            Background="{StaticResource AccentPrimaryBrush}"
+                                            Foreground="{StaticResource WhiteBrush}"
+                                            Padding="10,4"
+                                            Margin="0,0,6,0"
+                                            ToolTip.Tip="Stop current LLM and process this message immediately"/>
+                                    
+                                    <!-- Cancel Button -->
+                                    <Button Grid.Column="2"
+                                            Content="Cancel"
+                                            Command="{Binding #ChatRoot.DataContext.CancelQueuedInputCommand}"
+                                            CommandParameter="{Binding Id}"
+                                            Background="{StaticResource BgTertiaryBrush}"
+                                            Foreground="{StaticResource TextSecondaryBrush}"
+                                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                            BorderThickness="1"
+                                            Padding="10,4"
+                                            ToolTip.Tip="Remove this message from the queue"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
+        <!-- Voice Recognition Status Bar - shows feedback between conversation and input -->
+        <Border Grid.Row="2"
+                IsVisible="{Binding IsVoiceListening}"
+                Background="{StaticResource BgTertiaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="10,6"
+                HorizontalAlignment="Stretch">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
+                          Width="14"
+                          Height="14"
+                          Foreground="{StaticResource AccentPrimaryBrush}"
+                          VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding VoiceStatusText}"
+                           FontSize="12"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Input Area -->
+        <Border Grid.Row="3" Background="{StaticResource BgSecondaryBrush}" Padding="10" BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid IsVisible="{Binding #ChatRoot.UseCompactComposer, Converter={StaticResource InverseBoolConverter}}"
+                      ColumnDefinitions="*,Auto,Auto">
+                    <TextBox Name="InputTextBox"
+                             Grid.Column="0"
+                             Text="{Binding InputText}"
+                             Watermark="Type your message..."
+                             AcceptsReturn="{Binding IsMultiline}"
+                             TextWrapping="Wrap"
+                             MinHeight="60"
+                             MaxHeight="150"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             IsEnabled="{Binding IsInputEnabled}"
+                             GotFocus="OnInputGotFocus"
+                             KeyDown="OnInputKeyDown"
+                             Margin="0,0,10,0"/>
+
+                    <StackPanel Grid.Column="1" Orientation="Vertical" Spacing="4" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <!-- TTS Button - Three-way toggle: Off, Raw (read text), Summary (conversational) -->
+                        <Border Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="8"
+                                Padding="4"
+                                Cursor="Hand"
+                                ToolTip.Tip="Text-to-Speech: Click to cycle Off ? Raw ? Summary">
+                            <Button Command="{Binding ToggleTtsModeTypeCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="8">
+                                <StackPanel Orientation="Vertical" Spacing="2">
+                                    <!-- Speaker icon - color changes based on mode -->
+                                    <PathIcon Data="{x:Static shared:UiIcons.Speaker}"
+                                              Width="20"
+                                              Height="20"
+                                              Foreground="{Binding TtsMode, Converter={StaticResource TtsModeToColorConverter}}"/>
+                                    <!-- Mode indicator - shows R for Raw, S for Summary -->
+                                    <Border Background="{Binding TtsMode, Converter={StaticResource TtsModeToIndicatorColorConverter}}"
+                                            CornerRadius="2"
+                                            Padding="2,1"
+                                            MinWidth="12">
+                                        <TextBlock Text="{Binding TtsMode, Converter={StaticResource TtsModeToIndicatorConverter}}"
+                                                   FontSize="8"
+                                                   FontWeight="Bold"
+                                                   Foreground="{StaticResource WhiteBrush}"
+                                                   HorizontalAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                            </Button>
+                        </Border>
+                        
+                        <!-- Mic Button -->
+                        <Border Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
+                                CornerRadius="8"
+                                Padding="4"
+                                Cursor="Hand">
+                            <Button Command="{Binding ToggleVoiceRecognitionCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="8"
+                                    ToolTip.Tip="Toggle voice recognition (click to start/stop)">
+                                <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
+                                          Width="20"
+                                          Height="20"
+                                          Foreground="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceIconColorConverter}}"/>
+                            </Button>
+                        </Border>
+                        <Border Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="4"
+                                Padding="4"
+                                Height="24"
+                                IsVisible="{Binding IsVoiceListening}"
+                                ToolTip.Tip="Voice audio level">
+                            <Grid ColumnDefinitions="5*,5*,5*,5*,5*,5*,5*,5*,5*,5*">
+                                <Border Grid.Column="0" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel0, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=20}" VerticalAlignment="Bottom"/>
+                                <Border Grid.Column="1" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel1, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=16}" VerticalAlignment="Bottom"/>
+                                <Border Grid.Column="2" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel2, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=18}" VerticalAlignment="Bottom"/>
+                                <Border Grid.Column="3" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel3, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=14}" VerticalAlignment="Bottom"/>
+                                <Border Grid.Column="4" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel4, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=20}" VerticalAlignment="Bottom"/>
+                                <Border Grid.Column="5" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel5, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=12}" VerticalAlignment="Bottom"/>
+                                <Border Grid.Column="6" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel6, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=18}" VerticalAlignment="Bottom"/>
+                                <Border Grid.Column="7" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel7, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=14}" VerticalAlignment="Bottom"/>
+                                <Border Grid.Column="8" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel8, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=16}" VerticalAlignment="Bottom"/>
+                                <Border Grid.Column="9" Background="{StaticResource VoiceLevelBrush}" CornerRadius="1" Width="4" Height="{Binding VoiceAudioLevel9, Converter={StaticResource AudioLevelToHeightConverter}, ConverterParameter=20}" VerticalAlignment="Bottom"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <Border Grid.Column="2"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            BorderBrush="{StaticResource BorderAccentBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="10,8">
+                        <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
+                            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                <TextBlock Grid.Column="0"
+                                           Text="LLM busy"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextAccentBrush}"
+                                           IsVisible="{Binding IsProcessing}"/>
+                                <ProgressBar Grid.Column="1"
+                                             IsIndeterminate="True"
+                                             Height="8"
+                                             MinWidth="100"
+                                             VerticalAlignment="Center"
+                                             IsVisible="{Binding IsProcessing}"/>
+                                <Button Grid.Column="2"
+                                        Content="Stop"
+                                        Command="{Binding StopGenerationCommand}"
+                                        IsEnabled="{Binding CanStopGeneration}"
+                                        MinWidth="72"
+                                        VerticalAlignment="Center"/>
+                            </Grid>
+                            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10">
+                                <CheckBox Content="ml"
+                                          IsChecked="{Binding IsMultiline}"
+                                          VerticalAlignment="Center"
+                                          Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <Button Content="Clear"
+                                        Command="{Binding ClearInputCommand}"
+                                        Width="60"
+                                        VerticalAlignment="Center"
+                                        ToolTip.Tip="Clear input text"/>
+                                <Button Content="Send"
+                                        PointerPressed="OnSendButtonPointerPressed"
+                                        Click="OnSendButtonClick"
+                                        IsEnabled="{Binding CanSend}"
+                                        Width="80"
+                                        VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <StackPanel IsVisible="{Binding #ChatRoot.UseCompactComposer}"
+                            Spacing="10">
+                    <TextBox Name="CompactInputTextBox"
+                             Text="{Binding InputText}"
+                             Watermark="Type your message..."
+                             AcceptsReturn="{Binding IsMultiline}"
+                             TextWrapping="Wrap"
+                             MinHeight="84"
+                             MaxHeight="180"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             IsEnabled="{Binding IsInputEnabled}"
+                             GotFocus="OnInputGotFocus"
+                             KeyDown="OnInputKeyDown"/>
+
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
+                        <CheckBox Grid.Column="0"
+                                  Content="ml"
+                                  IsChecked="{Binding IsMultiline}"
+                                  VerticalAlignment="Center"
+                                  Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <Border Grid.Column="1"
+                                Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
+                                CornerRadius="8"
+                                Padding="4"
+                                VerticalAlignment="Center"
+                                Cursor="Hand">
+                            <Button Command="{Binding ToggleVoiceRecognitionCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="8"
+                                    ToolTip.Tip="Toggle voice recognition (click to start/stop)">
+                                <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
+                                          Width="16"
+                                          Height="16"
+                                          Foreground="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceIconColorConverter}}"/>
+                            </Button>
+                        </Border>
+                        <Button Grid.Column="2"
+                                Content="Clear"
+                                Command="{Binding ClearInputCommand}"
+                                MinWidth="60"
+                                VerticalAlignment="Center"
+                                ToolTip.Tip="Clear input text"/>
+                        <Button Grid.Column="3"
+                                Content="Stop"
+                                Command="{Binding StopGenerationCommand}"
+                                IsEnabled="{Binding CanStopGeneration}"
+                                MinWidth="72"
+                                VerticalAlignment="Center"/>
+                        <Button Grid.Column="4"
+                                Content="Send"
+                                PointerPressed="OnSendButtonPointerPressed"
+                                Click="OnSendButtonClick"
+                                IsEnabled="{Binding CanSend}"
+                                MinWidth="80"
+                                VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <Border Background="{StaticResource BgTertiaryBrush}"
+                            BorderBrush="{StaticResource BorderAccentBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="10,8"
+                            IsVisible="{Binding IsProcessing}">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                            <TextBlock Grid.Column="0"
+                                       Text="LLM busy"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextAccentBrush}"/>
+                            <ProgressBar Grid.Column="1"
+                                         IsIndeterminate="True"
+                                         Height="8"
+                                         VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Status Bar -->
+        <Border Grid.Row="4" Background="{StaticResource BgInputBrush}" Padding="10,5">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding ContextUsage}"
+                           TextWrapping="Wrap"
+                           FontSize="11"
+                           Foreground="{StaticResource TextDimBrush}"/>
+                <ComboBox Grid.Column="1"
+                          ItemsSource="{Binding AvailableChatModels}"
+                          SelectedItem="{Binding SelectedChatModel}"
+                          DisplayMemberBinding="{Binding Label}"
+                          IsVisible="{Binding CanUseRolesForCurrentChat}"
+                          IsEnabled="{Binding CanSelectChatModel}"
+                          MinWidth="220"
+                          MaxWidth="320"
+                          HorizontalAlignment="Right"
+                          FontSize="11"
+                          ToolTip.Tip="Choose which enabled LLM this chat should use"/>
+                <TextBlock Grid.Column="1"
+                           Text="{Binding ModelName}"
+                           IsVisible="{Binding CanUseRolesForCurrentChat, Converter={StaticResource InverseBoolConverter}}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextDimBrush}"/>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="0"
+                Grid.RowSpan="5"
+                IsVisible="{Binding ShowSyslogOverlay, FallbackValue=False}"
+                Background="#A0000000"
+                Padding="16">
+            <Border Background="{StaticResource BgDialogBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="14"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch">
+                <Grid RowDefinitions="Auto,*" RowSpacing="12">
+                    <Grid Grid.Row="0"
+                          ColumnDefinitions="*,Auto,Auto,Auto"
+                          ColumnSpacing="8">
+                        <StackPanel Grid.Column="0"
+                                    Spacing="2">
+                            <TextBlock Text="Debug Log"
+                                       FontSize="18"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="Real-time debug log output"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+
+                        <Button Grid.Column="1"
+                                Content="{Binding SyslogOverlayWrapLabel}"
+                                Click="OnSyslogOverlayWrapClick"
+                                Padding="10,6"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"/>
+                        <Button Grid.Column="2"
+                                Content="Clear"
+                                Click="OnSyslogOverlayClearClick"
+                                Padding="10,6"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"/>
+                        <Button Grid.Column="3"
+                                Content="Close"
+                                Click="OnSyslogOverlayCloseClick"
+                                Padding="10,6"
+                                Background="{StaticResource AccentPrimaryBrush}"
+                                Foreground="White"
+                                BorderThickness="0"/>
+                    </Grid>
+
+                    <Border Grid.Row="1"
+                            Background="{StaticResource BgSecondaryBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="8">
+                        <Grid>
+                            <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto"
+                                          IsVisible="{Binding SyslogOverlayWrapEnabled, Converter={x:Static c:InverseBoolConverter.Instance}}">
+                                <SelectableTextBlock Text="{Binding SyslogOverlayText}"
+                                                     FontFamily="Cascadia Code, Consolas, Courier New"
+                                                     FontSize="11"
+                                                     TextWrapping="NoWrap"
+                                                     Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </ScrollViewer>
+
+                            <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                                          VerticalScrollBarVisibility="Auto"
+                                          IsVisible="{Binding SyslogOverlayWrapEnabled}">
+                                <SelectableTextBlock Text="{Binding SyslogOverlayText}"
+                                                     FontFamily="Cascadia Code, Consolas, Courier New"
+                                                     FontSize="11"
+                                                     TextWrapping="Wrap"
+                                                     Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+        </Border>
+    </Grid>
+</UserControl>

@@ -1,0 +1,96 @@
+﻿using System.Collections.ObjectModel;
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+
+namespace Automaton.UI.Models;
+
+/// <summary>
+/// Represents a queued input item in a chat session message queue.
+/// </summary>
+/// <param name="Id">Unique identifier for the queued item</param>
+/// <param name="Text">The message text</param>
+/// <param name="CreatedAt">When the item was queued</param>
+public readonly record struct QueuedInputItem(string Id, string Text, DateTimeOffset CreatedAt);
+
+public class ChatSessionState
+{
+    public required string Key { get; init; }
+
+    public required string WorkingDirectory { get; init; }
+
+    public required string PersistencePath { get; init; }
+
+    public required ResettableObservableCollection<ChatMessage> Messages { get; init; }
+
+    public required ToolContext Context { get; set; }
+
+    public required ConversationPersistenceService PersistenceService { get; set; }
+
+    public bool IsRemoteConversation { get; set; }
+
+    public ConnectedDeviceInfo? RemoteDevice { get; set; }
+
+    public string? RemoteThreadId { get; set; }
+
+    public string? RemoteThreadLabel { get; set; }
+
+    public string? RemoteDirectory { get; set; }
+
+    public bool IsLoaded { get; set; }
+
+    public bool IsProcessing { get; set; }
+
+    public string StatusText { get; set; } = "Ready";
+
+    public string ContextUsage { get; set; } = "Context: 0 tokens";
+
+    public CancellationTokenSource? GenerationCancellation { get; set; }
+
+    public bool IsAtBottom { get; set; } = true;
+
+    public bool ShowScrollArrow { get; set; }
+
+    public bool ShowScrollUpArrow { get; set; }
+
+    public double ScrollOffsetY { get; set; }
+
+    public bool UseRolesEnabled { get; set; }
+
+    public bool ShowThinkingEnabled { get; set; } = true;
+
+    public bool ShowToolCallsEnabled { get; set; } = true;
+
+    public bool CollapseThinkingEnabled { get; set; }
+
+    public bool CollapseToolCallsEnabled { get; set; }
+
+    public string? SelectedProviderKey { get; set; }
+
+    public string? SelectedModelId { get; set; }
+
+    public List<ChatModelOption> RemoteAvailableModels { get; set; } = [];
+
+    public string? ThreadId { get; set; }
+
+    /// <summary>True when the remote transcript was truncated because it had more messages than the initial load limit.</summary>
+    public bool HasOlderMessages { get; set; }
+
+    /// <summary>Total message count from the remote side (including messages not yet loaded in the UI).</summary>
+    public int RemoteTotalMessageCount { get; set; }
+
+    /// <summary>How many messages have been loaded from the remote side so far.</summary>
+    public int RemoteLoadedCount { get; set; }
+
+    /// <summary>Newest remote conversation revision applied to this session.</summary>
+    public long RemoteConversationRevision { get; set; }
+
+    /// <summary>Pre-formatted display text for the "load older" banner.</summary>
+    public string? OlderMessageDisplayText { get; set; }
+
+    /// <summary>Messages queued while this session is processing.</summary>
+    public List<QueuedInputItem> QueuedInputs { get; } = [];
+}

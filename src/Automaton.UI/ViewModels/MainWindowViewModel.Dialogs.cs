@@ -1,0 +1,234 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using Automaton.AI.Interfaces;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class MainWindowViewModel
+{
+    // ============================================================================
+    // SPEECH AND DIALOG METHODS
+    // ============================================================================
+
+        private void ToggleVoiceRecognition()
+        {
+            _voiceRecognitionService?.Toggle();
+        }
+
+        private void RaiseQuestionDialogStateChanged()
+        {
+            OnPropertyChanged(nameof(QuestionDialogOptions));
+            OnPropertyChanged(nameof(HasQuestionDialogOptions));
+            OnPropertyChanged(nameof(ShowQuestionSingleSelect));
+            OnPropertyChanged(nameof(ShowQuestionMultiSelect));
+            OnPropertyChanged(nameof(ShowQuestionFreeTextInput));
+            OnPropertyChanged(nameof(IsQuestionSubmitEnabled));
+        }
+
+        private void OnQuestionDialogOptionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(QuestionDialogOptionViewModel.IsSelected))
+            {
+                OnPropertyChanged(nameof(IsQuestionSubmitEnabled));
+            }
+        }
+
+        private void ResolvePendingPermission(bool granted, bool fullPermission)
+        {
+            var pending = _pendingPermissionRequest;
+            _pendingPermissionRequest = null;
+            AutomatonDebug.Log($"[MainWindowViewModel] Resolving permission request: granted={granted}, fullPermission={fullPermission}, hadPending={pending != null}");
+
+            if (fullPermission)
+            {
+                _fullPermissionMode = true;
+                PersistFullPermissionMode();
+                OnPropertyChanged(nameof(IsFullPermissionMode));
+                OnPropertyChanged(nameof(PermissionModeLabel));
+            }
+
+            ShowPermissionDialog = false;
+            PermissionDialogTitle = "Permission Request";
+            PermissionDialogMessage = string.Empty;
+            PermissionDialogDetails = string.Empty;
+
+            pending?.TrySetResult(granted);
+        }
+
+        public void ApprovePendingPermissionAndEnableFullMode()
+        {
+            ResolvePendingPermission(granted: true, fullPermission: true);
+        }
+
+        public void DenyPendingPermission()
+        {
+            ResolvePendingPermission(granted: false, fullPermission: false);
+        }
+
+        public void ApprovePendingPermission()
+        {
+            ResolvePendingPermission(granted: true, fullPermission: false);
+        }
+
+        private static string BuildPermissionMessage(PermissionRequest request)
+        {
+            if (request.Metadata.TryGetValue("filePath", out var filePath))
+            {
+                return $"{request.Permission} access requested for {filePath}";
+            }
+
+            if (request.Metadata.TryGetValue("directory", out var directory))
+            {
+                return $"{request.Permission} access requested for directory {directory}";
+            }
+
+            if (request.Metadata.TryGetValue("workdir", out var workdir))
+            {
+                return $"{request.Permission} access requested in {workdir}";
+            }
+
+            if (request.Metadata.TryGetValue("host", out var host))
+            {
+                return $"{request.Permission} access requested for host {host}";
+            }
+
+            if (request.Metadata.TryGetValue("uri", out var uri))
+            {
+                return $"{request.Permission} access requested for {uri}";
+            }
+
+            return $"{request.Permission} access has been requested.";
+        }
+
+        private string CleanTextForSpeech(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return string.Empty;
+            }
+
+            // Remove code blocks
+            var result = System.Text.RegularExpressions.Regex.Replace(
+                text,
+                @"```[\s\S]*?```",
+                " [code block] ");
+
+            // Remove inline code
+            result = System.Text.RegularExpressions.Regex.Replace(
+                result,
+                @"`[^`]+`",
+                " ");
+
+            // Remove markdown headers
+            result = System.Text.RegularExpressions.Regex.Replace(
+                result,
+                @"^#+\s*",
+                "");
+
+            // Remove bold/italic markers
+            result = result.Replace("**", "").Replace("*", "");
+
+            // Remove links, keeping text
+            result = System.Text.RegularExpressions.Regex.Replace(
+                result,
+                @"\[([^\]]+)\]\([^\)]+\)",
+                "$1");
+
+            // Remove extra whitespace
+            result = System.Text.RegularExpressions.Regex.Replace(result, @"\s+", " ");
+
+            return result.Trim();
+        }
+
+        private async Task SpeakAssistantResponseAsync(ChatSessionState session)
+        {
+            if (_textToSpeechService == null)
+            {
+                AutomatonDebug.Log("[TTS] Service is null - skipping");
+                return;
+            }
+
+            if (TtsMode == TtsModeType.Off)
+            {
+                AutomatonDebug.Log($"[TTS] Mode is Off - skipping");
+                return;
+            }
+
+            try
+            {
+                if (TtsMode == TtsModeType.Summary)
+                {
+                    // In summary mode, generate and speak a brief conversational summary
+                    AutomatonDebug.Log($"[TTS] Summary mode - generating conversational summary");
+                    await GenerateAndSpeakSummaryAsync();
+                }
+                else if (TtsMode == TtsModeType.Raw)
+                {
+                    // In raw mode, speak the last assistant message
+                    var lastAssistantMessage = session.Messages.LastOrDefault(m => m.Role?.ToLowerInvariant() == "assistant");
+                    if (lastAssistantMessage != null && !string.IsNullOrWhiteSpace(lastAssistantMessage.Content))
+                    {
+                        // Clean up markdown and code blocks for better speech
+                        var textToSpeak = CleanTextForSpeech(lastAssistantMessage.Content);
+                        AutomatonDebug.Log($"[TTS] Raw mode - text length: {textToSpeak?.Length ?? 0}");
+                        if (!string.IsNullOrWhiteSpace(textToSpeak))
+                        {
+                            await SpeakWithTtsAsync(textToSpeak);
+                        }
+                    }
+                    else
+                    {
+                        AutomatonDebug.Log("[TTS] No assistant message found to speak");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[TTS] Error speaking assistant response: {ex.Message}");
+            }
+        }
+
+        private async Task SpeakWithTtsAsync(string text)
+        {
+            if (_textToSpeechService == null || !IsTtsEnabled || string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+
+            try
+            {
+                IsTtsSpeaking = true;
+                await _textToSpeechService.SpeakAsync(text);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[TTS] Error speaking: {ex.Message}");
+                IsTtsSpeaking = false;
+            }
+        }
+
+        private void OnTextToSpeechChanged(object? sender, EventArgs e)
+        {
+            // Re-initialize TTS service when settings change
+            if (_settingsService != null)
+            {
+                var settings = _settingsService.LoadSettings();
+                InitializeTextToSpeechService(settings);
+            }
+        }
+
+}

@@ -1,0 +1,495 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows.Input;
+using Avalonia;
+using Avalonia.Styling;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using SyslogSeverity = Automaton.Core.Services.Syslog.Severity;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class SettingsViewModel : ViewModelBase
+{
+    private readonly IConfigService _configService;
+    private readonly SettingsService _settingsService;
+    private readonly DeviceIdentityService _deviceIdentityService;
+    private readonly ConnectionConfigService _connectionConfigService;
+    private readonly ConnectionRuntimeStatusService _connectionRuntimeStatusService;
+    private readonly IConnectionRuntimeCoordinator? _connectionRuntimeCoordinator;
+    private readonly IMasterCertificateService? _masterCertificateService;
+    private readonly RemoteSessionService? _remoteSessionService;
+    private bool _suppressRoleChangeTracking;
+    private AppConfig _config = new();
+    private AppSettings _appSettings = new();
+    private DeviceIdentity _deviceIdentity = new();
+    private ConnectionConfig _connectionConfig = new();
+    private List<Style>? _activeFontStyles;
+    private bool _suppressSettingsChangeTracking;
+    
+    // Event to notify when provider config changes
+    public event EventHandler? ProviderChanged;
+    // Event to notify when microphone settings change
+    public event EventHandler<string?>? MicrophoneChanged;
+    // Event for provider share notifications
+    public event EventHandler<string>? ProviderShareNotification;
+    public event EventHandler? SystemPromptChanged;
+    
+    private void OnProviderChanged()
+    {
+        ProviderChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnMicrophoneChanged()
+    {
+        MicrophoneChanged?.Invoke(this, SelectedMicrophoneDeviceId);
+    }
+
+    public void MarkUnsavedChanges()
+    {
+        MarkSettingsChanged();
+    }
+
+    private void MarkSettingsChanged()
+    {
+        if (!HasUnsavedChanges)
+        {
+            if (_suppressSettingsChangeTracking)
+            {
+                return;
+            }
+
+            HasUnsavedChanges = true;
+        }
+
+        SaveCommand.NotifyCanExecuteChanged();
+    }
+
+    private void CompleteSettingsLoad()
+    {
+        _suppressSettingsChangeTracking = false;
+        HasUnsavedChanges = false;
+        SaveCommand.NotifyCanExecuteChanged();
+    }
+
+    private SettingsOperationResult RunSettingsStep(string flow, string operation, Action action)
+    {
+        AutomatonDebug.Log($"{flow}->[START] {operation}");
+        SaveProgressMessage = $"Saving {operation}...";
+        try
+        {
+            action();
+            AutomatonDebug.Log($"{flow}->[OK] {operation}");
+            return SettingsOperationResult.Success(flow, operation);
+        }
+        catch (Exception ex)
+        {
+            SaveProgressMessage = $"Failed: {operation}";
+            AutomatonDebug.LogError($"{flow}->[FAILED] {operation}: {ex.Message}");
+            return SettingsOperationResult.Failure(flow, operation, ex.Message, ex);
+        }
+    }
+
+    private async Task<SettingsOperationResult> RunSettingsStepAsync(string flow, string operation, Func<Task> action)
+    {
+        AutomatonDebug.Log($"{flow}->[START] {operation}");
+        SaveProgressMessage = $"Saving {operation}...";
+        try
+        {
+            await action();
+            AutomatonDebug.Log($"{flow}->[OK] {operation}");
+            return SettingsOperationResult.Success(flow, operation);
+        }
+        catch (Exception ex)
+        {
+            SaveProgressMessage = $"Failed: {operation}";
+            AutomatonDebug.LogError($"{flow}->[FAILED] {operation}: {ex.Message}");
+            return SettingsOperationResult.Failure(flow, operation, ex.Message, ex);
+        }
+    }
+
+    private SettingsOperationResult CheckSettingsResult(SettingsOperationResult result)
+    {
+        if (result.Succeeded)
+        {
+            return result;
+        }
+
+        StatusMessage = $"{result.Operation} failed: {result.ErrorMessage}";
+        if (result.Exception != null)
+        {
+            AppErrorReporter.Report($"Settings error: {result.Operation}", result.Exception, StatusMessage);
+        }
+        else
+        {
+            AppErrorReporter.ReportMessage($"Settings error: {result.Operation}", StatusMessage, result.Flow);
+        }
+
+        return result;
+    }
+
+    [ObservableProperty]
+    private string _statusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _isSaving;
+
+    [ObservableProperty]
+    private string _saveProgressMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasUnsavedChanges;
+
+    [ObservableProperty]
+    private string? _selectedProviderKey;
+
+    [ObservableProperty]
+    private ProviderItem? _selectedProvider;
+
+    [ObservableProperty]
+    private RoleItem? _selectedRole;
+
+    [ObservableProperty]
+    private string _configPath = string.Empty;
+
+    [ObservableProperty]
+    private string? _defaultProvider;
+
+    [ObservableProperty]
+    private string _selectedTheme = "Light";
+
+    // Font settings
+    [ObservableProperty]
+    private string _selectedFontFamily = "Default (Segoe UI)";
+
+    [ObservableProperty]
+    private double _fontSize = 0;
+
+    // Preview text for font selection
+    public string FontPreviewText => "The quick brown fox jumps over the lazy dog. 0123456789";
+
+    /// <summary>
+    /// Resolved font family for preview (handles "Default (Segoe UI)" → "Segoe UI").
+    /// </summary>
+    public string PreviewFontFamily => SelectedFontFamily == "Default (Segoe UI)" ? "Segoe UI" : SelectedFontFamily;
+
+    [ObservableProperty]
+    private string _deviceId = string.Empty;
+
+    [ObservableProperty]
+    private string _deviceName = string.Empty;
+
+    [ObservableProperty]
+    private DevicePlatform _devicePlatform;
+
+    [ObservableProperty]
+    private ConnectionMode _selectedConnectionMode = ConnectionMode.None;
+
+    [ObservableProperty]
+    private string _sharedKey = string.Empty;
+
+    [ObservableProperty]
+    private int _masterPort = 8443;
+
+    [ObservableProperty]
+    private string _masterCertificateThumbprint = string.Empty;
+
+    [ObservableProperty]
+    private string _slaveServer = string.Empty;
+
+    [ObservableProperty]
+    private int _slavePort = 8443;
+
+    [ObservableProperty]
+    private string _connectionRuntimeState = "Idle";
+
+    [ObservableProperty]
+    private string _connectionRuntimeMessage = "Connection mode is disabled.";
+
+    [ObservableProperty]
+    private string _connectionRuntimeEndpoint = string.Empty;
+
+    [ObservableProperty]
+    private bool _fullPermissionMode;
+
+    [ObservableProperty]
+    private string _systemPromptTemplate = Services.SystemPromptTemplate.Default;
+
+    public string SystemPromptPlaceholderText => $"Placeholders: {Services.SystemPromptTemplate.AvailablePlaceholders}";
+
+    // Microphone settings
+    [ObservableProperty]
+    private MicrophoneDevice? _selectedMicrophoneDevice;
+
+    [ObservableProperty]
+    private string? _selectedMicrophoneDeviceId;
+
+    // STT Provider settings
+    [ObservableProperty]
+    private SpeechToTextProviderInfo? _selectedSttProvider;
+
+    [ObservableProperty]
+    private string _sttApiKey = string.Empty;
+
+    public ObservableCollection<SpeechToTextProviderInfo> AvailableSttProviders { get; } = new();
+
+    // Helper properties for UI visibility
+    public bool SelectedSttProviderRequiresApiKey => SelectedSttProvider?.RequiresApiKey ?? false;
+    public bool SelectedSttProviderRequiresDownload => SelectedSttProvider?.RequiresDownload ?? false;
+    
+    // TTS Provider settings
+    [ObservableProperty]
+    private TextToSpeechProviderInfo? _selectedTtsProvider;
+
+    [ObservableProperty]
+    private string _ttsApiKey = string.Empty;
+
+    [ObservableProperty]
+    private float _ttsVolume = 1.0f;
+
+    [ObservableProperty]
+    private float _ttsRate = 1.0f;
+
+    public ObservableCollection<TextToSpeechProviderInfo> AvailableTtsProviders { get; } = new();
+
+    // Helper properties for TTS UI visibility
+    public bool SelectedTtsProviderRequiresApiKey => SelectedTtsProvider?.RequiresApiKey ?? false;
+    
+    // Event to notify when TTS settings change
+    public event EventHandler? TextToSpeechChanged;
+    
+    // Model download service for offline providers
+    private readonly ModelDownloadService _modelDownloadService = new();
+    public ModelDownloadService ModelDownloadService => _modelDownloadService;
+    
+    // Download dialog state
+    [ObservableProperty]
+    private bool _showDownloadDialog;
+    
+    [ObservableProperty]
+    private DownloadDialogViewModel? _downloadDialogViewModel;
+    
+    // Helper property for download status
+    public bool SelectedSttModelDownloaded => SelectedSttProvider != null &&
+        ModelDownloadService.IsModelDownloaded(SelectedSttProvider.Provider);
+
+    // Expose IsDownloading from the download service for binding
+    public bool IsModelDownloading => _modelDownloadService.IsDownloading;
+
+    // Show download button when provider requires download and not currently downloading
+    public bool ShowDownloadButton => SelectedSttProviderRequiresDownload &&
+        !_modelDownloadService.IsDownloading;
+    
+    public bool ShowModelDownloaded => SelectedSttProviderRequiresDownload && 
+        SelectedSttModelDownloaded && !_modelDownloadService.IsDownloading;
+
+    public ObservableCollection<ProviderItem> Providers { get; } = new();
+    public ObservableCollection<RoleItem> Roles { get; } = new();
+    public ObservableCollection<MicrophoneDevice> MicrophoneDevices { get; } = new();
+
+    // Available themes for the dropdown
+    public IReadOnlyList<string> AvailableThemes { get; } = new[]
+    {
+        "Light",
+        "Dark",
+        "Sunshine",
+        "Grape",
+        "Rose",
+        "Forest",
+        "Ocean",
+        "Ember",
+        "Mint",
+        "Slate",
+        "Sakura",
+        "Midnight"
+    };
+
+    // Available fonts for the dropdown
+    public IReadOnlyList<string> AvailableFonts { get; } = new[]
+    {
+        "Default (Segoe UI)",
+        "Segoe UI",
+        "Consolas",
+        "Arial",
+        "Arial Narrow",
+        "Calibri",
+        "Cambria",
+        "Comic Sans MS",
+        "Courier New",
+        "Georgia",
+        "Impact",
+        "Lucida Console",
+        "Lucida Sans Unicode",
+        "Palatino Linotype",
+        "Segoe Print",
+        "Segoe Script",
+        "Tahoma",
+        "Times New Roman",
+        "Trebuchet MS",
+        "Verdana",
+        "Webdings",
+        "Wingdings"
+    };
+
+    // Fixed provider types - can be extended in the future
+    private static readonly IReadOnlyList<string> _providerTypes = new[]
+    {
+        "openai-compatible"
+        // Future: "anthropic", "google", etc.
+    };
+
+    public IReadOnlyList<string> ProviderTypes => _providerTypes;
+
+    public IReadOnlyList<RoleInvocationOption> AvailableRoleInvocationModes { get; } = new[]
+    {
+        new RoleInvocationOption(AgentInvocationMode.Manual, "Manual only"),
+        new RoleInvocationOption(AgentInvocationMode.AfterEachTurn, "After each turn"),
+        new RoleInvocationOption(AgentInvocationMode.WhenPendingChangesExist, "When pending changes exist")
+    };
+
+    public IReadOnlyList<ConnectionMode> AvailableConnectionModes { get; } = new[]
+    {
+        ConnectionMode.None,
+        ConnectionMode.Master,
+        ConnectionMode.Slave
+    };
+
+    public bool IsDesktopPlatform => DevicePlatform == DevicePlatform.Desktop;
+    public bool CanEnableMasterMode => IsDesktopPlatform;
+    public bool IsSlaveMode => SelectedConnectionMode == ConnectionMode.Slave;
+    public bool IsMasterMode => SelectedConnectionMode == ConnectionMode.Master;
+    public bool ShowProviderSettings => true;
+    public bool CanGenerateMasterCertificate => IsMasterMode && CanEnableMasterMode && _masterCertificateService != null;
+    public bool HasConnectionEndpoint => !string.IsNullOrWhiteSpace(ConnectionRuntimeEndpoint);
+    public bool ShowPermissionModeSetting => IsDesktopPlatform;
+    public bool CanDeleteSelectedProvider => SelectedProvider != null && Providers.Count > 1;
+    public bool CanDeleteSelectedRole => SelectedRole != null;
+
+    // Syslog settings
+    [ObservableProperty]
+    private bool _syslogEnabled;
+
+    [ObservableProperty]
+    private string _syslogServerIp = string.Empty;
+
+    [ObservableProperty]
+    private string _syslogServerPortText = "514";
+
+    [ObservableProperty]
+    private string _syslogMinimumSeverity = "Debug";
+
+    [ObservableProperty]
+    private bool _syslogAsyncLogging = true;
+
+    [ObservableProperty]
+    private bool _syslogIncludeTimestamp = true;
+
+    [ObservableProperty]
+    private bool _syslogIncludeSeverity = true;
+
+    [ObservableProperty]
+    private bool _syslogIncludeHostname = true;
+
+    [ObservableProperty]
+    private bool _syslogIncludeThreadId = true;
+
+    // Available syslog severity levels
+    public IReadOnlyList<string> AvailableSyslogSeverities { get; } = new[]
+    {
+        "Debug",
+        "Info",
+        "Warn",
+        "Error",
+        "Alert",
+        "Critical",
+        "Emergency"
+    };
+
+    // Syslog validation error messages
+    [ObservableProperty]
+    private string? _syslogServerIpError;
+
+    [ObservableProperty]
+    private string? _syslogServerPortError;
+
+    // Helper to check if syslog settings have validation errors
+    public bool HasSyslogErrors => !string.IsNullOrEmpty(SyslogServerIpError) || !string.IsNullOrEmpty(SyslogServerPortError);
+
+    public SettingsViewModel(
+        IConfigService configService,
+        SettingsService settingsService,
+        DeviceIdentityService deviceIdentityService,
+        ConnectionConfigService connectionConfigService,
+        ConnectionRuntimeStatusService connectionRuntimeStatusService,
+        IConnectionRuntimeCoordinator? connectionRuntimeCoordinator,
+        IMasterCertificateService? masterCertificateService = null,
+        RemoteSessionService? remoteSessionService = null)
+    {
+        _configService = configService;
+        Assertions.AssertNotNull(_configService, "configService");
+        _settingsService = settingsService;
+        _deviceIdentityService = deviceIdentityService;
+        _connectionConfigService = connectionConfigService;
+        _connectionRuntimeStatusService = connectionRuntimeStatusService;
+        _connectionRuntimeCoordinator = connectionRuntimeCoordinator;
+        _masterCertificateService = masterCertificateService;
+        _remoteSessionService = remoteSessionService;
+        _suppressSettingsChangeTracking = true;
+        try
+        {
+            CheckSettingsResult(LoadInitialSettingsState());
+            CheckSettingsResult(LoadDeviceIdentity());
+            CheckSettingsResult(LoadConnectionSettings());
+            CheckSettingsResult(LoadProviders());
+            CheckSettingsResult(LoadRoles());
+            CheckSettingsResult(LoadMicrophoneDevices());
+            CheckSettingsResult(LoadSttProviders());
+            CheckSettingsResult(LoadTtsProviders());
+            CheckSettingsResult(LoadSyslogSettings());
+            CheckSettingsResult(LoadConnectionRuntimeStatus());
+        }
+        finally
+        {
+            CompleteSettingsLoad();
+        }
+        _connectionRuntimeStatusService.StatusChanged += OnConnectionRuntimeStatusChanged;
+        
+        // Subscribe to provider share events
+        if (_remoteSessionService != null)
+        {
+            _remoteSessionService.ProviderShareReceived += OnProviderShareReceived;
+        }
+    }
+
+    private SettingsOperationResult LoadInitialSettingsState()
+    {
+        return RunSettingsStep("[SETTINGS]->[CORE]->[LOADING]", "Load persisted settings state", () =>
+        {
+            _config = _configService.LoadOrCreateConfig();
+            _appSettings = _settingsService.LoadSettings();
+            _deviceIdentity = _deviceIdentityService.LoadOrCreate();
+            _connectionConfig = _connectionConfigService.LoadOrCreate();
+            ConfigPath = _configService.GetConfigPath();
+            DefaultProvider = _config.DefaultProvider;
+            SelectedTheme = _config.Theme;
+            SelectedFontFamily = !string.IsNullOrEmpty(_appSettings.FontFamily)
+                ? _appSettings.FontFamily
+                : "Default (Segoe UI)";
+            FontSize = _appSettings.FontSize > 0 ? _appSettings.FontSize : 0;
+            SelectedMicrophoneDeviceId = _appSettings.MicrophoneDeviceId;
+            FullPermissionMode = _appSettings.FullPermissionMode;
+            SystemPromptTemplate = string.IsNullOrWhiteSpace(_appSettings.SystemPromptTemplate)
+                ? Services.SystemPromptTemplate.Default
+                : _appSettings.SystemPromptTemplate;
+        });
+    }
+}
+

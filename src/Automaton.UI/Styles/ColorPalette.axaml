@@ -1,0 +1,659 @@
+﻿<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="using:Automaton.UI">
+
+    <!-- Dark Theme Colors -->
+    <Color x:Key="BackgroundPrimaryDark">#0B1020</Color>
+    <Color x:Key="BackgroundSecondaryDark">#121A2B</Color>
+    <Color x:Key="BackgroundTertiaryDark">#182235</Color>
+    <Color x:Key="BackgroundBorderDark">#2A3853</Color>
+    <Color x:Key="BackgroundInputDark">#0F172A</Color>
+    <Color x:Key="BackgroundMessageDark">#11192A</Color>
+    <Color x:Key="BackgroundCardDark">#121A2B</Color>
+    <Color x:Key="BackgroundDialogDark">#162033</Color>
+
+    <Color x:Key="BorderPrimaryDark">#2A3853</Color>
+    <Color x:Key="BorderSecondaryDark">#415271</Color>
+    <Color x:Key="BorderAccentDark">#74A7FF</Color>
+    <Color x:Key="BorderDividerDark">#202C43</Color>
+
+    <Color x:Key="TextPrimaryDark">#F3F7FF</Color>
+    <Color x:Key="TextSecondaryDark">#D7E0F0</Color>
+    <Color x:Key="TextTertiaryDark">#A9B5CC</Color>
+    <Color x:Key="TextDimDark">#76839D</Color>
+    <Color x:Key="TextAccentDark">#B7D4FF</Color>
+    <Color x:Key="TextHighlightDark">#FFFFFF</Color>
+
+    <Color x:Key="AccentPrimaryDark">#4F8CFF</Color>
+    <Color x:Key="AccentSecondaryDark">#2DBE9D</Color>
+    <Color x:Key="SuccessDark">#34D399</Color>
+    <Color x:Key="ErrorDark">#F87171</Color>
+    <Color x:Key="WarningDark">#FBBF24</Color>
+
+    <Color x:Key="AssistantMessageBackgroundDark">#1B263B</Color>
+    <Color x:Key="UserMessageBackgroundDark">#2C5EE8</Color>
+    <Color x:Key="SystemMessageBackgroundDark">#2A2337</Color>
+    <Color x:Key="UserMessageForegroundDark">#F8FBFF</Color>
+    <Color x:Key="AssistantMessageForegroundDark">#E8EEF8</Color>
+    <Color x:Key="SystemMessageForegroundDark">#E4D8FF</Color>
+    <Color x:Key="ErrorMessageBackgroundDark">#4A1F28</Color>
+    <Color x:Key="ToolMessageBackgroundDark">#17382E</Color>
+    <Color x:Key="ErrorMessageForegroundDark">#FFD9DE</Color>
+    <Color x:Key="ToolMessageForegroundDark">#D5F7E5</Color>
+
+    <Color x:Key="Transparent">#00000000</Color>
+
+    <!-- Light Theme Colors -->
+    <Color x:Key="BackgroundPrimaryLight">#F6F8FC</Color>
+    <Color x:Key="BackgroundSecondaryLight">#EEF2F8</Color>
+    <Color x:Key="BackgroundTertiaryLight">#E1E8F2</Color>
+    <Color x:Key="BackgroundBorderLight">#CAD4E2</Color>
+    <Color x:Key="BackgroundInputLight">#FFFFFF</Color>
+    <Color x:Key="BackgroundMessageLight">#F8FAFD</Color>
+    <Color x:Key="BackgroundCardLight">#FFFFFF</Color>
+    <Color x:Key="BackgroundDialogLight">#F3F6FB</Color>
+
+    <Color x:Key="BorderPrimaryLight">#CAD4E2</Color>
+    <Color x:Key="BorderSecondaryLight">#A5B3C7</Color>
+    <Color x:Key="BorderAccentLight">#8EB2FF</Color>
+    <Color x:Key="BorderDividerLight">#D9E1EC</Color>
+
+    <Color x:Key="TextPrimaryLight">#162033</Color>
+    <Color x:Key="TextSecondaryLight">#334155</Color>
+    <Color x:Key="TextTertiaryLight">#5B6B84</Color>
+    <Color x:Key="TextDimLight">#7B8AA3</Color>
+    <Color x:Key="TextAccentLight">#2455D6</Color>
+    <Color x:Key="TextHighlightLight">#0B1220</Color>
+
+    <Color x:Key="AccentPrimaryLight">#2563EB</Color>
+    <Color x:Key="AccentSecondaryLight">#0F9F7A</Color>
+    <Color x:Key="SuccessLight">#169B62</Color>
+    <Color x:Key="ErrorLight">#D14343</Color>
+    <Color x:Key="WarningLight">#C58A11</Color>
+
+    <Color x:Key="AssistantMessageBackgroundLight">#FFFFFF</Color>
+    <Color x:Key="UserMessageBackgroundLight">#DCE8FF</Color>
+    <Color x:Key="SystemMessageBackgroundLight">#F2ECFF</Color>
+    <Color x:Key="UserMessageForegroundLight">#13233F</Color>
+    <Color x:Key="AssistantMessageForegroundLight">#18263F</Color>
+    <Color x:Key="SystemMessageForegroundLight">#5F4C92</Color>
+    <Color x:Key="ErrorMessageBackgroundLight">#FDEBEC</Color>
+    <Color x:Key="ToolMessageBackgroundLight">#E8F8EF</Color>
+    <Color x:Key="ErrorMessageForegroundLight">#922738</Color>
+    <Color x:Key="ToolMessageForegroundLight">#1E6A4C</Color>
+
+    <!-- Dark Theme Brushes -->
+    <SolidColorBrush x:Key="BackgroundPrimaryBrushDark" Color="{StaticResource BackgroundPrimaryDark}"/>
+    <SolidColorBrush x:Key="BackgroundSecondaryBrushDark" Color="{StaticResource BackgroundSecondaryDark}"/>
+    <SolidColorBrush x:Key="BackgroundTertiaryBrushDark" Color="{StaticResource BackgroundTertiaryDark}"/>
+    <SolidColorBrush x:Key="BackgroundBorderBrushDark" Color="{StaticResource BackgroundBorderDark}"/>
+    <SolidColorBrush x:Key="BackgroundInputBrushDark" Color="{StaticResource BackgroundInputDark}"/>
+    <SolidColorBrush x:Key="BackgroundMessageBrushDark" Color="{StaticResource BackgroundMessageDark}"/>
+    <SolidColorBrush x:Key="BackgroundCardBrushDark" Color="{StaticResource BackgroundCardDark}"/>
+    <SolidColorBrush x:Key="BackgroundDialogBrushDark" Color="{StaticResource BackgroundDialogDark}"/>
+
+    <SolidColorBrush x:Key="BorderPrimaryBrushDark" Color="{StaticResource BorderPrimaryDark}"/>
+    <SolidColorBrush x:Key="BorderSecondaryBrushDark" Color="{StaticResource BorderSecondaryDark}"/>
+    <SolidColorBrush x:Key="BorderAccentBrushDark" Color="{StaticResource BorderAccentDark}"/>
+    <SolidColorBrush x:Key="BorderDividerBrushDark" Color="{StaticResource BorderDividerDark}"/>
+
+    <SolidColorBrush x:Key="TextPrimaryBrushDark" Color="{StaticResource TextPrimaryDark}"/>
+    <SolidColorBrush x:Key="TextSecondaryBrushDark" Color="{StaticResource TextSecondaryDark}"/>
+    <SolidColorBrush x:Key="TextTertiaryBrushDark" Color="{StaticResource TextTertiaryDark}"/>
+    <SolidColorBrush x:Key="TextDimBrushDark" Color="{StaticResource TextDimDark}"/>
+    <SolidColorBrush x:Key="TextAccentBrushDark" Color="{StaticResource TextAccentDark}"/>
+    <SolidColorBrush x:Key="TextHighlightBrushDark" Color="{StaticResource TextHighlightDark}"/>
+
+    <SolidColorBrush x:Key="AccentPrimaryBrushDark" Color="{StaticResource AccentPrimaryDark}"/>
+    <SolidColorBrush x:Key="AccentSecondaryBrushDark" Color="{StaticResource AccentSecondaryDark}"/>
+    <SolidColorBrush x:Key="SuccessBrushDark" Color="{StaticResource SuccessDark}"/>
+    <SolidColorBrush x:Key="ErrorBrushDark" Color="{StaticResource ErrorDark}"/>
+    <SolidColorBrush x:Key="WarningBrushDark" Color="{StaticResource WarningDark}"/>
+
+    <SolidColorBrush x:Key="AssistantMessageBackgroundBrushDark" Color="{StaticResource AssistantMessageBackgroundDark}"/>
+    <SolidColorBrush x:Key="UserMessageBackgroundBrushDark" Color="{StaticResource UserMessageBackgroundDark}"/>
+    <SolidColorBrush x:Key="SystemMessageBackgroundBrushDark" Color="{StaticResource SystemMessageBackgroundDark}"/>
+    <SolidColorBrush x:Key="UserMessageForegroundBrushDark" Color="{StaticResource UserMessageForegroundDark}"/>
+    <SolidColorBrush x:Key="AssistantMessageForegroundBrushDark" Color="{StaticResource AssistantMessageForegroundDark}"/>
+    <SolidColorBrush x:Key="SystemMessageForegroundBrushDark" Color="{StaticResource SystemMessageForegroundDark}"/>
+    <SolidColorBrush x:Key="ErrorMessageBackgroundBrushDark" Color="{StaticResource ErrorMessageBackgroundDark}"/>
+    <SolidColorBrush x:Key="ToolMessageBackgroundBrushDark" Color="{StaticResource ToolMessageBackgroundDark}"/>
+    <SolidColorBrush x:Key="ErrorMessageForegroundBrushDark" Color="{StaticResource ErrorMessageForegroundDark}"/>
+    <SolidColorBrush x:Key="ToolMessageForegroundBrushDark" Color="{StaticResource ToolMessageForegroundDark}"/>
+
+    <SolidColorBrush x:Key="TransparentBrush" Color="Transparent"/>
+
+    <!-- Light Theme Brushes -->
+    <SolidColorBrush x:Key="BackgroundPrimaryBrushLight" Color="{StaticResource BackgroundPrimaryLight}"/>
+    <SolidColorBrush x:Key="BackgroundSecondaryBrushLight" Color="{StaticResource BackgroundSecondaryLight}"/>
+    <SolidColorBrush x:Key="BackgroundTertiaryBrushLight" Color="{StaticResource BackgroundTertiaryLight}"/>
+    <SolidColorBrush x:Key="BackgroundBorderBrushLight" Color="{StaticResource BackgroundBorderLight}"/>
+    <SolidColorBrush x:Key="BackgroundInputBrushLight" Color="{StaticResource BackgroundInputLight}"/>
+    <SolidColorBrush x:Key="BackgroundMessageBrushLight" Color="{StaticResource BackgroundMessageLight}"/>
+    <SolidColorBrush x:Key="BackgroundCardBrushLight" Color="{StaticResource BackgroundCardLight}"/>
+    <SolidColorBrush x:Key="BackgroundDialogBrushLight" Color="{StaticResource BackgroundDialogLight}"/>
+
+    <SolidColorBrush x:Key="BorderPrimaryBrushLight" Color="{StaticResource BorderPrimaryLight}"/>
+    <SolidColorBrush x:Key="BorderSecondaryBrushLight" Color="{StaticResource BorderSecondaryLight}"/>
+    <SolidColorBrush x:Key="BorderAccentBrushLight" Color="{StaticResource BorderAccentLight}"/>
+    <SolidColorBrush x:Key="BorderDividerBrushLight" Color="{StaticResource BorderDividerLight}"/>
+
+    <SolidColorBrush x:Key="TextPrimaryBrushLight" Color="{StaticResource TextPrimaryLight}"/>
+    <SolidColorBrush x:Key="TextSecondaryBrushLight" Color="{StaticResource TextSecondaryLight}"/>
+    <SolidColorBrush x:Key="TextTertiaryBrushLight" Color="{StaticResource TextTertiaryLight}"/>
+    <SolidColorBrush x:Key="TextDimBrushLight" Color="{StaticResource TextDimLight}"/>
+    <SolidColorBrush x:Key="TextAccentBrushLight" Color="{StaticResource TextAccentLight}"/>
+    <SolidColorBrush x:Key="TextHighlightBrushLight" Color="{StaticResource TextHighlightLight}"/>
+
+    <SolidColorBrush x:Key="AccentPrimaryBrushLight" Color="{StaticResource AccentPrimaryLight}"/>
+    <SolidColorBrush x:Key="AccentSecondaryBrushLight" Color="{StaticResource AccentSecondaryLight}"/>
+    <SolidColorBrush x:Key="SuccessBrushLight" Color="{StaticResource SuccessLight}"/>
+    <SolidColorBrush x:Key="ErrorBrushLight" Color="{StaticResource ErrorLight}"/>
+    <SolidColorBrush x:Key="WarningBrushLight" Color="{StaticResource WarningLight}"/>
+
+    <SolidColorBrush x:Key="AssistantMessageBackgroundBrushLight" Color="{StaticResource AssistantMessageBackgroundLight}"/>
+    <SolidColorBrush x:Key="UserMessageBackgroundBrushLight" Color="{StaticResource UserMessageBackgroundLight}"/>
+    <SolidColorBrush x:Key="SystemMessageBackgroundBrushLight" Color="{StaticResource SystemMessageBackgroundLight}"/>
+    <SolidColorBrush x:Key="UserMessageForegroundBrushLight" Color="{StaticResource UserMessageForegroundLight}"/>
+    <SolidColorBrush x:Key="AssistantMessageForegroundBrushLight" Color="{StaticResource AssistantMessageForegroundLight}"/>
+    <SolidColorBrush x:Key="SystemMessageForegroundBrushLight" Color="{StaticResource SystemMessageForegroundLight}"/>
+    <SolidColorBrush x:Key="ErrorMessageBackgroundBrushLight" Color="{StaticResource ErrorMessageBackgroundLight}"/>
+    <SolidColorBrush x:Key="ToolMessageBackgroundBrushLight" Color="{StaticResource ToolMessageBackgroundLight}"/>
+    <SolidColorBrush x:Key="ErrorMessageForegroundBrushLight" Color="{StaticResource ErrorMessageForegroundLight}"/>
+    <SolidColorBrush x:Key="ToolMessageForegroundBrushLight" Color="{StaticResource ToolMessageForegroundLight}"/>
+
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+            <Color x:Key="BackgroundPrimary">#0B1020</Color>
+            <Color x:Key="BackgroundSecondary">#121A2B</Color>
+            <Color x:Key="BackgroundTertiary">#182235</Color>
+            <Color x:Key="BackgroundBorder">#2A3853</Color>
+            <Color x:Key="BackgroundInput">#0F172A</Color>
+            <Color x:Key="BackgroundMessage">#11192A</Color>
+            <Color x:Key="BackgroundCard">#121A2B</Color>
+            <Color x:Key="BackgroundDialog">#162033</Color>
+
+            <Color x:Key="BorderPrimary">#2A3853</Color>
+            <Color x:Key="BorderSecondary">#415271</Color>
+            <Color x:Key="BorderAccent">#74A7FF</Color>
+            <Color x:Key="BorderDivider">#202C43</Color>
+
+            <Color x:Key="TextPrimary">#F3F7FF</Color>
+            <Color x:Key="TextSecondary">#D7E0F0</Color>
+            <Color x:Key="TextTertiary">#A9B5CC</Color>
+            <Color x:Key="TextDim">#76839D</Color>
+            <Color x:Key="TextAccent">#B7D4FF</Color>
+            <Color x:Key="TextHighlight">#FFFFFF</Color>
+
+            <Color x:Key="AccentPrimary">#4F8CFF</Color>
+            <Color x:Key="AccentSecondary">#2DBE9D</Color>
+            <Color x:Key="Success">#34D399</Color>
+            <Color x:Key="Error">#F87171</Color>
+            <Color x:Key="Warning">#FBBF24</Color>
+
+            <Color x:Key="AssistantMessageBackground">#1B263B</Color>
+            <Color x:Key="UserMessageBackground">#2C5EE8</Color>
+            <Color x:Key="SystemMessageBackground">#2A2337</Color>
+            <Color x:Key="UserMessageForeground">#F8FBFF</Color>
+            <Color x:Key="AssistantMessageForeground">#E8EEF8</Color>
+            <Color x:Key="SystemMessageForeground">#E4D8FF</Color>
+            <Color x:Key="ErrorMessageBackground">#4A1F28</Color>
+            <Color x:Key="ToolMessageBackground">#17382E</Color>
+            <Color x:Key="ErrorMessageForeground">#FFD9DE</Color>
+            <Color x:Key="ToolMessageForeground">#D5F7E5</Color>
+            <Color x:Key="VoiceLevel">#4F8CFF</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Light">
+            <Color x:Key="BackgroundPrimary">#F6F8FC</Color>
+            <Color x:Key="BackgroundSecondary">#EEF2F8</Color>
+            <Color x:Key="BackgroundTertiary">#E1E8F2</Color>
+            <Color x:Key="BackgroundBorder">#CAD4E2</Color>
+            <Color x:Key="BackgroundInput">#FFFFFF</Color>
+            <Color x:Key="BackgroundMessage">#F8FAFD</Color>
+            <Color x:Key="BackgroundCard">#FFFFFF</Color>
+            <Color x:Key="BackgroundDialog">#F3F6FB</Color>
+
+            <Color x:Key="BorderPrimary">#CAD4E2</Color>
+            <Color x:Key="BorderSecondary">#A5B3C7</Color>
+            <Color x:Key="BorderAccent">#8EB2FF</Color>
+            <Color x:Key="BorderDivider">#D9E1EC</Color>
+
+            <Color x:Key="TextPrimary">#162033</Color>
+            <Color x:Key="TextSecondary">#334155</Color>
+            <Color x:Key="TextTertiary">#5B6B84</Color>
+            <Color x:Key="TextDim">#7B8AA3</Color>
+            <Color x:Key="TextAccent">#2455D6</Color>
+            <Color x:Key="TextHighlight">#0B1220</Color>
+
+            <Color x:Key="AccentPrimary">#2563EB</Color>
+            <Color x:Key="AccentSecondary">#0F9F7A</Color>
+            <Color x:Key="Success">#169B62</Color>
+            <Color x:Key="Error">#D14343</Color>
+            <Color x:Key="Warning">#C58A11</Color>
+
+            <Color x:Key="AssistantMessageBackground">#FFFFFF</Color>
+            <Color x:Key="UserMessageBackground">#DCE8FF</Color>
+            <Color x:Key="SystemMessageBackground">#F2ECFF</Color>
+            <Color x:Key="UserMessageForeground">#13233F</Color>
+            <Color x:Key="AssistantMessageForeground">#18263F</Color>
+            <Color x:Key="SystemMessageForeground">#5F4C92</Color>
+            <Color x:Key="ErrorMessageBackground">#FDEBEC</Color>
+            <Color x:Key="ToolMessageBackground">#E8F8EF</Color>
+            <Color x:Key="ErrorMessageForeground">#922738</Color>
+            <Color x:Key="ToolMessageForeground">#1E6A4C</Color>
+            <Color x:Key="VoiceLevel">#2563EB</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Sunshine}">
+            <Color x:Key="BackgroundPrimary">#FFF7D6</Color>
+            <Color x:Key="BackgroundSecondary">#FFEDB3</Color>
+            <Color x:Key="BackgroundTertiary">#FFE187</Color>
+            <Color x:Key="BackgroundBorder">#E7C766</Color>
+            <Color x:Key="BackgroundInput">#FFFBEA</Color>
+            <Color x:Key="BackgroundMessage">#FFF4CC</Color>
+            <Color x:Key="BackgroundCard">#FFF9E2</Color>
+            <Color x:Key="BackgroundDialog">#FFEFC0</Color>
+            <Color x:Key="BorderPrimary">#E7C766</Color>
+            <Color x:Key="BorderSecondary">#D9AE39</Color>
+            <Color x:Key="BorderAccent">#F59E0B</Color>
+            <Color x:Key="BorderDivider">#F0D88F</Color>
+            <Color x:Key="TextPrimary">#4A3410</Color>
+            <Color x:Key="TextSecondary">#6A4B12</Color>
+            <Color x:Key="TextTertiary">#8B6518</Color>
+            <Color x:Key="TextDim">#A37A25</Color>
+            <Color x:Key="TextAccent">#A14A00</Color>
+            <Color x:Key="TextHighlight">#2A1B00</Color>
+            <Color x:Key="AccentPrimary">#F59E0B</Color>
+            <Color x:Key="AccentSecondary">#F97316</Color>
+            <Color x:Key="Success">#2F855A</Color>
+            <Color x:Key="Error">#C05621</Color>
+            <Color x:Key="Warning">#B7791F</Color>
+            <Color x:Key="AssistantMessageBackground">#FFF8E7</Color>
+            <Color x:Key="UserMessageBackground">#FFD56A</Color>
+            <Color x:Key="SystemMessageBackground">#FFE9A8</Color>
+            <Color x:Key="UserMessageForeground">#4A3410</Color>
+            <Color x:Key="AssistantMessageForeground">#5C4318</Color>
+            <Color x:Key="SystemMessageForeground">#7A520F</Color>
+            <Color x:Key="ErrorMessageBackground">#FEEBC8</Color>
+            <Color x:Key="ToolMessageBackground">#E6FFFA</Color>
+            <Color x:Key="ErrorMessageForeground">#9C4221</Color>
+            <Color x:Key="ToolMessageForeground">#1D6F63</Color>
+            <Color x:Key="VoiceLevel">#F59E0B</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Grape}">
+            <Color x:Key="BackgroundPrimary">#140F1F</Color>
+            <Color x:Key="BackgroundSecondary">#1D1430</Color>
+            <Color x:Key="BackgroundTertiary">#281C3F</Color>
+            <Color x:Key="BackgroundBorder">#4C3370</Color>
+            <Color x:Key="BackgroundInput">#120C1B</Color>
+            <Color x:Key="BackgroundMessage">#211731</Color>
+            <Color x:Key="BackgroundCard">#1A1228</Color>
+            <Color x:Key="BackgroundDialog">#221736</Color>
+            <Color x:Key="BorderPrimary">#4C3370</Color>
+            <Color x:Key="BorderSecondary">#6B46A1</Color>
+            <Color x:Key="BorderAccent">#C084FC</Color>
+            <Color x:Key="BorderDivider">#34224F</Color>
+            <Color x:Key="TextPrimary">#F6EEFF</Color>
+            <Color x:Key="TextSecondary">#DFD0F4</Color>
+            <Color x:Key="TextTertiary">#BDA8DD</Color>
+            <Color x:Key="TextDim">#8E79B5</Color>
+            <Color x:Key="TextAccent">#D8B4FE</Color>
+            <Color x:Key="TextHighlight">#FFFFFF</Color>
+            <Color x:Key="AccentPrimary">#A855F7</Color>
+            <Color x:Key="AccentSecondary">#EC4899</Color>
+            <Color x:Key="Success">#34D399</Color>
+            <Color x:Key="Error">#FB7185</Color>
+            <Color x:Key="Warning">#FBBF24</Color>
+            <Color x:Key="AssistantMessageBackground">#261A38</Color>
+            <Color x:Key="UserMessageBackground">#7C3AED</Color>
+            <Color x:Key="SystemMessageBackground">#3B1F52</Color>
+            <Color x:Key="UserMessageForeground">#FAF5FF</Color>
+            <Color x:Key="AssistantMessageForeground">#F1E8FF</Color>
+            <Color x:Key="SystemMessageForeground">#E9D5FF</Color>
+            <Color x:Key="ErrorMessageBackground">#4A1829</Color>
+            <Color x:Key="ToolMessageBackground">#173A38</Color>
+            <Color x:Key="ErrorMessageForeground">#FFD9E2</Color>
+            <Color x:Key="ToolMessageForeground">#CFFAFE</Color>
+            <Color x:Key="VoiceLevel">#A855F7</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Rose}">
+            <Color x:Key="BackgroundPrimary">#FFF4F7</Color>
+            <Color x:Key="BackgroundSecondary">#FFE8EF</Color>
+            <Color x:Key="BackgroundTertiary">#FFD7E3</Color>
+            <Color x:Key="BackgroundBorder">#EAB6C8</Color>
+            <Color x:Key="BackgroundInput">#FFFDFE</Color>
+            <Color x:Key="BackgroundMessage">#FFF7FA</Color>
+            <Color x:Key="BackgroundCard">#FFFFFF</Color>
+            <Color x:Key="BackgroundDialog">#FFEFF5</Color>
+            <Color x:Key="BorderPrimary">#EAB6C8</Color>
+            <Color x:Key="BorderSecondary">#D98EA7</Color>
+            <Color x:Key="BorderAccent">#F43F5E</Color>
+            <Color x:Key="BorderDivider">#F6CDD9</Color>
+            <Color x:Key="TextPrimary">#3F1D2E</Color>
+            <Color x:Key="TextSecondary">#6B3048</Color>
+            <Color x:Key="TextTertiary">#8D4C68</Color>
+            <Color x:Key="TextDim">#A66B85</Color>
+            <Color x:Key="TextAccent">#BE123C</Color>
+            <Color x:Key="TextHighlight">#240F1A</Color>
+            <Color x:Key="AccentPrimary">#E11D48</Color>
+            <Color x:Key="AccentSecondary">#FB7185</Color>
+            <Color x:Key="Success">#198754</Color>
+            <Color x:Key="Error">#C53030</Color>
+            <Color x:Key="Warning">#C27C0E</Color>
+            <Color x:Key="AssistantMessageBackground">#FFFDFE</Color>
+            <Color x:Key="UserMessageBackground">#FFD1DC</Color>
+            <Color x:Key="SystemMessageBackground">#FFE4EC</Color>
+            <Color x:Key="UserMessageForeground">#4A1F31</Color>
+            <Color x:Key="AssistantMessageForeground">#442033</Color>
+            <Color x:Key="SystemMessageForeground">#7F3552</Color>
+            <Color x:Key="ErrorMessageBackground">#FDECEC</Color>
+            <Color x:Key="ToolMessageBackground">#ECFDF5</Color>
+            <Color x:Key="ErrorMessageForeground">#9B2C2C</Color>
+            <Color x:Key="ToolMessageForeground">#1E6A4C</Color>
+            <Color x:Key="VoiceLevel">#E11D48</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Forest}">
+            <Color x:Key="BackgroundPrimary">#0E1A14</Color>
+            <Color x:Key="BackgroundSecondary">#13231B</Color>
+            <Color x:Key="BackgroundTertiary">#183027</Color>
+            <Color x:Key="BackgroundBorder">#29513F</Color>
+            <Color x:Key="BackgroundInput">#0B1511</Color>
+            <Color x:Key="BackgroundMessage">#102019</Color>
+            <Color x:Key="BackgroundCard">#13231B</Color>
+            <Color x:Key="BackgroundDialog">#173025</Color>
+            <Color x:Key="BorderPrimary">#29513F</Color>
+            <Color x:Key="BorderSecondary">#3F6D58</Color>
+            <Color x:Key="BorderAccent">#4ADE80</Color>
+            <Color x:Key="BorderDivider">#1F3C30</Color>
+            <Color x:Key="TextPrimary">#ECFDF5</Color>
+            <Color x:Key="TextSecondary">#CFEBDD</Color>
+            <Color x:Key="TextTertiary">#9BC8B2</Color>
+            <Color x:Key="TextDim">#6F9E88</Color>
+            <Color x:Key="TextAccent">#86EFAC</Color>
+            <Color x:Key="TextHighlight">#FFFFFF</Color>
+            <Color x:Key="AccentPrimary">#22C55E</Color>
+            <Color x:Key="AccentSecondary">#14B8A6</Color>
+            <Color x:Key="Success">#4ADE80</Color>
+            <Color x:Key="Error">#F87171</Color>
+            <Color x:Key="Warning">#FBBF24</Color>
+            <Color x:Key="AssistantMessageBackground">#183027</Color>
+            <Color x:Key="UserMessageBackground">#166534</Color>
+            <Color x:Key="SystemMessageBackground">#1F3B2F</Color>
+            <Color x:Key="UserMessageForeground">#F0FDF4</Color>
+            <Color x:Key="AssistantMessageForeground">#DDF7EA</Color>
+            <Color x:Key="SystemMessageForeground">#C6F6D5</Color>
+            <Color x:Key="ErrorMessageBackground">#3B1F23</Color>
+            <Color x:Key="ToolMessageBackground">#133D36</Color>
+            <Color x:Key="ErrorMessageForeground">#FFD9DE</Color>
+            <Color x:Key="ToolMessageForeground">#CFFAFE</Color>
+            <Color x:Key="VoiceLevel">#22C55E</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Ocean}">
+            <Color x:Key="BackgroundPrimary">#081823</Color>
+            <Color x:Key="BackgroundSecondary">#0C2230</Color>
+            <Color x:Key="BackgroundTertiary">#133144</Color>
+            <Color x:Key="BackgroundBorder">#28506A</Color>
+            <Color x:Key="BackgroundInput">#07131D</Color>
+            <Color x:Key="BackgroundMessage">#0D1F2C</Color>
+            <Color x:Key="BackgroundCard">#0D2030</Color>
+            <Color x:Key="BackgroundDialog">#11283A</Color>
+            <Color x:Key="BorderPrimary">#28506A</Color>
+            <Color x:Key="BorderSecondary">#3A7090</Color>
+            <Color x:Key="BorderAccent">#38BDF8</Color>
+            <Color x:Key="BorderDivider">#1D3A4E</Color>
+            <Color x:Key="TextPrimary">#E6F7FF</Color>
+            <Color x:Key="TextSecondary">#C0E4F2</Color>
+            <Color x:Key="TextTertiary">#8DC4D8</Color>
+            <Color x:Key="TextDim">#659AAF</Color>
+            <Color x:Key="TextAccent">#7DD3FC</Color>
+            <Color x:Key="TextHighlight">#FFFFFF</Color>
+            <Color x:Key="AccentPrimary">#0EA5E9</Color>
+            <Color x:Key="AccentSecondary">#14B8A6</Color>
+            <Color x:Key="Success">#34D399</Color>
+            <Color x:Key="Error">#F87171</Color>
+            <Color x:Key="Warning">#FBBF24</Color>
+            <Color x:Key="AssistantMessageBackground">#143246</Color>
+            <Color x:Key="UserMessageBackground">#0369A1</Color>
+            <Color x:Key="SystemMessageBackground">#1E3A5F</Color>
+            <Color x:Key="UserMessageForeground">#F0FAFF</Color>
+            <Color x:Key="AssistantMessageForeground">#DFF4FB</Color>
+            <Color x:Key="SystemMessageForeground">#DBEAFE</Color>
+            <Color x:Key="ErrorMessageBackground">#431C25</Color>
+            <Color x:Key="ToolMessageBackground">#123C38</Color>
+            <Color x:Key="ErrorMessageForeground">#FFD9DE</Color>
+            <Color x:Key="ToolMessageForeground">#CCFBF1</Color>
+            <Color x:Key="VoiceLevel">#0EA5E9</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Ember}">
+            <Color x:Key="BackgroundPrimary">#1A0F0B</Color>
+            <Color x:Key="BackgroundSecondary">#24150F</Color>
+            <Color x:Key="BackgroundTertiary">#331D14</Color>
+            <Color x:Key="BackgroundBorder">#5A3422</Color>
+            <Color x:Key="BackgroundInput">#150C08</Color>
+            <Color x:Key="BackgroundMessage">#21130D</Color>
+            <Color x:Key="BackgroundCard">#24150F</Color>
+            <Color x:Key="BackgroundDialog">#2D1A12</Color>
+            <Color x:Key="BorderPrimary">#5A3422</Color>
+            <Color x:Key="BorderSecondary">#8B4A2D</Color>
+            <Color x:Key="BorderAccent">#FB923C</Color>
+            <Color x:Key="BorderDivider">#3C2418</Color>
+            <Color x:Key="TextPrimary">#FFF4ED</Color>
+            <Color x:Key="TextSecondary">#F2D4C2</Color>
+            <Color x:Key="TextTertiary">#D7A98F</Color>
+            <Color x:Key="TextDim">#B07C63</Color>
+            <Color x:Key="TextAccent">#FDBA74</Color>
+            <Color x:Key="TextHighlight">#FFFFFF</Color>
+            <Color x:Key="AccentPrimary">#F97316</Color>
+            <Color x:Key="AccentSecondary">#EF4444</Color>
+            <Color x:Key="Success">#34D399</Color>
+            <Color x:Key="Error">#F87171</Color>
+            <Color x:Key="Warning">#FBBF24</Color>
+            <Color x:Key="AssistantMessageBackground">#352016</Color>
+            <Color x:Key="UserMessageBackground">#C2410C</Color>
+            <Color x:Key="SystemMessageBackground">#4A2315</Color>
+            <Color x:Key="UserMessageForeground">#FFF7ED</Color>
+            <Color x:Key="AssistantMessageForeground">#FDE7DA</Color>
+            <Color x:Key="SystemMessageForeground">#FED7AA</Color>
+            <Color x:Key="ErrorMessageBackground">#4A1F28</Color>
+            <Color x:Key="ToolMessageBackground">#19352C</Color>
+            <Color x:Key="ErrorMessageForeground">#FFD9DE</Color>
+            <Color x:Key="ToolMessageForeground">#D5F7E5</Color>
+            <Color x:Key="VoiceLevel">#F97316</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Mint}">
+            <Color x:Key="BackgroundPrimary">#F0FFF9</Color>
+            <Color x:Key="BackgroundSecondary">#DFFBF0</Color>
+            <Color x:Key="BackgroundTertiary">#C7F3E1</Color>
+            <Color x:Key="BackgroundBorder">#9DD8BE</Color>
+            <Color x:Key="BackgroundInput">#FFFFFF</Color>
+            <Color x:Key="BackgroundMessage">#F5FFF9</Color>
+            <Color x:Key="BackgroundCard">#FFFFFF</Color>
+            <Color x:Key="BackgroundDialog">#E9FBF3</Color>
+            <Color x:Key="BorderPrimary">#9DD8BE</Color>
+            <Color x:Key="BorderSecondary">#74C69D</Color>
+            <Color x:Key="BorderAccent">#10B981</Color>
+            <Color x:Key="BorderDivider">#C7EEDC</Color>
+            <Color x:Key="TextPrimary">#113B2D</Color>
+            <Color x:Key="TextSecondary">#215541</Color>
+            <Color x:Key="TextTertiary">#3A7460</Color>
+            <Color x:Key="TextDim">#5A927B</Color>
+            <Color x:Key="TextAccent">#0F8A63</Color>
+            <Color x:Key="TextHighlight">#09251D</Color>
+            <Color x:Key="AccentPrimary">#10B981</Color>
+            <Color x:Key="AccentSecondary">#0EA5A4</Color>
+            <Color x:Key="Success">#0F9F7A</Color>
+            <Color x:Key="Error">#D14343</Color>
+            <Color x:Key="Warning">#B7791F</Color>
+            <Color x:Key="AssistantMessageBackground">#FFFFFF</Color>
+            <Color x:Key="UserMessageBackground">#B7F0D4</Color>
+            <Color x:Key="SystemMessageBackground">#D7F8EA</Color>
+            <Color x:Key="UserMessageForeground">#12392D</Color>
+            <Color x:Key="AssistantMessageForeground">#18392F</Color>
+            <Color x:Key="SystemMessageForeground">#216B55</Color>
+            <Color x:Key="ErrorMessageBackground">#FDEBEC</Color>
+            <Color x:Key="ToolMessageBackground">#E6FFFA</Color>
+            <Color x:Key="ErrorMessageForeground">#922738</Color>
+            <Color x:Key="ToolMessageForeground">#1E6A4C</Color>
+            <Color x:Key="VoiceLevel">#10B981</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Slate}">
+            <Color x:Key="BackgroundPrimary">#111827</Color>
+            <Color x:Key="BackgroundSecondary">#1A2435</Color>
+            <Color x:Key="BackgroundTertiary">#233044</Color>
+            <Color x:Key="BackgroundBorder">#3F4E66</Color>
+            <Color x:Key="BackgroundInput">#0F172A</Color>
+            <Color x:Key="BackgroundMessage">#162132</Color>
+            <Color x:Key="BackgroundCard">#182234</Color>
+            <Color x:Key="BackgroundDialog">#1D293B</Color>
+            <Color x:Key="BorderPrimary">#3F4E66</Color>
+            <Color x:Key="BorderSecondary">#64748B</Color>
+            <Color x:Key="BorderAccent">#94A3B8</Color>
+            <Color x:Key="BorderDivider">#263447</Color>
+            <Color x:Key="TextPrimary">#F8FAFC</Color>
+            <Color x:Key="TextSecondary">#D8E1EA</Color>
+            <Color x:Key="TextTertiary">#A7B4C4</Color>
+            <Color x:Key="TextDim">#7C8A9D</Color>
+            <Color x:Key="TextAccent">#CBD5E1</Color>
+            <Color x:Key="TextHighlight">#FFFFFF</Color>
+            <Color x:Key="AccentPrimary">#64748B</Color>
+            <Color x:Key="AccentSecondary">#22C55E</Color>
+            <Color x:Key="Success">#34D399</Color>
+            <Color x:Key="Error">#F87171</Color>
+            <Color x:Key="Warning">#FBBF24</Color>
+            <Color x:Key="AssistantMessageBackground">#1E293B</Color>
+            <Color x:Key="UserMessageBackground">#334155</Color>
+            <Color x:Key="SystemMessageBackground">#2B3444</Color>
+            <Color x:Key="UserMessageForeground">#F8FAFC</Color>
+            <Color x:Key="AssistantMessageForeground">#E5EDF6</Color>
+            <Color x:Key="SystemMessageForeground">#D8E2F0</Color>
+            <Color x:Key="ErrorMessageBackground">#41232B</Color>
+            <Color x:Key="ToolMessageBackground">#17382E</Color>
+            <Color x:Key="ErrorMessageForeground">#FFD9DE</Color>
+            <Color x:Key="ToolMessageForeground">#D5F7E5</Color>
+            <Color x:Key="VoiceLevel">#94A3B8</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Sakura}">
+            <Color x:Key="BackgroundPrimary">#FFF8FB</Color>
+            <Color x:Key="BackgroundSecondary">#FDEEF4</Color>
+            <Color x:Key="BackgroundTertiary">#F8DCE8</Color>
+            <Color x:Key="BackgroundBorder">#E6BECD</Color>
+            <Color x:Key="BackgroundInput">#FFFFFF</Color>
+            <Color x:Key="BackgroundMessage">#FFF9FC</Color>
+            <Color x:Key="BackgroundCard">#FFFFFF</Color>
+            <Color x:Key="BackgroundDialog">#FFF2F7</Color>
+            <Color x:Key="BorderPrimary">#E6BECD</Color>
+            <Color x:Key="BorderSecondary">#D998B1</Color>
+            <Color x:Key="BorderAccent">#EC4899</Color>
+            <Color x:Key="BorderDivider">#F3D4E0</Color>
+            <Color x:Key="TextPrimary">#44263A</Color>
+            <Color x:Key="TextSecondary">#6D3E57</Color>
+            <Color x:Key="TextTertiary">#8E5B74</Color>
+            <Color x:Key="TextDim">#AE7B93</Color>
+            <Color x:Key="TextAccent">#BE185D</Color>
+            <Color x:Key="TextHighlight">#28131F</Color>
+            <Color x:Key="AccentPrimary">#EC4899</Color>
+            <Color x:Key="AccentSecondary">#8B5CF6</Color>
+            <Color x:Key="Success">#169B62</Color>
+            <Color x:Key="Error">#D14343</Color>
+            <Color x:Key="Warning">#C58A11</Color>
+            <Color x:Key="AssistantMessageBackground">#FFFFFF</Color>
+            <Color x:Key="UserMessageBackground">#FBCFE8</Color>
+            <Color x:Key="SystemMessageBackground">#F9D8EA</Color>
+            <Color x:Key="UserMessageForeground">#4E2340</Color>
+            <Color x:Key="AssistantMessageForeground">#472638</Color>
+            <Color x:Key="SystemMessageForeground">#864767</Color>
+            <Color x:Key="ErrorMessageBackground">#FDEBEC</Color>
+            <Color x:Key="ToolMessageBackground">#E8F8EF</Color>
+            <Color x:Key="ErrorMessageForeground">#922738</Color>
+            <Color x:Key="ToolMessageForeground">#1E6A4C</Color>
+            <Color x:Key="VoiceLevel">#EC4899</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="{x:Static ui:ThemeColors.Midnight}">
+            <Color x:Key="BackgroundPrimary">#050816</Color>
+            <Color x:Key="BackgroundSecondary">#0A1022</Color>
+            <Color x:Key="BackgroundTertiary">#111933</Color>
+            <Color x:Key="BackgroundBorder">#23345B</Color>
+            <Color x:Key="BackgroundInput">#040814</Color>
+            <Color x:Key="BackgroundMessage">#0A1121</Color>
+            <Color x:Key="BackgroundCard">#0A1022</Color>
+            <Color x:Key="BackgroundDialog">#101833</Color>
+            <Color x:Key="BorderPrimary">#23345B</Color>
+            <Color x:Key="BorderSecondary">#385285</Color>
+            <Color x:Key="BorderAccent">#60A5FA</Color>
+            <Color x:Key="BorderDivider">#172544</Color>
+            <Color x:Key="TextPrimary">#EEF4FF</Color>
+            <Color x:Key="TextSecondary">#CCD9F3</Color>
+            <Color x:Key="TextTertiary">#96ABD0</Color>
+            <Color x:Key="TextDim">#657A9E</Color>
+            <Color x:Key="TextAccent">#93C5FD</Color>
+            <Color x:Key="TextHighlight">#FFFFFF</Color>
+            <Color x:Key="AccentPrimary">#3B82F6</Color>
+            <Color x:Key="AccentSecondary">#22D3EE</Color>
+            <Color x:Key="Success">#34D399</Color>
+            <Color x:Key="Error">#FB7185</Color>
+            <Color x:Key="Warning">#FBBF24</Color>
+            <Color x:Key="AssistantMessageBackground">#101B36</Color>
+            <Color x:Key="UserMessageBackground">#1D4ED8</Color>
+            <Color x:Key="SystemMessageBackground">#1D2548</Color>
+            <Color x:Key="UserMessageForeground">#EFF6FF</Color>
+            <Color x:Key="AssistantMessageForeground">#E0ECFF</Color>
+            <Color x:Key="SystemMessageForeground">#D8E4FF</Color>
+            <Color x:Key="ErrorMessageBackground">#3D1421</Color>
+            <Color x:Key="ToolMessageBackground">#10323D</Color>
+            <Color x:Key="ErrorMessageForeground">#FFD9E2</Color>
+            <Color x:Key="ToolMessageForeground">#CFFAFE</Color>
+            <Color x:Key="VoiceLevel">#3B82F6</Color>
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!-- Semantic Brushes -->
+    <SolidColorBrush x:Key="BackgroundPrimaryBrush" Color="{DynamicResource BackgroundPrimary}"/>
+    <SolidColorBrush x:Key="BackgroundSecondaryBrush" Color="{DynamicResource BackgroundSecondary}"/>
+    <SolidColorBrush x:Key="BackgroundTertiaryBrush" Color="{DynamicResource BackgroundTertiary}"/>
+    <SolidColorBrush x:Key="BackgroundBorderBrush" Color="{DynamicResource BackgroundBorder}"/>
+    <SolidColorBrush x:Key="BackgroundInputBrush" Color="{DynamicResource BackgroundInput}"/>
+    <SolidColorBrush x:Key="BackgroundMessageBrush" Color="{DynamicResource BackgroundMessage}"/>
+    <SolidColorBrush x:Key="BackgroundCardBrush" Color="{DynamicResource BackgroundCard}"/>
+    <SolidColorBrush x:Key="BackgroundDialogBrush" Color="{DynamicResource BackgroundDialog}"/>
+
+    <SolidColorBrush x:Key="BorderPrimaryBrush" Color="{DynamicResource BorderPrimary}"/>
+    <SolidColorBrush x:Key="BorderSecondaryBrush" Color="{DynamicResource BorderSecondary}"/>
+    <SolidColorBrush x:Key="BorderAccentBrush" Color="{DynamicResource BorderAccent}"/>
+    <SolidColorBrush x:Key="BorderDividerBrush" Color="{DynamicResource BorderDivider}"/>
+
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{DynamicResource TextPrimary}"/>
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{DynamicResource TextSecondary}"/>
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="{DynamicResource TextTertiary}"/>
+    <SolidColorBrush x:Key="TextDimBrush" Color="{DynamicResource TextDim}"/>
+    <SolidColorBrush x:Key="TextAccentBrush" Color="{DynamicResource TextAccent}"/>
+    <SolidColorBrush x:Key="TextHighlightBrush" Color="{DynamicResource TextHighlight}"/>
+
+    <SolidColorBrush x:Key="AccentPrimaryBrush" Color="{DynamicResource AccentPrimary}"/>
+    <SolidColorBrush x:Key="AccentSecondaryBrush" Color="{DynamicResource AccentSecondary}"/>
+    <SolidColorBrush x:Key="SuccessBrush" Color="{DynamicResource Success}"/>
+    <SolidColorBrush x:Key="ErrorBrush" Color="{DynamicResource Error}"/>
+    <SolidColorBrush x:Key="WarningBrush" Color="{DynamicResource Warning}"/>
+
+    <SolidColorBrush x:Key="AssistantMessageBackgroundBrush" Color="{DynamicResource AssistantMessageBackground}"/>
+    <SolidColorBrush x:Key="UserMessageBackgroundBrush" Color="{DynamicResource UserMessageBackground}"/>
+    <SolidColorBrush x:Key="SystemMessageBackgroundBrush" Color="{DynamicResource SystemMessageBackground}"/>
+    <SolidColorBrush x:Key="UserMessageForegroundBrush" Color="{DynamicResource UserMessageForeground}"/>
+    <SolidColorBrush x:Key="AssistantMessageForegroundBrush" Color="{DynamicResource AssistantMessageForeground}"/>
+    <SolidColorBrush x:Key="SystemMessageForegroundBrush" Color="{DynamicResource SystemMessageForeground}"/>
+    <SolidColorBrush x:Key="ErrorMessageBackgroundBrush" Color="{DynamicResource ErrorMessageBackground}"/>
+    <SolidColorBrush x:Key="ToolMessageBackgroundBrush" Color="{DynamicResource ToolMessageBackground}"/>
+    <SolidColorBrush x:Key="ErrorMessageForegroundBrush" Color="{DynamicResource ErrorMessageForeground}"/>
+    <SolidColorBrush x:Key="ToolMessageForegroundBrush" Color="{DynamicResource ToolMessageForeground}"/>
+    <SolidColorBrush x:Key="VoiceLevelBrush" Color="{DynamicResource VoiceLevel}"/>
+
+</ResourceDictionary>

@@ -1,0 +1,33 @@
+﻿<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Automaton.Desktop.App"
+             xmlns:local="using:Automaton.UI"
+             xmlns:converters="using:Automaton.UI.Converters"
+             RequestedThemeVariant="Default">
+             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
+
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://Automaton.UI/Styles/ColorPalette.axaml"/>
+                <ResourceInclude Source="avares://Automaton.UI/Styles/AppStyles.axaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <converters:InverseBoolConverter x:Key="InverseBoolConverter"/>
+            <converters:ThemeColorConverter x:Key="ThemeColorConverter"/>
+            <converters:BoolAndConverter x:Key="BoolAndConverter"/>
+            <converters:IsNullConverter x:Key="IsNullConverter"/>
+            <converters:BoolToVoiceColorConverter x:Key="BoolToVoiceColorConverter"/>
+            <converters:BoolToVoiceIconColorConverter x:Key="BoolToVoiceIconColorConverter"/>
+            <converters:AudioLevelToHeightConverter x:Key="AudioLevelToHeightConverter"/>
+        </ResourceDictionary>
+    </Application.Resources>
+
+    <Application.DataTemplates>
+        <local:ViewLocator/>
+    </Application.DataTemplates>
+  
+    <Application.Styles>
+        <FluentTheme />
+        <StyleInclude Source="avares://Automaton.UI/Styles/ScrollBarStyles.axaml"/>
+    </Application.Styles>
+</Application>

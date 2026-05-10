@@ -1,0 +1,546 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using Automaton.AI.Interfaces;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class MainWindowViewModel
+{
+    // ============================================================================
+    // INITIALIZATION AND MENU HANDLING METHODS
+    // ============================================================================
+
+        private async Task RegisterToolsAsync()
+        {
+            if (_toolRegistry == null || _serviceProvider == null) return;
+
+            var tools = _serviceProvider.GetServices<ITool>();
+            foreach (var tool in tools)
+            {
+                await _toolRegistry.RegisterAsync(tool);
+            }
+        }
+
+        private async Task InitializeServicesAsync()
+        {
+            try
+            {
+                _aiProvider = _serviceProvider!.GetRequiredService<IAIProvider>();
+                _toolRegistry = _serviceProvider!.GetRequiredService<IToolRegistry>();
+                _automatonControlService = _serviceProvider!.GetRequiredService<IAutomatonControlService>();
+                // Initialize conversation search service to enable automatic indexing
+                ConversationSearchService.Initialize();
+
+                // Rebuild index on startup if it's empty (handles first run or missed updates)
+                var searchService = ConversationSearchService.Instance;
+                if (searchService.GetIndexedCount() == 0)
+                {
+                    AutomatonDebug.Log("[InitializeServices] Search index is empty, queuing background rebuild from conversation history...");
+                    searchService.RebuildIndexInBackground();
+                }
+
+                await RegisterToolsAsync();
+
+                IsConnected = true;
+                StatusText = "Ready";
+                ModelName = $"Model: {_llmConfig?.Model ?? "unknown"}";
+
+                // Update context usage display
+                UpdateContextUsage();
+                UpdateAutomationLoopTimerState();
+
+                AutomatonDebug.Log("[InitializeServices] Workspace chat preload disabled; startup now restores only concrete project or remote selections.");
+            }
+            catch (Exception ex)
+            {
+                IsConnected = false;
+                StatusText = "Connection failed";
+                var errorMessage = $"Failed to initialize: {ex.Message}\n\n--- Stack Trace ---\n{ex.StackTrace}";
+                Messages.Add(ChatMessage.ErrorMessage(errorMessage));
+            }
+        }
+
+        private void ApplyLoadedUiState(AppSettings settings, IReadOnlyList<string> inputHistory)
+        {
+            _inputHistory.Clear();
+            _inputHistory.AddRange(inputHistory);
+
+            IsMultiline = settings.IsMultiline;
+            _fullPermissionMode = settings.FullPermissionMode;
+            OnPropertyChanged(nameof(IsFullPermissionMode));
+            OnPropertyChanged(nameof(PermissionModeLabel));
+
+            _lastExpandedSidebarWidth = settings.LastExpandedSidebarWidth > 0
+                ? settings.LastExpandedSidebarWidth
+                : (settings.SidebarWidth > 0 ? settings.SidebarWidth : 220);
+
+            if (settings.IsPaneOpen)
+            {
+                _sidebarWidth = _lastExpandedSidebarWidth;
+                SidebarWidth = _lastExpandedSidebarWidth;
+            }
+            else
+            {
+                _sidebarWidth = 0;
+                SidebarWidth = 0;
+                IsPaneOpen = false;
+            }
+
+            AutomatonDebug.Log($"[MainWindowViewModel] Restored sidebar width: {SidebarWidth}, last expanded: {_lastExpandedSidebarWidth}, open: {IsPaneOpen}");
+
+            _savedSelectedMenuItemKey = settings.SelectedMenuItemKey;
+            _savedSelectedViewType = settings.SelectedViewType;
+            _savedSelectedProjectId = settings.SelectedProjectId;
+            _savedSelectedThreadId = settings.SelectedThreadId;
+
+            if (string.Equals(_savedSelectedViewType, "Chat", StringComparison.Ordinal) ||
+                string.Equals(_savedSelectedMenuItemKey, "selection:root:Chat", StringComparison.Ordinal))
+            {
+                _savedSelectedMenuItemKey = null;
+                _savedSelectedViewType = null;
+                _savedSelectedProjectId = null;
+                _savedSelectedThreadId = null;
+            }
+
+            AutomatonDebug.Log($"[MainWindowViewModel] Saved selection: key={_savedSelectedMenuItemKey}, {_savedSelectedViewType}, project={_savedSelectedProjectId}, thread={_savedSelectedThreadId}");
+
+            RebuildProjectsMenu();
+
+            if (settings.ExpandedMenuItems.Count > 0)
+            {
+                _savedExpandedMenuItems = new Dictionary<string, bool>(settings.ExpandedMenuItems);
+                AutomatonDebug.Log($"[MainWindowViewModel] Loaded {_savedExpandedMenuItems.Count} expanded menu item states:");
+                foreach (var kvp in _savedExpandedMenuItems)
+                {
+                    AutomatonDebug.Log($"  {kvp.Key} = {kvp.Value}");
+                }
+            }
+
+            if (settings.SpeechToTextProvider.HasValue)
+            {
+                VoiceRecognitionServiceFactory.SetProvider(settings.SpeechToTextProvider.Value);
+                AutomatonDebug.Log($"[MainWindowViewModel] Using saved STT provider: {settings.SpeechToTextProvider}");
+            }
+
+            _voiceRecognitionService = VoiceRecognitionServiceFactory.Create();
+            _voiceRecognitionService.TextRecognized += OnVoiceTextRecognized;
+            _voiceRecognitionService.ListeningStateChanged += OnVoiceListeningStateChanged;
+            _voiceRecognitionService.AudioLevelChanged += OnVoiceAudioLevelChanged;
+            _voiceRecognitionService.VoiceStatusChanged += OnVoiceStatusChanged;
+
+            if (_voiceRecognitionService != null && !string.IsNullOrEmpty(settings.MicrophoneDeviceId))
+            {
+                _voiceRecognitionService.SelectedDeviceId = settings.MicrophoneDeviceId;
+                AutomatonDebug.Log($"[MainWindowViewModel] Applied saved microphone device: {settings.MicrophoneDeviceId}");
+            }
+
+            if (_voiceRecognitionService is Services.GoogleCloudRecognitionService googleService && !string.IsNullOrEmpty(settings.SpeechToTextApiKey))
+            {
+                googleService.SetApiKey(settings.SpeechToTextApiKey);
+            }
+
+            InitializeTextToSpeechService(settings);
+        }
+
+        private async Task InitializeUiStateAsync()
+        {
+            if (_settingsService == null)
+            {
+                return;
+            }
+
+            var settingsTask = Task.Run(() => _settingsService.LoadSettings());
+            var inputHistoryTask = Task.Run(() => Core.Services.ConfigDatabase.Instance.GetInputHistory(_maxHistoryEntries));
+
+            var settings = await settingsTask;
+            var inputHistory = await inputHistoryTask;
+
+            await Dispatcher.UIThread.InvokeAsync(() => ApplyLoadedUiState(settings, inputHistory));
+        }
+
+        private void InitializeAutomationLoopTimer()
+        {
+            _automationLoopTimer.Interval = TimeSpan.FromSeconds(1);
+            _automationLoopTimer.Tick -= OnAutomationLoopTimerTick;
+            _automationLoopTimer.Tick += OnAutomationLoopTimerTick;
+            UpdateAutomationLoopTimerState();
+        }
+
+        private async Task ReloadProviderAsync()
+        {
+            try
+            {
+                if (_serviceProvider == null) return;
+
+                if (_currentChatSession != null)
+                {
+                    await EnsureChatModelAppliedAsync(_currentChatSession, updateStatusText: true);
+                }
+                else
+                {
+                    var configService = _serviceProvider.GetRequiredService<Core.Services.IConfigService>();
+                    var config = configService.LoadOrCreateConfig();
+                    var selection = ResolveDefaultChatModelSelection(config);
+                    var providerFactory = _serviceProvider.GetRequiredService<Automaton.AI.Interfaces.IProviderFactory>();
+                    _aiProvider = providerFactory.CreateProvider(selection.ProviderKey, selection.ProviderConfig);
+
+                    if (_llmConfig != null)
+                    {
+                        _llmConfig.Model = selection.ModelId;
+                        _llmConfig.Provider = selection.ProviderKey;
+                        _llmConfig.ContextLimitTokens = selection.ProviderConfig.MaxContextTokens ?? config.Llm.ContextLimitTokens;
+                        _compressionSettings = BuildCompressionSettings(_llmConfig, selection.ProviderConfig);
+                    }
+
+                    ModelName = "Model: " + selection.ModelId;
+                    StatusText = "Provider switched to: " + selection.ProviderKey;
+                }
+
+                UpdateContextUsage();
+
+                AutomatonDebug.Log("[MainWindowViewModel] Provider reloaded: " + (_llmConfig?.Provider ?? "N/A") + ", Model: " + (_llmConfig?.Model ?? "N/A"));
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError("[MainWindowViewModel] Error reloading provider: " + ex.Message);
+                StatusText = "Error reloading provider: " + ex.Message;
+            }
+        }
+
+        private async Task ApplySelectedChatModelOverrideAsync(ChatSessionState session)
+        {
+            if (await EnsureChatModelAppliedAsync(session, updateStatusText: true))
+            {
+                await SaveConversationStateAsync(session, updateMetadata: false);
+            }
+        }
+
+        private void UpdateDisplayedModelName(ChatSessionState? session, IReadOnlyList<ChatModelOption>? options = null)
+        {
+            if (session == null)
+            {
+                return;
+            }
+
+            var effectiveOptions = options ?? AvailableChatModels.ToList();
+            var selectedOption = ResolveSelectedChatModelOption(session, effectiveOptions);
+            if (selectedOption != null)
+            {
+                ModelName = $"Model: {(selectedOption.IsDefault ? selectedOption.Label.Replace("Default (", string.Empty).TrimEnd(')') : selectedOption.ModelId)}";
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(session.SelectedModelId))
+            {
+                ModelName = $"Model: {session.SelectedModelId}";
+            }
+        }
+
+        private void ClearChatModelOptions()
+        {
+            _suppressChatModelChange = true;
+            SelectedChatModel = null;
+            AvailableChatModels.Clear();
+            _suppressChatModelChange = false;
+            OnPropertyChanged(nameof(CanSelectChatModel));
+        }
+
+        private void RefreshChatModelOptions(ChatSessionState? session)
+        {
+            var options = new List<ChatModelOption>();
+            if (session != null)
+            {
+                if (session.IsRemoteConversation && session.RemoteAvailableModels.Count > 0)
+                {
+                    options = session.RemoteAvailableModels.ToList();
+                }
+                else if (session.IsRemoteConversation && !string.IsNullOrWhiteSpace(session.SelectedModelId))
+                {
+                    options.Add(new ChatModelOption(
+                        string.IsNullOrWhiteSpace(session.SelectedProviderKey) ? null : session.SelectedProviderKey,
+                        session.SelectedModelId,
+                        string.IsNullOrWhiteSpace(session.SelectedProviderKey)
+                            ? session.SelectedModelId
+                            : $"{session.SelectedProviderKey}: {session.SelectedModelId}",
+                        string.IsNullOrWhiteSpace(session.SelectedProviderKey)));
+                }
+                else
+                {
+                    var config = LoadCurrentAppConfig();
+                    if (config != null && config.Providers.Values.Any(provider => provider.Enabled))
+                    {
+                        options = BuildChatModelOptions(config);
+                    }
+                }
+            }
+
+            _suppressChatModelChange = true;
+            SelectedChatModel = null;
+            AvailableChatModels.Clear();
+            foreach (var option in options)
+            {
+                AvailableChatModels.Add(option);
+            }
+
+            SelectedChatModel = session == null
+                ? null
+                : ResolveSelectedChatModelOption(session, options);
+            _suppressChatModelChange = false;
+            UpdateDisplayedModelName(session, options);
+            OnPropertyChanged(nameof(CanSelectChatModel));
+        }
+
+        private static string ResolveProviderModelId(AppConfig config, string providerKey, ProviderConfig providerConfig)
+        {
+            if (!string.IsNullOrWhiteSpace(providerConfig.DefaultModel))
+            {
+                return providerConfig.DefaultModel.Trim();
+            }
+
+            if (string.Equals(providerKey, config.DefaultProvider, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(config.Llm.Model))
+            {
+                return config.Llm.Model.Trim();
+            }
+
+            return "llama2";
+        }
+
+        private async void OnRemoteProjectThreadSelected(object? sender, ProjectThreadSelectionEventArgs e)
+        {
+            try
+            {
+                await OpenRemoteProjectThreadFromProjectAsync(e.Project, e.Thread);
+            }
+            catch (Exception ex)
+            {
+                AddErrorMessage($"Failed to switch remote threads: {ex.Message}");
+            }
+        }
+
+        private async void OnProjectThreadSelected(object? sender, ProjectThreadSelectionEventArgs e)
+        {
+            try
+            {
+                var threadMenuItem = FindProjectThreadMenuItem(e.Project, e.Thread);
+                if (threadMenuItem != null && !ReferenceEquals(SelectedMenuItem, threadMenuItem))
+                {
+                    SelectMenuItem(threadMenuItem, suppressNavigation: false);
+                    return;
+                }
+
+                await SwitchToProjectThreadAsync(e.Project, e.Thread);
+            }
+            catch (Exception ex)
+            {
+                AddErrorMessage($"Failed to switch threads: {ex.Message}");
+            }
+        }
+
+        private async Task HandleSelectedMenuItemChangedAsync(MenuItemModel? item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            if (item.ViewType == "Welcome")
+            {
+                foreach (var menuItem in EnumerateMenuItems(MenuItems))
+                {
+                    menuItem.IsSelected = ReferenceEquals(menuItem, item);
+                }
+
+                StatusText = "Ready";
+                ActiveProjectName = "Welcome";
+                ActiveThreadName = "Start Here";
+                ActiveConversationPath = _workingDirectory;
+                return;
+            }
+
+            foreach (var menuItem in EnumerateMenuItems(MenuItems))
+            {
+                menuItem.IsSelected = ReferenceEquals(menuItem, item);
+            }
+
+            if (item.ViewType == "Settings" && SettingsViewModel == null && _serviceProvider != null)
+            {
+                var configService = _serviceProvider.GetRequiredService<Core.Services.IConfigService>();
+                var settingsService = _serviceProvider.GetRequiredService<Services.SettingsService>();
+                var deviceIdentityService = _serviceProvider.GetRequiredService<Core.Services.DeviceIdentityService>();
+                var connectionConfigService = _serviceProvider.GetRequiredService<Core.Services.ConnectionConfigService>();
+                var connectionRuntimeStatusService = _serviceProvider.GetRequiredService<Core.Services.ConnectionRuntimeStatusService>();
+                var connectionRuntimeCoordinator = _serviceProvider.GetService<Core.Services.IConnectionRuntimeCoordinator>();
+                var masterCertificateService = _serviceProvider.GetService<Core.Services.IMasterCertificateService>();
+                var remoteSessionService = _serviceProvider.GetService<Core.Services.RemoteSessionService>();
+                SettingsViewModel = new SettingsViewModel(
+                    configService,
+                    settingsService,
+                    deviceIdentityService,
+                    connectionConfigService,
+                    connectionRuntimeStatusService,
+                    connectionRuntimeCoordinator,
+                    masterCertificateService,
+                    remoteSessionService);
+                SettingsViewModel.ProviderChanged += OnProviderChanged;
+                SettingsViewModel.SystemPromptChanged += OnSystemPromptChanged;
+                SettingsViewModel.MicrophoneChanged += OnMicrophoneChanged;
+                SettingsViewModel.TextToSpeechChanged += OnTextToSpeechChanged;
+                SettingsViewModel.ProviderShareNotification += OnProviderShareNotification;
+            }
+
+            // Goals are now per-project only, so GoalsViewModel is initialized when a project is selected
+            // See line ~356 for project-specific initialization
+
+            switch (item.ViewType)
+            {
+                case "DeviceDetails":
+                    if (item.Device == null)
+                    {
+                        // Invalid state: DeviceDetails view without a device, return to Welcome
+                        SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+                        return;
+                    }
+                    if (item.Device != null)
+                    {
+                        StatusText = $"Device: {item.Device.DeviceName} ({item.Device.Role}, {item.Device.Status})";
+                        ActiveProjectName = item.Device.DeviceName;
+                        ActiveThreadName = "Device Details";
+                        ActiveConversationPath = item.Device.DeviceId;
+                    }
+                    break;
+                case "Device":
+                    if (item.Device == null)
+                    {
+                        SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+                        return;
+                    }
+                    if (item.Device != null)
+                    {
+                        StatusText = $"Device: {item.Device.DeviceName} ({item.Device.Role}, {item.Device.Status})";
+                        if (_serviceProvider != null)
+                        {
+                            DeviceSessionViewModel ??= new DeviceSessionViewModel(_serviceProvider.GetRequiredService<RemoteSessionService>());
+                            DeviceSessionViewModel.SelectDevice(item.Device);
+                            if (!string.IsNullOrWhiteSpace(item.RemoteCommand))
+                            {
+                                DeviceSessionViewModel.ExecuteRemoteCommand(item.RemoteCommand);
+                            }
+                        }
+                    }
+                    break;
+                case "RemoteConversation":
+                    if (item.Device == null || string.IsNullOrWhiteSpace(item.RemoteThreadId))
+                    {
+                        SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+                        return;
+                    }
+                    if (_serviceProvider != null)
+                    {
+                        await SwitchToRemoteConversationAsync(item.Device, item.RemoteThreadId, item.Label);
+                    }
+                    break;
+                case "DeviceInfo":
+                    if (item.Device == null)
+                    {
+                        SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+                        return;
+                    }
+                    await ShowRemoteProjectBrowserAsync(item);
+                    break;
+                case "Chat":
+                    await SwitchToWelcomeAsync(selectMenuItem: false);
+                    break;
+                case "ProjectThread":
+                    if (item.Project != null && item.Thread != null)
+                    {
+                        await SwitchToProjectThreadAsync(item.Project, item.Thread);
+                    }
+                    break;
+                case "GoalsProject":
+                    if (item.Project != null)
+                    {
+                        // Initialize or switch to project-specific goals
+                        if (GoalsViewModel == null)
+                        {
+                            GoalsViewModel = new GoalsViewModel();
+                            GoalsViewModel.GoalsChanged += OnGoalsChanged;
+                        }
+                        GoalsViewModel.InitializeForProjectAsync(_workingDirectory, item.Project.Id, item.Project.Name).FireAndForget();
+                        StatusText = $"Goals: {item.Project.Name}";
+                    }
+                    break;
+                case "FilesProject":
+                    if (item.Project != null)
+                    {
+                        // Initialize or switch to project-specific files
+                        if (FilesViewModel == null)
+                        {
+                            FilesViewModel = new FilesViewModel();
+                        }
+                        FilesViewModel.InitializeForProjectAsync(_workingDirectory, item.Project.Id, item.Project.Name).FireAndForget();
+                        StatusText = $"Files: {item.Project.Name}";
+                    }
+                    break;
+                case "ToolsProject":
+                    if (item.Project != null)
+                    {
+                        // Initialize or switch to project-specific tools
+                        if (ToolsViewModel == null)
+                        {
+                            ToolsViewModel = new ToolsViewModel();
+                        }
+                        ToolsViewModel.InitializeForProjectAsync(_workingDirectory, item.Project.Id, item.Project.Name).FireAndForget();
+                        StatusText = $"Tools: {item.Project.Name}";
+                    }
+                    break;
+                default:
+                    if (item.ViewType == "Projects")
+                    {
+                        // Set the selected project in ProjectsViewModel to show only that project
+                        if (ProjectsViewModel != null)
+                        {
+                            ProjectsViewModel.SelectedProject = item.Project;
+                        }
+                        StatusText = item.Project != null
+                            ? $"Project: {item.Project.Name}"
+                            : $"View: Projects";
+                    }
+                    else
+                    {
+                        StatusText = $"View: {item.ViewType}";
+                    }
+                    break;
+            }
+        }
+
+        private void TogglePane()
+        {
+            if (IsPaneOpen && SidebarWidth > 0)
+            {
+                _lastExpandedSidebarWidth = SidebarWidth;
+                SidebarWidth = 0;
+                IsPaneOpen = false;
+                return;
+            }
+
+            SidebarWidth = Math.Max(_lastExpandedSidebarWidth, 220);
+            IsPaneOpen = true;
+        }
+
+}

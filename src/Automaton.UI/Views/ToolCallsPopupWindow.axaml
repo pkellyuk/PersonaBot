@@ -1,0 +1,93 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Automaton.UI.ViewModels"
+        xmlns:local="using:Automaton.UI.Views"
+        xmlns:c="using:Automaton.UI.Converters"
+        x:Class="Automaton.UI.Views.ToolCallsPopupWindow"
+        Title="Tool Calls"
+        Width="520"
+        Height="440"
+        MinWidth="360"
+        MinHeight="260"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDialogBrush}">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="16">
+        <!-- Header -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+            <StackPanel Spacing="2">
+                <TextBlock Text="Tool Calls"
+                           FontSize="18"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                <TextBlock Text="{Binding Subtitle}"
+                           FontSize="12"
+                           Foreground="{StaticResource TextSecondaryBrush}"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Tool entries list -->
+        <ScrollViewer Grid.Row="1"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding ToolEntries}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Click="OnItemClicked"
+                                Background="Transparent"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="0,0,0,1"
+                                Padding="0,6"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <!-- Call badge (visible only when IsCall) -->
+                                    <Border CornerRadius="4"
+                                            Padding="4,1"
+                                            IsVisible="{Binding IsCall}">
+                                        <Border.Background>
+                                            <SolidColorBrush Color="#6b5b95"/>
+                                        </Border.Background>
+                                        <TextBlock Text="CALL"
+                                                   FontSize="9"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="White"/>
+                                    </Border>
+                                    <!-- Result badge (visible only when not IsCall) -->
+                                    <Border CornerRadius="4"
+                                            Padding="4,1"
+                                            IsVisible="{Binding IsCall, Converter={x:Static c:InverseBoolConverter.Instance}}">
+                                        <Border.Background>
+                                            <SolidColorBrush Color="#4a7c59"/>
+                                        </Border.Background>
+                                        <TextBlock Text="RESULT"
+                                                   FontSize="9"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="White"/>
+                                    </Border>
+                                    <TextBlock Text="{Binding ToolName}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextAccentBrush}"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding Summary}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           MaxWidth="460"/>
+                            </StackPanel>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <!-- Footer -->
+        <Border Grid.Row="2" Margin="0,12,0,0">
+            <TextBlock Text="Click any entry to view full details (call/result in split view)"
+                       FontSize="10"
+                       Foreground="{StaticResource TextTertiaryBrush}"
+                       TextWrapping="Wrap"/>
+        </Border>
+    </Grid>
+</Window>

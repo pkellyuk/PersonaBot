@@ -1,0 +1,137 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using Automaton.AI.Interfaces;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class MainWindowViewModel
+{
+    // ============================================================================
+    // MENU NAVIGATION
+    // ============================================================================
+
+
+
+    private static string GetMenuItemSelectionKey(MenuItemModel item)
+    {
+        if (item.Project != null && item.Thread != null)
+        {
+            return $"selection:thread:{item.Project.Id}:{item.Thread.Id}";
+        }
+
+        if (item.Device != null)
+        {
+            return string.IsNullOrWhiteSpace(item.RemoteCommand)
+            ? $"selection:device:{item.Device.DeviceId}"
+            : $"selection:device:{item.Device.DeviceId}:{item.RemoteCommand}";
+        }
+
+        if (item.Project != null)
+        {
+            return $"selection:project:{item.Project.Id}:{item.ViewType}";
+        }
+
+        return $"selection:root:{item.ViewType}";
+    }
+
+
+    private static string GetMenuItemExpandedKey(MenuItemModel item)
+    {
+        // For thread items (project-specific chat threads)
+        if (item.Project != null && item.Thread != null)
+        {
+            return $"thread:{item.Project.Id}:{item.Thread.Id}";
+        }
+        if (item.Device != null)
+        {
+            return string.IsNullOrWhiteSpace(item.RemoteCommand)
+            ? $"device:{item.Device.DeviceId}"
+            : $"device:{item.Device.DeviceId}:{item.RemoteCommand}";
+        }
+        // For project items (individual projects or project-specific views)
+        if (item.Project != null)
+        {
+            // Extract the base name from view types like "GoalsProject" -> "Goals"
+            var baseViewType = item.ViewType;
+            if (baseViewType.EndsWith("Project"))
+            {
+                baseViewType = baseViewType[..^7]; // Remove "Project" suffix
+            }
+            return $"project:{item.Project.Id}:{baseViewType}";
+        }
+        // For the Projects container (root projects node with no Project reference)
+        if (item.ViewType == "Projects")
+        {
+            return "Projects:container";
+        }
+        // For other main menu items (Chat, Goals, Files, Tools, Settings)
+        return item.ViewType;
+    }
+
+
+
+    private void ExpandSelectionPath(MenuItemModel? targetItem)
+    {
+        if (targetItem == null)
+        {
+            return;
+        }
+
+        ExpandSelectionPath(MenuItems, targetItem);
+    }
+
+
+
+    private void SelectMenuItem(MenuItemModel? item, bool suppressNavigation)
+    {
+        ExpandSelectionPath(item);
+        _suppressNavigationSelection = suppressNavigation;
+        SelectedMenuItem = item;
+        _suppressNavigationSelection = false;
+
+        foreach (var menuItem in EnumerateMenuItems(MenuItems).ToList())
+        {
+            menuItem.IsSelected = ReferenceEquals(menuItem, item);
+        }
+    }
+
+
+
+    private async Task RestoreMenuSelectionAsync(MenuItemModel replacementSelection)
+    {
+        SelectMenuItem(replacementSelection, suppressNavigation: true);
+
+        // Startup restore needs to drive the real content switch, not just the tree selection.
+        // Calling the specific navigation methods directly avoids landing on the old workspace
+        // session while the restored project thread is highlighted in the tree.
+        switch (replacementSelection.ViewType)
+        {
+            case "ProjectThread" when replacementSelection.Project != null && replacementSelection.Thread != null:
+                await SwitchToProjectThreadAsync(replacementSelection.Project, replacementSelection.Thread);
+                break;
+            case "RemoteConversation" when replacementSelection.Device != null && !string.IsNullOrWhiteSpace(replacementSelection.RemoteThreadId):
+                await SwitchToRemoteConversationAsync(replacementSelection.Device, replacementSelection.RemoteThreadId, replacementSelection.Label);
+                break;
+            default:
+                await HandleSelectedMenuItemChangedAsync(replacementSelection);
+                break;
+        }
+    }
+
+}

@@ -1,0 +1,569 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using Automaton.AI.Interfaces;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class MainWindowViewModel
+{
+    // ============================================================================
+    // SESSION MANAGEMENT METHODS
+    // ============================================================================
+
+        private async Task ApplyAutomationStateForActiveThreadAsync(bool showErrors)
+        {
+            if (_activeChatThread == null || _automatonControlService == null)
+            {
+                return;
+            }
+
+            if (_activeChatThread.IsAutomationEnabled != ActiveThreadAutomationEnabled)
+            {
+                _activeChatThread.IsAutomationEnabled = ActiveThreadAutomationEnabled;
+            }
+
+            if (ActiveThreadAutomationEnabled)
+            {
+                if (!_automatonControlService.GetStatus().IsRunning)
+                {
+                    await ToggleThreadAutomationAsync(true);
+                }
+                else
+                {
+                    UpdateAutomationLoopTimerState();
+                }
+            }
+            else
+            {
+                await StopAutomationForCurrentThreadAsync(showErrors);
+            }
+        }
+
+        private void SetActiveChatUseRoles(bool value)
+        {
+            _suppressUseRolesToggleChange = true;
+            ActiveChatUseRoles = value;
+            _suppressUseRolesToggleChange = false;
+        }
+
+        private void SetActiveThreadAutomationToggle(bool value)
+        {
+            _suppressAutomationToggleChange = true;
+            ActiveThreadAutomationEnabled = value;
+            _suppressAutomationToggleChange = false;
+        }
+
+        private bool TryGetProjectThreadForSession(ChatSessionState session, out Project project, out ChatThread thread)
+        {
+            project = null!;
+            thread = null!;
+
+            if (!session.Key.StartsWith("project:", StringComparison.Ordinal) || ProjectsViewModel == null)
+            {
+                return false;
+            }
+
+            foreach (var candidateProject in ProjectsViewModel.Projects)
+            {
+                foreach (var candidateThread in candidateProject.Threads)
+                {
+                    if (GetProjectSessionKey(candidateProject, candidateThread) != session.Key)
+                    {
+                        continue;
+                    }
+
+                    project = candidateProject;
+                    thread = candidateThread;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void UpdateSessionMetadata(ChatSessionState session)
+        {
+            if (!TryGetProjectThreadForSession(session, out var project, out var thread))
+            {
+                return;
+            }
+
+            thread.LastModifiedAt = DateTime.UtcNow;
+            project.LastModifiedAt = DateTime.UtcNow;
+
+            var firstUserMessage = session.Context.Messages
+                .FirstOrDefault(message => message.Role == "user" && !string.IsNullOrWhiteSpace(message.Content))
+                ?.Content
+                ?.Trim();
+
+            if (string.IsNullOrWhiteSpace(firstUserMessage))
+            {
+                return;
+            }
+
+            if (thread.Name.StartsWith("Chat ", StringComparison.Ordinal) ||
+                thread.Name.Equals("New Chat", StringComparison.Ordinal))
+            {
+                const int maxNameLength = 48;
+                thread.Name = firstUserMessage.Length > maxNameLength
+                    ? firstUserMessage[..maxNameLength] + "..."
+                    : firstUserMessage;
+            }
+
+            if (ReferenceEquals(session, _currentChatSession))
+            {
+                ActiveProjectName = project.Name;
+                ActiveThreadName = thread.Name;
+                ActiveConversationPath = project.FolderPath;
+                RebuildProjectsMenu();
+            }
+        }
+
+        private async Task SaveStateAfterMessageAsync(ChatSessionState session)
+        {
+            await SaveConversationStateAsync(session);
+
+            if (ProjectsViewModel != null)
+            {
+                await ProjectsViewModel.PersistAsync();
+            }
+        }
+
+        private static int? TryGetConversationStateMessageCount(string stateJson)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(stateJson);
+                if (!document.RootElement.TryGetProperty("messages", out var messages) &&
+                    !document.RootElement.TryGetProperty("Messages", out messages))
+                {
+                    return null;
+                }
+
+                return messages.ValueKind == JsonValueKind.Array ? messages.GetArrayLength() : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private ConversationLoadEstimate EstimateConversationLoad(ChatSessionState session)
+        {
+            var estimatedCount = Math.Max(session.Context?.Messages.Count ?? 0, session.Messages.Count);
+            var isLargeByStateSize = false;
+
+            try
+            {
+                var stateId = GetConversationStateId(session);
+                var row = ConfigDatabase.Instance.Query(@"
+                    SELECT State
+                    FROM ConversationState
+                    WHERE Id = @StateId OR Id = @PersistencePath
+                    ORDER BY CASE WHEN Id = @StateId THEN 0 ELSE 1 END
+                    LIMIT 1",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@StateId", stateId),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@PersistencePath", session.PersistencePath))
+                    .FirstOrDefault();
+
+                if (row?["State"] is string stateJson)
+                {
+                    estimatedCount = Math.Max(estimatedCount, TryGetConversationStateMessageCount(stateJson) ?? 0);
+                    if (stateJson.Length >= LargeConversationLoadStateBytesThreshold)
+                    {
+                        isLargeByStateSize = true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[MainWindowViewModel] Failed to estimate conversation message count: {ex.Message}");
+            }
+
+            return new ConversationLoadEstimate(
+                estimatedCount >= LargeConversationLoadMessageThreshold || isLargeByStateSize,
+                estimatedCount > 0 ? estimatedCount : null);
+        }
+
+        private async Task<bool> BeginConversationLoadingNotificationIfLargeAsync(ChatSessionState session, string threadName)
+        {
+            var estimate = EstimateConversationLoad(session);
+            if (!estimate.IsLarge)
+            {
+                return false;
+            }
+
+            await BeginConversationLoadingNotificationAsync(threadName, estimate.MessageCount);
+            await Task.Delay(75);
+            return true;
+        }
+
+        private void OnSessionMessagesCollectionChanged(ChatSessionState session, NotifyCollectionChangedEventArgs e)
+        {
+            if (e.Action == NotifyCollectionChangedAction.Reset)
+            {
+                foreach (var message in session.Messages)
+                {
+                    ApplySessionDisplaySettings(session, message);
+                }
+
+                return;
+            }
+
+            if (e.NewItems == null)
+            {
+                return;
+            }
+
+            foreach (var message in e.NewItems.OfType<ChatMessage>())
+            {
+                ApplySessionDisplaySettings(session, message);
+            }
+        }
+
+        private static void ApplySessionDisplaySettings(ChatSessionState session, ChatMessage message)
+        {
+            message.UpdateMessagePartVisibilitySettings(
+                session.ShowThinkingEnabled,
+                session.ShowToolCallsEnabled,
+                session.CollapseThinkingEnabled,
+                session.CollapseToolCallsEnabled);
+        }
+
+        private async Task SwitchToProjectThreadAsync(Project project, ChatThread thread)
+        {
+            if (_currentChatSession != null)
+            {
+                await SaveConversationStateAsync(_currentChatSession, updateMetadata: false);
+            }
+
+            _activeProject = project;
+            _activeChatThread = thread;
+            // Don't update LastModifiedAt here - only update when content changes (message sent)
+            // This prevents threads from jumping to the top when simply clicking to view them
+            _activeProject.ActiveThread = thread;
+            // Don't update project LastModifiedAt here either - only when content changes
+
+            var sessionKey = GetProjectSessionKey(project, thread);
+            var session = GetOrCreateSession(sessionKey, project.FolderPath, thread.StateFilePath, project, thread.Id);
+            var loadingNotificationShown = await BeginConversationLoadingNotificationIfLargeAsync(session, thread.Name);
+
+            try
+            {
+                SetCurrentSession(session);
+
+                AutomatonDebug.Log($"[MainWindowViewModel] SwitchToProjectThreadAsync: sessionKey={sessionKey}, IsLoaded={session.IsLoaded}, Messages.Count={session.Messages.Count}");
+
+                // Always attempt to load saved state to handle app restart restoration
+                // The LoadConversationTranscriptAsync method checks IsLoaded internally to avoid redundant loads
+                var loaded = await LoadConversationTranscriptAsync(session, thread.Name, suppressLoadingDialog: loadingNotificationShown);
+                if (!loaded && session.Messages.Count <= 1) // Only show message if no conversation was restored (only system message)
+                {
+                    AddSystemMessage($"Opened thread '{thread.Name}' for project '{project.Name}'.");
+                }
+                SetActiveChatUseRoles(session.UseRolesEnabled);
+                SetActiveChatShowThinking(session.ShowThinkingEnabled);
+                SetActiveChatShowToolCalls(session.ShowToolCallsEnabled);
+                SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
+                SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
+
+                // Update _compressionSettings before RefreshChatModelOptions so the correct
+                // provider's MaxContextTokens is used when computing context usage display
+                var config = LoadCurrentAppConfig();
+                if (config != null && _llmConfig != null)
+                {
+                    var selection = ResolveSessionChatModelSelection(config, session, out _);
+                    _llmConfig.Model = selection.ModelId;
+                    _llmConfig.Provider = selection.ProviderKey;
+                    _llmConfig.ContextLimitTokens = selection.ProviderConfig.MaxContextTokens ?? config.Llm.ContextLimitTokens;
+                    _compressionSettings = BuildCompressionSettings(_llmConfig, selection.ProviderConfig);
+                }
+
+                RefreshChatModelOptions(session);
+
+                if (ProjectsViewModel != null)
+                {
+                    await ProjectsViewModel.PersistAsync();
+                }
+
+                IsProjectThreadActive = true;
+                ActiveProjectName = project.Name;
+                ActiveThreadName = thread.Name;
+                ActiveConversationPath = project.FolderPath;
+                SetActiveThreadAutomationToggle(thread.IsAutomationEnabled);
+                UpdateSessionStatus(session, $"Thread: {project.Name} / {thread.Name}", session.IsProcessing);
+                UpdateSessionContextUsage(session);
+                await ApplyAutomationStateForActiveThreadAsync(false);
+                UpdateAutomationLoopTimerState();
+                AutomatonDebug.Log($"[MainWindowViewModel] Switched to project thread: {project.Name} / {thread.Name}, Messages restored: {session.Messages.Count}");
+            }
+            finally
+            {
+                if (loadingNotificationShown)
+                {
+                    CloseCompactionNotification();
+                }
+            }
+        }
+
+        private async Task SwitchToWelcomeAsync(bool selectMenuItem = true)
+        {
+            if (_currentChatSession != null && !_currentChatSession.IsRemoteConversation)
+            {
+                await SaveConversationStateAsync(_currentChatSession, updateMetadata: false);
+            }
+
+            _activeProject = null;
+            _activeChatThread = null;
+            _currentChatSession = null;
+            _context = null;
+            _persistenceService = null;
+            _generationCancellation = null;
+
+            if (selectMenuItem)
+            {
+                SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+            }
+
+            IsProjectThreadActive = false;
+            ActiveProjectName = "Welcome";
+            ActiveThreadName = "Start Here";
+            ActiveConversationPath = _workingDirectory;
+            SetActiveThreadAutomationToggle(false);
+            SetActiveChatUseRoles(false);
+            SetActiveChatShowThinking(false);
+            SetActiveChatShowToolCalls(false);
+            SetActiveChatCollapseThinking(false);
+            SetActiveChatCollapseToolCalls(false);
+            ClearChatModelOptions();
+            SetCurrentChatMenuItem(null);
+            StatusText = "Ready";
+            IsProcessing = false;
+            ContextUsage = "Context: 0 tokens";
+            IsAtBottom = true;
+            ShowScrollArrow = false;
+            UpdateAutomationLoopTimerState();
+            OnPropertyChanged(nameof(Messages));
+            OnPropertyChanged(nameof(CurrentSessionScrollOffsetY));
+            OnPropertyChanged(nameof(HasOlderMessages));
+            OnPropertyChanged(nameof(OlderMessageDisplayText));
+            UpdateQueueUi();
+            OnPropertyChanged(nameof(CanSend));
+            OnPropertyChanged(nameof(IsInputEnabled));
+            OnPropertyChanged(nameof(CanStopGeneration));
+            OnPropertyChanged(nameof(CanUseRolesForCurrentChat));
+            OnPropertyChanged(nameof(CanShowUiControlsForCurrentChat));
+            OnPropertyChanged(nameof(CanSelectChatModel));
+            _sendMessageCommand?.NotifyCanExecuteChanged();
+            _stopGenerationCommand?.NotifyCanExecuteChanged();
+        }
+
+        private static string GetProjectSessionKey(Project project, ChatThread thread)
+        {
+            return $"project:{project.Id}:thread:{thread.Id}";
+        }
+
+        private static string GetWorkspaceSessionKey()
+        {
+            return "workspace";
+        }
+
+        private void UpdateSessionContextUsage(ChatSessionState session)
+        {
+            if (session.Context.Messages == null)
+            {
+                return;
+            }
+
+            var tokenCount = ConversationContextCompressor.EstimateTokens(session.Context.Messages);
+            var maxContextTokens = _compressionSettings?.ContextLimitTokens;
+            AutomatonDebug.Log($"[UpdateSessionContextUsage] tokenCount={tokenCount}, maxContextTokens={maxContextTokens}, messageCount={session.Context.Messages.Count}");
+            session.ContextUsage = maxContextTokens.HasValue && maxContextTokens > 0
+                ? $"Context: {tokenCount} tokens{Environment.NewLine}Max: {maxContextTokens}  {(int)Math.Round((double)tokenCount / maxContextTokens.Value * 100)}%"
+                : $"Context: {tokenCount} tokens";
+
+            if (ReferenceEquals(session, _currentChatSession))
+            {
+                ContextUsage = session.ContextUsage;
+            }
+        }
+
+        private MenuItemModel? FindMenuItemForSession(string sessionKey)
+        {
+            foreach (var menuItem in EnumerateMenuItems(MenuItems))
+            {
+                if (menuItem.ViewType == "ProjectThread" && menuItem.Thread != null)
+                {
+                    var expectedKey = GetProjectSessionKey(menuItem.Project!, menuItem.Thread);
+                    if (expectedKey == sessionKey)
+                    {
+                        return menuItem;
+                    }
+                }
+
+                if (menuItem.ViewType == "RemoteConversation" &&
+                    menuItem.Device != null &&
+                    !string.IsNullOrWhiteSpace(menuItem.RemoteThreadId))
+                {
+                    var expectedKey = GetRemoteConversationSessionKey(menuItem.Device, menuItem.RemoteThreadId);
+                    if (expectedKey == sessionKey)
+                    {
+                        return menuItem;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private void UpdateSessionStatus(ChatSessionState session, string statusText, bool isProcessing)
+        {
+            session.StatusText = statusText;
+            session.IsProcessing = isProcessing;
+
+            // Update the corresponding menu item's IsProcessing state
+            var menuItem = FindMenuItemForSession(session.Key);
+            menuItem?.SetIsProcessing(isProcessing);
+
+            if (!ReferenceEquals(session, _currentChatSession))
+            {
+                return;
+            }
+
+            StatusText = statusText;
+            IsProcessing = isProcessing;
+        }
+
+        private void SetCurrentSession(ChatSessionState session)
+        {
+            _currentChatSession = session;
+            _context = session.Context;
+            _persistenceService = session.PersistenceService;
+            _generationCancellation = session.GenerationCancellation;
+            IsProcessing = session.IsProcessing;
+            StatusText = session.StatusText;
+            ContextUsage = session.ContextUsage;
+            IsAtBottom = session.IsAtBottom;
+            ShowScrollArrow = session.ShowScrollArrow;
+            ShowScrollUpArrow = session.ShowScrollUpArrow;
+            SetActiveChatUseRoles(session.UseRolesEnabled);
+            SetActiveChatShowThinking(session.ShowThinkingEnabled);
+            SetActiveChatShowToolCalls(session.ShowToolCallsEnabled);
+            SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
+            SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
+
+            // Update _compressionSettings for non-remote sessions before RefreshChatModelOptions
+            // This ensures UpdateSessionContextUsage has correct maxContextTokens
+            if (!session.IsRemoteConversation)
+            {
+                var config = LoadCurrentAppConfig();
+                if (config != null && _llmConfig != null)
+                {
+                    var selection = ResolveSessionChatModelSelection(config, session, out _);
+                    _llmConfig.Model = selection.ModelId;
+                    _llmConfig.Provider = selection.ProviderKey;
+                    _llmConfig.ContextLimitTokens = selection.ProviderConfig.MaxContextTokens ?? config.Llm.ContextLimitTokens;
+                    _compressionSettings = BuildCompressionSettings(_llmConfig, selection.ProviderConfig);
+                }
+            }
+
+            ReprocessChatHistory();
+            RefreshChatModelOptions(session);
+
+            // Sync the IsProcessing state to the current chat menu item
+            var menuItem = FindMenuItemForSession(session.Key);
+            SetCurrentChatMenuItem(menuItem);
+
+            OnPropertyChanged(nameof(Messages));
+            OnPropertyChanged(nameof(CurrentSessionScrollOffsetY));
+            OnPropertyChanged(nameof(HasOlderMessages));
+            OnPropertyChanged(nameof(OlderMessageDisplayText));
+            UpdateQueueUi();
+            OnPropertyChanged(nameof(CanSend));
+            OnPropertyChanged(nameof(IsInputEnabled));
+            OnPropertyChanged(nameof(CanStopGeneration));
+            OnPropertyChanged(nameof(CanUseRolesForCurrentChat));
+            OnPropertyChanged(nameof(CanShowUiControlsForCurrentChat));
+            OnPropertyChanged(nameof(CanSelectChatModel));
+            _sendMessageCommand?.NotifyCanExecuteChanged();
+            _stopGenerationCommand?.NotifyCanExecuteChanged();
+
+            if (!session.IsRemoteConversation)
+            {
+                EnsureChatModelAppliedAsync(session).FireAndForget();
+            }
+        }
+
+        private async Task ReloadCurrentChatAsync()
+        {
+            if (_currentChatSession == null)
+            {
+                return;
+            }
+
+            if (_currentChatSession.IsRemoteConversation &&
+                _currentChatSession.RemoteDevice != null &&
+                !string.IsNullOrWhiteSpace(_currentChatSession.RemoteThreadId))
+            {
+                await SwitchToRemoteConversationAsync(
+                    _currentChatSession.RemoteDevice,
+                    _currentChatSession.RemoteThreadId,
+                    _currentChatSession.RemoteThreadLabel ?? "Remote Chat");
+                return;
+            }
+
+            if (_activeProject != null && _activeChatThread != null)
+            {
+                await SwitchToProjectThreadAsync(_activeProject, _activeChatThread);
+                return;
+            }
+
+            // Fallback: reload workspace chat
+            await SwitchToWorkspaceChatAsync();
+        }
+
+        private static string GetRemoteConversationSessionKey(ConnectedDeviceInfo device, string threadId)
+        {
+            return $"remote:{device.DeviceId}:{threadId}";
+        }
+
+        private Core.Services.ConversationPersistenceService CreatePersistenceService(string relativeFilePath, string? workingDirectory = null)
+        {
+            Core.Services.ConversationPersistenceService persistenceService;
+
+            // For workspace-level conversations (desktop-conversation-state.json), use centralized path
+            // For project-level conversations, use the project's .automaton folder
+            if (relativeFilePath == "desktop-conversation-state.json" && 
+                (workingDirectory == null || workingDirectory == _workingDirectory))
+            {
+                // Workspace session - use centralized path from AutomatonPaths
+                persistenceService = new Core.Services.ConversationPersistenceService();
+            }
+            else
+            {
+                // Project session - use project-specific path
+                // Pass the sessionKey as stateId to uniquely identify each thread in SQLite
+                // This ensures each thread's conversation is stored separately
+                persistenceService = new Core.Services.ConversationPersistenceService(relativeFilePath, workingDirectory ?? _workingDirectory);
+            }
+
+            persistenceService.OnStateSaved += OnConversationStateSaved;
+            return persistenceService;
+        }
+
+}

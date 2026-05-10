@@ -1,0 +1,710 @@
+﻿using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Automaton.Core.Models;
+
+public enum GoalStatus
+{
+    Backlog = 0,
+    Active = 1,
+    Completed = 2,
+    Blocked = 3,
+    Cancelled = 4
+}
+
+public static class ConnectionMessageTypes
+{
+    public const string RegisterHello = "register_hello";
+    public const string AuthChallenge = "auth_challenge";
+    public const string AuthResponse = "auth_response";
+    public const string RegisterAck = "register_ack";
+    public const string TopologySnapshot = "topology_snapshot";
+    public const string TreeSnapshot = "tree_snapshot";
+    public const string ConversationUpdated = "conversation_updated";
+    public const string SessionOpen = "session_open";
+    public const string SessionOpened = "session_opened";
+    public const string SessionInput = "session_input";
+    public const string SessionEvent = "session_event";
+    public const string SessionCancel = "session_cancel";
+    public const string SessionClose = "session_close";
+    public const string Ping = "ping";
+    public const string Pong = "pong";
+    public const string Error = "error";
+
+    // Tree operation commands
+    public const string ProjectAdd = "project_add";
+    public const string ProjectRemove = "project_remove";
+    public const string ProjectRename = "project_rename";
+    public const string ProjectClone = "project_clone";
+    public const string ThreadAdd = "thread_add";
+    public const string ThreadRemove = "thread_remove";
+    public const string ThreadRename = "thread_rename";
+    public const string ThreadClone = "thread_clone";
+    public const string ThreadSetAutomation = "thread_set_automation";
+    public const string ConversationCompact = "conversation_compact";
+    public const string ConversationSetPermissionMode = "conversation_set_permission_mode";
+
+    // Goal operation commands
+    public const string GoalAdd = "goal_add";
+    public const string GoalUpdate = "goal_update";
+    public const string GoalDelete = "goal_delete";
+    public const string GoalMove = "goal_move";
+    public const string GoalSnapshot = "goal_snapshot";
+
+    // Screen viewing commands
+    public const string ScreenViewRequest = "screen_view_request";
+    public const string ScreenViewAccept = "screen_view_accept";
+    public const string ScreenViewReject = "screen_view_reject";
+    public const string ScreenViewStop = "screen_view_stop";
+    public const string ScreenViewFrame = "screen_view_frame";
+    public const string ScreenViewInput = "screen_view_input";
+
+    // Provider share commands
+    public const string ProviderShare = "provider_share";
+    public const string ProviderShareResult = "provider_share_result";
+}
+
+public sealed class ConnectionEnvelope
+{
+    [JsonPropertyName("v")]
+    public int Version { get; set; } = 1;
+
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = string.Empty;
+
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+
+    [JsonPropertyName("sourceDeviceId")]
+    public string SourceDeviceId { get; set; } = string.Empty;
+
+    [JsonPropertyName("targetDeviceId")]
+    public string? TargetDeviceId { get; set; }
+
+    [JsonPropertyName("sessionId")]
+    public string? SessionId { get; set; }
+
+    [JsonPropertyName("replyTo")]
+    public string? ReplyTo { get; set; }
+
+    [JsonPropertyName("tsUtc")]
+    public DateTime TsUtc { get; set; } = DateTime.UtcNow;
+
+    [JsonPropertyName("body")]
+    public JsonElement Body { get; set; }
+}
+
+public sealed class RegisterHelloBody
+{
+    [JsonPropertyName("deviceName")]
+    public string DeviceName { get; set; } = string.Empty;
+
+    [JsonPropertyName("platform")]
+    public string Platform { get; set; } = string.Empty;
+
+    [JsonPropertyName("role")]
+    public string Role { get; set; } = string.Empty;
+
+    [JsonPropertyName("appVersion")]
+    public string AppVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("capabilities")]
+    public string[] Capabilities { get; set; } = [];
+}
+
+public sealed class AuthChallengeBody
+{
+    [JsonPropertyName("nonce")]
+    public string Nonce { get; set; } = string.Empty;
+
+    [JsonPropertyName("algorithm")]
+    public string Algorithm { get; set; } = "HMACSHA256";
+}
+
+public sealed class AuthResponseBody
+{
+    [JsonPropertyName("timestampUtc")]
+    public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+
+    [JsonPropertyName("signature")]
+    public string Signature { get; set; } = string.Empty;
+}
+
+public sealed class RegisterAckBody
+{
+    [JsonPropertyName("masterDeviceId")]
+    public string MasterDeviceId { get; set; } = string.Empty;
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class TopologySnapshotBody
+{
+    [JsonPropertyName("masterDeviceId")]
+    public string MasterDeviceId { get; set; } = string.Empty;
+
+    [JsonPropertyName("devices")]
+    public List<ConnectedDeviceInfo> Devices { get; set; } = [];
+}
+
+public sealed class ErrorBody
+{
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class SessionOpenBody
+{
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = "interactive";
+
+    [JsonPropertyName("title")]
+    public string? Title { get; set; }
+}
+
+public sealed class SessionOpenedBody
+{
+    [JsonPropertyName("accepted")]
+    public bool Accepted { get; set; } = true;
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class SessionInputBody
+{
+    public const string KindText = "text";
+    public const string KindConversationGet = "conversation_get";
+    public const string KindConversationSend = "conversation_send";
+    public const string KindConversationSendStreaming = "conversation_send_streaming";
+    public const string KindConversationConfigure = "conversation_configure";
+    public const string KindConversationClear = "conversation_clear";
+
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = KindText;
+
+    [JsonPropertyName("text")]
+    public string? Text { get; set; }
+
+    [JsonPropertyName("stateId")]
+    public string? StateId { get; set; }
+
+    [JsonPropertyName("displayName")]
+    public string? DisplayName { get; set; }
+
+    [JsonPropertyName("fallbackWorkingDirectory")]
+    public string? FallbackWorkingDirectory { get; set; }
+
+    [JsonPropertyName("userMessage")]
+    public string? UserMessage { get; set; }
+
+    [JsonPropertyName("systemPrompt")]
+    public string? SystemPrompt { get; set; }
+
+    [JsonPropertyName("useRolesEnabled")]
+    public bool? UseRolesEnabled { get; set; }
+
+    [JsonPropertyName("showThinkingEnabled")]
+    public bool? ShowThinkingEnabled { get; set; }
+
+    [JsonPropertyName("showToolCallsEnabled")]
+    public bool? ShowToolCallsEnabled { get; set; }
+
+    [JsonPropertyName("collapseThinkingEnabled")]
+    public bool? CollapseThinkingEnabled { get; set; }
+
+    [JsonPropertyName("collapseToolCallsEnabled")]
+    public bool? CollapseToolCallsEnabled { get; set; }
+
+    [JsonPropertyName("selectedProviderKey")]
+    public string? SelectedProviderKey { get; set; }
+
+    [JsonPropertyName("selectedModelId")]
+    public string? SelectedModelId { get; set; }
+
+    /// <summary>
+    /// When set for <c>KindConversationGet</c>, the server returns only the latest <c>MaxMessages</c> messages
+    /// and signals via <see cref="RemoteConversationTranscript.HasMore"/> whether older messages exist.
+    /// </summary>
+    [JsonPropertyName("maxMessages")]
+    public int? MaxMessages { get; set; }
+}
+
+public sealed class SessionEventBody
+{
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = "output";
+
+    [JsonPropertyName("stream")]
+    public string? Stream { get; set; }
+
+    [JsonPropertyName("chunk")]
+    public string? Chunk { get; set; }
+
+    [JsonPropertyName("seq")]
+    public int Seq { get; set; }
+}
+
+public sealed class SessionCancelBody
+{
+    [JsonPropertyName("requestId")]
+    public string RequestId { get; set; } = string.Empty;
+}
+
+public sealed class TreeSnapshotBody
+{
+    [JsonPropertyName("sequence")]
+    public long Sequence { get; set; }
+
+    [JsonPropertyName("snapshot")]
+    public RemoteTreeSnapshot Snapshot { get; set; } = new();
+}
+
+public sealed class ConversationUpdatedBody
+{
+    [JsonPropertyName("revision")]
+    public long Revision { get; set; }
+
+    [JsonPropertyName("stateId")]
+    public string StateId { get; set; } = string.Empty;
+
+    [JsonPropertyName("displayName")]
+    public string DisplayName { get; set; } = string.Empty;
+
+    [JsonPropertyName("lastSavedAt")]
+    public string LastSavedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("messages")]
+    public List<Core.Interfaces.Message> Messages { get; set; } = new();
+
+    [JsonPropertyName("isProcessing")]
+    public bool? IsProcessing { get; set; }
+
+    [JsonPropertyName("statusText")]
+    public string? StatusText { get; set; }
+
+    [JsonPropertyName("streamingMessageId")]
+    public string? StreamingMessageId { get; set; }
+
+    [JsonPropertyName("streamingRole")]
+    public string? StreamingRole { get; set; }
+
+    [JsonPropertyName("streamingContent")]
+    public string? StreamingContent { get; set; }
+
+    [JsonPropertyName("streamingDelta")]
+    public string? StreamingDelta { get; set; }
+
+    [JsonPropertyName("isStreamingFinal")]
+    public bool? IsStreamingFinal { get; set; }
+}
+
+// Tree operation body classes
+
+public sealed class ProjectAddBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("path")]
+    public string Path { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+}
+
+public sealed class ProjectRemoveBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+}
+
+public sealed class ProjectRenameBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("newName")]
+    public string NewName { get; set; } = string.Empty;
+}
+
+public sealed class ProjectCloneBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("newName")]
+    public string NewName { get; set; } = string.Empty;
+}
+
+public sealed class ThreadAddBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+}
+
+public sealed class ThreadRemoveBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("threadId")]
+    public string ThreadId { get; set; } = string.Empty;
+}
+
+public sealed class ThreadRenameBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("threadId")]
+    public string ThreadId { get; set; } = string.Empty;
+
+    [JsonPropertyName("newName")]
+    public string NewName { get; set; } = string.Empty;
+}
+
+public sealed class ThreadCloneBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("threadId")]
+    public string ThreadId { get; set; } = string.Empty;
+
+    [JsonPropertyName("newName")]
+    public string NewName { get; set; } = string.Empty;
+}
+
+public sealed class ThreadSetAutomationBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("threadId")]
+    public string ThreadId { get; set; } = string.Empty;
+
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; }
+}
+
+public sealed class ConversationCompactBody
+{
+    [JsonPropertyName("stateId")]
+    public string StateId { get; set; } = string.Empty;
+}
+
+public sealed class ConversationSetPermissionModeBody
+{
+    [JsonPropertyName("stateId")]
+    public string StateId { get; set; } = string.Empty;
+
+    [JsonPropertyName("fullPermissionMode")]
+    public bool FullPermissionMode { get; set; }
+}
+
+public sealed class RemotePermissionRequestBody
+{
+    [JsonPropertyName("requestId")]
+    public string RequestId { get; set; } = string.Empty;
+
+    [JsonPropertyName("request")]
+    public Automaton.Core.Interfaces.PermissionRequest Request { get; set; } = new();
+}
+
+public sealed class RemotePermissionResponseBody
+{
+    [JsonPropertyName("requestId")]
+    public string RequestId { get; set; } = string.Empty;
+
+    [JsonPropertyName("granted")]
+    public bool Granted { get; set; }
+}
+
+public sealed class OperationResultBody
+{
+    [JsonPropertyName("success")]
+    public bool Success { get; set; }
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+
+    [JsonPropertyName("data")]
+    public string? Data { get; set; }
+}
+
+public sealed class GoalAddBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("goalId")]
+    public string GoalId { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("workingFolder")]
+    public string? WorkingFolder { get; set; }
+
+    [JsonPropertyName("successCriteria")]
+    public List<string> SuccessCriteria { get; set; } = new();
+
+    [JsonPropertyName("milestones")]
+    public List<GoalMilestoneBody> Milestones { get; set; } = new();
+
+    [JsonPropertyName("plan")]
+    public List<string> Plan { get; set; } = new();
+
+    [JsonPropertyName("downloadedDocs")]
+    public List<GoalDownloadedDocBody> DownloadedDocs { get; set; } = new();
+}
+
+public sealed class GoalDownloadedDocBody
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    [JsonPropertyName("sourceUrl")]
+    public string SourceUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("relativePath")]
+    public string RelativePath { get; set; } = string.Empty;
+
+    [JsonPropertyName("contentType")]
+    public string? ContentType { get; set; }
+
+    [JsonPropertyName("summary")]
+    public string? Summary { get; set; }
+
+    [JsonPropertyName("fetchedAt")]
+    public string FetchedAt { get; set; } = string.Empty;
+}
+
+public sealed class GoalMilestoneBody
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("criteria")]
+    public List<string> Criteria { get; set; } = new();
+
+    [JsonPropertyName("dependsOn")]
+    public List<string> DependsOn { get; set; } = new();
+}
+
+public sealed class GoalUpdateBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("goalId")]
+    public string GoalId { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string? Description { get; set; }
+
+    [JsonPropertyName("workingFolder")]
+    public string? WorkingFolder { get; set; }
+
+    [JsonPropertyName("successCriteria")]
+    public List<string>? SuccessCriteria { get; set; }
+
+    [JsonPropertyName("milestones")]
+    public List<GoalMilestoneBody>? Milestones { get; set; }
+
+    [JsonPropertyName("plan")]
+    public List<string>? Plan { get; set; }
+
+    [JsonPropertyName("downloadedDocs")]
+    public List<GoalDownloadedDocBody>? DownloadedDocs { get; set; }
+
+    [JsonPropertyName("status")]
+    public string? Status { get; set; }
+}
+
+public sealed class GoalDeleteBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("goalId")]
+    public string GoalId { get; set; } = string.Empty;
+}
+
+public sealed class GoalMoveBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("goalId")]
+    public string GoalId { get; set; } = string.Empty;
+
+    [JsonPropertyName("newStatus")]
+    public string NewStatus { get; set; } = string.Empty;
+}
+
+public sealed class GoalSnapshotBody
+{
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("goals")]
+    public List<ProjectGoalBody> Goals { get; set; } = new();
+}
+
+public sealed class ProjectGoalBody
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("workingFolder")]
+    public string? WorkingFolder { get; set; }
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("successCriteria")]
+    public List<string> SuccessCriteria { get; set; } = new();
+
+    [JsonPropertyName("milestones")]
+    public List<GoalMilestoneBody> Milestones { get; set; } = new();
+
+    [JsonPropertyName("plan")]
+    public List<string> Plan { get; set; } = new();
+
+    [JsonPropertyName("downloadedDocs")]
+    public List<GoalDownloadedDocBody> DownloadedDocs { get; set; } = new();
+
+    [JsonPropertyName("createdAt")]
+    public string CreatedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("updatedAt")]
+    public string UpdatedAt { get; set; } = string.Empty;
+}
+
+// Screen viewing body classes
+
+public sealed class ScreenViewRequestBody
+{
+    [JsonPropertyName("width")]
+    public int Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public int Height { get; set; }
+
+    [JsonPropertyName("compressQuality")]
+    public int CompressQuality { get; set; } = 75;
+}
+
+public sealed class ScreenViewAcceptBody
+{
+    [JsonPropertyName("width")]
+    public int Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public int Height { get; set; }
+
+    [JsonPropertyName("pixelFormat")]
+    public string PixelFormat { get; set; } = "RGB32";
+}
+
+public sealed class ScreenViewRejectBody
+{
+    [JsonPropertyName("reason")]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public sealed class ScreenViewFrameBody
+{
+    [JsonPropertyName("seq")]
+    public int Sequence { get; set; }
+
+    [JsonPropertyName("timestampUtc")]
+    public long TimestampUtc { get; set; }
+
+    [JsonPropertyName("jpegLength")]
+    public int JpegLength { get; set; }
+}
+
+public sealed class ScreenViewInputBody
+{
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = string.Empty;
+
+    [JsonPropertyName("x")]
+    public int X { get; set; }
+
+    [JsonPropertyName("y")]
+    public int Y { get; set; }
+
+    [JsonPropertyName("buttons")]
+    public int Buttons { get; set; }
+
+    [JsonPropertyName("keysym")]
+    public uint Keysym { get; set; }
+
+    [JsonPropertyName("pressed")]
+    public bool Pressed { get; set; }
+}
+
+public sealed class ProviderShareBody
+{
+    [JsonPropertyName("providerKey")]
+    public string ProviderKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("providerConfig")]
+    public ProviderConfig ProviderConfig { get; set; } = new();
+}
+
+public sealed class ProviderShareResultBody
+{
+    [JsonPropertyName("providerKey")]
+    public string ProviderKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("success")]
+    public bool Success { get; set; }
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+
+    [JsonPropertyName("deviceId")]
+    public string DeviceId { get; set; } = string.Empty;
+
+    [JsonPropertyName("deviceName")]
+    public string DeviceName { get; set; } = string.Empty;
+}
+
+// Event argument classes for provider sharing
+public sealed class ProviderShareEventArgs : EventArgs
+{
+    public string ProviderKey { get; init; } = string.Empty;
+    public string ProviderName { get; init; } = string.Empty;
+    public int RecipientCount { get; init; }
+}
+
+public sealed class ProviderShareReceivedEventArgs : EventArgs
+{
+    public string SourceDeviceId { get; init; } = string.Empty;
+    public string SourceDeviceName { get; init; } = string.Empty;
+    public string ProviderKey { get; init; } = string.Empty;
+    public string ProviderName { get; init; } = string.Empty;
+    public bool WasImported { get; init; }
+    public string Message { get; init; } = string.Empty;
+}

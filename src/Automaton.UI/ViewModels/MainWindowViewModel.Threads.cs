@@ -1,0 +1,1299 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class MainWindowViewModel
+{
+    // ============================================================================
+    // THREAD CONTEXT MENU COMMANDS
+    // ============================================================================
+
+        /// <summary>
+        /// Shows the rename dialog for a thread and renames it if confirmed
+        /// </summary>
+        private async Task RenameThreadAsync(RenameThreadDialogViewModel? dialogViewModel)
+        {
+            if (dialogViewModel == null || string.IsNullOrWhiteSpace(dialogViewModel.ThreadName))
+            {
+                return;
+            }
+
+            var menuItem = dialogViewModel.MenuItem;
+            if (menuItem?.Thread == null || menuItem.Project == null)
+            {
+                return;
+            }
+
+            var thread = menuItem.Thread;
+            var project = menuItem.Project;
+
+            // Update the thread name
+            thread.Name = dialogViewModel.ThreadName.Trim();
+            thread.LastModifiedAt = DateTime.UtcNow;
+            project.LastModifiedAt = DateTime.UtcNow;
+
+            // Update the menu item label to reflect the new name
+            menuItem.Label = thread.Name;
+
+            // Persist changes
+            if (ProjectsViewModel != null)
+            {
+                await ProjectsViewModel.PersistAsync();
+            }
+
+            // Broadcast rename to remote devices
+            if (_serviceProvider != null)
+            {
+                var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                remoteSessionService.SendThreadRename(project.Id, thread.Id, thread.Name);
+            }
+
+            AutomatonDebug.Log($"[MainWindowViewModel] Renamed thread to: {thread.Name}");
+        }
+
+        /// <summary>
+        /// Clones a chat thread
+        /// </summary>
+        private async Task CloneThreadAsync(MenuItemModel? menuItem)
+        {
+            if (menuItem?.Thread == null || menuItem.Project == null)
+            {
+                return;
+            }
+
+            var sourceThread = menuItem.Thread;
+            var project = menuItem.Project;
+
+            // Create the new state file path
+            var newThreadId = Guid.NewGuid().ToString();
+            var newStateFilePath = System.IO.Path.Combine("projects", project.Id, $"{newThreadId}.json");
+
+            // Create a new thread
+            var newThread = ChatThread.CreateNew(newStateFilePath);
+            newThread.Id = newThreadId;
+            newThread.Name = $"{sourceThread.Name} (Copy)";
+
+            // Copy conversation state from source thread if it exists
+            if (!string.IsNullOrEmpty(sourceThread.StateFilePath))
+            {
+                var sourceStatePath = System.IO.Path.Combine(_workingDirectory, ".automaton", sourceThread.StateFilePath);
+                var newStatePath = System.IO.Path.Combine(_workingDirectory, ".automaton", newThread.StateFilePath);
+
+                if (System.IO.File.Exists(sourceStatePath))
+                {
+                    await Task.Run(() =>
+                    {
+                        var directory = System.IO.Path.GetDirectoryName(newStatePath);
+                        if (!string.IsNullOrEmpty(directory) && !System.IO.Directory.Exists(directory))
+                        {
+                            System.IO.Directory.CreateDirectory(directory);
+                        }
+
+                        System.IO.File.Copy(sourceStatePath, newStatePath, overwrite: false);
+                    });
+                    AutomatonDebug.Log($"[MainWindowViewModel] Copied conversation state from {sourceStatePath} to {newStatePath}");
+                }
+            }
+
+            // Add the new thread to the project
+            project.Threads.Add(newThread);
+            project.ActiveThread = newThread;
+            project.LastModifiedAt = DateTime.UtcNow;
+
+            // Persist changes
+            if (ProjectsViewModel != null)
+            {
+                await ProjectsViewModel.PersistAsync();
+            }
+
+            // Broadcast clone to remote devices
+            if (_serviceProvider != null)
+            {
+                var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                remoteSessionService.SendThreadClone(project.Id, sourceThread.Id, newThread.Name);
+            }
+
+            AutomatonDebug.Log($"[MainWindowViewModel] Cloned thread '{sourceThread.Name}' to '{newThread.Name}'");
+
+            // Switch to the newly cloned thread
+            await SwitchToProjectThreadAsync(project, newThread);
+        }
+
+        /// <summary>
+        /// Deletes a chat thread
+        /// </summary>
+        private async Task DeleteThreadAsync(MenuItemModel? menuItem)
+        {
+            if (menuItem?.Thread == null || menuItem.Project == null)
+            {
+                return;
+            }
+
+            var thread = menuItem.Thread;
+            var project = menuItem.Project;
+            var threadName = thread.Name;
+            var wasSelected = ReferenceEquals(SelectedMenuItem?.Thread, thread);
+
+            AutomatonDebug.Log($"[DeleteThreadAsync] Entry: thread={threadName}, threadId={thread.Id}, project={project.Name}, projectId={project.Id}, wasSelected={wasSelected}, project.Threads.Count={project.Threads.Count}");
+
+            // If this is the currently active thread, switch away first
+            if (_activeChatThread == thread)
+            {
+                await SwitchToWelcomeAsync();
+            }
+
+            // Remove the thread from the project
+            project.RemoveThread(thread);
+            AutomatonDebug.Log($"[DeleteThreadAsync] After RemoveThread: project.Threads.Count={project.Threads.Count}, remaining threads: [{string.Join(", ", project.Threads.Select(t => t.Id))}]");
+
+            project.LastModifiedAt = DateTime.UtcNow;
+
+            // Delete the thread state file
+            if (!string.IsNullOrEmpty(thread.StateFilePath))
+            {
+                var statePath = System.IO.Path.Combine(_workingDirectory, ".automaton", thread.StateFilePath);
+                if (System.IO.File.Exists(statePath))
+                {
+                    await Task.Run(() => System.IO.File.Delete(statePath));
+                    AutomatonDebug.Log($"[MainWindowViewModel] Deleted thread state file: {statePath}");
+                }
+            }
+
+            // Persist changes
+            if (ProjectsViewModel != null)
+            {
+                await ProjectsViewModel.PersistAsync();
+            }
+
+            // Rebuild the projects menu to reflect the deleted thread
+            AutomatonDebug.Log($"[DeleteThreadAsync] About to call RebuildProjectsMenu, ProjectsViewModel.Projects.Count={ProjectsViewModel?.Projects.Count ?? -1}");
+            RebuildProjectsMenu();
+            AutomatonDebug.Log($"[DeleteThreadAsync] After RebuildProjectsMenu: MenuItems.Count={MenuItems.Count}, _projectsMenuItem.Children.Count={_projectsMenuItem.Children.Count}");
+
+            // If the deleted thread was selected, switch to Welcome
+            if (wasSelected || ReferenceEquals(SelectedMenuItem?.Thread, thread))
+            {
+                SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+            }
+
+            // Broadcast delete to remote devices
+            if (_serviceProvider != null)
+            {
+                var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                remoteSessionService.SendThreadRemove(project.Id, thread.Id);
+            }
+
+            AutomatonDebug.Log($"[MainWindowViewModel] Deleted thread: {threadName}");
+        }
+
+        private async Task SwitchToRemoteConversationAsync(ConnectedDeviceInfo device, string threadId, string threadLabel)
+        {
+            if (_currentChatSession != null && !_currentChatSession.IsRemoteConversation)
+            {
+                await SaveConversationStateAsync(_currentChatSession, updateMetadata: false);
+            }
+
+            _activeProject = null;
+            _activeChatThread = null;
+            IsProjectThreadActive = false;
+            SetActiveThreadAutomationToggle(false);
+
+            var sessionKey = GetRemoteConversationSessionKey(device, threadId);
+            var session = GetOrCreateSession(sessionKey, _workingDirectory, $"remote-{device.DeviceId}-{threadId}.json");
+            session.IsRemoteConversation = true;
+            session.RemoteDevice = device;
+            session.RemoteThreadId = threadId;
+            session.RemoteThreadLabel = threadLabel;
+
+            SetCurrentSession(session);
+
+            ActiveProjectName = device.DeviceName;
+            ActiveThreadName = threadLabel;
+            ActiveConversationPath = session.RemoteDirectory ?? $"Remote via {device.DeviceName}";
+            UpdateSessionStatus(session, $"Remote conversation: {device.DeviceName} / {threadLabel}", session.IsProcessing);
+            ContextUsage = "Remote conversation";
+            session.ContextUsage = ContextUsage;
+
+            if (!(session.IsLoaded && session.IsProcessing))
+            {
+                await LoadConversationTranscriptAsync(session, threadLabel);
+            }
+        }
+
+        private void SetRemotePagingState(ChatSessionState session, int loadedCount, int totalCount, bool hasMore)
+        {
+            totalCount = Math.Max(0, totalCount);
+            loadedCount = Math.Clamp(loadedCount, 0, totalCount);
+
+            session.RemoteTotalMessageCount = totalCount;
+            session.RemoteLoadedCount = loadedCount;
+            session.HasOlderMessages = hasMore && loadedCount < totalCount;
+            session.OlderMessageDisplayText = session.HasOlderMessages
+                ? $"⬆ Showing latest {loadedCount} of {totalCount} — tap to load {OlderMessagesBatchSize} more"
+                : null;
+
+            NotifyRemotePagingStateChangedIfCurrent(session);
+        }
+
+        private void ResetRemotePagingState(ChatSessionState session)
+        {
+            session.RemoteTotalMessageCount = 0;
+            session.RemoteLoadedCount = 0;
+            session.HasOlderMessages = false;
+            session.OlderMessageDisplayText = null;
+
+            NotifyRemotePagingStateChangedIfCurrent(session);
+        }
+
+        private void ResetConversationScrollState(ChatSessionState session)
+        {
+            session.ScrollOffsetY = 0;
+            session.IsAtBottom = true;
+            session.ShowScrollArrow = false;
+            session.ShowScrollUpArrow = false;
+
+            if (!ReferenceEquals(session, _currentChatSession))
+            {
+                return;
+            }
+
+            IsAtBottom = true;
+            ShowScrollArrow = false;
+            ShowScrollUpArrow = false;
+            OnPropertyChanged(nameof(CurrentSessionScrollOffsetY));
+        }
+
+        private void NotifyRemotePagingStateChangedIfCurrent(ChatSessionState session)
+        {
+            if (!ReferenceEquals(session, _currentChatSession))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(HasOlderMessages));
+            OnPropertyChanged(nameof(OlderMessageDisplayText));
+        }
+
+        private async Task<bool> LoadConversationTranscriptAsync(
+            ChatSessionState session,
+            string threadLabel,
+            bool silent = false,
+            bool forceRefresh = false,
+            bool suppressLoadingDialog = false,
+            bool preserveVisibleMessages = false,
+            long minimumRevision = 0)
+        {
+            if (_serviceProvider == null)
+            {
+                return false;
+            }
+
+            if (!forceRefresh && session.IsLoaded && !session.IsRemoteConversation)
+            {
+                return true;
+            }
+
+            var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+            var target = GetConversationRoute(session);
+            if (!silent)
+            {
+                UpdateSessionStatus(session, $"Loading conversation from {target.DeviceName}...", true);
+            }
+
+            try
+            {
+                using var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                var maxMessages = preserveVisibleMessages && session.RemoteLoadedCount > 0
+                    ? Math.Max(DefaultMaxMessagesOnLoad, session.RemoteLoadedCount + OlderMessagesBatchSize)
+                    : DefaultMaxMessagesOnLoad;
+
+                var result = await remoteSessionService.QueryAsync(
+                    target.DeviceId,
+                    target.DeviceName,
+                    new SessionInputBody
+                    {
+                        Kind = SessionInputBody.KindConversationGet,
+                        StateId = GetConversationStateId(session),
+                        DisplayName = threadLabel,
+                        MaxMessages = maxMessages
+                    },
+                    recordInSession: false,
+                    cancellationToken: cancellationTokenSource.Token);
+
+                if (!result.Success)
+                {
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage(result.Output)]);
+                    });
+                    UpdateSessionStatus(session, result.Output, false);
+                    return false;
+                }
+
+                var transcript = await Task.Run(() => JsonSerializer.Deserialize<RemoteConversationTranscript>(result.Output));
+                if (transcript == null)
+                {
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage("Remote conversation payload was empty.")]);
+                    });
+                    UpdateSessionStatus(session, "Remote conversation payload was empty.", false);
+                    return false;
+                }
+
+                if (!IsRemoteConversationTranscriptCurrent(session, transcript, minimumRevision))
+                {
+                    AutomatonDebug.Log($"[REMOTECHAT] LoadConversationTranscriptAsync: Ignoring stale transcript revision={transcript.Revision}, minimumRevision={minimumRevision}");
+                    return false;
+                }
+
+                var totalCount = transcript.TotalMessageCount ?? transcript.Messages.Count;
+                var showLoadingDialog = !suppressLoadingDialog && transcript.Messages.Count >= LargeConversationLoadMessageThreshold;
+                if (showLoadingDialog)
+                {
+                    int? firstIndex = transcript.HasMore ? (totalCount - transcript.Messages.Count + 1) : 1;
+                    await BeginConversationLoadingNotificationAsync(
+                        threadLabel,
+                        messageCount: transcript.Messages.Count,
+                        totalMessageCount: totalCount,
+                        firstMessageIndex: firstIndex);
+                    await Task.Delay(75);
+                }
+
+                try
+                {
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        ApplyRemoteTranscriptToSession(session, transcript, threadLabel, preserveVisibleMessages);
+                    });
+                }
+                finally
+                {
+                    if (showLoadingDialog)
+                    {
+                        CloseCompactionNotification();
+                    }
+                }
+
+                session.IsLoaded = true;
+                if (!silent)
+                {
+                    UpdateSessionStatus(session, $"Chatting with {target.DeviceName}", false);
+                }
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                if (!silent)
+                {
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage("Timed out loading conversation.")]);
+                    });
+                    UpdateSessionStatus(session, "Timed out loading conversation.", false);
+                }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (!silent)
+                {
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage($"Failed to load conversation: {ex.Message}")]);
+                    });
+                    UpdateSessionStatus(session, $"Failed to load conversation: {ex.Message}", false);
+                }
+                return false;
+            }
+        }
+
+        private async Task LoadOlderMessagesAsync()
+        {
+            var session = _currentChatSession;
+            if (session == null || !session.HasOlderMessages || _serviceProvider == null)
+            {
+                return;
+            }
+
+            var threadLabel = ActiveThreadName;
+            UpdateSessionStatus(session, "Loading older messages...", true);
+
+            try
+            {
+                using var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                var target = GetConversationRoute(session);
+                var totalCount = session.RemoteTotalMessageCount;
+                var currentLoaded = session.RemoteLoadedCount;
+
+                // Compute next batch: load another batch of messages, or all remaining if this is the last batch
+                var nextBatchSize = currentLoaded + OlderMessagesBatchSize;
+                int? maxMessages = nextBatchSize >= totalCount ? null : nextBatchSize;
+
+                // Show loading notification with range info
+                var firstIndex = totalCount - currentLoaded - OlderMessagesBatchSize + 1;
+                if (firstIndex < 1) firstIndex = 1;
+                var loadingCount = maxMessages.HasValue ? OlderMessagesBatchSize : (totalCount - currentLoaded);
+                await BeginConversationLoadingNotificationAsync(
+                    threadLabel,
+                    messageCount: loadingCount,
+                    totalMessageCount: totalCount,
+                    firstMessageIndex: firstIndex);
+                await Task.Delay(75);
+
+                try
+                {
+                    var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                    var result = await remoteSessionService.QueryAsync(
+                        target.DeviceId,
+                        target.DeviceName,
+                        new SessionInputBody
+                        {
+                            Kind = SessionInputBody.KindConversationGet,
+                            StateId = GetConversationStateId(session),
+                            DisplayName = threadLabel,
+                            MaxMessages = maxMessages
+                        },
+                        recordInSession: false,
+                        cancellationToken: cancellationTokenSource.Token);
+
+                    if (!result.Success)
+                    {
+                        UpdateSessionStatus(session, $"Failed to load older messages: {result.Output}", false);
+                        return;
+                    }
+
+                    var transcript = await Task.Run(() => JsonSerializer.Deserialize<RemoteConversationTranscript>(result.Output));
+                    if (transcript == null)
+                    {
+                        UpdateSessionStatus(session, "Failed to load older messages: empty response", false);
+                        return;
+                    }
+
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        ApplyRemoteTranscriptToSession(session, transcript, threadLabel);
+                    });
+
+                    session.IsLoaded = true;
+                    UpdateSessionStatus(session, $"Chatting with {target.DeviceName}", false);
+                }
+                finally
+                {
+                    CloseCompactionNotification();
+                }
+            }
+            catch (Exception ex)
+            {
+                UpdateSessionStatus(session, $"Failed to load older messages: {ex.Message}", false);
+            }
+        }
+
+        private async Task SendProtocolConversationMessageAsync(ChatSessionState session, string? queuedUserMessage = null)
+        {
+            if (_serviceProvider == null)
+            {
+                return;
+            }
+
+            var isQueuedMessage = queuedUserMessage != null;
+            var userMessage = (queuedUserMessage ?? InputText).Trim();
+            if (string.IsNullOrWhiteSpace(userMessage))
+            {
+                return;
+            }
+
+            if (!isQueuedMessage)
+            {
+                RecordInputHistory(userMessage);
+                InputText = string.Empty;
+            }
+
+            if (session.IsProcessing)
+            {
+                if (!isQueuedMessage)
+                {
+                    QueueUserInput(session, userMessage);
+                }
+
+                return;
+            }
+
+            session.Messages.Add(ChatMessage.UserMessage(userMessage));
+            if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+            {
+                OnRequestScrollToBottom();
+            }
+
+            var target = GetConversationRoute(session);
+            UpdateSessionStatus(session, $"Sending message to {target.DeviceName}...", true);
+            OnPropertyChanged(nameof(CanSend));
+            OnPropertyChanged(nameof(CanStopGeneration));
+            _sendMessageCommand?.NotifyCanExecuteChanged();
+            _stopGenerationCommand?.NotifyCanExecuteChanged();
+
+            using var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+            AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Starting remote conversation, 20-min timeout, session={session.Key}");
+
+            try
+            {
+                var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                session.GenerationCancellation = cancellationTokenSource;
+                if (ReferenceEquals(session, _currentChatSession))
+                {
+                    _generationCancellation = cancellationTokenSource;
+                }
+
+                OnPropertyChanged(nameof(CanStopGeneration));
+                _stopGenerationCommand?.NotifyCanExecuteChanged();
+
+                // Track streaming state
+                ChatMessage? streamingMessage = null;
+                var bufferedAssistantText = new StringBuilder();
+
+                var result = await remoteSessionService.QueryStreamingAsync(
+                    target.DeviceId,
+                    target.DeviceName,
+                    new SessionInputBody
+                    {
+                        Kind = SessionInputBody.KindConversationSendStreaming,
+                        StateId = GetConversationStateId(session),
+                        DisplayName = GetConversationDisplayName(session),
+                        FallbackWorkingDirectory = GetConversationFallbackWorkingDirectory(session),
+                        UserMessage = userMessage,
+                        SystemPrompt = GetSystemPrompt(_activeProject),
+                        UseRolesEnabled = session.UseRolesEnabled,
+                        ShowThinkingEnabled = session.ShowThinkingEnabled,
+                        ShowToolCallsEnabled = session.ShowToolCallsEnabled,
+                        SelectedProviderKey = session.SelectedProviderKey ?? string.Empty,
+                        SelectedModelId = session.SelectedModelId ?? string.Empty
+                    },
+                    onTextDelta: CreateStreamingDeltaHandler(bufferedAssistantText, delta =>
+                    {
+                        var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
+                        assistantMessage.AppendStreamingContent(delta);
+
+                        if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        {
+                            OnRequestScrollToBottom();
+                        }
+                    }),
+                    onEvent: sessionEvent =>
+                    {
+                        AutomatonDebug.Log("[SESSIONEVENT]: Processing Event: " + sessionEvent.Stream);
+                        if (string.Equals(sessionEvent.Stream, "permission_request", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _ = HandleRemotePermissionRequestAsync(target.DeviceId, sessionEvent);
+                            return;
+                        }
+
+                        if (string.Equals(sessionEvent.Stream, "compaction_started", StringComparison.OrdinalIgnoreCase))
+                        {
+                            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                            {
+                                BeginCompactionNotificationDialog();
+                            });
+                            return;
+                        }
+
+                        if (string.Equals(sessionEvent.Stream, "compaction_completed", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var streamEvent = JsonSerializer.Deserialize<RemoteConversationStreamEvent>(sessionEvent.Chunk ?? "{}");
+                            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                            {
+                                ShowCompactionNotificationDialog(
+                                    streamEvent?.EstimatedTokens ?? 0,
+                                    streamEvent?.TriggerTokens ?? 0);
+                            });
+                            return;
+                        }
+
+                        if (!string.Equals(sessionEvent.Kind, "output", StringComparison.OrdinalIgnoreCase) ||
+                            string.IsNullOrWhiteSpace(sessionEvent.Stream) ||
+                            (!sessionEvent.Stream.StartsWith("tool_call_", StringComparison.OrdinalIgnoreCase) &&
+                             !string.Equals(sessionEvent.Stream, "assistant_response_rejected", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            return;
+                        }
+
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                        {
+                            ApplyRemoteStreamingSessionEvent(session, sessionEvent, bufferedAssistantText, ref streamingMessage);
+
+                            if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                            {
+                                OnRequestScrollToBottom();
+                            }
+                        });
+                    },
+                    recordInSession: false,
+                    cancellationToken: cancellationTokenSource.Token);
+
+                if (!result.Success)
+                {
+                    session.Messages.Add(ChatMessage.ErrorMessage(result.Output));
+                    UpdateSessionStatus(session, result.Output, false);
+                    return;
+                }
+
+                var transcript = JsonSerializer.Deserialize<RemoteConversationTranscript>(result.Output);
+                if (transcript != null)
+                {
+                    // Finalize any streaming message before reconciling the server transcript.
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (streamingMessage != null)
+                        {
+                            streamingMessage.IsStreaming = false;
+                        }
+                        ApplyRemoteTranscriptToSession(session, transcript, GetConversationDisplayName(session), preserveVisibleMessages: true);
+                        UpdateSessionContextUsage(session);
+                    });
+                }
+                else
+                {
+                    // If no transcript in result, finalize streaming message
+                    if (streamingMessage != null)
+                    {
+                        streamingMessage.IsStreaming = false;
+                    }
+                }
+
+                UpdateSessionStatus(session, $"Chatting with {target.DeviceName}", false);
+
+                if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                {
+                    OnRequestScrollToBottom();
+                }
+            }
+            catch (OperationCanceledException) when (cancellationTokenSource.IsCancellationRequested)
+            {
+                AutomatonDebug.LogWarning("[SendProtocolConversationMessageAsync] Operation cancelled - this is NOT a user cancellation, investigating why...");
+                session.Messages.Add(ChatMessage.SystemMessage("Remote generation cancelled (timeout or remote disconnect)."));
+                UpdateSessionStatus(session, "Remote generation cancelled.", false);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[SendProtocolConversationMessageAsync] Exception: {ex.GetType().Name}: {ex.Message}");
+                session.Messages.Add(ChatMessage.ErrorMessage($"Failed to send message: {ex.Message}"));
+                UpdateSessionStatus(session, $"Failed to send message: {ex.Message}", false);
+            }
+            finally
+            {
+                session.GenerationCancellation = null;
+                _generationCancellation = null;
+                OnPropertyChanged(nameof(CanSend));
+                OnPropertyChanged(nameof(CanStopGeneration));
+                _sendMessageCommand?.NotifyCanExecuteChanged();
+                _stopGenerationCommand?.NotifyCanExecuteChanged();
+            }
+
+            // Process queued messages after current message completes
+            await ProcessQueueAfterCompletionAsync(session);
+        }
+
+        private (string DeviceId, string DeviceName) GetConversationRoute(ChatSessionState session)
+        {
+            if (session.IsRemoteConversation && session.RemoteDevice != null)
+            {
+                return (session.RemoteDevice.DeviceId, session.RemoteDevice.DeviceName);
+            }
+
+            var identity = _serviceProvider!.GetRequiredService<DeviceIdentityService>().LoadOrCreate();
+            return (identity.DeviceId, identity.DeviceName);
+        }
+
+        private async Task ConfigureProtocolSystemPromptAsync(ChatSessionState session)
+        {
+            if (_serviceProvider == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                var target = GetConversationRoute(session);
+
+                using var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                var result = await remoteSessionService.QueryAsync(
+                    target.DeviceId,
+                    target.DeviceName,
+                    new SessionInputBody
+                    {
+                        Kind = SessionInputBody.KindConversationConfigure,
+                        StateId = GetConversationStateId(session),
+                        DisplayName = GetConversationDisplayName(session),
+                        FallbackWorkingDirectory = GetConversationFallbackWorkingDirectory(session),
+                        SystemPrompt = GetSystemPrompt(_activeProject)
+                    },
+                    recordInSession: false,
+                    cancellationToken: cancellationTokenSource.Token).ConfigureAwait(false);
+
+                if (!result.Success)
+                {
+                    AutomatonDebug.Log($"[ConfigureProtocolSystemPromptAsync] Failed to update system prompt for {session.Key}: {result.Output}");
+                }
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[ConfigureProtocolSystemPromptAsync] Failed to update system prompt for {session.Key}: {ex.Message}");
+            }
+        }
+
+        private static string GetConversationStateId(ChatSessionState session)
+        {
+            if (session.PersistencePath == "desktop-conversation-state.json")
+            {
+                return "desktop_default";
+            }
+
+            // Remote conversations use RemoteThreadId since ThreadId is only set for local project threads
+            var stateId = string.IsNullOrWhiteSpace(session.ThreadId)
+                ? session.RemoteThreadId
+                : session.ThreadId;
+
+            if (!string.IsNullOrWhiteSpace(stateId))
+            {
+                return stateId;
+            }
+
+            return session.PersistencePath;
+        }
+
+        private string GetConversationDisplayName(ChatSessionState session)
+        {
+            if (session.IsRemoteConversation)
+            {
+                return string.IsNullOrWhiteSpace(session.RemoteThreadLabel)
+                    ? ActiveThreadName
+                    : session.RemoteThreadLabel;
+            }
+
+            if (TryGetProjectThreadForSession(session, out var project, out var thread))
+            {
+                return thread.Name;
+            }
+
+            return "Workspace Chat";
+        }
+
+        private static string GetConversationFallbackWorkingDirectory(ChatSessionState session)
+        {
+            return session.IsRemoteConversation
+                ? session.RemoteDirectory ?? string.Empty
+                : session.WorkingDirectory;
+        }
+
+        private sealed record PreparedRemoteTranscript(
+            RemoteConversationTranscript Transcript,
+            List<ChatMessage> UiMessages,
+            List<Message> ContextMessages);
+
+        private PreparedRemoteTranscript PrepareRemoteTranscript(RemoteConversationTranscript transcript, int totalMessageCount)
+        {
+            // When the server returns the latest N messages, compute the absolute starting index
+            // so each message gets numbered with its true position in the full conversation.
+            var startIndex = totalMessageCount > 0 && transcript.Messages.Count > 0
+                ? Math.Max(1, totalMessageCount - transcript.Messages.Count + 1)
+                : 1;
+            var uiMessages = BuildRemoteTranscriptMessages(transcript.Messages, totalMessageCount, startIndex);
+            var contextMessages = transcript.Messages
+                .Select(message => new Message
+                {
+                    Id = string.IsNullOrWhiteSpace(message.Id) ? Guid.NewGuid().ToString() : message.Id,
+                    Role = message.Role,
+                    Content = message.Content,
+                    Parts = message.Parts ?? []
+                })
+                .ToList();
+
+            return new PreparedRemoteTranscript(transcript, uiMessages, contextMessages);
+        }
+
+        private void ApplyRemoteTranscriptToSession(
+            ChatSessionState session,
+            RemoteConversationTranscript transcript,
+            string fallbackThreadLabel,
+            bool preserveVisibleMessages = false)
+        {
+            var totalMessageCount = transcript.TotalMessageCount ?? transcript.Messages.Count;
+            ApplyPreparedRemoteTranscriptToSession(
+                session,
+                PrepareRemoteTranscript(transcript, totalMessageCount),
+                fallbackThreadLabel,
+                preserveVisibleMessages);
+        }
+
+        private void ApplyPreparedRemoteTranscriptToSession(
+            ChatSessionState session,
+            PreparedRemoteTranscript preparedTranscript,
+            string fallbackThreadLabel,
+            bool preserveVisibleMessages = false)
+        {
+            var transcript = preparedTranscript.Transcript;
+            session.RemoteConversationRevision = Math.Max(session.RemoteConversationRevision, transcript.Revision);
+            var previousLoadedCount = session.RemoteLoadedCount;
+            var previousTotalCount = session.RemoteTotalMessageCount;
+            var wasAtBottom = ReferenceEquals(session, _currentChatSession) && IsAtBottom;
+            var totalMessageCount = transcript.TotalMessageCount ?? transcript.Messages.Count;
+            session.RemoteDirectory = transcript.Directory;
+            session.UseRolesEnabled = transcript.UseRolesEnabled;
+            session.ShowThinkingEnabled = transcript.ShowThinkingEnabled;
+            session.ShowToolCallsEnabled = transcript.ShowToolCallsEnabled;
+            session.SelectedProviderKey = string.IsNullOrWhiteSpace(transcript.SelectedProviderKey) ? null : transcript.SelectedProviderKey;
+            session.SelectedModelId = string.IsNullOrWhiteSpace(transcript.SelectedModelId) ? null : transcript.SelectedModelId;
+            session.RemoteAvailableModels = transcript.AvailableModels
+                .Select(option => new ChatModelOption(
+                    string.IsNullOrWhiteSpace(option.ProviderKey) ? null : option.ProviderKey,
+                    string.IsNullOrWhiteSpace(option.ModelId) ? null : option.ModelId,
+                    option.Label,
+                    option.IsDefault))
+                .ToList();
+
+            if (session.Context != null)
+            {
+                session.Context.SessionId = string.IsNullOrWhiteSpace(transcript.SessionId)
+                    ? session.Context.SessionId
+                    : transcript.SessionId;
+                session.Context.Directory = string.IsNullOrWhiteSpace(transcript.Directory)
+                    ? session.Context.Directory
+                    : transcript.Directory;
+                session.Context.Worktree = string.IsNullOrWhiteSpace(transcript.Worktree)
+                    ? transcript.Directory
+                    : transcript.Worktree;
+                session.Context.Messages = preparedTranscript.ContextMessages;
+                RefreshSystemPromptIfSafe(session);
+            }
+
+            var replacedMessages = !preserveVisibleMessages;
+            if (preserveVisibleMessages)
+            {
+                replacedMessages = !TryApplyRemoteMessagesWithoutReset(session, preparedTranscript.UiMessages);
+                if (replacedMessages)
+                {
+                    if (preparedTranscript.UiMessages.Count < session.Messages.Count)
+                    {
+                        AutomatonDebug.LogWarning($"[REMOTECHAT] ApplyRemoteTranscriptToSession: preserved merge failed with shorter transcript; keeping visible messages (sessionKey={session.Key}, incomingCount={preparedTranscript.UiMessages.Count}, existingCount={session.Messages.Count})");
+                        replacedMessages = false;
+                    }
+                    else
+                    {
+                        AutomatonDebug.Log($"[REMOTECHAT] ApplyRemoteTranscriptToSession: preserved merge failed; replacing messages (sessionKey={session.Key}, incomingCount={preparedTranscript.UiMessages.Count}, existingCount={session.Messages.Count})");
+                        session.Messages.ReplaceAll(preparedTranscript.UiMessages);
+                    }
+                }
+            }
+            else
+            {
+                session.Messages.ReplaceAll(preparedTranscript.UiMessages);
+            }
+
+            var loadedMessageCount = replacedMessages
+                ? transcript.Messages.Count
+                : CalculatePreservedRemoteLoadedCount(
+                    previousLoadedCount,
+                    previousTotalCount,
+                    totalMessageCount,
+                    transcript.Messages.Count);
+            SetRemotePagingState(
+                session,
+                loadedMessageCount,
+                totalMessageCount,
+                transcript.HasMore || loadedMessageCount < totalMessageCount);
+
+            if (ReferenceEquals(session, _currentChatSession))
+            {
+                var displayName = string.IsNullOrWhiteSpace(transcript.DisplayName) ? fallbackThreadLabel : transcript.DisplayName;
+                ActiveThreadName = displayName;
+                ActiveConversationPath = string.IsNullOrWhiteSpace(transcript.Directory)
+                    ? (session.IsRemoteConversation ? $"Remote via {session.RemoteDevice?.DeviceName}" : session.WorkingDirectory)
+                    : transcript.Directory;
+                SetActiveChatUseRoles(session.UseRolesEnabled);
+                SetActiveChatShowThinking(session.ShowThinkingEnabled);
+                SetActiveChatShowToolCalls(session.ShowToolCallsEnabled);
+                SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
+                SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
+                RefreshChatModelOptions(session);
+                UpdateDisplayedModelName(session);
+                UpdateSessionContextUsage(session);
+
+                if (wasAtBottom && preparedTranscript.UiMessages.Count > 0)
+                {
+                    Avalonia.Threading.Dispatcher.UIThread.Post(
+                        OnRequestScrollToBottom,
+                        Avalonia.Threading.DispatcherPriority.Background);
+                }
+            }
+        }
+
+        private static int CalculatePreservedRemoteLoadedCount(
+            int previousLoadedCount,
+            int previousTotalCount,
+            int totalMessageCount,
+            int transcriptMessageCount)
+        {
+            if (previousLoadedCount <= 0 || previousTotalCount <= 0)
+            {
+                return transcriptMessageCount;
+            }
+
+            var newlyAddedMessageCount = Math.Max(0, totalMessageCount - previousTotalCount);
+            return Math.Min(totalMessageCount, previousLoadedCount + newlyAddedMessageCount);
+        }
+
+        private static bool TryApplyRemoteMessagesWithoutReset(
+            ChatSessionState session,
+            IReadOnlyList<ChatMessage> incomingMessages)
+        {
+            if (incomingMessages.Count == 0)
+            {
+                return session.Messages.Count == 0;
+            }
+
+            if (session.Messages.Count == 0)
+            {
+                foreach (var incomingMessage in incomingMessages)
+                {
+                    session.Messages.Add(incomingMessage);
+                }
+
+                return true;
+            }
+
+            if (session.Messages.Count > incomingMessages.Count)
+            {
+                return false;
+            }
+
+            var incomingStartIndex = FindCompatibleRemoteMessageWindow(session.Messages, incomingMessages);
+            if (incomingStartIndex < 0)
+            {
+                return false;
+            }
+
+            var existingCount = session.Messages.Count;
+            for (var index = 0; index < existingCount; index++)
+            {
+                var existingMessage = session.Messages[index];
+                var incomingMessage = incomingMessages[incomingStartIndex + index];
+                var wasUnindexed = existingMessage.MessageIndex < 0;
+                existingMessage.MessageIndex = incomingMessage.MessageIndex;
+                existingMessage.MessageIndexTotal = incomingMessage.MessageIndexTotal;
+
+                ApplyFinalRemoteAssistantContent(existingMessage, incomingMessage, wasUnindexed);
+            }
+
+            for (var index = incomingStartIndex + existingCount; index < incomingMessages.Count; index++)
+            {
+                session.Messages.Add(incomingMessages[index]);
+            }
+
+            return true;
+        }
+
+        private static void ApplyFinalRemoteAssistantContent(
+            ChatMessage existingMessage,
+            ChatMessage incomingMessage,
+            bool wasUnindexed)
+        {
+            if (existingMessage.Kind != ChatMessage.ChatMessageKind.Assistant ||
+                incomingMessage.Kind != ChatMessage.ChatMessageKind.Assistant)
+            {
+                return;
+            }
+
+            var incomingContent = NormalizeMessageContent(incomingMessage.Content);
+            if (string.IsNullOrWhiteSpace(incomingContent))
+            {
+                return;
+            }
+
+            var existingContent = NormalizeMessageContent(existingMessage.Content);
+            if (string.Equals(existingContent, incomingContent, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (wasUnindexed)
+            {
+                var existingRawContent = existingMessage.Content ?? string.Empty;
+                var incomingRawContent = incomingMessage.Content ?? string.Empty;
+                if (!string.IsNullOrEmpty(existingRawContent) &&
+                    incomingRawContent.StartsWith(existingRawContent, StringComparison.Ordinal))
+                {
+                    existingMessage.AppendContent(incomingRawContent[existingRawContent.Length..]);
+                }
+
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(existingContent) ||
+                incomingContent.StartsWith(existingContent, StringComparison.Ordinal))
+            {
+                existingMessage.Content = incomingMessage.Content;
+            }
+        }
+
+        private static int FindCompatibleRemoteMessageWindow(
+            IReadOnlyList<ChatMessage> existingMessages,
+            IReadOnlyList<ChatMessage> incomingMessages)
+        {
+            var latestPossibleStart = incomingMessages.Count - existingMessages.Count;
+            for (var startIndex = latestPossibleStart; startIndex >= 0; startIndex--)
+            {
+                var compatible = true;
+                for (var existingIndex = 0; existingIndex < existingMessages.Count; existingIndex++)
+                {
+                    if (!AreCompatibleRemoteMessages(
+                            existingMessages[existingIndex],
+                            incomingMessages[startIndex + existingIndex]))
+                    {
+                        compatible = false;
+                        break;
+                    }
+                }
+
+                if (compatible)
+                {
+                    return startIndex;
+                }
+            }
+
+            return -1;
+        }
+
+        private static bool AreCompatibleRemoteMessages(ChatMessage existingMessage, ChatMessage incomingMessage)
+        {
+            if (existingMessage.Kind != incomingMessage.Kind)
+            {
+                return false;
+            }
+
+            if (existingMessage.MessageIndex >= 0)
+            {
+                return incomingMessage.MessageIndex == existingMessage.MessageIndex &&
+                       string.Equals(
+                           NormalizeMessageContent(existingMessage.Content),
+                           NormalizeMessageContent(incomingMessage.Content),
+                           StringComparison.Ordinal);
+            }
+
+            var existingContent = NormalizeMessageContent(existingMessage.Content);
+            var incomingContent = NormalizeMessageContent(incomingMessage.Content);
+            if (string.Equals(existingContent, incomingContent, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (existingMessage.Kind != ChatMessage.ChatMessageKind.Assistant)
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(existingContent) || string.IsNullOrWhiteSpace(incomingContent))
+            {
+                return true;
+            }
+
+            return incomingContent.StartsWith(existingContent, StringComparison.Ordinal) ||
+                   existingContent.StartsWith(incomingContent, StringComparison.Ordinal);
+        }
+
+        private static string NormalizeMessageContent(string content)
+        {
+            return (content ?? string.Empty)
+                .Replace("\r\n", "\n", StringComparison.Ordinal)
+                .Trim();
+        }
+
+        private List<ChatMessage> BuildRemoteTranscriptMessages(IEnumerable<RemoteConversationTranscriptMessage> transcriptMessages, int totalMessageCount, int startIndex = 1)
+        {
+            var messages = new List<ChatMessage>();
+            ChatMessage? currentAssistantMessage = null;
+            var messageIndex = startIndex - 1; // will be incremented to startIndex on first message
+
+            foreach (var message in transcriptMessages)
+            {
+                if (string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                messageIndex++;
+
+                if (string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))
+                {
+                    var userMsg = ChatMessage.UserMessage(message.Content);
+                    userMsg.MessageIndex = messageIndex;
+                    userMsg.MessageIndexTotal = totalMessageCount;
+                    messages.Add(userMsg);
+                    currentAssistantMessage = null;
+                    continue;
+                }
+
+                if (string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+                {
+                    var createdAssistantMessage = false;
+                    if (currentAssistantMessage == null)
+                    {
+                        currentAssistantMessage = ChatMessage.AssistantMessage(string.Empty);
+                        currentAssistantMessage.MessageIndex = messageIndex;
+                        currentAssistantMessage.MessageIndexTotal = totalMessageCount;
+                        messages.Add(currentAssistantMessage);
+                        createdAssistantMessage = true;
+                    }
+
+                    AppendRestoredAssistantMessage(currentAssistantMessage, new Message
+                    {
+                        Id = message.Id,
+                        Role = message.Role,
+                        Content = message.Content,
+                        Parts = message.Parts ?? []
+                    });
+
+                    foreach (var part in message.Parts ?? [])
+                    {
+                        if (part.Type == "tool" && !string.IsNullOrEmpty(part.Tool))
+                        {
+                            currentAssistantMessage.AddToolEntry(CreateToolCallActivityEntry(part.Tool, part.State?.Input));
+                        }
+                    }
+
+                    if (createdAssistantMessage &&
+                        string.IsNullOrWhiteSpace(currentAssistantMessage.Content) &&
+                        !currentAssistantMessage.HasToolEntries)
+                    {
+                        messages.Remove(currentAssistantMessage);
+                        currentAssistantMessage = null;
+                    }
+
+                    continue;
+                }
+
+                if (string.Equals(message.Role, "tool", StringComparison.OrdinalIgnoreCase))
+                {
+                    var toolName = message.Parts?.FirstOrDefault()?.Tool ?? "unknown";
+                    if (currentAssistantMessage == null)
+                    {
+                        currentAssistantMessage = GetOrCreateAssistantUiMessage(messages);
+                        currentAssistantMessage.MessageIndex = messageIndex;
+                        currentAssistantMessage.MessageIndexTotal = totalMessageCount;
+                    }
+                    currentAssistantMessage.AddToolEntry(CreateToolResultActivityEntry(toolName, new ToolResult
+                    {
+                        Title = toolName,
+                        Output = message.Content
+                    }));
+                    continue;
+                }
+
+                messages.Add(ChatMessage.SystemMessage($"{message.Role}: {message.Content}"));
+                currentAssistantMessage = null;
+            }
+
+            return messages;
+        }
+
+        private static ChatMessage GetOrCreateAssistantUiMessage(List<ChatMessage> messages)
+        {
+            if (messages.Count > 0)
+            {
+                var last = messages[^1];
+                if (last.Kind == ChatMessage.ChatMessageKind.Assistant)
+                {
+                    return last;
+                }
+            }
+
+            var assistant = ChatMessage.AssistantMessage(string.Empty);
+            messages.Add(assistant);
+            return assistant;
+        }
+
+        private void ApplyRemoteStreamingSessionEvent(
+            ChatSessionState session,
+            SessionEventBody sessionEvent,
+            StringBuilder bufferedAssistantText,
+            ref ChatMessage? streamingMessage)
+        {
+            if (string.IsNullOrWhiteSpace(sessionEvent.Chunk))
+            {
+                return;
+            }
+
+            RemoteConversationStreamEvent? streamEvent;
+            try
+            {
+                streamEvent = JsonSerializer.Deserialize<RemoteConversationStreamEvent>(sessionEvent.Chunk);
+            }
+            catch (JsonException)
+            {
+                return;
+            }
+
+            if (streamEvent == null)
+            {
+                return;
+            }
+
+            switch (sessionEvent.Stream)
+            {
+                case "compaction_started":
+                    if (ReferenceEquals(session, _currentChatSession))
+                    {
+                        BeginCompactionNotificationDialog();
+                    }
+                    break;
+
+                case "compaction_completed":
+                    if (ReferenceEquals(session, _currentChatSession))
+                    {
+                        ShowCompactionNotificationDialog(
+                            streamEvent.EstimatedTokens ?? 0,
+                            streamEvent.TriggerTokens ?? 0);
+                    }
+                    break;
+
+                case "tool_call_started":
+                    var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
+                    assistantMessage.AddToolEntry(CreateToolCallActivityEntry(
+                        streamEvent.ToolName ?? "unknown",
+                        streamEvent.ToolArguments));
+                    break;
+
+                case "tool_call_completed" when streamEvent.ToolResult != null:
+                    assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
+                    assistantMessage.AddToolEntry(CreateToolResultActivityEntry(
+                        streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
+                        streamEvent.ToolResult));
+                    break;
+
+                case "tool_call_failed":
+                    var toolName = string.IsNullOrWhiteSpace(streamEvent.ToolName) ? "unknown" : streamEvent.ToolName;
+                    var errorMessage = string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                        ? $"Tool error: {toolName}"
+                        : $"Tool error: {toolName}: {streamEvent.ErrorMessage}";
+                    session.Messages.Add(ChatMessage.ErrorMessage(errorMessage));
+                    break;
+
+                case "assistant_response_rejected":
+                    RemoveRejectedStreamingAssistantUiMessage(session, bufferedAssistantText, ref streamingMessage);
+                    break;
+            }
+        }
+
+}

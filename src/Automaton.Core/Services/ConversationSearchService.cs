@@ -1,0 +1,680 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading.Channels;
+using Microsoft.Data.Sqlite;
+using Automaton.Core.Models;
+
+namespace Automaton.Core.Services;
+
+/// <summary>
+/// Service for full-text search over conversation history using SQLite FTS5.
+/// Maintains an FTS index that stays in sync with the ConversationState table.
+/// </summary>
+public sealed class ConversationSearchService : IDisposable
+{
+    private static readonly object _lock = new();
+    private static ConversationSearchService? _instance;
+    private static int _isInitialized;
+    private bool _disposed;
+    private readonly Channel<IndexWorkItem> _indexQueue;
+    private readonly CancellationTokenSource _indexQueueCancellation = new();
+    private readonly Task _indexQueueWorker;
+
+    private readonly record struct IndexWorkItem(ConversationState? State, bool RebuildAll)
+    {
+        public static IndexWorkItem ForConversation(ConversationState state) => new(state, false);
+        public static IndexWorkItem Rebuild() => new(null, true);
+    }
+
+    /// <summary>
+    /// Gets the singleton instance.
+    /// </summary>
+    public static ConversationSearchService Instance
+    {
+        get
+        {
+            if (_instance == null)
+            {
+                lock (_lock)
+                {
+                    _instance ??= new ConversationSearchService();
+                }
+            }
+
+            return _instance;
+        }
+    }
+
+    /// <summary>
+    /// Event raised when a conversation is indexed.
+    /// </summary>
+    public event Action<string, string>? OnConversationIndexed;
+
+    private ConversationSearchService()
+    {
+        _indexQueue = Channel.CreateUnbounded<IndexWorkItem>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = false
+        });
+        InitializeFtsTable();
+        _indexQueueWorker = Task.Run(ProcessIndexQueueAsync);
+    }
+
+    /// <summary>
+    /// Initializes the search service and hooks into conversation persistence events.
+    /// Call this once at application startup to enable automatic indexing.
+    /// </summary>
+    public static void Initialize()
+    {
+        try
+        {
+            var instance = Instance;
+            if (Interlocked.Exchange(ref _isInitialized, 1) == 1)
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[ConversationSearchService] Initialize called more than once; existing subscription retained");
+                return;
+            }
+
+            SystemEvents.OnConversationSaved += state =>
+            {
+                try
+                {
+                    instance.QueueConversationIndex(state);
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[ConversationSearchService] Index failed: {ex.Message}");
+                }
+            };
+
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[ConversationSearchService] Initialized and hooked into conversation persistence");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[ConversationSearchService] Initialization failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Initializes the FTS5 virtual table for conversation search.
+    /// </summary>
+    private void InitializeFtsTable()
+    {
+        try
+        {
+            var db = ConfigDatabase.Instance;
+
+            db.Execute(@"
+                CREATE VIRTUAL TABLE IF NOT EXISTS ConversationSearch USING fts5(
+                    ConversationId,
+                    SessionId,
+                    ThreadId,
+                    ProjectId,
+                    Role,
+                    Content,
+                    Timestamp,
+                    tokenize='porter unicode61'
+                )");
+
+            db.Execute(@"
+                CREATE INDEX IF NOT EXISTS idx_conversation_search_conversation
+                ON ConversationSearch(ConversationId)");
+
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[ConversationSearchService] FTS5 table initialized");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[ConversationSearchService] FTS5 table initialization failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Indexes a conversation's messages for full-text search.
+    /// </summary>
+    public void IndexConversation(ConversationState state)
+    {
+        if (state == null)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            IndexConversationLocked(state);
+        }
+    }
+
+    public void QueueConversationIndex(ConversationState state)
+    {
+        if (state == null)
+        {
+            return;
+        }
+
+        if (!_indexQueue.Writer.TryWrite(IndexWorkItem.ForConversation(state)))
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_WARNING,
+                $"[ConversationSearchService] Failed to queue conversation index for {state.SessionId}");
+        }
+    }
+
+    public void RebuildIndexInBackground()
+    {
+        if (!_indexQueue.Writer.TryWrite(IndexWorkItem.Rebuild()))
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_WARNING,
+                "[ConversationSearchService] Failed to queue full index rebuild");
+        }
+    }
+
+    private void IndexConversationLocked(ConversationState state)
+    {
+        var db = ConfigDatabase.Instance;
+        var now = DateTime.UtcNow.ToString("O");
+
+        try
+        {
+            db.Execute(
+                "DELETE FROM ConversationSearch WHERE ConversationId = @ConversationId",
+                new SqliteParameter("@ConversationId", state.SessionId));
+
+            foreach (var message in state.Messages ?? [])
+            {
+                if (message == null)
+                {
+                    continue;
+                }
+
+                if (message.Role == "system" && (message.Content?.Length ?? 0) > 50000)
+                {
+                    continue;
+                }
+
+                var content = message.Content ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(content))
+                {
+                    continue;
+                }
+
+                if (content.Length > 100000)
+                {
+                    content = content[..100000] + "... [truncated]";
+                }
+
+                db.Execute(@"
+                    INSERT INTO ConversationSearch (ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp)
+                    VALUES (@ConversationId, @SessionId, @ThreadId, @ProjectId, @Role, @Content, @Timestamp)",
+                    new SqliteParameter("@ConversationId", state.SessionId),
+                    new SqliteParameter("@SessionId", state.SessionId),
+                    new SqliteParameter("@ThreadId", state.SessionId),
+                    new SqliteParameter("@ProjectId", state.ProjectId ?? (object)DBNull.Value),
+                    new SqliteParameter("@Role", message.Role),
+                    new SqliteParameter("@Content", content),
+                    new SqliteParameter("@Timestamp", now));
+            }
+
+            OnConversationIndexed?.Invoke(state.SessionId, now);
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+                $"[ConversationSearchService] Indexed conversation {state.SessionId} with {state.Messages?.Count ?? 0} messages");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR,
+                $"[ConversationSearchService] Failed to index conversation: {ex.Message}");
+        }
+    }
+
+    private async Task ProcessIndexQueueAsync()
+    {
+        try
+        {
+            await foreach (var item in _indexQueue.Reader.ReadAllAsync(_indexQueueCancellation.Token))
+            {
+                if (item.RebuildAll)
+                {
+                    RebuildIndex();
+                    continue;
+                }
+
+                if (item.State != null)
+                {
+                    IndexConversation(item.State);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown.
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR,
+                $"[ConversationSearchService] Background indexing worker failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Indexes a conversation by its ID and state ID.
+    /// </summary>
+    public void IndexConversationById(string conversationId, string? projectId = null)
+    {
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            var row = db.Query(
+                    "SELECT State FROM ConversationState WHERE Id = @Id",
+                    new SqliteParameter("@Id", conversationId))
+                .FirstOrDefault();
+
+            if (row != null && row["State"] is string json)
+            {
+                var state = JsonSerializer.Deserialize<ConversationState>(json, new JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true
+                });
+
+                if (state != null)
+                {
+                    IndexConversation(state);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR,
+                $"[ConversationSearchService] Failed to index conversation by ID: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Searches all conversation history for matching text.
+    /// </summary>
+    public List<ConversationSearchResult> Search(string query, int maxResults = 10, string? projectId = null)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return [];
+        }
+
+        lock (_lock)
+        {
+            var db = ConfigDatabase.Instance;
+            var results = new List<ConversationSearchResult>();
+
+            try
+            {
+                results.AddRange(SearchWithFts(db, query, maxResults, projectId));
+
+                var shouldTryLiteralFallback =
+                    results.Count == 0 ||
+                    ShouldUseLiteralFallback(query);
+
+                if (results.Count < maxResults && shouldTryLiteralFallback)
+                {
+                    var remaining = maxResults - results.Count;
+                    results.AddRange(SearchWithLiteralSubstring(db, query, remaining, projectId, results));
+                }
+
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+                    $"[ConversationSearchService] Search for '{query}' returned {results.Count} conversations");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR,
+                    $"[ConversationSearchService] Search failed: {ex.Message}");
+            }
+
+            return results;
+        }
+    }
+
+    private List<ConversationSearchResult> SearchWithFts(ConfigDatabase db, string query, int maxResults, string? projectId)
+    {
+        var results = new List<ConversationSearchResult>();
+        try
+        {
+            var ftsQuery = FormatFtsQuery(query);
+
+            var sql = @"
+                SELECT
+                    ConversationId,
+                    SessionId,
+                    ThreadId,
+                    ProjectId,
+                    Role,
+                    Content,
+                    Timestamp,
+                    bm25(ConversationSearch) as Rank,
+                    snippet(ConversationSearch, 5, '[', ']', '...', 30) as Snippet
+                FROM ConversationSearch
+                WHERE ConversationSearch MATCH @Query";
+
+            if (!string.IsNullOrEmpty(projectId))
+            {
+                sql += " AND ProjectId = @ProjectId";
+            }
+
+            sql += " ORDER BY Rank LIMIT @Limit";
+
+            var parameters = new List<SqliteParameter>
+            {
+                new("@Query", ftsQuery),
+                new("@Limit", maxResults)
+            };
+
+            if (!string.IsNullOrEmpty(projectId))
+            {
+                parameters.Add(new SqliteParameter("@ProjectId", projectId));
+            }
+
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+                $"[ConversationSearchService] Executing FTS search: query='{query}', ftsQuery='{ftsQuery}', projectId='{projectId ?? "null"}'");
+
+            var rows = db.Query(sql, parameters.ToArray());
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+                $"[ConversationSearchService] FTS query returned {rows.Count} rows");
+
+            foreach (var row in rows)
+            {
+                AddResultIfNew(results, row, row["Snippet"] as string ?? string.Empty, ConvertToDouble(row["Rank"]));
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_WARNING,
+                $"[ConversationSearchService] FTS search failed for '{query}': {ex.Message}");
+        }
+
+        return results;
+    }
+
+    private List<ConversationSearchResult> SearchWithLiteralSubstring(
+        ConfigDatabase db,
+        string query,
+        int maxResults,
+        string? projectId,
+        IEnumerable<ConversationSearchResult> existingResults)
+    {
+        var results = new List<ConversationSearchResult>();
+        var excludedConversationIds = existingResults
+            .Select(r => r.ConversationId)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .ToHashSet(StringComparer.Ordinal);
+
+        var sql = @"
+            SELECT
+                ConversationId,
+                SessionId,
+                ThreadId,
+                ProjectId,
+                Role,
+                Content,
+                Timestamp
+            FROM ConversationSearch
+            WHERE instr(lower(Content), lower(@Query)) > 0";
+
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            sql += " AND ProjectId = @ProjectId";
+        }
+
+        sql += " ORDER BY Timestamp DESC LIMIT @Limit";
+
+        var parameters = new List<SqliteParameter>
+        {
+            new("@Query", query),
+            new("@Limit", Math.Max(maxResults * 5, maxResults))
+        };
+
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            parameters.Add(new SqliteParameter("@ProjectId", projectId));
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+            $"[ConversationSearchService] Executing literal fallback search: query='{query}', projectId='{projectId ?? "null"}'");
+
+        var rows = db.Query(sql, parameters.ToArray());
+        foreach (var row in rows)
+        {
+            var conversationId = row["ConversationId"] as string ?? string.Empty;
+            if (excludedConversationIds.Contains(conversationId))
+            {
+                continue;
+            }
+
+            var content = row["Content"] as string ?? string.Empty;
+            AddResultIfNew(results, row, BuildLiteralSnippet(content, query), 0);
+            excludedConversationIds.Add(conversationId);
+
+            if (results.Count >= maxResults)
+            {
+                break;
+            }
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+            $"[ConversationSearchService] Literal fallback returned {results.Count} rows");
+
+        return results;
+    }
+
+    /// <summary>
+    /// Formats a user query into valid FTS5 syntax.
+    /// </summary>
+    private string FormatFtsQuery(string query)
+    {
+        query = query.Trim();
+
+        if (query.Contains(" AND ") || query.Contains(" OR ") ||
+            query.Contains(" NOT ") || query.StartsWith("\"") || query.Contains("*"))
+        {
+            return query;
+        }
+
+        return $"\"{query.Replace("\"", "")}\"";
+    }
+
+    private static bool ShouldUseLiteralFallback(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return false;
+        }
+
+        return Regex.IsMatch(query, @"[.:/\\@_-]") || Regex.IsMatch(query, @"\d+\.\d+\.\d+\.\d+");
+    }
+
+    private static void AddResultIfNew(List<ConversationSearchResult> results, Dictionary<string, object?> row, string snippet, double rank)
+    {
+        var conversationId = row["ConversationId"] as string ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(conversationId) || results.Any(r => r.ConversationId == conversationId))
+        {
+            return;
+        }
+
+        results.Add(new ConversationSearchResult
+        {
+            ConversationId = conversationId,
+            SessionId = row["SessionId"] as string ?? string.Empty,
+            ThreadId = row["ThreadId"] as string ?? string.Empty,
+            ProjectId = row["ProjectId"] as string,
+            Role = row["Role"] as string ?? string.Empty,
+            Content = row["Content"] as string ?? string.Empty,
+            Timestamp = row["Timestamp"] as string ?? string.Empty,
+            Rank = rank,
+            Snippet = snippet
+        });
+    }
+
+    private static double ConvertToDouble(object? value)
+    {
+        return value switch
+        {
+            double d => d,
+            float f => f,
+            decimal m => (double)m,
+            long l => l,
+            int i => i,
+            string s when double.TryParse(s, out var parsed) => parsed,
+            _ => 0
+        };
+    }
+
+    private static string BuildLiteralSnippet(string content, string query)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return string.Empty;
+        }
+
+        var index = content.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+        if (index < 0)
+        {
+            return TruncateSnippet(content, 0, Math.Min(content.Length, 140));
+        }
+
+        var start = Math.Max(0, index - 50);
+        var end = Math.Min(content.Length, index + query.Length + 50);
+        return TruncateSnippet(content, start, end);
+    }
+
+    private static string TruncateSnippet(string content, int start, int end)
+    {
+        var snippet = content[start..end].Replace("\r", " ").Replace("\n", " ").Trim();
+        if (start > 0)
+        {
+            snippet = "..." + snippet;
+        }
+
+        if (end < content.Length)
+        {
+            snippet += "...";
+        }
+
+        return snippet;
+    }
+
+    /// <summary>
+    /// Gets the total number of indexed conversations.
+    /// </summary>
+    public int GetIndexedCount()
+    {
+        var db = ConfigDatabase.Instance;
+        var result = db.ExecuteScalar<long>("SELECT COUNT(DISTINCT ConversationId) FROM ConversationSearch");
+        return (int)result;
+    }
+
+    /// <summary>
+    /// Gets the total number of indexed messages.
+    /// </summary>
+    public int GetTotalMessagesIndexed()
+    {
+        var db = ConfigDatabase.Instance;
+        var result = db.ExecuteScalar<long>("SELECT COUNT(*) FROM ConversationSearch");
+        return (int)result;
+    }
+
+    /// <summary>
+    /// Rebuilds the entire FTS index from all stored conversations.
+    /// Useful for maintenance or after data migration.
+    /// </summary>
+    public void RebuildIndex()
+    {
+        lock (_lock)
+        {
+            RebuildIndexLocked();
+        }
+    }
+
+    private void RebuildIndexLocked()
+    {
+        var db = ConfigDatabase.Instance;
+
+        try
+        {
+            db.Execute("DELETE FROM ConversationSearch");
+            var rows = db.Query("SELECT Id, ProjectId, State FROM ConversationState");
+
+            foreach (var row in rows)
+            {
+                var stateId = row["Id"] as string;
+                var stateJson = row["State"] as string;
+
+                if (string.IsNullOrEmpty(stateId) || string.IsNullOrEmpty(stateJson))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var state = JsonSerializer.Deserialize<ConversationState>(stateJson, new JsonSerializerOptions
+                    {
+                        PropertyNameCaseInsensitive = true
+                    });
+
+                    if (state != null)
+                    {
+                        IndexConversationLocked(state);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.Log(AutomatonDebug.DEBUG_WARNING,
+                        $"[ConversationSearchService] Failed to deserialize conversation {stateId}: {ex.Message}");
+                }
+            }
+
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+                $"[ConversationSearchService] Index rebuilt with {GetIndexedCount()} conversations");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR,
+                $"[ConversationSearchService] Failed to rebuild index: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Removes a conversation from the search index.
+    /// </summary>
+    public void RemoveFromIndex(string conversationId)
+    {
+        lock (_lock)
+        {
+            var db = ConfigDatabase.Instance;
+            db.Execute(
+                "DELETE FROM ConversationSearch WHERE ConversationId = @ConversationId",
+                new SqliteParameter("@ConversationId", conversationId));
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _indexQueue.Writer.TryComplete();
+        _indexQueueCancellation.Cancel();
+    }
+}
+
+/// <summary>
+/// Result from a conversation search.
+/// </summary>
+public class ConversationSearchResult
+{
+    public string ConversationId { get; set; } = string.Empty;
+    public string SessionId { get; set; } = string.Empty;
+    public string ThreadId { get; set; } = string.Empty;
+    public string? ProjectId { get; set; }
+    public string Role { get; set; } = string.Empty;
+    public string Content { get; set; } = string.Empty;
+    public string Timestamp { get; set; } = string.Empty;
+    public double Rank { get; set; }
+    public string Snippet { get; set; } = string.Empty;
+}

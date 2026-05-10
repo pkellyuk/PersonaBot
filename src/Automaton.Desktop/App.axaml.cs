@@ -1,0 +1,400 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Data.Core;
+using Avalonia.Data.Core.Plugins;
+using System.Linq;
+using Avalonia.Markup.Xaml;
+using Automaton.AI.Services;
+using Automaton.AI.Interfaces;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.Tools.Services;
+using Automaton.UI;
+using Automaton.UI.Services;
+using Automaton.UI.ViewModels;
+using Automaton.UI.Views;
+using Automaton.Tools.Tools;
+using Automaton.Desktop.Services;
+using Automaton.UI.Tools;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Avalonia.Styling;
+
+namespace Automaton.Desktop;
+
+public partial class App : Application
+{
+    private IServiceProvider? _serviceProvider;
+    private static bool _exceptionHandlersRegistered;
+    private static List<Avalonia.Styling.Style>? _activeFontStyles;
+
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            DisableAvaloniaDataAnnotationValidation();
+            
+            _serviceProvider = ConfigureServices();
+            ApplyConfiguredTheme(_serviceProvider.GetRequiredService<AppConfig>());
+            StartConnectionServices(_serviceProvider);
+            
+            var mainViewModel = _serviceProvider.GetRequiredService<MainWindowViewModel>();
+            RegisterInAppExceptionHandlers();
+
+            var mainWindow = new MainWindow
+            {
+                DataContext = mainViewModel,
+            };
+            
+            // Set up settings service and restore window state
+            var settingsService = _serviceProvider.GetRequiredService<Automaton.UI.Services.SettingsService>();
+            var settings = settingsService.LoadSettings();
+            
+            // Initialize syslog with saved settings
+            AutomatonDebug.Initialize(new SyslogConfig
+            {
+                SyslogEnabled = settings.SyslogEnabled,
+                SyslogServerIp = settings.SyslogServerIp ?? string.Empty,
+                SyslogServerPort = settings.SyslogServerPort,
+                SyslogMinimumSeverity = settings.SyslogMinimumSeverity,
+                SyslogAsyncLogging = settings.SyslogAsyncLogging,
+                SyslogIncludeTimestamp = settings.SyslogIncludeTimestamp,
+                SyslogIncludeSeverity = settings.SyslogIncludeSeverity,
+                SyslogIncludeHostname = settings.SyslogIncludeHostname,
+                SyslogIncludeThreadId = settings.SyslogIncludeThreadId
+            });
+            Console.WriteLine("[App] Syslog initialized from saved settings");
+            
+            mainWindow.SetSettingsService(settingsService);
+            mainWindow.RestoreWindowState(settings);
+            Console.WriteLine($"[App] Restored window state: {settings.WindowWidth}x{settings.WindowHeight}");
+            
+            // Apply saved font settings
+            ApplyFontSettings(settings);
+            
+            desktop.MainWindow = mainWindow;
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    private void ApplyConfiguredTheme(AppConfig appConfig)
+    {
+        RequestedThemeVariant = ThemeColors.FromName(appConfig.Theme);
+    }
+
+    private void ApplyFontSettings(Automaton.UI.Services.AppSettings settings)
+    {
+        var fontFamily = string.IsNullOrEmpty(settings.FontFamily) || settings.FontFamily == "Default (Segoe UI)"
+            ? "Segoe UI"
+            : settings.FontFamily;
+        var fontSize = settings.FontSize > 0 ? settings.FontSize : 12;
+        ApplyFontSettings(fontFamily, fontSize);
+    }
+
+    /// <summary>
+    /// Static method to apply font settings at runtime (called from SettingsViewModel).
+    /// </summary>
+    public static void ApplyFontSettings(string fontFamily, double fontSize)
+    {
+        try
+        {
+            var actualFamily = string.IsNullOrEmpty(fontFamily) || fontFamily == "Default (Segoe UI)"
+                ? "Segoe UI"
+                : fontFamily;
+
+            if (Application.Current is not App app) return;
+
+            // Get the main window if available. At startup the window may not yet
+            // be assigned to desktop.MainWindow, so we fall back to app.Styles.
+            var window = (app.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
+            
+            if (window != null)
+            {
+                // Remove previously inserted font styles from the main window.
+                if (_activeFontStyles != null)
+                {
+                    foreach (var style in _activeFontStyles)
+                    {
+                        window.Styles.Remove(style);
+                    }
+                    _activeFontStyles = null;
+                }
+            }
+            else
+            {
+                // Fallback: remove from app.Styles (used at startup before the window is assigned).
+                if (_activeFontStyles != null)
+                {
+                    foreach (var style in _activeFontStyles)
+                    {
+                        app.Styles.Remove(style);
+                    }
+                    _activeFontStyles = null;
+                }
+            }
+
+            var newStyles = new List<Avalonia.Styling.Style>(6);
+
+            // Apply font styles to specific control types
+            void AddStyle(Type controlType)
+            {
+                var style = new Avalonia.Styling.Style(x => x.OfType(controlType));
+                style.Setters.Add(new Avalonia.Styling.Setter(
+                    Avalonia.Controls.TextBlock.FontFamilyProperty,
+                    new Avalonia.Media.FontFamily(actualFamily)));
+                if (fontSize > 0)
+                {
+                    style.Setters.Add(new Avalonia.Styling.Setter(
+                        Avalonia.Controls.TextBlock.FontSizeProperty, fontSize));
+                }
+                newStyles.Add(style);
+            }
+
+            AddStyle(typeof(Avalonia.Controls.TextBlock));
+            AddStyle(typeof(Avalonia.Controls.SelectableTextBlock));
+            AddStyle(typeof(Avalonia.Controls.TextBox));
+            AddStyle(typeof(Avalonia.Controls.ComboBox));
+            AddStyle(typeof(Avalonia.Controls.Button));
+            AddStyle(typeof(Avalonia.Controls.CheckBox));
+
+            // Insert at index 0 so explicit per-element values still win.
+            for (int i = newStyles.Count - 1; i >= 0; i--)
+            {
+                if (window != null)
+                    window.Styles.Insert(0, newStyles[i]);
+                else
+                    app.Styles.Insert(0, newStyles[i]);
+            }
+
+            _activeFontStyles = newStyles;
+
+            Console.WriteLine($"[App] Applied font at runtime: Family={actualFamily}, Size={fontSize}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[App] Failed to apply font at runtime: {ex.Message}");
+        }
+    }
+
+    private static IServiceProvider ConfigureServices()
+    {
+        var services = new ServiceCollection();
+        
+        services.AddLogging(builder => builder.AddConsole());
+        
+        // Load configuration using shared ConfigService
+        var configService = new ConfigService();
+        var appConfig = configService.LoadOrCreateConfig();
+        
+        // Sync LlmConfig model with the selected provider's default model
+        var providerId = string.IsNullOrWhiteSpace(appConfig.Llm.Provider)
+            ? appConfig.DefaultProvider
+            : appConfig.Llm.Provider;
+        
+        if (appConfig.Providers.TryGetValue(providerId, out var providerConfig))
+        {
+            if (!string.IsNullOrEmpty(providerConfig.DefaultModel))
+            {
+                appConfig.Llm.Model = providerConfig.DefaultModel;
+            }
+
+            if (providerConfig.MaxContextTokens.HasValue && providerConfig.MaxContextTokens.Value > 0)
+            {
+                appConfig.Llm.ContextLimitTokens = providerConfig.MaxContextTokens.Value;
+            }
+
+            appConfig.Llm.Provider = providerId;
+        }
+        
+        services.AddSingleton<IConfigService>(configService);
+        services.AddSingleton(appConfig);
+        services.AddSingleton(appConfig.Llm);
+        services.AddSingleton(new ConversationCompressionSettings
+        {
+            ContextLimitTokens = appConfig.Llm.ContextLimitTokens,
+            RecentMessagesToKeep = appConfig.Llm.RecentMessagesToKeep,
+            SummaryMaxCharacters = appConfig.Llm.SummaryMaxCharacters
+        });
+        
+        services.AddSingleton<IToolRegistry, ToolRegistry>();
+        services.AddSingleton<BackgroundProcessManager>();
+        services.AddSingleton<IRuntimeWebViewService, DesktopRuntimeWebViewService>();
+        
+        // Tools
+        services.AddSingleton<ITool, ReadTool>();
+        services.AddSingleton<ITool, GlobTool>();
+        services.AddSingleton<ITool, EditTool>();
+        services.AddSingleton<ITool, AnchorEditTool>();
+        services.AddSingleton<ITool, FuzzyEditTool>();
+        services.AddSingleton<ITool, ApplyUnifiedDiffTool>();
+        services.AddSingleton<ITool, CSharpAstEditTool>();
+        services.AddSingleton<ITool, CSharpScriptTool>();
+        services.AddSingleton<ITool, ShellTool>();
+        services.AddSingleton<ITool, ProcessStatusTool>();
+        services.AddSingleton<ITool, ProcessWaitTool>();
+        services.AddSingleton<ITool, ProcessCancelTool>();
+        services.AddSingleton<ITool, SshExecTool>();
+        services.AddSingleton<ITool, WebFetchTool>();
+        services.AddSingleton<ITool, WebViewOpenTool>();
+        services.AddSingleton<ITool, WebViewNavigateTool>();
+        services.AddSingleton<ITool, WebViewEvalTool>();
+        services.AddSingleton<ITool, WebViewSnapshotTool>();
+        services.AddSingleton<ITool, WebViewStatusTool>();
+        services.AddSingleton<ITool, WebViewDomQueryTool>();
+        services.AddSingleton<ITool, WebViewClickTool>();
+        services.AddSingleton<ITool, WebViewTypeTool>();
+        services.AddSingleton<ITool, WebViewScrollTool>();
+        services.AddSingleton<ITool, WebViewSubmitTool>();
+        services.AddSingleton<ITool, WebViewWaitForTool>();
+        services.AddSingleton<ITool, WebViewCloseTool>();
+        services.AddSingleton<ITool, WriteTool>();
+        services.AddSingleton<ITool, GetSecondOpinionTool>();
+        // Automaton control tools require IAutomatonControlService (CLI-specific feature)
+        // services.AddSingleton<ITool, StartAutomatonTool>();
+        // services.AddSingleton<ITool, StopAutomatonTool>();
+        services.AddSingleton<ITool, SetGoalsTool>();
+        services.AddSingleton<ITool, GetGoalsTool>();
+        services.AddSingleton<ITool, UpdateGoalsTool>();
+        services.AddSingleton<ITool, DeleteGoalsTool>();
+        services.AddSingleton<ITool, QuestionTool>();
+        // Conversation search tools
+        services.AddSingleton<ITool, RememberTool>();
+        services.AddSingleton<ITool, RememberGlobalTool>();
+        services.AddSingleton<ITool, GetConversationTool>();
+        services.AddSingleton<ITool, RebuildSearchIndexTool>();
+        // UI-specific tools
+        services.AddSingleton<ITool, SyslogShellTool>();
+        // (SyslogTool.cs is the older version, SyslogShellTool.cs is the current implementation)
+        // services.AddSingleton<ITool, SyslogTool>();
+        // UI tools require IRuntimeUiService (CLI terminal UI feature)
+        // services.AddSingleton<ITool, UiTreeGetTool>();
+        // services.AddSingleton<ITool, UiWidgetCreateTool>();
+        // services.AddSingleton<ITool, UiWidgetUpdateTool>();
+        // services.AddSingleton<ITool, UiWidgetRemoveTool>();
+        
+        // AI Provider
+        services.AddSingleton<IProviderFactory, Automaton.AI.Services.ProviderFactory>();
+        services.AddSingleton<IAIProvider>(provider =>
+        {
+            var providerFactory = provider.GetRequiredService<IProviderFactory>();
+            var config = provider.GetRequiredService<AppConfig>();
+            var llm = provider.GetRequiredService<LlmConfig>();
+            
+            var providerId = string.IsNullOrWhiteSpace(llm.Provider)
+                ? config.DefaultProvider
+                : llm.Provider;
+            
+            if (!config.Providers.TryGetValue(providerId, out var providerConfig))
+            {
+                throw new InvalidOperationException($"Provider '{providerId}' was not found in .automaton/config.json.");
+            }
+            
+            return providerFactory.CreateProvider(providerId, providerConfig);
+        });
+        services.AddSingleton<ConversationTurnProcessor>();
+        
+        services.AddSingleton<Automaton.UI.Services.SettingsService>();
+        services.AddSingleton<DeviceIdentityService>();
+        services.AddSingleton<ConnectionConfigService>();
+        services.AddSingleton<ConnectionRuntimeStatusService>();
+        services.AddSingleton<DeviceTopologyService>();
+        services.AddSingleton<IRemoteConversationService>(provider =>
+        {
+            try
+            {
+                return ActivatorUtilities.CreateInstance<RemoteConversationService>(provider);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[RemoteConversationService] Disabled: {ex.Message}");
+                return null!;
+            }
+        });
+        services.AddSingleton<IRemoteCommandHandler>(provider =>
+            new DefaultRemoteCommandHandler(
+                provider.GetRequiredService<DeviceIdentityService>(),
+                provider.GetRequiredService<DeviceTopologyService>(),
+                provider.GetRequiredService<IAutomatonControlService>(),
+                provider.GetService<IRemoteConversationService>(),
+                Environment.CurrentDirectory));
+        // Register AutomatonControlService for autonomous mode support
+        services.AddSingleton<IAutomatonControlService, AutomatonLoopService>();
+        services.AddSingleton<RemoteSessionService>(provider =>
+            new RemoteSessionService(
+                provider.GetRequiredService<DeviceIdentityService>(),
+                provider.GetRequiredService<IRemoteCommandHandler>(),
+                provider.GetService<IRemoteConversationService>(),
+                provider.GetRequiredService<DeviceTopologyService>()));
+        services.AddSingleton<ScreenViewService>();
+        services.AddSingleton<SlaveConnectionService>();
+        services.AddSingleton<CertificateService>();
+        services.AddSingleton<IMasterCertificateService, DesktopMasterCertificateService>();
+        services.AddSingleton<MasterServerService>();
+        services.AddSingleton<ScreenViewCoordinator>();
+        services.AddSingleton<IScreenViewCoordinator>(sp => sp.GetRequiredService<ScreenViewCoordinator>());
+        services.AddSingleton<IConnectionRuntimeCoordinator, DesktopConnectionRuntimeCoordinator>();
+        services.AddSingleton<Automaton.UI.Services.ScreenViewDisplayService>();
+
+        services.AddSingleton<MainWindowViewModel>(provider => 
+            new MainWindowViewModel(provider, provider.GetRequiredService<LlmConfig>()));
+
+        var serviceProvider = services.BuildServiceProvider();
+        
+        // Set the service provider for RemoteSessionService to access IConfigService
+        RemoteSessionService.SetServiceProvider(serviceProvider);
+        
+        return serviceProvider;
+    }
+
+    private static void StartConnectionServices(IServiceProvider serviceProvider)
+    {
+        _ = serviceProvider.GetRequiredService<IConnectionRuntimeCoordinator>().ApplyCurrentConfigAsync();
+    }
+
+    private void DisableAvaloniaDataAnnotationValidation()
+    {
+        // In Avalonia 12, validation plugins are handled differently.
+        // DataAnnotationsValidationPlugin is no longer accessible via BindingPlugins.
+        // The validation behavior has been updated in Avalonia 12.
+    }
+
+    private static void RegisterInAppExceptionHandlers()
+    {
+        if (_exceptionHandlersRegistered)
+        {
+            return;
+        }
+
+        _exceptionHandlersRegistered = true;
+
+        AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+        {
+            if (eventArgs.ExceptionObject is Exception exception)
+            {
+                AppErrorReporter.Report("Unhandled App Exception", exception);
+            }
+            else
+            {
+                AppErrorReporter.ReportMessage("Unhandled App Exception", "A non-exception object was thrown.", eventArgs.ExceptionObject?.ToString());
+            }
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
+        {
+            AppErrorReporter.Report("Unobserved Task Exception", eventArgs.Exception);
+            eventArgs.SetObserved();
+        };
+    }
+}

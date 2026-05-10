@@ -1,0 +1,89 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace Automaton.UI.ViewModels
+{
+    public partial class CompactionNotificationDialogViewModel : ObservableObject
+    {
+        [ObservableProperty]
+        private bool _isCompacting = true;
+
+        [ObservableProperty]
+        private string _title = "Compacting Context";
+
+        [ObservableProperty]
+        private string _message = "Compressing conversation history to save tokens...";
+
+        [ObservableProperty]
+        private int _estimatedTokens;
+
+        [ObservableProperty]
+        private int _triggerTokens;
+
+        [ObservableProperty]
+        private int _countdownSeconds = 2;
+
+        public Action? OnClose { get; set; }
+
+        private CancellationTokenSource? _countdownCts;
+
+        public CompactionNotificationDialogViewModel()
+        {
+            // Start in compacting state, countdown will start when completed
+        }
+
+        public void SetCompleted(int estimatedTokens, int triggerTokens)
+        {
+            IsCompacting = false;
+            EstimatedTokens = estimatedTokens;
+            TriggerTokens = triggerTokens;
+            Title = "Context Compacted";
+            Message = "Your conversation context has been compressed to save tokens.";
+            CountdownSeconds = 2;
+            
+            // Start the countdown timer when compaction completes
+            StartCountdown();
+        }
+
+        private void StartCountdown()
+        {
+            _countdownCts = new CancellationTokenSource();
+            var token = _countdownCts.Token;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (CountdownSeconds > 0 && !token.IsCancellationRequested)
+                    {
+                        await Task.Delay(1000, token);
+                        
+                        // Update countdown on UI thread
+                        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                        {
+                            CountdownSeconds--;
+                            
+                            // Auto-dismiss when countdown reaches 0
+                            if (CountdownSeconds <= 0)
+                            {
+                                OnClose?.Invoke();
+                            }
+                        });
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Countdown was cancelled, ignore
+                }
+            }, token);
+        }
+
+        public void Dispose()
+        {
+            _countdownCts?.Cancel();
+            _countdownCts?.Dispose();
+        }
+    }
+}

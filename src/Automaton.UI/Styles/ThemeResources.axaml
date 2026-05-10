@@ -1,0 +1,63 @@
+﻿<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ============================================ -->
+    <!-- THEME RESOURCES - Simplified Theme Support   -->
+    <!-- ============================================ -->
+    
+    <!-- Global Font Resources (overridden at runtime by SettingsViewModel) -->
+    <FontFamily x:Key="GlobalFontFamily">Segoe UI</FontFamily>
+    <x:Double x:Key="GlobalFontSize">0</x:Double>
+    
+    <!-- Default (Dark) Theme Brushes -->
+    <SolidColorBrush x:Key="BackgroundPrimary" Color="#0f0f1a"/>
+    <SolidColorBrush x:Key="BackgroundSecondary" Color="#1a1a2e"/>
+    <SolidColorBrush x:Key="BackgroundTertiary" Color="#131322"/>
+    <SolidColorBrush x:Key="BackgroundBorder" Color="#2a2a4e"/>
+    <SolidColorBrush x:Key="BackgroundInput" Color="#0a0a14"/>
+    <SolidColorBrush x:Key="BackgroundMessage" Color="#2a2a2a"/>
+    <SolidColorBrush x:Key="BackgroundCard" Color="#1a1a1a"/>
+    <SolidColorBrush x:Key="BackgroundDialog" Color="#2d2d44"/>
+    
+    <SolidColorBrush x:Key="BorderPrimary" Color="#333333"/>
+    <SolidColorBrush x:Key="BorderSecondary" Color="#666666"/>
+    <SolidColorBrush x:Key="BorderAccent" Color="#2f3d56"/>
+    <SolidColorBrush x:Key="BorderDivider" Color="#3d3d5c"/>
+    
+    <SolidColorBrush x:Key="TextPrimary" Color="#e0e0e0"/>
+    <SolidColorBrush x:Key="TextSecondary" Color="#cccccc"/>
+    <SolidColorBrush x:Key="TextTertiary" Color="#888888"/>
+    <SolidColorBrush x:Key="TextDim" Color="#666666"/>
+    <SolidColorBrush x:Key="TextAccent" Color="#d6e4ff"/>
+    <SolidColorBrush x:Key="TextHighlight" Color="#c0c0d0"/>
+    
+    <SolidColorBrush x:Key="AccentPrimary" Color="#4a9eff"/>
+    <SolidColorBrush x:Key="AccentSecondary" Color="#4ade80"/>
+    <SolidColorBrush x:Key="ColorSuccess" Color="#88ff88"/>
+    <SolidColorBrush x:Key="ColorError" Color="#ff6b6b"/>
+    <SolidColorBrush x:Key="ColorWarning" Color="#ffbb33"/>
+    <SolidColorBrush x:Key="ColorDanger" Color="#dc3545"/>
+    
+    <SolidColorBrush x:Key="ColorTransparent" Color="Transparent"/>
+    <SolidColorBrush x:Key="ColorWhite" Color="White"/>
+    <SolidColorBrush x:Key="ColorBlack" Color="Black"/>
+
+    <!-- Theme Variants -->
+    <!--
+    <Style Selector="Control">
+        Dark Theme (Default)
+    </Style>
+
+    <Style Selector="Control -theme-variant-dark">
+        <Setter Property="Background" Value="{StaticResource BackgroundPrimary}"/>
+        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+    </Style>
+
+    <Style Selector="Control -theme-variant-light">
+        Light Theme Overrides
+        <Setter Property="Background" Value="#ffffff"/>
+        <Setter Property="Foreground" Value="#1a1a1a"/>
+    </Style>
+    -->
+
+</ResourceDictionary>

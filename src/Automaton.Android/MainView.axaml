@@ -1,0 +1,1292 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:Avalonia.UI.Controls"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:views="using:Automaton.UI.Views"
+             xmlns:models="using:Automaton.UI.Models"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:converters="using:Automaton.UI.Converters"
+             xmlns:local="using:Automaton.UI.Converters"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="700"
+             x:Class="Automaton.Android.MainView"
+             x:Name="MainViewControl"
+             x:DataType="vm:MainWindowViewModel">
+
+    <Design.DataContext>
+        <vm:MainWindowViewModel/>
+    </Design.DataContext>
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- Header Bar -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="15,10"
+                Height="50">
+            <Grid ColumnDefinitions="Auto,Auto,*">
+                <!-- Hamburger Menu Button in Header -->
+                <Button Grid.Column="0"
+                        HorizontalAlignment="Left"
+                        Width="36"
+                        Height="36"
+                        Margin="0,0,12,0"
+                        Click="OnTogglePaneClick"
+                        Background="{StaticResource TransparentBrush}"
+                        Foreground="{StaticResource TextSecondaryBrush}">
+                    <PathIcon Height="20"
+                              Width="20"
+                              Data="{x:Static shared:UiIcons.Menu}"
+                              Foreground="{StaticResource TextSecondaryBrush}"/>
+                </Button>
+                
+                <!-- Logo and Title -->
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            Spacing="10"
+                            VerticalAlignment="Center">
+                    <Image Source="avares://Automaton.Android/Assets/robot-logo.png"
+                           Width="24"
+                           Height="24"
+                           Stretch="Uniform"/>
+                    <TextBlock Text="{x:Static shared:UiText.AppTitle}"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                </StackPanel>
+                
+                <!-- Status Text -->
+                <TextBlock Grid.Column="2" 
+                           Text="{Binding StatusText}" 
+                           VerticalAlignment="Center" 
+                           Foreground="{StaticResource SuccessBrush}"
+                           HorizontalAlignment="Right"/>
+            </Grid>
+        </Border>
+
+        <!-- SplitView with Sidebar Navigation -->
+        <!-- Note: IsPaneOpen starts as false on mobile so user sees main content first -->
+        <SplitView Grid.Row="1"
+                   x:Name="RootSplitView"
+                   IsPaneOpen="{Binding IsPaneOpen}"
+                   DisplayMode="Overlay"
+                   OpenPaneLength="0"
+                   Background="{StaticResource BgPrimaryBrush}"
+                   PaneBackground="{StaticResource BgSecondaryBrush}">
+            
+            <!-- Sidebar Pane -->
+            <SplitView.Pane>
+                <Grid RowDefinitions="Auto,*">
+                    <!-- Sidebar Header with close button -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="8,8,8,8">
+                        <TextBlock Grid.Column="0"
+                                   Text="Navigation"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <Button Grid.Column="1"
+                                HorizontalAlignment="Right"
+                                Width="32"
+                                Height="32"
+                                Click="OnTogglePaneClick"
+                                Background="{StaticResource TransparentBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}">
+                            <PathIcon Height="16"
+                                      Width="16"
+                                      Data="{x:Static shared:UiIcons.Close}"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
+                    </Grid>
+                    
+                    <!-- Navigation Tree (hierarchical) -->
+                    <Grid Grid.Row="1">
+                        <ScrollViewer Grid.Column="0"
+                                      x:Name="NavigationScrollViewer"
+                                      VerticalScrollBarVisibility="Visible"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <TreeView ItemsSource="{Binding MenuItems}"
+                                      SelectedItem="{Binding SelectedMenuItem}"
+                                      x:Name="NavigationTree"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      Margin="0"
+                                      Padding="6,0"
+                                      Background="{StaticResource TransparentBrush}"
+                                      BorderThickness="0">
+                            <TreeView.ContextMenu>
+                                <ContextMenu x:Name="ThreadContextMenu">
+                                    <MenuItem Header="Rename"
+                                              x:Name="RenameMenuItem"
+                                              Click="OnRenameMenuItemClick">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.Rename}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="Clone"
+                                              x:Name="CloneMenuItem"
+                                              Click="OnCloneMenuItemClick">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.Clone}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
+                                    <Separator x:Name="ContextMenuSeparator"/>
+                                    <MenuItem Header="Open Folder"
+                                              x:Name="OpenFolderMenuItem"
+                                              Click="OnOpenFolderMenuItemClick">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.OpenFolder}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="Delete"
+                                              x:Name="DeleteMenuItem"
+                                              Click="OnDeleteMenuItemClick">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.Delete}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
+                                    <Separator x:Name="DeviceContextMenuSeparator"/>
+                                    <MenuItem Header="View Screen"
+                                              x:Name="ViewScreenMenuItem"
+                                              Click="OnViewScreenMenuItemClick">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
+                                </ContextMenu>
+                            </TreeView.ContextMenu>
+                            <TreeView.Styles>
+                                <Style Selector="TreeViewItem">
+                                    <Setter Property="Padding" Value="4,2"/>
+                                    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+                                    <Setter Property="Cursor" Value="Hand"/>
+                                </Style>
+                                <Style Selector="TreeViewItem:pointerover /template/ Border#PART_Header">
+                                    <Setter Property="Background" Value="{StaticResource BgTertiaryBrush}"/>
+                                </Style>
+                                <Style Selector="TreeViewItem:selected /template/ Border#PART_Header">
+                                    <Setter Property="Background" Value="{StaticResource AccentPrimaryBrush}"/>
+                                </Style>
+                                <Style Selector="TreeViewItem:selected">
+                                    <Setter Property="Foreground" Value="{StaticResource WhiteBrush}"/>
+                                </Style>
+                            </TreeView.Styles>
+
+                                <TreeView.ItemTemplate>
+                                    <TreeDataTemplate DataType="{x:Type models:MenuItemModel}"
+                                                      ItemsSource="{Binding Children}">
+                                        <StackPanel Spacing="0"
+                                                    Orientation="Horizontal"
+                                                    HorizontalAlignment="Left"
+                                                    Margin="8,8,0,8"
+                                                    VerticalAlignment="Center">
+                                        <!-- Spinner - visible when processing, always on left -->
+                                        <PathIcon x:Name="SpinnerIcon"
+                                                  Data="{x:Static shared:UiIcons.Spinner}"
+                                                  Foreground="{StaticResource ProcessingBrush}"
+                                                  Width="14"
+                                                  Height="14"
+                                                  VerticalAlignment="Center"
+                                                  IsVisible="{Binding IsProcessing}"/>
+                                        <!-- Main Icon - always offset right to align with spinner area -->
+                                        <PathIcon x:Name="ItemIcon"
+                                                  Data="{Binding IconPath}"
+                                                  Foreground="{Binding $parent[TreeViewItem].Foreground}"
+                                                  Width="16"
+                                                  Height="16"
+                                                  VerticalAlignment="Center"
+                                                  Margin="4,0,0,0"/>
+                                        <!-- Show FolderName only for project items (not threads) -->
+                                        <TextBlock Text="{Binding FolderName}"
+                                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                                   FontSize="11"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center"
+                                                   Margin="8,0,8,0"
+                                                   IsVisible="{Binding HasFolderContext}">
+                                            <TextBlock.IsVisible>
+                                                <MultiBinding Converter="{x:Static converters:BoolAndConverter.Instance}">
+                                                    <Binding Path="HasFolderContext"/>
+                                                    <Binding Path="Thread" Converter="{x:Static converters:IsNullConverter.Instance}"/>
+                                                </MultiBinding>
+                                            </TextBlock.IsVisible>
+                                        </TextBlock>
+                                            <TextBlock Text="{Binding Label}"
+                                                       Foreground="{Binding $parent[TreeViewItem].Foreground}"
+                                                       FontSize="14"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </TreeDataTemplate>
+                                </TreeView.ItemTemplate>
+                            </TreeView>
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
+            </SplitView.Pane>
+
+            <!-- Main Content Area -->
+            <SplitView.Content>
+                <Border CornerRadius="0,0,0,0"
+                        Background="{StaticResource BgPrimaryBrush}">
+                    <Grid>
+                        <!-- Welcome View -->
+                        <Border Margin="20"
+                                Padding="22"
+                                CornerRadius="14"
+                                Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=Welcome}">
+                            <StackPanel Spacing="14">
+                                <PathIcon Data="{x:Static shared:UiIcons.AppLogo}"
+                                          Width="28"
+                                          Height="28"
+                                          Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                <TextBlock Text="Welcome to Automaton"
+                                           FontSize="22"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="Choose a project thread from the tree to continue where you left off, or add a project to get started."
+                                           FontSize="15"
+                                           TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Chat View -->
+                        <ContentControl Content="{Binding}" 
+                                        IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static converters:StringEqualsChatConverter.Instance}}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:MainWindowViewModel">
+                                    <views:ChatView x:Name="ChatViewControl" Loaded="OnChatViewLoaded" UseCompactComposer="True"/>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+                        
+                        <!-- Settings View -->
+                        <ContentControl Content="{Binding SettingsViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static converters:StringEqualsSettingsConverter.Instance}}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:SettingsViewModel">
+                                    <views:SettingsView UseCompactLayout="True"/>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <ContentControl Content="{Binding}"
+                                        IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=RemoteConversation}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:MainWindowViewModel">
+                                    <views:ChatView x:Name="RemoteChatViewControl" Loaded="OnChatViewLoaded" UseCompactComposer="True"/>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <!-- Goals View -->
+                        <ContentControl Content="{Binding GoalsViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=Goals}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:GoalsViewModel">
+                                    <views:GoalsView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <!-- Projects View -->
+                        <ContentControl Content="{Binding ProjectsViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=Projects}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:ProjectsViewModel">
+                                    <views:ProjectsView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <!-- DeviceDetails View -->
+                        <Border IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=DeviceDetails}"
+                                Margin="20"
+                                Padding="22"
+                                CornerRadius="14"
+                                Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <StackPanel Spacing="14">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="{Binding SelectedMenuItem.Device.DeviceName}"
+                                               FontSize="22"
+                                               FontWeight="Bold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="Basic details for the selected remote machine."
+                                               FontSize="13"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="12">
+                                    <Button Content="View Screen"
+                                            Click="OnDeviceDetailsViewScreenClick"
+                                            Padding="16,10"
+                                            Background="{StaticResource AccentPrimaryBrush}"
+                                            Foreground="White"/>
+                                    <Button Content="Stop Viewing"
+                                            Click="OnDeviceDetailsStopScreenClick"
+                                            Padding="16,10"
+                                            Background="{StaticResource BgTertiaryBrush}"
+                                            Foreground="{StaticResource TextPrimaryBrush}"
+                                            IsVisible="{Binding IsScreenViewingActive}"/>
+                                </StackPanel>
+
+                                <Grid ColumnDefinitions="Auto,*"
+                                      RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+                                      ColumnSpacing="12"
+                                      RowSpacing="10">
+                                    <TextBlock Grid.Row="0"
+                                               Text="Device ID"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Grid.Row="0"
+                                               Grid.Column="1"
+                                               Text="{Binding SelectedMenuItem.Device.DeviceId}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                                    <TextBlock Grid.Row="1"
+                                               Text="Role"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Grid.Row="1"
+                                               Grid.Column="1"
+                                               Text="{Binding SelectedMenuItem.Device.Role}"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                                    <TextBlock Grid.Row="2"
+                                               Text="Status"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Grid.Row="2"
+                                               Grid.Column="1"
+                                               Text="{Binding SelectedMenuItem.Device.Status}"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                                    <TextBlock Grid.Row="3"
+                                               Text="Platform"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Grid.Row="3"
+                                               Grid.Column="1"
+                                               Text="{Binding SelectedMenuItem.Device.Platform}"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                                    <TextBlock Grid.Row="4"
+                                               Text="Capabilities"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <ItemsControl Grid.Row="4"
+                                                  Grid.Column="1"
+                                                  ItemsSource="{Binding SelectedMenuItem.Device.Capabilities}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding .}"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=Files}"
+                                Margin="20"
+                                Padding="22"
+                                CornerRadius="14"
+                                Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="{x:Static shared:UiText.FilesPlaceholderTitle}"
+                                           FontSize="22"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{x:Static shared:UiText.FilesPlaceholderBody}"
+                                           FontSize="14"
+                                           TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=Tools}"
+                                Margin="20"
+                                Padding="22"
+                                CornerRadius="14"
+                                Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="{x:Static shared:UiText.ToolsPlaceholderTitle}"
+                                           FontSize="22"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{x:Static shared:UiText.ToolsPlaceholderBody}"
+                                           FontSize="14"
+                                           TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+            </SplitView.Content>
+
+        </SplitView>
+
+        <!-- Remote Screen View (full overlay when screen viewing is active) -->
+        <views:RemoteScreenView Grid.Row="1"
+                                DataContext="{Binding RemoteScreen}"
+                                IsVisible="{Binding #MainViewControl.DataContext.IsScreenViewingActive}"/>
+
+        <Border Grid.Row="0"
+                Grid.RowSpan="2"
+                IsVisible="{Binding ShowThreadRenameDialog, FallbackValue=False}"
+                Background="#80000000"
+                Padding="24">
+            <Border IsVisible="{Binding ShowThreadRenameDialog}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="320"
+                    MaxWidth="520">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <StackPanel Spacing="16">
+                        <TextBlock Text="Rename Thread"
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="New Name"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding ThreadRenameViewModel.ThreadName, Mode=TwoWay}"
+                                     FontSize="14"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     Background="{StaticResource BgSecondaryBrush}"
+                                     BorderThickness="0"
+                                     Padding="12"
+                                     Watermark="Enter thread name..."/>
+                        </StackPanel>
+
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+                            <Button Grid.Column="0"
+                                    Content="Cancel"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    Click="OnRenameCancelClick"/>
+                            <Button Grid.Column="1"
+                                    Content="Rename"
+                                    Background="{StaticResource AccentPrimaryBrush}"
+                                    Foreground="White"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    FontWeight="SemiBold"
+                                    Margin="10,0,0,0"
+                                    Click="OnRenameConfirmClick"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Border>
+
+        <Border Grid.Row="0"
+                Grid.RowSpan="2"
+                IsVisible="{Binding ShowThreadDeleteConfirm, FallbackValue=False}"
+                Background="#80000000"
+                Padding="24">
+            <Border IsVisible="{Binding ShowThreadDeleteConfirm}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="320"
+                    MaxWidth="520">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <StackPanel Spacing="16">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="Delete Thread"
+                                       FontSize="18"
+                                       FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding ThreadDeleteThreadName}"
+                                       FontSize="14"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <TextBlock Text="Are you sure you want to delete this thread? This action cannot be undone."
+                                   FontSize="13"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"/>
+
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+                            <Button Grid.Column="0"
+                                    Content="Cancel"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    Click="OnDeleteCancelClick"/>
+                            <Button Grid.Column="1"
+                                    Content="Delete"
+                                    Background="{StaticResource ErrorBrush}"
+                                    Foreground="White"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    Margin="10,0,0,0"
+                                    Click="OnDeleteConfirmClick"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Border>
+
+        <Border Grid.Row="0"
+                Grid.RowSpan="2"
+                IsVisible="{Binding ShowPermissionDialog, FallbackValue=False}"
+                Background="#80000000"
+                Padding="24">
+            <Border IsVisible="{Binding ShowPermissionDialog}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="320"
+                    MaxWidth="720">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <StackPanel Spacing="16">
+                        <TextBlock Text="{Binding PermissionDialogTitle}"
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                        <TextBlock Text="{Binding PermissionDialogMessage}"
+                                   FontSize="14"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                        <Border Background="{StaticResource BgSecondaryBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12"
+                                IsVisible="{Binding PermissionDialogDetails, Converter={x:Static converters:ObjectToBooleanConverter.Instance}}">
+                            <ScrollViewer MaxHeight="240"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Auto">
+                                <TextBlock Text="{Binding PermissionDialogDetails}"
+                                           FontFamily="Consolas, Courier New, monospace"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </ScrollViewer>
+                        </Border>
+
+                        <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,8,0,0">
+                            <Button Grid.Column="0"
+                                    Content="Deny"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    Click="OnPermissionDenyClick"/>
+                            <Button Grid.Column="1"
+                                    Content="Allow"
+                                    Background="{StaticResource AccentPrimaryBrush}"
+                                    Foreground="White"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    FontWeight="SemiBold"
+                                    Margin="10,0,0,0"
+                                    Click="OnPermissionAllowClick"/>
+                            <Button Grid.Column="2"
+                                    Content="Full Permission"
+                                    Background="{StaticResource SuccessBrush}"
+                                    Foreground="White"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    FontWeight="SemiBold"
+                                    Margin="10,0,0,0"
+                                    Click="OnPermissionAllowAllClick"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Border>
+
+        <Border Grid.Row="0"
+                Grid.RowSpan="2"
+                IsVisible="{Binding ShowAppErrorDialog, FallbackValue=False}"
+                Background="#A0000000"
+                Padding="24">
+            <Border IsVisible="{Binding ShowAppErrorDialog}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="320"
+                    MaxWidth="860"
+                    MaxHeight="760">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24"
+                        BorderBrush="{StaticResource ErrorBrush}"
+                        BorderThickness="2">
+                    <StackPanel Spacing="16">
+                        <TextBlock Text="{Binding AppErrorDialogTitle}"
+                                   FontSize="20"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource ErrorBrush}"/>
+
+                        <TextBlock Text="{Binding AppErrorDialogMessage}"
+                                   FontSize="14"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                        <Border Background="{StaticResource BgSecondaryBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12">
+                            <ScrollViewer MaxHeight="420"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Auto">
+                                <TextBlock Text="{Binding AppErrorDialogDetails}"
+                                           FontFamily="Consolas, Courier New, monospace"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </ScrollViewer>
+                        </Border>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0"
+                                       Text="This is an application error, not a permission request."
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                       TextWrapping="Wrap"/>
+                            <Button Grid.Column="1"
+                                    Content="Close"
+                                    Background="{StaticResource AccentPrimaryBrush}"
+                                    Foreground="White"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    FontWeight="SemiBold"
+                                    Margin="10,0,0,0"
+                                    Click="OnAppErrorDismissClick"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Border>
+
+        <!-- Provider Share Notification Dialog Overlay -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding ShowProviderShareNotification, FallbackValue=False}"
+                Background="#90000000"
+                Padding="24">
+            <Border IsVisible="{Binding ShowProviderShareNotification}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="320"
+                    MaxWidth="540">
+                <views:ProviderShareNotificationDialog DataContext="{Binding ProviderShareNotificationViewModel}"/>
+            </Border>
+        </Border>
+
+        <!-- Compaction Notification Dialog Overlay -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding ShowNotification, FallbackValue=False}"
+                Background="#90000000"
+                Padding="24">
+            <Border IsVisible="{Binding ShowNotification}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="360"
+                    MaxWidth="540">
+                <views:CompactionNotificationDialog DataContext="{Binding NotificationViewModel}"/>
+            </Border>
+        </Border>
+
+        <!-- Question Dialog Overlay -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding ShowQuestionDialog, FallbackValue=False}"
+                Background="#90000000"
+                Padding="24">
+            <Border IsVisible="{Binding ShowQuestionDialog}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="420"
+                    MaxWidth="720">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <StackPanel Spacing="16">
+                        <TextBlock Text="{Binding QuestionDialogTitle}"
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                        <TextBlock Text="{Binding QuestionDialogMessage}"
+                                   FontSize="14"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                        <ItemsControl ItemsSource="{Binding QuestionDialogOptions}"
+                                      IsVisible="{Binding ShowQuestionSingleSelect}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="models:QuestionDialogOptionViewModel">
+                                    <Button Click="OnQuestionOptionClick"
+                                            Margin="0,0,10,10"
+                                            Padding="14,10"
+                                            Background="{StaticResource AccentPrimaryBrush}"
+                                            Foreground="White"
+                                            CornerRadius="6">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{Binding Label}"
+                                                       FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Description}"
+                                                       IsVisible="{Binding Description, Converter={x:Static converters:ObjectToBooleanConverter.Instance}}"
+                                                       TextWrapping="Wrap"
+                                                       FontSize="11"
+                                                       Opacity="0.9"/>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <ItemsControl ItemsSource="{Binding QuestionDialogOptions}"
+                                      IsVisible="{Binding ShowQuestionMultiSelect}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="models:QuestionDialogOptionViewModel">
+                                    <Border Background="{StaticResource BgSecondaryBrush}"
+                                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="12"
+                                            Margin="0,0,0,8">
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="{Binding Label}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                <TextBlock Text="{Binding Description}"
+                                                           IsVisible="{Binding Description, Converter={x:Static converters:ObjectToBooleanConverter.Instance}}"
+                                                           TextWrapping="Wrap"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBox Text="{Binding QuestionDialogFreeTextAnswer}"
+                                 Watermark="Type your answer..."
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="90"
+                                 MaxHeight="180"
+                                 IsVisible="{Binding ShowQuestionFreeTextInput}"/>
+
+                        <Button Content="Submit"
+                                IsVisible="{Binding ShowQuestionMultiSelect, FallbackValue=False}"
+                                IsEnabled="{Binding IsQuestionSubmitEnabled}"
+                                HorizontalAlignment="Right"
+                                Background="{StaticResource AccentPrimaryBrush}"
+                                Foreground="White"
+                                Padding="20,10"
+                                CornerRadius="6"
+                                FontWeight="SemiBold"
+                                Click="OnQuestionSubmitClick"/>
+
+                        <Button Content="Submit"
+                                IsVisible="{Binding ShowQuestionFreeTextInput, FallbackValue=False}"
+                                IsEnabled="{Binding IsQuestionSubmitEnabled}"
+                                HorizontalAlignment="Right"
+                                Background="{StaticResource AccentPrimaryBrush}"
+                                Foreground="White"
+                                Padding="20,10"
+                                CornerRadius="6"
+                                FontWeight="SemiBold"
+                                Click="OnQuestionSubmitClick"/>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Border>
+
+        <!-- Tool Calls List Overlay -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding ShowToolCallsOverlay, FallbackValue=False}"
+                Background="#90000000"
+                Padding="16">
+            <Border IsVisible="{Binding ShowToolCallsOverlay}"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Background="{StaticResource BgDialogBrush}"
+                    CornerRadius="8"
+                    Padding="16">
+                <Grid RowDefinitions="Auto,*,Auto">
+                    <!-- Header -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Tool Calls"
+                                       FontSize="18"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding ToolCallsOverlayViewModel.Subtitle}"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Width="32" Height="32"
+                                Click="OnCloseToolCallsClick"
+                                Background="{StaticResource TransparentBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}">
+                            <PathIcon Height="16" Width="16"
+                                      Data="{x:Static shared:UiIcons.Close}"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
+                    </Grid>
+
+                    <!-- Tool entries list -->
+                    <ScrollViewer Grid.Row="1"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding ToolCallsOverlayViewModel.ToolEntries}"
+                                      x:Name="ToolCallsItemsControl">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Click="OnToolCallItemClick"
+                                            Background="Transparent"
+                                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                            BorderThickness="0,0,0,1"
+                                            Padding="0,6"
+                                            HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Left">
+                                        <StackPanel Spacing="2">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <!-- Call badge -->
+                                                <Border CornerRadius="4"
+                                                        Padding="4,1"
+                                                        IsVisible="{Binding IsCall}">
+                                                    <Border.Background>
+                                                        <SolidColorBrush Color="#6b5b95"/>
+                                                    </Border.Background>
+                                                    <TextBlock Text="CALL"
+                                                               FontSize="9"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="White"/>
+                                                </Border>
+                                                <!-- Result badge -->
+                                                <Border CornerRadius="4"
+                                                        Padding="4,1"
+                                                        IsVisible="{Binding IsCall, Converter={x:Static converters:InverseBoolConverter.Instance}}">
+                                                    <Border.Background>
+                                                        <SolidColorBrush Color="#4a7c59"/>
+                                                    </Border.Background>
+                                                    <TextBlock Text="RESULT"
+                                                               FontSize="9"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="White"/>
+                                                </Border>
+                                                <TextBlock Text="{Binding ToolName}"
+                                                           FontSize="12"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextAccentBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding Summary}"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxWidth="460"/>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <!-- Footer -->
+                    <Border Grid.Row="2" Margin="0,12,0,0">
+                        <TextBlock Text="Tap any entry to view full details (call/result in split view)"
+                                   FontSize="10"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"/>
+                    </Border>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- Tool Call Detail Overlay -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding ShowToolCallDetailOverlay, FallbackValue=False}"
+                Background="#90000000"
+                Padding="16">
+            <Border IsVisible="{Binding ShowToolCallDetailOverlay}"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Background="{StaticResource BgDialogBrush}"
+                    CornerRadius="8"
+                    Padding="16">
+                <Grid RowDefinitions="Auto,Auto,*,Auto,*">
+                    <!-- Header -->
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
+                        <Button Grid.Column="0"
+                                Width="36" Height="36"
+                                Click="OnToolCallDetailBackClick"
+                                Background="{StaticResource TransparentBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}">
+                            <PathIcon Height="16" Width="16"
+                                      Data="{x:Static shared:UiIcons.Back}"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
+                        <StackPanel Grid.Column="1" Spacing="2" Margin="8,0">
+                            <TextBlock Text="{Binding ToolCallDetailOverlayViewModel.Title}"
+                                       FontSize="18"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding ToolCallDetailOverlayViewModel.ToolName}"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextAccentBrush}"/>
+                        </StackPanel>
+                        <Button Grid.Column="2"
+                                Width="32" Height="32"
+                                Click="OnCloseToolCallDetailClick"
+                                Background="{StaticResource TransparentBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}">
+                            <PathIcon Height="16" Width="16"
+                                      Data="{x:Static shared:UiIcons.Close}"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
+                    </Grid>
+
+                    <!-- Call (top panel) -->
+                    <Border Grid.Row="1"
+                            Background="{StaticResource BgSecondaryBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12"
+                            Margin="0,0,0,4">
+                        <Grid RowDefinitions="Auto,*">
+                            <Border Grid.Row="0"
+                                    CornerRadius="4"
+                                    Padding="8,2"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,0,0,8">
+                                <Border.Background>
+                                    <SolidColorBrush Color="#6b5b95"/>
+                                </Border.Background>
+                                <TextBlock Text="CALL"
+                                           FontSize="10"
+                                           FontWeight="Bold"
+                                           Foreground="White"/>
+                            </Border>
+                            <ScrollViewer Grid.Row="1"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto">
+                                <TextBox Text="{Binding ToolCallDetailOverlayViewModel.CallText}"
+                                         FontFamily="Consolas, Courier New, monospace"
+                                         FontSize="12"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         Background="Transparent"
+                                         IsReadOnly="True"
+                                         BorderThickness="0"
+                                         TextWrapping="Wrap"
+                                         AcceptsReturn="True"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <!-- Splitter label -->
+                    <TextBlock Grid.Row="2"
+                               Text="▼ RESPONSE"
+                               FontSize="10"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextTertiaryBrush}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Margin="0,4"/>
+
+                    <!-- Result (bottom panel) -->
+                    <Border Grid.Row="3"
+                            Background="{StaticResource BgSecondaryBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12"
+                            Margin="0,4,0,0">
+                        <Grid RowDefinitions="Auto,*">
+                            <Border Grid.Row="0"
+                                    CornerRadius="4"
+                                    Padding="8,2"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,0,0,8">
+                                <Border.Background>
+                                    <SolidColorBrush Color="#4a7c59"/>
+                                </Border.Background>
+                                <TextBlock Text="{Binding ToolCallDetailOverlayViewModel.ResultBadgeText}"
+                                           FontSize="10"
+                                           FontWeight="Bold"
+                                           Foreground="White"/>
+                            </Border>
+                            <ScrollViewer Grid.Row="1"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto">
+                                <TextBox Text="{Binding ToolCallDetailOverlayViewModel.ResultText}"
+                                         FontFamily="Consolas, Courier New, monospace"
+                                         FontSize="12"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         Background="Transparent"
+                                         IsReadOnly="True"
+                                         BorderThickness="0"
+                                         TextWrapping="Wrap"
+                                         AcceptsReturn="True"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <!-- Footer -->
+                    <Border Grid.Row="4" Margin="0,8,0,0">
+                        <TextBlock Text="Tap Back to return to the tool calls list"
+                                   FontSize="10"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"
+                                   HorizontalAlignment="Center"/>
+                    </Border>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- Net Queue Overlay -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding ShowNetQueueOverlay, FallbackValue=False}"
+                Background="#90000000"
+                Padding="16">
+            <Border IsVisible="{Binding ShowNetQueueOverlay}"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Background="{StaticResource BgDialogBrush}"
+                    CornerRadius="8"
+                    Padding="16">
+                <Grid RowDefinitions="Auto,*">
+                    <!-- Header -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding NetQueueOverlayViewModel.StatusText}"
+                                       FontSize="18"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding NetQueueOverlayViewModel.LastUpdatedText}"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Width="32" Height="32"
+                                Click="OnCloseNetQueueClick"
+                                Background="{StaticResource TransparentBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}">
+                            <PathIcon Height="16" Width="16"
+                                      Data="{x:Static shared:UiIcons.Close}"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
+                    </Grid>
+
+                    <Border Grid.Row="1"
+                            Background="{StaticResource BgSecondaryBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="8">
+                        <Grid RowDefinitions="Auto,*">
+                            <!-- Column Headers -->
+                            <ScrollViewer Grid.Row="0"
+                                          HorizontalScrollBarVisibility="Hidden"
+                                          VerticalScrollBarVisibility="Disabled"
+                                          Margin="0,0,0,8">
+                                <Grid ColumnDefinitions="90,120,130,180,180,180,180">
+                                    <TextBlock Grid.Column="0" Text="Status" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Grid.Column="1" Text="Type" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Grid.Column="2" Text="Time (UTC)" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Grid.Column="3" Text="Source" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Grid.Column="4" Text="Target" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Grid.Column="5" Text="Session" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Grid.Column="6" Text="Reply To" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                </Grid>
+                            </ScrollViewer>
+
+                            <ScrollViewer Grid.Row="1"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding NetQueueOverlayViewModel.Items}"
+                                              x:Name="NetQueueItemsControl">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Click="OnNetQueueItemClick"
+                                                    HorizontalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Left"
+                                                    Background="Transparent"
+                                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                    BorderThickness="0,0,0,1"
+                                                    Padding="0,6">
+                                                <Grid ColumnDefinitions="90,120,130,180,180,180,180">
+                                                    <TextBlock Grid.Column="0" Text="{Binding Status}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Type}" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding TimestampUtc, StringFormat='{}{0:HH:mm:ss}'}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    <TextBlock Grid.Column="3" Text="{Binding SourceDeviceId}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    <TextBlock Grid.Column="4" Text="{Binding TargetDeviceId}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    <TextBlock Grid.Column="5" Text="{Binding SessionId}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    <TextBlock Grid.Column="6" Text="{Binding ReplyTo}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- Net Queue Detail Overlay -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding ShowNetQueueDetailOverlay, FallbackValue=False}"
+                Background="#90000000"
+                Padding="16">
+            <Border IsVisible="{Binding ShowNetQueueDetailOverlay}"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Background="{StaticResource BgDialogBrush}"
+                    CornerRadius="8"
+                    Padding="16">
+                <Grid RowDefinitions="Auto,*">
+                    <!-- Header -->
+                    <Border Grid.Row="0"
+                            Background="{StaticResource BgSecondaryBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="0,0,0,1"
+                            Padding="16,12">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Button Grid.Column="0"
+                                    Width="36" Height="36"
+                                    Click="OnNetQueueDetailBackClick"
+                                    Background="{StaticResource TransparentBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}">
+                                <PathIcon Height="16" Width="16"
+                                          Data="{x:Static shared:UiIcons.Back}"
+                                          Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </Button>
+                            <StackPanel Grid.Column="1" Spacing="4" Margin="8,0">
+                                <TextBlock Text="{Binding NetQueueDetailOverlayViewModel.Type}"
+                                           FontSize="16"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding NetQueueDetailOverlayViewModel.Status}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                            <Button Grid.Column="2"
+                                    Width="32" Height="32"
+                                    Click="OnCloseNetQueueDetailClick"
+                                    Background="{StaticResource TransparentBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}">
+                                <PathIcon Height="16" Width="16"
+                                          Data="{x:Static shared:UiIcons.Close}"
+                                          Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Details and Body -->
+                    <ScrollViewer Grid.Row="1"
+                                  HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="16">
+                            <!-- Metadata Grid -->
+                            <Border Background="{StaticResource BgSecondaryBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="16"
+                                    Margin="0,0,0,16">
+                                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Item Id:" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding NetQueueDetailOverlayViewModel.Id}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Timestamp:" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding NetQueueDetailOverlayViewModel.TimestampDisplay}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Source Device:" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding NetQueueDetailOverlayViewModel.SourceDeviceId}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Target Device:" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding NetQueueDetailOverlayViewModel.TargetDeviceId}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Session:" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding NetQueueDetailOverlayViewModel.SessionId}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Reply To:" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding NetQueueDetailOverlayViewModel.ReplyTo}" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- Body -->
+                            <TextBlock Text="Message Body"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       Margin="0,0,0,8"/>
+                            <Border Background="{StaticResource BgTertiaryBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="16">
+                                <TextBox Text="{Binding NetQueueDetailOverlayViewModel.PrettyBody}"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         FontFamily="Consolas"
+                                         FontSize="12"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </Border>
+
+                            <TextBlock Text="Tap Back to return to the queue list"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,16,0,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Border>
+    </Grid>
+</UserControl>

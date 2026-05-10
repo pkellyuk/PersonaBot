@@ -1,0 +1,64 @@
+﻿    private static IServiceProvider ConfigureServices()
+    {
+        var services = new ServiceCollection();
+        
+        services.AddLogging(builder => builder.AddConsole());
+        
+        // Load configuration using shared ConfigService
+        var configService = new ConfigService();
+        var appConfig = configService.LoadOrCreateConfig();
+        
+        services.AddSingleton<IConfigService>(configService);
+        services.AddSingleton(appConfig);
+        services.AddSingleton(appConfig.Llm);
+        
+        services.AddSingleton<IToolRegistry, ToolRegistry>();
+        
+        // Tools
+        services.AddSingleton<ITool, ReadTool>();
+        services.AddSingleton<ITool, GlobTool>();
+        services.AddSingleton<ITool, EditTool>();
+        services.AddSingleton<ITool, ShellTool>();
+        services.AddSingleton<ITool, WebFetchTool>();
+        services.AddSingleton<ITool, WriteTool>();
+        // Automaton control tools require IAutomatonControlService (CLI-specific feature)
+        // services.AddSingleton<ITool, StartAutomatonTool>();
+        // services.AddSingleton<ITool, StopAutomatonTool>();
+        services.AddSingleton<ITool, SetGoalsTool>();
+        services.AddSingleton<ITool, GetGoalsTool>();
+        services.AddSingleton<ITool, UpdateGoalsTool>();
+        services.AddSingleton<ITool, DeleteGoalsTool>();
+        services.AddSingleton<ITool, QuestionTool>();
+        // UI tools require IRuntimeUiService (CLI terminal UI feature)
+        // services.AddSingleton<ITool, UiTreeGetTool>();
+        // services.AddSingleton<ITool, UiWidgetCreateTool>();
+        // services.AddSingleton<ITool, UiWidgetUpdateTool>();
+        // services.AddSingleton<ITool, UiWidgetRemoveTool>();
+        
+        // AI Provider
+        services.AddSingleton<IProviderFactory, Automaton.AI.Services.ProviderFactory>();
+        services.AddSingleton<IAIProvider>(provider =>
+        {
+            var providerFactory = provider.GetRequiredService<IProviderFactory>();
+            var config = provider.GetRequiredService<AppConfig>();
+            var llm = provider.GetRequiredService<LlmConfig>();
+            
+            var providerId = string.IsNullOrWhiteSpace(llm.Provider)
+                ? config.DefaultProvider
+                : llm.Provider;
+            
+            if (!config.Providers.TryGetValue(providerId, out var providerConfig))
+            {
+                throw new InvalidOperationException($"Provider '{providerId}' was not found in .automaton/config.json.");
+            }
+            
+            return providerFactory.CreateProvider(providerId, providerConfig);
+        });
+        
+        services.AddSingleton<Services.SettingsService>();
+        
+        services.AddSingleton<MainWindowViewModel>(provider => 
+            new MainWindowViewModel(provider, provider.GetRequiredService<LlmConfig>()));
+        
+        return services.BuildServiceProvider();
+    }

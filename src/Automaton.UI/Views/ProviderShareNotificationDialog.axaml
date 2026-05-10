@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             x:Class="Automaton.UI.Views.ProviderShareNotificationDialog"
+             x:DataType="vm:ProviderShareNotificationDialogViewModel">
+
+    <Border Background="{StaticResource BgDialogBrush}"
+            CornerRadius="8"
+            Padding="24"
+            MinWidth="350"
+            MaxWidth="500">
+
+        <StackPanel Spacing="16">
+
+            <!-- Header -->
+            <StackPanel>
+                <TextBlock Text="{Binding Title}"
+                           FontSize="18"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                <TextBlock Text="Provider Configuration"
+                           FontSize="12"
+                           Foreground="{StaticResource TextTertiaryBrush}"
+                           Margin="0,4,0,0"/>
+            </StackPanel>
+
+            <!-- Divider -->
+            <Border Height="1" Background="{StaticResource BorderDividerBrush}"/>
+
+            <!-- Message -->
+            <TextBlock Text="{Binding Message}"
+                       FontSize="14"
+                       Foreground="{StaticResource TextHighlightBrush}"
+                       TextWrapping="Wrap"/>
+
+            <!-- Countdown -->
+            <Border Background="{StaticResource BgSecondaryBrush}"
+                    CornerRadius="6"
+                    Padding="16"
+                    Margin="0,8,0,0"
+                    IsVisible="{Binding IsCountingDown}">
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="8">
+                    <TextBlock Text="Auto-closing in"
+                               FontSize="13"
+                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                    <TextBlock Text="{Binding CountdownSeconds}"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource AccentPrimaryBrush}"/>
+                    <TextBlock Text="seconds"
+                               FontSize="13"
+                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Close Button -->
+            <Button Content="Close"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center"
+                    Command="{Binding Dismiss}"
+                    Background="{StaticResource BgTertiaryBrush}"
+                    Foreground="{StaticResource TextPrimaryBrush}"
+                    Padding="16,10"
+                    CornerRadius="6"/>
+        </StackPanel>
+    </Border>
+</UserControl>

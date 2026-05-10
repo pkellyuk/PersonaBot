@@ -1,0 +1,7 @@
+﻿<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    
+    <!-- This file is intentionally minimal - font styles are applied programmatically 
+         in App.axaml.cs using the ApplyFontSettings method -->
+
+</Styles>

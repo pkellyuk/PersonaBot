@@ -1,0 +1,753 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using Automaton.AI.Services;
+using Automaton.AI.Interfaces;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using Automaton.Tools.Tools;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class MainWindowViewModel
+{
+    private static Action<string> CreateStreamingDeltaHandler(
+        StringBuilder bufferedAssistantText,
+        Action<string> applyDeltaBatchOnUi,
+        Func<bool>? shouldAcceptDelta = null)
+    {
+        var gate = new object();
+        var pendingUiDelta = new StringBuilder();
+        var drainScheduled = 0;
+
+        void ScheduleDrain()
+        {
+            if (Interlocked.Exchange(ref drainScheduled, 1) != 0)
+                return;
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                string deltaBatch;
+                lock (gate)
+                {
+                    deltaBatch = pendingUiDelta.ToString();
+                    pendingUiDelta.Clear();
+                }
+
+                Interlocked.Exchange(ref drainScheduled, 0);
+
+                if (!string.IsNullOrEmpty(deltaBatch) && (shouldAcceptDelta?.Invoke() ?? true))
+                    applyDeltaBatchOnUi(deltaBatch);
+
+                lock (gate)
+                {
+                    if (pendingUiDelta.Length > 0)
+                        ScheduleDrain();
+                }
+            });
+        }
+
+        return delta =>
+        {
+            if (string.IsNullOrEmpty(delta))
+                return;
+
+            if (!(shouldAcceptDelta?.Invoke() ?? true))
+                return;
+
+            lock (bufferedAssistantText)
+                bufferedAssistantText.Append(delta);
+
+            lock (gate)
+                pendingUiDelta.Append(delta);
+
+            ScheduleDrain();
+        };
+    }
+
+    // ══════════════════════════════════════════════
+    // SendMessageAsync — orchestration (decomposed)
+    // ══════════════════════════════════════════════
+    private async Task SendMessageAsync()
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(SendMessageAsync)}");
+        AutomatonDebug.Log("[TTS] SendMessageAsync called!");
+        var session = _currentChatSession;
+        if (string.IsNullOrWhiteSpace(InputText) || session == null)
+        {
+            AutomatonDebug.Log("[TTS] SendMessageAsync early return due to empty input or missing session");
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (empty input / no session)");
+            return;
+        }
+
+        if (!await HandleSlashCommandPreFlightAsync())
+        {
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (slash command handled)");
+            return;
+        }
+
+        if (TrySendViaProtocolService(session))
+        {
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (protocol service)");
+            return;
+        }
+
+        // LEGACY FALLBACK: normal chats, including chats for the local machine, use
+        // SendProtocolConversationMessageAsync above. This branch is retained only
+        // for old/non-DI hosts and should not be treated as the active chat path.
+        if (_aiProvider == null || session.Context == null || _toolRegistry == null)
+        {
+            AutomatonDebug.Log("[TTS] SendMessageAsync early return due to null checks");
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (null checks)");
+            return;
+        }
+
+        var userMessage = PopPreparedUserMessage(session);
+        if (userMessage == null)
+        {
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (queued / no user message)");
+            return;
+        }
+
+        if (!await EnsureChatModelAppliedAsync(session))
+        {
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (chat model not applied)");
+            return;
+        }
+
+        RefreshSystemPromptIfSafe(session);
+        AddUserMessageToSession(session, userMessage);
+
+        using var generationCts = BeginGeneration(session);
+
+        var roleContinuationTriggered = await ExecuteConversationTurnAsync(session, userMessage, generationCts);
+        await FinalizeTurnAsync(session, userMessage, roleContinuationTriggered);
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)}");
+    }
+
+    // ══════════════════════════════════════════════
+    // Pre-flight helpers
+    // ══════════════════════════════════════════════
+
+    /// <summary>Handles slash commands. Returns false if the caller should exit (command already handled).</summary>
+    private async Task<bool> HandleSlashCommandPreFlightAsync()
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(HandleSlashCommandPreFlightAsync)}");
+        var result = await TryHandleSlashCommandAsync(InputText);
+        if (result == SlashCommandResult.Exit)
+        {
+            CancelAllPendingOperations();
+            System.Environment.Exit(0);
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(HandleSlashCommandPreFlightAsync)} (exit)");
+            return false;
+        }
+        var handled = result != SlashCommandResult.Handled;
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(HandleSlashCommandPreFlightAsync)} -> {handled}");
+        return handled;
+    }
+
+    /// <summary>
+    /// Sends via the protocol conversation service. This is the normal route for
+    /// both local-machine chats and remote-device chats; "local chat" no longer
+    /// means the legacy in-process turn path below.
+    /// </summary>
+    private bool TrySendViaProtocolService(ChatSessionState session)
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(TrySendViaProtocolService)}");
+        if (_serviceProvider == null)
+        {
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(TrySendViaProtocolService)} -> false (no service provider)");
+            return false;
+        }
+
+        _ = SendProtocolConversationMessageAsync(session);
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(TrySendViaProtocolService)} -> true");
+        return true;
+    }
+
+    /// <summary>Records, clears, and returns the user input. Handles queue-if-busy. Returns null if caller should abort.</summary>
+    private string? PopPreparedUserMessage(ChatSessionState session)
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(PopPreparedUserMessage)}");
+        var userMessage = InputText.Trim();
+        RecordInputHistory(userMessage);
+        InputText = string.Empty;
+
+        if (session.IsProcessing)
+        {
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(PopPreparedUserMessage)} -> null (queued)");
+            QueueUserInput(session, userMessage);
+            return null;
+        }
+
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(PopPreparedUserMessage)} -> user message ready");
+        return userMessage;
+    }
+
+    /// <summary>Adds the user message to both the UI collection and the AI context.</summary>
+    private void AddUserMessageToSession(ChatSessionState session, string userMessage)
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(AddUserMessageToSession)}");
+        session.Messages.Add(ChatMessage.UserMessage(userMessage));
+        if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+            OnRequestScrollToBottom();
+
+        session.Context!.Messages.Add(new Message
+        {
+            Id = Guid.NewGuid().ToString(),
+            Role = "user",
+            Content = userMessage
+        });
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(AddUserMessageToSession)}");
+    }
+
+    /// <summary>Creates the CancellationTokenSource, wires it into the session, and updates UI state for "busy".</summary>
+    private CancellationTokenSource BeginGeneration(ChatSessionState session)
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(BeginGeneration)}");
+        var cts = new CancellationTokenSource();
+        session.GenerationCancellation = cts;
+        _generationCancellation = cts;
+        session.Context!.CancellationToken = cts.Token;
+
+        UpdateSessionStatus(session, "LLM busy", true);
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(CanStopGeneration));
+        _sendMessageCommand?.NotifyCanExecuteChanged();
+        _stopGenerationCommand?.NotifyCanExecuteChanged();
+
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(BeginGeneration)}");
+        return cts;
+    }
+
+    // ══════════════════════════════════════════════
+    // Core turn execution
+    // ══════════════════════════════════════════════
+
+    /// <summary>
+    /// Legacy in-process turn execution fallback. The shipping desktop app routes
+    /// normal chat through SendProtocolConversationMessageAsync, even for the
+    /// local machine. Keep changes here conservative unless reviving this path.
+    ///
+    /// Builds the hooks, calls ProcessAsync, and handles cancellation/errors.
+    /// Returns the roleContinuationTriggered flag (always false here; set later in finalization).
+    /// </summary>
+    private async Task<bool> ExecuteConversationTurnAsync(
+        ChatSessionState session,
+        string userMessage,
+        CancellationTokenSource generationCts)
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(ExecuteConversationTurnAsync)}");
+        try
+        {
+            var processor = _serviceProvider?.GetRequiredService<ConversationTurnProcessor>()
+                ?? throw new InvalidOperationException("Conversation turn processor is not available.");
+
+            var bufferedAssistantText = new StringBuilder();
+            ChatMessage? streamingMessage = null;
+
+            var hooks = BuildConversationTurnHooks(session, bufferedAssistantText, streamingMessage);
+
+            await processor.ProcessAsync(
+                session.Context!,
+                hooks,
+                generationCts.Token);
+
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(ExecuteConversationTurnAsync)} -> false (normal)");
+            return false;
+        }
+        catch (OperationCanceledException) when (generationCts.IsCancellationRequested)
+        {
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(ExecuteConversationTurnAsync)} -> false (cancelled)");
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                session.Messages.Add(ChatMessage.SystemMessage("LLM generation cancelled."));
+                if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                    OnRequestScrollToBottom();
+            });
+            return false;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(ExecuteConversationTurnAsync)} -> false (exception: {ex.Message})");
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                var msg = $"Error: {ex.Message}\n\n--- Stack Trace ---\n{ex.StackTrace}";
+                session.Messages.Add(ChatMessage.ErrorMessage(msg));
+            });
+            return false;
+        }
+    }
+
+    /// <summary>Constructs the turn-processor hooks that wire streaming, compaction, tool events, and retry logic to the UI.</summary>
+    private ConversationTurnProcessorHooks BuildConversationTurnHooks(
+        ChatSessionState session,
+        StringBuilder bufferedAssistantText,
+        ChatMessage? streamingMessage)
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(BuildConversationTurnHooks)}");
+        // Capture in local so lambdas can close over it (ref parameters can't be captured by lambdas)
+        var sm = streamingMessage;
+        var acceptStreamingDeltas = true;
+
+        var hooks = new ConversationTurnProcessorHooks
+        {
+            MaxToolRoundTripsPerUserMessage = 8000,
+
+            BeforeRoundTripAsync = async (toolContext, _, token) =>
+            {
+                var shouldCompact = ShouldRunCompaction(toolContext);
+                if (!shouldCompact || !ReferenceEquals(session, _currentChatSession))
+                    return;
+
+                BeginCompactionNotificationDialog();
+                var compaction = await CompactContextToFitIfNeededAsync(toolContext, cancellationToken: token);
+                if (!compaction.Applied)
+                    return;
+
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    UpdateSessionContextUsage(session);
+                    if (ReferenceEquals(session, _currentChatSession))
+                        ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.TriggerTokens);
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        OnRequestScrollToBottom();
+                });
+            },
+
+            CreateAssistantMessageId = () => Guid.NewGuid().ToString(),
+
+            OnTextDelta = CreateStreamingDeltaHandler(bufferedAssistantText, delta =>
+            {
+                var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref sm);
+                assistantMessage.AppendStreamingContent(delta);
+                if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                    OnRequestScrollToBottom();
+            }, () => acceptStreamingDeltas),
+
+            GenerateResponseAsync = (messages, toolSchemas, textDeltaCallback, token) =>
+                GenerateResponseWithRetryAsync(session, messages, toolSchemas, textDeltaCallback, token),
+
+            AfterAssistantResponse = response =>
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    acceptStreamingDeltas = false;
+                    FinalizeStreamingAssistantUiMessage(session, response, bufferedAssistantText, ref sm);
+                });
+            },
+
+            OnAssistantResponseRejected = (_, _) =>
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    RemoveRejectedStreamingAssistantUiMessage(session, bufferedAssistantText, ref sm);
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        OnRequestScrollToBottom();
+                });
+            },
+
+            OnToolCallStarting = toolCall =>
+            {
+                var toolEntry = CreateToolCallActivityEntry(
+                    toolCall.Tool,
+                    ConversationMessageFactory.DeserializeToolArgumentsSafely(toolCall.Arguments));
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    AddToolActivityEntry(session, toolEntry);
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        OnRequestScrollToBottom();
+                });
+            },
+
+            TransformToolResultForContext = result => new ToolResult
+            {
+                Title = result.Title,
+                Output = ToolResultContextSanitizer.SanitizeForConversation(null, result).Output,
+                Metadata = result.Metadata
+            },
+
+            OnToolCallCompleted = (toolCall, result) =>
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    AddToolActivityEntry(session, CreateToolResultActivityEntry(toolCall.Tool, result));
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        OnRequestScrollToBottom();
+                });
+            },
+
+            CreateToolErrorContent = ex => $"Error: {ex.Message}",
+
+            OnToolCallFailed = (_, ex) =>
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    var msg = $"Tool error: {ex.Message}\n\n--- Stack Trace ---\n{ex.StackTrace}";
+                    session.Messages.Add(ChatMessage.ErrorMessage(msg));
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        OnRequestScrollToBottom();
+                });
+            },
+
+            OnMaxRoundTripsReached = () =>
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    session.Messages.Add(ChatMessage.SystemMessage("Stopped after reaching the tool round-trip limit."));
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        OnRequestScrollToBottom();
+                });
+            }
+        };
+
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(BuildConversationTurnHooks)}");
+        return hooks;
+    }
+
+    /// <summary>Calls the AI provider with retry logic for transient HTTP errors.</summary>
+    private async Task<AIResponse?> GenerateResponseWithRetryAsync(
+        ChatSessionState session,
+        List<Message> messages,
+        Dictionary<string, JsonSchema>? toolSchemas,
+        Action<string>? textDeltaCallback,
+        CancellationToken token)
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(GenerateResponseWithRetryAsync)}");
+        const int maxRetries = 20;
+        const int baseDelayMs = 2000;
+
+        for (var attempt = 0; attempt < maxRetries && !token.IsCancellationRequested; attempt++)
+        {
+            try
+            {
+                var response = await _aiProvider!.GenerateResponseAsync(
+                    messages,
+                    toolSchemas ?? new(),
+                    model: _llmConfig?.Model ?? "unknown",
+                    temperature: _llmConfig?.Temperature ?? 0.7,
+                    maxTokens: _llmConfig?.MaxTokens ?? 4096,
+                    cancellationToken: token,
+                    textDeltaCallback: textDeltaCallback);
+                AutomatonDebug.Log($"[ChatFlow] Exit {nameof(GenerateResponseWithRetryAsync)} -> response obtained (attempt {attempt})");
+                return response;
+            }
+            catch (HttpRequestException ex) when (
+                ex.Message.Contains("server error") ||
+                ex.Message.Contains("Connection lost") ||
+                ex.Message.Contains("invalid response"))
+            {
+                var attemptNumber = attempt + 1;
+                var delayMs = baseDelayMs * attemptNumber;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    session.Messages.Add(ChatMessage.SystemMessage(
+                        $"Llama.cpp server connection failed (attempt {attemptNumber}/{maxRetries}). Retrying in {delayMs / 1000}s..."));
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        OnRequestScrollToBottom();
+                });
+                await Task.Delay(delayMs, token);
+            }
+        }
+
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(GenerateResponseWithRetryAsync)} -> null (max retries exceeded)");
+        return null;
+    }
+
+    // ══════════════════════════════════════════════
+    // Finalization (original finally block)
+    // ══════════════════════════════════════════════
+
+    /// <summary>
+    /// Always runs after the turn. Cleans up state, saves, speaks TTS, runs roles,
+    /// processes the queue, and injects the automaton prompt.
+    /// </summary>
+    private async Task FinalizeTurnAsync(
+        ChatSessionState session,
+        string userMessage,
+        bool roleContinuationTriggered)
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(FinalizeTurnAsync)}");
+        // Keep GenerationCancellation set through the first save so the local
+        // saved-state event does not replay this same in-flight turn back into
+        // the UI and replace the streaming/tool-call bubble.
+        session.Context!.CancellationToken = CancellationToken.None;
+        UpdateSessionContextUsage(session);
+
+        // ── persist ──
+        await SaveStateAfterMessageAsync(session);
+
+        // ── cleanup ──
+        session.GenerationCancellation = null;
+        if (ReferenceEquals(session, _currentChatSession))
+            _generationCancellation = null;
+        RefreshSendCommandState();
+
+        // ── TTS ──
+        AutomatonDebug.Log($"[TTS] Check: session is current? {ReferenceEquals(session, _currentChatSession)}, currentChatSession null? {_currentChatSession == null}");
+        if (ReferenceEquals(session, _currentChatSession))
+        {
+            AutomatonDebug.Log("[TTS] Calling SpeakAssistantResponseAsync...");
+            await SpeakAssistantResponseAsync(session);
+        }
+
+        // ── roles ──
+        var triggered = roleContinuationTriggered;
+        UpdateSessionStatus(session, "Roles running", true);
+        var roleResponseCount = await RunConfiguredRolesAsync(session, userMessage, isAutomationTurn: false);
+        UpdateSessionContextUsage(session);
+        await SaveStateAfterMessageAsync(session);
+
+        if (roleResponseCount > 0)
+        {
+            triggered = true;
+            await ContinueFromRoleFeedbackAsync(session);
+        }
+
+        // ── post-role state ──
+        if (!triggered)
+        {
+            UpdateSessionStatus(session, "Ready", false);
+            RefreshSendCommandState();
+        }
+
+        // ── completion event ──
+        if (!triggered && ReferenceEquals(session, _currentChatSession))
+            ProcessingCompleted?.Invoke(this, EventArgs.Empty);
+
+        // ── automaton prompt injection ──
+        if (!triggered && ReferenceEquals(session, _currentChatSession))
+            await TryInjectAutomatonPromptAsync();
+
+        // ── process queued messages ──
+        if (!triggered)
+            await ProcessQueueAfterCompletionAsync(session);
+
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(FinalizeTurnAsync)}");
+    }
+
+    /// <summary>Refreshes CanSend/CanStop/IsInputEnabled property and command bindings.</summary>
+    private void RefreshSendCommandState()
+    {
+        AutomatonDebug.Log($"[ChatFlow] Enter {nameof(RefreshSendCommandState)}");
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(IsInputEnabled));
+        OnPropertyChanged(nameof(CanStopGeneration));
+        _sendMessageCommand?.NotifyCanExecuteChanged();
+        _stopGenerationCommand?.NotifyCanExecuteChanged();
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(RefreshSendCommandState)}");
+    }
+    private void StopGeneration()
+    {
+        var generationCancellation = _currentChatSession?.GenerationCancellation ?? _generationCancellation;
+        if (generationCancellation is not { IsCancellationRequested: false })
+        {
+            return;
+        }
+
+        StatusText = "Cancelling...";
+        generationCancellation.Cancel();
+        OnPropertyChanged(nameof(CanStopGeneration));
+        _stopGenerationCommand?.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// Cancels all pending operations and saves current conversation state before shutdown.
+    /// This ensures no messages are lost when the application exits.
+    /// </summary>
+    private void CancelAllPendingOperations()
+    {
+        AutomatonDebug.Log("CancelAllPendingOperations: Entry - cancelling pending operations before exit");
+
+        // Cancel any ongoing generation
+        var generationCancellation = _currentChatSession?.GenerationCancellation ?? _generationCancellation;
+        if (generationCancellation is { IsCancellationRequested: false })
+        {
+            generationCancellation.Cancel();
+            AutomatonDebug.Log("CancelAllPendingOperations: Generation cancelled");
+        }
+
+        // Save current conversation state if we have a session
+        if (_currentChatSession != null)
+        {
+            try
+            {
+                // Synchronously save the current state before exit
+                // Fire and forget but with a small wait to allow the save to start
+                var saveTask = SaveConversationStateAsync(_currentChatSession);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await saveTask.WaitAsync(TimeSpan.FromSeconds(2));
+                        AutomatonDebug.Log("CancelAllPendingOperations: Conversation state saved successfully");
+                    }
+                    catch (TimeoutException)
+                    {
+                        AutomatonDebug.LogWarning("CancelAllPendingOperations: Save timed out, proceeding with exit");
+                    }
+                    catch (Exception ex)
+                    {
+                        AutomatonDebug.LogError($"CancelAllPendingOperations: Save failed: {ex.Message}");
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"CancelAllPendingOperations: Failed to initiate save: {ex.Message}");
+            }
+        }
+
+        AutomatonDebug.Log("CancelAllPendingOperations: Exit");
+    }
+
+
+
+    private void ToggleTtsModeType()
+    {
+        // Cycle through: Off -> Raw -> Summary -> Off
+        TtsMode = TtsMode switch
+        {
+            TtsModeType.Off => TtsModeType.Raw,
+            TtsModeType.Raw => TtsModeType.Summary,
+            TtsModeType.Summary => TtsModeType.Off,
+            _ => TtsModeType.Off
+        };
+
+        // Notify property changes for convenience properties
+        OnPropertyChanged(nameof(IsTtsEnabled));
+        OnPropertyChanged(nameof(IsTtsSummaryModeEnabled));
+        OnPropertyChanged(nameof(IsTtsRawModeEnabled));
+
+        AutomatonDebug.Log($"[TTS] Mode toggled: {TtsMode}");
+    }
+
+    private void StopTts()
+    {
+        _textToSpeechService?.Stop();
+        IsTtsSpeaking = false;
+        AutomatonDebug.Log("[TTS] Stopped");
+    }
+
+    private void ClearInput()
+    {
+        InputText = string.Empty;
+        AutomatonDebug.Log("[MainWindowViewModel] Input cleared");
+    }
+
+    /// <summary>
+    /// Clears the conversation messages (same as /clear command)
+    /// </summary>
+    private async void ClearConversation()
+    {
+        var session = _currentChatSession;
+        if (session == null)
+        {
+            return;
+        }
+
+        if (_serviceProvider != null)
+        {
+            try
+            {
+                var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                var target = GetConversationRoute(session);
+                var result = await remoteSessionService.QueryAsync(
+                    target.DeviceId,
+                    target.DeviceName,
+                    new SessionInputBody
+                    {
+                        Kind = SessionInputBody.KindConversationClear,
+                        StateId = GetConversationStateId(session),
+                        DisplayName = GetConversationDisplayName(session)
+                    },
+                    recordInSession: false);
+
+                if (!result.Success)
+                {
+                    AddSystemMessage(result.Output);
+                    return;
+                }
+
+                session.IsLoaded = false;
+                ClearQueuedInputs(session);
+                ResetRemotePagingState(session);
+                ResetConversationScrollState(session);
+                session.Messages.Clear();
+                if (session.Context != null)
+                {
+                    var preservedSystemMessage = session.Context.Messages.FirstOrDefault(m => m.Role == "system");
+                    session.Context.Messages = [];
+                    if (preservedSystemMessage != null)
+                    {
+                        session.Context.Messages.Add(preservedSystemMessage);
+                    }
+
+                    session.Context.MessageId = Guid.NewGuid().ToString();
+                }
+
+                Messages.Clear();
+                Messages.Add(ChatMessage.SystemMessage("Conversation cleared"));
+                OnRequestScrollToBottom();
+                UpdateSessionContextUsage(session);
+                return;
+            }
+            catch (Exception ex)
+            {
+                AddSystemMessage($"Failed to clear conversation: {ex.Message}");
+                return;
+            }
+        }
+
+        if (session.Context == null && _context == null)
+        {
+            AddSystemMessage("Context not available");
+            return;
+        }
+
+        var context = session.Context ?? _context;
+        if (context == null) return;
+
+        InputText = string.Empty;
+
+        ClearQueuedInputs(session);
+
+        // Keep only the system message
+        var systemMessage = context.Messages.FirstOrDefault(m => m.Role == "system");
+        context.Messages = new List<Message>();
+        if (systemMessage != null)
+        {
+            context.Messages.Add(systemMessage);
+        }
+
+        // Generate new MessageId
+        context.MessageId = Guid.NewGuid().ToString();
+
+        // Clear UI messages
+        ResetRemotePagingState(session);
+        ResetConversationScrollState(session);
+        Messages.Clear();
+        Messages.Add(ChatMessage.SystemMessage("Conversation cleared"));
+        OnRequestScrollToBottom();
+
+        UpdateContextUsage();
+        AutomatonDebug.Log("[MainWindowViewModel] Conversation cleared");
+    }
+
+
+}

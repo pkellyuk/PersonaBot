@@ -1,0 +1,70 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Automaton.UI.Views.NetQueueWindow"
+        Title="Net Queue"
+        Width="1100"
+        Height="520"
+        MinWidth="760"
+        MinHeight="320"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDialogBrush}">
+    <Grid RowDefinitions="Auto,*" Margin="16">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+            <StackPanel Spacing="2">
+                <TextBlock Text="{Binding StatusText}"
+                           FontSize="18"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                <TextBlock Text="{Binding LastUpdatedText}"
+                           FontSize="12"
+                           Foreground="{StaticResource TextSecondaryBrush}"/>
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="1"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="8">
+            <Grid RowDefinitions="Auto,*">
+                <Grid ColumnDefinitions="90,120,130,180,180,180,180"
+                      Margin="0,0,0,8">
+                    <TextBlock Grid.Column="0" Text="Status" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Grid.Column="1" Text="Type" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Grid.Column="2" Text="Time (UTC)" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Grid.Column="3" Text="Source" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Grid.Column="4" Text="Target" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Grid.Column="5" Text="Session" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Grid.Column="6" Text="Reply To" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                </Grid>
+
+                <ScrollViewer Grid.Row="1"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding Items}"
+                                  DoubleTapped="OnItemDoubleTapped">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="0,0,0,1"
+                                        Padding="0,6"
+                                        Cursor="Hand">
+                                    <Grid ColumnDefinitions="90,120,130,180,180,180,180">
+                                        <TextBlock Grid.Column="0" Text="{Binding Status}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Type}" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding TimestampUtc, StringFormat='{}{0:HH:mm:ss}'}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding SourceDeviceId}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        <TextBlock Grid.Column="4" Text="{Binding TargetDeviceId}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        <TextBlock Grid.Column="5" Text="{Binding SessionId}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        <TextBlock Grid.Column="6" Text="{Binding ReplyTo}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

@@ -1,0 +1,86 @@
+using Avalonia;
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using Automaton.UI.Services;
+
+namespace Automaton.Desktop;
+
+sealed class Program
+{
+    [DllImport("kernel32.dll")]
+    private static extern bool AllocConsole();
+
+    // Initialization code. Don't use any Avalonia, third-party APIs or any
+    // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
+    // yet and stuff might break.
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        // AllocConsole(); // Attach console for debugging
+        // Console.WriteLine("[DEBUG] Console attached");
+        RegisterGlobalExceptionHandlers();
+
+        try
+        {
+            BuildAvaloniaApp()
+                .StartWithClassicDesktopLifetime(args);
+        }
+        catch (Exception ex)
+        {
+            ReportFatalException("Fatal exception on main thread", ex);
+            return;
+        }
+    }
+
+    // Avalonia configuration, don't remove; also used by visual designer.
+    public static AppBuilder BuildAvaloniaApp()
+        => AppBuilder.Configure<App>()
+            .UsePlatformDetect()
+            .WithInterFont()
+            .LogToTrace();
+
+    private static void RegisterGlobalExceptionHandlers()
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+        {
+            if (eventArgs.ExceptionObject is Exception exception)
+            {
+                ReportFatalException("Unhandled exception", exception);
+            }
+            else
+            {
+                ReportFatalMessage($"Unhandled non-exception object: {eventArgs.ExceptionObject}");
+            }
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
+        {
+            ReportFatalException("Unobserved task exception", eventArgs.Exception);
+            eventArgs.SetObserved();
+        };
+    }
+
+    private static void ReportFatalException(string title, Exception exception)
+    {
+        AppErrorReporter.Report(title, exception);
+        ReportFatalMessage($"{title}:{Environment.NewLine}{exception}");
+    }
+
+    private static void ReportFatalMessage(string message)
+    {
+        Console.Error.WriteLine();
+        Console.Error.WriteLine("========================================");
+        Console.Error.WriteLine(message);
+        Console.Error.WriteLine("========================================");
+
+#if DEBUG
+        if (!Debugger.IsAttached)
+        {
+            Console.Error.WriteLine("Debug build crash captured. Press Enter to close the console...");
+            Console.ReadLine();
+        }
+#endif
+    }
+}

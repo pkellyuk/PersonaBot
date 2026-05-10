@@ -1,0 +1,49 @@
+﻿<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:converters="using:Automaton.UI.Converters">
+
+    <!-- Converters -->
+    <converters:ObjectToBooleanConverter x:Key="ObjectToBooleanConverter"/>
+    <converters:BoolToCloseButtonTextConverter x:Key="BoolToCloseButtonTextConverter"/>
+    <converters:BoolToVoiceColorConverter x:Key="BoolToVoiceColorConverter"/>
+    <converters:BoolToVoiceIconColorConverter x:Key="BoolToVoiceIconColorConverter"/>
+    <converters:BoolToSummaryModeColorConverter x:Key="BoolToSummaryModeColorConverter"/>
+    <converters:TtsModeToColorConverter x:Key="TtsModeToColorConverter"/>
+    <converters:TtsModeToIndicatorConverter x:Key="TtsModeToIndicatorConverter"/>
+    <converters:TtsModeToIndicatorColorConverter x:Key="TtsModeToIndicatorColorConverter"/>
+    <converters:InverseBoolConverter x:Key="InverseBoolConverter"/>
+    <converters:AudioLevelToHeightConverter x:Key="AudioLevelToHeightConverter"/>
+    <converters:BoolAndConverter x:Key="BoolAndConverter"/>
+
+    <!-- Compatibility aliases for older view names -->
+    <SolidColorBrush x:Key="BgPrimaryBrush" Color="{DynamicResource BackgroundPrimary}"/>
+    <SolidColorBrush x:Key="BgSecondaryBrush" Color="{DynamicResource BackgroundSecondary}"/>
+    <SolidColorBrush x:Key="BgTertiaryBrush" Color="{DynamicResource BackgroundTertiary}"/>
+    <SolidColorBrush x:Key="BgBorderBrush" Color="{DynamicResource BackgroundBorder}"/>
+    <SolidColorBrush x:Key="BgInputBrush" Color="{DynamicResource BackgroundInput}"/>
+    <SolidColorBrush x:Key="BgMessageBrush" Color="{DynamicResource BackgroundMessage}"/>
+    <SolidColorBrush x:Key="BgCardBrush" Color="{DynamicResource BackgroundCard}"/>
+    <SolidColorBrush x:Key="BgDialogBrush" Color="{DynamicResource BackgroundDialog}"/>
+
+    <SolidColorBrush x:Key="ButtonSecondaryBackgroundBrush" Color="{DynamicResource BackgroundTertiary}"/>
+    <SolidColorBrush x:Key="ButtonSuccessBackgroundBrush" Color="{DynamicResource AccentPrimary}"/>
+    <SolidColorBrush x:Key="TextQuaternaryBrush" Color="{DynamicResource TextTertiary}"/>
+
+    <SolidColorBrush x:Key="TransparentBrush" Color="Transparent"/>
+    <SolidColorBrush x:Key="WhiteBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="BlackBrush" Color="{DynamicResource TextPrimary}"/>
+    
+    <!-- Additional brushes for error/success states -->
+    <SolidColorBrush x:Key="SuccessBrush" Color="{DynamicResource ColorSuccess}"/>
+    <SolidColorBrush x:Key="ErrorBrush" Color="{DynamicResource ColorError}"/>
+    <SolidColorBrush x:Key="DangerBrush" Color="{DynamicResource ColorDanger}"/>
+    <SolidColorBrush x:Key="AccentPrimaryBrush" Color="{DynamicResource AccentPrimary}"/>
+    <SolidColorBrush x:Key="ErrorMessageBackgroundBrush" Color="{DynamicResource ErrorMessageBackground}"/>
+    <SolidColorBrush x:Key="ErrorMessageForegroundBrush" Color="{DynamicResource ErrorMessageForeground}"/>
+
+    <!-- Drag and Drop Visual Feedback -->
+    <SolidColorBrush x:Key="DropTargetBrush" Color="{DynamicResource AccentPrimary}" Opacity="0.2"/>
+
+    <!-- Processing/Spinner Animation Brush -->
+    <SolidColorBrush x:Key="ProcessingBrush" Color="{DynamicResource AccentPrimary}"/>
+</ResourceDictionary>

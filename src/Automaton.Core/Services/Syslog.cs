@@ -1,0 +1,255 @@
+﻿using System;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Automaton.Core.Services;
+
+/// <summary>
+/// Syslog client for sending log messages to a remote syslog server.
+/// Similar to BAS LoggingModule.
+/// </summary>
+public class Syslog
+{
+    #region Public-Enums
+
+    public enum Severity
+    {
+        Debug = 0,
+        Info = 1,
+        Warn = 2,
+        Error = 3,
+        Alert = 4,
+        Critical = 5,
+        Emergency = 6
+    }
+
+    #endregion
+
+    #region Public-Members
+
+    public string SyslogServerIp { get; set; } = "";
+    public int SyslogServerPort { get; set; } = 0;
+    public Severity MinimumSeverity { get; set; } = Severity.Debug;
+    public bool AsyncLogging { get; set; } = false;
+    public bool IncludeUtcTimestamp { get; set; } = true;
+    public bool IncludeSeverity { get; set; } = true;
+    public bool IncludeHostname { get; set; } = true;
+    public bool IncludeThreadId { get; set; } = true;
+
+    #endregion
+
+    #region Private-Members
+
+    private UdpClient? _udp = null;
+    private string? _hostname = null;
+    private object _sendLock = new();
+    private int _baseDepth = 0;
+
+    #endregion
+
+    #region Constructor
+
+    /// <summary>
+    /// Initializes the syslog client.
+    /// </summary>
+    /// <param name="syslogServerIp">Syslog server IP address</param>
+    /// <param name="syslogServerPort">Syslog server port</param>
+    /// <param name="minimumSeverity">Minimum severity to send</param>
+    /// <param name="asyncLogging">Use async logging (start a task)</param>
+    /// <param name="includeUtcTimestamp">Include timestamp in log message</param>
+    /// <param name="includeSeverity">Include severity in log message</param>
+    /// <param name="includeHostname">Include hostname in log message</param>
+    /// <param name="includeThreadId">Include thread ID in log message</param>
+    public Syslog(
+        string syslogServerIp,
+        int syslogServerPort,
+        Severity minimumSeverity,
+        bool asyncLogging,
+        bool includeUtcTimestamp,
+        bool includeSeverity,
+        bool includeHostname,
+        bool includeThreadId)
+    {
+        SyslogServerIp = syslogServerIp;
+        SyslogServerPort = syslogServerPort;
+        MinimumSeverity = minimumSeverity;
+        AsyncLogging = asyncLogging;
+        IncludeUtcTimestamp = includeUtcTimestamp;
+        IncludeSeverity = includeSeverity;
+        IncludeHostname = includeHostname;
+        IncludeThreadId = includeThreadId;
+
+        if (!string.IsNullOrEmpty(SyslogServerIp) && SyslogServerPort > 0)
+        {
+            try
+            {
+                _udp = new UdpClient(SyslogServerIp, SyslogServerPort);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("---");
+                Console.WriteLine("");
+                Console.WriteLine("NOTICE:");
+                Console.WriteLine("");
+                Console.WriteLine($"Exception while initializing UDP syslog client: {e.Message}");
+                Console.WriteLine($"Syslog logging to server {SyslogServerIp}:{SyslogServerPort} is DISABLED as a result");
+                Console.WriteLine("");
+                Console.WriteLine("---");
+            }
+        }
+
+        _hostname = Dns.GetHostName();
+        StackTrace st = new StackTrace();
+        _baseDepth = st.FrameCount - 1;
+    }
+
+    #endregion
+
+    #region Public-Methods
+
+    /// <summary>
+    /// Closes the UDP connection.
+    /// </summary>
+    public void Close()
+    {
+        _udp?.Close();
+    }
+
+    /// <summary>
+    /// Logs a message at Debug severity.
+    /// </summary>
+    public void Log(string msg)
+    {
+        Log(Severity.Debug, msg);
+    }
+
+    /// <summary>
+    /// Logs a message at the specified severity.
+    /// </summary>
+    public void Log(Severity sev, string msg)
+    {
+        if (string.IsNullOrEmpty(msg)) return;
+
+        string message = "";
+        string currMsg = msg;
+
+        if (IncludeUtcTimestamp) message += DateTime.UtcNow.ToUniversalTime().ToString("MM/dd/yyyy HH:mm:ss") + " ";
+        if (IncludeSeverity) message += sev.ToString() + " ";
+        if (IncludeHostname) message += _hostname + " ";
+        if (IncludeThreadId) message += "thr-" + Thread.CurrentThread.ManagedThreadId + " ";
+
+        message += currMsg;
+
+        if (_udp == null)
+        {
+            _udp = new UdpClient(SyslogServerIp, SyslogServerPort);
+        }
+
+        if (_udp != null)
+        {
+            if (sev >= MinimumSeverity)
+            {
+                if (!AsyncLogging) SendToSyslog(message);
+                else Task.Run(() => SendToSyslog(message));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Logs an exception with full details.
+    /// </summary>
+    public void LogException(string module, string method, Exception e)
+    {
+        var st = new StackTrace(e, true);
+        var frame = st.GetFrame(0);
+        if (frame == null)
+        {
+            throw new InvalidOperationException("Stack frame is null.");
+        }
+        
+        int fileLine = frame.GetFileLineNumber();
+        string? filename = frame.GetFileName();
+
+        string message =
+            Environment.NewLine +
+            "---" + Environment.NewLine +
+            "An exception was encountered which triggered this message" + Environment.NewLine +
+            $"  Module     : {module}" + Environment.NewLine +
+            $"  Method     : {method}" + Environment.NewLine +
+            $"  Type       : {e.GetType().ToString()}" + Environment.NewLine +
+            $"  Data       : {e.Data}" + Environment.NewLine +
+            $"  Inner      : {e.InnerException}" + Environment.NewLine +
+            $"  Message    : {e.Message}" + Environment.NewLine +
+            $"  Source     : {e.Source}" + Environment.NewLine +
+            $"  StackTrace : {e.StackTrace}" + Environment.NewLine +
+            $"  Stack      : {StackToString()}" + Environment.NewLine +
+            $"  Line       : {fileLine}" + Environment.NewLine +
+            $"  File       : {filename}" + Environment.NewLine +
+            $"  ToString   : {e.ToString()}" + Environment.NewLine +
+            $"  Servername : {Dns.GetHostName()}" + Environment.NewLine +
+            "---";
+
+        Log(Severity.Alert, message);
+    }
+
+    #endregion
+
+    #region Private-Methods
+
+    private void SendToSyslog(string msg)
+    {
+        if (string.IsNullOrEmpty(msg)) return;
+
+        if (!string.IsNullOrEmpty(SyslogServerIp) && SyslogServerPort > 0)
+        {
+            lock (_sendLock)
+            {
+                if(_udp == null)
+                {
+                    _udp = new UdpClient(SyslogServerIp, SyslogServerPort);
+                }
+
+                if (_udp != null)
+                {
+                    byte[] data = Encoding.UTF8.GetBytes(msg);
+
+                    try
+                    {
+                        _udp.Send(data, data.Length);
+                    }
+                    catch (Exception e)
+                    {
+                        Console.WriteLine($"Exception while sending to syslog server {SyslogServerIp}:{SyslogServerPort}, disabling: {e.Message}");
+                        _udp = null;
+                    }
+                }
+            }
+        }
+    }
+
+    private string StackToString()
+    {
+        string ret = "";
+
+        StackTrace t = new StackTrace();
+        for (int i = 0; i < t.FrameCount; i++)
+        {
+            if (i == 0)
+            {
+                ret += t.GetFrame(i)?.GetMethod()?.Name ?? "unknown";
+            }
+            else
+            {
+                ret += " <= " + (t.GetFrame(i)?.GetMethod()?.Name ?? "unknown");
+            }
+        }
+
+        return ret;
+    }
+
+    #endregion
+}

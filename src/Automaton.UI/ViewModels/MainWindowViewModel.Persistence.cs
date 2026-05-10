@@ -1,0 +1,419 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using Automaton.AI.Interfaces;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class MainWindowViewModel
+{
+    // ============================================================================
+    // CONVERSATION STATE PERSISTENCE
+    // ============================================================================
+
+
+    private void OnConversationStateSaved(Core.Models.ConversationState state)
+    {
+        // Could add a subtle notification here if desired
+        // For now, we keep it silent to avoid distracting the user
+    }
+
+    private void OnConversationStateSavedDetailed(ConversationSavedEventInfo info)
+    {
+        if (string.IsNullOrWhiteSpace(info.StateId) || info.State == null)
+        {
+            return;
+        }
+
+        Core.Models.ConversationState snapshot;
+        try
+        {
+            snapshot = SnapshotConversationState(info.State);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindowViewModel] Failed to snapshot saved conversation state: {ex.Message}");
+            return;
+        }
+
+        var stateId = info.StateId;
+        Dispatcher.UIThread.Post(() => ApplySavedConversationStateToCurrentLocalSession(stateId, snapshot));
+    }
+
+    private void OnConversationStreamingUpdated(ConversationStreamingEventInfo info)
+    {
+        if (string.IsNullOrWhiteSpace(info.StateId) ||
+            string.IsNullOrWhiteSpace(info.MessageId) ||
+            !string.Equals(info.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() => ApplyStreamingConversationUpdateToCurrentLocalSession(info));
+    }
+
+    private void OnConversationGenerationStatusChanged(ConversationGenerationStatusEventInfo info)
+    {
+        if (string.IsNullOrWhiteSpace(info.StateId))
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() => ApplyConversationGenerationStatusToCurrentLocalSession(info));
+    }
+
+    private void ApplyConversationGenerationStatusToCurrentLocalSession(ConversationGenerationStatusEventInfo info)
+    {
+        var session = _currentChatSession;
+        if (session == null ||
+            session.IsRemoteConversation ||
+            session.Context == null ||
+            session.GenerationCancellation != null ||
+            !IsSavedConversationStateForSession(session, info.StateId))
+        {
+            return;
+        }
+
+        if (!info.IsProcessing && session.GenerationCancellation != null)
+        {
+            return;
+        }
+
+        var statusText = string.IsNullOrWhiteSpace(info.StatusText)
+            ? (info.IsProcessing ? "LLM busy" : "Ready")
+            : info.StatusText;
+        UpdateSessionStatus(session, statusText, info.IsProcessing);
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(CanStopGeneration));
+        _sendMessageCommand?.NotifyCanExecuteChanged();
+        _stopGenerationCommand?.NotifyCanExecuteChanged();
+
+        if (!info.IsProcessing)
+        {
+            _ = ProcessQueueAfterCompletionAsync(session);
+        }
+    }
+
+    private void ApplyStreamingConversationUpdateToCurrentLocalSession(ConversationStreamingEventInfo info)
+    {
+        // Observer-only path for persisted chunk updates. The active producer UI
+        // receives protocol/provider deltas directly; applying persisted chunks to
+        // that same session would race and overwrite the visible assistant bubble.
+        var session = _currentChatSession;
+        if (session == null ||
+            session.IsRemoteConversation ||
+            session.Context == null ||
+            session.GenerationCancellation != null ||
+            !IsSavedConversationStateForSession(session, info.StateId))
+        {
+            return;
+        }
+
+        var assistantMessage = GetOrCreateLocalStreamingAssistantMessage(session, info.MessageId);
+
+        if (info.IsFinal)
+        {
+            assistantMessage.FlushStreamingContent();
+            assistantMessage.Content = info.Content ?? string.Empty;
+            assistantMessage.IsStreaming = false;
+            _currentLocalStreamingMessage = null;
+            _currentLocalStreamingMessageId = null;
+        }
+        else if (!string.IsNullOrEmpty(info.Delta))
+        {
+            assistantMessage.AppendStreamingContent(info.Delta);
+        }
+
+        if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+        {
+            OnRequestScrollToBottom();
+        }
+    }
+
+    private ChatMessage GetOrCreateLocalStreamingAssistantMessage(ChatSessionState session, string messageId)
+    {
+        // Despite the historical "Local" name, this is not the normal local
+        // machine chat send path. It is for observing saved streaming state.
+        if (_currentLocalStreamingMessage != null &&
+            (!string.Equals(_currentLocalStreamingMessageId, messageId, StringComparison.Ordinal) ||
+             !ReferenceEquals(session.Messages.LastOrDefault(), _currentLocalStreamingMessage)))
+        {
+            _currentLocalStreamingMessage.IsStreaming = false;
+            _currentLocalStreamingMessage = null;
+            _currentLocalStreamingMessageId = null;
+        }
+
+        if (_currentLocalStreamingMessage == null)
+        {
+            _currentLocalStreamingMessage = GetOrCreateAssistantUiMessage(session);
+            _currentLocalStreamingMessageId = messageId;
+        }
+
+        _currentLocalStreamingMessage.IsStreaming = true;
+        return _currentLocalStreamingMessage;
+    }
+
+    private void ApplySavedConversationStateToCurrentLocalSession(string stateId, Core.Models.ConversationState savedState)
+    {
+        // Observer-only saved-state reconciliation. Active sends, including local
+        // machine sends, use the protocol path and must not be rebuilt from their
+        // own save notifications while a generation is active.
+        var session = _currentChatSession;
+        if (session == null ||
+            session.IsRemoteConversation ||
+            session.Context == null ||
+            session.GenerationCancellation != null ||
+            !IsSavedConversationStateForSession(session, stateId))
+        {
+            return;
+        }
+
+        session.UseRolesEnabled = savedState.UseRolesEnabled;
+        session.ShowThinkingEnabled = savedState.ShowThinkingEnabled;
+        session.ShowToolCallsEnabled = savedState.ShowToolCallsEnabled;
+        session.CollapseThinkingEnabled = savedState.CollapseThinkingEnabled;
+        session.CollapseToolCallsEnabled = savedState.CollapseToolCallsEnabled;
+        session.SelectedProviderKey = string.IsNullOrWhiteSpace(savedState.SelectedProviderKey) ? null : savedState.SelectedProviderKey;
+        session.SelectedModelId = string.IsNullOrWhiteSpace(savedState.SelectedModelId) ? null : savedState.SelectedModelId;
+
+        session.Context.SessionId = string.IsNullOrWhiteSpace(savedState.SessionId)
+            ? session.Context.SessionId
+            : savedState.SessionId;
+        session.Context.MessageId = string.IsNullOrWhiteSpace(savedState.MessageId)
+            ? session.Context.MessageId
+            : savedState.MessageId;
+        session.Context.Agent = string.IsNullOrWhiteSpace(savedState.Agent)
+            ? session.Context.Agent
+            : savedState.Agent;
+        session.Context.Directory = string.IsNullOrWhiteSpace(savedState.Directory)
+            ? session.Context.Directory
+            : savedState.Directory;
+        session.Context.Worktree = string.IsNullOrWhiteSpace(savedState.Worktree)
+            ? session.Context.Worktree
+            : savedState.Worktree;
+        session.Context.ProjectId = savedState.ProjectId;
+        session.Context.Messages = BuildContextMessagesForSavedState(session, savedState);
+        RefreshSystemPromptIfSafe(session);
+
+        var uiMessages = BuildRestoredMessagesFromSavedState(savedState, includeRestorationNotice: false);
+        if (!TryApplyRemoteMessagesWithoutReset(session, uiMessages))
+        {
+            session.Messages.ReplaceAll(uiMessages);
+        }
+
+        session.IsLoaded = true;
+        SetActiveChatUseRoles(session.UseRolesEnabled);
+        SetActiveChatShowThinking(session.ShowThinkingEnabled);
+        SetActiveChatShowToolCalls(session.ShowToolCallsEnabled);
+        SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
+        SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
+        RefreshChatModelOptions(session);
+        UpdateDisplayedModelName(session);
+        UpdateSessionContextUsage(session);
+
+        _currentLocalStreamingMessage = null;
+        _currentLocalStreamingMessageId = null;
+
+        if (IsAtBottom)
+        {
+            ShowScrollArrow = false;
+            OnRequestScrollToBottom();
+        }
+    }
+
+    private static Core.Models.ConversationState SnapshotConversationState(Core.Models.ConversationState state)
+    {
+        var json = JsonSerializer.Serialize(state);
+        return JsonSerializer.Deserialize<Core.Models.ConversationState>(json) ?? new Core.Models.ConversationState
+        {
+            SessionId = state.SessionId,
+            MessageId = state.MessageId,
+            Agent = state.Agent,
+            Directory = state.Directory,
+            Worktree = state.Worktree,
+            ProjectId = state.ProjectId,
+            Messages = state.Messages.ToList(),
+            CompressionSettings = state.CompressionSettings,
+            UseRolesEnabled = state.UseRolesEnabled,
+            ShowThinkingEnabled = state.ShowThinkingEnabled,
+            ShowToolCallsEnabled = state.ShowToolCallsEnabled,
+            CollapseThinkingEnabled = state.CollapseThinkingEnabled,
+            CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
+            SelectedProviderKey = state.SelectedProviderKey,
+            SelectedModelId = state.SelectedModelId,
+            LastSavedAt = state.LastSavedAt,
+            Revision = state.Revision,
+            Version = state.Version
+        };
+    }
+
+    private static List<Message> BuildContextMessagesForSavedState(ChatSessionState session, Core.Models.ConversationState savedState)
+    {
+        var systemMessages = session.Context.Messages
+            .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (systemMessages.Count == 0)
+        {
+            systemMessages = savedState.Messages
+                .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        return systemMessages
+            .Concat(savedState.Messages.Where(message => !string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    private static bool IsSavedConversationStateForSession(ChatSessionState session, string savedStateId)
+    {
+        var normalizedSavedStateId = NormalizeConversationStateId(savedStateId);
+        if (string.IsNullOrWhiteSpace(normalizedSavedStateId))
+        {
+            return false;
+        }
+
+        var candidateStateIds = new[]
+        {
+            session.PersistencePath,
+            GetConversationStateId(session),
+            session.ThreadId,
+            session.RemoteThreadId,
+            string.Equals(session.PersistencePath, "desktop-conversation-state.json", StringComparison.Ordinal)
+                ? "desktop_default"
+                : null
+        };
+
+        return candidateStateIds
+            .Where(candidate => !string.IsNullOrWhiteSpace(candidate))
+            .Select(NormalizeConversationStateId)
+            .Any(candidate => string.Equals(candidate, normalizedSavedStateId, StringComparison.Ordinal));
+    }
+
+    private static string NormalizeConversationStateId(string? stateId)
+    {
+        return (stateId ?? string.Empty).Trim().Replace('\\', '/');
+    }
+
+
+
+    private async Task SaveRemoteConversationStateAsync(ChatSessionState session)
+    {
+        if (_serviceProvider == null || session.RemoteDevice == null)
+        {
+            return;
+        }
+
+        try
+        {
+            var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+            using var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+
+            var result = await remoteSessionService.QueryAsync(
+            session.RemoteDevice.DeviceId,
+            session.RemoteDevice.DeviceName,
+            new SessionInputBody
+            {
+                Kind = SessionInputBody.KindConversationConfigure,
+                StateId = GetConversationStateId(session),
+                DisplayName = GetConversationDisplayName(session),
+                FallbackWorkingDirectory = GetConversationFallbackWorkingDirectory(session),
+                UseRolesEnabled = session.UseRolesEnabled,
+                ShowThinkingEnabled = session.ShowThinkingEnabled,
+                ShowToolCallsEnabled = session.ShowToolCallsEnabled,
+                CollapseThinkingEnabled = session.CollapseThinkingEnabled,
+                CollapseToolCallsEnabled = session.CollapseToolCallsEnabled,
+                SelectedProviderKey = session.SelectedProviderKey ?? string.Empty,
+                SelectedModelId = session.SelectedModelId ?? string.Empty
+            },
+            recordInSession: false,
+            cancellationToken: cancellationTokenSource.Token);
+
+            if (!result.Success)
+            {
+                return;
+            }
+
+            var transcript = JsonSerializer.Deserialize<RemoteConversationTranscript>(result.Output);
+            if (transcript != null)
+            {
+                ApplyRemoteTranscriptToSession(session, transcript, GetConversationDisplayName(session));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindowViewModel] Failed to sync remote conversation settings: {ex.Message}");
+        }
+    }
+
+
+    private async Task SaveConversationStateAsync(ChatSessionState? session, bool updateMetadata = true)
+    {
+        if (session == null)
+        {
+            return;
+        }
+
+        if (session.IsRemoteConversation)
+        {
+            await SaveRemoteConversationStateAsync(session);
+            return;
+        }
+
+        if (session.PersistenceService == null || session.Context == null)
+        {
+            return;
+        }
+
+        if (updateMetadata)
+        {
+            UpdateSessionMetadata(session);
+        }
+
+        var state = new Core.Models.ConversationState
+        {
+            SessionId = session.Context.SessionId,
+            MessageId = session.Context.MessageId,
+            Agent = session.Context.Agent,
+            Directory = session.Context.Directory,
+            Worktree = session.Context.Worktree,
+            Messages = session.Context.Messages.ToList(),
+            CompressionSettings = _compressionSettings,
+            UseRolesEnabled = session.UseRolesEnabled,
+            ShowThinkingEnabled = session.ShowThinkingEnabled,
+            ShowToolCallsEnabled = session.ShowToolCallsEnabled,
+            CollapseThinkingEnabled = session.CollapseThinkingEnabled,
+            CollapseToolCallsEnabled = session.CollapseToolCallsEnabled,
+            SelectedProviderKey = session.SelectedProviderKey,
+            SelectedModelId = session.SelectedModelId,
+            Revision = session.RemoteConversationRevision,
+            Version = 1
+        };
+
+        var success = await session.PersistenceService.SaveStateAsync(state);
+
+        if (!success)
+        {
+            session.Messages.Add(ChatMessage.SystemMessage("Warning: Failed to save conversation state"));
+        }
+    }
+
+}

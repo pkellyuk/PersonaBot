@@ -1,0 +1,128 @@
+﻿using System.Collections.ObjectModel;
+using Avalonia.Media;
+using Automaton.Core.Models;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace Automaton.UI.Models;
+
+public class ResettableObservableCollection<T> : ObservableCollection<T>
+{
+    public void ReplaceAll(IEnumerable<T> items)
+    {
+        Items.Clear();
+        foreach (var item in items)
+        {
+            Items.Add(item);
+        }
+
+        OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(Count)));
+        OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(
+            System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+    }
+}
+
+/// <summary>
+/// Represents a menu item in the sidebar navigation
+/// </summary>
+public partial class MenuItemModel : ObservableObject
+{
+    public MenuItemModel(string label, Geometry iconPath, string viewType)
+    {
+        Label = label;
+        IconPath = iconPath;
+        ViewType = viewType;
+    }
+
+    [ObservableProperty]
+    private string _label;
+
+    public Geometry IconPath { get; }
+    public string ViewType { get; }
+    public ResettableObservableCollection<MenuItemModel> Children { get; } = [];
+
+    private Project? _project;
+    public Project? Project
+    {
+        get => _project;
+        init
+        {
+            _project = value;
+            OnPropertyChanged(nameof(Project));
+            OnPropertyChanged(nameof(FolderPath));
+            OnPropertyChanged(nameof(FolderName));
+            OnPropertyChanged(nameof(HasProject));
+            OnPropertyChanged(nameof(EffectiveViewType));
+        }
+    }
+
+    public ChatThread? Thread { get; init; }
+
+    public ConnectedDeviceInfo? Device { get; init; }
+
+    public string? RemoteFolderPath { get; init; }
+
+    public string? RemoteCommand { get; init; }
+
+    public string? RemoteProjectId { get; init; }
+
+    public string? RemoteThreadId { get; init; }
+
+    /// <summary>
+    /// Gets the view type for this menu item, considering both the base ViewType 
+    /// and any project-specific override.
+    /// For project-specific items (Goals, Files, Tools), this returns "GoalsProject", etc.
+    /// </summary>
+    public string EffectiveViewType
+    {
+        get
+        {
+            if (Project != null && ViewType is "Goals" or "Files" or "Tools")
+            {
+                return $"{ViewType}Project";
+            }
+            return ViewType;
+        }
+    }
+
+    /// <summary>
+    /// Gets the folder path from the associated project (for display in tree)
+    /// </summary>
+    public string FolderPath => Project?.FolderPath ?? RemoteFolderPath ?? string.Empty;
+
+    /// <summary>
+    /// Gets the last part of the folder path for display
+    /// </summary>
+    public string FolderName => string.IsNullOrEmpty(FolderPath) 
+        ? string.Empty 
+        : System.IO.Path.GetFileName(FolderPath.TrimEnd('\\', '/'));
+
+    /// <summary>
+    /// Gets whether this menu item has an associated project
+    /// </summary>
+    public bool HasProject => Project != null;
+
+    public bool HasFolderContext => !string.IsNullOrWhiteSpace(FolderPath);
+
+    [ObservableProperty]
+    private bool _isSelected;
+
+    [ObservableProperty]
+    private bool _isExpanded;
+
+    /// <summary>
+    /// Indicates whether this chat session is currently processing a request.
+    /// This is used to show a progress animation in the tree view.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isProcessing;
+
+    /// <summary>
+    /// Sets the IsProcessing property. This method is used by the ViewModel to update
+    /// the processing state for this menu item from outside the class.
+    /// </summary>
+    public void SetIsProcessing(bool isProcessing)
+    {
+        IsProcessing = isProcessing;
+    }
+}

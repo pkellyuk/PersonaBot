@@ -1,0 +1,2386 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Input;
+using Avalonia.Threading;
+using Automaton.AI.Services;
+using Automaton.AI.Interfaces;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using Automaton.Tools.Tools;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class MainWindowViewModel : ViewModelBase
+{
+    private static readonly JsonSerializerOptions ToolActivityJsonOptions = new() { WriteIndented = true };
+
+    private sealed record GitWorkingTreeSnapshot(
+        bool IsRepository,
+        string RepositoryRoot,
+        string StatusSummary,
+        string StagedDiff,
+        string UnstagedDiff)
+    {
+        public bool HasPendingChanges =>
+            !string.IsNullOrWhiteSpace(StatusSummary) ||
+            !string.IsNullOrWhiteSpace(StagedDiff) ||
+            !string.IsNullOrWhiteSpace(UnstagedDiff);
+    }
+
+    private sealed record RoleExecutionContext(
+        string LatestUserMessage,
+        string LatestAssistantMessage,
+        GitWorkingTreeSnapshot GitSnapshot);
+
+    private sealed class RemoteThreadTreeItem
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string ProjectId { get; set; } = string.Empty;
+        public string ProjectName { get; set; } = string.Empty;
+        public string ProjectPath { get; set; } = string.Empty;
+        public bool AutomationEnabled { get; set; }
+        public string LastModifiedAt { get; set; } = string.Empty;
+    }
+
+    private sealed class RemoteProjectTreeItem
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string Path { get; set; } = string.Empty;
+        public int ThreadCount { get; set; }
+    }
+
+    private readonly IServiceProvider? _serviceProvider;
+    private readonly LlmConfig? _llmConfig;
+    private ConversationCompressionSettings? _compressionSettings;
+    private readonly List<string> _inputHistory = [];
+    private readonly int _maxHistoryEntries = 100;
+    private IAIProvider? _aiProvider;
+    private IToolRegistry? _toolRegistry;
+    private ToolContext? _context;
+    private IAutomatonControlService? _automatonControlService;
+    private AsyncRelayCommand? _sendMessageCommand;
+    private RelayCommand? _stopGenerationCommand;
+    private RelayCommand<string>? _cancelQueuedInputCommand;
+    private RelayCommand<string>? _makeQueuedInputImmediateCommand;
+    private CancellationTokenSource? _generationCancellation;
+    private Core.Services.ConversationPersistenceService? _persistenceService;
+    private Project? _activeProject;
+    private ChatThread? _activeChatThread;
+    private bool _suppressAutomationToggleChange;
+    private bool _suppressUseRolesToggleChange;
+    private bool _suppressTruncateToolResultsChange;
+    private bool _suppressShowThinkingChange;
+    private bool _suppressShowToolCallsChange;
+    private bool _suppressCollapseThinkingChange;
+    private bool _suppressCollapseToolCallsChange;
+    private bool _suppressChatModelChange;
+    private bool _suppressNavigationSelection;
+    private Timer? _providerReloadDebounceTimer;
+    private readonly MenuItemModel _welcomeMenuItem;
+    private readonly MenuItemModel _projectsMenuItem;
+    private readonly MenuItemModel _devicesMenuItem;
+    private readonly string? _localDeviceId;
+    private readonly Dictionary<string, IReadOnlyList<RemoteThreadTreeItem>> _remoteDeviceThreads = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<RemoteProjectTreeItem>> _remoteDeviceProjects = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _remoteDeviceTreeSnapshotSequences = new(StringComparer.Ordinal);
+    private readonly DispatcherTimer _automationLoopTimer = new();
+    private double _lastExpandedSidebarWidth = 220;
+    private readonly Dictionary<string, ChatSessionState> _chatSessions = new();
+    private ChatSessionState? _currentChatSession;
+    private int _remoteConversationRefreshInFlight;
+    private RemoteConversationUpdatedEnvelope? _pendingRemoteConversationUpdate;
+    private readonly Dictionary<string, long> _remoteConversationUpdateRevisions = new(StringComparer.Ordinal);
+    // Historical "local streaming" observer state for persisted chunk updates.
+    // This is not the active send path for local-machine chats; those use the
+    // protocol conversation route just like remote-device chats.
+    private string? _currentLocalStreamingMessageId;
+    private ChatMessage? _currentLocalStreamingMessage;
+    private int _automationTimerTickInFlight;
+    private MenuItemModel? _currentChatMenuItem;
+    private readonly ObservableCollection<ChatMessage> _designTimeMessages = new();
+
+    // UI thread synchronization for voice recognition callbacks
+    private readonly SynchronizationContext? _uiSyncContext;
+
+    // Input history navigation state
+    private int _inputHistoryIndex = -1;
+    private string _inputHistoryDraft = string.Empty;
+
+    // Screen viewing state
+    [ObservableProperty]
+    private bool _isScreenViewingActive;
+
+    [ObservableProperty]
+    private RemoteScreenViewModel? _remoteScreen;
+
+    private IScreenViewCoordinator? _screenViewCoordinator;
+    private ScreenViewDisplayService? _screenViewDisplayService;
+    private string? _activeScreenViewDeviceId;
+
+    // Queue synchronization for per-chat queued input.
+    private readonly object _queueLock = new();
+
+    // Queue UI update handler
+    public event EventHandler? QueueChanged;
+
+    // Settings persistence for UI state
+    private Services.SettingsService? _settingsService;
+    private DeviceTopologyService? _deviceTopologyService;
+    private string? _savedSelectedMenuItemKey;
+    private string? _savedSelectedViewType;
+    private string? _savedSelectedProjectId;
+    private string? _savedSelectedThreadId;
+    private Dictionary<string, bool>? _savedExpandedMenuItems;
+
+    [ObservableProperty]
+    private string _inputText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isConnected;
+
+    [ObservableProperty]
+    private bool _isProcessing;
+
+    [ObservableProperty]
+    private string _statusText = "Connecting...";
+
+    [ObservableProperty]
+    private string _contextUsage = "Context: 0 tokens";
+
+    [ObservableProperty]
+    private string _modelName = "Model: Not configured";
+
+    [ObservableProperty]
+    private string _activeProjectName = "Welcome";
+
+    [ObservableProperty]
+    private string _activeThreadName = "Start Here";
+
+    [ObservableProperty]
+    private string _activeConversationPath = string.Empty;
+
+    public bool HasProjects => ProjectsViewModel?.Projects.Count > 0;
+
+    public bool CanUseRolesForCurrentChat => _currentChatSession != null;
+    public bool CanShowUiControlsForCurrentChat => _currentChatSession != null;
+    public bool CanSelectChatModel => _currentChatSession != null
+        && !IsProcessing
+        && AvailableChatModels.Count > 0;
+
+    [ObservableProperty]
+    private bool _isProjectThreadActive;
+
+    [ObservableProperty]
+    private bool _activeThreadAutomationEnabled;
+
+    [ObservableProperty]
+    private bool _activeChatUseRoles;
+
+    [ObservableProperty]
+    private bool _activeChatShowThinking;
+
+    [ObservableProperty]
+    private bool _activeChatShowToolCalls;
+
+    [ObservableProperty]
+    private bool _activeChatCollapseThinking;
+
+    [ObservableProperty]
+    private bool _activeChatCollapseToolCalls;
+
+    [ObservableProperty]
+    private bool _isChatControlsExpanded = true;
+
+    [ObservableProperty]
+    private ChatModelOption? _selectedChatModel;
+
+    [ObservableProperty]
+    private bool _isMultiline = false;
+
+    [ObservableProperty]
+    private bool _isAtBottom = true;
+
+    [ObservableProperty]
+    private bool _showScrollArrow = false;
+
+    [ObservableProperty]
+    private bool _showScrollUpArrow = false;
+
+    [ObservableProperty]
+    private bool _showNotification = false;
+
+    [ObservableProperty]
+    private CompactionNotificationDialogViewModel? _notificationViewModel;
+
+    [ObservableProperty]
+    private bool _showProviderShareNotification = false;
+
+    [ObservableProperty]
+    private ProviderShareNotificationDialogViewModel? _providerShareNotificationViewModel;
+
+    private const int LargeConversationLoadMessageThreshold = 40;
+    private const int DefaultMaxMessagesOnLoad = 100;
+    private const int OlderMessagesBatchSize = 100;
+    private const int LargeConversationLoadStateBytesThreshold = 100_000;
+
+    // Inline dialog properties for thread operations (replaces separate dialog windows)
+    [ObservableProperty]
+    private bool _showThreadRenameDialog;
+
+    [ObservableProperty]
+    private bool _showThreadDeleteConfirm;
+
+    [ObservableProperty]
+    private RenameThreadDialogViewModel? _threadRenameViewModel;
+
+    [ObservableProperty]
+    private string _threadDeleteThreadName = string.Empty;
+
+    // Tool Calls overlay (Android / single-window fallback)
+    [ObservableProperty]
+    private bool _showToolCallsOverlay;
+
+    [ObservableProperty]
+    private ToolCallsPopupViewModel? _toolCallsOverlayViewModel;
+
+    [ObservableProperty]
+    private bool _showToolCallDetailOverlay;
+
+    [ObservableProperty]
+    private ToolCallDetailViewModel? _toolCallDetailOverlayViewModel;
+
+    // Net Queue overlay (Android / single-window fallback)
+    [ObservableProperty]
+    private bool _showNetQueueOverlay;
+
+    [ObservableProperty]
+    private NetQueueWindowViewModel? _netQueueOverlayViewModel;
+
+    [ObservableProperty]
+    private bool _showNetQueueDetailOverlay;
+
+    [ObservableProperty]
+    private NetQueueDetailViewModel? _netQueueDetailOverlayViewModel;
+
+    // Syslog overlay (Android / single-window fallback)
+    [ObservableProperty]
+    private bool _showSyslogOverlay;
+
+    [ObservableProperty]
+    private string _syslogOverlayText = string.Empty;
+
+    [ObservableProperty]
+    private bool _syslogOverlayWrapEnabled;
+
+    public string SyslogOverlayWrapLabel => $"Wrap: {(SyslogOverlayWrapEnabled ? "On" : "Off")}";
+
+    private bool _isSyslogOverlaySubscribed;
+
+    [ObservableProperty]
+    private bool _showPermissionDialog;
+
+    [ObservableProperty]
+    private string _permissionDialogTitle = "Permission Request";
+
+    [ObservableProperty]
+    private string _permissionDialogMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _permissionDialogDetails = string.Empty;
+
+    private TaskCompletionSource<bool>? _pendingPermissionRequest;
+    private bool _fullPermissionMode;
+
+    [ObservableProperty]
+    private bool _showQuestionDialog;
+
+    [ObservableProperty]
+    private string _questionDialogTitle = "Question";
+
+    [ObservableProperty]
+    private string _questionDialogMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _questionDialogMultiSelect;
+
+    [ObservableProperty]
+    private string _questionDialogFreeTextAnswer = string.Empty;
+
+    private readonly ObservableCollection<QuestionDialogOptionViewModel> _questionDialogOptions = [];
+    private TaskCompletionSource<QuestionResponse>? _pendingQuestionRequest;
+
+    [ObservableProperty]
+    private bool _showAppErrorDialog;
+
+    [ObservableProperty]
+    private string _appErrorDialogTitle = "Application Error";
+
+    [ObservableProperty]
+    private string _appErrorDialogMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _appErrorDialogDetails = string.Empty;
+
+    // Sidebar navigation properties
+    [ObservableProperty]
+    private bool _isPaneOpen = true;
+
+    [ObservableProperty]
+    private double _sidebarWidth = 220;
+
+    [ObservableProperty]
+    private MenuItemModel? _selectedMenuItem;
+
+    partial void OnSelectedMenuItemChanged(MenuItemModel? value)
+    {
+        if (_suppressNavigationSelection)
+        {
+            return;
+        }
+
+        HandleSelectedMenuItemChangedAsync(value).FireAndForget();
+    }
+
+    partial void OnSidebarWidthChanged(double value)
+    {
+        if (value > 60)
+        {
+            _lastExpandedSidebarWidth = value;
+            IsPaneOpen = true;
+        }
+        else
+        {
+            IsPaneOpen = false;
+        }
+    }
+
+    partial void OnIsPaneOpenChanged(bool value)
+    {
+        if (!value && SidebarWidth > 0)
+        {
+            _lastExpandedSidebarWidth = SidebarWidth;
+        }
+    }
+
+    // Toggle pane command for desktop/mobile hamburger menu
+    public ObservableCollection<MenuItemModel> MenuItems { get; }
+
+    // Settings ViewModel
+    [ObservableProperty]
+    private SettingsViewModel? _settingsViewModel;
+
+    // Goals ViewModel (workspace-level)
+    [ObservableProperty]
+    private GoalsViewModel? _goalsViewModel;
+
+    // Files ViewModel (workspace-level)
+    [ObservableProperty]
+    private FilesViewModel? _filesViewModel;
+
+    // Tools ViewModel (workspace-level)
+    [ObservableProperty]
+    private ToolsViewModel? _toolsViewModel;
+
+    // Projects ViewModel
+    [ObservableProperty]
+    private ProjectsViewModel? _projectsViewModel;
+
+    [ObservableProperty]
+    private RemoteProjectsViewModel? _remoteProjectsViewModel;
+
+    [ObservableProperty]
+    private DeviceSessionViewModel? _deviceSessionViewModel;
+
+    [ObservableProperty]
+    private RemoteConversationViewModel? _remoteConversationViewModel;
+
+    // Voice Recognition
+    private IVoiceRecognitionService? _voiceRecognitionService;
+    private float _currentAudioLevel;
+    private System.Threading.Timer? _audioLevelTimer;
+    private readonly float[] _barLevels = new float[10]; // Individual levels for each bar
+
+    [ObservableProperty]
+    private bool _isVoiceListening;
+
+    [ObservableProperty]
+    private float _voiceAudioLevel;
+
+    // Individual bar levels for oscilloscope (for independent animation)
+    [ObservableProperty]
+    private float _voiceAudioLevel0;
+    [ObservableProperty]
+    private float _voiceAudioLevel1;
+    [ObservableProperty]
+    private float _voiceAudioLevel2;
+    [ObservableProperty]
+    private float _voiceAudioLevel3;
+    [ObservableProperty]
+    private float _voiceAudioLevel4;
+    [ObservableProperty]
+    private float _voiceAudioLevel5;
+    [ObservableProperty]
+    private float _voiceAudioLevel6;
+    [ObservableProperty]
+    private float _voiceAudioLevel7;
+    [ObservableProperty]
+    private float _voiceAudioLevel8;
+    [ObservableProperty]
+    private float _voiceAudioLevel9;
+
+    [ObservableProperty]
+    private string _voiceStatusText = "";
+
+    // Text-to-Speech (TTS) - Three-way toggle: Off, Raw (read text), Summary (conversational brief summary)
+    public enum TtsModeType { Off, Raw, Summary }
+
+    private ITextToSpeechService? _textToSpeechService;
+    private string? _pendingSummaryText;
+
+    [ObservableProperty]
+    private TtsModeType _ttsMode = TtsModeType.Off;
+
+    // Convenience properties for UI bindings
+    public bool IsTtsEnabled => TtsMode != TtsModeType.Off;
+    public bool IsTtsSummaryModeEnabled => TtsMode == TtsModeType.Summary;
+    public bool IsTtsRawModeEnabled => TtsMode == TtsModeType.Raw;
+
+    [ObservableProperty]
+    private bool _isTtsSpeaking;
+
+    // Queue system observable properties
+    [ObservableProperty]
+    private int _queueCount;
+
+    [ObservableProperty]
+    private bool _hasQueuedItems;
+
+    [ObservableProperty]
+    private string _queueStatusText = string.Empty;
+
+    private readonly ObservableCollection<QueuedInputItemViewModel> _queuedMessages = [];
+    public ObservableCollection<QueuedInputItemViewModel> QueuedMessages => _queuedMessages;
+    public ObservableCollection<RemoteProjectBrowserThreadItem> RemoteProjectThreads { get; } = [];
+
+    [ObservableProperty]
+    private string _remoteProjectBrowserTitle = "Remote Project";
+
+    [ObservableProperty]
+    private string _remoteProjectBrowserPath = string.Empty;
+
+    [ObservableProperty]
+    private string _remoteProjectBrowserDeviceName = string.Empty;
+
+    public bool HasRemoteProjectThreads => RemoteProjectThreads.Count > 0;
+    public ObservableCollection<ChatModelOption> AvailableChatModels { get; } = [];
+    public ObservableCollection<QuestionDialogOptionViewModel> QuestionDialogOptions => _questionDialogOptions;
+    public bool HasQuestionDialogOptions => _questionDialogOptions.Count > 0;
+    public bool ShowQuestionSingleSelect => HasQuestionDialogOptions && !QuestionDialogMultiSelect;
+    public bool ShowQuestionMultiSelect => HasQuestionDialogOptions && QuestionDialogMultiSelect;
+    public bool ShowQuestionFreeTextInput => !HasQuestionDialogOptions;
+    public bool IsQuestionSubmitEnabled =>
+        ShowQuestionMultiSelect
+            ? _questionDialogOptions.Any(option => option.IsSelected)
+            : !string.IsNullOrWhiteSpace(QuestionDialogFreeTextAnswer);
+
+
+    public event EventHandler? RequestScrollToBottom;
+
+    public event EventHandler? ProcessingCompleted;
+
+    public void OnRequestScrollToBottom()
+    {
+        RequestScrollToBottom?.Invoke(this, EventArgs.Empty);
+    }
+
+    public ObservableCollection<ChatMessage> Messages => _currentChatSession?.Messages ?? _designTimeMessages;
+
+    public bool HasOlderMessages => _currentChatSession?.HasOlderMessages ?? false;
+
+    public string? OlderMessageDisplayText => _currentChatSession?.OlderMessageDisplayText;
+
+    // CanSend is always true when connected (allows queuing while typing)
+    public bool CanSend => IsConnected;
+
+    // Input is always enabled (even when LLM is busy)
+    public bool IsInputEnabled => IsConnected;
+
+    public bool CanStopGeneration => IsProcessing && _generationCancellation != null;
+
+    public double CurrentSessionScrollOffsetY => _currentChatSession?.ScrollOffsetY ?? 0;
+
+    public ICommand SendMessageCommand => _sendMessageCommand ??= new AsyncRelayCommand(SendMessageAsync, () => CanSend);
+
+    public ICommand StopGenerationCommand => _stopGenerationCommand!;
+
+    public ICommand ToggleVoiceRecognitionCommand { get; }
+
+    public ICommand ToggleTtsModeTypeCommand { get; }
+
+    public ICommand StopTtsCommand { get; }
+
+    public ICommand StopScreenViewCommand { get; }
+
+    public ICommand ClearInputCommand { get; }
+
+    public ICommand ClearConversationCommand { get; }
+    public ICommand CompactConversationCommand { get; }
+    public ICommand TogglePermissionModeCommand { get; }
+    public ICommand ToggleChatControlsPanelCommand { get; }
+    public ICommand ReloadCurrentChatCommand { get; }
+    public ICommand CreateRemoteProjectThreadCommand { get; }
+    public ICommand OpenRemoteProjectThreadCommand { get; }
+
+    // Queue commands
+    public ICommand CancelQueuedInputCommand => _cancelQueuedInputCommand ??= new RelayCommand<string>(CancelQueuedInput);
+
+    public ICommand MakeQueuedInputImmediateCommand => _makeQueuedInputImmediateCommand ??= new RelayCommand<string>(MakeQueuedInputImmediate);
+
+    // Thread context menu commands
+    public ICommand RenameThreadCommand { get; }
+
+    public ICommand CloneThreadCommand { get; }
+
+    public ICommand DeleteThreadCommand { get; }
+
+    public ICommand LoadOlderMessagesCommand { get; }
+
+    public IReadOnlyList<RemoteSessionQueueSnapshotItem> GetNetworkQueueSnapshot()
+    {
+        if (_serviceProvider == null)
+        {
+            return [];
+        }
+
+        return _serviceProvider.GetRequiredService<RemoteSessionService>().GetInboundStateUpdateSnapshot();
+    }
+
+    private void OnProviderChanged(object? sender, EventArgs e)
+    {
+        AutomatonDebug.Log("[MainWindowViewModel] OnProviderChanged called – scheduling debounced reload");
+        // Coalesce rapid successive saves (e.g. reorder + edit) into a single reload.
+        // Each new event resets the 150 ms timer; only the last one fires.
+        _providerReloadDebounceTimer?.Dispose();
+        _providerReloadDebounceTimer = new Timer(_ =>
+        {
+            AutomatonDebug.Log("[MainWindowViewModel] Debounce timer fired – executing ReloadProviderAsync");
+            ReloadProviderAsync().FireAndForget();
+        }, null, dueTime: 150, period: Timeout.Infinite);
+    }
+
+    private void OnSystemPromptChanged(object? sender, EventArgs e)
+    {
+        ApplySystemPromptChangeAsync().FireAndForget();
+    }
+
+    private void OnMicrophoneChanged(object? sender, string? deviceId)
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] OnMicrophoneChanged called! Device: {deviceId}");
+        if (_voiceRecognitionService != null && deviceId != null)
+        {
+            _voiceRecognitionService.SelectedDeviceId = deviceId;
+            AutomatonDebug.Log($"[MainWindowViewModel] Microphone device set to: {deviceId}");
+        }
+    }
+
+
+
+    private static ConversationCompressionSettings BuildCompressionSettings(LlmConfig? llmConfig, ProviderConfig? providerConfig = null)
+    {
+        var effectiveContextLimit = providerConfig?.MaxContextTokens
+            ?? llmConfig?.ContextLimitTokens
+            ?? 90000;
+
+        return new ConversationCompressionSettings
+        {
+            ContextLimitTokens = effectiveContextLimit,
+            RecentMessagesToKeep = llmConfig?.RecentMessagesToKeep ?? 12,
+            SummaryMaxCharacters = llmConfig?.SummaryMaxCharacters ?? 6000
+        };
+    }
+
+    private sealed record ResolvedChatModelSelection(string ProviderKey, string ModelId, ProviderConfig ProviderConfig, bool UsesDefault);
+
+    private static List<ChatModelOption> BuildChatModelOptions(AppConfig config)
+    {
+        var options = new List<ChatModelOption>();
+        var defaultSelection = ResolveDefaultChatModelSelection(config);
+
+        options.Add(new ChatModelOption(
+            null,
+            null,
+            $"Default ({defaultSelection.ProviderKey}: {defaultSelection.ModelId})",
+            true));
+
+        foreach (var provider in config.Providers)
+        {
+            if (!provider.Value.Enabled)
+            {
+                continue;
+            }
+
+            var modelId = ResolveProviderModelId(config, provider.Key, provider.Value);
+            if (string.Equals(provider.Key, defaultSelection.ProviderKey, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(modelId, defaultSelection.ModelId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            options.Add(new ChatModelOption(
+                provider.Key,
+                modelId,
+                $"{provider.Key}: {modelId}",
+                false));
+        }
+
+        return options;
+    }
+
+
+
+
+    private string _workingDirectory = Environment.CurrentDirectory;
+
+    public MainWindowViewModel() : this(null, null, null)
+    {
+        // Design-time constructor
+        IsConnected = true;
+        StatusText = "Ready";
+        ModelName = "Model: Claude (Design)";
+        ActiveConversationPath = _workingDirectory;
+        SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+    }
+
+    public MainWindowViewModel(IServiceProvider? serviceProvider, LlmConfig? llmConfig = null, string? workingDirectory = null)
+    {
+        // Capture UI thread context for dispatching voice recognition callbacks
+        _uiSyncContext = SynchronizationContext.Current;
+        AutomatonDebug.Log($"[MainWindowViewModel] Constructor: UI SyncContext = {_uiSyncContext?.GetType().Name ?? "null"}");
+
+        _welcomeMenuItem = new MenuItemModel("Welcome", UiIcons.AppLogo, "Welcome");
+        _projectsMenuItem = new MenuItemModel("Projects", UiIcons.Projects, "Projects")
+        {
+            IsExpanded = true
+        };
+        _devicesMenuItem = new MenuItemModel("Devices", UiIcons.Device, "Devices")
+        {
+            IsExpanded = true
+        };
+        MenuItems =
+        [
+            _welcomeMenuItem,
+            _projectsMenuItem,
+            _devicesMenuItem,
+            new MenuItemModel("Settings", UiIcons.Settings, "Settings")
+        ];
+
+        _serviceProvider = serviceProvider;
+        _llmConfig = llmConfig;
+        _workingDirectory = workingDirectory ?? Environment.CurrentDirectory;
+        ActiveConversationPath = _workingDirectory;
+        ProjectsViewModel = new ProjectsViewModel(
+            _workingDirectory,
+            serviceProvider?.GetService<IExternalStorageAccessService>());
+        ProjectsViewModel.ThreadSelected += OnProjectThreadSelected;
+        HookProjectsViewModel(ProjectsViewModel);
+        ProjectsViewModel.InitializeAsync().FireAndForget();
+        RemoteProjectsViewModel = new RemoteProjectsViewModel(CreateRemoteProjectThreadFromProjectAsync, OpenRemoteProjectThreadFromProjectAsync);
+        RemoteProjectsViewModel.ThreadSelected += OnRemoteProjectThreadSelected;
+
+        SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+        _compressionSettings = BuildCompressionSettings(_llmConfig);
+        _sendMessageCommand = new AsyncRelayCommand(SendMessageAsync, () => CanSend);
+        _stopGenerationCommand = new RelayCommand(StopGeneration, () => CanStopGeneration);
+        _cancelQueuedInputCommand = new RelayCommand<string>(CancelQueuedInput);
+        _makeQueuedInputImmediateCommand = new RelayCommand<string>(MakeQueuedInputImmediate);
+        ToggleVoiceRecognitionCommand = new RelayCommand(ToggleVoiceRecognition);
+        ToggleTtsModeTypeCommand = new RelayCommand(ToggleTtsModeType);
+        StopTtsCommand = new RelayCommand(StopTts);
+        StopScreenViewCommand = new AsyncRelayCommand(StopScreenViewAsync);
+        ClearInputCommand = new RelayCommand(ClearInput);
+        ClearConversationCommand = new RelayCommand(ClearConversation);
+        CompactConversationCommand = new AsyncRelayCommand(CompactConversationAsync);
+        TogglePermissionModeCommand = new RelayCommand(TogglePermissionMode);
+        ToggleChatControlsPanelCommand = new RelayCommand(ToggleChatControlsPanel);
+        ReloadCurrentChatCommand = new AsyncRelayCommand(ReloadCurrentChatAsync);
+        CreateRemoteProjectThreadCommand = new AsyncRelayCommand(CreateRemoteProjectThreadAsync);
+        OpenRemoteProjectThreadCommand = new AsyncRelayCommand<RemoteProjectBrowserThreadItem>(OpenRemoteProjectThreadAsync);
+        RenameThreadCommand = new AsyncRelayCommand<RenameThreadDialogViewModel>(async vm => await RenameThreadAsync(vm));
+        CloneThreadCommand = new AsyncRelayCommand<MenuItemModel>(CloneThreadAsync);
+        DeleteThreadCommand = new AsyncRelayCommand<MenuItemModel>(DeleteThreadAsync);
+        LoadOlderMessagesCommand = new AsyncRelayCommand(LoadOlderMessagesAsync);
+        Automaton.UI.Services.AppErrorReporter.ErrorReported += OnAppErrorReported;
+        IsChatControlsExpanded = false;
+
+        if (serviceProvider != null)
+        {
+            InitializeServicesAsync().FireAndForget();
+            _settingsService = serviceProvider.GetRequiredService<Services.SettingsService>();
+            _deviceTopologyService = serviceProvider.GetRequiredService<DeviceTopologyService>();
+            var remoteSessionService = serviceProvider.GetRequiredService<RemoteSessionService>();
+            _localDeviceId = serviceProvider.GetRequiredService<DeviceIdentityService>().LoadOrCreate().DeviceId;
+            _deviceTopologyService.TopologyChanged += OnTopologyChanged;
+            remoteSessionService.TreeSnapshotReceived += OnRemoteTreeSnapshotReceived;
+            remoteSessionService.ConversationUpdatedReceived += OnRemoteConversationUpdatedReceived;
+            remoteSessionService.ProviderShareReceived += OnProviderShareReceived;
+
+            // Wire up interactive callbacks on RemoteConversationService so that
+            // permission requests and questions from tools show dialogs in the UI.
+            var remoteConvService = serviceProvider.GetService<IRemoteConversationService>() as RemoteConversationService;
+            if (remoteConvService != null)
+            {
+                remoteConvService.AskPermissionCallback = RequestPermissionAsync;
+                remoteConvService.AskQuestionCallback = RequestQuestionAsync;
+                remoteConvService.UIMessageCallback = message =>
+                {
+                    var session = _currentChatSession;
+                    if (session != null)
+                    {
+                        _ = HandleUIMessage(session, message);
+                    }
+                };
+                AutomatonDebug.Log("[MainWindowViewModel] Wired interactive callbacks to RemoteConversationService");
+            }
+
+            SystemEvents.OnConversationSavedDetailed += OnConversationStateSavedDetailed;
+            SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
+            SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
+            RebuildDevicesMenu();
+            InitializeAutomationLoopTimer();
+            InitializeUiStateAsync().FireAndForget();
+
+            // Initialize screen viewing services
+            _screenViewCoordinator = serviceProvider.GetService<IScreenViewCoordinator>();
+            if (_screenViewCoordinator != null)
+            {
+                _screenViewCoordinator.ScreenFrameReceived += OnScreenFrameReceived;
+            }
+            _screenViewDisplayService = serviceProvider.GetService<ScreenViewDisplayService>();
+            if (_screenViewDisplayService != null)
+            {
+                _screenViewDisplayService.BitmapReady += OnScreenBitmapReady;
+            }
+        }
+    }
+
+
+
+
+    private async void OnAutomationLoopTimerTick(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _automationTimerTickInFlight, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!ShouldKeepAutomationLoopTimerRunning())
+            {
+                UpdateAutomationLoopTimerState();
+                return;
+            }
+
+            var session = _currentChatSession;
+            if (session == null || _automatonControlService == null)
+            {
+                return;
+            }
+
+            var delay = _automatonControlService.GetDelayUntilNextIteration(session.Context.Directory, DateTimeOffset.UtcNow);
+            if (delay == null || delay > TimeSpan.Zero)
+            {
+                return;
+            }
+
+            await TryInjectAutomatonPromptAsync();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _automationTimerTickInFlight, 0);
+        }
+    }
+
+
+    private bool ShouldKeepAutomationLoopTimerRunning()
+    {
+        if (_automatonControlService?.GetStatus().IsRunning != true)
+        {
+            return false;
+        }
+
+        return IsProjectThreadActive
+            && ActiveThreadAutomationEnabled
+            && _activeChatThread != null
+            && _currentChatSession != null;
+    }
+
+    private void InitializeTextToSpeechService(Services.AppSettings settings)
+    {
+        try
+        {
+            // Set TTS provider if saved
+            if (settings.TextToSpeechProvider.HasValue)
+            {
+                TextToSpeechServiceFactory.SetProvider(settings.TextToSpeechProvider.Value);
+                AutomatonDebug.Log($"[MainWindowViewModel] Using saved TTS provider: {settings.TextToSpeechProvider}");
+            }
+
+            // Create the TTS service
+            _textToSpeechService = TextToSpeechServiceFactory.Create();
+            _textToSpeechService.SpeechCompleted += OnTtsSpeechCompleted;
+            _textToSpeechService.ErrorOccurred += OnTtsErrorOccurred;
+
+            // Apply saved settings (convert old settings to new TtsMode)
+            // Always start in Off mode to avoid unexpected TTS at startup
+            TtsMode = TtsModeType.Off;
+            OnPropertyChanged(nameof(IsTtsEnabled));
+            OnPropertyChanged(nameof(IsTtsSummaryModeEnabled));
+            OnPropertyChanged(nameof(IsTtsRawModeEnabled));
+
+            if (_textToSpeechService != null)
+            {
+                _textToSpeechService.Volume = settings.TtsVolume > 0 ? settings.TtsVolume : 1.0f;
+                _textToSpeechService.Rate = settings.TtsRate > 0 ? settings.TtsRate : 1.0f;
+                AutomatonDebug.Log($"[MainWindowViewModel] TTS initialized - Mode: {TtsMode}");
+
+                // Test TTS at startup to verify it works
+                AutomatonDebug.Log("[MainWindowViewModel] Testing TTS with a short phrase...");
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(1000); // Wait for app to fully load
+                    try
+                    {
+                        //await _textToSpeechService.SpeakAsync("Text to speech is ready.");
+                        AutomatonDebug.Log("[MainWindowViewModel] TTS test completed");
+                    }
+                    catch (Exception ex)
+                    {
+                        AutomatonDebug.LogError($"[MainWindowViewModel] TTS test failed: {ex.Message}");
+                    }
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindowViewModel] Failed to initialize TTS: {ex.Message}");
+            _textToSpeechService = null;
+        }
+    }
+
+    private void OnTtsSpeechCompleted(object? sender, EventArgs e)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            IsTtsSpeaking = false;
+        });
+    }
+
+    private void OnTtsErrorOccurred(object? sender, string error)
+    {
+        AutomatonDebug.Log($"[TTS] Error: {error}");
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            IsTtsSpeaking = false;
+        });
+    }
+
+
+    private void OnGoalsChanged(object? sender, GoalChangedEventArgs e)
+    {
+        if (_serviceProvider == null)
+        {
+            return;
+        }
+
+        var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+
+        switch (e.ChangeType)
+        {
+            case GoalChangeType.Add:
+                if (e.Goal != null)
+                {
+                    remoteSessionService.SendGoalAdd(
+                        e.ProjectId,
+                        e.Goal.Id,
+                        e.Goal.Description,
+                        e.Goal.WorkingFolder,
+                        e.Goal.SuccessCriteria,
+                        e.Goal.Milestones?.Select(m => new GoalMilestoneBody
+                        {
+                            Id = m.Id,
+                            Description = m.Description,
+                            Criteria = m.Criteria,
+                            DependsOn = m.DependsOn
+                        }).ToList(),
+                        e.Goal.Plan,
+                        e.Goal.DownloadedDocs?.Select(d => new GoalDownloadedDocBody
+                        {
+                            Id = d.Id,
+                            Title = d.Title,
+                            SourceUrl = d.SourceUrl,
+                            RelativePath = d.RelativePath,
+                            ContentType = d.ContentType,
+                            Summary = d.Summary,
+                            FetchedAt = d.FetchedAt?.ToString("O") ?? string.Empty
+                        }).ToList());
+                }
+                else
+                {
+                    AutomatonDebug.Log($"[MainWindowViewModel] OnGoalsChanged: Add failed - goal is null for project {e.ProjectId}");
+                }
+                break;
+
+            case GoalChangeType.Update:
+            case GoalChangeType.Move:
+                if (e.Goal != null)
+                {
+                    remoteSessionService.SendGoalUpdate(
+                        e.ProjectId,
+                        e.Goal.Id,
+                        e.Goal.Description,
+                        e.Goal.WorkingFolder,
+                        e.Goal.SuccessCriteria,
+                        e.Goal.Milestones?.Select(m => new GoalMilestoneBody
+                        {
+                            Id = m.Id,
+                            Description = m.Description,
+                            Criteria = m.Criteria,
+                            DependsOn = m.DependsOn
+                        }).ToList(),
+                        e.Goal.Plan,
+                        e.Goal.DownloadedDocs?.Select(d => new GoalDownloadedDocBody
+                        {
+                            Id = d.Id,
+                            Title = d.Title,
+                            SourceUrl = d.SourceUrl,
+                            RelativePath = d.RelativePath,
+                            ContentType = d.ContentType,
+                            Summary = d.Summary,
+                            FetchedAt = d.FetchedAt?.ToString("O") ?? string.Empty
+                        }).ToList(),
+                        status: e.Goal.Status.ToString());
+                }
+                else
+                {
+                    AutomatonDebug.Log($"[MainWindowViewModel] OnGoalsChanged: Update/Move failed - goal is null for project {e.ProjectId}");
+                }
+                break;
+
+            case GoalChangeType.Delete:
+                if (e.Goal != null)
+                {
+                    remoteSessionService.SendGoalDelete(e.ProjectId, e.Goal.Id);
+                }
+                else
+                {
+                    AutomatonDebug.Log($"[MainWindowViewModel] OnGoalsChanged: Delete failed - goal is null for project {e.ProjectId}");
+                }
+                break;
+        }
+    }
+
+    private void OnTopologyChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            PruneDisconnectedRemoteCaches();
+            RebuildDevicesMenu();
+        });
+    }
+
+    private void OnRemoteTreeSnapshotReceived(object? sender, RemoteTreeSnapshotEnvelope envelope)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_remoteDeviceTreeSnapshotSequences.TryGetValue(envelope.SourceDeviceId, out var lastSequence) &&
+                envelope.Sequence <= lastSequence)
+            {
+                return;
+            }
+
+            _remoteDeviceTreeSnapshotSequences[envelope.SourceDeviceId] = envelope.Sequence;
+            _remoteDeviceProjects[envelope.SourceDeviceId] = envelope.Snapshot.Projects
+                .Select(project => new RemoteProjectTreeItem
+                {
+                    Id = project.Id,
+                    Name = project.Name,
+                    Path = project.Path,
+                    ThreadCount = project.ThreadCount
+                })
+                .ToList();
+
+            _remoteDeviceThreads[envelope.SourceDeviceId] = envelope.Snapshot.Threads
+                .Select(thread => new RemoteThreadTreeItem
+                {
+                    Id = thread.Id,
+                    Name = thread.Name,
+                    ProjectId = thread.ProjectId,
+                    ProjectName = thread.ProjectName,
+                    ProjectPath = thread.ProjectPath,
+                    AutomationEnabled = thread.AutomationEnabled,
+                    LastModifiedAt = thread.LastModifiedAt
+                })
+                .ToList();
+
+            RefreshActiveRemoteProjectBrowser();
+            RebuildDevicesMenu();
+        });
+    }
+
+
+    private async Task<int> RunConfiguredRolesAsync(ChatSessionState session, string latestUserMessage, bool isAutomationTurn)
+    {
+        if (!session.UseRolesEnabled || _aiProvider == null || _llmConfig == null || session.Context == null)
+        {
+            return 0;
+        }
+
+        var config = LoadCurrentAppConfig();
+        if (config == null || config.Agents.Count == 0)
+        {
+            return 0;
+        }
+
+        var roleContext = await BuildRoleExecutionContextAsync(session, latestUserMessage).ConfigureAwait(false);
+        var rolesToRun = config.Agents
+            .Where(kvp => !kvp.Value.Disable)
+            .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Value.SystemPrompt))
+            .Where(kvp => ShouldRunRoleForContext(kvp.Value, roleContext))
+            .ToList();
+        var generatedResponses = 0;
+
+        foreach (var role in rolesToRun)
+        {
+            try
+            {
+                var messages = BuildRoleMessages(role.Key, role.Value, roleContext, session, isAutomationTurn);
+                var response = await _aiProvider.GenerateResponseAsync(
+                    messages,
+                    new Dictionary<string, JsonSchema>(),
+                    model: _llmConfig.Model,
+                    temperature: role.Value.Temperature ?? 0.2,
+                    maxTokens: Math.Min(_llmConfig.MaxTokens ?? 4096, 1400),
+                    cancellationToken: session.Context.CancellationToken).ConfigureAwait(false);
+
+                var text = response.Text?.Trim();
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    continue;
+                }
+
+                generatedResponses++;
+
+                var roleName = string.IsNullOrWhiteSpace(role.Value.Name) ? role.Key : role.Value.Name!;
+                var content = $"[Role: {roleName}]\n{text}";
+                session.Context.Messages.Add(new Message
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Role = "assistant",
+                    Content = content
+                });
+
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    session.Messages.Add(ChatMessage.RoleAssistantMessage(roleName, text));
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                    {
+                        OnRequestScrollToBottom();
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    session.Messages.Add(ChatMessage.SystemMessage($"Role '{role.Key}' failed: {ex.Message}"));
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                    {
+                        OnRequestScrollToBottom();
+                    }
+                });
+            }
+        }
+
+        return generatedResponses;
+    }
+
+    private static bool ShouldRunRoleForContext(AgentConfig roleConfig, RoleExecutionContext context)
+    {
+        return roleConfig.InvokeWhen switch
+        {
+            AgentInvocationMode.AfterEachTurn => true,
+            AgentInvocationMode.WhenPendingChangesExist => context.GitSnapshot.HasPendingChanges,
+            _ => false
+        };
+    }
+
+
+    private static List<Message> BuildRoleMessages(
+        string roleKey,
+        AgentConfig roleConfig,
+        RoleExecutionContext context,
+        ChatSessionState session,
+        bool isAutomationTurn)
+    {
+        var roleName = string.IsNullOrWhiteSpace(roleConfig.Name) ? roleKey : roleConfig.Name!;
+        var gitSection = context.GitSnapshot.IsRepository
+            ? $"Git repository: {context.GitSnapshot.RepositoryRoot}\n\nStatus:\n{TruncateForRoleContext(context.GitSnapshot.StatusSummary, 4000)}\n\nStaged diff:\n{TruncateForRoleContext(context.GitSnapshot.StagedDiff, 10000)}\n\nUnstaged diff:\n{TruncateForRoleContext(context.GitSnapshot.UnstagedDiff, 10000)}"
+            : "Git repository: not detected from the current working directory.";
+
+        return new List<Message>
+        {
+            new()
+            {
+                Id = Guid.NewGuid().ToString(),
+                Role = "system",
+                Content = roleConfig.SystemPrompt!.Trim()
+            },
+            new()
+            {
+                Id = Guid.NewGuid().ToString(),
+                Role = "user",
+                Content =
+                    $"You are being invoked as the '{roleName}' role inside Automaton.\n" +
+                    $"Turn type: {(isAutomationTurn ? "automation" : "interactive user turn")}\n" +
+                    $"Working directory: {session.Context.Directory}\n" +
+                    $"{(string.IsNullOrWhiteSpace(session.Context.ProjectPath) ? string.Empty : $"Project path: {session.Context.ProjectPath}\n")}" +
+                    $"\nLatest user message:\n{TruncateForRoleContext(context.LatestUserMessage, 6000)}\n" +
+                    $"\nLatest assistant response:\n{TruncateForRoleContext(context.LatestAssistantMessage, 6000)}\n" +
+                    $"\nWorkspace state:\n{gitSection}\n" +
+                    "\nRespond according to your system prompt. Be concise and concrete."
+            }
+        };
+    }
+
+    private static async Task<GitWorkingTreeSnapshot> CaptureGitWorkingTreeSnapshotAsync(string workingDirectory, CancellationToken cancellationToken)
+    {
+        var repoRoot = (await RunProcessForOutputAsync("git", "rev-parse --show-toplevel", workingDirectory, cancellationToken).ConfigureAwait(false)).Trim();
+        if (string.IsNullOrWhiteSpace(repoRoot))
+        {
+            return new GitWorkingTreeSnapshot(false, string.Empty, string.Empty, string.Empty, string.Empty);
+        }
+
+        var status = (await RunProcessForOutputAsync("git", "status --short", workingDirectory, cancellationToken).ConfigureAwait(false)).Trim();
+        var stagedDiff = await RunProcessForOutputAsync("git", "diff --cached --unified=1 --no-ext-diff", workingDirectory, cancellationToken).ConfigureAwait(false);
+        var unstagedDiff = await RunProcessForOutputAsync("git", "diff --unified=1 --no-ext-diff", workingDirectory, cancellationToken).ConfigureAwait(false);
+
+        return new GitWorkingTreeSnapshot(
+            true,
+            repoRoot,
+            status,
+            stagedDiff.Trim(),
+            unstagedDiff.Trim());
+    }
+
+    private static async Task<string> RunProcessForOutputAsync(string fileName, string arguments, string workingDirectory, CancellationToken cancellationToken)
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                WorkingDirectory = workingDirectory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+        };
+
+        try
+        {
+            process.Start();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+
+            return process.ExitCode == 0 ? stdout : stderr;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string TruncateForRoleContext(string? text, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return "(none)";
+        }
+
+        return text.Length <= maxLength
+            ? text
+            : $"{text[..maxLength]}\n\n... [truncated]";
+    }
+
+    private async Task<QuestionResponse> RequestQuestionAsync(QuestionRequest request)
+    {
+        var completion = new TaskCompletionSource<QuestionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            _pendingQuestionRequest = completion;
+            QuestionDialogTitle = "Question";
+            QuestionDialogMessage = request.Question;
+            QuestionDialogMultiSelect = request.MultiSelect;
+            QuestionDialogFreeTextAnswer = string.Empty;
+
+            foreach (var option in _questionDialogOptions)
+            {
+                option.PropertyChanged -= OnQuestionDialogOptionPropertyChanged;
+            }
+
+            _questionDialogOptions.Clear();
+            foreach (var option in request.Options)
+            {
+                var viewModel = new QuestionDialogOptionViewModel
+                {
+                    Label = option.Label,
+                    Description = option.Description,
+                    Markdown = option.Markdown,
+                    IsSelected = false
+                };
+                viewModel.PropertyChanged += OnQuestionDialogOptionPropertyChanged;
+                _questionDialogOptions.Add(viewModel);
+            }
+
+            RaiseQuestionDialogStateChanged();
+            ShowQuestionDialog = true;
+        });
+
+        return await completion.Task.ConfigureAwait(false);
+    }
+
+
+    private static string BuildPermissionDetails(PermissionRequest request)
+    {
+        var lines = new List<string>();
+
+        foreach (var kvp in request.Metadata)
+        {
+            var value = kvp.Value switch
+            {
+                null => string.Empty,
+                JsonElement element => element.ToString(),
+                JsonNode node => node.ToJsonString(),
+                _ => kvp.Value.ToString() ?? string.Empty
+            };
+
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                lines.Add($"{kvp.Key}: {value}");
+            }
+        }
+
+        if (request.Patterns.Count > 0)
+        {
+            lines.Add($"patterns: {string.Join(", ", request.Patterns)}");
+        }
+
+        if (request.Always.Count > 0)
+        {
+            lines.Add($"always: {string.Join(", ", request.Always)}");
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+
+
+
+    public void SelectPendingQuestionOption(QuestionDialogOptionViewModel? option)
+    {
+        if (option == null || QuestionDialogMultiSelect)
+        {
+            return;
+        }
+
+        ResolvePendingQuestion(new QuestionResponse
+        {
+            Answer = option.Label,
+            SelectedOptions = new List<string> { option.Label }
+        });
+    }
+
+    public void SubmitPendingQuestion()
+    {
+        if (ShowQuestionMultiSelect)
+        {
+            var selections = _questionDialogOptions
+                .Where(option => option.IsSelected)
+                .Select(option => option.Label)
+                .ToList();
+
+            if (selections.Count == 0)
+            {
+                return;
+            }
+
+            ResolvePendingQuestion(new QuestionResponse
+            {
+                Answer = string.Join(", ", selections),
+                SelectedOptions = selections
+            });
+            return;
+        }
+
+        if (ShowQuestionFreeTextInput && !string.IsNullOrWhiteSpace(QuestionDialogFreeTextAnswer))
+        {
+            ResolvePendingQuestion(new QuestionResponse
+            {
+                Answer = QuestionDialogFreeTextAnswer.Trim(),
+                SelectedOptions = new List<string>()
+            });
+        }
+    }
+
+
+    partial void OnQuestionDialogFreeTextAnswerChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsQuestionSubmitEnabled));
+    }
+
+
+
+
+    private void PersistFullPermissionMode()
+    {
+        if (_settingsService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            var settings = _settingsService.LoadSettings();
+            settings.FullPermissionMode = _fullPermissionMode;
+            _settingsService.SaveSettings(settings);
+            AutomatonDebug.Log($"[MainWindowViewModel] Persisted permission mode: {(_fullPermissionMode ? "FULL" : "ASK")}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindowViewModel] Failed to persist permission mode: {ex.Message}");
+        }
+    }
+
+    public bool IsFullPermissionMode => _fullPermissionMode;
+
+    public string PermissionModeLabel => _fullPermissionMode ? "Perm: FULL" : "Perm: ASK";
+    public string ChatControlsToggleLabel => IsChatControlsExpanded ? "Hide" : "Show";
+
+    private void OnAppErrorReported(object? sender, Automaton.UI.Services.AppErrorReport report)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            AppErrorDialogTitle = report.Title;
+            AppErrorDialogMessage = report.Summary;
+            AppErrorDialogDetails = report.Details;
+            ShowAppErrorDialog = true;
+            StatusText = report.Title;
+        });
+    }
+
+    public void DismissAppErrorDialog()
+    {
+        ShowAppErrorDialog = false;
+        AppErrorDialogTitle = "Application Error";
+        AppErrorDialogMessage = string.Empty;
+        AppErrorDialogDetails = string.Empty;
+    }
+
+    private void TogglePermissionMode()
+    {
+        _fullPermissionMode = !_fullPermissionMode;
+        PersistFullPermissionMode();
+        OnPropertyChanged(nameof(IsFullPermissionMode));
+        OnPropertyChanged(nameof(PermissionModeLabel));
+        AddSystemMessage(_fullPermissionMode
+            ? "Permission mode set to FULL. Tool calls will auto-approve."
+            : "Permission mode set to ASK. Tool calls will prompt for approval.");
+
+        // Propagate to the server-side conversation service
+        try
+        {
+            var session = _currentChatSession;
+            if (session != null && _serviceProvider != null)
+            {
+                var stateId = GetConversationStateId(session);
+                if (!string.IsNullOrWhiteSpace(stateId))
+                {
+                    var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                    remoteSessionService.SendConversationSetPermissionMode(stateId, _fullPermissionMode);
+                    AutomatonDebug.Log($"[MainWindowViewModel] Sent permission mode to server: {(_fullPermissionMode ? "FULL" : "ASK")} for state {stateId}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindowViewModel] Failed to send permission mode to server: {ex.Message}");
+        }
+    }
+
+    private void ToggleChatControlsPanel()
+    {
+        IsChatControlsExpanded = !IsChatControlsExpanded;
+    }
+
+    partial void OnIsChatControlsExpandedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ChatControlsToggleLabel));
+    }
+
+
+
+    private ChatSessionState GetOrCreateSession(string sessionKey, string workingDirectory, string persistencePath, Project? project = null, string? threadId = null)
+    {
+        if (_chatSessions.TryGetValue(sessionKey, out var existingSession))
+        {
+            return existingSession;
+        }
+
+        var session = new ChatSessionState
+        {
+            Key = sessionKey,
+            WorkingDirectory = workingDirectory,
+            PersistencePath = persistencePath,
+            Messages = [],
+            Context = null!,
+            PersistenceService = null!,
+            StatusText = "Ready",
+            ContextUsage = "Context: 0 tokens",
+            ThreadId = threadId
+        };
+
+        session.Context = CreateConversationContext(workingDirectory, session, project);
+        session.PersistenceService = CreatePersistenceService(persistencePath, workingDirectory);
+        session.Messages.CollectionChanged += (_, e) => OnSessionMessagesCollectionChanged(session, e);
+
+        _chatSessions[sessionKey] = session;
+        return session;
+    }
+
+
+
+    public void UpdateCurrentSessionScrollState(double offsetY, bool isAtBottom, bool isAtTop, bool showScrollArrow, bool showScrollUpArrow)
+    {
+        if (_currentChatSession == null)
+        {
+            return;
+        }
+
+        _currentChatSession.ScrollOffsetY = offsetY;
+        _currentChatSession.IsAtBottom = isAtBottom;
+        _currentChatSession.ShowScrollArrow = showScrollArrow;
+        _currentChatSession.ShowScrollUpArrow = showScrollUpArrow;
+
+        IsAtBottom = isAtBottom;
+        ShowScrollArrow = showScrollArrow;
+        ShowScrollUpArrow = showScrollUpArrow;
+    }
+
+    /// <summary>
+    /// Sets the current chat menu item and updates its IsProcessing to match the current session.
+    /// </summary>
+
+
+
+
+    private void OnVoiceTextRecognized(object? sender, string text)
+    {
+        AutomatonDebug.Log($"[Voice] OnVoiceTextRecognized called with: '{text}'");
+
+        // Dispatch to UI thread using Avalonia Dispatcher
+        Dispatcher.UIThread.Post(() =>
+        {
+            AutomatonDebug.Log($"[Voice] Dispatcher posting recognized text: '{text}'");
+            AppendRecognizedText(text);
+        });
+    }
+
+    private void AppendRecognizedText(string text)
+    {
+        AutomatonDebug.Log($"[Voice] Recognized text: '{text}'");
+
+        // Append recognized text to input
+        if (!string.IsNullOrEmpty(InputText) && !InputText.EndsWith(" ") && !InputText.EndsWith("\n"))
+        {
+            InputText += " ";
+        }
+        InputText += text;
+    }
+
+    private void OnVoiceListeningStateChanged(object? sender, EventArgs e)
+    {
+        IsVoiceListening = _voiceRecognitionService?.IsListening ?? false;
+        if (!IsVoiceListening)
+        {
+            VoiceAudioLevel = 0f;
+            _currentAudioLevel = 0f;
+            StopAudioLevelTimer();
+        }
+        else
+        {
+            StartAudioLevelTimer();
+        }
+    }
+
+    private void OnVoiceAudioLevelChanged(object? sender, float level)
+    {
+        // Store the current audio level
+        _currentAudioLevel = level;
+    }
+
+    private void OnVoiceStatusChanged(object? sender, string status)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            VoiceStatusText = status;
+        });
+    }
+
+    private void StartAudioLevelTimer()
+    {
+        StopAudioLevelTimer();
+        _audioLevelTimer = new System.Threading.Timer(AudioLevelTimerCallback, null, 0, 33); // ~30 FPS
+    }
+
+    private void StopAudioLevelTimer()
+    {
+        _audioLevelTimer?.Dispose();
+        _audioLevelTimer = null;
+    }
+
+    private void AudioLevelTimerCallback(object? state)
+    {
+        var targetLevel = _currentAudioLevel;
+
+        // Dispatch to UI thread
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            // Update individual bar levels with wave effect
+            double time = DateTime.Now.TimeOfDay.TotalSeconds;
+            double baseWave = Math.Sin(time * 8) * 0.3; // Base wave factor
+
+            for (int i = 0; i < 10; i++)
+            {
+                double wavePhase = Math.Sin(time * 8 + i * 0.5) * 0.2; // Phase offset per bar
+                double waveFactor = 0.6 + baseWave + wavePhase;
+                waveFactor = Math.Clamp(waveFactor, 0.3, 1.0);
+
+                float newLevel = targetLevel * (float)waveFactor;
+
+                // Apply decay to individual bar
+                float currentBarLevel = _barLevels[i];
+                if (newLevel > currentBarLevel)
+                {
+                    _barLevels[i] = newLevel; // Rise quickly
+                }
+                else if (currentBarLevel > 0.01f)
+                {
+                    _barLevels[i] = currentBarLevel * 0.85f; // Decay slower
+                }
+                else
+                {
+                    _barLevels[i] = 0f;
+                }
+            }
+
+            // Update the observable properties
+            VoiceAudioLevel0 = _barLevels[0];
+            VoiceAudioLevel1 = _barLevels[1];
+            VoiceAudioLevel2 = _barLevels[2];
+            VoiceAudioLevel3 = _barLevels[3];
+            VoiceAudioLevel4 = _barLevels[4];
+            VoiceAudioLevel5 = _barLevels[5];
+            VoiceAudioLevel6 = _barLevels[6];
+            VoiceAudioLevel7 = _barLevels[7];
+            VoiceAudioLevel8 = _barLevels[8];
+            VoiceAudioLevel9 = _barLevels[9];
+
+            // Also update the main level for backward compatibility
+            VoiceAudioLevel = targetLevel;
+        });
+    }
+
+
+    private async Task<Dictionary<string, JsonSchema>> GetToolSchemasAsync(IToolRegistry toolRegistry)
+    {
+        var schemas = new Dictionary<string, JsonSchema>();
+        var toolIds = await toolRegistry.GetToolIdsAsync();
+        var shouldExposeSecondOpinion = HasMultipleEnabledProviders();
+
+        foreach (var toolId in toolIds)
+        {
+            if (toolId == "get_second_opinion" && !shouldExposeSecondOpinion)
+            {
+                continue;
+            }
+
+            var tool = await toolRegistry.GetToolAsync(toolId);
+            if (tool != null)
+            {
+                schemas[tool.Id] = tool.Parameters;
+            }
+        }
+
+        return schemas;
+    }
+
+    private bool HasMultipleEnabledProviders()
+    {
+        if (_serviceProvider == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var configService = _serviceProvider.GetRequiredService<Core.Services.IConfigService>();
+            var config = configService.LoadOrCreateConfig();
+            return config.Providers.Values.Count(provider => provider.Enabled) > 1;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void UpdateContextUsage()
+    {
+        if (_currentChatSession != null)
+        {
+            UpdateSessionContextUsage(_currentChatSession);
+        }
+    }
+
+
+
+    private async Task<string?> GenerateCompactionSummaryAsync(
+        IReadOnlyList<Message> messages,
+        ConversationCompressionSettings settings,
+        int estimatedTokens,
+        int triggerTokens,
+        CancellationToken cancellationToken)
+    {
+        if (_aiProvider == null || messages.Count == 0)
+        {
+            return null;
+        }
+
+        var transcript = BuildCompactionTranscript(messages, settings);
+        if (string.IsNullOrWhiteSpace(transcript))
+        {
+            return null;
+        }
+
+        var compactionPrompt = new List<Message>
+        {
+            new()
+            {
+                Id = Guid.NewGuid().ToString(),
+                Role = "system",
+                Content = "You are compacting older conversation history for continued agentic work. Summarize the provided transcript into a dense working-memory note. Preserve user goals, constraints, decisions, file paths, code changes, bugs, TODOs, open questions, tool results, and any unresolved threads. Prefer precise facts over prose. Use short sections with compact bullets. Do not invent details."
+            },
+            new()
+            {
+                Id = Guid.NewGuid().ToString(),
+                Role = "user",
+                Content =
+                    $"The conversation reached about {estimatedTokens} estimated tokens and should be compacted below the safe threshold of {triggerTokens}.\n\n" +
+                    $"Produce a compact summary that will help continue the work accurately. Keep it under {settings.GetAdaptiveSummaryCharacterLimit()} characters.\n\n" +
+                    $"Transcript to compact:\n{transcript}"
+            }
+        };
+
+        var response = await _aiProvider.GenerateResponseAsync(
+            compactionPrompt,
+            new Dictionary<string, JsonSchema>(),
+            model: _llmConfig?.Model ?? "claude-sonnet-4-20250514",
+            temperature: 0.2,
+            maxTokens: Math.Max(512, settings.GetAdaptiveSummaryCharacterLimit() / 2),
+            cancellationToken: cancellationToken);
+
+        return response.Text;
+    }
+
+    partial void OnInputTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanSend));
+        _sendMessageCommand?.NotifyCanExecuteChanged();
+    }
+
+    partial void OnIsProcessingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(IsInputEnabled));
+        OnPropertyChanged(nameof(CanStopGeneration));
+        OnPropertyChanged(nameof(CanSelectChatModel));
+        _sendMessageCommand?.NotifyCanExecuteChanged();
+        _stopGenerationCommand?.NotifyCanExecuteChanged();
+    }
+
+    partial void OnIsConnectedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(IsInputEnabled));
+        _sendMessageCommand?.NotifyCanExecuteChanged();
+    }
+
+    partial void OnIsMultilineChanged(bool value)
+    {
+        if (_serviceProvider != null)
+        {
+            var settingsService = _serviceProvider.GetRequiredService<Services.SettingsService>();
+            var settings = settingsService.LoadSettings();
+            settings.IsMultiline = value;
+            settingsService.SaveSettings(settings);
+        }
+    }
+
+    partial void OnActiveThreadAutomationEnabledChanged(bool value)
+    {
+        if (_suppressAutomationToggleChange)
+        {
+            return;
+        }
+
+        if (_activeChatThread == null)
+        {
+            return;
+        }
+
+        _activeChatThread.IsAutomationEnabled = value;
+        ToggleThreadAutomationAsync(value).FireAndForget();
+    }
+
+    partial void OnActiveChatUseRolesChanged(bool value)
+    {
+        if (_suppressUseRolesToggleChange)
+        {
+            return;
+        }
+
+        if (_currentChatSession == null)
+        {
+            return;
+        }
+
+        _currentChatSession.UseRolesEnabled = value;
+        SaveConversationStateAsync(_currentChatSession, updateMetadata: false).FireAndForget();
+    }
+
+    partial void OnActiveChatShowThinkingChanged(bool value)
+    {
+        if (_suppressShowThinkingChange)
+        {
+            return;
+        }
+
+        if (_currentChatSession == null)
+        {
+            return;
+        }
+
+        _currentChatSession.ShowThinkingEnabled = value;
+        ReprocessChatHistory();
+        SaveConversationStateAsync(_currentChatSession, updateMetadata: false).FireAndForget();
+    }
+
+    partial void OnActiveChatShowToolCallsChanged(bool value)
+    {
+        if (_suppressShowToolCallsChange)
+        {
+            return;
+        }
+
+        if (_currentChatSession == null)
+        {
+            return;
+        }
+
+        _currentChatSession.ShowToolCallsEnabled = value;
+        ReprocessChatHistory();
+        SaveConversationStateAsync(_currentChatSession, updateMetadata: false).FireAndForget();
+    }
+
+    partial void OnActiveChatCollapseThinkingChanged(bool value)
+    {
+        if (_suppressCollapseThinkingChange)
+        {
+            return;
+        }
+
+        if (_currentChatSession == null)
+        {
+            return;
+        }
+
+        _currentChatSession.CollapseThinkingEnabled = value;
+        ReprocessChatHistory();
+        SaveConversationStateAsync(_currentChatSession, updateMetadata: false).FireAndForget();
+    }
+
+    partial void OnActiveChatCollapseToolCallsChanged(bool value)
+    {
+        if (_suppressCollapseToolCallsChange)
+        {
+            return;
+        }
+
+        if (_currentChatSession == null)
+        {
+            return;
+        }
+
+        _currentChatSession.CollapseToolCallsEnabled = value;
+        ReprocessChatHistory();
+        SaveConversationStateAsync(_currentChatSession, updateMetadata: false).FireAndForget();
+    }
+
+    /// <summary>
+    /// Reprocesses the chat history to update tool entry visibility based on show settings.
+    /// </summary>
+
+    /// <summary>
+    /// Updates visibility settings on all message parts in a message.
+    /// </summary>
+
+
+
+    /// <summary>
+    /// Sets the ActiveChatShowThinking property without triggering the change handler.
+    /// </summary>
+
+    /// <summary>
+    /// Sets the ActiveChatShowToolCalls property without triggering the change handler.
+    /// </summary>
+
+    partial void OnSelectedChatModelChanged(ChatModelOption? value)
+    {
+        if (_suppressChatModelChange || _currentChatSession == null || value == null)
+        {
+            return;
+        }
+
+        if (value.IsDefault)
+        {
+            _currentChatSession.SelectedProviderKey = null;
+            _currentChatSession.SelectedModelId = null;
+        }
+        else
+        {
+            _currentChatSession.SelectedProviderKey = value.ProviderKey;
+            _currentChatSession.SelectedModelId = value.ModelId;
+        }
+
+        UpdateDisplayedModelName(_currentChatSession);
+        ApplySelectedChatModelOverrideAsync(_currentChatSession).FireAndForget();
+    }
+
+    /// <summary>
+    /// Toggles the automaton (autonomous) mode
+    /// </summary>
+
+    private void BeginCompactionNotificationDialog()
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            NotificationViewModel?.Dispose();
+            NotificationViewModel = new CompactionNotificationDialogViewModel
+            {
+                OnClose = CloseCompactionNotification
+            };
+            ShowNotification = true;
+        });
+    }
+
+    private void ShowCompactionNotificationDialog(int estimatedTokens, int triggerTokens)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (NotificationViewModel == null)
+            {
+                NotificationViewModel = new CompactionNotificationDialogViewModel
+                {
+                    OnClose = CloseCompactionNotification
+                };
+            }
+
+            ShowNotification = true;
+            NotificationViewModel.SetCompleted(estimatedTokens, triggerTokens);
+        });
+    }
+
+    private sealed record ConversationLoadEstimate(bool IsLarge, int? MessageCount);
+
+    private void OnProviderShareNotification(object? sender, string message)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            ProviderShareNotificationViewModel?.Dispose();
+            ProviderShareNotificationViewModel = new ProviderShareNotificationDialogViewModel
+            {
+                OnClose = CloseProviderShareNotification
+            };
+            ProviderShareNotificationViewModel.Show("Provider Share", message, countdownSeconds: 0);
+            ShowProviderShareNotification = true;
+        });
+    }
+
+    private void OnProviderShareReceived(object? sender, ProviderShareReceivedEventArgs e)
+    {
+        var message = $"Provider broadcast received from {e.SourceDeviceName}: {e.ProviderKey} - {e.Message}";
+        OnProviderShareNotification(sender, message);
+    }
+
+    public void CloseProviderShareNotification()
+    {
+        ProviderShareNotificationViewModel?.Dispose();
+        ShowProviderShareNotification = false;
+        ProviderShareNotificationViewModel = null;
+    }
+
+    // Tool Calls overlay methods
+
+    /// <summary>
+    /// Result of slash command processing
+    /// </summary>
+    private enum SlashCommandResult
+    {
+        NotHandled,  // Input doesn't start with /
+        Handled,     // Command was processed
+        Exit         // Application should exit
+    }
+
+    /// <summary>
+    /// Handles slash commands before sending messages to the LLM
+    /// </summary>
+    private async Task<SlashCommandResult> TryHandleSlashCommandAsync(string inputText)
+    {
+        if (!inputText.StartsWith("/"))
+        {
+            return SlashCommandResult.NotHandled;
+        }
+
+        var command = inputText.Trim().ToLowerInvariant();
+
+        return command switch
+        {
+            "/compact" => await HandleCompactCommandAsync(),
+            "/clear" => HandleClearCommand(),
+            "/clearcode" => HandleClearCodeCommand(),
+            "/showcontext" => HandleShowContextCommand(),
+            "/quit" => HandleQuitCommand(),
+            _ => HandleUnknownCommand(command)
+        };
+    }
+
+    /// <summary>
+    /// Forces conversation compaction
+    /// </summary>
+    private async Task<SlashCommandResult> HandleCompactCommandAsync()
+    {
+        await CompactConversationAsync(addSlashCommandMessage: true);
+        return SlashCommandResult.Handled;
+    }
+
+    private async Task CompactConversationAsync(bool addSlashCommandMessage)
+    {
+        var context = _currentChatSession?.Context ?? _context;
+        if (context == null || _compressionSettings == null)
+        {
+            AddSystemMessage("Compaction not available");
+            return;
+        }
+
+        InputText = string.Empty;
+        if (addSlashCommandMessage)
+        {
+            AddUserMessage("/compact");
+        }
+
+        try
+        {
+            BeginCompactionNotificationDialog();
+            var compaction = await CompactContextToFitIfNeededAsync(context, force: true);
+
+            if (compaction.Applied)
+            {
+                UpdateContextUsage();
+                if (_currentChatSession != null && ReferenceEquals(context, _currentChatSession.Context))
+                {
+                    await SaveConversationStateAsync(_currentChatSession, updateMetadata: false);
+                }
+
+                ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.TriggerTokens);
+            }
+            else
+            {
+                CloseCompactionNotification();
+                AddSystemMessage("Context compaction was not applied (context may already be compact)");
+            }
+        }
+        catch (Exception ex)
+        {
+            CloseCompactionNotification();
+            AddErrorMessage($"Compaction failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Clears the conversation
+    /// </summary>
+
+    /// <summary>
+    /// Clears code preview (no-op for Desktop client currently)
+    /// </summary>
+
+    /// <summary>
+    /// Shows context snapshot
+    /// </summary>
+
+    /// <summary>
+    /// Exits the application
+    /// </summary>
+
+    /// <summary>
+    /// Handles unknown slash commands
+    /// </summary>
+    private SlashCommandResult HandleUnknownCommand(string command)
+    {
+        InputText = string.Empty;
+        AddUserMessage(command);
+        AddErrorMessage($"Unknown command: {command}. Available commands: /compact, /clear, /clearcode, /showcontext, /quit");
+        return SlashCommandResult.Handled;
+    }
+
+    /// <summary>
+    /// Adds a user message to the UI
+    /// </summary>
+
+    /// <summary>
+    /// Adds a system message to the UI
+    /// </summary>
+
+    /// <summary>
+    /// Adds an error message to the UI
+    /// </summary>
+
+    /// <summary>
+    /// Loads saved conversation state from disk asynchronously
+    /// </summary>
+    private async Task<bool> LoadSavedConversationStateAsync(ChatSessionState session)
+    {
+        if (session.PersistenceService == null || session.Context == null)
+        {
+            AutomatonDebug.Log($"[LoadSavedConversationStateAsync] Skipping load: PersistenceService={session.PersistenceService != null}, Context={session.Context != null}");
+            return false;
+        }
+
+        // Don't reload if already loaded in this session
+        if (session.IsLoaded)
+        {
+            AutomatonDebug.Log($"[LoadSavedConversationStateAsync] Skipping load: session already loaded (Messages.Count={session.Messages.Count})");
+            return true;
+        }
+
+        var loadingNotificationShown = false;
+
+        try
+        {
+            AutomatonDebug.Log($"[LoadSavedConversationStateAsync] Loading saved state for key={session.Key}, persistencePath={session.PersistencePath}");
+            var savedState = await session.PersistenceService.LoadStateAsync();
+
+            if (savedState != null && savedState.Messages.Count > 0)
+            {
+                AutomatonDebug.Log($"[LoadSavedConversationStateAsync] Found saved state with {savedState.Messages.Count} messages, SessionId={savedState.SessionId}");
+
+                // Restore the context from saved state
+                session.Context.SessionId = savedState.SessionId;
+                session.Context.MessageId = savedState.MessageId;
+                session.UseRolesEnabled = savedState.UseRolesEnabled;
+                session.ShowThinkingEnabled = savedState.ShowThinkingEnabled;
+                session.ShowToolCallsEnabled = savedState.ShowToolCallsEnabled;
+                session.SelectedProviderKey = string.IsNullOrWhiteSpace(savedState.SelectedProviderKey) ? null : savedState.SelectedProviderKey;
+                session.SelectedModelId = string.IsNullOrWhiteSpace(savedState.SelectedModelId) ? null : savedState.SelectedModelId;
+                if (ReferenceEquals(session, _currentChatSession))
+                {
+                    SetActiveChatUseRoles(session.UseRolesEnabled);
+                    SetActiveChatShowThinking(session.ShowThinkingEnabled);
+                    SetActiveChatShowToolCalls(session.ShowToolCallsEnabled);
+                    SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
+                    SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
+                    RefreshChatModelOptions(session);
+                }
+
+                var showLoadingDialog = savedState.Messages.Count >= LargeConversationLoadMessageThreshold;
+                if (showLoadingDialog)
+                {
+                    await BeginConversationLoadingNotificationAsync(ActiveThreadName,
+                        messageCount: savedState.Messages.Count,
+                        totalMessageCount: savedState.Messages.Count);
+                    loadingNotificationShown = true;
+                    await Task.Delay(75);
+                }
+
+                var restoredMessages = await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(
+                    () => BuildRestoredMessagesFromSavedState(savedState));
+
+                // Clear current messages only after the restore payload has been built successfully.
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    AutomatonDebug.Log($"[LoadSavedConversationStateAsync] Restoring {savedState.Messages.Count} messages to UI...");
+                    session.Messages.ReplaceAll(restoredMessages);
+                    AutomatonDebug.Log($"[LoadSavedConversationStateAsync] Messages restored. UI Messages.Count={session.Messages.Count}");
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                    {
+                        OnRequestScrollToBottom();
+                    }
+                });
+
+                if (showLoadingDialog)
+                {
+                    CloseCompactionNotification();
+                }
+
+                // Add saved messages to context (excluding system message which is already there)
+                var existingSystemMessage = session.Context.Messages.FirstOrDefault(m => m.Role == "system");
+                session.Context.Messages = new List<Message> { existingSystemMessage! };
+
+                foreach (var message in savedState.Messages)
+                {
+                    if (message.Role != "system")
+                    {
+                        session.Context.Messages.Add(message);
+                    }
+                }
+                RefreshSystemPromptIfSafe(session);
+
+                var shouldCompact = ShouldRunCompaction(session.Context);
+                if (shouldCompact && ReferenceEquals(session, _currentChatSession))
+                {
+                    BeginCompactionNotificationDialog();
+                }
+
+                var compaction = await CompactContextToFitIfNeededAsync(session.Context);
+                if (compaction.Applied)
+                {
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.TriggerTokens);
+                    });
+                }
+                else if (shouldCompact && ReferenceEquals(session, _currentChatSession))
+                {
+                    CloseCompactionNotification();
+                }
+
+                session.IsLoaded = true;
+                UpdateSessionContextUsage(session);
+                AutomatonDebug.Log($"[LoadSavedConversationStateAsync] Successfully restored {savedState.Messages.Count} messages for session {session.Key}");
+                return true;
+            }
+            else
+            {
+                AutomatonDebug.Log($"[LoadSavedConversationStateAsync] No saved state found or empty messages for key={session.Key}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (loadingNotificationShown)
+            {
+                CloseCompactionNotification();
+            }
+
+            AutomatonDebug.LogError($"[LoadSavedConversationStateAsync] Error loading saved conversation: {ex.Message}");
+            AutomatonDebug.Log($"[LoadSavedConversationStateAsync] Stack trace: {ex.StackTrace}");
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                session.Messages.Add(ChatMessage.SystemMessage($"Failed to load saved conversation: {ex.Message}"));
+            });
+        }
+
+        UpdateSessionContextUsage(session);
+        return false;
+    }
+
+    /// <summary>
+    /// Restores messages from saved conversation state to the UI
+    /// </summary>
+    private List<ChatMessage> BuildRestoredMessagesFromSavedState(
+        Core.Models.ConversationState savedState,
+        bool includeRestorationNotice = true)
+    {
+        // Filter out system message and restore user/assistant/tool messages
+        var restoredMessages = new List<ChatMessage>();
+        var restoredCount = 0;
+        var messageIndex = 0;
+        var savedMessages = savedState.Messages ?? [];
+        var totalMessageCount = savedMessages.Count(m => m.Role != "system");
+        ChatMessage? currentAssistantMessage = null;
+
+        foreach (var message in savedMessages)
+        {
+            if (message.Role == "system") continue; // Skip system message
+
+            messageIndex++;
+
+            if (message.Role == "user")
+            {
+                // Add user message to UI
+                var userMsg = ChatMessage.UserMessage(message.Content ?? string.Empty);
+                userMsg.MessageIndex = messageIndex;
+                userMsg.MessageIndexTotal = totalMessageCount;
+                restoredMessages.Add(userMsg);
+                restoredCount++;
+                currentAssistantMessage = null;
+            }
+            else if (message.Role == "assistant")
+            {
+                var createdAssistantMessage = false;
+                if (currentAssistantMessage == null)
+                {
+                    currentAssistantMessage = ChatMessage.AssistantMessage(string.Empty);
+                    currentAssistantMessage.MessageIndex = messageIndex;
+                    currentAssistantMessage.MessageIndexTotal = totalMessageCount;
+                    restoredMessages.Add(currentAssistantMessage);
+                    createdAssistantMessage = true;
+                }
+
+                AppendRestoredAssistantMessage(currentAssistantMessage, message);
+
+                foreach (var part in message.Parts ?? [])
+                {
+                    if (part.Type == "tool" && !string.IsNullOrEmpty(part.Tool))
+                    {
+                        var toolArgs = part.State?.Input;
+                        currentAssistantMessage.AddToolEntry(CreateToolCallActivityEntry(part.Tool, toolArgs));
+                    }
+                }
+
+                if (createdAssistantMessage)
+                {
+                    if (string.IsNullOrWhiteSpace(currentAssistantMessage.Content))
+                    {
+                        restoredMessages.Remove(currentAssistantMessage);
+                        currentAssistantMessage = null;
+                    }
+                    else
+                    {
+                        restoredCount++;
+                    }
+                }
+            }
+            else if (message.Role == "tool")
+            {
+                var toolName = message.Parts?.FirstOrDefault()?.Tool ?? "unknown";
+                if (currentAssistantMessage == null)
+                {
+                    currentAssistantMessage = ChatMessage.AssistantMessage(string.Empty);
+                    currentAssistantMessage.MessageIndex = messageIndex;
+                    currentAssistantMessage.MessageIndexTotal = totalMessageCount;
+                    restoredMessages.Add(currentAssistantMessage);
+                }
+
+                currentAssistantMessage.AddToolEntry(CreateToolResultActivityEntry(toolName, new ToolResult
+                {
+                    Title = toolName,
+                    Output = message.Content ?? string.Empty
+                }));
+            }
+        }
+
+        if (includeRestorationNotice)
+        {
+            var lastSaved = savedState.LastSavedAt.DateTime;
+            var sessionPreview = savedState.SessionId.Length > 8
+                ? savedState.SessionId[..8]
+                : savedState.SessionId;
+            restoredMessages.Add(ChatMessage.SystemMessage($"{UiText.RestoredConversationPrefix}{lastSaved:MMMM dd, yyyy HH:mm}"));
+            restoredMessages.Add(ChatMessage.SystemMessage($"   Session: {sessionPreview}... | Messages restored: {restoredCount}"));
+        }
+
+        return restoredMessages;
+    }
+
+    private static void AppendRestoredAssistantMessage(ChatMessage assistantMessage, Message message)
+    {
+        foreach (var reasoningPart in (message.Parts ?? []).Where(part => part.Type == "reasoning" && !string.IsNullOrWhiteSpace(part.Text)))
+        {
+            assistantMessage.AppendThinkBlock(reasoningPart.Text!);
+        }
+
+        if (!string.IsNullOrWhiteSpace(message.Content))
+        {
+            assistantMessage.AppendContent(message.Content);
+        }
+    }
+
+    /// <summary>
+    /// Saves the current conversation state to disk
+    /// </summary>
+
+    /// <summary>
+    /// Handler for conversation state saved event
+    /// </summary>
+
+    /// <summary>
+    /// Saves conversation state after a message is processed
+    /// Called at the end of SendMessageAsync
+    /// </summary>
+
+}
+
+/// <summary>
+/// ViewModel for the rename thread dialog
+/// </summary>
+public partial class RenameThreadDialogViewModel : ObservableObject
+{
+    public MenuItemModel? MenuItem { get; init; }
+
+    [ObservableProperty]
+    private string _threadName = string.Empty;
+
+    [ObservableProperty]
+    private bool _isConfirmed;
+
+    public Action? OnConfirm { get; set; }
+    public Action? OnCancel { get; set; }
+
+    public void Confirm()
+    {
+        IsConfirmed = true;
+        OnConfirm?.Invoke();
+    }
+
+    public void Cancel()
+    {
+        OnCancel?.Invoke();
+    }
+}
+
+
+

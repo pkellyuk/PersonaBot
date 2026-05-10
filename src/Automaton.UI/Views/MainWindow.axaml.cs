@@ -1,0 +1,1275 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Services;
+using Automaton.UI.ViewModels;
+
+namespace Automaton.UI.Views;
+
+public partial class MainWindow : Window
+{
+    private MainWindowViewModel? _attachedViewModel;
+    private EventHandler? _scrollRequestHandler;
+    private ObservableCollection<ChatMessage>? _attachedMessages;
+    private ObservableCollection<MenuItemModel>? _attachedMenuItems;
+    private readonly Dictionary<MenuItemModel, PathIcon> _spinnerIcons = new();
+    private readonly Dictionary<MenuItemModel, DispatcherTimer> _spinnerTimers = new();
+    private DispatcherTimer? _animationTimer;
+    private SettingsService? _settingsService;
+    private double _lastSidebarWidth = 220;
+    private double? _pendingWindowX;
+    private double? _pendingWindowY;
+    private bool _isAdjustingNavigationScroll;
+    private DispatcherTimer? _androidNavScrollTimer;
+    private double _androidNavScrollDelta;
+    private MenuItemModel? _contextMenuTargetItem;
+
+    /// <summary>
+    /// Static self-reference for XAML bindings
+    /// </summary>
+    public static readonly MainWindow? StaticSelfReference = null;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+        Opened += OnWindowOpened;
+        Closing += OnWindowClosing;
+
+        ConfigurePlatformNavigation();
+        ConfigureNavigationScrollLock();
+        
+        // Set up context menu for tree view
+        if (NavigationTree?.ContextMenu != null)
+        {
+            NavigationTree.ContextMenu.Opening += OnContextMenuOpening;
+        }
+
+        if (NavigationTree != null)
+        {
+            NavigationTree.AddHandler(InputElement.PointerPressedEvent, OnNavigationTreePointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        }
+    }
+
+    private void OnContextMenuOpening(object? sender, CancelEventArgs e)
+    {
+        // Update the context menu items based on the selected item
+        if (NavigationTree?.ContextMenu == null || _attachedViewModel == null)
+        {
+            return;
+        }
+
+        // Prefer the item under the right-click; selection can lag behind context-menu opening.
+        var selectedItem = _contextMenuTargetItem ?? _attachedViewModel.SelectedMenuItem;
+        if (selectedItem != null && !ReferenceEquals(_attachedViewModel.SelectedMenuItem, selectedItem))
+        {
+            NavigationTree.SelectedItem = selectedItem;
+            _attachedViewModel.SelectedMenuItem = selectedItem;
+        }
+
+        // Determine if this is a thread node or device node
+        var isThreadNode = selectedItem?.ViewType == "ProjectThread" && selectedItem?.Thread != null;
+        var isDeviceNode = selectedItem?.ViewType == "DeviceDetails" && selectedItem?.Device != null;
+
+        // Cancel the context menu if not a thread or device node
+        if (!isThreadNode && !isDeviceNode)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        if (selectedItem != null)
+        {
+            // Thread node menu items
+            var renameItem = NavigationTree.ContextMenu.Find<MenuItem>("RenameMenuItem");
+            if (renameItem != null)
+            {
+                renameItem.IsVisible = isThreadNode;
+                renameItem.CommandParameter = selectedItem;
+            }
+            var cloneItem = NavigationTree.ContextMenu.Find<MenuItem>("CloneMenuItem");
+            if (cloneItem != null)
+            {
+                cloneItem.IsVisible = isThreadNode;
+                cloneItem.CommandParameter = selectedItem;
+            }
+            var openFolderItem = NavigationTree.ContextMenu.Find<MenuItem>("OpenFolderMenuItem");
+            if (openFolderItem != null)
+            {
+                openFolderItem.IsVisible = isThreadNode && selectedItem.HasFolderContext;
+                openFolderItem.CommandParameter = selectedItem;
+            }
+            var deleteItem = NavigationTree.ContextMenu.Find<MenuItem>("DeleteMenuItem");
+            if (deleteItem != null)
+            {
+                deleteItem.IsVisible = isThreadNode;
+                deleteItem.CommandParameter = selectedItem;
+            }
+
+            // Device node menu items
+            var viewScreenItem = NavigationTree.ContextMenu.Find<MenuItem>("ViewScreenMenuItem");
+            if (viewScreenItem != null)
+            {
+                viewScreenItem.IsVisible = true;
+                viewScreenItem.IsEnabled = true;
+                viewScreenItem.CommandParameter = selectedItem;
+            }
+        }
+    }
+
+    private void OnRenameMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        // Get the selected menu item
+        var selectedItem = _attachedViewModel?.SelectedMenuItem;
+        if (selectedItem?.Thread == null || selectedItem.Project == null)
+        {
+            return;
+        }
+
+        // Create the dialog ViewModel and show inline dialog
+        _attachedViewModel!.ThreadRenameViewModel = new RenameThreadDialogViewModel
+        {
+            MenuItem = selectedItem,
+            ThreadName = selectedItem.Thread.Name
+        };
+        _attachedViewModel.ShowThreadRenameDialog = true;
+    }
+
+    private async void OnRenameConfirmClick(object? sender, RoutedEventArgs e)
+    {
+        var viewModel = _attachedViewModel;
+        var dialogViewModel = viewModel?.ThreadRenameViewModel;
+        
+        if (viewModel == null || dialogViewModel == null)
+        {
+            return;
+        }
+
+        // Close the inline dialog
+        viewModel.ShowThreadRenameDialog = false;
+
+        // Execute the rename command
+        if (!string.IsNullOrWhiteSpace(dialogViewModel.ThreadName))
+        {
+            if (viewModel.RenameThreadCommand is CommunityToolkit.Mvvm.Input.IAsyncRelayCommand<RenameThreadDialogViewModel> command)
+            {
+                await command.ExecuteAsync(dialogViewModel);
+            }
+        }
+        
+        viewModel.ThreadRenameViewModel = null;
+    }
+
+    private void OnRenameCancelClick(object? sender, RoutedEventArgs e)
+    {
+        var viewModel = _attachedViewModel;
+        if (viewModel != null)
+        {
+            viewModel.ShowThreadRenameDialog = false;
+            viewModel.ThreadRenameViewModel = null;
+        }
+    }
+
+    private void OnDeleteMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        // Get the selected menu item
+        var selectedItem = _attachedViewModel?.SelectedMenuItem;
+        if (selectedItem?.Thread == null || selectedItem.Project == null)
+        {
+            return;
+        }
+
+        var threadName = selectedItem.Thread.Name;
+
+        // Show inline confirmation dialog
+        _attachedViewModel!.ThreadDeleteThreadName = threadName;
+        _attachedViewModel.ShowThreadDeleteConfirm = true;
+    }
+
+    private void OnOpenFolderMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        var selectedItem = (sender as MenuItem)?.CommandParameter as MenuItemModel
+            ?? _contextMenuTargetItem
+            ?? _attachedViewModel?.SelectedMenuItem;
+
+        var folderPath = selectedItem?.FolderPath;
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+        {
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = folderPath,
+            UseShellExecute = true
+        });
+    }
+
+    private async void OnViewScreenMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        var selectedItem = (sender as MenuItem)?.CommandParameter as MenuItemModel
+            ?? _contextMenuTargetItem
+            ?? _attachedViewModel?.SelectedMenuItem;
+        AutomatonDebug.Log($"[MainWindow] OnViewScreenMenuItemClick: sender={(sender as MenuItem)?.Header}, hasSelectedItem={selectedItem != null}, hasDevice={selectedItem?.Device != null}");
+        if (selectedItem?.Device == null)
+        {
+            AutomatonDebug.LogError("[MainWindow] OnViewScreenMenuItemClick: selected device was null");
+            return;
+        }
+
+        var device = selectedItem.Device;
+
+        if (_attachedViewModel != null)
+        {
+            await _attachedViewModel.RequestScreenViewAsync(device);
+        }
+    }
+
+    private async void OnDeviceDetailsViewScreenClick(object? sender, RoutedEventArgs e)
+    {
+        var device = _attachedViewModel?.SelectedMenuItem?.Device;
+        AutomatonDebug.Log($"[MainWindow] OnDeviceDetailsViewScreenClick: hasViewModel={_attachedViewModel != null}, hasDevice={device != null}, deviceId={device?.DeviceId ?? "(null)"}");
+        if (_attachedViewModel == null || device == null)
+        {
+            return;
+        }
+
+        await _attachedViewModel.RequestScreenViewAsync(device);
+    }
+
+    private async void OnDeviceDetailsStopScreenClick(object? sender, RoutedEventArgs e)
+    {
+        AutomatonDebug.Log($"[MainWindow] OnDeviceDetailsStopScreenClick: hasViewModel={_attachedViewModel != null}");
+        if (_attachedViewModel == null)
+        {
+            return;
+        }
+
+        await _attachedViewModel.StopScreenViewAsync();
+    }
+
+    private void OnNavigationTreePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (NavigationTree == null || _attachedViewModel == null)
+        {
+            return;
+        }
+
+        var point = e.GetCurrentPoint(NavigationTree);
+        if (!point.Properties.IsRightButtonPressed)
+        {
+            return;
+        }
+
+        if (e.Source is not Visual visual)
+        {
+            return;
+        }
+
+        var treeViewItem = visual.FindAncestorOfType<TreeViewItem>();
+        if (treeViewItem?.DataContext is MenuItemModel menuItem)
+        {
+            _contextMenuTargetItem = menuItem;
+            NavigationTree.SelectedItem = menuItem;
+            _attachedViewModel.SelectedMenuItem = menuItem;
+        }
+        else
+        {
+            _contextMenuTargetItem = null;
+        }
+    }
+
+    private async void OnDeleteConfirmClick(object? sender, RoutedEventArgs e)
+    {
+        var viewModel = _attachedViewModel;
+        var selectedItem = viewModel?.SelectedMenuItem;
+        
+        if (viewModel == null || selectedItem?.Thread == null || selectedItem.Project == null)
+        {
+            return;
+        }
+
+        // Close the inline dialog
+        viewModel.ShowThreadDeleteConfirm = false;
+
+        // Execute the delete command
+        if (viewModel.DeleteThreadCommand is CommunityToolkit.Mvvm.Input.IAsyncRelayCommand<MenuItemModel> command)
+        {
+            await command.ExecuteAsync(selectedItem);
+        }
+        
+        viewModel.ThreadDeleteThreadName = string.Empty;
+    }
+
+    private void OnDeleteCancelClick(object? sender, RoutedEventArgs e)
+    {
+        var viewModel = _attachedViewModel;
+        if (viewModel != null)
+        {
+            viewModel.ShowThreadDeleteConfirm = false;
+            viewModel.ThreadDeleteThreadName = string.Empty;
+        }
+    }
+
+    private void OnQuestionOptionClick(object? sender, RoutedEventArgs e)
+    {
+        if (_attachedViewModel == null || sender is not Button button || button.DataContext is not QuestionDialogOptionViewModel option)
+        {
+            return;
+        }
+
+        _attachedViewModel.SelectPendingQuestionOption(option);
+    }
+
+    private void OnQuestionSubmitClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.SubmitPendingQuestion();
+    }
+
+    private void OnDesktopBurgerClick(object? sender, RoutedEventArgs e)
+    {
+        if (_attachedViewModel == null || MainContentGrid == null || MainContentGrid.ColumnDefinitions.Count == 0)
+        {
+            return;
+        }
+
+        var sidebarColumn = MainContentGrid.ColumnDefinitions[0];
+        var totalWidth = Bounds.Width;
+        var maxWidth = Math.Max(220, totalWidth - 4);
+        var currentWidth = _attachedViewModel.SidebarWidth;
+
+        if (currentWidth <= 0)
+        {
+            var restoredWidth = Math.Max(_lastSidebarWidth, 220);
+            _attachedViewModel.SidebarWidth = restoredWidth;
+            _attachedViewModel.IsPaneOpen = true;
+            sidebarColumn.Width = new GridLength(restoredWidth);
+            return;
+        }
+
+        if (currentWidth < maxWidth - 1)
+        {
+            _lastSidebarWidth = Math.Max(currentWidth, 220);
+            _attachedViewModel.SidebarWidth = maxWidth;
+            _attachedViewModel.IsPaneOpen = true;
+            sidebarColumn.Width = new GridLength(maxWidth);
+            return;
+        }
+
+        _attachedViewModel.SidebarWidth = 0;
+        _attachedViewModel.IsPaneOpen = false;
+        sidebarColumn.Width = new GridLength(0);
+    }
+
+    private void ConfigurePlatformNavigation()
+    {
+        if (!IsAndroidPlatform())
+        {
+            if (AndroidNavigationScrollRail != null)
+            {
+                AndroidNavigationScrollRail.IsVisible = false;
+            }
+            return;
+        }
+
+        NavigationTree?.Classes.Add("android-nav");
+
+        if (AndroidNavigationScrollRail != null)
+        {
+            AndroidNavigationScrollRail.IsVisible = true;
+        }
+
+        if (NavigationTree != null)
+        {
+            NavigationTree.AddHandler(InputElement.DoubleTappedEvent, OnAndroidNavigationDoubleTapped, RoutingStrategies.Bubble, handledEventsToo: true);
+        }
+    }
+
+    private static bool IsAndroidPlatform()
+    {
+#if ANDROID
+        return true;
+#else
+        return OperatingSystem.IsAndroid();
+#endif
+    }
+
+    private void ConfigureNavigationScrollLock()
+    {
+        if (NavigationScrollViewer == null)
+        {
+            return;
+        }
+
+        NavigationScrollViewer.HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled;
+        NavigationScrollViewer.ScrollChanged += OnNavigationScrollChanged;
+    }
+
+    private void OnNavigationScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (NavigationScrollViewer == null || _isAdjustingNavigationScroll)
+        {
+            return;
+        }
+
+        if (Math.Abs(NavigationScrollViewer.Offset.X) < 0.5)
+        {
+            return;
+        }
+
+        try
+        {
+            _isAdjustingNavigationScroll = true;
+            NavigationScrollViewer.Offset = new Vector(0, NavigationScrollViewer.Offset.Y);
+        }
+        finally
+        {
+            _isAdjustingNavigationScroll = false;
+        }
+    }
+
+    private void OnAndroidNavigationDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (!IsAndroidPlatform() || _attachedViewModel == null || _attachedViewModel.SelectedMenuItem == null)
+        {
+            return;
+        }
+
+        CloseSidebar();
+        e.Handled = true;
+    }
+
+    private void CloseSidebar()
+    {
+        if (_attachedViewModel == null || MainContentGrid == null || MainContentGrid.ColumnDefinitions.Count == 0)
+        {
+            return;
+        }
+
+        _attachedViewModel.SidebarWidth = 0;
+        _attachedViewModel.IsPaneOpen = false;
+        MainContentGrid.ColumnDefinitions[0].Width = new GridLength(0);
+    }
+
+    private void OnAndroidScrollUpClick(object? sender, RoutedEventArgs e)
+    {
+        ScrollAndroidNavigation(-120);
+    }
+
+    private void OnAndroidScrollDownClick(object? sender, RoutedEventArgs e)
+    {
+        ScrollAndroidNavigation(120);
+    }
+
+    private void OnAndroidScrollUpPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        StartAndroidNavAutoScroll(-36);
+        e.Handled = true;
+    }
+
+    private void OnAndroidScrollDownPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        StartAndroidNavAutoScroll(36);
+        e.Handled = true;
+    }
+
+    private void OnAndroidScrollButtonPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        StopAndroidNavAutoScroll();
+        e.Handled = true;
+    }
+
+    private void OnSidebarSplitterPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        StopAndroidNavAutoScroll();
+        SaveWindowState();
+        e.Handled = true;
+    }
+
+    private void StartAndroidNavAutoScroll(double delta)
+    {
+        if (!IsAndroidPlatform())
+        {
+            return;
+        }
+
+        _androidNavScrollDelta = delta;
+        _androidNavScrollTimer ??= new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(60)
+        };
+
+        _androidNavScrollTimer.Tick -= OnAndroidNavScrollTimerTick;
+        _androidNavScrollTimer.Tick += OnAndroidNavScrollTimerTick;
+
+        if (!_androidNavScrollTimer.IsEnabled)
+        {
+            _androidNavScrollTimer.Start();
+        }
+    }
+
+    private void StopAndroidNavAutoScroll()
+    {
+        _androidNavScrollTimer?.Stop();
+    }
+
+    private void OnAndroidNavScrollTimerTick(object? sender, EventArgs e)
+    {
+        ScrollAndroidNavigation(_androidNavScrollDelta);
+    }
+
+    private void ScrollAndroidNavigation(double deltaY)
+    {
+        if (NavigationScrollViewer == null)
+        {
+            return;
+        }
+
+        var currentOffset = NavigationScrollViewer.Offset;
+        var maxOffsetY = Math.Max(0, NavigationScrollViewer.Extent.Height - NavigationScrollViewer.Viewport.Height);
+        var targetOffsetY = Math.Clamp(currentOffset.Y + deltaY, 0, maxOffsetY);
+        NavigationScrollViewer.Offset = new Vector(0, targetOffsetY);
+    }
+
+    private void OnPermissionAllowClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.ApprovePendingPermission();
+    }
+
+    private void OnPermissionDenyClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.DenyPendingPermission();
+    }
+
+    private void OnPermissionAllowAllClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.ApprovePendingPermissionAndEnableFullMode();
+    }
+
+    private void OnAppErrorDismissClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.DismissAppErrorDialog();
+    }
+
+    private async void OnAppErrorCopyClick(object? sender, RoutedEventArgs e)
+    {
+        if (_attachedViewModel == null)
+        {
+            return;
+        }
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard == null)
+        {
+            return;
+        }
+
+        var text = string.Join(
+            Environment.NewLine + Environment.NewLine,
+            new[]
+            {
+                _attachedViewModel.AppErrorDialogTitle,
+                _attachedViewModel.AppErrorDialogMessage,
+                _attachedViewModel.AppErrorDialogDetails
+            }.Where(part => !string.IsNullOrWhiteSpace(part)));
+
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            await ClipboardExtensions.SetTextAsync(clipboard, text);
+        }
+    }
+
+    /// <summary>
+    /// Sets the settings service for window state persistence
+    /// </summary>
+    public void SetSettingsService(SettingsService settingsService)
+    {
+        _settingsService = settingsService;
+    }
+
+    /// <summary>
+    /// Restores window size and position from settings
+    /// </summary>
+    public void RestoreWindowState(AppSettings settings)
+    {
+        if (settings.LastExpandedSidebarWidth > 0)
+        {
+            _lastSidebarWidth = settings.LastExpandedSidebarWidth;
+        }
+
+        // Restore window size
+        if (settings.WindowWidth > 0)
+        {
+            Width = settings.WindowWidth;
+        }
+        if (settings.WindowHeight > 0)
+        {
+            Height = settings.WindowHeight;
+        }
+
+        // Restore sidebar width from settings
+        if (_attachedViewModel != null)
+        {
+            if (settings.IsPaneOpen)
+            {
+                var sidebarWidth = settings.SidebarWidth > 0 ? settings.SidebarWidth : _lastSidebarWidth;
+                _attachedViewModel.SidebarWidth = sidebarWidth;
+                _attachedViewModel.IsPaneOpen = true;
+            }
+            else
+            {
+                _attachedViewModel.SidebarWidth = 0;
+                _attachedViewModel.IsPaneOpen = false;
+            }
+
+            ApplySidebarWidthToLayout(_attachedViewModel.IsPaneOpen ? _attachedViewModel.SidebarWidth : 0);
+        }
+
+        // Defer window position restoration until the window is opened and screens are available
+        _pendingWindowX = settings.WindowX;
+        _pendingWindowY = settings.WindowY;
+    }
+
+    private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        SaveWindowState();
+    }
+
+    private void SaveWindowState()
+    {
+        if (_settingsService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            SyncSidebarWidthFromLayout();
+
+            var settings = _settingsService.LoadSettings();
+
+            if (WindowState == Avalonia.Controls.WindowState.Normal)
+            {
+                if (IsUsableDimension(Bounds.Width))
+                {
+                    settings.WindowWidth = Bounds.Width;
+                }
+
+                if (IsUsableDimension(Bounds.Height))
+                {
+                    settings.WindowHeight = Bounds.Height;
+                }
+
+                settings.WindowX = Position.X;
+                settings.WindowY = Position.Y;
+            }
+
+            if (_attachedViewModel != null)
+            {
+                settings.IsPaneOpen = _attachedViewModel.IsPaneOpen;
+                settings.SidebarWidth = _attachedViewModel.IsPaneOpen
+                    ? Math.Max(0, _attachedViewModel.SidebarWidth)
+                    : 0;
+
+                if (_lastSidebarWidth > 60)
+                {
+                    settings.LastExpandedSidebarWidth = _lastSidebarWidth;
+                }
+                else if (settings.SidebarWidth > 60)
+                {
+                    settings.LastExpandedSidebarWidth = settings.SidebarWidth;
+                }
+
+                settings.SelectedViewType = _attachedViewModel.SelectedMenuItem?.ViewType;
+                settings.SelectedProjectId = _attachedViewModel.SelectedMenuItem?.Project?.Id;
+                settings.SelectedThreadId = _attachedViewModel.SelectedMenuItem?.Thread?.Id;
+                settings.SelectedMenuItemKey = _attachedViewModel.GetSelectedMenuItemKey();
+                _attachedViewModel.SaveExpandedStates(settings);
+            }
+
+            _settingsService.SaveSettings(settings);
+            AutomatonDebug.Log($"[MainWindow] Saved window state: {settings.WindowWidth}x{settings.WindowHeight} at {settings.WindowX},{settings.WindowY}; sidebar={settings.SidebarWidth}, open={settings.IsPaneOpen}, last={settings.LastExpandedSidebarWidth}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindow] Failed to save window state: {ex.Message}");
+        }
+    }
+
+    private static bool IsUsableDimension(double value)
+    {
+        return value > 0 && !double.IsNaN(value) && !double.IsInfinity(value);
+    }
+
+    /// <summary>
+    /// Tries to apply a saved window position, validating that the window is at least
+    /// partially visible on an available screen. Returns true if the position was applied.
+    /// </summary>
+    private bool TryValidateAndApplyPosition(double x, double y)
+    {
+        var screen = Screens?.Primary;
+        if (screen == null)
+        {
+            return false;
+        }
+
+        var workingArea = screen.WorkingArea;
+
+        // Check if the window would be at least partially visible
+        if (x >= workingArea.X - Width + 100 &&
+            x <= workingArea.X + workingArea.Width - 100 &&
+            y >= workingArea.Y - Height + 100 &&
+            y <= workingArea.Y + workingArea.Height - 100)
+        {
+            Position = new PixelPoint((int)x, (int)y);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Centers the window on the primary screen working area.
+    /// </summary>
+    private void CenterOnPrimaryScreen()
+    {
+        var screen = Screens?.Primary;
+        if (screen == null)
+        {
+            return;
+        }
+
+        var workingArea = screen.WorkingArea;
+        Position = new PixelPoint(
+            (int)(workingArea.X + (workingArea.Width - Width) / 2),
+            (int)(workingArea.Y + (workingArea.Height - Height) / 2));
+    }
+
+    private void OnDataContextChanged(object? sender, EventArgs e)
+    {
+        if (_attachedViewModel != null)
+        {
+            _attachedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            DetachFromMessages();
+            DetachFromMenuItems();
+            if (_scrollRequestHandler != null)
+            {
+                _attachedViewModel.RequestScrollToBottom -= _scrollRequestHandler;
+                _scrollRequestHandler = null;
+            }
+
+            _attachedViewModel = null;
+        }
+
+        if (DataContext is MainWindowViewModel vm)
+        {
+            _attachedViewModel = vm;
+            vm.PropertyChanged += OnViewModelPropertyChanged;
+            AttachToMessages(vm.Messages);
+            AttachToMenuItems(vm.MenuItems);
+            _scrollRequestHandler = OnRequestScrollToBottom;
+            vm.RequestScrollToBottom += _scrollRequestHandler;
+            ApplySidebarWidthToLayout(vm.IsPaneOpen ? vm.SidebarWidth : 0);
+            SyncTreeSelection();
+        }
+    }
+
+    private void OnWindowOpened(object? sender, EventArgs e)
+    {
+        if (_attachedViewModel != null)
+        {
+            ApplySidebarWidthToLayout(_attachedViewModel.IsPaneOpen ? _attachedViewModel.SidebarWidth : 0);
+        }
+        SyncTreeSelection();
+
+        // Restore window position now that screens are available
+        if (_pendingWindowX.HasValue && _pendingWindowY.HasValue)
+        {
+            var x = _pendingWindowX.Value;
+            var y = _pendingWindowY.Value;
+            _pendingWindowX = null;
+            _pendingWindowY = null;
+
+            if (TryValidateAndApplyPosition(x, y))
+            {
+                return;
+            }
+        }
+
+        // No saved position (or saved position is off-screen) — center on primary screen
+        CenterOnPrimaryScreen();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not MainWindowViewModel vm)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainWindowViewModel.SidebarWidth) && vm.SidebarWidth > 60)
+        {
+            var maxWidth = Bounds.Width > 0 ? Bounds.Width - 4 : double.MaxValue;
+            if (vm.SidebarWidth < maxWidth - 1)
+            {
+                _lastSidebarWidth = vm.SidebarWidth;
+            }
+        }
+
+        if (e.PropertyName == nameof(MainWindowViewModel.SidebarWidth) ||
+            e.PropertyName == nameof(MainWindowViewModel.IsPaneOpen))
+        {
+            ApplySidebarWidthToLayout(vm.IsPaneOpen ? vm.SidebarWidth : 0);
+        }
+
+        if (e.PropertyName == nameof(MainWindowViewModel.Messages))
+        {
+            DetachFromMessages();
+            AttachToMessages(vm.Messages);
+        }
+        else if (e.PropertyName == nameof(MainWindowViewModel.IsProcessing))
+        {
+            // Update spinner for the active chat session when processing state changes
+            UpdateActiveSessionSpinner(vm);
+        }
+        else if (e.PropertyName == nameof(MainWindowViewModel.MenuItems))
+        {
+            // Re-attach to MenuItems when the property changes
+            DetachFromMenuItems();
+            AttachToMenuItems(vm.MenuItems);
+            SyncTreeSelection();
+        }
+        else if (e.PropertyName == nameof(MainWindowViewModel.SelectedMenuItem))
+        {
+            SyncTreeSelection();
+        }
+    }
+
+    private void UpdateActiveSessionSpinner(MainWindowViewModel vm)
+    {
+        if (vm.SelectedMenuItem == null)
+            return;
+
+        // Find the menu item that corresponds to the current session
+        var activeMenuItem = FindMenuItemForCurrentSession(vm);
+        if (activeMenuItem != null)
+        {
+            activeMenuItem.IsProcessing = vm.IsProcessing;
+            
+            // Start or stop spinner animation based on processing state
+            if (vm.IsProcessing)
+            {
+                StartSpinnerAnimation(activeMenuItem);
+            }
+            else
+            {
+                StopSpinnerAnimation(activeMenuItem);
+            }
+        }
+    }
+
+    private MenuItemModel? FindMenuItemForCurrentSession(MainWindowViewModel vm)
+    {
+        if (vm.SelectedMenuItem == null)
+            return null;
+
+        // Check if the selected menu item is an actual conversation session.
+        var viewType = vm.SelectedMenuItem.EffectiveViewType;
+        if (viewType is "ProjectThread" or "RemoteConversation")
+        {
+            return vm.SelectedMenuItem;
+        }
+
+        return null;
+    }
+
+    private void SubscribeToMenuItemProcessingChanges(IEnumerable<MenuItemModel> menuItems)
+    {
+        foreach (var menuItem in menuItems.ToList())
+        {
+            // Subscribe to the IsProcessing property on this menu item
+            menuItem.PropertyChanged += OnMenuItemProcessingPropertyChanged;
+            
+            // Recursively subscribe to children
+            if (menuItem.Children.Count > 0)
+            {
+                SubscribeToMenuItemProcessingChanges(menuItem.Children.ToList());
+            }
+        }
+    }
+
+    private void OnMenuItemProcessingPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not MenuItemModel menuItem)
+            return;
+
+        if (e.PropertyName == nameof(MenuItemModel.IsProcessing))
+        {
+            // Start or stop spinner animation based on processing state
+            if (menuItem.IsProcessing)
+            {
+                StartSpinnerAnimation(menuItem);
+            }
+            else
+            {
+                StopSpinnerAnimation(menuItem);
+            }
+        }
+    }
+
+    private void StartSpinnerAnimation(MenuItemModel menuItem)
+    {
+        if (_spinnerTimers.ContainsKey(menuItem))
+            return;
+
+        // Find the spinner PathIcon in the visual tree for this menu item
+        var spinnerIcon = FindSpinnerIconForMenuItem(menuItem);
+        if (spinnerIcon == null)
+            return;
+
+        // Store the spinner icon reference
+        _spinnerIcons[menuItem] = spinnerIcon;
+
+        // Initialize the rotation transform
+        spinnerIcon.RenderTransform = new RotateTransform();
+        spinnerIcon.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
+
+        // Create a timer to update the rotation
+        var timer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(16) // ~60 FPS
+        };
+        
+        double angle = 0;
+        timer.Tick += (s, e) =>
+        {
+            if (_spinnerIcons.TryGetValue(menuItem, out var icon) && icon.RenderTransform is RotateTransform transform)
+            {
+                angle = (angle + 6) % 360; // Rotate 6 degrees per frame (360/60 = 6 for smooth rotation)
+                transform.Angle = angle;
+            }
+        };
+        
+        _spinnerTimers[menuItem] = timer;
+        timer.Start();
+    }
+
+    private void StopSpinnerAnimation(MenuItemModel menuItem)
+    {
+        if (!_spinnerTimers.TryGetValue(menuItem, out var timer))
+            return;
+
+        timer.Stop();
+        _spinnerTimers.Remove(menuItem);
+        _spinnerIcons.Remove(menuItem);
+
+        // Reset the rotation
+        var spinnerIcon = FindSpinnerIconForMenuItem(menuItem);
+        if (spinnerIcon?.RenderTransform is RotateTransform transform)
+        {
+            transform.Angle = 0;
+        }
+    }
+
+    private PathIcon? FindSpinnerIconForMenuItem(MenuItemModel menuItem)
+    {
+        // Find TreeViewItems that contain this MenuItemModel in their DataContext
+        var treeViewItems = this.GetVisualDescendants()
+            .OfType<TreeViewItem>();
+
+        foreach (var treeViewItem in treeViewItems)
+        {
+            if (treeViewItem.DataContext == menuItem)
+            {
+                // Find the spinner PathIcon within this TreeViewItem
+                var spinnerIcon = treeViewItem.GetVisualDescendants()
+                    .OfType<PathIcon>()
+                    .FirstOrDefault(pi => pi.Name == "SpinnerIcon");
+
+                if (spinnerIcon != null)
+                    return spinnerIcon;
+            }
+        }
+
+        return null;
+    }
+
+    private void OnInputKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        // Handle input history navigation with arrow keys (only when NOT in multiline mode)
+        if (!vm.IsMultiline)
+        {
+            if (e.Key == Key.Up)
+            {
+                vm.NavigateInputHistory(-1);
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Down)
+            {
+                vm.NavigateInputHistory(1);
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            // Save conversation
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.L && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            // Clear conversation
+            e.Handled = true;
+            return;
+        }
+    }
+
+    private void OnMessagesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        // Scrolling is now handled in ChatView
+        if (e.NewItems != null)
+        {
+            foreach (var item in e.NewItems.OfType<ChatMessage>())
+            {
+                item.PropertyChanged += OnChatMessagePropertyChanged;
+            }
+        }
+
+        if (e.OldItems != null)
+        {
+            foreach (var item in e.OldItems.OfType<ChatMessage>())
+            {
+                item.PropertyChanged -= OnChatMessagePropertyChanged;
+            }
+        }
+    }
+
+    private void OnChatMessagePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // Message property changes are handled in ChatView
+        if (e.PropertyName != nameof(ChatMessage.Content))
+            return;
+
+        // Can add additional logic here if needed
+    }
+
+    private void OnRequestScrollToBottom(object? sender, EventArgs e)
+    {
+        var chatView = this.GetVisualDescendants()
+            .OfType<ChatView>()
+            .FirstOrDefault(view => view.IsVisible);
+        chatView?.ScrollToBottom();
+    }
+
+    private void AttachToMessages(System.Collections.Generic.IEnumerable<ChatMessage> messages)
+    {
+        if (_attachedViewModel != null && _attachedMessages == null && messages is ObservableCollection<ChatMessage> observableMessages)
+        {
+            _attachedMessages = observableMessages;
+            _attachedMessages.CollectionChanged += OnMessagesCollectionChanged;
+        }
+
+        foreach (var message in messages)
+        {
+            message.PropertyChanged += OnChatMessagePropertyChanged;
+        }
+    }
+
+    private void DetachFromMessages()
+    {
+        if (_attachedMessages != null)
+        {
+            _attachedMessages.CollectionChanged -= OnMessagesCollectionChanged;
+        }
+
+        if (_attachedMessages == null)
+        {
+            return;
+        }
+
+        foreach (var message in _attachedMessages)
+        {
+            message.PropertyChanged -= OnChatMessagePropertyChanged;
+        }
+
+        _attachedMessages = null;
+    }
+
+    private void AttachToMenuItems(ObservableCollection<MenuItemModel> menuItems)
+    {
+        _attachedMenuItems = menuItems;
+        _attachedMenuItems.CollectionChanged += OnMenuItemsCollectionChanged;
+        
+        // Subscribe to all existing menu items and their children
+        SubscribeToMenuItemProcessingChanges(menuItems);
+        RefreshProcessingAnimations();
+    }
+
+    private void DetachFromMenuItems()
+    {
+        if (_attachedMenuItems != null)
+        {
+            _attachedMenuItems.CollectionChanged -= OnMenuItemsCollectionChanged;
+            
+            // Unsubscribe from all menu items
+            UnsubscribeFromMenuItemProcessingChanges(_attachedMenuItems);
+            
+            _attachedMenuItems = null;
+        }
+    }
+
+    private void OnMenuItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.NewItems != null)
+        {
+            foreach (MenuItemModel menuItem in e.NewItems.Cast<MenuItemModel>().ToList())
+            {
+                // Subscribe to the new menu item and its children
+                menuItem.PropertyChanged += OnMenuItemProcessingPropertyChanged;
+                SubscribeToMenuItemProcessingChanges(menuItem.Children.ToList());
+            }
+        }
+
+        if (e.OldItems != null)
+        {
+            foreach (MenuItemModel menuItem in e.OldItems.Cast<MenuItemModel>().ToList())
+            {
+                // Unsubscribe from the removed menu item and its children
+                menuItem.PropertyChanged -= OnMenuItemProcessingPropertyChanged;
+                UnsubscribeFromMenuItemProcessingChanges(menuItem.Children.ToList());
+            }
+        }
+
+        SyncTreeSelection();
+        RefreshProcessingAnimations();
+    }
+
+    private void UnsubscribeFromMenuItemProcessingChanges(IEnumerable<MenuItemModel> menuItems)
+    {
+        foreach (var menuItem in menuItems.ToList())
+        {
+            menuItem.PropertyChanged -= OnMenuItemProcessingPropertyChanged;
+            
+            // Stop any running animation for this menu item
+            StopSpinnerAnimation(menuItem);
+            
+            // Recursively unsubscribe from children
+            if (menuItem.Children.Count > 0)
+            {
+                UnsubscribeFromMenuItemProcessingChanges(menuItem.Children.ToList());
+            }
+        }
+    }
+
+    private void SyncTreeSelection()
+    {
+        if (_attachedViewModel?.SelectedMenuItem == null)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (NavigationTree.SelectedItem != _attachedViewModel.SelectedMenuItem)
+            {
+                NavigationTree.SelectedItem = _attachedViewModel.SelectedMenuItem;
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void RefreshProcessingAnimations()
+    {
+        if (_attachedMenuItems == null)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            foreach (var menuItem in EnumerateMenuItems(_attachedMenuItems))
+            {
+                if (menuItem.IsProcessing)
+                {
+                    StartSpinnerAnimation(menuItem);
+                }
+                else
+                {
+                    StopSpinnerAnimation(menuItem);
+                }
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private static IEnumerable<MenuItemModel> EnumerateMenuItems(IEnumerable<MenuItemModel> menuItems)
+    {
+        foreach (var menuItem in menuItems)
+        {
+            yield return menuItem;
+
+            foreach (var child in EnumerateMenuItems(menuItem.Children))
+            {
+                yield return child;
+            }
+        }
+    }
+
+    private void SyncSidebarWidthFromLayout()
+    {
+        if (_attachedViewModel == null || MainContentGrid == null || MainContentGrid.ColumnDefinitions.Count == 0)
+        {
+            return;
+        }
+
+        var sidebarColumn = MainContentGrid.ColumnDefinitions[0];
+        var width = sidebarColumn.ActualWidth;
+        if (double.IsNaN(width) || width < 0)
+        {
+            return;
+        }
+
+        _attachedViewModel.SidebarWidth = width;
+        _attachedViewModel.IsPaneOpen = width > 0;
+
+        var maxWidth = Bounds.Width > 0 ? Bounds.Width - 4 : double.MaxValue;
+        if (width > 60 && width < maxWidth - 1)
+        {
+            _lastSidebarWidth = width;
+        }
+
+        Console.WriteLine($"[MainWindow] Synced sidebar from layout: width={width}, last={_lastSidebarWidth}, open={_attachedViewModel.IsPaneOpen}");
+    }
+
+    private void ApplySidebarWidthToLayout(double width)
+    {
+        if (MainContentGrid == null || MainContentGrid.ColumnDefinitions.Count == 0)
+        {
+            return;
+        }
+
+        MainContentGrid.ColumnDefinitions[0].Width = new GridLength(Math.Max(0, width));
+    }
+
+    // Copy functionality handlers - removed for now as they're not needed for sidebar navigation
+}

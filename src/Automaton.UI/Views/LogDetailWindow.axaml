@@ -1,0 +1,30 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Automaton.UI.Views.LogDetailWindow"
+        Title="Log Details"
+        Width="800"
+        Height="600"
+        MinWidth="400"
+        MinHeight="300"
+        Background="{StaticResource BgDialogBrush}">
+    <Grid RowDefinitions="Auto,*" Margin="16">
+        <TextBlock Grid.Row="0"
+                   Text="Log Entry"
+                   FontSize="16"
+                   FontWeight="SemiBold"
+                   Foreground="{StaticResource TextPrimaryBrush}"
+                   Margin="0,0,0,12"/>
+        <TextBox Grid.Row="1"
+                 x:Name="ContentTextBox"
+                 IsReadOnly="True"
+                 TextWrapping="Wrap"
+                 AcceptsReturn="True"
+                 FontFamily="Cascadia Code, Consolas, Courier New"
+                 FontSize="12"
+                 Background="{StaticResource BgSecondaryBrush}"
+                 Foreground="{StaticResource TextPrimaryBrush}"
+                 BorderThickness="1"
+                 BorderBrush="{StaticResource BorderPrimaryBrush}"
+                 Padding="12"/>
+    </Grid>
+</Window>

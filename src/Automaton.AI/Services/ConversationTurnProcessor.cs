@@ -1,0 +1,399 @@
+﻿using Automaton.AI.Interfaces;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using System.Text.RegularExpressions;
+
+namespace Automaton.AI.Services;
+
+public sealed class ConversationTurnProcessor
+{
+    private readonly IAIProvider _aiProvider;
+    private readonly IToolRegistry _toolRegistry;
+    private readonly LlmConfig _llmConfig;
+    private readonly AppConfig _appConfig;
+    private readonly LoopDetector _loopDetector;
+    private int _ungroundedToolResponseNudgeCount;
+
+    private static readonly Regex UserLikelyRequiresToolPattern = new(
+        @"\b(implement|fix|change|update|modify|edit|write|create|document|save|delete|remove|rename|move|copy|read|open|inspect|look\s+at|check|search|find|grep|run|build|test|execute|ssh|familiarize)\b|[A-Za-z]:\\|/[\w.-]+/|\b[\w.-]+\.(cs|md|txt|json|xml|yml|yaml|sql|log|sln|csproj|props|targets|config)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex AssistantClaimsToolWorkPattern = new(
+        @"\b(I(?:'ve| have|’ve)|done|completed|created|updated|modified|edited|wrote|written|saved|deleted|removed|renamed|moved|copied|read|checked|inspected|searched|found|ran|executed|built|tested)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex UserContinuationPattern = new(
+        @"^\s*(continue|carry\s+on|go\s+on|proceed|keep\s+going|yes|ok|okay|yep|please\s+do)\s*[.!?]*\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex AssistantPromisesToolWorkPattern = new(
+        @"\b(let\s+me|i(?:'ll| will| need to| should| am going to|'m going to))\b.{0,160}\b(find|finding|search|explor\w*|inspect|read|open|look\s+at|check|run|execute|build|test|write|create|edit|modify|update|document|familiarize)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    public ConversationTurnProcessor(
+        IAIProvider aiProvider,
+        IToolRegistry toolRegistry,
+        LlmConfig llmConfig,
+        AppConfig appConfig)
+    {
+        if (llmConfig == null)
+        {
+            throw new ArgumentNullException(nameof(llmConfig));
+        }
+        
+        AutomatonDebug.Log("ConversationTurnProcessor: Constructor entry");
+        _aiProvider = aiProvider;
+        _toolRegistry = toolRegistry;
+        _llmConfig = llmConfig;
+        _appConfig = appConfig;
+        _loopDetector = new LoopDetector();
+        AutomatonDebug.Log($"ConversationTurnProcessor: Constructor exit - model={_llmConfig.Model}");
+    }
+
+    public async Task ProcessAsync(
+        ToolContext context,
+        ConversationTurnProcessorHooks? hooks = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (context == null)
+        {
+            throw new ArgumentNullException(nameof(context));
+        }
+        
+        AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Entry - messageCount={context.Messages?.Count ?? 0}");
+        hooks ??= new ConversationTurnProcessorHooks();
+        var toolSchemas = await GetToolSchemasAsync().ConfigureAwait(false);
+        _loopDetector.Reset(); // Fresh turn — reset nudge counter.
+        _ungroundedToolResponseNudgeCount = 0;
+
+        for (var roundTrip = 0; roundTrip < hooks.MaxToolRoundTripsPerUserMessage; roundTrip++)
+        {
+            AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: RoundTrip {roundTrip}");
+            if (hooks.BeforeRoundTripAsync != null)
+            {
+                await hooks.BeforeRoundTripAsync(context, roundTrip, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (roundTrip == 0 && context.Messages != null && ShouldInjectPendingToolIntentNudge(context.Messages, toolSchemas))
+            {
+                var pendingNudge = BuildPendingToolIntentNudge();
+                context.Messages.Add(new Message
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Role = "user",
+                    Content = pendingNudge
+                });
+
+                AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: Injected pending tool-intent nudge before model request");
+            }
+
+            // --- Loop detection: check if the model is stuck repeating itself ---
+            if (roundTrip > 0) // Skip the first round — nothing to compare yet.
+            {
+                var nudge = _loopDetector.DetectAndNudge(context.Messages!);
+                if (nudge != null)
+                {
+                    AutomatonDebug.Log($"[LoopDetector] Loop detected at roundTrip {roundTrip}, injecting nudge");
+                    context.Messages!.Add(new Message
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        Role = "user",
+                        Content = nudge
+                    });
+                }
+            }
+
+            // Run on background thread to avoid NetworkOnMainThreadException on Android
+            var response = await Task.Run(() =>
+            {
+                if (hooks.GenerateResponseAsync != null)
+                {
+                    return hooks.GenerateResponseAsync(context.Messages!, toolSchemas, hooks.OnTextDelta, cancellationToken)!;
+                }
+                else
+                {
+                    return _aiProvider.GenerateResponseAsync(
+                        context.Messages!,
+                        toolSchemas,
+                        _llmConfig.Model,
+                        temperature: _llmConfig.Temperature,
+                        maxTokens: _llmConfig.MaxTokens,
+                        cancellationToken: cancellationToken,
+                        textDeltaCallback: hooks.OnTextDelta);
+                }
+            }, cancellationToken).ConfigureAwait(false);
+
+            if (response == null)
+            {
+                AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: Response is null, breaking");
+                break;
+            }
+
+            if (response == null)
+            {
+                AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: Response is null, breaking");
+                break;
+            }
+
+            if (context.Messages == null)
+            {
+                throw new InvalidOperationException("Messages list is null.");
+            }
+            var hasToolCalls = response.ToolCalls.Count > 0;
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ProcessAsync: RoundTrip={roundTrip}, hasToolCalls={hasToolCalls}, response.Text Length={response.Text?.Length ?? 0}");
+            if (!hasToolCalls && IsUngroundedToolResponse(context.Messages, response, toolSchemas, roundTrip))
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ProcessAsync: Response flagged as ungrounded, nudging model");
+                if (_ungroundedToolResponseNudgeCount >= 2)
+                {
+                    var error = "The model repeatedly answered without the required tool call. Try again, or switch to a model/provider with reliable tool-call support.";
+                    hooks.OnAssistantResponseRejected?.Invoke(response, error);
+                    throw new InvalidOperationException(error);
+                }
+
+                var nudge = BuildUngroundedToolResponseNudge();
+                _ungroundedToolResponseNudgeCount++;
+                hooks.OnAssistantResponseRejected?.Invoke(response, nudge);
+                context.Messages.Add(new Message
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Role = "user",
+                    Content = nudge
+                });
+
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ProcessAsync: Added ungrounded tool nudge to messages, role=user, content starts with: {nudge.Substring(0, Math.Min(80, nudge.Length))}");
+                continue;
+            }
+            else if (!hasToolCalls)
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ProcessAsync: Response has no tool calls but was NOT flagged as ungrounded");
+            }
+
+            context.Messages.Add(ConversationMessageFactory.CreateAssistantMessage(
+                response,
+                hooks.CreateAssistantMessageId?.Invoke()));
+
+            if (!hasToolCalls)
+            {
+                hooks.AfterAssistantResponse?.Invoke(response);
+            }
+
+            if (!hasToolCalls)
+            {
+                AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: No tool calls, breaking");
+                break;
+            }
+
+            foreach (var toolCall in response.ToolCalls)
+            {
+                AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Processing tool call - tool={toolCall.Tool}, id={toolCall.Id}");
+                hooks.OnToolCallStarting?.Invoke(toolCall);
+
+                try
+                {
+                    var tool = await _toolRegistry.GetToolAsync(toolCall.Tool).ConfigureAwait(false);
+                    if (tool == null)
+                    {
+                        // Tool not found - add error message but continue processing
+                        AutomatonDebug.LogError($"ConversationTurnProcessor.ProcessAsync: Tool not found - {toolCall.Tool}");
+                        context.Messages.Add(ConversationMessageFactory.CreateToolErrorMessage(
+                            toolCall,
+                            new InvalidOperationException($"Tool not found: {toolCall.Tool}"),
+                            hooks.CreateToolErrorContent?.Invoke(new InvalidOperationException($"Tool not found: {toolCall.Tool}")) ?? "Error: Tool not found"));
+                        hooks.OnToolCallFailed?.Invoke(toolCall, new InvalidOperationException($"Tool not found: {toolCall.Tool}"));
+                        continue;
+                    }
+
+                    context.CallId = toolCall.Id;
+                    var result = await tool.ExecuteAsync(toolCall.Arguments, context).ConfigureAwait(false);
+                    var transformedResult = hooks.TransformToolResultForContext?.Invoke(result) ?? result;
+                    context.Messages.Add(ConversationMessageFactory.CreateToolMessage(toolCall, transformedResult));
+                    hooks.OnToolCallCompleted?.Invoke(toolCall, result);
+                    AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Tool completed - tool={toolCall.Tool}");
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"ConversationTurnProcessor.ProcessAsync: Tool failed - tool={toolCall.Tool}, error={ex.Message}");
+                    context.Messages.Add(ConversationMessageFactory.CreateToolErrorMessage(
+                        toolCall,
+                        ex,
+                        hooks.CreateToolErrorContent?.Invoke(ex)));
+                    hooks.OnToolCallFailed?.Invoke(toolCall, ex);
+                }
+            }
+
+            if (roundTrip == hooks.MaxToolRoundTripsPerUserMessage - 1)
+            {
+                hooks.OnMaxRoundTripsReached?.Invoke();
+            }
+
+            hooks.AfterAssistantResponse?.Invoke(response);
+        }
+    }
+
+    private async Task<Dictionary<string, JsonSchema>> GetToolSchemasAsync()
+    {
+        var schemas = new Dictionary<string, JsonSchema>();
+        var toolIds = await _toolRegistry.GetToolIdsAsync().ConfigureAwait(false);
+        var shouldExposeSecondOpinion = _appConfig.Providers.Values.Count(provider => provider.Enabled) > 1;
+
+        foreach (var toolId in toolIds)
+        {
+            if (toolId == "get_second_opinion" && !shouldExposeSecondOpinion)
+            {
+                continue;
+            }
+
+            var tool = await _toolRegistry.GetToolAsync(toolId).ConfigureAwait(false);
+            if (tool != null)
+            {
+                schemas[tool.Id] = tool.Parameters;
+            }
+        }
+
+        return schemas;
+    }
+
+    private static bool IsUngroundedToolResponse(
+        List<Message> messages,
+        AIResponse response,
+        Dictionary<string, JsonSchema> toolSchemas,
+        int roundTrip)
+    {
+        if (toolSchemas.Count == 0)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] IsUngroundedToolResponse: FALSE - no tools");
+            return false;
+        }
+        if (roundTrip > 0)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] IsUngroundedToolResponse: FALSE - roundTrip > 0");
+            return false;
+        }
+        if (HasToolMessageSinceLatestUser(messages))
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] IsUngroundedToolResponse: FALSE - has tool message since latest user");
+            return false;
+        }
+
+        var latestUserMessage = messages
+            .LastOrDefault(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))
+            ?.Content ?? string.Empty;
+
+        var userLikelyRequiredTool = UserLikelyRequiresToolPattern.IsMatch(latestUserMessage);
+        var userContinuesPendingToolIntent = IsContinuationOfPendingToolIntent(messages);
+        var assistantClaimsToolWork = userLikelyRequiredTool &&
+                                      AssistantClaimsToolWorkPattern.IsMatch(response.Text ?? string.Empty);
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] IsUngroundedToolResponse: userMsg=[{latestUserMessage}], userLikelyRequiredTool={userLikelyRequiredTool}, userContinuesPending={userContinuesPendingToolIntent}, assistantClaims={assistantClaimsToolWork}");
+
+        return userLikelyRequiredTool || userContinuesPendingToolIntent || assistantClaimsToolWork;
+    }
+
+    private static bool HasToolMessageSinceLatestUser(List<Message> messages)
+    {
+        var latestUserIndex = messages.FindLastIndex(message =>
+            string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase));
+
+        if (latestUserIndex < 0)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] HasToolMessageSinceLatestUser: FALSE - no user message found");
+            return false;
+        }
+
+        for (var i = latestUserIndex + 1; i < messages.Count; i++)
+        {
+            if (string.Equals(messages[i].Role, "tool", StringComparison.OrdinalIgnoreCase))
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] HasToolMessageSinceLatestUser: TRUE - found tool message at index {i}");
+                return true;
+            }
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] HasToolMessageSinceLatestUser: FALSE - no tool message found after user index {latestUserIndex}");
+        return false;
+    }
+
+    private static bool ShouldInjectPendingToolIntentNudge(
+        List<Message> messages,
+        Dictionary<string, JsonSchema> toolSchemas)
+    {
+        return toolSchemas.Count > 0 && IsContinuationOfPendingToolIntent(messages);
+    }
+
+    private static bool IsContinuationOfPendingToolIntent(List<Message> messages)
+    {
+        var latestUserIndex = messages.FindLastIndex(message =>
+            string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase));
+
+        if (latestUserIndex < 0 ||
+            !UserContinuationPattern.IsMatch(messages[latestUserIndex].Content ?? string.Empty))
+        {
+            return false;
+        }
+
+        for (var i = latestUserIndex - 1; i >= 0; i--)
+        {
+            var message = messages[i];
+            if (string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (string.Equals(message.Role, "tool", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+            {
+                return !HasToolParts(message) &&
+                       AssistantPromisesToolWorkPattern.IsMatch(message.Content ?? string.Empty);
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    private static bool HasToolParts(Message message)
+    {
+        return message.Parts.Any(part =>
+            string.Equals(part.Type, "tool", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(part.CallId));
+    }
+
+    private static string BuildUngroundedToolResponseNudge()
+    {
+        return "[SYSTEM] Your previous assistant response was rejected because the user request requires workspace/tool state, " +
+               "but you returned ordinary assistant text without any tool call. Do not claim that you created, read, edited, ran, " +
+               "or checked anything unless a tool call has actually returned that result. Call the appropriate tool now. " +
+               "If no tool is needed, answer briefly without claiming external action.";
+    }
+
+    private static string BuildPendingToolIntentNudge()
+    {
+        return "[SYSTEM] The previous assistant message promised to inspect, read, find, run, or modify workspace state, " +
+               "but no tool call was recorded. The user's latest message is a continuation request. Continue by calling the appropriate tool now. " +
+               "Do not describe that you will use a tool; actually emit the tool call.";
+    }
+}
+
+public sealed class ConversationTurnProcessorHooks
+{
+    public int MaxToolRoundTripsPerUserMessage { get; set; } = 8000;
+    public Func<List<Message>, Dictionary<string, JsonSchema>, Action<string>?, CancellationToken, Task<AIResponse?>>? GenerateResponseAsync { get; set; }
+    public Func<ToolContext, int, CancellationToken, Task>? BeforeRoundTripAsync { get; set; }
+    public Func<string>? CreateAssistantMessageId { get; set; }
+    public Action<string>? OnTextDelta { get; set; }
+    public Action<AIResponse>? AfterAssistantResponse { get; set; }
+    public Action<AIResponse, string>? OnAssistantResponseRejected { get; set; }
+    public Action<ToolCallRequest>? OnToolCallStarting { get; set; }
+    public Action<ToolCallRequest, ToolResult>? OnToolCallCompleted { get; set; }
+    public Action<ToolCallRequest, Exception>? OnToolCallFailed { get; set; }
+    public Func<ToolResult, ToolResult>? TransformToolResultForContext { get; set; }
+    public Func<Exception, string>? CreateToolErrorContent { get; set; }
+    public Action? OnMaxRoundTripsReached { get; set; }
+}

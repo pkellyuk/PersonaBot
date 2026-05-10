@@ -1,0 +1,28 @@
+﻿        <!-- Input Area -->
+        <Border Grid.Row="2" Background="#1a1a2e" Padding="10" BorderBrush="#333" BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBox Grid.Column="0" 
+                         Text="{Binding InputText}"
+                         Watermark="Type your message..."
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         MinHeight="60"
+                         MaxHeight="150"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         IsEnabled="{Binding IsInputEnabled}"
+                         KeyDown="OnInputKeyDown"/>
+                <CheckBox Grid.Column="1"
+                          Content="ml"
+                          IsChecked="{Binding IsMultiline}"
+                          Margin="10,0,0,0"
+                          VerticalAlignment="Bottom"
+                          Foreground="#cccccc"/>
+                <Button Grid.Column="2" 
+                        Content="Send" 
+                        Command="{Binding SendMessageCommand}"
+                        IsEnabled="{Binding CanSend}"
+                        Margin="10,0,0,0"
+                        Width="80"
+                        VerticalAlignment="Bottom"/>
+            </Grid>
+        </Border>

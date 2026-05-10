@@ -1,0 +1,269 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:converters="using:Automaton.UI.Converters"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="600"
+             x:Class="Automaton.UI.Views.FilesView"
+             x:Name="FilesRoot">
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,15">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="15">
+                    <PathIcon Data="{x:Static shared:UiIcons.Files}"
+                              Width="24"
+                              Height="24"
+                              Foreground="{StaticResource AccentPrimaryBrush}"/>
+                    <TextBlock Text="Project Files"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <Border Background="{StaticResource BgTertiaryBrush}"
+                            CornerRadius="12"
+                            Padding="10,4"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding TotalFiles, StringFormat='{}{0} files'}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Border>
+                    <!-- Project Name Badge (if project-specific) -->
+                    <Border Background="{StaticResource AccentPrimaryBrush}"
+                            CornerRadius="12"
+                            Padding="10,4"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding ProjectName, Converter={x:Static converters:IsNotNullConverter.Instance}}">
+                        <TextBlock Text="{Binding ProjectName}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource WhiteBrush}"/>
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+                    <Button Command="{Binding RefreshCommand}"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            Padding="12,8"
+                            CornerRadius="6">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Refresh}"
+                                      Width="14"
+                                      Height="14"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <TextBlock Text="Refresh"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{Binding AddFileCommand}"
+                            Background="{StaticResource AccentPrimaryBrush}"
+                            Padding="12,8"
+                            CornerRadius="6">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Add}"
+                                      Width="14"
+                                      Height="14"
+                                      Foreground="{StaticResource WhiteBrush}"/>
+                            <TextBlock Text="Add File"
+                                       FontSize="13"
+                                       Foreground="{StaticResource WhiteBrush}"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Loading indicator -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding IsLoading}"
+                Background="{StaticResource BgPrimaryBrush}">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="15">
+                <ProgressBar IsIndeterminate="True" Width="200"/>
+                <TextBlock Text="Loading files..."
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Error message -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding HasError}"
+                Background="{StaticResource BgPrimaryBrush}"
+                Padding="24">
+            <Border Background="{StaticResource BgCardBrush}"
+                    BorderBrush="{StaticResource ErrorBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="20">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Error Loading Files"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource ErrorBrush}"/>
+                    <TextBlock Text="{Binding ErrorMessage}"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <Button Content="Retry"
+                            Command="{Binding RefreshCommand}"
+                            HorizontalAlignment="Left"
+                            Margin="0,10,0,0"/>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- Files List -->
+        <Grid Grid.Row="1"
+              IsVisible="{Binding !IsLoading}"
+              RowDefinitions="*,Auto"
+              Margin="20">
+            <ScrollViewer Grid.Row="0"
+                          VerticalScrollBarVisibility="Auto"
+                          Background="{StaticResource BgPrimaryBrush}">
+                <ItemsControl ItemsSource="{Binding Files}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:ProjectFile}">
+                            <Border Background="{StaticResource BgCardBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Margin="0,0,0,12"
+                                    Padding="16">
+                                <Grid RowDefinitions="Auto,Auto,Auto">
+                                    <!-- File Name -->
+                                    <TextBox Grid.Row="0"
+                                             Text="{Binding Name}"
+                                             FontSize="15"
+                                             FontWeight="SemiBold"
+                                             Foreground="{StaticResource TextPrimaryBrush}"
+                                             Background="Transparent"
+                                             BorderThickness="0"
+                                             Padding="0"
+                                             Watermark="File name"/>
+
+                                    <!-- Description -->
+                                    <TextBox Grid.Row="1"
+                                             Text="{Binding Description}"
+                                             FontSize="13"
+                                             Foreground="{StaticResource TextSecondaryBrush}"
+                                             Background="Transparent"
+                                             BorderThickness="0"
+                                             Padding="0"
+                                             Margin="0,8,0,0"
+                                             Watermark="Description (optional)"/>
+
+                                    <!-- Content Preview and Actions -->
+                                    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,12,0,0">
+                                        <!-- Content Preview -->
+                                        <Border Grid.Column="0"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                CornerRadius="6"
+                                                Padding="12"
+                                                MaxHeight="150">
+                                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                                <TextBox Text="{Binding Content}"
+                                                         FontSize="12"
+                                                         FontFamily="Consolas, Courier New"
+                                                         Foreground="{StaticResource TextSecondaryBrush}"
+                                                         Background="Transparent"
+                                                         BorderThickness="0"
+                                                         AcceptsReturn="True"
+                                                         TextWrapping="Wrap"
+                                                         Watermark="File content..."/>
+                                            </ScrollViewer>
+                                        </Border>
+
+                                        <!-- Actions -->
+                                        <StackPanel Grid.Column="1" Orientation="Vertical" Spacing="8" Margin="16,0,0,0">
+                                            <Button Command="{Binding $parent[ItemsControl].((vm:FilesViewModel)DataContext).SaveFileCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    Background="{StaticResource AccentPrimaryBrush}"
+                                                    Padding="10,6"
+                                                    CornerRadius="4"
+                                                    ToolTip.Tip="Save changes">
+                                                <PathIcon Data="{x:Static shared:UiIcons.Save}"
+                                                          Width="14"
+                                                          Height="14"
+                                                          Foreground="{StaticResource WhiteBrush}"/>
+                                            </Button>
+                                            <Button Command="{Binding $parent[ItemsControl].((vm:FilesViewModel)DataContext).DeleteFileCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    Background="{StaticResource BgTertiaryBrush}"
+                                                    Padding="10,6"
+                                                    CornerRadius="4"
+                                                    ToolTip.Tip="Delete file">
+                                                <PathIcon Data="{x:Static shared:UiIcons.Delete}"
+                                                          Width="14"
+                                                          Height="14"
+                                                          Foreground="{StaticResource ErrorBrush}"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Metadata -->
+                                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="12" Margin="0,8,0,0"
+                                                IsVisible="False"><!-- Hidden for now, can enable later -->
+                                        <TextBlock FontSize="11" Foreground="{StaticResource TextTertiaryBrush}">
+                                            <Run Text="Created:"/>
+                                            <Run Text="{Binding CreatedAt, StringFormat='{}{0:yyyy-MM-dd HH:mm}'}"/>
+                                        </TextBlock>
+                                        <TextBlock FontSize="11" Foreground="{StaticResource TextTertiaryBrush}">
+                                            <Run Text="Updated:"/>
+                                            <Run Text="{Binding UpdatedAt, StringFormat='{}{0:yyyy-MM-dd HH:mm}'}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <!-- Empty state -->
+            <Border Grid.Row="0"
+                    IsVisible="{Binding Files.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}, ConverterParameter=invert}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <StackPanel Spacing="16" HorizontalAlignment="Center">
+                    <PathIcon Data="{x:Static shared:UiIcons.Files}"
+                              Width="48"
+                              Height="48"
+                              Foreground="{StaticResource TextTertiaryBrush}"
+                              HorizontalAlignment="Center"/>
+                    <TextBlock Text="No files yet"
+                               FontSize="18"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               HorizontalAlignment="Center"/>
+                    <TextBlock Text="Create project files to store notes, snippets, and important information."
+                               FontSize="14"
+                               Foreground="{StaticResource TextTertiaryBrush}"
+                               TextWrapping="Wrap"
+                               MaxWidth="300"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"/>
+                    <Button Command="{Binding AddFileCommand}"
+                            Background="{StaticResource AccentPrimaryBrush}"
+                            Padding="16,10"
+                            CornerRadius="6"
+                            HorizontalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Add}"
+                                      Width="14"
+                                      Height="14"
+                                      Foreground="{StaticResource WhiteBrush}"/>
+                            <TextBlock Text="Create First File"
+                                       FontSize="14"
+                                       Foreground="{StaticResource WhiteBrush}"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

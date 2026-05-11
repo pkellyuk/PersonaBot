@@ -245,23 +245,10 @@ public partial class MainWindowViewModel
 
         private void ApplyRemoteConversationMessages(ChatSessionState session, List<Message> messages, string displayName)
         {
-            // This is a simplified version - in production you'd want more sophisticated merging
-            if (messages == null || messages.Count == 0)
-            {
-                return;
-            }
-
-            AutomatonDebug.Log($"[CONV_RESPONSE] Applying {messages.Count} messages to session");
-
-            // Update the conversation messages
-            // For now, just reload the full transcript
-            _ = LoadConversationTranscriptAsync(
-                session,
-                string.IsNullOrWhiteSpace(displayName) ? ActiveThreadName : displayName,
-                silent: true,
-                forceRefresh: true,
-                suppressLoadingDialog: true,
-                preserveVisibleMessages: true).ConfigureAwait(false);
+            // Skip incremental updates for now - initial load already populates messages
+            // and streaming updates are handled via ConversationStreamingUpdated events
+            // Full reloads cause the loading dialog to appear every 5 seconds
+            AutomatonDebug.Log($"[CONV_RESPONSE] Skipping full message update to avoid loading dialog flicker");
         }
 
         private bool IsRemoteConversationTranscriptCurrent(ChatSessionState session, RemoteConversationTranscript transcript, long minimumRevision)

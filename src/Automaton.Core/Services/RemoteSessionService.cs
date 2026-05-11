@@ -1488,8 +1488,16 @@ public sealed class RemoteSessionService
             case ConnectionMessageTypes.GetTree:
                 HandleGetTree(envelope);
                 break;
+            case ConnectionMessageTypes.TreeResponse:
+                // tree_response is handled asynchronously via EnqueueStateUpdate
+                EnqueueStateUpdate(envelope);
+                break;
             case ConnectionMessageTypes.GetConversation:
                 HandleGetConversation(envelope);
+                break;
+            case ConnectionMessageTypes.ConversationResponse:
+                // conversation_response is handled asynchronously via EnqueueStateUpdate
+                EnqueueStateUpdate(envelope);
                 break;
         }
         AutomatonDebug.Log("RemoteSessionService.HandleInboundEnvelope: Exiting");

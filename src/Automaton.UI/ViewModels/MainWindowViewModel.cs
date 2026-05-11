@@ -93,7 +93,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool _suppressCollapseThinkingChange;
     private bool _suppressCollapseToolCallsChange;
     private bool _suppressChatModelChange;
-    private bool _suppressNavigationSelection;
+    private int _suppressNavigationSelection;
     private Timer? _providerReloadDebounceTimer;
     private readonly MenuItemModel _welcomeMenuItem;
     private readonly MenuItemModel _projectsMenuItem;
@@ -355,7 +355,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     partial void OnSelectedMenuItemChanged(MenuItemModel? value)
     {
-        if (_suppressNavigationSelection)
+        if (_suppressNavigationSelection > 0)
         {
             return;
         }

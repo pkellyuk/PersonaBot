@@ -101,9 +101,21 @@ public partial class MainWindowViewModel
     private void SelectMenuItem(MenuItemModel? item, bool suppressNavigation)
     {
         ExpandSelectionPath(item);
-        _suppressNavigationSelection = suppressNavigation;
-        SelectedMenuItem = item;
-        _suppressNavigationSelection = false;
+        if (suppressNavigation)
+        {
+            _suppressNavigationSelection++;
+        }
+        try
+        {
+            SelectedMenuItem = item;
+        }
+        finally
+        {
+            if (suppressNavigation)
+            {
+                _suppressNavigationSelection--;
+            }
+        }
 
         foreach (var menuItem in EnumerateMenuItems(MenuItems).ToList())
         {

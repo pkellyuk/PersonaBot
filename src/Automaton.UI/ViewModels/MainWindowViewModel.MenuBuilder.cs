@@ -74,61 +74,38 @@ public partial class MainWindowViewModel
             deviceMenuItems.Add(deviceMenuItem);
         }
 
-        // Suppress navigation during collection replacement. The TreeView may fire
-        // SelectedItem changes when old items are removed, causing unwanted jumps
-        // to a different node before we restore the intended selection below.
-        _suppressNavigationSelection = true;
+        // Suppress all navigation during the entire rebuild + restore sequence.
+        // Replacing the collection causes the TreeView to deselect the current item
+        // and potentially auto-select a different node. Any SelectedItem change would
+        // fire OnSelectedMenuItemChanged → HandleSelectedMenuItemChangedAsync which
+        // navigates away from the user's active conversation.
+        _suppressNavigationSelection++;
         try
         {
             _devicesMenuItem.Children.ReplaceAll(deviceMenuItems);
+            SyncMenuItemProcessingStates();
+
+            // Restore the selection if the user was viewing a device-related item.
+            var isDeviceRelatedSelection = selectedViewType is "Device" or "DeviceDetails" or "DeviceInfo" or "RemoteConversation";
+            if (isDeviceRelatedSelection)
+            {
+                var replacementSelection = FindMenuItemForSelection(selectedMenuItemKey, selectedViewType, selectedProjectId, selectedThreadId);
+                if (replacementSelection != null)
+                {
+                    ExpandSelectionPath(replacementSelection);
+                    SelectedMenuItem = replacementSelection;
+                    foreach (var menuItem in EnumerateMenuItems(MenuItems).ToList())
+                    {
+                        menuItem.IsSelected = ReferenceEquals(menuItem, replacementSelection);
+                    }
+                }
+            }
         }
         finally
         {
-            _suppressNavigationSelection = false;
+            _suppressNavigationSelection--;
         }
-        SyncMenuItemProcessingStates();
         AutomatonDebug.Log($"[TREEREMOTE] RebuildDevicesMenu: EXIT - created {deviceMenuItems.Count} device menu items");
-
-        // Only attempt to restore device-related selections during a devices menu rebuild.
-        // Local project/thread selections must not be overridden by the devices menu sync,
-        // and vice versa — device items and project items share the same flat MenuItems
-        // collection, so a blind keyed match could match an item from the wrong hierarchy
-        // when remote and local thread IDs happen to collide.
-        var isDeviceRelatedSelection = selectedViewType is "Device" or "DeviceDetails" or "DeviceInfo" or "RemoteConversation";
-        if (isDeviceRelatedSelection)
-        {
-            var replacementSelection = FindMenuItemForSelection(selectedMenuItemKey, selectedViewType, selectedProjectId, selectedThreadId);
-            if (replacementSelection == null)
-            {
-                return;
-            }
-
-            // Skip restore if the replacement item is the same logical item (by key).
-            // After menu rebuild the old SelectedMenuItem instance is gone, but comparing
-            // by key avoids triggering SwitchToRemoteConversationAsync unnecessarily.
-            var currentKey = GetSelectedMenuItemKey();
-            var replacementKey = GetMenuItemSelectionKey(replacementSelection);
-            if (string.Equals(currentKey, replacementKey, StringComparison.Ordinal))
-            {
-                // Update IsSelected flags without triggering navigation
-                ExpandSelectionPath(replacementSelection);
-                SelectedMenuItem = replacementSelection;
-                foreach (var menuItem in EnumerateMenuItems(MenuItems).ToList())
-                {
-                    menuItem.IsSelected = ReferenceEquals(menuItem, replacementSelection);
-                }
-                return;
-            }
-
-            if (hadSavedSelection)
-            {
-                RestoreMenuSelectionAsync(replacementSelection).FireAndForget();
-            }
-            else
-            {
-                SelectMenuItem(replacementSelection, suppressNavigation: true);
-            }
-        }
     }
 
 
@@ -162,16 +139,16 @@ public partial class MainWindowViewModel
             existingProjectMenuItem.Project!.IsExpanded = existingProjectMenuItem.IsExpanded;
         }
 
-        // Suppress navigation during collection clear+rebuild to avoid the TreeView
-        // auto-selecting a different node before we restore the intended selection.
-        _suppressNavigationSelection = true;
+        // Suppress navigation during the entire clear + rebuild + restore sequence.
+        // See RebuildDevicesMenu for the detailed rationale.
+        _suppressNavigationSelection++;
         try
         {
             _projectsMenuItem.Children.Clear();
         }
         finally
         {
-            _suppressNavigationSelection = false;
+            _suppressNavigationSelection--;
         }
 
         foreach (var project in ProjectsViewModel.Projects.ToList())

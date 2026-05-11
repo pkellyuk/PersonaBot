@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -30,6 +30,7 @@ public partial class MainWindowViewModel
     {
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
+            AutomatonDebug.Log($"[UIUPDATE] Appending error message: {content}");
             Messages.Add(ChatMessage.ErrorMessage(content));
             if (IsAtBottom)
             {
@@ -43,6 +44,7 @@ public partial class MainWindowViewModel
     {
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
+            AutomatonDebug.Log($"[UIUPDATE] Appending system message: {content}");
             Messages.Add(ChatMessage.SystemMessage(content));
             if (IsAtBottom)
             {
@@ -56,6 +58,7 @@ public partial class MainWindowViewModel
     {
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
+            AutomatonDebug.Log($"[UIUPDATE] Appending user message: {content}");
             Messages.Add(ChatMessage.UserMessage(content));
             if (IsAtBottom)
             {

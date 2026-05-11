@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -75,6 +75,7 @@ public partial class MainWindowViewModel
 
             if (string.IsNullOrWhiteSpace(streamingMessage.Content) && !streamingMessage.HasToolEntries)
             {
+                AutomatonDebug.Log($"[UIUPDATE] Removing empty streaming message");
                 session.Messages.Remove(streamingMessage);
                 streamingMessage = null;
             }
@@ -84,6 +85,7 @@ public partial class MainWindowViewModel
 
         if (!string.IsNullOrWhiteSpace(fallbackAssistantText))
         {
+            AutomatonDebug.Log($"[UIUPDATE] Finalizing assistant message: {fallbackAssistantText}");
             session.Messages.Add(ChatMessage.AssistantMessage(fallbackAssistantText));
         }
     }
@@ -110,6 +112,7 @@ public partial class MainWindowViewModel
         streamingMessage.IsStreaming = false;
         if (canRemove && session.Messages.Contains(streamingMessage))
         {
+            AutomatonDebug.Log($"[UIUPDATE] Removing rejected streaming message");
             session.Messages.Remove(streamingMessage);
         }
 
@@ -125,21 +128,31 @@ public partial class MainWindowViewModel
             switch (message.Type)
             {
                 case UIMessageType.AssistantMessage:
+                    AutomatonDebug.Log($"[UIUPDATE] Appending assistant message content: {message.Content}");
                     GetOrCreateAssistantUiMessage(session).AppendContent(message.Content);
                     break;
                 case UIMessageType.ToolMessage:
+                    AutomatonDebug.Log($"[UIUPDATE] Appending tool message: {message.Content}");
                     AddToolActivityEntry(session, CreateGenericToolActivityEntry(message.Content));
                     break;
                 case UIMessageType.ToolResult:
                     if (message.IsError)
+                    {
+                        AutomatonDebug.Log($"[UIUPDATE] Appending tool result error: {message.Content}");
                         session.Messages.Add(ChatMessage.ErrorMessage(message.Content));
+                    }
                     else
+                    {
+                        AutomatonDebug.Log($"[UIUPDATE] Appending tool result: {message.Content}");
                         AddToolActivityEntry(session, CreateGenericToolActivityEntry(message.Content));
+                    }
                     break;
                 case UIMessageType.Error:
+                    AutomatonDebug.Log($"[UIUPDATE] Appending error: {message.Content}");
                     session.Messages.Add(ChatMessage.ErrorMessage(message.Content));
                     break;
                 default:
+                    AutomatonDebug.Log($"[UIUPDATE] Appending system message: {message.Content}");
                     session.Messages.Add(ChatMessage.SystemMessage(message.Content));
                     break;
             }

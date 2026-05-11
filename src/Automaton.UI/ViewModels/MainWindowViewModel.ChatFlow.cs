@@ -203,6 +203,7 @@ public partial class MainWindowViewModel
     private void AddUserMessageToSession(ChatSessionState session, string userMessage)
     {
         AutomatonDebug.Log($"[ChatFlow] Enter {nameof(AddUserMessageToSession)}");
+        AutomatonDebug.Log($"[UIUPDATE] Appending user message: {userMessage}");
         session.Messages.Add(ChatMessage.UserMessage(userMessage));
         if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
             OnRequestScrollToBottom();
@@ -276,6 +277,7 @@ public partial class MainWindowViewModel
             AutomatonDebug.Log($"[ChatFlow] Exit {nameof(ExecuteConversationTurnAsync)} -> false (cancelled)");
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
+                AutomatonDebug.Log($"[UIUPDATE] Appending cancelled message");
                 session.Messages.Add(ChatMessage.SystemMessage("LLM generation cancelled."));
                 if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                     OnRequestScrollToBottom();
@@ -288,6 +290,7 @@ public partial class MainWindowViewModel
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 var msg = $"Error: {ex.Message}\n\n--- Stack Trace ---\n{ex.StackTrace}";
+                AutomatonDebug.Log($"[UIUPDATE] Appending error: {msg}");
                 session.Messages.Add(ChatMessage.ErrorMessage(msg));
             });
             return false;
@@ -399,6 +402,7 @@ public partial class MainWindowViewModel
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
                     var msg = $"Tool error: {ex.Message}\n\n--- Stack Trace ---\n{ex.StackTrace}";
+                    AutomatonDebug.Log($"[UIUPDATE] Appending tool error: {msg}");
                     session.Messages.Add(ChatMessage.ErrorMessage(msg));
                     if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                         OnRequestScrollToBottom();
@@ -409,6 +413,7 @@ public partial class MainWindowViewModel
             {
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
+                    AutomatonDebug.Log($"[UIUPDATE] Appending max round trips message");
                     session.Messages.Add(ChatMessage.SystemMessage("Stopped after reaching the tool round-trip limit."));
                     if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                         OnRequestScrollToBottom();
@@ -456,8 +461,9 @@ public partial class MainWindowViewModel
                 var delayMs = baseDelayMs * attemptNumber;
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
-                    session.Messages.Add(ChatMessage.SystemMessage(
-                        $"Llama.cpp server connection failed (attempt {attemptNumber}/{maxRetries}). Retrying in {delayMs / 1000}s..."));
+                    var retryMsg = $"Llama.cpp server connection failed (attempt {attemptNumber}/{maxRetries}). Retrying in {delayMs / 1000}s...";
+                    AutomatonDebug.Log($"[UIUPDATE] Appending retry message: {retryMsg}");
+                    session.Messages.Add(ChatMessage.SystemMessage(retryMsg));
                     if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                         OnRequestScrollToBottom();
                 });
@@ -702,6 +708,7 @@ public partial class MainWindowViewModel
                 }
 
                 Messages.Clear();
+                AutomatonDebug.Log($"[UIUPDATE] Appending conversation cleared message");
                 Messages.Add(ChatMessage.SystemMessage("Conversation cleared"));
                 OnRequestScrollToBottom();
                 UpdateSessionContextUsage(session);
@@ -742,6 +749,7 @@ public partial class MainWindowViewModel
         ResetRemotePagingState(session);
         ResetConversationScrollState(session);
         Messages.Clear();
+        AutomatonDebug.Log($"[UIUPDATE] Appending conversation cleared message");
         Messages.Add(ChatMessage.SystemMessage("Conversation cleared"));
         OnRequestScrollToBottom();
 

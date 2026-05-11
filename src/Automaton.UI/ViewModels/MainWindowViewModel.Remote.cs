@@ -253,7 +253,7 @@ public partial class MainWindowViewModel
             // Skip incremental updates for now - initial load already populates messages
             // and streaming updates are handled via ConversationStreamingUpdated events
             // Full reloads cause the loading dialog to appear every 5 seconds
-            AutomatonDebug.Log($"[CONV_RESPONSE] Skipping full message update to avoid loading dialog flicker");
+            AutomatonDebug.Log($"[UIUPDATE] Remote conversation messages received (skipped - handled via streaming): {messages.Count} messages");
         }
 
         private bool IsRemoteConversationTranscriptCurrent(ChatSessionState session, RemoteConversationTranscript transcript, long minimumRevision)
@@ -313,6 +313,7 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
             {
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
+                    AutomatonDebug.Log($"[UIUPDATE] Remote streaming update: messageId={envelope.StreamingMessageId}, delta={(string.IsNullOrEmpty(envelope.StreamingDelta) ? "(null)" : $"'{envelope.StreamingDelta.Substring(0, Math.Min(50, envelope.StreamingDelta.Length))}...'")}, isFinal={envelope.IsStreamingFinal}");
                     ApplyRemoteStreamingUpdate(session, envelope.StreamingMessageId, envelope.StreamingRole, envelope.StreamingDelta, envelope.StreamingContent, envelope.IsStreamingFinal.GetValueOrDefault(), envelope.Messages);
                 }, Avalonia.Threading.DispatcherPriority.Background);
             }
@@ -320,6 +321,8 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
 
         private void ApplyRemoteStreamingUpdate(ChatSessionState session, string messageId, string? role, string? delta, string? content, bool? isFinal, List<Message>? messages)
         {
+            AutomatonDebug.Log($"[UIUPDATE] ApplyRemoteStreamingUpdate: messageId={messageId}, content={content?.Length ?? 0} chars, delta={delta?.Length ?? 0} chars, isFinal={isFinal}, messageCount={messages?.Count ?? 0}");
+
             // Apply streaming delta to the current remote session
             if (_remoteStreamingMessage != null &&
                 (!string.Equals(_remoteStreamingMessageId, messageId, StringComparison.Ordinal) ||
@@ -376,6 +379,7 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
                 // Finalize the streaming message
                 if (_remoteStreamingMessage != null)
                 {
+                    AutomatonDebug.Log($"[UIUPDATE] Finalizing remote streaming message");
                     _remoteStreamingMessage.IsStreaming = false;
                 }
                 _remoteStreamingMessage = null;

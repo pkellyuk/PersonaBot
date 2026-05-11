@@ -145,7 +145,9 @@ public partial class MainWindowViewModel
                         var delayMs = baseDelayMs * retryCount; // Exponential backoff
                         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                         {
-                            session.Messages.Add(ChatMessage.SystemMessage($"Llama.cpp server connection failed (attempt {retryCount}/{maxRetries}). Retrying in {delayMs / 1000}s..."));
+                            var retryMsg = $"Llama.cpp server connection failed (attempt {retryCount}/{maxRetries}). Retrying in {delayMs / 1000}s...";
+                            AutomatonDebug.Log($"[UIUPDATE] Appending retry message: {retryMsg}");
+                            session.Messages.Add(ChatMessage.SystemMessage(retryMsg));
                             if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                             {
                                 OnRequestScrollToBottom();
@@ -179,6 +181,7 @@ public partial class MainWindowViewModel
                 {
                     Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
+                        AutomatonDebug.Log($"[UIUPDATE] Appending max round trips message");
                         session.Messages.Add(ChatMessage.SystemMessage("Stopped after reaching the tool round-trip limit."));
                         if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                         {
@@ -194,6 +197,7 @@ public partial class MainWindowViewModel
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
+                AutomatonDebug.Log($"[UIUPDATE] Appending cancelled message");
                 session.Messages.Add(ChatMessage.SystemMessage("Automaton generation cancelled."));
                 if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                 {
@@ -205,6 +209,7 @@ public partial class MainWindowViewModel
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
+                AutomatonDebug.Log($"[UIUPDATE] Appending automaton error: {ex.Message}");
                 session.Messages.Add(ChatMessage.ErrorMessage($"Automaton error: {ex.Message}"));
             });
         }
@@ -300,6 +305,7 @@ public partial class MainWindowViewModel
         // Display system message about the injection
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
+            AutomatonDebug.Log($"[UIUPDATE] Appending automaton injection message: {injectedTurn.SystemMessage}");
             Messages.Add(ChatMessage.SystemMessage(injectedTurn.SystemMessage));
             if (IsAtBottom)
             {

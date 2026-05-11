@@ -779,3 +779,14 @@ public sealed class ProviderShareReceivedEventArgs : EventArgs
     public bool WasImported { get; init; }
     public string Message { get; init; } = string.Empty;
 }
+
+/// <summary>
+/// Raised when a remote device requests tool permission during a remote conversation.
+/// The handler should show a permission dialog and call
+/// RemoteSessionService.SendRemotePermissionResponse with the result.
+/// </summary>
+public sealed class RemotePermissionRequestEventArgs : EventArgs
+{
+    public string SourceDeviceId { get; init; } = string.Empty;
+    public SessionEventBody Body { get; init; } = new();
+}

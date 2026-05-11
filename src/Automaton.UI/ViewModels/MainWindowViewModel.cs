@@ -748,6 +748,8 @@ public partial class MainWindowViewModel : ViewModelBase
             remoteSessionService.TreeResponseReceived += OnTreeResponseReceived;
             remoteSessionService.ConversationResponseReceived += OnConversationResponseReceived;
             remoteSessionService.ConversationUpdatedReceived += OnConversationUpdatedReceived;
+            remoteSessionService.RemotePermissionRequestReceived += (_, args) =>
+                _ = HandleRemotePermissionRequestAsync(args.SourceDeviceId, args.Body);
             
             // Store reference for polling
             _remoteSessionService = remoteSessionService;

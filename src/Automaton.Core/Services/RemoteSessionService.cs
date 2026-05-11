@@ -76,6 +76,12 @@ public sealed class RemoteSessionService
     public event EventHandler<TreeResponseEnvelope>? TreeResponseReceived;
     public event EventHandler<ConversationResponseEnvelope>? ConversationResponseReceived;
 
+    /// <summary>
+    /// Raised when a remote device requests tool permission. The handler should
+    /// show a permission dialog and call SendRemotePermissionResponse with the result.
+    /// </summary>
+    public event EventHandler<RemotePermissionRequestEventArgs>? RemotePermissionRequestReceived;
+
     public IReadOnlyList<RemoteDeviceSession> Sessions
     {
         get
@@ -2083,6 +2089,19 @@ public sealed class RemoteSessionService
                     return;
                 }
             }
+        }
+
+        // Forward permission_request events to the UI so the user can grant/deny.
+        // Without this handler, remote conversation tool calls hang indefinitely
+        // because the permission request is silently dropped.
+        if (string.Equals(body.Stream, "permission_request", StringComparison.OrdinalIgnoreCase))
+        {
+            RemotePermissionRequestReceived?.Invoke(this, new RemotePermissionRequestEventArgs
+            {
+                SourceDeviceId = envelope.SourceDeviceId,
+                Body = body
+            });
+            return;
         }
 
         PendingRemoteQuery? pendingQuery = null;

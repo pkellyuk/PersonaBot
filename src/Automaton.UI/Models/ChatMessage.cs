@@ -302,6 +302,23 @@ public partial class ChatMessage : ObservableObject
     }
 
     /// <summary>
+    /// Forces an immediate synchronous reparse of the content to update MessageParts synchronously.
+    /// Call this after operations that modify _content directly to ensure the UI reflects the
+    /// current state before returning (e.g., after ApplyFinalRemoteAssistantContent).
+    /// </summary>
+    public void ForceSyncReparse()
+    {
+        var contentCopy = _content;
+        _messageParts = MessageParser.ParseContent(contentCopy);
+        _links = MessageParser.ExtractUrls(contentCopy);
+        ApplyMessagePartVisibilitySettings();
+        OnPropertyChanged(nameof(MessageParts));
+        OnPropertyChanged(nameof(Links));
+        OnPropertyChanged(nameof(HasLinks));
+        _lastReparseTime = Environment.TickCount64;
+    }
+
+    /// <summary>
     /// Asynchronous reparse for non-streaming contexts (direct content setting, stream finalization).
     /// Fires Content property change immediately, then parses on a background thread to avoid
     /// blocking the UI when many messages are created in quick succession (e.g. conversation load).

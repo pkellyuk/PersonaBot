@@ -1074,6 +1074,10 @@ public partial class MainWindowViewModel
                 return;
             }
 
+            // Force synchronous reparse to ensure MessageParts are updated before returning.
+            // AppendContent uses async reparse which can leave MessageParts stale.
+            existingMessage.ForceSyncReparse();
+
             if (string.IsNullOrWhiteSpace(existingContent) ||
                 incomingContent.StartsWith(existingContent, StringComparison.Ordinal))
             {

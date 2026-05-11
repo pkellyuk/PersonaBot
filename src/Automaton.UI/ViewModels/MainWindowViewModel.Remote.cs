@@ -219,6 +219,15 @@ public partial class MainWindowViewModel
 
             // Update revision tracking
             var revisionKey = $"{envelope.SourceDeviceId}|{envelope.StateId}";
+            var currentRevision = _remoteConversationRevisions.TryGetValue(revisionKey, out var trackedRevision)
+                ? trackedRevision
+                : Math.Max(0, session.RemoteConversationRevision);
+            if (envelope.Revision <= currentRevision)
+            {
+                AutomatonDebug.Log($"[CONV_RESPONSE] Stale or duplicate response ignored: incoming={envelope.Revision}, current={currentRevision}");
+                return;
+            }
+
             _remoteConversationRevisions[revisionKey] = envelope.Revision;
 
             // Apply status update if provided
@@ -238,17 +247,54 @@ public partial class MainWindowViewModel
             {
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
-                    ApplyRemoteConversationMessages(session, envelope.Messages, envelope.DisplayName);
+                    ApplyRemoteConversationMessages(session, envelope);
                 }, Avalonia.Threading.DispatcherPriority.Background);
             }
         }
 
-        private void ApplyRemoteConversationMessages(ChatSessionState session, List<Message> messages, string displayName)
+        private void ApplyRemoteConversationMessages(ChatSessionState session, ConversationResponseEnvelope envelope)
         {
-            // Skip incremental updates for now - initial load already populates messages
-            // and streaming updates are handled via ConversationStreamingUpdated events
-            // Full reloads cause the loading dialog to appear every 5 seconds
-            AutomatonDebug.Log($"[CONV_RESPONSE] Skipping full message update to avoid loading dialog flicker");
+            if (envelope.Revision <= session.RemoteConversationRevision)
+            {
+                AutomatonDebug.Log($"[CONV_RESPONSE] UI already has revision {session.RemoteConversationRevision}, ignoring {envelope.Revision}");
+                return;
+            }
+
+            var transcript = new RemoteConversationTranscript
+            {
+                DisplayName = envelope.DisplayName,
+                Revision = envelope.Revision,
+                StateId = envelope.StateId,
+                LastSavedAt = envelope.LastSavedAt,
+                TotalMessageCount = envelope.Messages.Count,
+                HasMore = false,
+                Messages = envelope.Messages
+                    .Where(message => message != null)
+                    .Select(message => new RemoteConversationTranscriptMessage
+                    {
+                        Id = message.Id ?? string.Empty,
+                        Role = message.Role ?? string.Empty,
+                        Content = message.Content ?? string.Empty,
+                        Parts = message.Parts ?? []
+                    })
+                    .ToList()
+            };
+
+            var shouldPreserveVisibleMessages = session.GenerationCancellation != null || session.IsProcessing;
+            if (!shouldPreserveVisibleMessages)
+            {
+                _remoteStreamingMessage = null;
+            }
+
+            ApplyRemoteTranscriptToSession(
+                session,
+                transcript,
+                string.IsNullOrWhiteSpace(envelope.DisplayName) ? GetConversationDisplayName(session) : envelope.DisplayName,
+                shouldPreserveVisibleMessages);
+
+            session.IsLoaded = true;
+            UpdateSessionContextUsage(session);
+            AutomatonDebug.Log($"[CONV_RESPONSE] Applied conversation revision {envelope.Revision} with {transcript.Messages.Count} messages");
         }
 
         private bool IsRemoteConversationTranscriptCurrent(ChatSessionState session, RemoteConversationTranscript transcript, long minimumRevision)

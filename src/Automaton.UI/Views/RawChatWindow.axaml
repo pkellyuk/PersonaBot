@@ -14,6 +14,14 @@
                        FontWeight="SemiBold"
                        Foreground="{StaticResource TextPrimaryBrush}"
                        VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowLocalCheckBox"
+                      Content="Show Local"
+                      IsChecked="True"
+                      VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowRemoteCheckBox"
+                      Content="Show Remote"
+                      IsChecked="True"
+                      VerticalAlignment="Center"/>
             <Button Content="Clear"
                     Click="OnClearClick"
                     VerticalAlignment="Center"/>

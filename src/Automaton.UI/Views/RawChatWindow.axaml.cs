@@ -24,11 +24,34 @@ public partial class RawChatWindow : Window
 
     public void AppendContent(string text)
     {
+        // Check filter toggles
+        bool showLocal = ShowLocalCheckBox?.IsChecked ?? true;
+        bool showRemote = ShowRemoteCheckBox?.IsChecked ?? true;
+
+        // Determine type from prefix
+        bool isLocal = text.StartsWith("[LOCAL]", StringComparison.Ordinal);
+        bool isRemote = text.StartsWith("[REMOTE]", StringComparison.Ordinal);
+
+        if ((isLocal && !showLocal) || (isRemote && !showRemote))
+        {
+            return;
+        }
+
         _content.AppendLine(text);
         ContentTextBox.Text = _content.ToString();
 
         // Auto-scroll to bottom
         ContentTextBox.CaretIndex = ContentTextBox.Text.Length;
+    }
+
+    public void AppendLocalContent(string text)
+    {
+        AppendContent("[LOCAL] " + text);
+    }
+
+    public void AppendRemoteContent(string text)
+    {
+        AppendContent("[REMOTE] " + text);
     }
 
     public void SetStatus(string status)

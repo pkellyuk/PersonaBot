@@ -1157,21 +1157,13 @@ public partial class MainWindowViewModel
                         createdAssistantMessage = true;
                     }
 
-                    AppendRestoredAssistantMessage(currentAssistantMessage, new Message
+                    AppendAssistantMessageContent(currentAssistantMessage, new Message
                     {
                         Id = message.Id,
                         Role = message.Role,
                         Content = message.Content,
                         Parts = message.Parts ?? []
                     });
-
-                    foreach (var part in message.Parts ?? [])
-                    {
-                        if (part.Type == "tool" && !string.IsNullOrEmpty(part.Tool))
-                        {
-                            currentAssistantMessage.AddToolEntry(CreateToolCallActivityEntry(part.Tool, part.State?.Input));
-                        }
-                    }
 
                     if (createdAssistantMessage &&
                         string.IsNullOrWhiteSpace(currentAssistantMessage.Content) &&

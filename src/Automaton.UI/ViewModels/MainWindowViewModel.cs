@@ -2301,17 +2301,38 @@ public partial class MainWindowViewModel : ViewModelBase
         return restoredMessages;
     }
 
-    private static void AppendRestoredAssistantMessage(ChatMessage assistantMessage, Message message)
+    /// <summary>
+    /// Appends message content, reasoning (think blocks), and tool parts to an assistant message.
+    /// Used by both transcript loading and streaming updates to ensure consistent rendering.
+    /// </summary>
+    private static void AppendAssistantMessageContent(ChatMessage assistantMessage, Message message)
     {
+        // Handle reasoning parts → think blocks
         foreach (var reasoningPart in (message.Parts ?? []).Where(part => part.Type == "reasoning" && !string.IsNullOrWhiteSpace(part.Text)))
         {
             assistantMessage.AppendThinkBlock(reasoningPart.Text!);
         }
 
+        // Handle content
         if (!string.IsNullOrWhiteSpace(message.Content))
         {
             assistantMessage.AppendContent(message.Content);
         }
+
+        // Handle tool parts
+        foreach (var part in message.Parts ?? [])
+        {
+            if (part.Type == "tool" && !string.IsNullOrEmpty(part.Tool))
+            {
+                assistantMessage.AddToolEntry(CreateToolCallActivityEntry(part.Tool, part.State?.Input));
+            }
+        }
+    }
+
+    [Obsolete("Use AppendAssistantMessageContent instead for unified message handling")]
+    private static void AppendRestoredAssistantMessage(ChatMessage assistantMessage, Message message)
+    {
+        AppendAssistantMessageContent(assistantMessage, message);
     }
 
     /// <summary>

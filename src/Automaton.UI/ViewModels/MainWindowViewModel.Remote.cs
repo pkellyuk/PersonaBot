@@ -313,12 +313,12 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
             {
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
-                    ApplyRemoteStreamingUpdate(session, envelope.StreamingMessageId, envelope.StreamingRole, envelope.StreamingDelta, envelope.StreamingContent, envelope.IsStreamingFinal.GetValueOrDefault());
+                    ApplyRemoteStreamingUpdate(session, envelope.StreamingMessageId, envelope.StreamingRole, envelope.StreamingDelta, envelope.StreamingContent, envelope.IsStreamingFinal.GetValueOrDefault(), envelope.Messages);
                 }, Avalonia.Threading.DispatcherPriority.Background);
             }
         }
 
-        private void ApplyRemoteStreamingUpdate(ChatSessionState session, string messageId, string? role, string? delta, string? content, bool? isFinal)
+        private void ApplyRemoteStreamingUpdate(ChatSessionState session, string messageId, string? role, string? delta, string? content, bool? isFinal, List<Message>? messages)
         {
             // Apply streaming delta to the current remote session
             if (_remoteStreamingMessage != null &&
@@ -348,7 +348,17 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
             _remoteStreamingMessage ??= assistantMessage;
             _remoteStreamingMessageId ??= messageId;
 
-            if (!string.IsNullOrWhiteSpace(content))
+            // Find the matching message in the envelope to get message parts (reasoning, tool calls, etc.)
+            var envelopeMessage = messages?.FirstOrDefault(m => 
+                string.Equals(m.Id, messageId, StringComparison.Ordinal) ||
+                (m.Role == "assistant" && string.Equals(NormalizeMessageContent(m.Content), NormalizeMessageContent(content ?? string.Empty), StringComparison.Ordinal)));
+
+            if (envelopeMessage != null)
+            {
+                // Use the unified method to handle reasoning parts, content, and tool parts
+                AppendAssistantMessageContent(assistantMessage, envelopeMessage);
+            }
+            else if (!string.IsNullOrWhiteSpace(content))
             {
                 assistantMessage.FlushStreamingContent();
                 if (!string.Equals(assistantMessage.Content, content, StringComparison.Ordinal))

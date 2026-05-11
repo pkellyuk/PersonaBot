@@ -8,6 +8,7 @@ using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.UI.Models;
+using Automaton.UI.Views;
 
 namespace Automaton.UI.ViewModels;
 
@@ -326,7 +327,7 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
             // Append to raw chat debug window if open
             var contentPreview = string.IsNullOrEmpty(content) ? "(null)" : (content.Length <= 200 ? content : content[..200] + "...");
             var deltaPreview = string.IsNullOrEmpty(delta) ? "(null)" : (delta.Length <= 200 ? delta : delta[..200] + "...");
-            _rawChatWindow?.AppendContent($"[STREAM] messageId={messageId}, isFinal={isFinal}, content=\"{contentPreview}\", delta=\"{deltaPreview}\"");
+            RawChatWindow.Instance?.AppendContent($"[STREAM] messageId={messageId}, isFinal={isFinal}, content=\"{contentPreview}\", delta=\"{deltaPreview}\"");
 
             // Apply streaming delta to the current remote session
             if (_remoteStreamingMessage != null &&

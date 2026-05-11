@@ -6,11 +6,20 @@ namespace Automaton.UI.Views;
 
 public partial class RawChatWindow : Window
 {
+    private static RawChatWindow? _instance;
     private readonly System.Text.StringBuilder _content = new();
+
+    public static RawChatWindow? Instance => _instance;
 
     public RawChatWindow()
     {
         InitializeComponent();
+        _instance = this;
+    }
+
+    public static void ClearInstance()
+    {
+        _instance = null;
     }
 
     public void AppendContent(string text)

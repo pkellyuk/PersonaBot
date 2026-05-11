@@ -185,18 +185,24 @@ public partial class MainWindowViewModel
 
     private List<RemoteProjectTreeItem> BuildRemoteProjectSnapshot(string deviceId)
     {
+        AutomatonDebug.Log($"[TREEREMOTE] BuildRemoteProjectSnapshot: ENTRY - deviceId={deviceId}");
+        AutomatonDebug.Log($"[TREEREMOTE] BuildRemoteProjectSnapshot: _remoteDeviceProjects has {(_remoteDeviceProjects != null ? _remoteDeviceProjects.Count : -1)} entries");
         if (_remoteDeviceProjects.TryGetValue(deviceId, out var projects) && projects.Count > 0)
         {
+            AutomatonDebug.Log($"[TREEREMOTE] BuildRemoteProjectSnapshot: found {projects.Count} projects in cache");
             return projects
                 .OrderBy(project => project.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
 
+        AutomatonDebug.Log($"[TREEREMOTE] BuildRemoteProjectSnapshot: no projects in cache, checking threads");
         if (!_remoteDeviceThreads.TryGetValue(deviceId, out var threads) || threads.Count == 0)
         {
+            AutomatonDebug.Log($"[TREEREMOTE] BuildRemoteProjectSnapshot: no threads either, returning empty");
             return [];
         }
 
+        AutomatonDebug.Log($"[TREEREMOTE] BuildRemoteProjectSnapshot: found {threads.Count} threads, grouping by project");
         return threads
             .GroupBy(thread => string.IsNullOrWhiteSpace(thread.ProjectId) ? "__unassigned__" : thread.ProjectId)
             .Select(group => new RemoteProjectTreeItem

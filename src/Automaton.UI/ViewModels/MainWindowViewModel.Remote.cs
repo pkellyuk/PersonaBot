@@ -71,6 +71,7 @@ public partial class MainWindowViewModel
             // Poll tree from all connected remote devices
             if (_deviceTopologyService == null)
             {
+                AutomatonDebug.Log("[TREEREMOTE] OnRemotePollingTimerTick: topology service is null, skipping");
                 return;
             }
 
@@ -78,9 +79,11 @@ public partial class MainWindowViewModel
                 .Where(d => !string.Equals(d.DeviceId, _localDeviceId, StringComparison.Ordinal))
                 .ToList();
 
+            AutomatonDebug.Log($"[TREEREMOTE] OnRemotePollingTimerTick: found {remoteDevices.Count} remote devices");
             foreach (var device in remoteDevices)
             {
                 var currentRevision = _remoteDeviceTreeRevisions.TryGetValue(device.DeviceId, out var rev) ? rev : 0;
+                AutomatonDebug.Log($"[TREEREMOTE] Polling {device.DeviceName} ({device.DeviceId}), currentRevision={currentRevision}");
                 _remoteSessionService.SendGetTreeRequest(device.DeviceId, currentRevision);
             }
 
@@ -121,7 +124,7 @@ public partial class MainWindowViewModel
                 await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     RebuildDevicesMenu();
-                    AutomatonDebug.Log("[TREE_RESPONSE] Menu rebuilt after debounce");
+                    AutomatonDebug.Log("[TREEREMOTE] Menu rebuilt after debounce");
                 });
             }
             catch (TaskCanceledException)
@@ -133,17 +136,18 @@ public partial class MainWindowViewModel
 
     private void OnTreeResponseReceived(object? sender, TreeResponseEnvelope envelope)
     {
-        AutomatonDebug.Log($"[TREE_RESPONSE] OnTreeResponseReceived: sourceDeviceId={envelope.SourceDeviceId}, revision={envelope.Revision}, isEmpty={envelope.IsEmpty}");
+        AutomatonDebug.Log($"[TREEREMOTE] OnTreeResponseReceived: ENTRY - sourceDeviceId={envelope.SourceDeviceId}, revision={envelope.Revision}, isEmpty={envelope.IsEmpty}, snapshot={envelope.Snapshot != null}");
 
             if (envelope.IsEmpty)
             {
                 // Tree hasn't changed, nothing to do
-                AutomatonDebug.Log("[TREE_RESPONSE] Tree unchanged, skipping update");
+                AutomatonDebug.Log("[TREEREMOTE] Tree unchanged, skipping update");
                 return;
             }
 
             // Update revision tracking
             _remoteDeviceTreeRevisions[envelope.SourceDeviceId] = envelope.Revision;
+            AutomatonDebug.Log($"[TREEREMOTE] Updated revision for {envelope.SourceDeviceId} to {envelope.Revision}");
 
             // Update cached projects and threads
             var projects = envelope.Snapshot.Projects
@@ -169,12 +173,15 @@ public partial class MainWindowViewModel
                 })
                 .ToList();
 
+            AutomatonDebug.Log($"[TREEREMOTE] Parsed {projects.Count} projects, {threads.Count} threads from snapshot");
+
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 _remoteDeviceProjects[envelope.SourceDeviceId] = projects;
                 _remoteDeviceThreads[envelope.SourceDeviceId] = threads;
+                AutomatonDebug.Log($"[TREEREMOTE] Cached {_remoteDeviceProjects.Count} device projects, {_remoteDeviceThreads.Count} device threads");
                 RebuildDevicesMenuDebounced();
-                AutomatonDebug.Log($"[TREE_RESPONSE] Applied tree update: {projects.Count} projects, {threads.Count} threads");
+                AutomatonDebug.Log($"[TREEREMOTE] Applied tree update: {projects.Count} projects, {threads.Count} threads");
             }, Avalonia.Threading.DispatcherPriority.Background);
         }
 

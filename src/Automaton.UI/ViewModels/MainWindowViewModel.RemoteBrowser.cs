@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -226,9 +226,12 @@ public partial class MainWindowViewModel
     ConnectedDeviceInfo device,
     IReadOnlyDictionary<string, bool> expandedStates)
     {
+        AutomatonDebug.Log($"[TREEREMOTE] PopulateRemoteProjectNodes: ENTRY - device={device.DeviceName} ({device.DeviceId})");
         var projects = BuildRemoteProjectSnapshot(device.DeviceId);
+        AutomatonDebug.Log($"[TREEREMOTE] PopulateRemoteProjectNodes: BuildRemoteProjectSnapshot returned {projects.Count} projects for device {device.DeviceId}");
         if (projects.Count == 0)
         {
+            AutomatonDebug.Log($"[TREEREMOTE] PopulateRemoteProjectNodes: no projects, skipping");
             return;
         }
 

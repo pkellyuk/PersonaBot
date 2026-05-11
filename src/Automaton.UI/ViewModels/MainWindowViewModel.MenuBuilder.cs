@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -30,8 +30,10 @@ public partial class MainWindowViewModel
 
     private void RebuildDevicesMenu()
     {
+        AutomatonDebug.Log("[TREEREMOTE] RebuildDevicesMenu: ENTRY");
         if (_deviceTopologyService == null)
         {
+            AutomatonDebug.Log("[TREEREMOTE] RebuildDevicesMenu: topology is null, returning");
             return;
         }
 
@@ -50,6 +52,8 @@ public partial class MainWindowViewModel
         .ToList();
         var deviceMenuItems = new List<MenuItemModel>();
 
+        AutomatonDebug.Log($"[TREEREMOTE] RebuildDevicesMenu: found {devices.Count} devices, _localDeviceId={_localDeviceId}");
+
         foreach (var device in devices)
         {
             var label = device.Role == "master"
@@ -61,7 +65,9 @@ public partial class MainWindowViewModel
                 Device = device
             };
 
+            AutomatonDebug.Log($"[TREEREMOTE] RebuildDevicesMenu: processing device {device.DeviceName} ({device.DeviceId})");
             PopulateRemoteProjectNodes(deviceMenuItem, device, expandedStates);
+            AutomatonDebug.Log($"[TREEREMOTE] RebuildDevicesMenu: deviceMenuItem has {deviceMenuItem.Children.Count} children");
             deviceMenuItem.IsExpanded = expandedStates.TryGetValue(GetMenuItemExpandedKey(deviceMenuItem), out var isExpanded)
             ? isExpanded
             : true;
@@ -70,6 +76,7 @@ public partial class MainWindowViewModel
 
         _devicesMenuItem.Children.ReplaceAll(deviceMenuItems);
         SyncMenuItemProcessingStates();
+        AutomatonDebug.Log($"[TREEREMOTE] RebuildDevicesMenu: EXIT - created {deviceMenuItems.Count} device menu items");
 
         // Only attempt to restore device-related selections during a devices menu rebuild.
         // Local project/thread selections must not be overridden by the devices menu sync,

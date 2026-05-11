@@ -116,7 +116,6 @@ public partial class MainWindowViewModel
         // that same session would race and overwrite the visible assistant bubble.
         var session = _currentChatSession;
         if (session == null ||
-            session.IsRemoteConversation ||
             session.Context == null ||
             session.GenerationCancellation != null ||
             !IsSavedConversationStateForSession(session, info.StateId))

@@ -1,4 +1,6 @@
-﻿using System.Collections.Concurrent;
+﻿using System;
+using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
@@ -1842,7 +1844,7 @@ public sealed class RemoteSessionService
                             {
                                 Kind = "output",
                                 Stream = "text",
-                                Chunk = delta,
+                                Chunk = Convert.ToBase64String(Encoding.UTF8.GetBytes(delta)),
                                 Seq = NextSequence(envelope.SourceDeviceId)
                             },
                             targetDeviceId: envelope.SourceDeviceId,
@@ -2113,12 +2115,13 @@ public sealed class RemoteSessionService
             {
                 try
                 {
-                    pendingQuery.OnChunk(body.Chunk);
+                    var decodedChunk = Encoding.UTF8.GetString(Convert.FromBase64String(body.Chunk));
+                    pendingQuery.OnChunk(decodedChunk);
                     pendingQuery.StreamingChunks.Add(body.Chunk);
                 }
                 catch (Exception ex)
                 {
-                    AutomatonDebug.LogError($"[RemoteSessionService] Error in OnChunk callback: {ex.Message}");
+                    AutomatonDebug.LogError($"[RemoteSessionService] Error decoding base64 chunk in OnChunk callback: {ex.Message}");
                 }
             }
 

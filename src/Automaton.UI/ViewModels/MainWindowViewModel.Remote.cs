@@ -323,6 +323,11 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
         {
             AutomatonDebug.Log($"[UIUPDATE] ApplyRemoteStreamingUpdate: messageId={messageId}, content={content?.Length ?? 0} chars, delta={delta?.Length ?? 0} chars, isFinal={isFinal}, messageCount={messages?.Count ?? 0}");
 
+            // Append to raw chat debug window if open
+            var contentPreview = string.IsNullOrEmpty(content) ? "(null)" : (content.Length <= 200 ? content : content[..200] + "...");
+            var deltaPreview = string.IsNullOrEmpty(delta) ? "(null)" : (delta.Length <= 200 ? delta : delta[..200] + "...");
+            _rawChatWindow?.AppendContent($"[STREAM] messageId={messageId}, isFinal={isFinal}, content=\"{contentPreview}\", delta=\"{deltaPreview}\"");
+
             // Apply streaming delta to the current remote session
             if (_remoteStreamingMessage != null &&
                 (!string.Equals(_remoteStreamingMessageId, messageId, StringComparison.Ordinal) ||

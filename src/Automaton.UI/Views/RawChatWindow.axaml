@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Automaton.UI.Views.RawChatWindow"
+        Title="Raw Chat Debug"
+        Width="800"
+        Height="600"
+        MinWidth="400"
+        MinHeight="300"
+        Background="{StaticResource BgDialogBrush}">
+    <Grid RowDefinitions="Auto,*" Margin="16">
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="0,0,0,12">
+            <TextBlock Text="Raw Chat Debug"
+                       FontSize="16"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource TextPrimaryBrush}"
+                       VerticalAlignment="Center"/>
+            <Button Content="Clear"
+                    Click="OnClearClick"
+                    VerticalAlignment="Center"/>
+            <TextBlock x:Name="StatusText"
+                       FontSize="12"
+                       Foreground="{StaticResource TextSecondaryBrush}"
+                       VerticalAlignment="Center"/>
+        </StackPanel>
+        <TextBox x:Name="ContentTextBox"
+                 Grid.Row="1"
+                 IsReadOnly="True"
+                 TextWrapping="Wrap"
+                 AcceptsReturn="True"
+                 FontFamily="Cascadia Code, Consolas, Courier New"
+                 FontSize="12"
+                 Background="{StaticResource BgSecondaryBrush}"
+                 Foreground="{StaticResource TextPrimaryBrush}"
+                 BorderThickness="1"
+                 BorderBrush="{StaticResource BorderPrimaryBrush}"
+                 Padding="12"/>
+    </Grid>
+</Window>

@@ -19,6 +19,7 @@ using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.UI.Models;
 using Automaton.UI.Services;
+using Automaton.UI.Views;
 using Automaton.Tools.Tools;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -80,6 +81,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private RelayCommand? _stopGenerationCommand;
     private RelayCommand<string>? _cancelQueuedInputCommand;
     private RelayCommand<string>? _makeQueuedInputImmediateCommand;
+    private RelayCommand? _openRawChatCommand;
     private CancellationTokenSource? _generationCancellation;
     private Core.Services.ConversationPersistenceService? _persistenceService;
     private Project? _activeProject;
@@ -137,6 +139,9 @@ public partial class MainWindowViewModel : ViewModelBase
     private IScreenViewCoordinator? _screenViewCoordinator;
     private ScreenViewDisplayService? _screenViewDisplayService;
     private string? _activeScreenViewDeviceId;
+
+    // Raw chat debug window
+    private RawChatWindow? _rawChatWindow;
 
     // Queue synchronization for per-chat queued input.
     private readonly object _queueLock = new();
@@ -566,6 +571,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public ICommand LoadOlderMessagesCommand { get; }
 
+    // Debug commands
+    public ICommand OpenRawChatCommand => _openRawChatCommand ??= new RelayCommand(OpenRawChatWindow);
+
     public IReadOnlyList<RemoteSessionQueueSnapshotItem> GetNetworkQueueSnapshot()
     {
         if (_serviceProvider == null)
@@ -574,6 +582,20 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         return _serviceProvider.GetRequiredService<RemoteSessionService>().GetInboundStateUpdateSnapshot();
+    }
+
+    private void OpenRawChatWindow()
+    {
+        if (_rawChatWindow == null)
+        {
+            _rawChatWindow = new RawChatWindow();
+            _rawChatWindow.Closed += (s, e) => _rawChatWindow = null;
+            _rawChatWindow.Show();
+        }
+        else
+        {
+            _rawChatWindow.Activate();
+        }
     }
 
     private void OnProviderChanged(object? sender, EventArgs e)

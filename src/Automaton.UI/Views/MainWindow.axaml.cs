@@ -1272,4 +1272,20 @@ public partial class MainWindow : Window
     }
 
     // Copy functionality handlers - removed for now as they're not needed for sidebar navigation
+
+    private RawChatWindow? _rawChatWindow;
+
+    private void OnRawChatButtonClick(object? sender, RoutedEventArgs e)
+    {
+        if (_rawChatWindow == null)
+        {
+            _rawChatWindow = new RawChatWindow();
+            _rawChatWindow.Closed += (s, args) => _rawChatWindow = null;
+            _rawChatWindow.Show();
+        }
+        else
+        {
+            _rawChatWindow.Activate();
+        }
+    }
 }

@@ -280,19 +280,23 @@ public partial class MainWindowViewModel
     {
         AutomatonDebug.Log($"[CONV_UPDATED] OnConversationUpdatedReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, streamingMessageId={envelope.StreamingMessageId}, isFinal={envelope.IsStreamingFinal}");
 
-        // Route remote streaming through the exact same path as local
-        // Fire SystemEvents.RaiseConversationStreamingUpdated - the same event that local streaming fires
-        // This causes OnConversationStreamingUpdated (Persistence.cs:58) to be called
-        // which then routes to ApplyStreamingConversationUpdateToCurrentLocalSession
+        // Route remote streaming through the same UI update logic as local streaming.
+        // Convert the remote envelope to a ConversationStreamingEventInfo and call
+        // ApplyStreamingConversationUpdateToCurrentLocalSession directly (NOT via
+        // SystemEvents.RaiseConversationStreamingUpdated, which would create a loop:
+        // RemoteSessionService.OnConversationStreamingUpdated would pick it up and
+        // re-broadcast to the remote device, causing infinite ping-pong).
         if (!string.IsNullOrWhiteSpace(envelope.StreamingMessageId))
         {
-            SystemEvents.RaiseConversationStreamingUpdated(new ConversationStreamingEventInfo(
+            var info = new ConversationStreamingEventInfo(
                 envelope.StateId,
                 envelope.StreamingMessageId,
                 envelope.StreamingRole ?? "assistant",
                 envelope.StreamingContent ?? string.Empty,
                 envelope.StreamingDelta ?? string.Empty,
-                envelope.IsStreamingFinal ?? false));
+                envelope.IsStreamingFinal ?? false);
+
+            Dispatcher.UIThread.Post(() => ApplyStreamingConversationUpdateToCurrentLocalSession(info));
         }
     }
 

@@ -269,5 +269,82 @@ public partial class MainWindowViewModel
             return !_remoteConversationRevisions.TryGetValue(revisionKey, out var latestRevision) ||
                    transcript.Revision >= latestRevision;
         }
+private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpdatedEnvelope envelope)
+        {
+            AutomatonDebug.Log($"[CONV_UPDATED] OnConversationUpdatedReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, streamingMessageId={envelope.StreamingMessageId}, isFinal={envelope.IsStreamingFinal}");
+
+            // Only apply if we're viewing a remote conversation from this device
+            var session = _currentChatSession;
+            if (session == null || !session.IsRemoteConversation || session.RemoteDevice == null)
+            {
+                return;
+            }
+
+            if (!string.Equals(session.RemoteDevice.DeviceId, envelope.SourceDeviceId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var stateId = GetConversationStateId(session);
+            if (!string.Equals(stateId, envelope.StateId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            // Update status if provided
+            if (envelope.IsProcessing.HasValue || !string.IsNullOrWhiteSpace(envelope.StatusText))
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    var statusText = string.IsNullOrWhiteSpace(envelope.StatusText)
+                        ? (envelope.IsProcessing.Value ? "LLM busy" : "Chatting")
+                        : envelope.StatusText;
+                    UpdateSessionStatus(session, statusText, envelope.IsProcessing ?? false);
+                }, Avalonia.Threading.DispatcherPriority.Background);
+            }
+
+            // Apply streaming updates if provided
+            if (!string.IsNullOrWhiteSpace(envelope.StreamingMessageId))
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    ApplyRemoteStreamingUpdate(session, envelope.StreamingMessageId, envelope.StreamingRole, envelope.StreamingDelta, envelope.StreamingContent, envelope.IsStreamingFinal.GetValueOrDefault());
+                }, Avalonia.Threading.DispatcherPriority.Background);
+            }
+        }
+
+        private void ApplyRemoteStreamingUpdate(ChatSessionState session, string messageId, string? role, string? delta, string? content, bool? isFinal)
+        {
+            // Apply streaming delta to the current remote session
+            var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref _remoteStreamingMessage);
+            _remoteStreamingMessage ??= assistantMessage;
+
+            if (isFinal == true)
+            {
+                // Finalize the streaming message
+                if (_remoteStreamingMessage != null)
+                {
+                    _remoteStreamingMessage.IsStreaming = false;
+                    if (!string.IsNullOrWhiteSpace(content))
+                    {
+                        _remoteStreamingMessage.Content = content;
+                    }
+                }
+                _remoteStreamingMessage = null;
+            }
+            else if (!string.IsNullOrEmpty(delta))
+            {
+                // Append delta
+                assistantMessage.AppendStreamingContent(delta);
+            }
+
+            if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+            {
+                OnRequestScrollToBottom();
+            }
+        }
+
+        // Field to track remote streaming message (separate from local streaming)
+        private ChatMessage? _remoteStreamingMessage;
 
 }

@@ -746,6 +746,7 @@ public partial class MainWindowViewModel : ViewModelBase
             // Request/Response event handlers for new protocol
             remoteSessionService.TreeResponseReceived += OnTreeResponseReceived;
             remoteSessionService.ConversationResponseReceived += OnConversationResponseReceived;
+            remoteSessionService.ConversationUpdatedReceived += OnConversationUpdatedReceived;
             
             // Store reference for polling
             _remoteSessionService = remoteSessionService;

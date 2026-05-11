@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -115,6 +115,23 @@ public partial class MainWindowViewModel
 
     private async Task RestoreMenuSelectionAsync(MenuItemModel replacementSelection)
     {
+        // Add logging for diagnostics
+        AutomatonDebug.Log($"[RestoreMenuSelection] ENTRY: viewType={replacementSelection.ViewType}, label={replacementSelection.Label}, remoteThreadId={replacementSelection.RemoteThreadId}");
+        AutomatonDebug.Log($"[RestoreMenuSelection]   current session: IsRemote={_currentChatSession?.IsRemoteConversation}, remoteDevice={_currentChatSession?.RemoteDevice?.DeviceId}, remoteThreadId={_currentChatSession?.RemoteThreadId}");
+
+        // Skip if already viewing this exact remote conversation to avoid forced re-switches during tree sync
+        if (replacementSelection.ViewType == "RemoteConversation" && 
+            _currentChatSession?.IsRemoteConversation == true &&
+            _currentChatSession.RemoteDevice != null &&
+            replacementSelection.Device != null &&
+            string.Equals(_currentChatSession.RemoteDevice.DeviceId, replacementSelection.Device.DeviceId, StringComparison.Ordinal) &&
+            string.Equals(_currentChatSession.RemoteThreadId, replacementSelection.RemoteThreadId, StringComparison.Ordinal))
+        {
+            AutomatonDebug.Log("[RestoreMenuSelection] SKIP: already viewing this exact remote conversation");
+            SelectMenuItem(replacementSelection, suppressNavigation: true);
+            return;
+        }
+
         SelectMenuItem(replacementSelection, suppressNavigation: true);
 
         // Startup restore needs to drive the real content switch, not just the tree selection.

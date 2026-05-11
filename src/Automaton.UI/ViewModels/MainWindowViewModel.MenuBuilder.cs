@@ -74,36 +74,33 @@ public partial class MainWindowViewModel
             deviceMenuItems.Add(deviceMenuItem);
         }
 
-        // Suppress all navigation during the entire rebuild + restore sequence.
-        // Replacing the collection causes the TreeView to deselect the current item
-        // and potentially auto-select a different node. Any SelectedItem change would
-        // fire OnSelectedMenuItemChanged → HandleSelectedMenuItemChangedAsync which
-        // navigates away from the user's active conversation.
+        // Suppress navigation during collection replacement only. The TreeView fires
+        // SelectedItem changes when old items are removed; we don't want those to
+        // trigger HandleSelectedMenuItemChangedAsync → navigation away.
         _suppressNavigationSelection++;
         try
         {
             _devicesMenuItem.Children.ReplaceAll(deviceMenuItems);
             SyncMenuItemProcessingStates();
-
-            // Restore the selection if the user was viewing a device-related item.
-            var isDeviceRelatedSelection = selectedViewType is "Device" or "DeviceDetails" or "DeviceInfo" or "RemoteConversation";
-            if (isDeviceRelatedSelection)
-            {
-                var replacementSelection = FindMenuItemForSelection(selectedMenuItemKey, selectedViewType, selectedProjectId, selectedThreadId);
-                if (replacementSelection != null)
-                {
-                    ExpandSelectionPath(replacementSelection);
-                    SelectedMenuItem = replacementSelection;
-                    foreach (var menuItem in EnumerateMenuItems(MenuItems).ToList())
-                    {
-                        menuItem.IsSelected = ReferenceEquals(menuItem, replacementSelection);
-                    }
-                }
-            }
         }
         finally
         {
             _suppressNavigationSelection--;
+        }
+
+        // Restore selection deferred via Post so the TreeView processes the new
+        // collection before we set SelectedMenuItem. Without the deferral the
+        // TreeView may override our SelectedItem with its own auto-selection.
+        var isDeviceRelatedSelection = selectedViewType is "Device" or "DeviceDetails" or "DeviceInfo" or "RemoteConversation";
+        if (isDeviceRelatedSelection)
+        {
+            var replacementSelection = FindMenuItemForSelection(selectedMenuItemKey, selectedViewType, selectedProjectId, selectedThreadId);
+            if (replacementSelection != null)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    SelectMenuItem(replacementSelection, suppressNavigation: true),
+                    Avalonia.Threading.DispatcherPriority.Background);
+            }
         }
         AutomatonDebug.Log($"[TREEREMOTE] RebuildDevicesMenu: EXIT - created {deviceMenuItems.Count} device menu items");
     }

@@ -311,6 +311,9 @@ public sealed class ConversationUpdatedBody
 
     [JsonPropertyName("isStreamingFinal")]
     public bool? IsStreamingFinal { get; set; }
+
+    [JsonPropertyName("userMessage")]
+    public string? UserMessage { get; set; }
 }
 
 // Tree operation body classes

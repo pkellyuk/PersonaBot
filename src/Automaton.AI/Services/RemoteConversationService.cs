@@ -242,7 +242,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                                     if (streamingMessageId == null && persistence != null)
                                     {
                                         streamingMessageId = Guid.NewGuid().ToString();
-                                        streamingState = persistence.BeginStreamingAsync(streamingMessageId, "assistant");
+                                        streamingState = persistence.BeginStreamingAsync(streamingMessageId, "assistant", userMessage.Trim());
                                         if (streamingState == null)
                                         {
                                             AutomatonDebug.LogError($"RemoteConversationService: Failed to create streaming placeholder");

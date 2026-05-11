@@ -211,7 +211,8 @@ public sealed record ConversationStreamingEventInfo(
     string Role,
     string Content,
     string Delta,
-    bool IsFinal);
+    bool IsFinal,
+    string? UserMessage = null);
 
 public sealed record ConversationGenerationStatusEventInfo(
     string StateId,

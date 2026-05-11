@@ -294,7 +294,8 @@ public partial class MainWindowViewModel
                 envelope.StreamingRole ?? "assistant",
                 envelope.StreamingContent ?? string.Empty,
                 envelope.StreamingDelta ?? string.Empty,
-                envelope.IsStreamingFinal ?? false);
+                envelope.IsStreamingFinal ?? false,
+                envelope.UserMessage);
 
             Dispatcher.UIThread.Post(() => ApplyStreamingConversationUpdateToCurrentLocalSession(info));
         }

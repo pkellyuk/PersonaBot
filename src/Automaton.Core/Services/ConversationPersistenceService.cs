@@ -581,6 +581,7 @@ public class ConversationPersistenceService
         public string Role { get; set; } = string.Empty;
         public string Content { get; set; } = string.Empty;
         public int SaveCounter { get; set; } = 0;
+        public string? UserMessage { get; set; }
     }
 
     /// <summary>
@@ -589,8 +590,9 @@ public class ConversationPersistenceService
     /// </summary>
     /// <param name="messageId">Unique ID for this streaming message</param>
     /// <param name="role">Message role (usually "assistant")</param>
+    /// <param name="userMessage">The user message that triggered this streaming response (for broadcast to remote viewers)</param>
     /// <returns>Streaming state tracker, or null on failure</returns>
-    public StreamingMessageState? BeginStreamingAsync(string messageId, string role)
+    public StreamingMessageState? BeginStreamingAsync(string messageId, string role, string? userMessage = null)
     {
         AutomatonDebug.Log($"ConversationPersistenceService.BeginStreamingAsync: Entry - messageId={messageId}, role={role}");
 
@@ -616,7 +618,8 @@ public class ConversationPersistenceService
                 MessageId = messageId,
                 Role = role,
                 Content = string.Empty,
-                SaveCounter = 0
+                SaveCounter = 0,
+                UserMessage = userMessage
             };
 
             AutomatonDebug.Log($"ConversationPersistenceService.BeginStreamingAsync: Created placeholder for messageId={messageId}");
@@ -678,7 +681,8 @@ public class ConversationPersistenceService
                 streamingState.Role,
                 streamingState.Content,
                 chunk,
-                IsFinal: false));
+                IsFinal: false,
+                streamingState.UserMessage));
             return true;
         }
         catch (Exception ex)
@@ -727,7 +731,8 @@ public class ConversationPersistenceService
                 streamingState.Role,
                 finalContent,
                 string.Empty,
-                IsFinal: true));
+                IsFinal: true,
+                streamingState.UserMessage));
             return true;
         }
         catch (Exception ex)

@@ -1581,7 +1581,8 @@ public sealed class RemoteSessionService
                             StreamingRole = body.StreamingRole,
                             StreamingContent = body.StreamingContent,
                             StreamingDelta = body.StreamingDelta,
-                            IsStreamingFinal = body.IsStreamingFinal
+                            IsStreamingFinal = body.IsStreamingFinal,
+                            UserMessage = body.UserMessage
                         });
                     }
 
@@ -1707,6 +1708,7 @@ public sealed class RemoteSessionService
                 StreamingContent = info.Content,
                 StreamingDelta = info.Delta,
                 IsStreamingFinal = info.IsFinal,
+                UserMessage = info.UserMessage,
                 // IMPORTANT: Do NOT set IsProcessing here.  Streaming finalisation
                 // only means the current LLM text-chunk is done; the conversation
                 // turn may still have tool calls and follow-up rounds pending.

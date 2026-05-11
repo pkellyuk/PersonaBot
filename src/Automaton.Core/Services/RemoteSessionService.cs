@@ -2532,7 +2532,7 @@ public sealed class RemoteSessionService
         AutomatonDebug.Log($"[REMOTESESSION] HandleGetTree: currentRevision={currentRevision}, ifGreaterThan={body?.IfRevisionGreaterThan ?? 0}");
         
         // Return empty response if revision hasn't changed (client already has latest)
-        if (body?.IfRevisionGreaterThan >= currentRevision)
+        if (body?.IfRevisionGreaterThan > currentRevision)
         {
             AutomatonDebug.Log("[REMOTESESSION] HandleGetTree: returning empty (revision not changed)");
             EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(

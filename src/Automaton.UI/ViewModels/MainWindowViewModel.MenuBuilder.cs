@@ -74,7 +74,18 @@ public partial class MainWindowViewModel
             deviceMenuItems.Add(deviceMenuItem);
         }
 
-        _devicesMenuItem.Children.ReplaceAll(deviceMenuItems);
+        // Suppress navigation during collection replacement. The TreeView may fire
+        // SelectedItem changes when old items are removed, causing unwanted jumps
+        // to a different node before we restore the intended selection below.
+        _suppressNavigationSelection = true;
+        try
+        {
+            _devicesMenuItem.Children.ReplaceAll(deviceMenuItems);
+        }
+        finally
+        {
+            _suppressNavigationSelection = false;
+        }
         SyncMenuItemProcessingStates();
         AutomatonDebug.Log($"[TREEREMOTE] RebuildDevicesMenu: EXIT - created {deviceMenuItems.Count} device menu items");
 
@@ -151,7 +162,17 @@ public partial class MainWindowViewModel
             existingProjectMenuItem.Project!.IsExpanded = existingProjectMenuItem.IsExpanded;
         }
 
-        _projectsMenuItem.Children.Clear();
+        // Suppress navigation during collection clear+rebuild to avoid the TreeView
+        // auto-selecting a different node before we restore the intended selection.
+        _suppressNavigationSelection = true;
+        try
+        {
+            _projectsMenuItem.Children.Clear();
+        }
+        finally
+        {
+            _suppressNavigationSelection = false;
+        }
 
         foreach (var project in ProjectsViewModel.Projects.ToList())
         {

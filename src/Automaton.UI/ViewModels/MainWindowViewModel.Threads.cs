@@ -301,7 +301,7 @@ public partial class MainWindowViewModel
                 return false;
             }
 
-            if (!forceRefresh && session.IsLoaded && !session.IsRemoteConversation)
+            if (!forceRefresh && session.IsLoaded)
             {
                 return true;
             }

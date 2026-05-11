@@ -1412,7 +1412,7 @@ public sealed class RemoteSessionService
 
     public void HandleInboundEnvelope(ConnectionEnvelope envelope)
     {
-        AutomatonDebug.Log($"[INBOUNDMESSAGE][{Environment.MachineName}] RemoteSessionService.HandleInboundEnvelope: Entry - type={envelope?.Type}, id={envelope?.Id} msg={envelope?.Body.ToString()}");
+        AutomatonDebug.Log($"[INBOUNDMESSAGE][{Environment.MachineName}] RemoteSessionService.HandleInboundEnvelope: Entry - type={envelope?.Type}, id={envelope?.Id} target={envelope?.TargetDeviceId} source={envelope?.SourceDeviceId}");
         switch (envelope?.Type)
         {
             case ConnectionMessageTypes.TreeSnapshot:

@@ -284,7 +284,11 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                     or ConnectionMessageTypes.GoalMove
                     or ConnectionMessageTypes.GoalSnapshot
                     or ConnectionMessageTypes.ProviderShare
-                    or ConnectionMessageTypes.ProviderShareResult)
+                    or ConnectionMessageTypes.ProviderShareResult
+                    or ConnectionMessageTypes.GetTree
+                    or ConnectionMessageTypes.TreeResponse
+                    or ConnectionMessageTypes.GetConversation
+                    or ConnectionMessageTypes.ConversationResponse)
                 {
                     await RouteEnvelopeAsync(envelope, cancellationToken);
                 }

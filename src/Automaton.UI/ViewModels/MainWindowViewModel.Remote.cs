@@ -356,11 +356,16 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
             _remoteStreamingMessageId ??= messageId;
 
             // Find the matching message in the envelope to get message parts (reasoning, tool calls, etc.)
-            var envelopeMessage = messages?.FirstOrDefault(m => 
-                string.Equals(m.Id, messageId, StringComparison.Ordinal) ||
-                (m.Role == "assistant" && string.Equals(NormalizeMessageContent(m.Content), NormalizeMessageContent(content ?? string.Empty), StringComparison.Ordinal)));
+            // Only use AppendAssistantMessageContent if content does NOT already contain complete  blocks
+            // (if  is present, content is already complete and should be set directly)
+            var contentHasThinkBlocks = content?.Contains("", StringComparison.Ordinal) == true;
+            var envelopeMessage = !contentHasThinkBlocks
+                ? messages?.FirstOrDefault(m =>
+                    string.Equals(m.Id, messageId, StringComparison.Ordinal) ||
+                    (m.Role == "assistant" && string.Equals(NormalizeMessageContent(m.Content), NormalizeMessageContent(content ?? string.Empty), StringComparison.Ordinal)))
+                : null;
 
-            if (envelopeMessage != null)
+            if (envelopeMessage != null && !contentHasThinkBlocks)
             {
                 // Use the unified method to handle reasoning parts, content, and tool parts
                 AppendAssistantMessageContent(assistantMessage, envelopeMessage);

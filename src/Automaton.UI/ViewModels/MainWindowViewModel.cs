@@ -2308,10 +2308,17 @@ public partial class MainWindowViewModel : ViewModelBase
     /// </summary>
     private static void AppendAssistantMessageContent(ChatMessage assistantMessage, Message message)
     {
-        // Handle reasoning parts → think blocks
-        foreach (var reasoningPart in (message.Parts ?? []).Where(part => part.Type == "reasoning" && !string.IsNullOrWhiteSpace(part.Text)))
+        // Check if content already has complete  blocks - if so, don't process reasoning parts
+        // as they would be duplicative and cause corruption
+        var contentHasThinkBlocks = message.Content?.Contains("", StringComparison.Ordinal) == true;
+
+        // Handle reasoning parts → think blocks (only if content doesn't already have them)
+        if (!contentHasThinkBlocks)
         {
-            assistantMessage.AppendThinkBlock(reasoningPart.Text!);
+            foreach (var reasoningPart in (message.Parts ?? []).Where(part => part.Type == "reasoning" && !string.IsNullOrWhiteSpace(part.Text)))
+            {
+                assistantMessage.AppendThinkBlock(reasoningPart.Text!);
+            }
         }
 
         // Handle content

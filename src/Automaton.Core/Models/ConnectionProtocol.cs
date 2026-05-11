@@ -98,6 +98,13 @@ public sealed class ConnectionEnvelope
 
     [JsonPropertyName("body")]
     public JsonElement Body { get; set; }
+
+    /// <summary>
+    /// CRC32 checksum of the body JSON for integrity verification.
+    /// Computed on send, verified on receive.
+    /// </summary>
+    [JsonPropertyName("crc")]
+    public uint Checksum { get; set; }
 }
 
 public sealed class RegisterHelloBody

@@ -20,6 +20,10 @@ public sealed class RemoteSessionService
         public bool IsStreaming { get; init; }
         public List<string> StreamingChunks { get; init; } = [];
         public bool StreamingCompleted { get; set; }
+        
+        // Sequence tracking for deduplication and ordering
+        public int LastReceivedSeq { get; set; } = -1;
+        public HashSet<int> ProcessedSequences { get; } = [];
     }
 
     private readonly object _lock = new();
@@ -1428,7 +1432,7 @@ public sealed class RemoteSessionService
                 HandleSessionInput(envelope);
                 break;
             case ConnectionMessageTypes.SessionEvent:
-                HandleSessionEvent(envelope);
+                HandleSessionEventCore(envelope);
                 break;
             case ConnectionMessageTypes.SessionCancel:
                 HandleSessionCancel(envelope);
@@ -2019,6 +2023,19 @@ public sealed class RemoteSessionService
 
     private void HandleSessionEvent(ConnectionEnvelope envelope)
     {
+        try
+        {
+            HandleSessionEventCore(envelope);
+        }
+        catch (InvalidOperationException ex)
+        {
+            AutomatonDebug.LogError($"[RemoteSessionService] Streaming sequence error: {ex.Message}");
+            throw;
+        }
+    }
+
+    private void HandleSessionEventCore(ConnectionEnvelope envelope)
+    {
         var body = ConnectionMessageSerializer.DeserializeBody<SessionEventBody>(envelope);
         if (body == null)
         {
@@ -2115,9 +2132,46 @@ public sealed class RemoteSessionService
             {
                 try
                 {
+                    // Validate sequence number for deduplication and ordering
+                    var seq = body.Seq;
+                    if (seq >= 0)
+                    {
+                        lock (pendingQuery)
+                        {
+                            // Skip if already processed (duplicate)
+                            if (pendingQuery.ProcessedSequences.Contains(seq))
+                            {
+                                AutomatonDebug.LogError($"[RemoteSessionService] DUPLICATE: seq={seq}, last={pendingQuery.LastReceivedSeq}, processed count={pendingQuery.ProcessedSequences.Count}");
+                                throw new InvalidOperationException($"Duplicate streaming chunk detected: seq={seq}");
+                            }
+                            
+                            // Skip if sequence is behind last received (out of order, likely due to retransmit)
+                            if (seq < pendingQuery.LastReceivedSeq)
+                            {
+                                AutomatonDebug.LogError($"[RemoteSessionService] OUT_OF_ORDER: seq={seq}, last={pendingQuery.LastReceivedSeq}, gap={pendingQuery.LastReceivedSeq - seq}");
+                                throw new InvalidOperationException($"Out-of-order streaming chunk detected: seq={seq}, last received={pendingQuery.LastReceivedSeq}");
+                            }
+                            
+                            // Check for gaps (missed sequences)
+                            if (pendingQuery.LastReceivedSeq >= 0 && seq > pendingQuery.LastReceivedSeq + 1)
+                            {
+                                AutomatonDebug.LogError($"[RemoteSessionService] GAP: seq={seq}, last={pendingQuery.LastReceivedSeq}, missing={seq - pendingQuery.LastReceivedSeq - 1}");
+                                throw new InvalidOperationException($"Missing streaming chunks detected: expected seq={pendingQuery.LastReceivedSeq + 1}, got seq={seq}");
+                            }
+                            
+                            // Mark as processed
+                            pendingQuery.ProcessedSequences.Add(seq);
+                            pendingQuery.LastReceivedSeq = seq;
+                        }
+                    }
+                    
                     var decodedChunk = Encoding.UTF8.GetString(Convert.FromBase64String(body.Chunk));
                     pendingQuery.OnChunk(decodedChunk);
                     pendingQuery.StreamingChunks.Add(body.Chunk);
+                }
+                catch (InvalidOperationException)
+                {
+                    throw; // Re-throw our own exceptions
                 }
                 catch (Exception ex)
                 {

@@ -25,6 +25,7 @@ public static class ConnectionMessageSerializer
 
     public static ConnectionEnvelope CreateEnvelope<TBody>(string type, string sourceDeviceId, TBody body, string? targetDeviceId = null, string? replyTo = null, string? envelopeId = null)
     {
+        var bodyElement = JsonSerializer.SerializeToElement(body, JsonOptions);
         return new ConnectionEnvelope
         {
             Type = type,
@@ -33,7 +34,8 @@ public static class ConnectionMessageSerializer
             TargetDeviceId = targetDeviceId,
             ReplyTo = replyTo,
             TsUtc = DateTime.UtcNow,
-            Body = JsonSerializer.SerializeToElement(body, JsonOptions)
+            Body = bodyElement,
+            Checksum = Crc32.Compute(bodyElement)
         };
     }
 
@@ -54,6 +56,21 @@ public static class ConnectionMessageSerializer
     {
         AutomatonDebug.Log("ConnectionMessageSerializer.DeserializeEnvelope: Entry");
         var result = JsonSerializer.Deserialize<ConnectionEnvelope>(json, JsonOptions);
+        
+        // Verify checksum on receive
+        if (result != null && result.Body.ValueKind != JsonValueKind.Undefined && result.Checksum != 0)
+        {
+            try
+            {
+                Crc32.Verify(result.Body, result.Checksum);
+            }
+            catch (InvalidOperationException ex)
+            {
+                AutomatonDebug.LogError($"[DeserializeEnvelope] Checksum verification failed for envelope {result?.Id}: {ex.Message}");
+                throw;
+            }
+        }
+        
         AutomatonDebug.Log($"ConnectionMessageSerializer.DeserializeEnvelope: Exiting - type={result?.Type}, id={result?.Id}");
         return result;
     }

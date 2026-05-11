@@ -14,7 +14,7 @@ public sealed class RemoteSessionService
         public required TaskCompletionSource<RemoteCommandResult> Completion { get; init; }
         public bool RecordInSession { get; init; }
         public Action<string>? OnChunk { get; init; }
-        public Action<SessionEventBody>? OnEvent { get; init; }
+        public Action<RemoteConversationStreamEvent>? OnStreamEvent { get; init; }
         public bool IsStreaming { get; init; }
         public List<string> StreamingChunks { get; init; } = [];
         public bool StreamingCompleted { get; set; }
@@ -341,7 +341,7 @@ public sealed class RemoteSessionService
         string remoteDeviceName,
         SessionInputBody input,
         Action<string>? onTextDelta,
-        Action<SessionEventBody>? onEvent = null,
+        Action<RemoteConversationStreamEvent>? onStreamEvent = null,
         bool recordInSession = false,
         CancellationToken cancellationToken = default)
     {
@@ -366,11 +366,11 @@ public sealed class RemoteSessionService
         if (string.Equals(remoteDeviceId, identity.DeviceId, StringComparison.Ordinal))
         {
             // Local loopback - use streaming
-            return await ExecuteConversationSendStreamingAsync(input, onTextDelta, onEvent, null, cancellationToken).ConfigureAwait(false);
+            return await ExecuteConversationSendStreamingAsync(input, onTextDelta, onStreamEvent, null, cancellationToken).ConfigureAwait(false);
         }
 
         // For remote devices, use streaming via SessionEvent chunks
-        return await QueryWithStreamingAsync(remoteDeviceId, remoteDeviceName, input, onTextDelta, onEvent, recordInSession, cancellationToken).ConfigureAwait(false);
+        return await QueryWithStreamingAsync(remoteDeviceId, remoteDeviceName, input, onTextDelta, onStreamEvent, recordInSession, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<RemoteCommandResult> QueryWithStreamingAsync(
@@ -378,7 +378,7 @@ public sealed class RemoteSessionService
         string remoteDeviceName,
         SessionInputBody input,
         Action<string>? onTextDelta,
-        Action<SessionEventBody>? onEvent,
+        Action<RemoteConversationStreamEvent>? onStreamEvent,
         bool recordInSession = false,
         CancellationToken cancellationToken = default)
     {
@@ -430,7 +430,7 @@ public sealed class RemoteSessionService
                 Completion = completion,
                 RecordInSession = recordInSession,
                 OnChunk = onTextDelta,
-                OnEvent = onEvent,
+                OnStreamEvent = onStreamEvent,
                 IsStreaming = true
             };
         }
@@ -875,10 +875,63 @@ public sealed class RemoteSessionService
         return _serviceProvider?.GetService(typeof(IConfigService)) as IConfigService;
     }
 
+    /// <summary>
+    /// Converts a RemoteConversationStreamEvent to SessionEventBody for protocol transmission.
+    /// This is only needed when sending events over the wire to a remote viewer.
+    /// </summary>
+    private static SessionEventBody? ConvertStreamEventToSessionEvent(RemoteConversationStreamEvent streamEvent)
+    {
+        if (streamEvent == null || string.IsNullOrWhiteSpace(streamEvent.Kind))
+        {
+            return null;
+        }
+
+        return streamEvent.Kind switch
+        {
+            "compaction_started" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "compaction_started",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "compaction_completed" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "compaction_completed",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "tool_call_started" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "tool_call_started",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "tool_call_completed" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "tool_call_completed",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "tool_call_failed" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "tool_call_failed",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            "assistant_response_rejected" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "assistant_response_rejected",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
+            _ => null
+        };
+    }
+
     private async Task<RemoteCommandResult> ExecuteConversationSendStreamingAsync(
         SessionInputBody input,
         Action<string>? onTextDelta,
-        Action<SessionEventBody>? onEvent,
+        Action<RemoteConversationStreamEvent>? onStreamEvent,
         Func<PermissionRequest, Task>? askPermission,
         CancellationToken cancellationToken)
     {
@@ -933,14 +986,7 @@ public sealed class RemoteSessionService
                 fallbackWorkingDirectory,
                 input.UserMessage,
                 onTextDelta: onTextDelta,
-                onStreamEvent: streamEvent =>
-                {
-                    var sessionEvent = CreateSessionEventFromStreamEvent(streamEvent);
-                    if (sessionEvent != null)
-                    {
-                        onEvent?.Invoke(sessionEvent);
-                    }
-                },
+                onStreamEvent: onStreamEvent,
                 askPermission: askPermission,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -1018,55 +1064,6 @@ public sealed class RemoteSessionService
         {
             throw new UnauthorizedAccessException($"Permission denied for {request.Permission}");
         }
-    }
-
-    private static SessionEventBody? CreateSessionEventFromStreamEvent(RemoteConversationStreamEvent? streamEvent)
-    {
-        if (streamEvent == null || string.IsNullOrWhiteSpace(streamEvent.Kind))
-        {
-            return null;
-        }
-
-        return streamEvent.Kind switch
-        {
-            "compaction_started" => new SessionEventBody
-            {
-                Kind = "output",
-                Stream = "compaction_started",
-                Chunk = JsonSerializer.Serialize(streamEvent)
-            },
-            "compaction_completed" => new SessionEventBody
-            {
-                Kind = "output",
-                Stream = "compaction_completed",
-                Chunk = JsonSerializer.Serialize(streamEvent)
-            },
-            "tool_call_started" => new SessionEventBody
-            {
-                Kind = "output",
-                Stream = "tool_call_started",
-                Chunk = JsonSerializer.Serialize(streamEvent)
-            },
-            "tool_call_completed" => new SessionEventBody
-            {
-                Kind = "output",
-                Stream = "tool_call_completed",
-                Chunk = JsonSerializer.Serialize(streamEvent)
-            },
-            "tool_call_failed" => new SessionEventBody
-            {
-                Kind = "output",
-                Stream = "tool_call_failed",
-                Chunk = JsonSerializer.Serialize(streamEvent)
-            },
-            "assistant_response_rejected" => new SessionEventBody
-            {
-                Kind = "output",
-                Stream = "assistant_response_rejected",
-                Chunk = JsonSerializer.Serialize(streamEvent)
-            },
-            _ => null
-        };
     }
 
     private Task<RemoteCommandResult> ExecuteConversationGetAsync(SessionInputBody input)
@@ -1851,20 +1848,19 @@ public sealed class RemoteSessionService
                             targetDeviceId: envelope.SourceDeviceId,
                             replyTo: envelope.Id));
                     },
-                    sessionEvent =>
+                    streamEvent =>
                     {
-                        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-                            ConnectionMessageTypes.SessionEvent,
-                            identity.DeviceId,
-                            new SessionEventBody
-                            {
-                                Kind = sessionEvent.Kind,
-                                Stream = sessionEvent.Stream,
-                                Chunk = sessionEvent.Chunk,
-                                Seq = NextSequence(envelope.SourceDeviceId)
-                            },
-                            targetDeviceId: envelope.SourceDeviceId,
-                            replyTo: envelope.Id));
+                        // Convert RemoteConversationStreamEvent back to SessionEventBody for protocol
+                        var sessionEvent = ConvertStreamEventToSessionEvent(streamEvent);
+                        if (sessionEvent != null)
+                        {
+                            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                                ConnectionMessageTypes.SessionEvent,
+                                identity.DeviceId,
+                                sessionEvent,
+                                targetDeviceId: envelope.SourceDeviceId,
+                                replyTo: envelope.Id));
+                        }
                     },
                     request => RequestPermissionFromRemoteAsync(
                         envelope.SourceDeviceId,
@@ -2091,15 +2087,20 @@ public sealed class RemoteSessionService
 
         if (pendingQuery != null)
         {
-            if (pendingQuery.IsStreaming && pendingQuery.OnEvent != null)
+            // For streaming queries, call OnStreamEvent for structured events
+            if (pendingQuery.IsStreaming && pendingQuery.OnStreamEvent != null)
             {
                 try
                 {
-                    pendingQuery.OnEvent(body);
+                    var streamEvent = JsonSerializer.Deserialize<RemoteConversationStreamEvent>(body.Chunk ?? "{}");
+                    if (streamEvent != null)
+                    {
+                        pendingQuery.OnStreamEvent(streamEvent);
+                    }
                 }
                 catch (Exception ex)
                 {
-                    AutomatonDebug.LogError($"[RemoteSessionService] Error in OnEvent callback: {ex.Message}");
+                    AutomatonDebug.LogError($"[RemoteSessionService] Error in OnStreamEvent callback: {ex.Message}");
                 }
             }
 

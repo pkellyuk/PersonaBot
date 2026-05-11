@@ -591,53 +591,86 @@ public partial class MainWindowViewModel
                             OnRequestScrollToBottom();
                         }
                     }),
-                    onEvent: sessionEvent =>
+                    onStreamEvent: streamEvent =>
                     {
-                        AutomatonDebug.Log("[SESSIONEVENT]: Processing Event: " + sessionEvent.Stream);
-                        if (string.Equals(sessionEvent.Stream, "permission_request", StringComparison.OrdinalIgnoreCase))
+                        AutomatonDebug.Log("[STREAM_EVENT]: Processing: " + streamEvent.Kind);
+                        
+                        switch (streamEvent.Kind)
                         {
-                            _ = HandleRemotePermissionRequestAsync(target.DeviceId, sessionEvent);
-                            return;
+                            case "compaction_started":
+                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                                {
+                                    BeginCompactionNotificationDialog();
+                                });
+                                break;
+
+                            case "compaction_completed":
+                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                                {
+                                    ShowCompactionNotificationDialog(
+                                        streamEvent.EstimatedTokens ?? 0,
+                                        streamEvent.TriggerTokens ?? 0);
+                                });
+                                break;
+
+                            case "tool_call_started":
+                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                                {
+                                    var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
+                                    assistantMessage.AddToolEntry(CreateToolCallActivityEntry(
+                                        streamEvent.ToolName ?? "unknown",
+                                        streamEvent.ToolArguments));
+                                    
+                                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                                    {
+                                        OnRequestScrollToBottom();
+                                    }
+                                });
+                                break;
+
+                            case "tool_call_completed" when streamEvent.ToolResult != null:
+                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                                {
+                                    var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
+                                    assistantMessage.AddToolEntry(CreateToolResultActivityEntry(
+                                        streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
+                                        streamEvent.ToolResult));
+                                    
+                                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                                    {
+                                        OnRequestScrollToBottom();
+                                    }
+                                });
+                                break;
+
+                            case "tool_call_failed":
+                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                                {
+                                    var toolName = string.IsNullOrWhiteSpace(streamEvent.ToolName) ? "unknown" : streamEvent.ToolName;
+                                    var errorMessage = string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                                        ? $"Tool error: {toolName}"
+                                        : $"Tool error: {toolName}: {streamEvent.ErrorMessage}";
+                                    session.Messages.Add(ChatMessage.ErrorMessage(errorMessage));
+                                    
+                                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                                    {
+                                        OnRequestScrollToBottom();
+                                    }
+                                });
+                                break;
+
+                            case "assistant_response_rejected":
+                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                                {
+                                    RemoveRejectedStreamingAssistantUiMessage(session, bufferedAssistantText, ref streamingMessage);
+                                    
+                                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                                    {
+                                        OnRequestScrollToBottom();
+                                    }
+                                });
+                                break;
                         }
-
-                        if (string.Equals(sessionEvent.Stream, "compaction_started", StringComparison.OrdinalIgnoreCase))
-                        {
-                            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                            {
-                                BeginCompactionNotificationDialog();
-                            });
-                            return;
-                        }
-
-                        if (string.Equals(sessionEvent.Stream, "compaction_completed", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var streamEvent = JsonSerializer.Deserialize<RemoteConversationStreamEvent>(sessionEvent.Chunk ?? "{}");
-                            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                            {
-                                ShowCompactionNotificationDialog(
-                                    streamEvent?.EstimatedTokens ?? 0,
-                                    streamEvent?.TriggerTokens ?? 0);
-                            });
-                            return;
-                        }
-
-                        if (!string.Equals(sessionEvent.Kind, "output", StringComparison.OrdinalIgnoreCase) ||
-                            string.IsNullOrWhiteSpace(sessionEvent.Stream) ||
-                            (!sessionEvent.Stream.StartsWith("tool_call_", StringComparison.OrdinalIgnoreCase) &&
-                             !string.Equals(sessionEvent.Stream, "assistant_response_rejected", StringComparison.OrdinalIgnoreCase)))
-                        {
-                            return;
-                        }
-
-                        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                        {
-                            ApplyRemoteStreamingSessionEvent(session, sessionEvent, bufferedAssistantText, ref streamingMessage);
-
-                            if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-                            {
-                                OnRequestScrollToBottom();
-                            }
-                        });
                     },
                     recordInSession: false,
                     cancellationToken: cancellationTokenSource.Token);
@@ -1215,77 +1248,4 @@ public partial class MainWindowViewModel
             messages.Add(assistant);
             return assistant;
         }
-
-        private void ApplyRemoteStreamingSessionEvent(
-            ChatSessionState session,
-            SessionEventBody sessionEvent,
-            StringBuilder bufferedAssistantText,
-            ref ChatMessage? streamingMessage)
-        {
-            if (string.IsNullOrWhiteSpace(sessionEvent.Chunk))
-            {
-                return;
-            }
-
-            RemoteConversationStreamEvent? streamEvent;
-            try
-            {
-                streamEvent = JsonSerializer.Deserialize<RemoteConversationStreamEvent>(sessionEvent.Chunk);
-            }
-            catch (JsonException)
-            {
-                return;
-            }
-
-            if (streamEvent == null)
-            {
-                return;
-            }
-
-            switch (sessionEvent.Stream)
-            {
-                case "compaction_started":
-                    if (ReferenceEquals(session, _currentChatSession))
-                    {
-                        BeginCompactionNotificationDialog();
-                    }
-                    break;
-
-                case "compaction_completed":
-                    if (ReferenceEquals(session, _currentChatSession))
-                    {
-                        ShowCompactionNotificationDialog(
-                            streamEvent.EstimatedTokens ?? 0,
-                            streamEvent.TriggerTokens ?? 0);
-                    }
-                    break;
-
-                case "tool_call_started":
-                    var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
-                    assistantMessage.AddToolEntry(CreateToolCallActivityEntry(
-                        streamEvent.ToolName ?? "unknown",
-                        streamEvent.ToolArguments));
-                    break;
-
-                case "tool_call_completed" when streamEvent.ToolResult != null:
-                    assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
-                    assistantMessage.AddToolEntry(CreateToolResultActivityEntry(
-                        streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
-                        streamEvent.ToolResult));
-                    break;
-
-                case "tool_call_failed":
-                    var toolName = string.IsNullOrWhiteSpace(streamEvent.ToolName) ? "unknown" : streamEvent.ToolName;
-                    var errorMessage = string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
-                        ? $"Tool error: {toolName}"
-                        : $"Tool error: {toolName}: {streamEvent.ErrorMessage}";
-                    session.Messages.Add(ChatMessage.ErrorMessage(errorMessage));
-                    break;
-
-                case "assistant_response_rejected":
-                    RemoveRejectedStreamingAssistantUiMessage(session, bufferedAssistantText, ref streamingMessage);
-                    break;
-            }
-        }
-
 }

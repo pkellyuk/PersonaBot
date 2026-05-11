@@ -231,6 +231,11 @@ public partial class MainWindowViewModel
                         : envelope.StatusText;
                     UpdateSessionStatus(session, statusText, envelope.IsProcessing ?? false);
                 }, Avalonia.Threading.DispatcherPriority.Background);
+
+                if (envelope.IsProcessing == false)
+                {
+                    _ = RefreshRemoteConversationAfterIdleAsync(session);
+                }
             }
 
             // Apply message updates if any
@@ -316,8 +321,45 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
         private void ApplyRemoteStreamingUpdate(ChatSessionState session, string messageId, string? role, string? delta, string? content, bool? isFinal)
         {
             // Apply streaming delta to the current remote session
+            if (_remoteStreamingMessage != null &&
+                (!string.Equals(_remoteStreamingMessageId, messageId, StringComparison.Ordinal) ||
+                 !ReferenceEquals(session.Messages.LastOrDefault(), _remoteStreamingMessage)))
+            {
+                _remoteStreamingMessage.IsStreaming = false;
+                _remoteStreamingMessage = null;
+                _remoteStreamingMessageId = null;
+            }
+
+            if (_remoteStreamingMessage == null &&
+                !string.IsNullOrWhiteSpace(content) &&
+                session.Messages.LastOrDefault() is { Kind: ChatMessage.ChatMessageKind.Assistant } lastAssistantMessage &&
+                string.Equals(NormalizeMessageContent(lastAssistantMessage.Content), NormalizeMessageContent(content), StringComparison.Ordinal))
+            {
+                lastAssistantMessage.IsStreaming = isFinal != true;
+                if (isFinal == true)
+                {
+                    _remoteStreamingMessageId = null;
+                }
+
+                return;
+            }
+
             var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref _remoteStreamingMessage);
             _remoteStreamingMessage ??= assistantMessage;
+            _remoteStreamingMessageId ??= messageId;
+
+            if (!string.IsNullOrWhiteSpace(content))
+            {
+                assistantMessage.FlushStreamingContent();
+                if (!string.Equals(assistantMessage.Content, content, StringComparison.Ordinal))
+                {
+                    assistantMessage.Content = content;
+                }
+            }
+            else if (!string.IsNullOrEmpty(delta))
+            {
+                assistantMessage.AppendStreamingContent(delta);
+            }
 
             if (isFinal == true)
             {
@@ -325,17 +367,9 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
                 if (_remoteStreamingMessage != null)
                 {
                     _remoteStreamingMessage.IsStreaming = false;
-                    if (!string.IsNullOrWhiteSpace(content))
-                    {
-                        _remoteStreamingMessage.Content = content;
-                    }
                 }
                 _remoteStreamingMessage = null;
-            }
-            else if (!string.IsNullOrEmpty(delta))
-            {
-                // Append delta
-                assistantMessage.AppendStreamingContent(delta);
+                _remoteStreamingMessageId = null;
             }
 
             if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
@@ -344,7 +378,26 @@ private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpd
             }
         }
 
+        private async Task RefreshRemoteConversationAfterIdleAsync(ChatSessionState session)
+        {
+            try
+            {
+                await LoadConversationTranscriptAsync(
+                    session,
+                    GetConversationDisplayName(session),
+                    silent: true,
+                    forceRefresh: true,
+                    suppressLoadingDialog: true,
+                    preserveVisibleMessages: true);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"[CONV_UPDATED] Idle transcript refresh failed: {ex.Message}");
+            }
+        }
+
         // Field to track remote streaming message (separate from local streaming)
         private ChatMessage? _remoteStreamingMessage;
+        private string? _remoteStreamingMessageId;
 
 }

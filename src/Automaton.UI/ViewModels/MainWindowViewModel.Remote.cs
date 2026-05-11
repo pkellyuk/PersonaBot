@@ -98,9 +98,42 @@ public partial class MainWindowViewModel
             }
         }
 
-        private void OnTreeResponseReceived(object? sender, TreeResponseEnvelope envelope)
+        // Debounced menu rebuild to avoid excessive rebuilds during rapid tree updates
+    private CancellationTokenSource? _menuRebuildDebounceCts;
+    private const int MenuRebuildDebounceMs = 500;
+
+    private void RebuildDevicesMenuDebounced()
+    {
+        _menuRebuildDebounceCts?.Cancel();
+        _menuRebuildDebounceCts = new CancellationTokenSource();
+        var token = _menuRebuildDebounceCts.Token;
+
+        Task.Run(async () =>
         {
-            AutomatonDebug.Log($"[TREE_RESPONSE] OnTreeResponseReceived: sourceDeviceId={envelope.SourceDeviceId}, revision={envelope.Revision}, isEmpty={envelope.IsEmpty}");
+            try
+            {
+                await Task.Delay(MenuRebuildDebounceMs, token);
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    RebuildDevicesMenu();
+                    AutomatonDebug.Log("[TREE_RESPONSE] Menu rebuilt after debounce");
+                });
+            }
+            catch (TaskCanceledException)
+            {
+                // Expected when debounce is reset
+            }
+        }, token);
+    }
+
+    private void OnTreeResponseReceived(object? sender, TreeResponseEnvelope envelope)
+    {
+        AutomatonDebug.Log($"[TREE_RESPONSE] OnTreeResponseReceived: sourceDeviceId={envelope.SourceDeviceId}, revision={envelope.Revision}, isEmpty={envelope.IsEmpty}");
 
             if (envelope.IsEmpty)
             {
@@ -140,7 +173,7 @@ public partial class MainWindowViewModel
             {
                 _remoteDeviceProjects[envelope.SourceDeviceId] = projects;
                 _remoteDeviceThreads[envelope.SourceDeviceId] = threads;
-                RefreshActiveRemoteProjectBrowser();
+                RebuildDevicesMenuDebounced();
                 AutomatonDebug.Log($"[TREE_RESPONSE] Applied tree update: {projects.Count} projects, {threads.Count} threads");
             }, Avalonia.Threading.DispatcherPriority.Background);
         }

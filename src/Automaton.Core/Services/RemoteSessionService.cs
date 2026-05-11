@@ -66,6 +66,10 @@ public sealed class RemoteSessionService
     public event EventHandler<ProviderShareEventArgs>? ProviderShareSent;
     public event EventHandler<ProviderShareReceivedEventArgs>? ProviderShareReceived;
 
+    // Request/Response events for GET_TREE and GET_CONVERSATION
+    public event EventHandler<TreeResponseEnvelope>? TreeResponseReceived;
+    public event EventHandler<ConversationResponseEnvelope>? ConversationResponseReceived;
+
     public IReadOnlyList<RemoteDeviceSession> Sessions
     {
         get
@@ -708,6 +712,36 @@ public sealed class RemoteSessionService
             ProviderName = providerName,
             RecipientCount = 0 // The actual count would require knowing connected devices
         });
+    }
+
+    /// <summary>
+    /// Sends a GET_TREE request to a specific remote device.
+    /// The response will be received via TreeResponseReceived event.
+    /// </summary>
+    public void SendGetTreeRequest(string targetDeviceId, long ifRevisionGreaterThan = 0)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.GetTree,
+            identity.DeviceId,
+            new GetTreeBody { IfRevisionGreaterThan = ifRevisionGreaterThan },
+            targetDeviceId: targetDeviceId));
+        AutomatonDebug.Log($"[RemoteSessionService] SendGetTreeRequest: target={targetDeviceId}, ifRevisionGreaterThan={ifRevisionGreaterThan}");
+    }
+
+    /// <summary>
+    /// Sends a GET_CONVERSATION request to a specific remote device.
+    /// The response will be received via ConversationResponseReceived event.
+    /// </summary>
+    public void SendGetConversationRequest(string targetDeviceId, string stateId, long ifRevisionGreaterThan = 0)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.GetConversation,
+            identity.DeviceId,
+            new GetConversationBody { StateId = stateId, IfRevisionGreaterThan = ifRevisionGreaterThan },
+            targetDeviceId: targetDeviceId));
+        AutomatonDebug.Log($"[RemoteSessionService] SendGetConversationRequest: target={targetDeviceId}, stateId={stateId}, ifRevisionGreaterThan={ifRevisionGreaterThan}");
     }
 
     /// <summary>
@@ -1451,6 +1485,12 @@ public sealed class RemoteSessionService
             case ConnectionMessageTypes.ProviderShare:
                 HandleProviderShare(envelope);
                 break;
+            case ConnectionMessageTypes.GetTree:
+                HandleGetTree(envelope);
+                break;
+            case ConnectionMessageTypes.GetConversation:
+                HandleGetConversation(envelope);
+                break;
         }
         AutomatonDebug.Log("RemoteSessionService.HandleInboundEnvelope: Exiting");
     }
@@ -1535,6 +1575,50 @@ public sealed class RemoteSessionService
                     }
 
                     UpdateStateUpdateStatus(envelope.Id, "Processed");
+                    continue;
+                }
+
+                // Handle request/response for GET_TREE
+                if (string.Equals(envelope.Type, ConnectionMessageTypes.TreeResponse, StringComparison.Ordinal))
+                {
+                    var body = ConnectionMessageSerializer.DeserializeBody<TreeResponseBody>(envelope);
+                    if (body != null)
+                    {
+                        TreeResponseReceived?.Invoke(this, new TreeResponseEnvelope
+                        {
+                            SourceDeviceId = envelope.SourceDeviceId,
+                            Revision = body.Revision,
+                            Snapshot = body.Snapshot,
+                            IsEmpty = body.IsEmpty
+                        });
+                    }
+
+                    UpdateStateUpdateStatus(envelope.Id, "Processed");
+                    continue;
+                }
+
+                // Handle request/response for GET_CONVERSATION
+                if (string.Equals(envelope.Type, ConnectionMessageTypes.ConversationResponse, StringComparison.Ordinal))
+                {
+                    var body = ConnectionMessageSerializer.DeserializeBody<ConversationResponseBody>(envelope);
+                    if (body != null)
+                    {
+                        ConversationResponseReceived?.Invoke(this, new ConversationResponseEnvelope
+                        {
+                            SourceDeviceId = envelope.SourceDeviceId,
+                            Revision = body.Revision,
+                            StateId = body.StateId,
+                            DisplayName = body.DisplayName,
+                            LastSavedAt = body.LastSavedAt,
+                            Messages = body.Messages,
+                            IsProcessing = body.IsProcessing,
+                            StatusText = body.StatusText,
+                            IsEmpty = body.IsEmpty
+                        });
+                    }
+
+                    UpdateStateUpdateStatus(envelope.Id, "Processed");
+                    continue;
                 }
             }
         }
@@ -2438,6 +2522,117 @@ public sealed class RemoteSessionService
             new SqliteParameter("@Id", body.GoalId),
             new SqliteParameter("@ProjectId", body.ProjectId));
         SystemEvents.RaiseProjectTreeChanged();
+    }
+
+    private void HandleGetTree(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<GetTreeBody>(envelope);
+        var currentRevision = _treeSnapshotSequence;
+        
+        AutomatonDebug.Log($"[REMOTESESSION] HandleGetTree: currentRevision={currentRevision}, ifGreaterThan={body?.IfRevisionGreaterThan ?? 0}");
+        
+        // Return empty response if revision hasn't changed (client already has latest)
+        if (body?.IfRevisionGreaterThan >= currentRevision)
+        {
+            AutomatonDebug.Log("[REMOTESESSION] HandleGetTree: returning empty (revision not changed)");
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.TreeResponse,
+                _deviceIdentityService.LoadOrCreate().DeviceId,
+                new TreeResponseBody { Revision = currentRevision, Snapshot = new RemoteTreeSnapshot() },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+            return;
+        }
+
+        // Build full tree snapshot
+        var snapshot = BuildCurrentTreeSnapshot();
+        AutomatonDebug.Log($"[REMOTESESSION] HandleGetTree: returning snapshot with {snapshot.Projects.Count} projects, {snapshot.Threads.Count} threads");
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.TreeResponse,
+            _deviceIdentityService.LoadOrCreate().DeviceId,
+            new TreeResponseBody 
+            { 
+                Revision = currentRevision,
+                Snapshot = snapshot
+            },
+            targetDeviceId: envelope.SourceDeviceId,
+            replyTo: envelope.Id));
+    }
+
+    private void HandleGetConversation(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<GetConversationBody>(envelope);
+        if (body == null || string.IsNullOrWhiteSpace(body.StateId))
+        {
+            AutomatonDebug.Log("[REMOTESESSION] HandleGetConversation: missing stateId");
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.Error,
+                _deviceIdentityService.LoadOrCreate().DeviceId,
+                new ErrorBody { Message = "stateId is required" },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+            return;
+        }
+
+        AutomatonDebug.Log($"[REMOTESESSION] HandleGetConversation: stateId={body.StateId}, ifRevisionGreaterThan={body.IfRevisionGreaterThan}");
+
+        // Load conversation from disk
+        var persistence = new ConversationPersistenceService(body.StateId);
+        var state = persistence.LoadStateAsync().GetAwaiter().GetResult();
+        
+        if (state == null)
+        {
+            AutomatonDebug.Log("[REMOTESESSION] HandleGetConversation: state not found");
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.ConversationResponse,
+                _deviceIdentityService.LoadOrCreate().DeviceId,
+                new ConversationResponseBody 
+                { 
+                    StateId = body.StateId,
+                    IsEmpty = true
+                },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+            return;
+        }
+
+        // Return empty if revision hasn't changed
+        if (body.IfRevisionGreaterThan >= state.Revision)
+        {
+            AutomatonDebug.Log($"[REMOTESESSION] HandleGetConversation: revision not changed ({state.Revision} <= {body.IfRevisionGreaterThan})");
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.ConversationResponse,
+                _deviceIdentityService.LoadOrCreate().DeviceId,
+                new ConversationResponseBody 
+                { 
+                    Revision = state.Revision,
+                    StateId = body.StateId,
+                    IsEmpty = true
+                },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+            return;
+        }
+
+        // Return full conversation state
+        AutomatonDebug.Log($"[REMOTESESSION] HandleGetConversation: returning {state.Messages.Count} messages, revision={state.Revision}");
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ConversationResponse,
+            _deviceIdentityService.LoadOrCreate().DeviceId,
+            new ConversationResponseBody
+            {
+                Revision = state.Revision,
+                StateId = body.StateId,
+                DisplayName = state.DisplayName ?? body.StateId,
+                LastSavedAt = state.LastSavedAt.ToString("O"),
+                Messages = state.Messages ?? new List<Core.Interfaces.Message>(),
+                IsProcessing = state.IsProcessing,
+                StatusText = state.StatusText,
+                IsEmpty = false
+            },
+            targetDeviceId: envelope.SourceDeviceId,
+            replyTo: envelope.Id));
     }
 
     private void HandleGoalSnapshot(ConnectionEnvelope envelope)

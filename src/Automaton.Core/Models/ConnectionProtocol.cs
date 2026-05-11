@@ -62,6 +62,12 @@ public static class ConnectionMessageTypes
     // Provider share commands
     public const string ProviderShare = "provider_share";
     public const string ProviderShareResult = "provider_share_result";
+
+    // Request/Response style (no fire-and-forget)
+    public const string GetTree = "get_tree";
+    public const string TreeResponse = "tree_response";
+    public const string GetConversation = "get_conversation";
+    public const string ConversationResponse = "conversation_response";
 }
 
 public sealed class ConnectionEnvelope
@@ -692,6 +698,61 @@ public sealed class ProviderShareResultBody
 }
 
 // Event argument classes for provider sharing
+// Request/Response body classes
+public sealed class GetTreeBody
+{
+    [JsonPropertyName("ifRevisionGreaterThan")]
+    public long IfRevisionGreaterThan { get; set; }
+}
+
+public sealed class TreeResponseBody
+{
+    [JsonPropertyName("revision")]
+    public long Revision { get; set; }
+
+    [JsonPropertyName("snapshot")]
+    public RemoteTreeSnapshot Snapshot { get; set; } = new();
+
+    [JsonPropertyName("isEmpty")]
+    public bool IsEmpty { get; set; }  // True when revision hasn't changed
+}
+
+public sealed class GetConversationBody
+{
+    [JsonPropertyName("stateId")]
+    public string StateId { get; set; } = string.Empty;
+
+    [JsonPropertyName("ifRevisionGreaterThan")]
+    public long IfRevisionGreaterThan { get; set; }
+}
+
+public sealed class ConversationResponseBody
+{
+    [JsonPropertyName("revision")]
+    public long Revision { get; set; }
+
+    [JsonPropertyName("stateId")]
+    public string StateId { get; set; } = string.Empty;
+
+    [JsonPropertyName("displayName")]
+    public string DisplayName { get; set; } = string.Empty;
+
+    [JsonPropertyName("lastSavedAt")]
+    public string LastSavedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("messages")]
+    public List<Core.Interfaces.Message> Messages { get; set; } = new();
+
+    [JsonPropertyName("isProcessing")]
+    public bool? IsProcessing { get; set; }
+
+    [JsonPropertyName("statusText")]
+    public string? StatusText { get; set; }
+
+    [JsonPropertyName("isEmpty")]
+    public bool IsEmpty { get; set; }  // True when revision hasn't changed
+}
+
 public sealed class ProviderShareEventArgs : EventArgs
 {
     public string ProviderKey { get; init; } = string.Empty;

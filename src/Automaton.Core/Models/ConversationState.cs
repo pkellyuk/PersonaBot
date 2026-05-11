@@ -116,6 +116,24 @@ public class ConversationState
     public long Revision { get; set; }
 
     /// <summary>
+    /// Display name for the conversation (used in remote sync).
+    /// </summary>
+    [JsonPropertyName("displayName")]
+    public string? DisplayName { get; set; }
+
+    /// <summary>
+    /// Whether the LLM is currently processing/generating a response.
+    /// </summary>
+    [JsonPropertyName("isProcessing")]
+    public bool IsProcessing { get; set; }
+
+    /// <summary>
+    /// Status text describing the current state of the conversation.
+    /// </summary>
+    [JsonPropertyName("statusText")]
+    public string? StatusText { get; set; }
+
+    /// <summary>
     /// Version of the state format for migration support.
     /// </summary>
     [JsonPropertyName("version")]

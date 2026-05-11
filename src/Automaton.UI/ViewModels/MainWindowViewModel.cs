@@ -100,14 +100,13 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly string? _localDeviceId;
     private readonly Dictionary<string, IReadOnlyList<RemoteThreadTreeItem>> _remoteDeviceThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<RemoteProjectTreeItem>> _remoteDeviceProjects = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, long> _remoteDeviceTreeSnapshotSequences = new(StringComparer.Ordinal);
+    // Tracking for request/response style polling
+    private readonly Dictionary<string, long> _remoteDeviceTreeRevisions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _remoteConversationRevisions = new(StringComparer.Ordinal);
     private readonly DispatcherTimer _automationLoopTimer = new();
     private double _lastExpandedSidebarWidth = 220;
     private readonly Dictionary<string, ChatSessionState> _chatSessions = new();
     private ChatSessionState? _currentChatSession;
-    private int _remoteConversationRefreshInFlight;
-    private RemoteConversationUpdatedEnvelope? _pendingRemoteConversationUpdate;
-    private readonly Dictionary<string, long> _remoteConversationUpdateRevisions = new(StringComparer.Ordinal);
     // Historical "local streaming" observer state for persisted chunk updates.
     // This is not the active send path for local-machine chats; those use the
     // protocol conversation route just like remote-device chats.
@@ -116,6 +115,10 @@ public partial class MainWindowViewModel : ViewModelBase
     private int _automationTimerTickInFlight;
     private MenuItemModel? _currentChatMenuItem;
     private readonly ObservableCollection<ChatMessage> _designTimeMessages = new();
+    
+    // Remote polling timer for request/response protocol
+    private DispatcherTimer? _remotePollingTimer;
+    private RemoteSessionService? _remoteSessionService;
 
     // UI thread synchronization for voice recognition callbacks
     private readonly SynchronizationContext? _uiSyncContext;
@@ -738,9 +741,19 @@ public partial class MainWindowViewModel : ViewModelBase
             var remoteSessionService = serviceProvider.GetRequiredService<RemoteSessionService>();
             _localDeviceId = serviceProvider.GetRequiredService<DeviceIdentityService>().LoadOrCreate().DeviceId;
             _deviceTopologyService.TopologyChanged += OnTopologyChanged;
-            remoteSessionService.TreeSnapshotReceived += OnRemoteTreeSnapshotReceived;
-            remoteSessionService.ConversationUpdatedReceived += OnRemoteConversationUpdatedReceived;
             remoteSessionService.ProviderShareReceived += OnProviderShareReceived;
+
+            // Request/Response event handlers for new protocol
+            remoteSessionService.TreeResponseReceived += OnTreeResponseReceived;
+            remoteSessionService.ConversationResponseReceived += OnConversationResponseReceived;
+            
+            // Store reference for polling
+            _remoteSessionService = remoteSessionService;
+
+            // Initialize remote polling timer for request/response style protocol
+            _remotePollingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _remotePollingTimer.Tick += OnRemotePollingTimerTick;
+            _remotePollingTimer.Start();
 
             // Wire up interactive callbacks on RemoteConversationService so that
             // permission requests and questions from tools show dialogs in the UI.
@@ -1003,45 +1016,6 @@ public partial class MainWindowViewModel : ViewModelBase
         Dispatcher.UIThread.Post(() =>
         {
             PruneDisconnectedRemoteCaches();
-            RebuildDevicesMenu();
-        });
-    }
-
-    private void OnRemoteTreeSnapshotReceived(object? sender, RemoteTreeSnapshotEnvelope envelope)
-    {
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (_remoteDeviceTreeSnapshotSequences.TryGetValue(envelope.SourceDeviceId, out var lastSequence) &&
-                envelope.Sequence <= lastSequence)
-            {
-                return;
-            }
-
-            _remoteDeviceTreeSnapshotSequences[envelope.SourceDeviceId] = envelope.Sequence;
-            _remoteDeviceProjects[envelope.SourceDeviceId] = envelope.Snapshot.Projects
-                .Select(project => new RemoteProjectTreeItem
-                {
-                    Id = project.Id,
-                    Name = project.Name,
-                    Path = project.Path,
-                    ThreadCount = project.ThreadCount
-                })
-                .ToList();
-
-            _remoteDeviceThreads[envelope.SourceDeviceId] = envelope.Snapshot.Threads
-                .Select(thread => new RemoteThreadTreeItem
-                {
-                    Id = thread.Id,
-                    Name = thread.Name,
-                    ProjectId = thread.ProjectId,
-                    ProjectName = thread.ProjectName,
-                    ProjectPath = thread.ProjectPath,
-                    AutomationEnabled = thread.AutomationEnabled,
-                    LastModifiedAt = thread.LastModifiedAt
-                })
-                .ToList();
-
-            RefreshActiveRemoteProjectBrowser();
             RebuildDevicesMenu();
         });
     }

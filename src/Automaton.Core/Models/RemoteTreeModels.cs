@@ -1,4 +1,4 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace Automaton.Core.Models;
 
@@ -72,4 +72,26 @@ public sealed class RemoteConversationUpdatedEnvelope
     public string? StreamingContent { get; init; }
     public string? StreamingDelta { get; init; }
     public bool? IsStreamingFinal { get; init; }
+}
+
+// Request/Response envelope types for GET_TREE and GET_CONVERSATION
+public sealed class TreeResponseEnvelope
+{
+    public string SourceDeviceId { get; init; } = string.Empty;
+    public long Revision { get; init; }
+    public RemoteTreeSnapshot Snapshot { get; init; } = new();
+    public bool IsEmpty { get; init; }
+}
+
+public sealed class ConversationResponseEnvelope
+{
+    public string SourceDeviceId { get; init; } = string.Empty;
+    public long Revision { get; init; }
+    public string StateId { get; init; } = string.Empty;
+    public string DisplayName { get; init; } = string.Empty;
+    public string LastSavedAt { get; init; } = string.Empty;
+    public List<Core.Interfaces.Message> Messages { get; init; } = new();
+    public bool? IsProcessing { get; init; }
+    public string? StatusText { get; init; }
+    public bool IsEmpty { get; init; }
 }

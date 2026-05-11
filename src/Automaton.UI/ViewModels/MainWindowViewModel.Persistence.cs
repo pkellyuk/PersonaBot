@@ -123,6 +123,22 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // Insert the user message bubble for remote observers. The local send path
+        // adds this synchronously before streaming starts (Threads.cs), but remote
+        // viewers never see the user's question because it only arrives via the
+        // ConversationStreamingEventInfo pipeline. Add it once, then skip duplicates.
+        if (!string.IsNullOrWhiteSpace(info.UserMessage))
+        {
+            var lastUserMsg = session.Messages.LastOrDefault(m =>
+                string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(m.Role, "You", StringComparison.OrdinalIgnoreCase));
+            if (lastUserMsg == null ||
+                !string.Equals(lastUserMsg.Content?.Trim(), info.UserMessage.Trim(), StringComparison.Ordinal))
+            {
+                session.Messages.Add(ChatMessage.UserMessage(info.UserMessage));
+            }
+        }
+
         var assistantMessage = GetOrCreateLocalStreamingAssistantMessage(session, info.MessageId);
 
         if (info.IsFinal)

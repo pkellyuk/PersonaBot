@@ -14,6 +14,7 @@ public static class SystemEvents
     private static event Action<ConversationStreamingEventInfo>? _onConversationStreamingUpdated;
     private static event Action<ConversationGenerationStatusEventInfo>? _onConversationGenerationStatusChanged;
     private static event Action? _onProjectTreeChanged;
+    private static event Action? _onApplicationResumed;
 
     /// <summary>
     /// Event raised when a conversation state is saved.
@@ -120,6 +121,26 @@ public static class SystemEvents
         }
     }
 
+    public static event Action? OnApplicationResumed
+    {
+        add
+        {
+            AutomatonDebug.Log("SystemEvents: OnApplicationResumed event handler added");
+            lock (_lock)
+            {
+                _onApplicationResumed += value;
+            }
+        }
+        remove
+        {
+            AutomatonDebug.Log("SystemEvents: OnApplicationResumed event handler removed");
+            lock (_lock)
+            {
+                _onApplicationResumed -= value;
+            }
+        }
+    }
+
     /// <summary>
     /// Raises the OnConversationSaved event.
     /// Called by ConversationPersistenceService after a successful save.
@@ -200,6 +221,19 @@ public static class SystemEvents
 
         handlers?.Invoke();
         AutomatonDebug.Log("SystemEvents.RaiseProjectTreeChanged: Exiting");
+    }
+
+    public static void RaiseApplicationResumed()
+    {
+        AutomatonDebug.Log("SystemEvents.RaiseApplicationResumed: Entry");
+        Action? handlers;
+        lock (_lock)
+        {
+            handlers = _onApplicationResumed;
+        }
+
+        handlers?.Invoke();
+        AutomatonDebug.Log("SystemEvents.RaiseApplicationResumed: Exiting");
     }
 }
 

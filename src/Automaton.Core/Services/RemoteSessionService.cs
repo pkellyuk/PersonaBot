@@ -2629,7 +2629,11 @@ public sealed class RemoteSessionService
     private void HandleGetTree(ConnectionEnvelope envelope)
     {
         var body = ConnectionMessageSerializer.DeserializeBody<GetTreeBody>(envelope);
-        var currentRevision = _treeSnapshotSequence;
+        var currentRevision = Interlocked.Read(ref _treeSnapshotSequence);
+        if (currentRevision <= 0)
+        {
+            currentRevision = Interlocked.Increment(ref _treeSnapshotSequence);
+        }
         
         AutomatonDebug.Log($"[REMOTESESSION] HandleGetTree: currentRevision={currentRevision}, ifGreaterThan={body?.IfRevisionGreaterThan ?? 0}");
         

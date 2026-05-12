@@ -5,6 +5,7 @@ using Android.OS;
 using Android.Views;
 using Avalonia;
 using Avalonia.Android;
+using Automaton.Core.Services;
 
 namespace Automaton.Android;
 
@@ -33,6 +34,7 @@ public class MainActivity : AvaloniaMainActivity
     {
         base.OnResume();
         CurrentActivity = this;
+        SystemEvents.RaiseApplicationResumed();
         ActivityResumed?.Invoke(this, EventArgs.Empty);
     }
 

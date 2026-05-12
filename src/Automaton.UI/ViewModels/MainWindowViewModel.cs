@@ -105,6 +105,7 @@ public partial class MainWindowViewModel : ViewModelBase
     // Tracking for request/response style polling
     private readonly Dictionary<string, long> _remoteDeviceTreeRevisions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _remoteConversationRevisions = new(StringComparer.Ordinal);
+    private int _remoteFullRefreshInFlight;
     private readonly DispatcherTimer _automationLoopTimer = new();
     private double _lastExpandedSidebarWidth = 220;
     private readonly Dictionary<string, ChatSessionState> _chatSessions = new();
@@ -746,11 +747,14 @@ public partial class MainWindowViewModel : ViewModelBase
             remoteSessionService.ProviderShareReceived += OnProviderShareReceived;
 
             // Request/Response event handlers for new protocol
+            remoteSessionService.TreeSnapshotReceived += OnTreeSnapshotReceived;
             remoteSessionService.TreeResponseReceived += OnTreeResponseReceived;
             remoteSessionService.ConversationResponseReceived += OnConversationResponseReceived;
             remoteSessionService.ConversationUpdatedReceived += OnConversationUpdatedReceived;
             remoteSessionService.RemotePermissionRequestReceived += (_, args) =>
                 _ = HandleRemotePermissionRequestAsync(args.SourceDeviceId, args.Body);
+            serviceProvider.GetRequiredService<ConnectionRuntimeStatusService>().StatusChanged += OnConnectionRuntimeStatusChanged;
+            SystemEvents.OnApplicationResumed += OnApplicationResumed;
             
             // Store reference for polling
             _remoteSessionService = remoteSessionService;
@@ -1023,6 +1027,7 @@ public partial class MainWindowViewModel : ViewModelBase
             PruneDisconnectedRemoteCaches();
             RebuildDevicesMenu();
         });
+        _ = RefreshRemoteStateAfterResumeAsync("topology change");
     }
 
 

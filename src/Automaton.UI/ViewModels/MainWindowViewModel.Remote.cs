@@ -147,12 +147,25 @@ public partial class MainWindowViewModel
             return;
         }
 
-        // Update revision tracking
-        _remoteDeviceTreeRevisions[envelope.SourceDeviceId] = envelope.Revision;
-        AutomatonDebug.Log($"[TREEREMOTE] Updated revision for {envelope.SourceDeviceId} to {envelope.Revision}");
+        ApplyRemoteTreeSnapshot(envelope.SourceDeviceId, envelope.Revision, envelope.Snapshot);
+    }
+
+    private void OnTreeSnapshotReceived(object? sender, RemoteTreeSnapshotEnvelope envelope)
+    {
+        AutomatonDebug.Log($"[TREEREMOTE] OnTreeSnapshotReceived: sourceDeviceId={envelope.SourceDeviceId}, sequence={envelope.Sequence}, projects={envelope.Snapshot?.Projects?.Count ?? 0}, threads={envelope.Snapshot?.Threads?.Count ?? 0}");
+        ApplyRemoteTreeSnapshot(envelope.SourceDeviceId, envelope.Sequence, envelope.Snapshot);
+    }
+
+    private void ApplyRemoteTreeSnapshot(string sourceDeviceId, long revision, RemoteTreeSnapshot? snapshot)
+    {
+        if (snapshot == null)
+        {
+            AutomatonDebug.LogWarning($"[TREEREMOTE] Ignoring null tree snapshot from {sourceDeviceId}");
+            return;
+        }
 
         // Update cached projects and threads
-        var projects = envelope.Snapshot.Projects
+        var projects = snapshot.Projects
             .Select(p => new RemoteProjectTreeItem
             {
                 Id = p.Id,
@@ -162,7 +175,7 @@ public partial class MainWindowViewModel
             })
             .ToList();
 
-        var threads = envelope.Snapshot.Threads
+        var threads = snapshot.Threads
             .Select(t => new RemoteThreadTreeItem
             {
                 Id = t.Id,
@@ -177,6 +190,20 @@ public partial class MainWindowViewModel
 
         AutomatonDebug.Log($"[TREEREMOTE] Parsed {projects.Count} projects, {threads.Count} threads from snapshot");
 
+        var projectsAdvertiseThreads = projects.Any(project => project.ThreadCount > 0);
+        if (projectsAdvertiseThreads && threads.Count == 0 &&
+            _remoteDeviceThreads.TryGetValue(sourceDeviceId, out var existingThreads) &&
+            existingThreads.Count > 0)
+        {
+            AutomatonDebug.LogWarning($"[TREEREMOTE] Ignoring incomplete tree snapshot from {sourceDeviceId}: projects advertise threads but thread list is empty");
+            return;
+        }
+
+        // Update revision tracking only after the snapshot passes consistency
+        // checks, so a later poll can still recover from a partial response.
+        _remoteDeviceTreeRevisions[sourceDeviceId] = revision;
+        AutomatonDebug.Log($"[TREEREMOTE] Updated revision for {sourceDeviceId} to {revision}");
+
         // Compute a fingerprint of the snapshot so we can skip rebuilding when
         // nothing has actually changed (safety net for the server-side IsEmpty).
         var snapshotFingerprint = ComputeTreeSnapshotFingerprint(projects, threads);
@@ -184,16 +211,16 @@ public partial class MainWindowViewModel
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             // Skip if the incoming data is identical to what we already have cached.
-            if (_remoteDeviceTreeFingerprints.TryGetValue(envelope.SourceDeviceId, out var previous)
+            if (_remoteDeviceTreeFingerprints.TryGetValue(sourceDeviceId, out var previous)
                 && string.Equals(previous, snapshotFingerprint, StringComparison.Ordinal))
             {
                 AutomatonDebug.Log("[TREEREMOTE] Snapshot fingerprint unchanged, skipping menu rebuild");
                 return;
             }
 
-            _remoteDeviceTreeFingerprints[envelope.SourceDeviceId] = snapshotFingerprint;
-            _remoteDeviceProjects[envelope.SourceDeviceId] = projects;
-            _remoteDeviceThreads[envelope.SourceDeviceId] = threads;
+            _remoteDeviceTreeFingerprints[sourceDeviceId] = snapshotFingerprint;
+            _remoteDeviceProjects[sourceDeviceId] = projects;
+            _remoteDeviceThreads[sourceDeviceId] = threads;
             AutomatonDebug.Log($"[TREEREMOTE] Cached {_remoteDeviceProjects.Count} device projects, {_remoteDeviceThreads.Count} device threads");
             RebuildDevicesMenuDebounced();
             AutomatonDebug.Log($"[TREEREMOTE] Applied tree update: {projects.Count} projects, {threads.Count} threads");
@@ -355,6 +382,84 @@ public partial class MainWindowViewModel
         catch (Exception ex)
         {
             AutomatonDebug.LogWarning($"[CONV_UPDATED] Idle transcript refresh failed: {ex.Message}");
+        }
+    }
+
+    private void OnConnectionRuntimeStatusChanged(object? sender, EventArgs e)
+    {
+        if (_serviceProvider == null)
+        {
+            return;
+        }
+
+        var statusService = _serviceProvider.GetService(typeof(ConnectionRuntimeStatusService)) as ConnectionRuntimeStatusService;
+        if (statusService == null)
+        {
+            return;
+        }
+
+        var status = statusService.Current;
+        if (status.State == ConnectionRuntimeState.Connected || status.State == ConnectionRuntimeState.Listening)
+        {
+            _ = RefreshRemoteStateAfterResumeAsync($"connection {status.State}");
+        }
+    }
+
+    private void OnApplicationResumed()
+    {
+        _ = RefreshRemoteStateAfterResumeAsync("application resume");
+    }
+
+    private async Task RefreshRemoteStateAfterResumeAsync(string reason)
+    {
+        if (_remoteSessionService == null || _deviceTopologyService == null)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _remoteFullRefreshInFlight, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            AutomatonDebug.Log($"[REMOTECHAT] Full remote refresh requested after {reason}");
+
+            var remoteDevices = _deviceTopologyService.Devices
+                .Where(device => !string.Equals(device.DeviceId, _localDeviceId, StringComparison.Ordinal))
+                .ToList();
+
+            foreach (var device in remoteDevices)
+            {
+                _remoteDeviceTreeRevisions[device.DeviceId] = 0;
+                _remoteSessionService.SendGetTreeRequest(device.DeviceId, 0);
+            }
+
+            var session = _currentChatSession;
+            if (session?.IsRemoteConversation == true && session.RemoteDevice != null)
+            {
+                var stateId = GetConversationStateId(session);
+                if (!string.IsNullOrWhiteSpace(stateId))
+                {
+                    _remoteConversationRevisions[$"{session.RemoteDevice.DeviceId}|{stateId}"] = 0;
+                    await LoadConversationTranscriptAsync(
+                        session,
+                        GetConversationDisplayName(session),
+                        silent: true,
+                        forceRefresh: true,
+                        suppressLoadingDialog: true,
+                        preserveVisibleMessages: true).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[REMOTECHAT] Full remote refresh failed after {reason}: {ex.Message}");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _remoteFullRefreshInFlight, 0);
         }
     }
 }

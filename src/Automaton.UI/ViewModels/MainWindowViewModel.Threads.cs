@@ -227,9 +227,10 @@ public partial class MainWindowViewModel
             ContextUsage = "Remote conversation";
             session.ContextUsage = ContextUsage;
 
-            if (!(session.IsLoaded && session.IsProcessing))
+            var forceReload = session.Messages.Count == 0 || !session.IsLoaded;
+            if (forceReload || !(session.IsLoaded && session.IsProcessing))
             {
-                await LoadConversationTranscriptAsync(session, threadLabel);
+                await LoadConversationTranscriptAsync(session, threadLabel, forceRefresh: forceReload);
             }
         }
 

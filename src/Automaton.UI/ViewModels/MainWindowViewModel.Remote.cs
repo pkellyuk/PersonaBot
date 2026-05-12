@@ -1,6 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
@@ -176,14 +177,52 @@ public partial class MainWindowViewModel
 
         AutomatonDebug.Log($"[TREEREMOTE] Parsed {projects.Count} projects, {threads.Count} threads from snapshot");
 
+        // Compute a fingerprint of the snapshot so we can skip rebuilding when
+        // nothing has actually changed (safety net for the server-side IsEmpty).
+        var snapshotFingerprint = ComputeTreeSnapshotFingerprint(projects, threads);
+
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
+            // Skip if the incoming data is identical to what we already have cached.
+            if (_remoteDeviceTreeFingerprints.TryGetValue(envelope.SourceDeviceId, out var previous)
+                && string.Equals(previous, snapshotFingerprint, StringComparison.Ordinal))
+            {
+                AutomatonDebug.Log("[TREEREMOTE] Snapshot fingerprint unchanged, skipping menu rebuild");
+                return;
+            }
+
+            _remoteDeviceTreeFingerprints[envelope.SourceDeviceId] = snapshotFingerprint;
             _remoteDeviceProjects[envelope.SourceDeviceId] = projects;
             _remoteDeviceThreads[envelope.SourceDeviceId] = threads;
             AutomatonDebug.Log($"[TREEREMOTE] Cached {_remoteDeviceProjects.Count} device projects, {_remoteDeviceThreads.Count} device threads");
             RebuildDevicesMenuDebounced();
             AutomatonDebug.Log($"[TREEREMOTE] Applied tree update: {projects.Count} projects, {threads.Count} threads");
         }, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
+    private static string ComputeTreeSnapshotFingerprint(
+        List<RemoteProjectTreeItem> projects,
+        List<RemoteThreadTreeItem> threads)
+    {
+        // Build a deterministic, compact fingerprint from project/thread identity
+        // and key mutable fields so we can detect when nothing has changed.
+        var sb = new StringBuilder();
+        foreach (var p in projects.OrderBy(p => p.Id, StringComparer.Ordinal))
+        {
+            sb.Append("P:").Append(p.Id).Append('|').Append(p.ThreadCount).Append(';');
+        }
+
+        foreach (var t in threads.OrderBy(t => t.Id, StringComparer.Ordinal))
+        {
+            sb.Append("T:").Append(t.Id)
+              .Append('|').Append(t.Name)
+              .Append('|').Append(t.ProjectId)
+              .Append('|').Append(t.AutomationEnabled)
+              .Append('|').Append(t.LastModifiedAt)
+              .Append(';');
+        }
+
+        return sb.ToString();
     }
 
     private void OnConversationResponseReceived(object? sender, ConversationResponseEnvelope envelope)

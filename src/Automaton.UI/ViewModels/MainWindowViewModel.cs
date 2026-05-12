@@ -101,6 +101,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly string? _localDeviceId;
     private readonly Dictionary<string, IReadOnlyList<RemoteThreadTreeItem>> _remoteDeviceThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<RemoteProjectTreeItem>> _remoteDeviceProjects = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _remoteDeviceTreeFingerprints = new(StringComparer.Ordinal);
     // Tracking for request/response style polling
     private readonly Dictionary<string, long> _remoteDeviceTreeRevisions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _remoteConversationRevisions = new(StringComparer.Ordinal);

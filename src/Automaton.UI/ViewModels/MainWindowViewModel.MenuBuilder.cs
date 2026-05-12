@@ -88,18 +88,16 @@ public partial class MainWindowViewModel
             _suppressNavigationSelection--;
         }
 
-        // Restore selection deferred via Post so the TreeView processes the new
-        // collection before we set SelectedMenuItem. Without the deferral the
-        // TreeView may override our SelectedItem with its own auto-selection.
+        // Restore selection. Since RebuildDevicesMenu is now guarded by the
+        // fingerprint check in OnTreeResponseReceived, this code only runs when
+        // the tree actually changed — not on every poll tick.
         var isDeviceRelatedSelection = selectedViewType is "Device" or "DeviceDetails" or "DeviceInfo" or "RemoteConversation";
         if (isDeviceRelatedSelection)
         {
             var replacementSelection = FindMenuItemForSelection(selectedMenuItemKey, selectedViewType, selectedProjectId, selectedThreadId);
             if (replacementSelection != null)
             {
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    SelectMenuItem(replacementSelection, suppressNavigation: true),
-                    Avalonia.Threading.DispatcherPriority.Background);
+                SelectMenuItem(replacementSelection, suppressNavigation: true);
             }
         }
         AutomatonDebug.Log($"[TREEREMOTE] RebuildDevicesMenu: EXIT - created {deviceMenuItems.Count} device menu items");

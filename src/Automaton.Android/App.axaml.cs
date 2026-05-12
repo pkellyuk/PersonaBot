@@ -347,15 +347,17 @@ public partial class App : Application
                 sp.GetRequiredService<DeviceIdentityService>(),
                 sp.GetRequiredService<ConnectionRuntimeStatusService>(),
                 sp.GetRequiredService<DeviceTopologyService>());
-            coordinator.AttachTransport(sp.GetRequiredService<AndroidSlaveChatService>());
+            coordinator.AttachTransport(sp.GetRequiredService<SlaveConnectionService>());
             return coordinator;
         });
         services.AddSingleton<IScreenViewCoordinator>(sp => sp.GetRequiredService<AndroidScreenViewCoordinator>());
-        services.AddSingleton<ISlaveScreenViewTransport>(sp => sp.GetRequiredService<AndroidSlaveChatService>());
+        services.AddSingleton<ISlaveScreenViewTransport>(sp => sp.GetRequiredService<SlaveConnectionService>());
         // ScreenViewDisplayService handles decoding and displaying received screen frames
         services.AddSingleton<Automaton.UI.Services.ScreenViewDisplayService>();
-        // AndroidSlaveChatService handles chat WebSocket connection to master (without ScreenViewService dependency)
-        services.AddSingleton<AndroidSlaveChatService>();
+        // SlaveConnectionService handles WebSocket connection to master.
+        // No ScreenViewService is registered on Android, so screen-view messages
+        // are routed through the EnvelopeReceived event to AndroidScreenViewCoordinator.
+        services.AddSingleton<SlaveConnectionService>();
         services.AddSingleton<IConnectionRuntimeCoordinator, AndroidConnectionRuntimeCoordinator>();
         
         services.AddSingleton<MainWindowViewModel>(provider => 

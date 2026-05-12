@@ -1,4 +1,4 @@
-using System.Threading;
+﻿using System.Threading;
 using System.Threading.Tasks;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
@@ -9,33 +9,33 @@ public sealed class AndroidConnectionRuntimeCoordinator : IConnectionRuntimeCoor
 {
     private readonly ConnectionConfigService _connectionConfigService;
     private readonly ConnectionRuntimeStatusService _connectionRuntimeStatusService;
-    private readonly AndroidSlaveChatService _slaveChatService;
+    private readonly SlaveConnectionService _slaveConnectionService;
     private readonly AndroidScreenViewCoordinator _screenViewCoordinator;
     private ConnectionConfig? _lastAppliedConfig;
 
     public AndroidConnectionRuntimeCoordinator(
         ConnectionConfigService connectionConfigService,
         ConnectionRuntimeStatusService connectionRuntimeStatusService,
-        AndroidSlaveChatService slaveChatService,
+        SlaveConnectionService slaveConnectionService,
         AndroidScreenViewCoordinator screenViewCoordinator)
     {
         _connectionConfigService = connectionConfigService;
         _connectionRuntimeStatusService = connectionRuntimeStatusService;
-        _slaveChatService = slaveChatService;
+        _slaveConnectionService = slaveConnectionService;
         _screenViewCoordinator = screenViewCoordinator;
-        _screenViewCoordinator.AttachTransport(_slaveChatService);
+        _screenViewCoordinator.AttachTransport(_slaveConnectionService);
     }
 
     public async Task ApplyCurrentConfigAsync(CancellationToken cancellationToken = default)
     {
-        _screenViewCoordinator.AttachTransport(_slaveChatService);
-        await _slaveChatService.StopAsync();
+        _screenViewCoordinator.AttachTransport(_slaveConnectionService);
+        await _slaveConnectionService.StopAsync();
         await _screenViewCoordinator.StopAsync();
 
         var config = _connectionConfigService.LoadOrCreate();
         if (config.Mode == ConnectionMode.Slave)
         {
-            _slaveChatService.Start();
+            _slaveConnectionService.Start();
             _screenViewCoordinator.Start();
         }
         else

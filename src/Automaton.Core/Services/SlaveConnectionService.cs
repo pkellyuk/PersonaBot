@@ -1,11 +1,13 @@
-﻿using System.Net.WebSockets;
+﻿using System;
+using System.Net.WebSockets;
 using System.Reflection;
 using System.Text;
+using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 
 namespace Automaton.Core.Services;
 
-public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
+public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator, ISlaveScreenViewTransport
 {
     private readonly object _stateLock = new();
     private readonly DeviceIdentityService _deviceIdentityService;
@@ -13,21 +15,29 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
     private readonly ConnectionRuntimeStatusService _connectionRuntimeStatusService;
     private readonly DeviceTopologyService _deviceTopologyService;
     private readonly RemoteSessionService _remoteSessionService;
-    private readonly ScreenViewService _screenViewService;
+    private readonly ScreenViewService? _screenViewService;
+    private readonly string[] _capabilities;
     private ClientWebSocket? _client;
     private CancellationTokenSource? _cts;
     private Task? _backgroundTask;
     private string? _activeScreenViewerDeviceId;
 
     public event EventHandler<ScreenFrameReceivedEventArgs>? ScreenFrameReceived;
+    public event EventHandler<ConnectionEnvelope>? EnvelopeReceived;
 
+    /// <summary>
+    /// Creates a slave connection service. On platforms that have screen-capture
+    /// support (desktop), pass a <see cref="ScreenViewService"/>; on platforms
+    /// that don't (Android), pass null and screen-view messages will be routed
+    /// through the <see cref="EnvelopeReceived"/> event instead.
+    /// </summary>
     public SlaveConnectionService(
         DeviceIdentityService deviceIdentityService,
         ConnectionConfigService connectionConfigService,
         ConnectionRuntimeStatusService connectionRuntimeStatusService,
         DeviceTopologyService deviceTopologyService,
         RemoteSessionService remoteSessionService,
-        ScreenViewService screenViewService)
+        ScreenViewService? screenViewService = null)
     {
         AutomatonDebug.Log("SlaveConnectionService: Constructor entry");
         _deviceIdentityService = deviceIdentityService;
@@ -37,8 +47,16 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         _remoteSessionService = remoteSessionService;
         _remoteSessionService.OutboundMessageCreated += OnOutboundMessageCreated;
         _screenViewService = screenViewService;
-        _screenViewService.FrameReady += OnScreenFrameReady;
-        AutomatonDebug.Log("SlaveConnectionService: Constructor exit");
+        _capabilities = screenViewService != null
+            ? ["topology"]
+            : ["topology", "chat", "screen_view"];
+
+        if (_screenViewService != null)
+        {
+            _screenViewService.FrameReady += OnScreenFrameReady;
+        }
+
+        AutomatonDebug.Log($"SlaveConnectionService: Constructor exit - capabilities=[{string.Join(",", _capabilities)}]");
     }
 
     public void Start()
@@ -106,7 +124,10 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         }
         finally
         {
-            _screenViewService.FrameReady -= OnScreenFrameReady;
+            if (_screenViewService != null)
+            {
+                _screenViewService.FrameReady -= OnScreenFrameReady;
+            }
             client?.Dispose();
             cts?.Dispose();
             _deviceTopologyService.Clear();
@@ -164,7 +185,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         AutomatonDebug.Log("SlaveConnectionService.RunAsync: Exiting");
     }
 
-    private static async Task RegisterAsync(ClientWebSocket client, DeviceIdentity identity, ConnectionConfig config, CancellationToken cancellationToken)
+    private async Task RegisterAsync(ClientWebSocket client, DeviceIdentity identity, ConnectionConfig config, CancellationToken cancellationToken)
     {
         var hello = new RegisterHelloBody
         {
@@ -172,7 +193,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
             Platform = identity.Platform.ToString().ToLowerInvariant(),
             Role = "slave",
             AppVersion = Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "1.0.0",
-            Capabilities = ["topology"]
+            Capabilities = _capabilities
         };
 
         await SendAsync(client, ConnectionMessageSerializer.Serialize(ConnectionMessageTypes.RegisterHello, identity.DeviceId, hello), cancellationToken);
@@ -246,6 +267,10 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 continue;
             }
 
+            // Let external coordinators (e.g. AndroidScreenViewCoordinator) intercept
+            // messages before we dispatch them internally.
+            EnvelopeReceived?.Invoke(this, envelope);
+
             switch (envelope.Type)
             {
                 case ConnectionMessageTypes.TopologySnapshot:
@@ -298,13 +323,13 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                     _remoteSessionService.HandleInboundEnvelope(envelope);
                     break;
                 case ConnectionMessageTypes.ScreenViewRequest:
-                    HandleScreenViewRequest(envelope);
+                    if (_screenViewService != null) HandleScreenViewRequest(envelope);
                     break;
                 case ConnectionMessageTypes.ScreenViewStop:
-                    HandleScreenViewStop();
+                    if (_screenViewService != null) HandleScreenViewStop();
                     break;
                 case ConnectionMessageTypes.ScreenViewInput:
-                    HandleScreenViewInput(envelope);
+                    if (_screenViewService != null) HandleScreenViewInput(envelope);
                     break;
             }
         }
@@ -644,11 +669,46 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         }
     }
 
+    public async Task<bool> WaitForConnectionAsync(TimeSpan timeout)
+    {
+        var start = DateTime.UtcNow;
+        while (DateTime.UtcNow - start < timeout)
+        {
+            if (_client?.State == WebSocketState.Open)
+            {
+                return true;
+            }
+
+            if (_cts?.IsCancellationRequested == true)
+            {
+                return false;
+            }
+
+            await Task.Delay(100);
+        }
+
+        return _client?.State == WebSocketState.Open;
+    }
+
+    public async Task<bool> SendMessageAsync(string json, TimeSpan timeout)
+    {
+        if (!await WaitForConnectionAsync(timeout))
+        {
+            return false;
+        }
+
+        await SendAsync(_client!, json, _cts?.Token ?? CancellationToken.None);
+        return true;
+    }
+
     public void Dispose()
     {
-        _screenViewService.FrameReady -= OnScreenFrameReady;
+        if (_screenViewService != null)
+        {
+            _screenViewService.FrameReady -= OnScreenFrameReady;
+            _screenViewService.Dispose();
+        }
         _remoteSessionService.OutboundMessageCreated -= OnOutboundMessageCreated;
-        _screenViewService.Dispose();
         _ = StopAsync();
     }
 

@@ -520,10 +520,12 @@ public partial class MainWindowViewModel
                 _currentChatSession.RemoteDevice != null &&
                 !string.IsNullOrWhiteSpace(_currentChatSession.RemoteThreadId))
             {
-                await SwitchToRemoteConversationAsync(
-                    _currentChatSession.RemoteDevice,
-                    _currentChatSession.RemoteThreadId,
-                    _currentChatSession.RemoteThreadLabel ?? "Remote Chat");
+                await LoadConversationTranscriptAsync(
+                    _currentChatSession,
+                    GetConversationDisplayName(_currentChatSession),
+                    forceRefresh: true,
+                    suppressLoadingDialog: true,
+                    preserveVisibleMessages: true);
                 return;
             }
 

@@ -69,6 +69,7 @@ public sealed class ConversationTurnProcessor
 
         for (var roundTrip = 0; roundTrip < hooks.MaxToolRoundTripsPerUserMessage; roundTrip++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: RoundTrip {roundTrip}");
             if (hooks.BeforeRoundTripAsync != null)
             {
@@ -130,6 +131,8 @@ public sealed class ConversationTurnProcessor
                 break;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (response == null)
             {
                 AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: Response is null, breaking");
@@ -187,6 +190,7 @@ public sealed class ConversationTurnProcessor
 
             foreach (var toolCall in response.ToolCalls)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Processing tool call - tool={toolCall.Tool}, id={toolCall.Id}");
                 hooks.OnToolCallStarting?.Invoke(toolCall);
 
@@ -211,6 +215,10 @@ public sealed class ConversationTurnProcessor
                     context.Messages.Add(ConversationMessageFactory.CreateToolMessage(toolCall, transformedResult));
                     hooks.OnToolCallCompleted?.Invoke(toolCall, result);
                     AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Tool completed - tool={toolCall.Tool}");
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {

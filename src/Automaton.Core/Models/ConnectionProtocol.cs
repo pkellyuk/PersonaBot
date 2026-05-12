@@ -297,6 +297,9 @@ public sealed class ConversationUpdatedBody
     [JsonPropertyName("statusText")]
     public string? StatusText { get; set; }
 
+    [JsonPropertyName("contextUsage")]
+    public string? ContextUsage { get; set; }
+
     [JsonPropertyName("streamingMessageId")]
     public string? StreamingMessageId { get; set; }
 
@@ -758,6 +761,9 @@ public sealed class ConversationResponseBody
 
     [JsonPropertyName("statusText")]
     public string? StatusText { get; set; }
+
+    [JsonPropertyName("contextUsage")]
+    public string? ContextUsage { get; set; }
 
     [JsonPropertyName("isEmpty")]
     public bool IsEmpty { get; set; }  // True when revision hasn't changed

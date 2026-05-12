@@ -228,9 +228,18 @@ public partial class MainWindowViewModel
             session.ContextUsage = ContextUsage;
 
             var forceReload = session.Messages.Count == 0 || !session.IsLoaded;
-            if (forceReload || !(session.IsLoaded && session.IsProcessing))
+            if (forceReload)
             {
                 await LoadConversationTranscriptAsync(session, threadLabel, forceRefresh: forceReload);
+            }
+            else
+            {
+                await LoadConversationTranscriptAsync(
+                    session,
+                    threadLabel,
+                    forceRefresh: true,
+                    suppressLoadingDialog: true,
+                    preserveVisibleMessages: true);
             }
         }
 
@@ -392,7 +401,10 @@ public partial class MainWindowViewModel
                 session.IsLoaded = true;
                 if (!silent)
                 {
-                    UpdateSessionStatus(session, $"Chatting with {target.DeviceName}", false);
+                    var statusText = string.IsNullOrWhiteSpace(transcript.StatusText)
+                        ? (transcript.IsProcessing ? "LLM busy" : $"Chatting with {target.DeviceName}")
+                        : transcript.StatusText;
+                    UpdateSessionStatus(session, statusText, transcript.IsProcessing);
                 }
                 return true;
             }
@@ -694,7 +706,6 @@ public partial class MainWindowViewModel
                             streamingMessage.IsStreaming = false;
                         }
                         ApplyRemoteTranscriptToSession(session, transcript, GetConversationDisplayName(session), preserveVisibleMessages: true);
-                        UpdateSessionContextUsage(session);
                     });
                 }
                 else
@@ -890,6 +901,14 @@ public partial class MainWindowViewModel
             session.ShowToolCallsEnabled = transcript.ShowToolCallsEnabled;
             session.SelectedProviderKey = string.IsNullOrWhiteSpace(transcript.SelectedProviderKey) ? null : transcript.SelectedProviderKey;
             session.SelectedModelId = string.IsNullOrWhiteSpace(transcript.SelectedModelId) ? null : transcript.SelectedModelId;
+            session.IsProcessing = transcript.IsProcessing;
+            session.StatusText = string.IsNullOrWhiteSpace(transcript.StatusText)
+                ? (transcript.IsProcessing ? "LLM busy" : session.StatusText)
+                : transcript.StatusText;
+            if (!string.IsNullOrWhiteSpace(transcript.ContextUsage))
+            {
+                session.ContextUsage = transcript.ContextUsage;
+            }
             session.RemoteAvailableModels = transcript.AvailableModels
                 .Select(option => new ChatModelOption(
                     string.IsNullOrWhiteSpace(option.ProviderKey) ? null : option.ProviderKey,
@@ -963,7 +982,14 @@ public partial class MainWindowViewModel
                 SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
                 RefreshChatModelOptions(session);
                 UpdateDisplayedModelName(session);
-                UpdateSessionContextUsage(session);
+                if (session.IsRemoteConversation && !string.IsNullOrWhiteSpace(transcript.ContextUsage))
+                {
+                    ContextUsage = transcript.ContextUsage;
+                }
+                else
+                {
+                    UpdateSessionContextUsage(session);
+                }
 
                 if (wasAtBottom && preparedTranscript.UiMessages.Count > 0)
                 {

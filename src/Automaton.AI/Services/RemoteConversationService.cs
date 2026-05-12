@@ -106,6 +106,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         NormalizeConversationMessages(state.Messages);
 
         var modelSelection = ResolveModelSelection(state);
+        state.CompressionSettings = modelSelection.CompressionSettings;
 
         state.Messages.Add(new Message
         {
@@ -353,6 +354,9 @@ public sealed class RemoteConversationService : IRemoteConversationService
             CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
             SelectedProviderKey = state.SelectedProviderKey,
             SelectedModelId = state.SelectedModelId,
+            IsProcessing = state.IsProcessing,
+            StatusText = state.StatusText,
+            ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], modelSelection.CompressionSettings),
             AvailableModels = BuildRemoteModelOptions(),
             TotalMessageCount = state.Messages?.Count ?? 0,
             Messages = (state.Messages ?? [])

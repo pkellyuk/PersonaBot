@@ -256,13 +256,6 @@ public partial class MainWindowViewModel
     {
         AutomatonDebug.Log($"[CONV_RESPONSE] OnConversationResponseReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, revision={envelope.Revision}, isEmpty={envelope.IsEmpty}, messageCount={envelope.Messages?.Count ?? 0}");
 
-        if (envelope.IsEmpty)
-        {
-            // Conversation hasn't changed, nothing to do
-            AutomatonDebug.Log("[CONV_RESPONSE] Conversation unchanged, skipping update");
-            return;
-        }
-
         var session = _currentChatSession;
         if (session == null || !session.IsRemoteConversation)
         {
@@ -303,6 +296,25 @@ public partial class MainWindowViewModel
             {
                 _ = RefreshRemoteConversationAfterIdleAsync(session);
             }
+        }
+
+        if (!string.IsNullOrWhiteSpace(envelope.ContextUsage))
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                session.ContextUsage = envelope.ContextUsage;
+                if (ReferenceEquals(session, _currentChatSession))
+                {
+                    ContextUsage = envelope.ContextUsage;
+                }
+            }, Avalonia.Threading.DispatcherPriority.Background);
+        }
+
+        if (envelope.IsEmpty)
+        {
+            // Conversation hasn't changed, but status may still have been returned.
+            AutomatonDebug.Log("[CONV_RESPONSE] Conversation unchanged, skipping message update");
+            return;
         }
 
         // Apply message updates if any
@@ -371,6 +383,25 @@ public partial class MainWindowViewModel
                 envelope.UserMessage);
 
             Dispatcher.UIThread.Post(() => ApplyStreamingConversationUpdateToCurrentLocalSession(info));
+        }
+
+        if (!string.IsNullOrWhiteSpace(envelope.ContextUsage))
+        {
+            var session = _currentChatSession;
+            if (session != null &&
+                session.IsRemoteConversation &&
+                string.Equals(session.RemoteDevice?.DeviceId, envelope.SourceDeviceId, StringComparison.Ordinal) &&
+                string.Equals(GetConversationStateId(session), envelope.StateId, StringComparison.Ordinal))
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    session.ContextUsage = envelope.ContextUsage;
+                    if (ReferenceEquals(session, _currentChatSession))
+                    {
+                        ContextUsage = envelope.ContextUsage;
+                    }
+                });
+            }
         }
     }
 

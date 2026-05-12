@@ -67,6 +67,7 @@ public sealed class RemoteConversationUpdatedEnvelope
     public List<Core.Interfaces.Message> Messages { get; init; } = new();
     public bool? IsProcessing { get; init; }
     public string? StatusText { get; init; }
+    public string? ContextUsage { get; init; }
     public string? StreamingMessageId { get; init; }
     public string? StreamingRole { get; init; }
     public string? StreamingContent { get; init; }
@@ -94,5 +95,6 @@ public sealed class ConversationResponseEnvelope
     public List<Core.Interfaces.Message> Messages { get; init; } = new();
     public bool? IsProcessing { get; init; }
     public string? StatusText { get; init; }
+    public string? ContextUsage { get; init; }
     public bool IsEmpty { get; init; }
 }

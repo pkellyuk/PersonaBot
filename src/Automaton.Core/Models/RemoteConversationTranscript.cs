@@ -1,5 +1,7 @@
 ﻿using Automaton.Core.Interfaces;
 
+using Automaton.Core.Services;
+
 namespace Automaton.Core.Models;
 
 public sealed class RemoteConversationTranscript
@@ -18,6 +20,9 @@ public sealed class RemoteConversationTranscript
     public bool CollapseToolCallsEnabled { get; set; }
     public string? SelectedProviderKey { get; set; }
     public string? SelectedModelId { get; set; }
+    public bool IsProcessing { get; set; }
+    public string? StatusText { get; set; }
+    public string? ContextUsage { get; set; }
     public List<RemoteConversationModelOption> AvailableModels { get; set; } = [];
     public List<RemoteConversationTranscriptMessage> Messages { get; set; } = [];
 
@@ -35,6 +40,15 @@ public sealed class RemoteConversationTranscript
     [System.Text.Json.Serialization.JsonPropertyName("totalMessageCount")]
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? TotalMessageCount { get; set; }
+
+    public static string BuildContextUsage(IEnumerable<Message> messages, ConversationCompressionSettings? settings)
+    {
+        var tokenCount = ConversationContextCompressor.EstimateTokens(messages);
+        var maxContextTokens = settings?.ContextLimitTokens;
+        return maxContextTokens.HasValue && maxContextTokens > 0
+            ? $"Context: {tokenCount} tokens{Environment.NewLine}Max: {maxContextTokens}  {(int)Math.Round((double)tokenCount / maxContextTokens.Value * 100)}%"
+            : $"Context: {tokenCount} tokens";
+    }
 }
 
 public sealed class RemoteConversationModelOption

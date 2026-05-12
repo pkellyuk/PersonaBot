@@ -1252,6 +1252,9 @@ public sealed class RemoteSessionService
             CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
             SelectedProviderKey = state.SelectedProviderKey,
             SelectedModelId = state.SelectedModelId,
+            IsProcessing = state.IsProcessing,
+            StatusText = state.StatusText,
+            ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),
             AvailableModels = BuildRemoteModelOptions(),
             HasMore = truncated,
             TotalMessageCount = totalCount,
@@ -1583,6 +1586,7 @@ public sealed class RemoteSessionService
                             Messages = body.Messages,
                             IsProcessing = body.IsProcessing,
                             StatusText = body.StatusText,
+                            ContextUsage = body.ContextUsage,
                             StreamingMessageId = body.StreamingMessageId,
                             StreamingRole = body.StreamingRole,
                             StreamingContent = body.StreamingContent,
@@ -1631,6 +1635,7 @@ public sealed class RemoteSessionService
                             Messages = body.Messages,
                             IsProcessing = body.IsProcessing,
                             StatusText = body.StatusText,
+                            ContextUsage = body.ContextUsage,
                             IsEmpty = body.IsEmpty
                         });
                     }
@@ -1680,7 +1685,8 @@ public sealed class RemoteSessionService
             LastSavedAt = info.State.LastSavedAt.ToString("O"),
             Messages = info.State.Messages ?? [],
             IsProcessing = isActiveGeneration ? true : null,
-            StatusText = isActiveGeneration ? "LLM busy" : null
+            StatusText = isActiveGeneration ? "LLM busy" : null,
+            ContextUsage = RemoteConversationTranscript.BuildContextUsage(info.State.Messages ?? [], info.State.CompressionSettings)
         };
 
         AutomatonDebug.Log($"[REMOTECHAT] OnConversationSavedDetailed: broadcasting ConversationUpdated to all connected devices (isActiveGeneration={isActiveGeneration})");
@@ -2716,6 +2722,9 @@ public sealed class RemoteSessionService
                 { 
                     Revision = state.Revision,
                     StateId = body.StateId,
+                    IsProcessing = state.IsProcessing,
+                    StatusText = state.StatusText,
+                    ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),
                     IsEmpty = true
                 },
                 targetDeviceId: envelope.SourceDeviceId,
@@ -2737,6 +2746,7 @@ public sealed class RemoteSessionService
                 Messages = state.Messages ?? new List<Core.Interfaces.Message>(),
                 IsProcessing = state.IsProcessing,
                 StatusText = state.StatusText,
+                ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),
                 IsEmpty = false
             },
             targetDeviceId: envelope.SourceDeviceId,

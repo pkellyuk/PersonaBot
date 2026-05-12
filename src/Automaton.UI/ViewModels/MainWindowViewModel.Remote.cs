@@ -346,6 +346,13 @@ public partial class MainWindowViewModel
     {
         AutomatonDebug.Log($"[CONV_UPDATED] OnConversationUpdatedReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, streamingMessageId={envelope.StreamingMessageId}, isFinal={envelope.IsStreamingFinal}");
 
+        if (!string.IsNullOrWhiteSpace(_localDeviceId) &&
+            string.Equals(envelope.SourceDeviceId, _localDeviceId, StringComparison.Ordinal))
+        {
+            AutomatonDebug.Log("[CONV_UPDATED] Ignoring local-source conversation update echo");
+            return;
+        }
+
         // Route remote streaming through the same UI update logic as local streaming.
         // Convert the remote envelope to a ConversationStreamingEventInfo and call
         // ApplyStreamingConversationUpdateToCurrentLocalSession directly (NOT via

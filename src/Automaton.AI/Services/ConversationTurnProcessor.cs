@@ -125,12 +125,6 @@ public sealed class ConversationTurnProcessor
                 }
             }, cancellationToken).ConfigureAwait(false);
 
-            if (response == null)
-            {
-                AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: Response is null, breaking");
-                break;
-            }
-
             cancellationToken.ThrowIfCancellationRequested();
 
             if (response == null)

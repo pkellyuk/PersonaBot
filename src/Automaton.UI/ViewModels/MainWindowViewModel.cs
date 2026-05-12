@@ -2313,7 +2313,7 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         // Check if content already has complete  blocks - if so, don't process reasoning parts
         // as they would be duplicative and cause corruption
-        var contentHasThinkBlocks = message.Content?.Contains("", StringComparison.Ordinal) == true;
+        var contentHasThinkBlocks = message.Content?.Contains("<think>", StringComparison.Ordinal) == true;
 
         // Handle reasoning parts → think blocks (only if content doesn't already have them)
         if (!contentHasThinkBlocks)

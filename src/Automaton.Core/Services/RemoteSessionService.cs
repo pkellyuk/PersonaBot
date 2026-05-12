@@ -2127,13 +2127,18 @@ public sealed class RemoteSessionService
 
         if (pendingQuery != null)
         {
-            // For streaming queries, call OnStreamEvent for structured events
-            if (pendingQuery.IsStreaming && pendingQuery.OnStreamEvent != null)
+            // For streaming queries, call OnStreamEvent only for structured
+            // conversation events. Text chunks and final status payloads share
+            // SessionEvent but use different chunk formats.
+            if (pendingQuery.IsStreaming &&
+                pendingQuery.OnStreamEvent != null &&
+                string.Equals(body.Kind, "output", StringComparison.OrdinalIgnoreCase) &&
+                IsStructuredConversationStream(body.Stream))
             {
                 try
                 {
                     var streamEvent = JsonSerializer.Deserialize<RemoteConversationStreamEvent>(body.Chunk ?? "{}");
-                    if (streamEvent != null)
+                    if (streamEvent != null && !string.IsNullOrWhiteSpace(streamEvent.Kind))
                     {
                         pendingQuery.OnStreamEvent(streamEvent);
                     }
@@ -2159,25 +2164,29 @@ public sealed class RemoteSessionService
                     {
                         lock (pendingQuery)
                         {
-                            // Skip if already processed (duplicate)
+                            // Skip if already processed (duplicate). Duplicates
+                            // can happen around reconnect/replay boundaries; they
+                            // must not tear down the websocket or strand the final
+                            // status event for the active request.
                             if (pendingQuery.ProcessedSequences.Contains(seq))
                             {
-                                AutomatonDebug.LogError($"[RemoteSessionService] DUPLICATE: seq={seq}, last={pendingQuery.LastReceivedSeq}, processed count={pendingQuery.ProcessedSequences.Count}");
-                                throw new InvalidOperationException($"Duplicate streaming chunk detected: seq={seq}");
+                                AutomatonDebug.LogWarning($"[RemoteSessionService] Duplicate streaming chunk ignored: seq={seq}, last={pendingQuery.LastReceivedSeq}, processed count={pendingQuery.ProcessedSequences.Count}");
+                                return;
                             }
                             
                             // Skip if sequence is behind last received (out of order, likely due to retransmit)
                             if (seq < pendingQuery.LastReceivedSeq)
                             {
-                                AutomatonDebug.LogError($"[RemoteSessionService] OUT_OF_ORDER: seq={seq}, last={pendingQuery.LastReceivedSeq}, gap={pendingQuery.LastReceivedSeq - seq}");
-                                throw new InvalidOperationException($"Out-of-order streaming chunk detected: seq={seq}, last received={pendingQuery.LastReceivedSeq}");
+                                AutomatonDebug.LogWarning($"[RemoteSessionService] Stale streaming chunk ignored: seq={seq}, last={pendingQuery.LastReceivedSeq}, gap={pendingQuery.LastReceivedSeq - seq}");
+                                return;
                             }
                             
-                            // Check for gaps (missed sequences)
+                            // Check for gaps (missed sequences). Keep the stream
+                            // alive so the final status/transcript can still
+                            // reconcile the UI even if one delta was dropped.
                             if (pendingQuery.LastReceivedSeq >= 0 && seq > pendingQuery.LastReceivedSeq + 1)
                             {
-                                AutomatonDebug.LogError($"[RemoteSessionService] GAP: seq={seq}, last={pendingQuery.LastReceivedSeq}, missing={seq - pendingQuery.LastReceivedSeq - 1}");
-                                throw new InvalidOperationException($"Missing streaming chunks detected: expected seq={pendingQuery.LastReceivedSeq + 1}, got seq={seq}");
+                                AutomatonDebug.LogWarning($"[RemoteSessionService] Streaming sequence gap detected: seq={seq}, last={pendingQuery.LastReceivedSeq}, missing={seq - pendingQuery.LastReceivedSeq - 1}");
                             }
                             
                             // Mark as processed
@@ -2189,10 +2198,6 @@ public sealed class RemoteSessionService
                     var decodedChunk = Encoding.UTF8.GetString(Convert.FromBase64String(body.Chunk));
                     pendingQuery.OnChunk(decodedChunk);
                     pendingQuery.StreamingChunks.Add(body.Chunk);
-                }
-                catch (InvalidOperationException)
-                {
-                    throw; // Re-throw our own exceptions
                 }
                 catch (Exception ex)
                 {
@@ -2232,6 +2237,16 @@ public sealed class RemoteSessionService
         }
 
         RaiseChanged(session.SessionId);
+    }
+
+    private static bool IsStructuredConversationStream(string? stream)
+    {
+        return stream is "compaction_started"
+            or "compaction_completed"
+            or "tool_call_started"
+            or "tool_call_completed"
+            or "tool_call_failed"
+            or "assistant_response_rejected";
     }
 
     private void HandleProjectAdd(ConnectionEnvelope envelope)

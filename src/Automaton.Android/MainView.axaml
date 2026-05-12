@@ -81,7 +81,7 @@
             <SplitView.Pane>
                 <Grid RowDefinitions="Auto,*">
                     <!-- Sidebar Header with close button -->
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="8,8,8,8">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="8,8,8,8">
                         <TextBlock Grid.Column="0"
                                    Text="Navigation"
                                    FontSize="14"
@@ -89,6 +89,20 @@
                                    VerticalAlignment="Center"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <Button Grid.Column="1"
+                                HorizontalAlignment="Right"
+                                Width="32"
+                                Height="32"
+                                Margin="0,0,4,0"
+                                Command="{Binding ReloadTreeCommand}"
+                                Background="{StaticResource TransparentBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                ToolTip.Tip="Reload tree">
+                            <PathIcon Height="16"
+                                      Width="16"
+                                      Data="{x:Static shared:UiIcons.Refresh}"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
+                        <Button Grid.Column="2"
                                 HorizontalAlignment="Right"
                                 Width="32"
                                 Height="32"

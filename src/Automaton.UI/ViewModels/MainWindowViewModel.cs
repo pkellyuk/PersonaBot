@@ -552,6 +552,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public ICommand TogglePermissionModeCommand { get; }
     public ICommand ToggleChatControlsPanelCommand { get; }
     public ICommand ReloadCurrentChatCommand { get; }
+    public ICommand ReloadTreeCommand { get; }
     public ICommand CreateRemoteProjectThreadCommand { get; }
     public ICommand OpenRemoteProjectThreadCommand { get; }
 
@@ -727,6 +728,7 @@ public partial class MainWindowViewModel : ViewModelBase
         TogglePermissionModeCommand = new RelayCommand(TogglePermissionMode);
         ToggleChatControlsPanelCommand = new RelayCommand(ToggleChatControlsPanel);
         ReloadCurrentChatCommand = new AsyncRelayCommand(ReloadCurrentChatAsync);
+        ReloadTreeCommand = new AsyncRelayCommand(ReloadTreeAsync);
         CreateRemoteProjectThreadCommand = new AsyncRelayCommand(CreateRemoteProjectThreadAsync);
         OpenRemoteProjectThreadCommand = new AsyncRelayCommand<RemoteProjectBrowserThreadItem>(OpenRemoteProjectThreadAsync);
         RenameThreadCommand = new AsyncRelayCommand<RenameThreadDialogViewModel>(async vm => await RenameThreadAsync(vm));

@@ -445,7 +445,20 @@ public partial class MainWindowViewModel
 
     private void OnApplicationResumed()
     {
+        Dispatcher.UIThread.Post(() =>
+        {
+            AutomatonDebug.Log("[REMOTECHAT] Rebuilding local project menu after application resume");
+            RebuildProjectsMenu();
+        }, DispatcherPriority.Background);
+
         _ = RefreshRemoteStateAfterResumeAsync("application resume");
+    }
+
+    private async Task ReloadTreeAsync()
+    {
+        AutomatonDebug.Log("[REMOTECHAT] Manual tree reload requested");
+        RebuildProjectsMenu();
+        await RefreshRemoteStateAfterResumeAsync("manual tree reload");
     }
 
     private async Task RefreshRemoteStateAfterResumeAsync(string reason)

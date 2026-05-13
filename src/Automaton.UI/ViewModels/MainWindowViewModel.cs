@@ -104,6 +104,10 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly Dictionary<string, string> _remoteDeviceTreeFingerprints = new(StringComparer.Ordinal);
     // Tracking for request/response style polling
     private readonly Dictionary<string, long> _remoteDeviceTreeRevisions = new(StringComparer.Ordinal);
+    // Per-remote-device tree session id last observed. When a remote restarts it
+    // sends a new session id; we then drop our revision tracking and request a
+    // full snapshot rather than trusting a now-stale revision number.
+    private readonly Dictionary<string, string> _remoteDeviceTreeSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _remoteConversationRevisions = new(StringComparer.Ordinal);
     private int _remoteFullRefreshInFlight;
     private readonly DispatcherTimer _automationLoopTimer = new();

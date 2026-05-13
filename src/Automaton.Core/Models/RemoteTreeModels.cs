@@ -83,6 +83,7 @@ public sealed class TreeResponseEnvelope
     public long Revision { get; init; }
     public RemoteTreeSnapshot Snapshot { get; init; } = new();
     public bool IsEmpty { get; init; }
+    public string SessionId { get; init; } = string.Empty;
 }
 
 public sealed class ConversationResponseEnvelope

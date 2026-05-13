@@ -138,7 +138,31 @@ public partial class MainWindowViewModel
 
     private void OnTreeResponseReceived(object? sender, TreeResponseEnvelope envelope)
     {
-        AutomatonDebug.Log($"[TREEREMOTE] OnTreeResponseReceived: ENTRY - sourceDeviceId={envelope.SourceDeviceId}, revision={envelope.Revision}, isEmpty={envelope.IsEmpty}, snapshot={envelope.Snapshot != null}");
+        if (envelope == null)
+        {
+            AutomatonDebug.LogWarning("[TREEREMOTE] OnTreeResponseReceived: null envelope, ignoring");
+            return;
+        }
+
+        AutomatonDebug.Log($"[TREEREMOTE] OnTreeResponseReceived: ENTRY - sourceDeviceId={envelope.SourceDeviceId}, revision={envelope.Revision}, isEmpty={envelope.IsEmpty}, snapshot={envelope.Snapshot != null}, sessionId={envelope.SessionId}");
+
+        // Detect remote process restart via session id. If the remote's session id
+        // is new (or unknown to us), our tracked revision is stale - drop it so the
+        // next poll requests a full snapshot from revision 0. Legacy peers that do
+        // not send a sessionId are ignored here (no invalidation).
+        if (!string.IsNullOrEmpty(envelope.SessionId))
+        {
+            _remoteDeviceTreeSessions.TryGetValue(envelope.SourceDeviceId, out var knownSession);
+            if (!string.Equals(knownSession, envelope.SessionId, StringComparison.Ordinal))
+            {
+                AutomatonDebug.Log($"[TREEREMOTE] Session changed for {envelope.SourceDeviceId} ('{knownSession ?? "<none>"}' -> '{envelope.SessionId}'); resetting tracked revision to force re-fetch");
+                _remoteDeviceTreeRevisions[envelope.SourceDeviceId] = 0;
+                _remoteDeviceTreeSessions[envelope.SourceDeviceId] = envelope.SessionId;
+                // If this response is empty there is nothing to apply yet; the next
+                // polling tick will send ifRevisionGreaterThan=0 and pull the snapshot.
+                // If non-empty we fall through and apply it normally.
+            }
+        }
 
         if (envelope.IsEmpty)
         {

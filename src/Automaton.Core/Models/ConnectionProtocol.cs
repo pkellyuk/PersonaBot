@@ -728,6 +728,12 @@ public sealed class TreeResponseBody
 
     [JsonPropertyName("isEmpty")]
     public bool IsEmpty { get; set; }  // True when revision hasn't changed
+
+    // Per-process identifier for the sending device's tree state. Changes whenever
+    // the sender restarts so the receiver can detect a stale revision counter and
+    // re-fetch a full snapshot.
+    [JsonPropertyName("sessionId")]
+    public string SessionId { get; set; } = string.Empty;
 }
 
 public sealed class GetConversationBody

@@ -43,6 +43,11 @@ public sealed class RemoteSessionService
     private int _stateUpdateProcessorActive;
     private long _treeSnapshotSequence;
 
+    // Per-process tree session identifier. Regenerated every time this service is
+    // constructed (i.e. process start) so peers can detect when our revision counter
+    // has restarted from zero and force a full re-fetch.
+    private readonly string _treeSessionId = Guid.NewGuid().ToString();
+
     public RemoteSessionService(
         DeviceIdentityService deviceIdentityService,
         IRemoteCommandHandler remoteCommandHandler,
@@ -1616,7 +1621,8 @@ public sealed class RemoteSessionService
                             SourceDeviceId = envelope.SourceDeviceId,
                             Revision = body.Revision,
                             Snapshot = body.Snapshot,
-                            IsEmpty = body.IsEmpty
+                            IsEmpty = body.IsEmpty,
+                            SessionId = body.SessionId ?? string.Empty
                         });
                     }
 
@@ -2660,7 +2666,7 @@ public sealed class RemoteSessionService
             EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
                 ConnectionMessageTypes.TreeResponse,
                 _deviceIdentityService.LoadOrCreate().DeviceId,
-                new TreeResponseBody { Revision = currentRevision, IsEmpty = true },
+                new TreeResponseBody { Revision = currentRevision, IsEmpty = true, SessionId = _treeSessionId },
                 targetDeviceId: envelope.SourceDeviceId,
                 replyTo: envelope.Id));
             return;
@@ -2673,10 +2679,11 @@ public sealed class RemoteSessionService
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.TreeResponse,
             _deviceIdentityService.LoadOrCreate().DeviceId,
-            new TreeResponseBody 
-            { 
+            new TreeResponseBody
+            {
                 Revision = currentRevision,
-                Snapshot = snapshot
+                Snapshot = snapshot,
+                SessionId = _treeSessionId
             },
             targetDeviceId: envelope.SourceDeviceId,
             replyTo: envelope.Id));

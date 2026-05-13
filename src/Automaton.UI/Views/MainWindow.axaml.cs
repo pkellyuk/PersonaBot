@@ -84,9 +84,10 @@ public partial class MainWindow : Window
         // Determine if this is a thread node or device node
         var isThreadNode = selectedItem?.ViewType == "ProjectThread" && selectedItem?.Thread != null;
         var isDeviceNode = selectedItem?.ViewType == "DeviceDetails" && selectedItem?.Device != null;
+        var isRemoteThreadNode = selectedItem?.ViewType == "RemoteConversation" && !string.IsNullOrEmpty(selectedItem?.RemoteThreadId);
 
         // Cancel the context menu if not a thread or device node
-        if (!isThreadNode && !isDeviceNode)
+        if (!isThreadNode && !isDeviceNode && !isRemoteThreadNode)
         {
             e.Cancel = true;
             return;
@@ -98,7 +99,7 @@ public partial class MainWindow : Window
             var renameItem = NavigationTree.ContextMenu.Find<MenuItem>("RenameMenuItem");
             if (renameItem != null)
             {
-                renameItem.IsVisible = isThreadNode;
+                renameItem.IsVisible = isThreadNode || isRemoteThreadNode;
                 renameItem.CommandParameter = selectedItem;
             }
             var cloneItem = NavigationTree.ContextMenu.Find<MenuItem>("CloneMenuItem");
@@ -116,7 +117,7 @@ public partial class MainWindow : Window
             var deleteItem = NavigationTree.ContextMenu.Find<MenuItem>("DeleteMenuItem");
             if (deleteItem != null)
             {
-                deleteItem.IsVisible = isThreadNode;
+                deleteItem.IsVisible = isThreadNode || isRemoteThreadNode;
                 deleteItem.CommandParameter = selectedItem;
             }
 
@@ -135,7 +136,25 @@ public partial class MainWindow : Window
     {
         // Get the selected menu item
         var selectedItem = _attachedViewModel?.SelectedMenuItem;
-        if (selectedItem?.Thread == null || selectedItem.Project == null)
+        if (selectedItem == null)
+        {
+            return;
+        }
+
+        // Handle remote threads
+        if (selectedItem.ViewType == "RemoteConversation" && !string.IsNullOrEmpty(selectedItem.RemoteThreadId))
+        {
+            _attachedViewModel!.ThreadRenameViewModel = new RenameThreadDialogViewModel
+            {
+                MenuItem = selectedItem,
+                ThreadName = selectedItem.Label
+            };
+            _attachedViewModel.ShowThreadRenameDialog = true;
+            return;
+        }
+
+        // Handle local threads
+        if (selectedItem.Thread == null || selectedItem.Project == null)
         {
             return;
         }
@@ -188,7 +207,21 @@ public partial class MainWindow : Window
     {
         // Get the selected menu item
         var selectedItem = _attachedViewModel?.SelectedMenuItem;
-        if (selectedItem?.Thread == null || selectedItem.Project == null)
+        if (selectedItem == null)
+        {
+            return;
+        }
+
+        // Handle remote threads
+        if (selectedItem.ViewType == "RemoteConversation" && !string.IsNullOrEmpty(selectedItem.RemoteThreadId))
+        {
+            _attachedViewModel!.ThreadDeleteThreadName = selectedItem.Label;
+            _attachedViewModel.ShowThreadDeleteConfirm = true;
+            return;
+        }
+
+        // Handle local threads
+        if (selectedItem.Thread == null || selectedItem.Project == null)
         {
             return;
         }
@@ -298,7 +331,16 @@ public partial class MainWindow : Window
         var viewModel = _attachedViewModel;
         var selectedItem = viewModel?.SelectedMenuItem;
         
-        if (viewModel == null || selectedItem?.Thread == null || selectedItem.Project == null)
+        if (viewModel == null || selectedItem == null)
+        {
+            return;
+        }
+
+        // Check if this is a remote thread or local thread
+        var isRemoteThread = selectedItem.ViewType == "RemoteConversation" && !string.IsNullOrEmpty(selectedItem.RemoteThreadId);
+        var isLocalThread = selectedItem.Thread != null && selectedItem.Project != null;
+        
+        if (!isRemoteThread && !isLocalThread)
         {
             return;
         }

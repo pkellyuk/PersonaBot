@@ -32,7 +32,36 @@ public partial class MainWindowViewModel
             }
 
             var menuItem = dialogViewModel.MenuItem;
-            if (menuItem?.Thread == null || menuItem.Project == null)
+            if (menuItem == null)
+            {
+                return;
+            }
+
+            var newName = dialogViewModel.ThreadName.Trim();
+
+            // Handle remote threads
+            if (menuItem.ViewType == "RemoteConversation" && !string.IsNullOrEmpty(menuItem.RemoteThreadId))
+            {
+                if (_serviceProvider == null || menuItem.Device == null)
+                {
+                    return;
+                }
+
+                var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                // For remote threads, we need to find the project ID from the cached remote data
+                var projectId = FindRemoteProjectId(menuItem.Device.DeviceId, menuItem.RemoteThreadId);
+                if (!string.IsNullOrEmpty(projectId))
+                {
+                    remoteSessionService.SendThreadRename(projectId, menuItem.RemoteThreadId, newName);
+                    // Update the menu item label locally
+                    menuItem.Label = newName;
+                    AutomatonDebug.Log($"[MainWindowViewModel] Renamed remote thread to: {newName}");
+                }
+                return;
+            }
+
+            // Handle local threads
+            if (menuItem.Thread == null || menuItem.Project == null)
             {
                 return;
             }
@@ -41,7 +70,7 @@ public partial class MainWindowViewModel
             var project = menuItem.Project;
 
             // Update the thread name
-            thread.Name = dialogViewModel.ThreadName.Trim();
+            thread.Name = newName;
             thread.LastModifiedAt = DateTime.UtcNow;
             project.LastModifiedAt = DateTime.UtcNow;
 
@@ -62,6 +91,22 @@ public partial class MainWindowViewModel
             }
 
             AutomatonDebug.Log($"[MainWindowViewModel] Renamed thread to: {thread.Name}");
+        }
+
+        /// <summary>
+        /// Finds the project ID for a remote thread by looking at cached remote data
+        /// </summary>
+        private string? FindRemoteProjectId(string deviceId, string threadId)
+        {
+            if (_remoteDeviceThreads.TryGetValue(deviceId, out var threads))
+            {
+                var thread = threads.FirstOrDefault(t => string.Equals(t.Id, threadId, StringComparison.Ordinal));
+                if (thread != null)
+                {
+                    return thread.ProjectId;
+                }
+            }
+            return null;
         }
 
         /// <summary>
@@ -137,7 +182,31 @@ public partial class MainWindowViewModel
         /// </summary>
         private async Task DeleteThreadAsync(MenuItemModel? menuItem)
         {
-            if (menuItem?.Thread == null || menuItem.Project == null)
+            if (menuItem == null)
+            {
+                return;
+            }
+
+            // Handle remote threads
+            if (menuItem.ViewType == "RemoteConversation" && !string.IsNullOrEmpty(menuItem.RemoteThreadId))
+            {
+                if (_serviceProvider == null || menuItem.Device == null)
+                {
+                    return;
+                }
+
+                var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
+                var projectId = FindRemoteProjectId(menuItem.Device.DeviceId, menuItem.RemoteThreadId);
+                if (!string.IsNullOrEmpty(projectId))
+                {
+                    remoteSessionService.SendThreadRemove(projectId, menuItem.RemoteThreadId);
+                    AutomatonDebug.Log($"[MainWindowViewModel] Deleted remote thread: {menuItem.Label}");
+                }
+                return;
+            }
+
+            // Handle local threads
+            if (menuItem.Thread == null || menuItem.Project == null)
             {
                 return;
             }

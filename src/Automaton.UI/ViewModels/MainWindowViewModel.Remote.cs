@@ -524,6 +524,45 @@ public partial class MainWindowViewModel
         AutomatonDebug.Log($"[REMOTE_BUSY_CACHE] UpdateRemoteBusyCache: key={key} prev={(previous == null ? "<none>" : $"isProcessing={previous.IsProcessing} statusText='{previous.StatusText}'")} -> new=isProcessing={isProcessing} statusText='{statusText}' updatedAt={state.LastUpdatedAt:O}");
     }
 
+    /// <summary>
+    /// After a remote transcript load finishes, call this instead of UpdateSessionStatus
+    /// directly so the cached live busy state wins over any stale "done loading" defaults.
+    /// If no cache entry exists, falls back to (idle, defaultIdleStatusText).
+    /// </summary>
+    private void UpdateRemoteSessionStatusFromCache(ChatSessionState session, string defaultIdleStatusText)
+    {
+        if (session == null)
+        {
+            AutomatonDebug.LogWarning("[REMOTE_BUSY] UpdateRemoteSessionStatusFromCache: null session, ignoring");
+            return;
+        }
+
+        var remoteDeviceId = session.RemoteDevice?.DeviceId;
+        var stateId = !string.IsNullOrWhiteSpace(remoteDeviceId) ? GetConversationStateId(session) : null;
+        var liveBusy = !string.IsNullOrWhiteSpace(remoteDeviceId) && !string.IsNullOrWhiteSpace(stateId)
+            ? TryGetRemoteBusyCache(remoteDeviceId!, stateId!)
+            : null;
+
+        bool isProcessing;
+        string statusText;
+        if (liveBusy != null)
+        {
+            isProcessing = liveBusy.IsProcessing;
+            statusText = !string.IsNullOrWhiteSpace(liveBusy.StatusText)
+                ? liveBusy.StatusText!
+                : (liveBusy.IsProcessing ? "LLM busy" : defaultIdleStatusText);
+            AutomatonDebug.Log($"[REMOTE_BUSY] UpdateRemoteSessionStatusFromCache: sessionKey={session.Key} cache HIT -> isProcessing={isProcessing} statusText='{statusText}'");
+        }
+        else
+        {
+            isProcessing = false;
+            statusText = defaultIdleStatusText;
+            AutomatonDebug.Log($"[REMOTE_BUSY] UpdateRemoteSessionStatusFromCache: sessionKey={session.Key} cache MISS -> using default isProcessing=False statusText='{statusText}'");
+        }
+
+        UpdateSessionStatus(session, statusText, isProcessing);
+    }
+
     private RemoteConversationBusyState? TryGetRemoteBusyCache(string sourceDeviceId, string stateId)
     {
         if (string.IsNullOrWhiteSpace(sourceDeviceId) || string.IsNullOrWhiteSpace(stateId))

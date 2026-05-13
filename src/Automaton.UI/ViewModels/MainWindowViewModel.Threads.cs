@@ -589,10 +589,9 @@ public partial class MainWindowViewModel
                 session.IsLoaded = true;
                 if (!silent)
                 {
-                    var statusText = string.IsNullOrWhiteSpace(transcript.StatusText)
-                        ? (transcript.IsProcessing ? "LLM busy" : $"Chatting with {target.DeviceName}")
-                        : transcript.StatusText;
-                    UpdateSessionStatus(session, statusText, transcript.IsProcessing);
+                    // Prefer the live busy cache over the transcript's persisted status
+                    // (which is a stale snapshot). Falls back to idle status if no cache entry.
+                    UpdateRemoteSessionStatusFromCache(session, $"Chatting with {target.DeviceName}");
                 }
                 return true;
             }
@@ -690,7 +689,7 @@ public partial class MainWindowViewModel
                     });
 
                     session.IsLoaded = true;
-                    UpdateSessionStatus(session, $"Chatting with {target.DeviceName}", false);
+                    UpdateRemoteSessionStatusFromCache(session, $"Chatting with {target.DeviceName}");
                 }
                 finally
                 {
@@ -905,7 +904,7 @@ public partial class MainWindowViewModel
                     }
                 }
 
-                UpdateSessionStatus(session, $"Chatting with {target.DeviceName}", false);
+                UpdateRemoteSessionStatusFromCache(session, $"Chatting with {target.DeviceName}");
 
                 if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                 {

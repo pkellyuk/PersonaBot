@@ -1222,7 +1222,7 @@ public sealed class RemoteSessionService
             input.DisplayName ?? input.StateId ?? "Conversation").ConfigureAwait(false);
     }
 
-    private static async Task<RemoteCommandResult> BuildTranscriptResultAsync(
+    private async Task<RemoteCommandResult> BuildTranscriptResultAsync(
         ConversationPersistenceService persistence,
         string stateId,
         string displayName,
@@ -1246,6 +1246,22 @@ public sealed class RemoteSessionService
             ? allMessages.Skip(totalCount - maxMessages!.Value)
             : allMessages;
 
+        // Overlay live generation status onto the persisted snapshot. The transcript
+        // is loaded from disk and the file's IsProcessing/StatusText typically reflect
+        // a save point, not the running state. A remote peer rebuilding its view from
+        // this transcript needs the live value so the spinner survives master restarts
+        // and similar fresh-fetch scenarios.
+        bool liveIsActive;
+        lock (_lock)
+        {
+            liveIsActive = _activeGenerationStateIds.ContainsKey(stateId);
+        }
+        var effectiveIsProcessing = liveIsActive || state.IsProcessing;
+        var effectiveStatusText = liveIsActive
+            ? (string.IsNullOrWhiteSpace(state.StatusText) ? "LLM busy" : state.StatusText)
+            : state.StatusText;
+        AutomatonDebug.Log($"[REMOTE_BUSY] BuildTranscriptResultAsync: stateId='{stateId}' persisted.IsProcessing={state.IsProcessing} liveIsActive={liveIsActive} -> effectiveIsProcessing={effectiveIsProcessing} effectiveStatusText='{effectiveStatusText}'");
+
         var transcript = new RemoteConversationTranscript
         {
             DisplayName = displayName,
@@ -1262,8 +1278,8 @@ public sealed class RemoteSessionService
             CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
             SelectedProviderKey = state.SelectedProviderKey,
             SelectedModelId = state.SelectedModelId,
-            IsProcessing = state.IsProcessing,
-            StatusText = state.StatusText,
+            IsProcessing = effectiveIsProcessing,
+            StatusText = effectiveStatusText,
             ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),
             AvailableModels = BuildRemoteModelOptions(),
             HasMore = truncated,
@@ -2731,18 +2747,38 @@ public sealed class RemoteSessionService
         }
 
         // Return empty if revision hasn't changed
+        // Overlay live generation status onto the persisted transcript fields. The
+        // persisted IsProcessing/StatusText reflects "the moment the state was last
+        // saved", which is typically stale (saved before generation began, or after it
+        // finished). When a peer rebuilds its view from a transcript (e.g. master just
+        // restarted, mid-generation), it must see the *current* live status, not the
+        // file's snapshot - otherwise the spinner stays off until the next status
+        // transition event fires.
+        var canonicalStateId = ResolveConversationStateId(body.StateId);
+        bool liveIsActive;
+        lock (_lock)
+        {
+            liveIsActive = !string.IsNullOrWhiteSpace(canonicalStateId)
+                && _activeGenerationStateIds.ContainsKey(canonicalStateId!);
+        }
+        var effectiveIsProcessing = liveIsActive || state.IsProcessing;
+        var effectiveStatusText = liveIsActive
+            ? (string.IsNullOrWhiteSpace(state.StatusText) ? "LLM busy" : state.StatusText)
+            : state.StatusText;
+        AutomatonDebug.Log($"[REMOTE_BUSY] HandleGetConversation: stateId='{body.StateId}' canonicalStateId='{canonicalStateId}' persisted.IsProcessing={state.IsProcessing} liveIsActive={liveIsActive} -> effectiveIsProcessing={effectiveIsProcessing} effectiveStatusText='{effectiveStatusText}'");
+
         if (body.IfRevisionGreaterThan >= state.Revision)
         {
             AutomatonDebug.Log($"[REMOTESESSION] HandleGetConversation: revision not changed ({state.Revision} <= {body.IfRevisionGreaterThan})");
             EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
                 ConnectionMessageTypes.ConversationResponse,
                 _deviceIdentityService.LoadOrCreate().DeviceId,
-                new ConversationResponseBody 
-                { 
+                new ConversationResponseBody
+                {
                     Revision = state.Revision,
                     StateId = body.StateId,
-                    IsProcessing = state.IsProcessing,
-                    StatusText = state.StatusText,
+                    IsProcessing = effectiveIsProcessing,
+                    StatusText = effectiveStatusText,
                     ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),
                     IsEmpty = true
                 },
@@ -2763,8 +2799,8 @@ public sealed class RemoteSessionService
                 DisplayName = state.DisplayName ?? body.StateId,
                 LastSavedAt = state.LastSavedAt.ToString("O"),
                 Messages = state.Messages ?? new List<Core.Interfaces.Message>(),
-                IsProcessing = state.IsProcessing,
-                StatusText = state.StatusText,
+                IsProcessing = effectiveIsProcessing,
+                StatusText = effectiveStatusText,
                 ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),
                 IsEmpty = false
             },

@@ -804,19 +804,26 @@
         <Border Grid.Row="4" Background="{StaticResource BgInputBrush}" Padding="10,5">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                 <Border Grid.Column="0"
-                        Width="34"
-                        Height="34"
-                        CornerRadius="17"
-                        Background="{StaticResource BgTertiaryBrush}"
-                        BorderBrush="{StaticResource BorderAccentBrush}"
-                        BorderThickness="1"
+                        Width="18"
+                        Height="18"
+                        Background="{StaticResource TransparentBrush}"
                         ToolTip.Tip="{Binding ContextUsage}">
-                    <TextBlock Text="{Binding ContextUsageBadgeText}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               FontSize="10"
-                               FontWeight="SemiBold"
-                               Foreground="{StaticResource TextAccentBrush}"/>
+                    <Grid Width="18" Height="18">
+                        <Ellipse Width="11"
+                                 Height="11"
+                                 Stroke="{StaticResource TextDimBrush}"
+                                 StrokeThickness="1.5"
+                                 Opacity="0.38"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Center"/>
+                        <Path Data="{Binding ContextUsageBadgeText, Converter={x:Static c:ContextUsageRingGeometryConverter.Instance}}"
+                              Stroke="{StaticResource TextAccentBrush}"
+                              StrokeThickness="1.5"
+                              StrokeLineCap="Round"
+                              Stretch="None"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"/>
+                    </Grid>
                 </Border>
                 <ComboBox Grid.Column="1"
                           ItemsSource="{Binding AvailableChatModels}"

@@ -57,10 +57,10 @@ public partial class CalendarViewModel : ViewModelBase
     private string _editorDescription = string.Empty;
 
     [ObservableProperty]
-    private DateTimeOffset _editorDueDate = DateTimeOffset.Now;
+    private DateTimeOffset? _editorDueDate = DateTimeOffset.Now;
 
     [ObservableProperty]
-    private TimeSpan _editorDueTime = TimeSpan.FromHours(9);
+    private TimeSpan? _editorDueTime = TimeSpan.FromHours(9);
 
     [ObservableProperty]
     private bool _editorIsRecurring;
@@ -69,7 +69,7 @@ public partial class CalendarViewModel : ViewModelBase
     private int _editorRecurrenceIndex;  // 0=None, 1=Daily, 2=Weekly, 3=Monthly
 
     [ObservableProperty]
-    private int? _editorEndAfter;
+    private string _editorEndAfterText = string.Empty;
 
     [ObservableProperty]
     private DateTimeOffset? _editorEndDate;
@@ -177,7 +177,7 @@ public partial class CalendarViewModel : ViewModelBase
         EditorDueTime = TimeSpan.FromHours(9);
         EditorIsRecurring = false;
         EditorRecurrenceIndex = 0;
-        EditorEndAfter = null;
+        EditorEndAfterText = string.Empty;
         EditorEndDate = null;
         ShowTaskEditor = true;
     }
@@ -200,7 +200,7 @@ public partial class CalendarViewModel : ViewModelBase
             RecurrenceType.Monthly => 3,
             _ => 0
         };
-        EditorEndAfter = task.EndAfter;
+        EditorEndAfterText = task.EndAfter?.ToString() ?? string.Empty;
         EditorEndDate = task.EndDate.HasValue
             ? new DateTimeOffset(task.EndDate.Value)
             : null;
@@ -249,7 +249,13 @@ public partial class CalendarViewModel : ViewModelBase
 
     private async Task SaveTaskAsync()
     {
-        if (_calendarService == null) return;
+        if (_calendarService == null)
+        {
+            AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: _calendarService is null!");
+            ErrorMessage = "Calendar service not initialized. Please try again.";
+            HasError = true;
+            return;
+        }
         try
         {
             AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: EditorTitle='{EditorTitle}', EditingTask={EditingTask?.Id}");
@@ -258,6 +264,14 @@ public partial class CalendarViewModel : ViewModelBase
                 ErrorMessage = "Title is required.";
                 HasError = true;
                 AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: Title is empty, returning");
+                return;
+            }
+
+            if (!EditorDueDate.HasValue)
+            {
+                ErrorMessage = "Date is required.";
+                HasError = true;
+                AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: DueDate is null, returning");
                 return;
             }
 
@@ -270,6 +284,10 @@ public partial class CalendarViewModel : ViewModelBase
                 _ => null
             };
 
+            int? endAfter = null;
+            if (!string.IsNullOrWhiteSpace(EditorEndAfterText) && int.TryParse(EditorEndAfterText, out var ea))
+                endAfter = ea;
+
             if (EditingTask != null)
             {
                 // Update existing
@@ -278,10 +296,10 @@ public partial class CalendarViewModel : ViewModelBase
                     Id = EditingTask.Id,
                     Title = EditorTitle,
                     Description = EditorDescription,
-                    DueDate = EditorDueDate.Date,
-                    DueTime = EditorDueTime.ToString(@"hh\:mm"),
+                    DueDate = EditorDueDate.Value.Date,
+                    DueTime = EditorDueTime?.ToString(@"hh\:mm"),
                     Recurrence = recurrence,
-                    EndAfter = EditorEndAfter,
+                    EndAfter = endAfter,
                     EndDate = EditorEndDate?.Date
                 };
                 AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Updating task {updates.Id}: {updates.Title}, DueDate={updates.DueDate:yyyy-MM-dd}");
@@ -295,10 +313,10 @@ public partial class CalendarViewModel : ViewModelBase
                     TaskType = EditorIsRecurring ? CalendarTaskType.Recurring : CalendarTaskType.OneOff,
                     Title = EditorTitle,
                     Description = EditorDescription,
-                    DueDate = EditorDueDate.Date,
-                    DueTime = EditorDueTime.ToString(@"hh\:mm"),
+                    DueDate = EditorDueDate.Value.Date,
+                    DueTime = EditorDueTime?.ToString(@"hh\:mm"),
                     Recurrence = recurrence,
-                    EndAfter = EditorEndAfter,
+                    EndAfter = endAfter,
                     EndDate = EditorEndDate?.Date
                 };
                 AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Creating task: {task.Title}, DueDate={task.DueDate:yyyy-MM-dd}, Type={task.TaskType}");

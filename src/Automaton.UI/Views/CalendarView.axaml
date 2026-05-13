@@ -8,7 +8,8 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="600"
              x:Class="Automaton.UI.Views.CalendarView"
-             x:Name="CalendarRoot">
+             x:Name="CalendarRoot"
+             x:DataType="vm:CalendarViewModel">
 
     <UserControl.Resources>
         <converters:StringNotEmptyConverter x:Key="StringNotEmptyConverter"/>
@@ -322,7 +323,7 @@
                         <TextBlock Grid.Row="0" Grid.Column="0" Text="End after N occurrences"
                                    FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBox Grid.Row="1" Grid.Column="0"
-                                 Text="{Binding EditorEndAfter}"
+                                 Text="{Binding EditorEndAfterText}"
                                  Watermark="e.g. 10" FontSize="13"/>
                         <TextBlock Grid.Row="0" Grid.Column="1" Text="End date"
                                    FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>

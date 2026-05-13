@@ -109,6 +109,17 @@ public partial class MainWindowViewModel : ViewModelBase
     // full snapshot rather than trusting a now-stale revision number.
     private readonly Dictionary<string, string> _remoteDeviceTreeSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _remoteConversationRevisions = new(StringComparer.Ordinal);
+
+    // Authoritative live busy state for remote conversations, keyed on
+    // "deviceId|stateId". Written only when a peer sends an explicit
+    // IsProcessing.HasValue signal via conversation_updated / conversation_response.
+    // Read by transcript-apply (to avoid clobbering live busy with stale persisted
+    // state) and by remote menu item construction (to survive tree rebuilds).
+    // All access is on the UI thread.
+    private readonly Dictionary<string, RemoteConversationBusyState> _remoteConversationBusyState = new(StringComparer.Ordinal);
+
+    private sealed record RemoteConversationBusyState(bool IsProcessing, string? StatusText, DateTimeOffset LastUpdatedAt);
+
     private int _remoteFullRefreshInFlight;
     private readonly DispatcherTimer _automationLoopTimer = new();
     private double _lastExpandedSidebarWidth = 220;

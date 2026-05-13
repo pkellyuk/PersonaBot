@@ -321,6 +321,13 @@ public partial class MainWindowViewModel
             AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationResponseReceived: status-bearing response detected, scheduling apply on UI thread");
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
+                // Cache the live busy signal before applying so transcript loads
+                // can later prefer it over the persisted (possibly stale) value.
+                if (envelope.IsProcessing.HasValue)
+                {
+                    UpdateRemoteBusyCache(envelope.SourceDeviceId, envelope.StateId, envelope.IsProcessing.Value, envelope.StatusText);
+                }
+
                 var isProcessing = envelope.IsProcessing ?? session.IsProcessing;
                 var statusText = string.IsNullOrWhiteSpace(envelope.StatusText)
                     ? (isProcessing ? "LLM busy" : "Chatting")
@@ -434,6 +441,14 @@ public partial class MainWindowViewModel
             AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: status-bearing update detected, scheduling apply on UI thread");
             Dispatcher.UIThread.Post(() =>
             {
+                // Write the authoritative live busy state to the cache BEFORE any session/menu
+                // updates. Only do so when IsProcessing is explicit (HasValue) - null means
+                // "no status change" (e.g. streaming chunks) and must not touch the cache.
+                if (envelope.IsProcessing.HasValue)
+                {
+                    UpdateRemoteBusyCache(envelope.SourceDeviceId, envelope.StateId, envelope.IsProcessing.Value, envelope.StatusText);
+                }
+
                 var session = FindRemoteConversationSession(envelope.SourceDeviceId, envelope.StateId);
                 var isProcessing = envelope.IsProcessing ?? session?.IsProcessing ?? false;
                 var statusText = string.IsNullOrWhiteSpace(envelope.StatusText)
@@ -490,6 +505,36 @@ public partial class MainWindowViewModel
                 });
             }
         }
+    }
+
+    private static string BuildRemoteBusyKey(string deviceId, string stateId) => $"{deviceId}|{stateId}";
+
+    private void UpdateRemoteBusyCache(string sourceDeviceId, string stateId, bool isProcessing, string? statusText)
+    {
+        if (string.IsNullOrWhiteSpace(sourceDeviceId) || string.IsNullOrWhiteSpace(stateId))
+        {
+            AutomatonDebug.LogWarning($"[REMOTE_BUSY_CACHE] UpdateRemoteBusyCache: empty key, ignoring sourceDeviceId='{sourceDeviceId}' stateId='{stateId}' isProcessing={isProcessing}");
+            return;
+        }
+
+        var key = BuildRemoteBusyKey(sourceDeviceId, stateId);
+        _remoteConversationBusyState.TryGetValue(key, out var previous);
+        var state = new RemoteConversationBusyState(isProcessing, statusText, DateTimeOffset.UtcNow);
+        _remoteConversationBusyState[key] = state;
+        AutomatonDebug.Log($"[REMOTE_BUSY_CACHE] UpdateRemoteBusyCache: key={key} prev={(previous == null ? "<none>" : $"isProcessing={previous.IsProcessing} statusText='{previous.StatusText}'")} -> new=isProcessing={isProcessing} statusText='{statusText}' updatedAt={state.LastUpdatedAt:O}");
+    }
+
+    private RemoteConversationBusyState? TryGetRemoteBusyCache(string sourceDeviceId, string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(sourceDeviceId) || string.IsNullOrWhiteSpace(stateId))
+        {
+            return null;
+        }
+
+        var key = BuildRemoteBusyKey(sourceDeviceId, stateId);
+        _remoteConversationBusyState.TryGetValue(key, out var state);
+        AutomatonDebug.Log($"[REMOTE_BUSY_CACHE] TryGetRemoteBusyCache: key={key} -> {(state == null ? "MISS" : $"HIT isProcessing={state.IsProcessing} statusText='{state.StatusText}' updatedAt={state.LastUpdatedAt:O}")}");
+        return state;
     }
 
     private ChatSessionState? FindRemoteConversationSession(string sourceDeviceId, string stateId)

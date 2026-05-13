@@ -263,7 +263,17 @@ public partial class MainWindowViewModel
                         RemoteCommand = $"conversation {thread.Id}",
                         RemoteThreadId = thread.Id
                     };
-                    AutomatonDebug.Log($"[REMOTE_BUSY_TREE] Created RemoteConversation menu item: label='{label}' deviceId={device.DeviceId} remoteThreadId={thread.Id} initialIsProcessing={menuItem.IsProcessing} (NOTE: spinner reset to false on rebuild - SyncMenuItemProcessingStates restores it only for loaded ChatSessionStates)");
+
+                    // Seed the spinner from the live busy cache so tree rebuilds don't
+                    // drop the spinner for conversations that are currently generating but
+                    // have no loaded ChatSessionState for SyncMenuItemProcessingStates to
+                    // restore from.
+                    var cachedBusy = TryGetRemoteBusyCache(device.DeviceId, thread.Id);
+                    if (cachedBusy != null && cachedBusy.IsProcessing)
+                    {
+                        menuItem.SetIsProcessing(true);
+                    }
+                    AutomatonDebug.Log($"[REMOTE_BUSY_TREE] Created RemoteConversation menu item: label='{label}' deviceId={device.DeviceId} remoteThreadId={thread.Id} cacheBusy={(cachedBusy == null ? "<no-cache>" : cachedBusy.IsProcessing.ToString())} initialIsProcessing={menuItem.IsProcessing}");
                     return menuItem;
                 });
 

@@ -1101,11 +1101,28 @@ public partial class MainWindowViewModel
             session.ShowToolCallsEnabled = transcript.ShowToolCallsEnabled;
             session.SelectedProviderKey = string.IsNullOrWhiteSpace(transcript.SelectedProviderKey) ? null : transcript.SelectedProviderKey;
             session.SelectedModelId = string.IsNullOrWhiteSpace(transcript.SelectedModelId) ? null : transcript.SelectedModelId;
-            AutomatonDebug.Log($"[REMOTE_BUSY] ApplyTranscriptToSession: WRITING session.IsProcessing from transcript sessionKey={session.Key} remoteDeviceId={session.RemoteDevice?.DeviceId} remoteThreadId={session.RemoteThreadId} stateId={transcript.StateId} transcriptRevision={transcript.Revision} prevIsProcessing={session.IsProcessing} -> transcript.IsProcessing={transcript.IsProcessing} transcript.StatusText='{transcript.StatusText}' (NOTE: blind overwrite from transcript, may clobber busy signal)");
-            session.IsProcessing = transcript.IsProcessing;
-            session.StatusText = string.IsNullOrWhiteSpace(transcript.StatusText)
-                ? (transcript.IsProcessing ? "LLM busy" : session.StatusText)
-                : transcript.StatusText;
+
+            // Prefer the live busy cache over the transcript's persisted IsProcessing field.
+            // The transcript is a snapshot of the conversation state file and its IsProcessing
+            // value reflects "the moment it was last saved", not whether the LLM is currently
+            // running. The cache is fed by explicit ConversationGenerationStatusChanged signals
+            // from the peer and is therefore the authoritative live source. We fall back to the
+            // transcript value only when we have no cached entry (e.g. master started after the
+            // peer began generating).
+            var remoteDeviceId = session.RemoteDevice?.DeviceId;
+            var cacheStateId = GetConversationStateId(session);
+            var liveBusy = !string.IsNullOrWhiteSpace(remoteDeviceId)
+                ? TryGetRemoteBusyCache(remoteDeviceId!, cacheStateId)
+                : null;
+            var effectiveIsProcessing = liveBusy?.IsProcessing ?? transcript.IsProcessing;
+            var effectiveStatusText = liveBusy?.StatusText;
+            AutomatonDebug.Log($"[REMOTE_BUSY] ApplyTranscriptToSession: WRITING session.IsProcessing sessionKey={session.Key} remoteDeviceId={remoteDeviceId} remoteThreadId={session.RemoteThreadId} cacheStateId={cacheStateId} transcriptStateId={transcript.StateId} transcriptRevision={transcript.Revision} prevIsProcessing={session.IsProcessing} transcript.IsProcessing={transcript.IsProcessing} liveBusy={(liveBusy == null ? "<no-cache>" : $"isProcessing={liveBusy.IsProcessing} statusText='{liveBusy.StatusText}'")} -> effectiveIsProcessing={effectiveIsProcessing} (cache {(liveBusy == null ? "MISS - using transcript" : "HIT - overriding transcript")})");
+            session.IsProcessing = effectiveIsProcessing;
+            session.StatusText = !string.IsNullOrWhiteSpace(effectiveStatusText)
+                ? effectiveStatusText!
+                : (string.IsNullOrWhiteSpace(transcript.StatusText)
+                    ? (effectiveIsProcessing ? "LLM busy" : session.StatusText)
+                    : transcript.StatusText);
             if (!string.IsNullOrWhiteSpace(transcript.ContextUsage))
             {
                 session.ContextUsage = transcript.ContextUsage;

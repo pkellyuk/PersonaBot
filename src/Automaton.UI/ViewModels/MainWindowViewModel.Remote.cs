@@ -213,6 +213,15 @@ public partial class MainWindowViewModel
             .ToList();
 
         AutomatonDebug.Log($"[TREEREMOTE] Parsed {projects.Count} projects, {threads.Count} threads from snapshot");
+        AutomatonDebug.Log($"[REMOTE_BUSY_TREE] ApplyRemoteTreeSnapshot: sourceDeviceId={sourceDeviceId} revision={revision} projects={projects.Count} threads={threads.Count}");
+        foreach (var p in projects)
+        {
+            AutomatonDebug.Log($"[REMOTE_BUSY_TREE] ApplyRemoteTreeSnapshot:   project id={p.Id} name='{p.Name}' path='{p.Path}' threadCount={p.ThreadCount}");
+        }
+        foreach (var t in threads)
+        {
+            AutomatonDebug.Log($"[REMOTE_BUSY_TREE] ApplyRemoteTreeSnapshot:   thread id={t.Id} name='{t.Name}' projectId={t.ProjectId} projectName='{t.ProjectName}' automation={t.AutomationEnabled} lastModified={t.LastModifiedAt}");
+        }
 
         var projectsAdvertiseThreads = projects.Any(project => project.ThreadCount > 0);
         if (projectsAdvertiseThreads && threads.Count == 0 &&
@@ -279,6 +288,7 @@ public partial class MainWindowViewModel
     private void OnConversationResponseReceived(object? sender, ConversationResponseEnvelope envelope)
     {
         AutomatonDebug.Log($"[CONV_RESPONSE] OnConversationResponseReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, revision={envelope.Revision}, isEmpty={envelope.IsEmpty}, messageCount={envelope.Messages?.Count ?? 0}");
+        AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationResponseReceived: ENTRY source=response sourceDeviceId={envelope.SourceDeviceId} stateId='{envelope.StateId}' revision={envelope.Revision} isEmpty={envelope.IsEmpty} isProcessing={(envelope.IsProcessing.HasValue ? envelope.IsProcessing.Value.ToString() : "<null>")} statusText='{envelope.StatusText}' messageCount={envelope.Messages?.Count ?? 0}");
 
         var session = _currentChatSession;
         if (session == null || !session.IsRemoteConversation)
@@ -308,19 +318,26 @@ public partial class MainWindowViewModel
         // Apply status update if provided
         if (envelope.IsProcessing.HasValue || !string.IsNullOrWhiteSpace(envelope.StatusText))
         {
+            AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationResponseReceived: status-bearing response detected, scheduling apply on UI thread");
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 var isProcessing = envelope.IsProcessing ?? session.IsProcessing;
                 var statusText = string.IsNullOrWhiteSpace(envelope.StatusText)
                     ? (isProcessing ? "LLM busy" : "Chatting")
                     : envelope.StatusText;
+                AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationResponseReceived(apply): envelope.IsProcessing={(envelope.IsProcessing.HasValue ? envelope.IsProcessing.Value.ToString() : "<null>")} sessionPrevIsProcessing={session.IsProcessing} resolvedIsProcessing={isProcessing} resolvedStatus='{statusText}' sessionKey={session.Key}");
                 UpdateSessionStatus(session, statusText, isProcessing);
             }, Avalonia.Threading.DispatcherPriority.Background);
 
             if (envelope.IsProcessing == false)
             {
+                AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationResponseReceived: explicit IsProcessing=false, triggering RefreshRemoteConversationAfterIdleAsync sessionKey={session.Key}");
                 _ = RefreshRemoteConversationAfterIdleAsync(session);
             }
+        }
+        else
+        {
+            AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationResponseReceived: NON-status response (no IsProcessing, no StatusText) - not touching busy state");
         }
 
         if (!string.IsNullOrWhiteSpace(envelope.ContextUsage))
@@ -382,11 +399,13 @@ public partial class MainWindowViewModel
     private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpdatedEnvelope envelope)
     {
         AutomatonDebug.Log($"[CONV_UPDATED] OnConversationUpdatedReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, streamingMessageId={envelope.StreamingMessageId}, isFinal={envelope.IsStreamingFinal}, isProcessing={envelope.IsProcessing}, status={envelope.StatusText}");
+        AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: ENTRY source=updated sourceDeviceId={envelope.SourceDeviceId} stateId='{envelope.StateId}' isProcessing={(envelope.IsProcessing.HasValue ? envelope.IsProcessing.Value.ToString() : "<null>")} statusText='{envelope.StatusText}' streamingMessageId={envelope.StreamingMessageId} isFinal={envelope.IsStreamingFinal} displayName='{envelope.DisplayName}' lastSavedAt={envelope.LastSavedAt}");
 
         if (!string.IsNullOrWhiteSpace(_localDeviceId) &&
             string.Equals(envelope.SourceDeviceId, _localDeviceId, StringComparison.Ordinal))
         {
             AutomatonDebug.Log("[CONV_UPDATED] Ignoring local-source conversation update echo");
+            AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: EXIT (local echo) sourceDeviceId={envelope.SourceDeviceId} matches localDeviceId={_localDeviceId}");
             return;
         }
 
@@ -412,6 +431,7 @@ public partial class MainWindowViewModel
 
         if (envelope.IsProcessing.HasValue || !string.IsNullOrWhiteSpace(envelope.StatusText))
         {
+            AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: status-bearing update detected, scheduling apply on UI thread");
             Dispatcher.UIThread.Post(() =>
             {
                 var session = FindRemoteConversationSession(envelope.SourceDeviceId, envelope.StateId);
@@ -419,18 +439,22 @@ public partial class MainWindowViewModel
                 var statusText = string.IsNullOrWhiteSpace(envelope.StatusText)
                     ? (isProcessing ? "LLM busy" : "Chatting")
                     : envelope.StatusText;
+                AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived(apply): envelope.IsProcessing={(envelope.IsProcessing.HasValue ? envelope.IsProcessing.Value.ToString() : "<null>")} sessionFound={session != null} sessionPrevIsProcessing={session?.IsProcessing} resolvedIsProcessing={isProcessing} resolvedStatus='{statusText}' (NOTE: null IsProcessing falls back to session/false)");
 
                 if (session != null)
                 {
+                    AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived(apply): routing via UpdateSessionStatus sessionKey={session.Key}");
                     UpdateSessionStatus(session, statusText, isProcessing);
                 }
                 else
                 {
                     var menuItem = FindRemoteConversationMenuItem(envelope.SourceDeviceId, envelope.StateId);
+                    AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived(apply): no session, routing via menuItem direct. FindRemoteConversationMenuItem -> {(menuItem == null ? "NULL" : $"label='{menuItem.Label}' viewType={menuItem.ViewType} remoteThreadId={menuItem.RemoteThreadId}")}");
                     menuItem?.SetIsProcessing(isProcessing);
 
                     if (ReferenceEquals(menuItem, SelectedMenuItem))
                     {
+                        AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived(apply): updating top-level StatusText/IsProcessing (menuItem is selected) -> StatusText='{statusText}' IsProcessing={isProcessing}");
                         StatusText = statusText;
                         IsProcessing = isProcessing;
                     }
@@ -438,9 +462,14 @@ public partial class MainWindowViewModel
 
                 if (!isProcessing && session != null)
                 {
+                    AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived(apply): triggering RefreshRemoteConversationAfterIdleAsync sessionKey={session.Key}");
                     _ = RefreshRemoteConversationAfterIdleAsync(session);
                 }
             }, DispatcherPriority.Background);
+        }
+        else
+        {
+            AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: NON-status update (no IsProcessing, no StatusText) - not touching busy state");
         }
 
         if (!string.IsNullOrWhiteSpace(envelope.ContextUsage))
@@ -465,31 +494,57 @@ public partial class MainWindowViewModel
 
     private ChatSessionState? FindRemoteConversationSession(string sourceDeviceId, string stateId)
     {
+        AutomatonDebug.Log($"[REMOTE_BUSY_KEY] FindRemoteConversationSession: ENTRY sourceDeviceId='{sourceDeviceId}' stateId='{stateId}' totalSessions={_chatSessions.Count}");
         if (string.IsNullOrWhiteSpace(sourceDeviceId) || string.IsNullOrWhiteSpace(stateId))
         {
+            AutomatonDebug.LogWarning($"[REMOTE_BUSY_KEY] FindRemoteConversationSession: EXIT (empty key) sourceDeviceId='{sourceDeviceId}' stateId='{stateId}'");
             return null;
         }
 
-        return _chatSessions.Values.FirstOrDefault(session =>
-            session.IsRemoteConversation &&
+        var remoteSessions = _chatSessions.Values.Where(s => s.IsRemoteConversation).ToList();
+        AutomatonDebug.Log($"[REMOTE_BUSY_KEY] FindRemoteConversationSession: scanning {remoteSessions.Count} remote sessions");
+        foreach (var s in remoteSessions)
+        {
+            var sStateId = GetConversationStateId(s);
+            var deviceMatch = s.RemoteDevice != null && string.Equals(s.RemoteDevice.DeviceId, sourceDeviceId, StringComparison.Ordinal);
+            var stateMatch = string.Equals(sStateId, stateId, StringComparison.Ordinal);
+            AutomatonDebug.Log($"[REMOTE_BUSY_KEY] FindRemoteConversationSession: candidate sessionKey={s.Key} remoteDeviceId='{s.RemoteDevice?.DeviceId}' remoteThreadId='{s.RemoteThreadId}' threadId='{s.ThreadId}' resolvedStateId='{sStateId}' deviceMatch={deviceMatch} stateMatch={stateMatch}");
+        }
+
+        var match = remoteSessions.FirstOrDefault(session =>
             session.RemoteDevice != null &&
             string.Equals(session.RemoteDevice.DeviceId, sourceDeviceId, StringComparison.Ordinal) &&
             string.Equals(GetConversationStateId(session), stateId, StringComparison.Ordinal));
+        AutomatonDebug.Log($"[REMOTE_BUSY_KEY] FindRemoteConversationSession: EXIT match={(match == null ? "NULL" : match.Key)}");
+        return match;
     }
 
     private MenuItemModel? FindRemoteConversationMenuItem(string sourceDeviceId, string stateId)
     {
+        AutomatonDebug.Log($"[REMOTE_BUSY_KEY] FindRemoteConversationMenuItem: ENTRY sourceDeviceId='{sourceDeviceId}' stateId='{stateId}'");
         if (string.IsNullOrWhiteSpace(sourceDeviceId) || string.IsNullOrWhiteSpace(stateId))
         {
+            AutomatonDebug.LogWarning($"[REMOTE_BUSY_KEY] FindRemoteConversationMenuItem: EXIT (empty key)");
             return null;
         }
 
-        return EnumerateMenuItems(_devicesMenuItem.Children)
-            .FirstOrDefault(item =>
-                item.ViewType == "RemoteConversation" &&
-                item.Device != null &&
-                string.Equals(item.Device.DeviceId, sourceDeviceId, StringComparison.Ordinal) &&
-                string.Equals(item.RemoteThreadId, stateId, StringComparison.Ordinal));
+        var candidates = EnumerateMenuItems(_devicesMenuItem.Children)
+            .Where(item => item.ViewType == "RemoteConversation")
+            .ToList();
+        AutomatonDebug.Log($"[REMOTE_BUSY_KEY] FindRemoteConversationMenuItem: scanning {candidates.Count} RemoteConversation menu items");
+        foreach (var item in candidates)
+        {
+            var deviceMatch = item.Device != null && string.Equals(item.Device.DeviceId, sourceDeviceId, StringComparison.Ordinal);
+            var stateMatch = string.Equals(item.RemoteThreadId, stateId, StringComparison.Ordinal);
+            AutomatonDebug.Log($"[REMOTE_BUSY_KEY] FindRemoteConversationMenuItem: candidate label='{item.Label}' deviceId='{item.Device?.DeviceId}' remoteThreadId='{item.RemoteThreadId}' deviceMatch={deviceMatch} stateMatch={stateMatch} isProcessing={item.IsProcessing}");
+        }
+
+        var match = candidates.FirstOrDefault(item =>
+            item.Device != null &&
+            string.Equals(item.Device.DeviceId, sourceDeviceId, StringComparison.Ordinal) &&
+            string.Equals(item.RemoteThreadId, stateId, StringComparison.Ordinal));
+        AutomatonDebug.Log($"[REMOTE_BUSY_KEY] FindRemoteConversationMenuItem: EXIT match={(match == null ? "NULL" : $"label='{match.Label}'")}");
+        return match;
     }
 
     private async Task RefreshRemoteConversationAfterIdleAsync(ChatSessionState session)

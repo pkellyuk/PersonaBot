@@ -257,12 +257,14 @@ public partial class MainWindowViewModel
         ? $"{thread.Name} [auto]"
         : thread.Name;
 
-                    return new MenuItemModel(label, UiIcons.Chat, "RemoteConversation")
+                    var menuItem = new MenuItemModel(label, UiIcons.Chat, "RemoteConversation")
                     {
                         Device = device,
                         RemoteCommand = $"conversation {thread.Id}",
                         RemoteThreadId = thread.Id
                     };
+                    AutomatonDebug.Log($"[REMOTE_BUSY_TREE] Created RemoteConversation menu item: label='{label}' deviceId={device.DeviceId} remoteThreadId={thread.Id} initialIsProcessing={menuItem.IsProcessing} (NOTE: spinner reset to false on rebuild - SyncMenuItemProcessingStates restores it only for loaded ChatSessionStates)");
+                    return menuItem;
                 });
 
                 projectItem.Children.ReplaceAll([.. projectItem.Children, .. threadItems]);

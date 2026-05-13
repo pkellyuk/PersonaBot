@@ -46,11 +46,14 @@ public partial class MainWindowViewModel
 
     private void SyncMenuItemProcessingStates()
     {
+        AutomatonDebug.Log($"[REMOTE_BUSY_TREE] SyncMenuItemProcessingStates: ENTRY sessionCount={_chatSessions.Count} (NOTE: only restores spinner from loaded ChatSessionStates; tree items without a session keep their post-rebuild IsProcessing=false)");
         foreach (var session in _chatSessions.Values)
         {
             var menuItem = FindMenuItemForSession(session.Key);
+            AutomatonDebug.Log($"[REMOTE_BUSY_TREE] SyncMenuItemProcessingStates: sessionKey={session.Key} isRemote={session.IsRemoteConversation} remoteDeviceId={session.RemoteDevice?.DeviceId} remoteThreadId={session.RemoteThreadId} session.IsProcessing={session.IsProcessing} -> menuItem={(menuItem == null ? "NULL (orphan session, spinner cannot be restored)" : $"label='{menuItem.Label}' viewType={menuItem.ViewType}")}");
             menuItem?.SetIsProcessing(session.IsProcessing);
         }
+        AutomatonDebug.Log($"[REMOTE_BUSY_TREE] SyncMenuItemProcessingStates: EXIT");
     }
 
 }

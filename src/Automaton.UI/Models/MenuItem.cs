@@ -1,6 +1,8 @@
 ﻿using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using Avalonia.Media;
 using Automaton.Core.Models;
+using Automaton.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Automaton.UI.Models;
@@ -121,8 +123,22 @@ public partial class MenuItemModel : ObservableObject
     /// Sets the IsProcessing property. This method is used by the ViewModel to update
     /// the processing state for this menu item from outside the class.
     /// </summary>
-    public void SetIsProcessing(bool isProcessing)
+    public void SetIsProcessing(
+        bool isProcessing,
+        [CallerMemberName] string callerMember = "",
+        [CallerFilePath] string callerFile = "",
+        [CallerLineNumber] int callerLine = 0)
     {
+        var previous = IsProcessing;
+        var caller = $"{System.IO.Path.GetFileNameWithoutExtension(callerFile)}.{callerMember}:{callerLine}";
+        if (previous == isProcessing)
+        {
+            AutomatonDebug.Log($"[REMOTE_BUSY] MenuItem.SetIsProcessing: NO-CHANGE label='{Label}' viewType={ViewType} deviceId={Device?.DeviceId} remoteThreadId={RemoteThreadId} value={isProcessing} caller={caller}");
+        }
+        else
+        {
+            AutomatonDebug.Log($"[REMOTE_BUSY] MenuItem.SetIsProcessing: CHANGE label='{Label}' viewType={ViewType} deviceId={Device?.DeviceId} remoteThreadId={RemoteThreadId} {previous} -> {isProcessing} caller={caller}");
+        }
         IsProcessing = isProcessing;
     }
 }

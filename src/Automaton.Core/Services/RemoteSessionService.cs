@@ -1743,18 +1743,22 @@ public sealed class RemoteSessionService
 
     private void OnConversationGenerationStatusChanged(ConversationGenerationStatusEventInfo info)
     {
+        AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationGenerationStatusChanged: ENTRY stateId='{info.StateId}' isProcessing={info.IsProcessing} statusText='{info.StatusText}'");
         if (string.IsNullOrWhiteSpace(info.StateId))
         {
+            AutomatonDebug.LogWarning("[REMOTE_BUSY] OnConversationGenerationStatusChanged: EXIT (empty stateId, not broadcasting)");
             return;
         }
 
+        var resolvedKey = ResolveConversationBroadcastKey(info.StateId);
         var identity = _deviceIdentityService.LoadOrCreate();
+        AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationGenerationStatusChanged: BROADCASTING conversation_updated sourceDeviceId={identity.DeviceId} originalStateId='{info.StateId}' broadcastStateId='{resolvedKey}' isProcessing={info.IsProcessing} statusText='{info.StatusText}'");
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.ConversationUpdated,
             identity.DeviceId,
             new ConversationUpdatedBody
             {
-                StateId = ResolveConversationBroadcastKey(info.StateId),
+                StateId = resolvedKey,
                 DisplayName = ResolveConversationDisplayName(info.StateId),
                 LastSavedAt = DateTimeOffset.UtcNow.ToString("O"),
                 IsProcessing = info.IsProcessing,
@@ -2922,6 +2926,7 @@ public sealed class RemoteSessionService
     {
         if (string.Equals(stateId, "desktop_default", StringComparison.Ordinal))
         {
+            AutomatonDebug.Log($"[REMOTE_BUSY_KEY] ResolveConversationBroadcastKey: input='{stateId}' -> 'desktop_default' (branch=desktop-default)");
             return "desktop_default";
         }
 
@@ -2934,7 +2939,10 @@ public sealed class RemoteSessionService
                 new Microsoft.Data.Sqlite.SqliteParameter("@StateFilePath", stateId))
             .FirstOrDefault();
 
-        return row?["Id"] as string ?? stateId;
+        var resolved = row?["Id"] as string ?? stateId;
+        var branch = row == null ? "no-thread-match-fallback-to-input" : "thread-id-lookup";
+        AutomatonDebug.Log($"[REMOTE_BUSY_KEY] ResolveConversationBroadcastKey: input='{stateId}' -> '{resolved}' (branch={branch})");
+        return resolved;
     }
 
     private static string ResolveConversationDisplayName(string stateId)

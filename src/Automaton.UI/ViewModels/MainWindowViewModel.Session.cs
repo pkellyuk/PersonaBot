@@ -439,11 +439,16 @@ public partial class MainWindowViewModel
 
         private void UpdateSessionStatus(ChatSessionState session, string statusText, bool isProcessing)
         {
+            var previousIsProcessing = session.IsProcessing;
+            var previousStatus = session.StatusText;
+            AutomatonDebug.Log($"[REMOTE_BUSY] UpdateSessionStatus: ENTRY sessionKey={session.Key} isRemote={session.IsRemoteConversation} remoteDeviceId={session.RemoteDevice?.DeviceId} remoteThreadId={session.RemoteThreadId} threadId={session.ThreadId} prevIsProcessing={previousIsProcessing} -> newIsProcessing={isProcessing} prevStatus='{previousStatus}' -> newStatus='{statusText}'");
+
             session.StatusText = statusText;
             session.IsProcessing = isProcessing;
 
             // Update the corresponding menu item's IsProcessing state
             var menuItem = FindMenuItemForSession(session.Key);
+            AutomatonDebug.Log($"[REMOTE_BUSY] UpdateSessionStatus: FindMenuItemForSession({session.Key}) -> {(menuItem == null ? "NULL" : $"label='{menuItem.Label}' viewType={menuItem.ViewType}")}");
             menuItem?.SetIsProcessing(isProcessing);
 
             if (!ReferenceEquals(session, _currentChatSession))

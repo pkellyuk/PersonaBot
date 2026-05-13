@@ -989,22 +989,34 @@ public partial class MainWindowViewModel
 
         private static string GetConversationStateId(ChatSessionState session)
         {
+            string result;
+            string branch;
             if (session.PersistencePath == "desktop-conversation-state.json")
             {
-                return "desktop_default";
+                result = "desktop_default";
+                branch = "desktop-default-persistence-path";
             }
-
-            // Remote conversations use RemoteThreadId since ThreadId is only set for local project threads
-            var stateId = string.IsNullOrWhiteSpace(session.ThreadId)
-                ? session.RemoteThreadId
-                : session.ThreadId;
-
-            if (!string.IsNullOrWhiteSpace(stateId))
+            else
             {
-                return stateId;
+                // Remote conversations use RemoteThreadId since ThreadId is only set for local project threads
+                var stateId = string.IsNullOrWhiteSpace(session.ThreadId)
+                    ? session.RemoteThreadId
+                    : session.ThreadId;
+
+                if (!string.IsNullOrWhiteSpace(stateId))
+                {
+                    result = stateId;
+                    branch = string.IsNullOrWhiteSpace(session.ThreadId) ? "RemoteThreadId" : "ThreadId";
+                }
+                else
+                {
+                    result = session.PersistencePath;
+                    branch = "PersistencePath-fallback";
+                }
             }
 
-            return session.PersistencePath;
+            AutomatonDebug.Log($"[REMOTE_BUSY_KEY] GetConversationStateId: sessionKey={session.Key} isRemote={session.IsRemoteConversation} threadId='{session.ThreadId}' remoteThreadId='{session.RemoteThreadId}' persistencePath='{session.PersistencePath}' -> '{result}' (branch={branch})");
+            return result;
         }
 
         private string GetConversationDisplayName(ChatSessionState session)
@@ -1089,6 +1101,7 @@ public partial class MainWindowViewModel
             session.ShowToolCallsEnabled = transcript.ShowToolCallsEnabled;
             session.SelectedProviderKey = string.IsNullOrWhiteSpace(transcript.SelectedProviderKey) ? null : transcript.SelectedProviderKey;
             session.SelectedModelId = string.IsNullOrWhiteSpace(transcript.SelectedModelId) ? null : transcript.SelectedModelId;
+            AutomatonDebug.Log($"[REMOTE_BUSY] ApplyTranscriptToSession: WRITING session.IsProcessing from transcript sessionKey={session.Key} remoteDeviceId={session.RemoteDevice?.DeviceId} remoteThreadId={session.RemoteThreadId} stateId={transcript.StateId} transcriptRevision={transcript.Revision} prevIsProcessing={session.IsProcessing} -> transcript.IsProcessing={transcript.IsProcessing} transcript.StatusText='{transcript.StatusText}' (NOTE: blind overwrite from transcript, may clobber busy signal)");
             session.IsProcessing = transcript.IsProcessing;
             session.StatusText = string.IsNullOrWhiteSpace(transcript.StatusText)
                 ? (transcript.IsProcessing ? "LLM busy" : session.StatusText)

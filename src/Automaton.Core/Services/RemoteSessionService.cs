@@ -545,49 +545,54 @@ public sealed class RemoteSessionService
             new ProjectCloneBody { ProjectId = projectId, NewName = newName }));
     }
 
-    public void SendThreadAdd(string projectId, string name)
+    public void SendThreadAdd(string projectId, string name, string? targetDeviceId = null)
     {
         var identity = _deviceIdentityService.LoadOrCreate();
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.ThreadAdd,
             identity.DeviceId,
-            new ThreadAddBody { ProjectId = projectId, Name = name }));
+            new ThreadAddBody { ProjectId = projectId, Name = name },
+            targetDeviceId: targetDeviceId));
     }
 
-    public void SendThreadRemove(string projectId, string threadId)
+    public void SendThreadRemove(string projectId, string threadId, string? targetDeviceId = null)
     {
         var identity = _deviceIdentityService.LoadOrCreate();
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.ThreadRemove,
             identity.DeviceId,
-            new ThreadRemoveBody { ProjectId = projectId, ThreadId = threadId }));
+            new ThreadRemoveBody { ProjectId = projectId, ThreadId = threadId },
+            targetDeviceId: targetDeviceId));
     }
 
-    public void SendThreadRename(string projectId, string threadId, string newName)
+    public void SendThreadRename(string projectId, string threadId, string newName, string? targetDeviceId = null)
     {
         var identity = _deviceIdentityService.LoadOrCreate();
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.ThreadRename,
             identity.DeviceId,
-            new ThreadRenameBody { ProjectId = projectId, ThreadId = threadId, NewName = newName }));
+            new ThreadRenameBody { ProjectId = projectId, ThreadId = threadId, NewName = newName },
+            targetDeviceId: targetDeviceId));
     }
 
-    public void SendThreadClone(string projectId, string threadId, string newName)
+    public void SendThreadClone(string projectId, string threadId, string newName, string? targetDeviceId = null)
     {
         var identity = _deviceIdentityService.LoadOrCreate();
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.ThreadClone,
             identity.DeviceId,
-            new ThreadCloneBody { ProjectId = projectId, ThreadId = threadId, NewName = newName }));
+            new ThreadCloneBody { ProjectId = projectId, ThreadId = threadId, NewName = newName },
+            targetDeviceId: targetDeviceId));
     }
 
-    public void SendThreadSetAutomation(string projectId, string threadId, bool enabled)
+    public void SendThreadSetAutomation(string projectId, string threadId, bool enabled, string? targetDeviceId = null)
     {
         var identity = _deviceIdentityService.LoadOrCreate();
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.ThreadSetAutomation,
             identity.DeviceId,
-            new ThreadSetAutomationBody { ProjectId = projectId, ThreadId = threadId, Enabled = enabled }));
+            new ThreadSetAutomationBody { ProjectId = projectId, ThreadId = threadId, Enabled = enabled },
+            targetDeviceId: targetDeviceId));
     }
 
     public void SendConversationCompact(string stateId)

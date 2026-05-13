@@ -485,6 +485,18 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
             return;
         }
 
+        // Locally emitted envelopes are dispatched over the wire by
+        // SlaveConnectionService (when slave-mode is also running) and/or by
+        // BroadcastEnvelopeAsync via this same routing path when they arrive
+        // FROM a peer. Routing our own outbound back into HandleInboundEnvelope
+        // produces a bogus "thread not found" lookup against the local DB and
+        // wastes a query — skip it.
+        var localId = _deviceIdentityService.LoadOrCreate().DeviceId;
+        if (string.Equals(envelope.SourceDeviceId, localId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         _ = RouteEnvelopeAsync(envelope, CancellationToken.None);
     }
 

@@ -48,6 +48,16 @@ public sealed class RemoteSessionService
     // has restarted from zero and force a full re-fetch.
     private readonly string _treeSessionId = Guid.NewGuid().ToString();
 
+    // Periodic re-broadcaster for current busy state. Required because:
+    // - RaiseConversationGenerationStatusChanged only fires on TRANSITION (start/end).
+    // - WebSocket reconnects are transparent at the application layer (no fresh
+    //   session_open), so a peer that restarted mid-generation never receives a
+    //   "True/LLM busy" again and its UI cache stays empty until generation ends.
+    // We re-broadcast every entry in _activeGenerationStateIds on a 5-second interval
+    // while at least one generation is active; idle when nothing is running.
+    private System.Threading.Timer? _busyRebroadcastTimer;
+    private static readonly TimeSpan BusyRebroadcastInterval = TimeSpan.FromSeconds(5);
+
     public RemoteSessionService(
         DeviceIdentityService deviceIdentityService,
         IRemoteCommandHandler remoteCommandHandler,
@@ -64,7 +74,54 @@ public sealed class RemoteSessionService
         SystemEvents.OnConversationSavedDetailed += OnConversationSavedDetailed;
         SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
         SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
+
+        _busyRebroadcastTimer = new System.Threading.Timer(
+            OnBusyRebroadcastTimerTick,
+            state: null,
+            dueTime: BusyRebroadcastInterval,
+            period: BusyRebroadcastInterval);
+        AutomatonDebug.Log($"[REMOTE_BUSY] Busy re-broadcast timer started: interval={BusyRebroadcastInterval.TotalSeconds}s");
+
         AutomatonDebug.Log("RemoteSessionService: Constructor exit");
+    }
+
+    private void OnBusyRebroadcastTimerTick(object? state)
+    {
+        try
+        {
+            string[] activeIds;
+            lock (_lock)
+            {
+                if (_activeGenerationStateIds.Count == 0)
+                {
+                    return;
+                }
+                activeIds = _activeGenerationStateIds.Keys.ToArray();
+            }
+
+            var identity = _deviceIdentityService.LoadOrCreate();
+            AutomatonDebug.Log($"[REMOTE_BUSY] Busy re-broadcast tick: {activeIds.Length} active generation(s) - re-emitting conversation_updated for each so reconnected/late peers see the current busy state");
+            foreach (var stateId in activeIds)
+            {
+                var broadcastKey = ResolveConversationBroadcastKey(stateId);
+                AutomatonDebug.Log($"[REMOTE_BUSY] Busy re-broadcast: stateId='{stateId}' broadcastKey='{broadcastKey}'");
+                EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                    ConnectionMessageTypes.ConversationUpdated,
+                    identity.DeviceId,
+                    new ConversationUpdatedBody
+                    {
+                        StateId = broadcastKey,
+                        DisplayName = ResolveConversationDisplayName(stateId),
+                        LastSavedAt = DateTimeOffset.UtcNow.ToString("O"),
+                        IsProcessing = true,
+                        StatusText = "LLM busy"
+                    }));
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[REMOTE_BUSY] Busy re-broadcast tick failed: {ex.Message}");
+        }
     }
 
     public event EventHandler? SessionsChanged;

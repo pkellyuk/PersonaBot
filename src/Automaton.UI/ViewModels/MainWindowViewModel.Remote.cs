@@ -68,8 +68,11 @@ public partial class MainWindowViewModel
         pending?.TrySetResult(response);
     }
 
+    private int _remotePollingTickCount;
+
     private void OnRemotePollingTimerTick(object? sender, EventArgs e)
     {
+        var tickIndex = Interlocked.Increment(ref _remotePollingTickCount);
         // Poll tree from all connected remote devices
         if (_deviceTopologyService == null)
         {
@@ -82,10 +85,18 @@ public partial class MainWindowViewModel
             .ToList();
 
         AutomatonDebug.Log($"[TREEREMOTE] OnRemotePollingTimerTick: found {remoteDevices.Count} remote devices");
+        if (tickIndex <= 5)
+        {
+            AutomatonDebug.Log($"[REMOTE_BUSY_START] OnRemotePollingTimerTick tick={tickIndex}: remoteDevices.Count={remoteDevices.Count} localDeviceId={_localDeviceId} busyCacheCount={_remoteConversationBusyState.Count} busyCacheKeys=[{string.Join(", ", _remoteConversationBusyState.Keys)}]");
+        }
         foreach (var device in remoteDevices)
         {
             var currentRevision = _remoteDeviceTreeRevisions.TryGetValue(device.DeviceId, out var rev) ? rev : 0;
             AutomatonDebug.Log($"[TREEREMOTE] Polling {device.DeviceName} ({device.DeviceId}), currentRevision={currentRevision}");
+            if (tickIndex <= 5)
+            {
+                AutomatonDebug.Log($"[REMOTE_BUSY_START] OnRemotePollingTimerTick tick={tickIndex}: polling remote device='{device.DeviceName}' deviceId={device.DeviceId} treeRevision={currentRevision}");
+            }
             _remoteSessionService.SendGetTreeRequest(device.DeviceId, currentRevision);
         }
 

@@ -977,6 +977,8 @@ public sealed class RemoteSessionService
             return new RemoteCommandResult { Success = false, Output = "Conversation message is required." };
         }
 
+        AutomatonDebug.Log($"[REMOTE_BUSY_START] ExecuteConversationSendStreamingAsync: ENTRY stateId='{input.StateId}' resolvedStateId='{resolvedStateId}' displayName='{input.DisplayName}' userMessageLen={input.UserMessage?.Length ?? 0}");
+        AutomatonDebug.Log($"[REMOTE_BUSY] ExecuteConversationSendStreamingAsync site=SEND_STREAMING_ENTER raising True/LLM busy for stateId='{resolvedStateId}'");
         SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(
             resolvedStateId,
             true,
@@ -987,6 +989,7 @@ public sealed class RemoteSessionService
             _activeGenerationStateIds[resolvedStateId] = 0;
         }
 
+        var sendEnterTimestamp = DateTimeOffset.UtcNow;
         try
         {
             var configureResult = await ApplyConversationSettingsAsync(
@@ -995,6 +998,7 @@ public sealed class RemoteSessionService
                 input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
             if (!configureResult.Success)
             {
+                AutomatonDebug.LogWarning($"[REMOTE_BUSY_START] ExecuteConversationSendStreamingAsync: ApplyConversationSettingsAsync FAILED, returning early - this will fire premature False/Ready! stateId='{resolvedStateId}' reason='{configureResult.Output}'");
                 return configureResult;
             }
 
@@ -1020,11 +1024,14 @@ public sealed class RemoteSessionService
         }
         finally
         {
+            var elapsed = DateTimeOffset.UtcNow - sendEnterTimestamp;
             lock (_lock)
             {
                 _activeGenerationStateIds.Remove(resolvedStateId);
             }
 
+            AutomatonDebug.Log($"[REMOTE_BUSY_START] ExecuteConversationSendStreamingAsync: EXIT stateId='{resolvedStateId}' elapsedMs={elapsed.TotalMilliseconds:F0}");
+            AutomatonDebug.Log($"[REMOTE_BUSY] ExecuteConversationSendStreamingAsync site=SEND_STREAMING_FINALLY raising False/Ready for stateId='{resolvedStateId}' after elapsedMs={elapsed.TotalMilliseconds:F0}");
             SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(
                 resolvedStateId,
                 false,
@@ -1126,6 +1133,8 @@ public sealed class RemoteSessionService
             return new RemoteCommandResult { Success = false, Output = "Conversation message is required." };
         }
 
+        AutomatonDebug.Log($"[REMOTE_BUSY_START] ExecuteConversationSendAsync: ENTRY stateId='{input.StateId}' resolvedStateId='{resolvedStateId}' displayName='{input.DisplayName}' userMessageLen={input.UserMessage?.Length ?? 0}");
+        AutomatonDebug.Log($"[REMOTE_BUSY] ExecuteConversationSendAsync site=SEND_ENTER raising True/LLM busy for stateId='{resolvedStateId}'");
         SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(
             resolvedStateId,
             true,
@@ -1136,6 +1145,7 @@ public sealed class RemoteSessionService
             _activeGenerationStateIds[resolvedStateId] = 0;
         }
 
+        var sendEnterTimestamp = DateTimeOffset.UtcNow;
         try
         {
             var configureResult = await ApplyConversationSettingsAsync(
@@ -1144,6 +1154,7 @@ public sealed class RemoteSessionService
                 input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
             if (!configureResult.Success)
             {
+                AutomatonDebug.LogWarning($"[REMOTE_BUSY_START] ExecuteConversationSendAsync: ApplyConversationSettingsAsync FAILED, returning early - this will fire premature False/Ready! stateId='{resolvedStateId}' reason='{configureResult.Output}'");
                 return configureResult;
             }
 
@@ -1165,11 +1176,14 @@ public sealed class RemoteSessionService
         }
         finally
         {
+            var elapsed = DateTimeOffset.UtcNow - sendEnterTimestamp;
             lock (_lock)
             {
                 _activeGenerationStateIds.Remove(resolvedStateId);
             }
 
+            AutomatonDebug.Log($"[REMOTE_BUSY_START] ExecuteConversationSendAsync: EXIT stateId='{resolvedStateId}' elapsedMs={elapsed.TotalMilliseconds:F0}");
+            AutomatonDebug.Log($"[REMOTE_BUSY] ExecuteConversationSendAsync site=SEND_FINALLY raising False/Ready for stateId='{resolvedStateId}' after elapsedMs={elapsed.TotalMilliseconds:F0}");
             SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(
                 resolvedStateId,
                 false,
@@ -1766,9 +1780,19 @@ public sealed class RemoteSessionService
             return;
         }
 
+        // Snapshot which device sessions are open right now - these are the peers that
+        // will receive the broadcast envelope (or have it buffered).
+        string[] openSessionIds;
+        int activeCount;
+        lock (_lock)
+        {
+            openSessionIds = _sessions.Keys.ToArray();
+            activeCount = _activeGenerationStateIds.Count;
+        }
+
         var resolvedKey = ResolveConversationBroadcastKey(info.StateId);
         var identity = _deviceIdentityService.LoadOrCreate();
-        AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationGenerationStatusChanged: BROADCASTING conversation_updated sourceDeviceId={identity.DeviceId} originalStateId='{info.StateId}' broadcastStateId='{resolvedKey}' isProcessing={info.IsProcessing} statusText='{info.StatusText}'");
+        AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationGenerationStatusChanged: BROADCASTING conversation_updated sourceDeviceId={identity.DeviceId} originalStateId='{info.StateId}' broadcastStateId='{resolvedKey}' isProcessing={info.IsProcessing} statusText='{info.StatusText}' openRemoteSessions=[{string.Join(", ", openSessionIds)}] _activeGenerationStateIds.Count={activeCount}");
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.ConversationUpdated,
             identity.DeviceId,
@@ -1785,6 +1809,22 @@ public sealed class RemoteSessionService
     private void HandleSessionOpen(ConnectionEnvelope envelope)
     {
         var identity = _deviceIdentityService.LoadOrCreate();
+        AutomatonDebug.Log($"[REMOTE_BUSY_START] HandleSessionOpen: ENTRY remote sourceDeviceId={envelope.SourceDeviceId} envelopeId={envelope.Id} localIdentity={identity.DeviceName}({identity.DeviceId})");
+
+        // Snapshot current active-generation set so we can see, on the master side log,
+        // exactly what was busy at the moment the remote reconnected.
+        string[] activeIdsSnapshot;
+        lock (_lock)
+        {
+            activeIdsSnapshot = _activeGenerationStateIds.Keys.ToArray();
+        }
+        AutomatonDebug.Log($"[REMOTE_BUSY_START] HandleSessionOpen: _activeGenerationStateIds count={activeIdsSnapshot.Length} ids=[{string.Join(", ", activeIdsSnapshot)}]");
+        foreach (var activeId in activeIdsSnapshot)
+        {
+            var broadcastKey = ResolveConversationBroadcastKey(activeId);
+            AutomatonDebug.Log($"[REMOTE_BUSY_START] HandleSessionOpen: active generation stateId='{activeId}' broadcastKey='{broadcastKey}' (this conversation is currently busy but the reconnecting remote will NOT learn this until either a status TRANSITION fires or it explicitly GETs the conversation)");
+        }
+
         RemoteDeviceSession session;
         lock (_lock)
         {
@@ -1796,6 +1836,11 @@ public sealed class RemoteSessionService
                     RemoteDeviceName = envelope.SourceDeviceId
                 };
                 _sessions[envelope.SourceDeviceId] = session;
+                AutomatonDebug.Log($"[REMOTE_BUSY_START] HandleSessionOpen: created new RemoteDeviceSession sessionId={session.SessionId} for remote {envelope.SourceDeviceId}");
+            }
+            else
+            {
+                AutomatonDebug.Log($"[REMOTE_BUSY_START] HandleSessionOpen: reusing existing RemoteDeviceSession sessionId={session.SessionId} for remote {envelope.SourceDeviceId} (this is a RECONNECT - prior session was retained)");
             }
 
             AddMessage(session, "system", $"Incoming session request from {session.RemoteDeviceName}.");
@@ -1826,6 +1871,7 @@ public sealed class RemoteSessionService
 
     private void HandleSessionOpened(ConnectionEnvelope envelope)
     {
+        AutomatonDebug.Log($"[REMOTE_BUSY_START] HandleSessionOpened: ENTRY (we connected to a remote and it accepted) sourceDeviceId={envelope.SourceDeviceId} envelopeId={envelope.Id}");
         var body = ConnectionMessageSerializer.DeserializeBody<SessionOpenedBody>(envelope);
         if (body == null)
         {

@@ -286,10 +286,11 @@ public partial class MainWindowViewModel
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
+                var isProcessing = envelope.IsProcessing ?? session.IsProcessing;
                 var statusText = string.IsNullOrWhiteSpace(envelope.StatusText)
-                    ? (envelope.IsProcessing.Value ? "LLM busy" : "Chatting")
+                    ? (isProcessing ? "LLM busy" : "Chatting")
                     : envelope.StatusText;
-                UpdateSessionStatus(session, statusText, envelope.IsProcessing ?? false);
+                UpdateSessionStatus(session, statusText, isProcessing);
             }, Avalonia.Threading.DispatcherPriority.Background);
 
             if (envelope.IsProcessing == false)
@@ -356,7 +357,7 @@ public partial class MainWindowViewModel
 
     private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpdatedEnvelope envelope)
     {
-        AutomatonDebug.Log($"[CONV_UPDATED] OnConversationUpdatedReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, streamingMessageId={envelope.StreamingMessageId}, isFinal={envelope.IsStreamingFinal}");
+        AutomatonDebug.Log($"[CONV_UPDATED] OnConversationUpdatedReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, streamingMessageId={envelope.StreamingMessageId}, isFinal={envelope.IsStreamingFinal}, isProcessing={envelope.IsProcessing}, status={envelope.StatusText}");
 
         if (!string.IsNullOrWhiteSpace(_localDeviceId) &&
             string.Equals(envelope.SourceDeviceId, _localDeviceId, StringComparison.Ordinal))
@@ -385,6 +386,39 @@ public partial class MainWindowViewModel
             Dispatcher.UIThread.Post(() => ApplyStreamingConversationUpdateToCurrentLocalSession(info));
         }
 
+        if (envelope.IsProcessing.HasValue || !string.IsNullOrWhiteSpace(envelope.StatusText))
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                var session = FindRemoteConversationSession(envelope.SourceDeviceId, envelope.StateId);
+                var isProcessing = envelope.IsProcessing ?? session?.IsProcessing ?? false;
+                var statusText = string.IsNullOrWhiteSpace(envelope.StatusText)
+                    ? (isProcessing ? "LLM busy" : "Chatting")
+                    : envelope.StatusText;
+
+                if (session != null)
+                {
+                    UpdateSessionStatus(session, statusText, isProcessing);
+                }
+                else
+                {
+                    var menuItem = FindRemoteConversationMenuItem(envelope.SourceDeviceId, envelope.StateId);
+                    menuItem?.SetIsProcessing(isProcessing);
+
+                    if (ReferenceEquals(menuItem, SelectedMenuItem))
+                    {
+                        StatusText = statusText;
+                        IsProcessing = isProcessing;
+                    }
+                }
+
+                if (!isProcessing && session != null)
+                {
+                    _ = RefreshRemoteConversationAfterIdleAsync(session);
+                }
+            }, DispatcherPriority.Background);
+        }
+
         if (!string.IsNullOrWhiteSpace(envelope.ContextUsage))
         {
             var session = _currentChatSession;
@@ -403,6 +437,35 @@ public partial class MainWindowViewModel
                 });
             }
         }
+    }
+
+    private ChatSessionState? FindRemoteConversationSession(string sourceDeviceId, string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(sourceDeviceId) || string.IsNullOrWhiteSpace(stateId))
+        {
+            return null;
+        }
+
+        return _chatSessions.Values.FirstOrDefault(session =>
+            session.IsRemoteConversation &&
+            session.RemoteDevice != null &&
+            string.Equals(session.RemoteDevice.DeviceId, sourceDeviceId, StringComparison.Ordinal) &&
+            string.Equals(GetConversationStateId(session), stateId, StringComparison.Ordinal));
+    }
+
+    private MenuItemModel? FindRemoteConversationMenuItem(string sourceDeviceId, string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(sourceDeviceId) || string.IsNullOrWhiteSpace(stateId))
+        {
+            return null;
+        }
+
+        return EnumerateMenuItems(_devicesMenuItem.Children)
+            .FirstOrDefault(item =>
+                item.ViewType == "RemoteConversation" &&
+                item.Device != null &&
+                string.Equals(item.Device.DeviceId, sourceDeviceId, StringComparison.Ordinal) &&
+                string.Equals(item.RemoteThreadId, stateId, StringComparison.Ordinal));
     }
 
     private async Task RefreshRemoteConversationAfterIdleAsync(ChatSessionState session)

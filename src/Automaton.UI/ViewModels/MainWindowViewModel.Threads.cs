@@ -38,12 +38,14 @@ public partial class MainWindowViewModel
             }
 
             var newName = dialogViewModel.ThreadName.Trim();
+            AutomatonDebug.Log($"[MainWindowViewModel] RenameThreadAsync: viewType={menuItem.ViewType}, hasThread={menuItem.Thread != null}, hasRemoteThreadId={menuItem.RemoteThreadId != null}, remoteThreadId={menuItem.RemoteThreadId}");
 
             // Handle remote threads
             if (menuItem.ViewType == "RemoteConversation" && !string.IsNullOrEmpty(menuItem.RemoteThreadId))
             {
                 if (_serviceProvider == null || menuItem.Device == null)
                 {
+                    AutomatonDebug.LogWarning($"[MainWindowViewModel] RenameThreadAsync: remote thread rename failed - serviceProvider={_serviceProvider != null}, device={menuItem.Device != null}");
                     return;
                 }
 
@@ -56,6 +58,10 @@ public partial class MainWindowViewModel
                     // Update the menu item label locally
                     menuItem.Label = newName;
                     AutomatonDebug.Log($"[MainWindowViewModel] Renamed remote thread to: {newName}");
+                }
+                else
+                {
+                    AutomatonDebug.LogWarning($"[MainWindowViewModel] RenameThreadAsync: could not find project ID for remote thread {menuItem.RemoteThreadId}");
                 }
                 return;
             }
@@ -98,13 +104,21 @@ public partial class MainWindowViewModel
         /// </summary>
         private string? FindRemoteProjectId(string deviceId, string threadId)
         {
+            AutomatonDebug.Log($"[MainWindowViewModel] FindRemoteProjectId: deviceId={deviceId}, threadId={threadId}, cacheKeys=[{string.Join(", ", _remoteDeviceThreads.Keys)}]");
             if (_remoteDeviceThreads.TryGetValue(deviceId, out var threads))
             {
+                AutomatonDebug.Log($"[MainWindowViewModel] FindRemoteProjectId: found {threads.Count} threads for device {deviceId}");
                 var thread = threads.FirstOrDefault(t => string.Equals(t.Id, threadId, StringComparison.Ordinal));
                 if (thread != null)
                 {
+                    AutomatonDebug.Log($"[MainWindowViewModel] FindRemoteProjectId: found thread, projectId={thread.ProjectId}");
                     return thread.ProjectId;
                 }
+                AutomatonDebug.Log($"[MainWindowViewModel] FindRemoteProjectId: thread {threadId} not found in cache, available=[{string.Join(", ", threads.Select(t => t.Id))}]");
+            }
+            else
+            {
+                AutomatonDebug.Log($"[MainWindowViewModel] FindRemoteProjectId: device {deviceId} not found in cache");
             }
             return null;
         }

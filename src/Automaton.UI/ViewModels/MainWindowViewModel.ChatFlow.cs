@@ -434,10 +434,9 @@ public partial class MainWindowViewModel
         CancellationToken token)
     {
         AutomatonDebug.Log($"[ChatFlow] Enter {nameof(GenerateResponseWithRetryAsync)}");
-        const int maxRetries = 20;
-        const int baseDelayMs = 2000;
+        const int delayMs = 2000;
 
-        for (var attempt = 0; attempt < maxRetries && !token.IsCancellationRequested; attempt++)
+        for (var attempt = 0; !token.IsCancellationRequested; attempt++)
         {
             try
             {
@@ -452,26 +451,26 @@ public partial class MainWindowViewModel
                 AutomatonDebug.Log($"[ChatFlow] Exit {nameof(GenerateResponseWithRetryAsync)} -> response obtained (attempt {attempt})");
                 return response;
             }
-            catch (HttpRequestException ex) when (
-                ex.Message.Contains("server error") ||
-                ex.Message.Contains("Connection lost") ||
-                ex.Message.Contains("invalid response"))
+            catch (HttpRequestException ex)
             {
                 var attemptNumber = attempt + 1;
-                var delayMs = baseDelayMs * attemptNumber;
+                var reason = ex.Message;
+                AutomatonDebug.LogError($"[ChatFlow] {nameof(GenerateResponseWithRetryAsync)} retry attempt={attemptNumber} reason={reason}");
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
-                    var retryMsg = $"Llama.cpp server connection failed (attempt {attemptNumber}/{maxRetries}). Retrying in {delayMs / 1000}s...";
-                    AutomatonDebug.Log($"[UIUPDATE] Appending retry message: {retryMsg}");
+                    var retryMsg = $"Llama.cpp server request failed (attempt {attemptNumber}): {reason} Retrying in {delayMs / 1000}s... (click Stop to cancel)";
+                    AutomatonDebug.LogError($"[UIUPDATE] Appending retry message: {retryMsg}");
                     session.Messages.Add(ChatMessage.SystemMessage(retryMsg));
                     if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                         OnRequestScrollToBottom();
                 });
+                // Cancellation during the delay throws OperationCanceledException, which
+                // propagates up to the outer cancellation handler — this is the Stop path.
                 await Task.Delay(delayMs, token);
             }
         }
 
-        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(GenerateResponseWithRetryAsync)} -> null (max retries exceeded)");
+        AutomatonDebug.Log($"[ChatFlow] Exit {nameof(GenerateResponseWithRetryAsync)} -> null (cancelled)");
         return null;
     }
 

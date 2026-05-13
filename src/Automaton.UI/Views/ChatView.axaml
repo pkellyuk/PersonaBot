@@ -384,22 +384,40 @@
                                                                 </MultiBinding>
                                                             </Border.IsVisible>
                                                             <StackPanel>
-                                                                <Button Command="{Binding ToggleExpandedCommand}"
-                                                                        Background="Transparent"
-                                                                        BorderThickness="0"
-                                                                        Padding="0"
-                                                                        HorizontalAlignment="Stretch">
-                                                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                                                        <PathIcon Data="{Binding IsExpanded, Converter={x:Static c:BoolToCollapseExpandIconConverter.Instance}}"
+                                                                <Grid ColumnDefinitions="*,Auto">
+                                                                    <Button Grid.Column="0"
+                                                                            Command="{Binding ToggleExpandedCommand}"
+                                                                            Background="Transparent"
+                                                                            BorderThickness="0"
+                                                                            Padding="0"
+                                                                            HorizontalAlignment="Stretch">
+                                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                            <PathIcon Data="{Binding IsExpanded, Converter={x:Static c:BoolToCollapseExpandIconConverter.Instance}}"
+                                                                                      Width="12"
+                                                                                      Height="12"
+                                                                                      Foreground="{StaticResource TextAccentBrush}"/>
+                                                                            <TextBlock Text="&lt;toolcall&gt;"
+                                                                                       FontSize="10"
+                                                                                       FontWeight="SemiBold"
+                                                                                       Foreground="{StaticResource TextAccentBrush}"/>
+                                                                        </StackPanel>
+                                                                    </Button>
+                                                                    <Button Grid.Column="1"
+                                                                            Click="OnOpenToolCallsClick"
+                                                                            CommandParameter="{Binding $parent[ItemsControl].DataContext}"
+                                                                            Background="{StaticResource TransparentBrush}"
+                                                                            BorderBrush="{StaticResource TransparentBrush}"
+                                                                            BorderThickness="0"
+                                                                            Padding="1"
+                                                                            MinWidth="20"
+                                                                            MinHeight="20"
+                                                                            ToolTip.Tip="View tool calls">
+                                                                        <PathIcon Data="{x:Static shared:UiIcons.ToolCalls}"
                                                                                   Width="12"
                                                                                   Height="12"
                                                                                   Foreground="{StaticResource TextAccentBrush}"/>
-                                                                        <TextBlock Text="&lt;toolcall&gt;"
-                                                                                   FontSize="10"
-                                                                                   FontWeight="SemiBold"
-                                                                                   Foreground="{StaticResource TextAccentBrush}"/>
-                                                                    </StackPanel>
-                                                                </Button>
+                                                                    </Button>
+                                                                </Grid>
                                                                 <StackPanel IsVisible="{Binding IsExpanded}">
                                                                     <SelectableTextBlock Text="{Binding Text}"
                                                                                          FontSize="12"
@@ -784,12 +802,22 @@
 
         <!-- Status Bar -->
         <Border Grid.Row="4" Background="{StaticResource BgInputBrush}" Padding="10,5">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <TextBlock Grid.Column="0"
-                           Text="{Binding ContextUsage}"
-                           TextWrapping="Wrap"
-                           FontSize="11"
-                           Foreground="{StaticResource TextDimBrush}"/>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <Border Grid.Column="0"
+                        Width="34"
+                        Height="34"
+                        CornerRadius="17"
+                        Background="{StaticResource BgTertiaryBrush}"
+                        BorderBrush="{StaticResource BorderAccentBrush}"
+                        BorderThickness="1"
+                        ToolTip.Tip="{Binding ContextUsage}">
+                    <TextBlock Text="{Binding ContextUsageBadgeText}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               FontSize="10"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextAccentBrush}"/>
+                </Border>
                 <ComboBox Grid.Column="1"
                           ItemsSource="{Binding AvailableChatModels}"
                           SelectedItem="{Binding SelectedChatModel}"
@@ -805,7 +833,9 @@
                            Text="{Binding ModelName}"
                            IsVisible="{Binding CanUseRolesForCurrentChat, Converter={StaticResource InverseBoolConverter}}"
                            FontSize="11"
-                           Foreground="{StaticResource TextDimBrush}"/>
+                           Foreground="{StaticResource TextDimBrush}"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"/>
             </Grid>
         </Border>
 

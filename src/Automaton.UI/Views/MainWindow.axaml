@@ -88,15 +88,6 @@
                                   Data="{x:Static shared:UiIcons.Refresh}"
                                   Foreground="{StaticResource TextSecondaryBrush}"/>
                     </Button>
-                    <Button Content="RawChat"
-                            Click="OnRawChatButtonClick"
-                            Background="{StaticResource BgTertiaryBrush}"
-                            Foreground="{StaticResource TextSecondaryBrush}"
-                            BorderBrush="{StaticResource BorderPrimaryBrush}"
-                            BorderThickness="1"
-                            Padding="8,4"
-                            FontSize="10"
-                            ToolTip.Tip="Open raw chat debug window"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -210,8 +201,8 @@
                                                   Grid.Column="0"
                                                   Data="{x:Static shared:UiIcons.Spinner}"
                                                   Foreground="{StaticResource ProcessingBrush}"
-                                                  Width="14"
-                                                  Height="14"
+                                                  Width="12"
+                                                  Height="12"
                                                   VerticalAlignment="Center"
                                                   IsVisible="{Binding IsProcessing}"/>
                                         <PathIcon x:Name="ItemIcon"
@@ -511,6 +502,16 @@
                             <ContentControl.ContentTemplate>
                                 <DataTemplate DataType="vm:GoalsViewModel">
                                     <views:GoalsView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <!-- Calendar View (project-specific) -->
+                        <ContentControl Content="{Binding CalendarViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Calendar}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:CalendarViewModel">
+                                    <views:CalendarView />
                                 </DataTemplate>
                             </ContentControl.ContentTemplate>
                         </ContentControl>

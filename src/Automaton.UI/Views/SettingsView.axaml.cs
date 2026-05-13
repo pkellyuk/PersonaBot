@@ -14,6 +14,9 @@ public partial class SettingsView : UserControl
     public static readonly AvaloniaProperty<bool> UseCompactLayoutProperty =
         AvaloniaProperty.Register<SettingsView, bool>(nameof(UseCompactLayout));
 
+    public static readonly AvaloniaProperty<bool> HideFontOptionsProperty =
+        AvaloniaProperty.Register<SettingsView, bool>(nameof(HideFontOptions));
+
     public SettingsView()
     {
         InitializeComponent();
@@ -29,6 +32,12 @@ public partial class SettingsView : UserControl
     {
         get => (bool?)GetValue(UseCompactLayoutProperty) ?? false;
         set => SetValue(UseCompactLayoutProperty, value);
+    }
+
+    public bool HideFontOptions
+    {
+        get => (bool?)GetValue(HideFontOptionsProperty) ?? false;
+        set => SetValue(HideFontOptionsProperty, value);
     }
 
     private void OnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)

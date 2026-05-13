@@ -200,8 +200,8 @@
                                         <PathIcon x:Name="SpinnerIcon"
                                                   Data="{x:Static shared:UiIcons.Spinner}"
                                                   Foreground="{StaticResource ProcessingBrush}"
-                                                  Width="14"
-                                                  Height="14"
+                                                  Width="12"
+                                                  Height="12"
                                                   VerticalAlignment="Center"
                                                   IsVisible="{Binding IsProcessing}"/>
                                         <!-- Main Icon - always offset right to align with spinner area -->
@@ -287,7 +287,8 @@
                                         IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static converters:StringEqualsSettingsConverter.Instance}}">
                             <ContentControl.ContentTemplate>
                                 <DataTemplate DataType="vm:SettingsViewModel">
-                                    <views:SettingsView UseCompactLayout="True"/>
+                                    <views:SettingsView UseCompactLayout="True"
+                                                        HideFontOptions="True"/>
                                 </DataTemplate>
                             </ContentControl.ContentTemplate>
                         </ContentControl>
@@ -307,6 +308,16 @@
                             <ContentControl.ContentTemplate>
                                 <DataTemplate DataType="vm:GoalsViewModel">
                                     <views:GoalsView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <!-- Calendar View -->
+                        <ContentControl Content="{Binding CalendarViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=CalendarProject}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:CalendarViewModel">
+                                    <views:CalendarView />
                                 </DataTemplate>
                             </ContentControl.ContentTemplate>
                         </ContentControl>

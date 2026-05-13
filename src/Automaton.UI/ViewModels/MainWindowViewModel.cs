@@ -172,7 +172,47 @@ public partial class MainWindowViewModel : ViewModelBase
     private string _contextUsage = "Context: 0 tokens";
 
     [ObservableProperty]
+    private string _contextUsageBadgeText = "0%";
+
+    [ObservableProperty]
     private string _modelName = "Model: Not configured";
+
+    partial void OnContextUsageChanged(string value)
+    {
+        ContextUsageBadgeText = TryExtractContextUsagePercent(value, out var percent)
+            ? $"{Math.Clamp(percent, 0, 999)}%"
+            : "--";
+    }
+
+    private static bool TryExtractContextUsagePercent(string? contextUsage, out int percent)
+    {
+        percent = 0;
+        if (string.IsNullOrWhiteSpace(contextUsage))
+        {
+            return false;
+        }
+
+        var percentIndex = contextUsage.LastIndexOf('%');
+        if (percentIndex <= 0)
+        {
+            if (contextUsage.StartsWith("Context:", StringComparison.OrdinalIgnoreCase) &&
+                contextUsage.Contains("tokens", StringComparison.OrdinalIgnoreCase))
+            {
+                percent = 0;
+                return true;
+            }
+
+            return false;
+        }
+
+        var start = percentIndex - 1;
+        while (start >= 0 && char.IsDigit(contextUsage[start]))
+        {
+            start--;
+        }
+
+        return int.TryParse(contextUsage.Substring(start + 1, percentIndex - start - 1), out percent);
+    }
 
     [ObservableProperty]
     private string _activeProjectName = "Welcome";
@@ -396,6 +436,10 @@ public partial class MainWindowViewModel : ViewModelBase
     // Goals ViewModel (workspace-level)
     [ObservableProperty]
     private GoalsViewModel? _goalsViewModel;
+
+    // Calendar ViewModel (project-level)
+    [ObservableProperty]
+    private CalendarViewModel? _calendarViewModel;
 
     // Files ViewModel (workspace-level)
     [ObservableProperty]

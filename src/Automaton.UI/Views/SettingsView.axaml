@@ -105,24 +105,34 @@
                 </Grid>
 
                 <StackPanel IsVisible="{Binding #SettingsRoot.UseCompactLayout}"
-                            Spacing="10">
-                    <TextBlock Text="{x:Static shared:UiText.SettingsTitle}"
-                               FontSize="20"
-                               FontWeight="Bold"
-                               Foreground="{StaticResource TextPrimaryBrush}"/>
-                    <TextBlock Text="{Binding StatusMessage}"
-                               Foreground="{StaticResource SuccessBrush}"
-                               TextWrapping="Wrap"/>
-                    <StackPanel Spacing="6">
-                        <TextBlock Text="Theme:"
-                                   Foreground="{StaticResource TextTertiaryBrush}"/>
-                        <ComboBox ItemsSource="{Binding AvailableThemes}"
+                            Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto,Auto"
+                          ColumnSpacing="8">
+                        <TextBlock Grid.Column="0"
+                                   Text="{x:Static shared:UiText.SettingsTitle}"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1"
+                                   Text="Theme:"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   VerticalAlignment="Center"/>
+                        <ComboBox Grid.Column="2"
+                                  ItemsSource="{Binding AvailableThemes}"
                                   SelectedItem="{Binding SelectedTheme}"
                                   Background="{StaticResource BgPrimaryBrush}"
                                   Foreground="{StaticResource TextPrimaryBrush}"
-                                  BorderBrush="{StaticResource BgBorderBrush}"/>
-                    </StackPanel>
-                    <StackPanel Spacing="6">
+                                  BorderBrush="{StaticResource BgBorderBrush}"
+                                  Width="112"
+                                  MinHeight="30"
+                                  VerticalAlignment="Center"/>
+                    </Grid>
+                    <TextBlock Text="{Binding StatusMessage}"
+                               Foreground="{StaticResource SuccessBrush}"
+                               TextWrapping="Wrap"/>
+                    <StackPanel Spacing="6"
+                                IsVisible="{Binding #SettingsRoot.HideFontOptions, Converter={StaticResource InverseBoolConverter}}">
                         <TextBlock Text="Font:"
                                    Foreground="{StaticResource TextTertiaryBrush}"/>
                         <ComboBox ItemsSource="{Binding AvailableFonts}"
@@ -131,7 +141,8 @@
                                   Foreground="{StaticResource TextPrimaryBrush}"
                                   BorderBrush="{StaticResource BgBorderBrush}"/>
                     </StackPanel>
-                    <StackPanel Spacing="6">
+                    <StackPanel Spacing="6"
+                                IsVisible="{Binding #SettingsRoot.HideFontOptions, Converter={StaticResource InverseBoolConverter}}">
                         <TextBlock Text="Size:"
                                    Foreground="{StaticResource TextTertiaryBrush}"/>
                         <TextBox Text="{Binding FontSize, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -141,6 +152,7 @@
                                  Width="80"/>
                     </StackPanel>
                     <TextBlock Text="{Binding FontPreviewText}"
+                               IsVisible="{Binding #SettingsRoot.HideFontOptions, Converter={StaticResource InverseBoolConverter}}"
                                Foreground="{StaticResource TextPrimaryBrush}"
                                FontFamily="{Binding PreviewFontFamily}"
                                FontSize="13"

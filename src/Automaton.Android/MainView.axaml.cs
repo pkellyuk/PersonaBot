@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Automaton.Core.Models;
@@ -11,6 +12,9 @@ using Automaton.UI.Models;
 using Automaton.UI.ViewModels;
 using Automaton.UI.Views;
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -23,6 +27,9 @@ public partial class MainView : UserControl
     private MainWindowViewModel? _attachedViewModel;
     private EventHandler? _scrollRequestHandler;
     private ChatView? _chatView;
+    private ObservableCollection<MenuItemModel>? _attachedMenuItems;
+    private readonly Dictionary<MenuItemModel, PathIcon> _spinnerIcons = new();
+    private readonly Dictionary<MenuItemModel, DispatcherTimer> _spinnerTimers = new();
     private MenuItemModel? _lastTappedMenuItem;
     private DateTime _lastTappedAtUtc;
     private bool _providerShareDialogOpen;
@@ -55,6 +62,7 @@ public partial class MainView : UserControl
                 _scrollRequestHandler = null;
             }
             _attachedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            DetachFromMenuItems();
             _attachedViewModel = null;
         }
 
@@ -64,6 +72,7 @@ public partial class MainView : UserControl
             _scrollRequestHandler = OnRequestScrollToBottom;
             vm.RequestScrollToBottom += _scrollRequestHandler;
             vm.PropertyChanged += OnViewModelPropertyChanged;
+            AttachToMenuItems(vm.MenuItems);
             UpdatePaneWidth();
             
             // Set the window reference on ProjectsViewModel for folder picker support on Android
@@ -116,12 +125,250 @@ public partial class MainView : UserControl
             var selectedItem = _attachedViewModel?.SelectedMenuItem;
             AutomatonDebug.Log($"[MainView] SelectedMenuItem changed: label={selectedItem?.Label ?? "(null)"}, viewType={selectedItem?.ViewType ?? "(null)"}, effectiveViewType={selectedItem?.EffectiveViewType ?? "(null)"}, hasDevice={selectedItem?.Device != null}");
             SyncTreeSelection();
+            RefreshProcessingAnimations();
+        }
+        else if (e.PropertyName == nameof(MainWindowViewModel.IsProcessing))
+        {
+            UpdateActiveSessionSpinner();
+        }
+        else if (e.PropertyName == nameof(MainWindowViewModel.MenuItems) && _attachedViewModel != null)
+        {
+            DetachFromMenuItems();
+            AttachToMenuItems(_attachedViewModel.MenuItems);
+            SyncTreeSelection();
         }
         else if (e.PropertyName == nameof(MainWindowViewModel.ShowProviderShareNotification) &&
                  _attachedViewModel?.ShowProviderShareNotification == true)
         {
             ShowNativeProviderShareDialog();
         }
+    }
+
+    private void AttachToMenuItems(ObservableCollection<MenuItemModel> menuItems)
+    {
+        _attachedMenuItems = menuItems;
+        _attachedMenuItems.CollectionChanged += OnMenuItemsCollectionChanged;
+        SubscribeToMenuItemProcessingChanges(menuItems);
+        RefreshProcessingAnimations();
+    }
+
+    private void DetachFromMenuItems()
+    {
+        if (_attachedMenuItems == null)
+        {
+            return;
+        }
+
+        _attachedMenuItems.CollectionChanged -= OnMenuItemsCollectionChanged;
+        UnsubscribeFromMenuItemProcessingChanges(_attachedMenuItems);
+        _attachedMenuItems = null;
+    }
+
+    private void OnMenuItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.NewItems != null)
+        {
+            foreach (var menuItem in e.NewItems.Cast<MenuItemModel>().ToList())
+            {
+                menuItem.PropertyChanged += OnMenuItemProcessingPropertyChanged;
+                SubscribeToMenuItemProcessingChanges(menuItem.Children.ToList());
+            }
+        }
+
+        if (e.OldItems != null)
+        {
+            foreach (var menuItem in e.OldItems.Cast<MenuItemModel>().ToList())
+            {
+                menuItem.PropertyChanged -= OnMenuItemProcessingPropertyChanged;
+                UnsubscribeFromMenuItemProcessingChanges(menuItem.Children.ToList());
+            }
+        }
+
+        SyncTreeSelection();
+        RefreshProcessingAnimations();
+    }
+
+    private void SubscribeToMenuItemProcessingChanges(IEnumerable<MenuItemModel> menuItems)
+    {
+        foreach (var menuItem in menuItems.ToList())
+        {
+            menuItem.PropertyChanged += OnMenuItemProcessingPropertyChanged;
+
+            if (menuItem.Children.Count > 0)
+            {
+                SubscribeToMenuItemProcessingChanges(menuItem.Children.ToList());
+            }
+        }
+    }
+
+    private void UnsubscribeFromMenuItemProcessingChanges(IEnumerable<MenuItemModel> menuItems)
+    {
+        foreach (var menuItem in menuItems.ToList())
+        {
+            menuItem.PropertyChanged -= OnMenuItemProcessingPropertyChanged;
+            StopSpinnerAnimation(menuItem);
+
+            if (menuItem.Children.Count > 0)
+            {
+                UnsubscribeFromMenuItemProcessingChanges(menuItem.Children.ToList());
+            }
+        }
+    }
+
+    private void OnMenuItemProcessingPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not MenuItemModel menuItem ||
+            e.PropertyName != nameof(MenuItemModel.IsProcessing))
+        {
+            return;
+        }
+
+        if (menuItem.IsProcessing)
+        {
+            StartSpinnerAnimation(menuItem);
+        }
+        else
+        {
+            StopSpinnerAnimation(menuItem);
+        }
+    }
+
+    private void UpdateActiveSessionSpinner()
+    {
+        var viewModel = _attachedViewModel;
+        var activeMenuItem = viewModel?.SelectedMenuItem;
+        if (viewModel == null ||
+            activeMenuItem == null ||
+            activeMenuItem.EffectiveViewType is not ("ProjectThread" or "RemoteConversation"))
+        {
+            return;
+        }
+
+        activeMenuItem.IsProcessing = viewModel.IsProcessing;
+        if (viewModel.IsProcessing)
+        {
+            StartSpinnerAnimation(activeMenuItem);
+        }
+        else
+        {
+            StopSpinnerAnimation(activeMenuItem);
+        }
+    }
+
+    private void RefreshProcessingAnimations()
+    {
+        if (_attachedMenuItems == null)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            foreach (var menuItem in EnumerateMenuItems(_attachedMenuItems))
+            {
+                if (menuItem.IsProcessing)
+                {
+                    StartSpinnerAnimation(menuItem);
+                }
+                else
+                {
+                    StopSpinnerAnimation(menuItem);
+                }
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private static IEnumerable<MenuItemModel> EnumerateMenuItems(IEnumerable<MenuItemModel> menuItems)
+    {
+        foreach (var menuItem in menuItems)
+        {
+            yield return menuItem;
+
+            foreach (var child in EnumerateMenuItems(menuItem.Children))
+            {
+                yield return child;
+            }
+        }
+    }
+
+    private void StartSpinnerAnimation(MenuItemModel menuItem)
+    {
+        var spinnerIcon = FindSpinnerIconForMenuItem(menuItem);
+        if (spinnerIcon == null)
+        {
+            return;
+        }
+
+        _spinnerIcons[menuItem] = spinnerIcon;
+        if (spinnerIcon.RenderTransform is not RotateTransform)
+        {
+            spinnerIcon.RenderTransform = new RotateTransform();
+        }
+        spinnerIcon.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
+
+        if (_spinnerTimers.ContainsKey(menuItem))
+        {
+            return;
+        }
+
+        var timer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+
+        double angle = 0;
+        timer.Tick += (_, _) =>
+        {
+            if (_spinnerIcons.TryGetValue(menuItem, out var icon) &&
+                icon.RenderTransform is RotateTransform transform)
+            {
+                angle = (angle + 6) % 360;
+                transform.Angle = angle;
+            }
+        };
+
+        _spinnerTimers[menuItem] = timer;
+        timer.Start();
+    }
+
+    private void StopSpinnerAnimation(MenuItemModel menuItem)
+    {
+        if (!_spinnerTimers.TryGetValue(menuItem, out var timer))
+        {
+            return;
+        }
+
+        timer.Stop();
+        _spinnerTimers.Remove(menuItem);
+        _spinnerIcons.Remove(menuItem);
+
+        var spinnerIcon = FindSpinnerIconForMenuItem(menuItem);
+        if (spinnerIcon?.RenderTransform is RotateTransform transform)
+        {
+            transform.Angle = 0;
+        }
+    }
+
+    private PathIcon? FindSpinnerIconForMenuItem(MenuItemModel menuItem)
+    {
+        foreach (var treeViewItem in this.GetVisualDescendants().OfType<TreeViewItem>())
+        {
+            if (treeViewItem.DataContext != menuItem)
+            {
+                continue;
+            }
+
+            var spinnerIcon = treeViewItem.GetVisualDescendants()
+                .OfType<PathIcon>()
+                .FirstOrDefault(icon => icon.Name == "SpinnerIcon");
+
+            if (spinnerIcon != null)
+            {
+                return spinnerIcon;
+            }
+        }
+
+        return null;
     }
 
     private void ShowNativeProviderShareDialog()

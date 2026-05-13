@@ -261,6 +261,35 @@ public sealed class ConfigDatabase : IDisposable
             );
 
             CREATE INDEX IF NOT EXISTS idx_threads_projectid ON Threads(ProjectId);
+
+            CREATE TABLE IF NOT EXISTS CalendarTasks (
+                Id          TEXT PRIMARY KEY,
+                TaskType    TEXT NOT NULL,
+                Title       TEXT NOT NULL,
+                Description TEXT,
+                DueDate     TEXT NOT NULL,
+                DueTime     TEXT,
+                Recurrence  TEXT,
+                EndAfter    INTEGER,
+                EndDate     TEXT,
+                Tags        TEXT,
+                Status      TEXT NOT NULL DEFAULT 'pending',
+                CompletedAt TEXT,
+                CreatedAt   TEXT NOT NULL,
+                UpdatedAt   TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_cal_tasks_status  ON CalendarTasks(Status);
+            CREATE INDEX IF NOT EXISTS idx_cal_tasks_duedate ON CalendarTasks(DueDate);
+
+            CREATE TABLE IF NOT EXISTS CalendarTaskOccurrences (
+                TaskId         TEXT NOT NULL,
+                OccurrenceDate TEXT NOT NULL,
+                Status         TEXT NOT NULL DEFAULT 'pending',
+                CompletedAt    TEXT,
+                PRIMARY KEY (TaskId, OccurrenceDate),
+                FOREIGN KEY (TaskId) REFERENCES CalendarTasks(Id) ON DELETE CASCADE
+            );
         ";
         command.ExecuteNonQuery();
     }

@@ -170,6 +170,13 @@ public partial class MainWindowViewModel
             goalsItem.IsExpanded = goalsExpanded;
             projectMenuItem.Children.Add(goalsItem);
 
+            // Calendar (local only - never appears on remote devices)
+            var calendarKey = $"project:{project.Id}:Calendar";
+            var calendarExpanded = savedExpandedToClear?.TryGetValue(calendarKey, out var ce) == true ? ce : false;
+            var calendarItem = new MenuItemModel("Calendar", UiIcons.Calendar, "CalendarProject") { Project = project };
+            calendarItem.IsExpanded = calendarExpanded;
+            projectMenuItem.Children.Add(calendarItem);
+
             // Add chat threads under the project
             foreach (var thread in project.Threads.OrderByDescending(t => t.LastModifiedAt))
             {

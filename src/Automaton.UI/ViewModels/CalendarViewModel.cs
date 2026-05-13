@@ -1,0 +1,350 @@
+﻿using System;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Input;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class CalendarViewModel : ViewModelBase
+{
+    private CalendarService? _calendarService;
+    private string? _projectId;
+
+    [ObservableProperty]
+    private DateTime? _selectedDate = DateTime.Today;
+
+    [ObservableProperty]
+    private ObservableCollection<CalendarTask> _tasksForSelectedDate = new();
+
+    [ObservableProperty]
+    private ObservableCollection<CalendarTask> _upcomingTasks = new();
+
+    [ObservableProperty]
+    private int _totalTasks;
+
+    [ObservableProperty]
+    private bool _isLoading;
+
+    [ObservableProperty]
+    private string _errorMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasError;
+
+    // Dialog state
+    [ObservableProperty]
+    private bool _showTaskEditor;
+
+    [ObservableProperty]
+    private bool _showDeleteConfirm;
+
+    [ObservableProperty]
+    private CalendarTask? _editingTask;     // existing task being edited, null = new task
+
+    [ObservableProperty]
+    private CalendarTask? _deletingTask;
+
+    // Editor bindings
+    [ObservableProperty]
+    private string _editorTitle = string.Empty;
+
+    [ObservableProperty]
+    private string _editorDescription = string.Empty;
+
+    [ObservableProperty]
+    private DateTimeOffset _editorDueDate = DateTimeOffset.Now;
+
+    [ObservableProperty]
+    private TimeSpan _editorDueTime = TimeSpan.FromHours(9);
+
+    [ObservableProperty]
+    private bool _editorIsRecurring;
+
+    [ObservableProperty]
+    private int _editorRecurrenceIndex;  // 0=None, 1=Daily, 2=Weekly, 3=Monthly
+
+    [ObservableProperty]
+    private int? _editorEndAfter;
+
+    [ObservableProperty]
+    private DateTimeOffset? _editorEndDate;
+
+    /// <summary>
+    /// Gets or sets the project ID this CalendarViewModel is associated with.
+    /// </summary>
+    public string? ProjectId
+    {
+        get => _projectId;
+        set
+        {
+            if (SetProperty(ref _projectId, value))
+            {
+                _ = LoadTasksAsync();
+            }
+        }
+    }
+
+    public string? ProjectName { get; private set; }
+
+    public ICommand RefreshCommand { get; }
+    public ICommand AddTaskCommand { get; }
+    public ICommand EditTaskCommand { get; }
+    public ICommand DeleteTaskCommand { get; }
+    public ICommand CompleteTaskCommand { get; }
+    public ICommand CancelTaskCommand { get; }
+    public ICommand SaveTaskCommand { get; }
+    public ICommand CancelEditorCommand { get; }
+    public ICommand ConfirmDeleteCommand { get; }
+    public ICommand CancelDeleteCommand { get; }
+
+    public CalendarViewModel()
+    {
+        RefreshCommand = new AsyncRelayCommand(LoadTasksAsync);
+        AddTaskCommand = new RelayCommand(OnAddTask);
+        EditTaskCommand = new RelayCommand<CalendarTask>(OnEditTask);
+        DeleteTaskCommand = new RelayCommand<CalendarTask>(OnDeleteTask);
+        CompleteTaskCommand = new AsyncRelayCommand<CalendarTask>(CompleteTaskAsync);
+        CancelTaskCommand = new AsyncRelayCommand<CalendarTask>(CancelTaskAsync);
+        SaveTaskCommand = new AsyncRelayCommand(SaveTaskAsync);
+        CancelEditorCommand = new RelayCommand(CancelEditor);
+        ConfirmDeleteCommand = new AsyncRelayCommand(ConfirmDeleteAsync);
+        CancelDeleteCommand = new RelayCommand(CancelDelete);
+    }
+
+    public async Task InitializeForProjectAsync(string workingDirectory, string projectId, string projectName)
+    {
+        ProjectName = projectName;
+        _projectId = projectId;
+        _calendarService = new CalendarService();
+        await LoadTasksAsync();
+    }
+
+    partial void OnSelectedDateChanged(DateTime? value)
+    {
+        _ = LoadTasksForDateAsync();
+    }
+
+    private async Task LoadTasksAsync()
+    {
+        if (_calendarService == null) return;
+
+        IsLoading = true;
+        HasError = false;
+        try
+        {
+            await LoadTasksForDateAsync();
+
+            // Load upcoming tasks (next 30 days)
+            var upcoming = await _calendarService.ListTasksAsync(
+                DateTime.Today, DateTime.Today.AddDays(30), "pending");
+            UpcomingTasks = new ObservableCollection<CalendarTask>(upcoming);
+            TotalTasks = TasksForSelectedDate.Count;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            HasError = true;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task LoadTasksForDateAsync()
+    {
+        if (_calendarService == null || !SelectedDate.HasValue) return;
+
+        var date = SelectedDate.Value.Date;
+        var tasks = await _calendarService.ListTasksAsync(date, date, "pending");
+        TasksForSelectedDate = new ObservableCollection<CalendarTask>(tasks);
+        TotalTasks = tasks.Count;
+    }
+
+    private void OnAddTask()
+    {
+        EditingTask = null;
+        EditorTitle = string.Empty;
+        EditorDescription = string.Empty;
+        EditorDueDate = SelectedDate.HasValue
+            ? new DateTimeOffset(SelectedDate.Value)
+            : DateTimeOffset.Now;
+        EditorDueTime = TimeSpan.FromHours(9);
+        EditorIsRecurring = false;
+        EditorRecurrenceIndex = 0;
+        EditorEndAfter = null;
+        EditorEndDate = null;
+        ShowTaskEditor = true;
+    }
+
+    private void OnEditTask(CalendarTask? task)
+    {
+        if (task == null) return;
+        EditingTask = task;
+        EditorTitle = task.Title;
+        EditorDescription = task.Description ?? string.Empty;
+        EditorDueDate = new DateTimeOffset(task.DueDate);
+        EditorDueTime = string.IsNullOrEmpty(task.DueTime)
+            ? TimeSpan.FromHours(9)
+            : TimeSpan.Parse(task.DueTime);
+        EditorIsRecurring = task.TaskType == CalendarTaskType.Recurring;
+        EditorRecurrenceIndex = task.Recurrence switch
+        {
+            RecurrenceType.Daily => 1,
+            RecurrenceType.Weekly => 2,
+            RecurrenceType.Monthly => 3,
+            _ => 0
+        };
+        EditorEndAfter = task.EndAfter;
+        EditorEndDate = task.EndDate.HasValue
+            ? new DateTimeOffset(task.EndDate.Value)
+            : null;
+        ShowTaskEditor = true;
+    }
+
+    private void OnDeleteTask(CalendarTask? task)
+    {
+        if (task == null) return;
+        DeletingTask = task;
+        ShowDeleteConfirm = true;
+    }
+
+    private async Task CompleteTaskAsync(CalendarTask? task)
+    {
+        if (task == null || _calendarService == null) return;
+        try
+        {
+            if (task.TaskType == CalendarTaskType.Recurring)
+                await _calendarService.CompleteTaskAsync(task.Id, task.DueDate);
+            else
+                await _calendarService.CompleteTaskAsync(task.Id);
+            await LoadTasksForDateAsync();
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            HasError = true;
+        }
+    }
+
+    private async Task CancelTaskAsync(CalendarTask? task)
+    {
+        if (task == null || _calendarService == null) return;
+        try
+        {
+            await _calendarService.CancelTaskAsync(task.Id);
+            await LoadTasksForDateAsync();
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            HasError = true;
+        }
+    }
+
+    private async Task SaveTaskAsync()
+    {
+        if (_calendarService == null) return;
+        try
+        {
+            AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: EditorTitle='{EditorTitle}', EditingTask={EditingTask?.Id}");
+            if (string.IsNullOrWhiteSpace(EditorTitle))
+            {
+                ErrorMessage = "Title is required.";
+                HasError = true;
+                AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: Title is empty, returning");
+                return;
+            }
+
+            var recurrenceIndex = EditorIsRecurring ? EditorRecurrenceIndex : 0;
+            RecurrenceType? recurrence = recurrenceIndex switch
+            {
+                1 => RecurrenceType.Daily,
+                2 => RecurrenceType.Weekly,
+                3 => RecurrenceType.Monthly,
+                _ => null
+            };
+
+            if (EditingTask != null)
+            {
+                // Update existing
+                var updates = new CalendarTask
+                {
+                    Id = EditingTask.Id,
+                    Title = EditorTitle,
+                    Description = EditorDescription,
+                    DueDate = EditorDueDate.Date,
+                    DueTime = EditorDueTime.ToString(@"hh\:mm"),
+                    Recurrence = recurrence,
+                    EndAfter = EditorEndAfter,
+                    EndDate = EditorEndDate?.Date
+                };
+                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Updating task {updates.Id}: {updates.Title}, DueDate={updates.DueDate:yyyy-MM-dd}");
+                await _calendarService.UpdateTaskAsync(updates);
+            }
+            else
+            {
+                // Create new
+                var task = new CalendarTask
+                {
+                    TaskType = EditorIsRecurring ? CalendarTaskType.Recurring : CalendarTaskType.OneOff,
+                    Title = EditorTitle,
+                    Description = EditorDescription,
+                    DueDate = EditorDueDate.Date,
+                    DueTime = EditorDueTime.ToString(@"hh\:mm"),
+                    Recurrence = recurrence,
+                    EndAfter = EditorEndAfter,
+                    EndDate = EditorEndDate?.Date
+                };
+                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Creating task: {task.Title}, DueDate={task.DueDate:yyyy-MM-dd}, Type={task.TaskType}");
+                await _calendarService.CreateTaskAsync(task);
+                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Task created with Id={task.Id}");
+            }
+
+            ShowTaskEditor = false;
+            AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: Refreshing tasks...");
+            await LoadTasksForDateAsync();
+            AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: Done, tasks count=" + TasksForSelectedDate.Count);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[CalendarVM] SaveTaskAsync failed: {ex}");
+            ErrorMessage = ex.Message;
+            HasError = true;
+        }
+    }
+
+    private void CancelEditor()
+    {
+        ShowTaskEditor = false;
+        EditingTask = null;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (DeletingTask == null || _calendarService == null) return;
+        try
+        {
+            await _calendarService.DeleteTaskAsync(DeletingTask.Id);
+            ShowDeleteConfirm = false;
+            DeletingTask = null;
+            await LoadTasksForDateAsync();
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            HasError = true;
+        }
+    }
+
+    private void CancelDelete()
+    {
+        ShowDeleteConfirm = false;
+        DeletingTask = null;
+    }
+}

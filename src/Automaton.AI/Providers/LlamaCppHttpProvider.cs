@@ -703,7 +703,7 @@ public class LlamaCppHttpProvider : IAIProvider
 
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessages: requiresDeepSeekReasoning={requiresDeepSeekReasoning}, lastUserMessageIndex={lastUserMessageIndex}");
 
-        var (validToolCallIds, skippedDeepSeekToolCallIds) = CollectValidToolCallIds(messages, requiresDeepSeekReasoning);
+        var (validToolCallIds, skippedDeepSeekToolCallIds) = CollectValidToolCallIds(messages, requiresDeepSeekReasoning, lastUserMessageIndex);
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessages: validToolCallIds count={validToolCallIds.Count}, skippedDeepSeekToolCallIds count={skippedDeepSeekToolCallIds.Count}");
 
         for (var messageIndex = 0; messageIndex < messages.Count; messageIndex++)
@@ -721,7 +721,8 @@ public class LlamaCppHttpProvider : IAIProvider
 
     private (HashSet<string> Valid, HashSet<string> Skipped) CollectValidToolCallIds(
         List<Message> messages,
-        bool requiresDeepSeekReasoning)
+        bool requiresDeepSeekReasoning,
+        int lastUserMessageIndex)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CollectValidToolCallIds: Entry - requiresDeepSeekReasoning={requiresDeepSeekReasoning}");
         var validToolCallIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -737,11 +738,24 @@ public class LlamaCppHttpProvider : IAIProvider
 
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CollectValidToolCallIds: messageIndex={messageIndex}, found assistant message, parts count={msg.Parts?.Count ?? 0}");
             var reasoningContent = ExtractReasoningContent(msg);
+            var isHistoricalDeepSeekMessage = requiresDeepSeekReasoning &&
+                                              lastUserMessageIndex >= 0 &&
+                                              messageIndex < lastUserMessageIndex;
+            var skipDeepSeekToolCalls = requiresDeepSeekReasoning &&
+                                        !isHistoricalDeepSeekMessage &&
+                                        string.IsNullOrWhiteSpace(reasoningContent);
             foreach (var part in msg.Parts)
             {
                 if (part.Type != "tool" || string.IsNullOrWhiteSpace(part.CallId))
                 {
                     AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CollectValidToolCallIds: Skipping part - type={part.Type}, callId=[{part.CallId ?? "null/empty"}]");
+                    continue;
+                }
+
+                if (skipDeepSeekToolCalls)
+                {
+                    AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CollectValidToolCallIds: Marking DeepSeek tool call as skipped because assistant reasoning is missing - tool={part.Tool}, callId={part.CallId}");
+                    skippedDeepSeekToolCallIds.Add(part.CallId!);
                     continue;
                 }
 

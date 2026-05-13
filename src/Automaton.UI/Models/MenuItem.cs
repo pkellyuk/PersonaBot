@@ -77,7 +77,7 @@ public partial class MenuItemModel : ObservableObject
     {
         get
         {
-            if (Project != null && ViewType is "Goals" or "Files" or "Tools")
+            if (Project != null && ViewType is "Goals" or "Files" or "Tools" or "Calendar")
             {
                 return $"{ViewType}Project";
             }

@@ -230,6 +230,7 @@ public partial class App : Application
         
         services.AddSingleton<IToolRegistry, ToolRegistry>();
         services.AddSingleton<BackgroundProcessManager>();
+        services.AddSingleton<CalendarService>();
         services.AddSingleton<IRuntimeWebViewService, DesktopRuntimeWebViewService>();
         
         // Tools
@@ -268,6 +269,7 @@ public partial class App : Application
         services.AddSingleton<ITool, GetGoalsTool>();
         services.AddSingleton<ITool, UpdateGoalsTool>();
         services.AddSingleton<ITool, DeleteGoalsTool>();
+        services.AddSingleton<ITool, CalendarControlTool>();
         services.AddSingleton<ITool, QuestionTool>();
         // Conversation search tools
         services.AddSingleton<ITool, RememberTool>();

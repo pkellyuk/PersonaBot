@@ -68,6 +68,7 @@ public partial class ChatMessage : ObservableObject
     // that updates in-place until real (non-tool) content arrives.
     private int _pendingToolCount;
     private int _toolCountContentStartIndex = -1;
+    private string _pendingToolOneLiner = string.Empty;
     
     // Async reparsing for streaming to avoid UI lockups.
     private CancellationTokenSource? _reparseCts;
@@ -226,11 +227,15 @@ public partial class ChatMessage : ObservableObject
         OnPropertyChanged(nameof(HasToolEntries));
 
         _pendingToolCount++;
+        if (entry.IsCall)
+        {
+            _pendingToolOneLiner = BuildToolOneLiner(entry);
+        }
         _appendParagraphBreakBeforeNextText = true;
 
         // Build or update the collapsed count block so the chat shows
         // "[called tool(s): N]" instead of an individual entry per tool call.
-        var countBlock = $"<toolcall>[called tool(s): {_pendingToolCount}]</toolcall>";
+        var countBlock = BuildToolCountBlock();
 
         if (_toolCountContentStartIndex >= 0 && _toolCountContentStartIndex <= _content.Length)
         {
@@ -242,7 +247,7 @@ public partial class ChatMessage : ObservableObject
             if (_toolCountContentStartIndex > _content.Length)
             {
                 _pendingToolCount = 1;
-                countBlock = $"<toolcall>[called tool(s): {_pendingToolCount}]</toolcall>";
+                countBlock = BuildToolCountBlock();
             }
 
             // First tool entry in a batch — record the position and append.
@@ -257,6 +262,44 @@ public partial class ChatMessage : ObservableObject
         ReparseDerivedContentState();
     }
 
+    private string BuildToolCountBlock()
+    {
+        var content = $"[called tool(s): {_pendingToolCount}]";
+        if (!string.IsNullOrWhiteSpace(_pendingToolOneLiner))
+        {
+            content += $"{Environment.NewLine}current: {_pendingToolOneLiner}";
+        }
+
+        return $"<toolcall>{content}</toolcall>";
+    }
+
+    private static string BuildToolOneLiner(ToolActivityEntry entry)
+    {
+        var summary = StripToolCallTags(entry.Summary).Trim();
+        if (summary.StartsWith("+ Calling:", System.StringComparison.OrdinalIgnoreCase))
+        {
+            summary = summary["+ Calling:".Length..].Trim();
+        }
+
+        summary = summary.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
+        while (summary.Contains("  "))
+        {
+            summary = summary.Replace("  ", " ");
+        }
+
+        const int maxLength = 120;
+        return summary.Length <= maxLength
+            ? summary
+            : string.Concat(summary.AsSpan(0, maxLength - 1), "...");
+    }
+
+    private static string StripToolCallTags(string value)
+    {
+        return value
+            .Replace("<toolcall>", string.Empty, System.StringComparison.OrdinalIgnoreCase)
+            .Replace("</toolcall>", string.Empty, System.StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// Resets the pending tool count when real (non-tool) content is about to be
     /// appended. The count block already shows the final tally, so we just clear
@@ -266,6 +309,7 @@ public partial class ChatMessage : ObservableObject
     {
         _pendingToolCount = 0;
         _toolCountContentStartIndex = -1;
+        _pendingToolOneLiner = string.Empty;
     }
 
     private void AppendStructuredBlock(string text)

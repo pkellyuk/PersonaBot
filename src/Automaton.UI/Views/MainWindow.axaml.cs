@@ -856,6 +856,7 @@ public partial class MainWindow : Window
         else if (e.PropertyName == nameof(MainWindowViewModel.SelectedMenuItem))
         {
             SyncTreeSelection();
+            RefreshProcessingAnimations();
         }
     }
 
@@ -933,9 +934,6 @@ public partial class MainWindow : Window
 
     private void StartSpinnerAnimation(MenuItemModel menuItem)
     {
-        if (_spinnerTimers.ContainsKey(menuItem))
-            return;
-
         // Find the spinner PathIcon in the visual tree for this menu item
         var spinnerIcon = FindSpinnerIconForMenuItem(menuItem);
         if (spinnerIcon == null)
@@ -945,8 +943,14 @@ public partial class MainWindow : Window
         _spinnerIcons[menuItem] = spinnerIcon;
 
         // Initialize the rotation transform
-        spinnerIcon.RenderTransform = new RotateTransform();
+        if (spinnerIcon.RenderTransform is not RotateTransform)
+        {
+            spinnerIcon.RenderTransform = new RotateTransform();
+        }
         spinnerIcon.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
+
+        if (_spinnerTimers.ContainsKey(menuItem))
+            return;
 
         // Create a timer to update the rotation
         var timer = new DispatcherTimer
@@ -1273,19 +1277,4 @@ public partial class MainWindow : Window
 
     // Copy functionality handlers - removed for now as they're not needed for sidebar navigation
 
-    private RawChatWindow? _rawChatWindow;
-
-    private void OnRawChatButtonClick(object? sender, RoutedEventArgs e)
-    {
-        if (_rawChatWindow == null)
-        {
-            _rawChatWindow = new RawChatWindow();
-            _rawChatWindow.Closed += (s, args) => _rawChatWindow = null;
-            _rawChatWindow.Show();
-        }
-        else
-        {
-            _rawChatWindow.Activate();
-        }
-    }
 }

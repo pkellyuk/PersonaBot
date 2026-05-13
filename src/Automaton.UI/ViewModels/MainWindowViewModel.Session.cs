@@ -393,13 +393,19 @@ public partial class MainWindowViewModel
             var tokenCount = ConversationContextCompressor.EstimateTokens(session.Context.Messages);
             var maxContextTokens = _compressionSettings?.ContextLimitTokens;
             AutomatonDebug.Log($"[UpdateSessionContextUsage] tokenCount={tokenCount}, maxContextTokens={maxContextTokens}, messageCount={session.Context.Messages.Count}");
+            var percentUsed = maxContextTokens.HasValue && maxContextTokens > 0
+                ? (int)Math.Round((double)tokenCount / maxContextTokens.Value * 100)
+                : 0;
             session.ContextUsage = maxContextTokens.HasValue && maxContextTokens > 0
-                ? $"Context: {tokenCount} tokens{Environment.NewLine}Max: {maxContextTokens}  {(int)Math.Round((double)tokenCount / maxContextTokens.Value * 100)}%"
+                ? $"Context: {tokenCount} tokens{Environment.NewLine}Max: {maxContextTokens}  {percentUsed}%"
                 : $"Context: {tokenCount} tokens";
 
             if (ReferenceEquals(session, _currentChatSession))
             {
                 ContextUsage = session.ContextUsage;
+                ContextUsageBadgeText = maxContextTokens.HasValue && maxContextTokens > 0
+                    ? $"{Math.Clamp(percentUsed, 0, 999)}%"
+                    : "0%";
             }
         }
 

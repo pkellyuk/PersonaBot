@@ -134,6 +134,7 @@ public class Application
         services.AddSingleton<IConnectionRuntimeCoordinator, CliConnectionRuntimeCoordinator>();
         services.AddSingleton<IToolRegistry, ToolRegistry>();
         services.AddSingleton<BackgroundProcessManager>();
+        services.AddSingleton<CalendarService>();
         services.AddSingleton<ITool, ReadTool>();
         services.AddSingleton<ITool, GlobTool>();
         services.AddSingleton<ITool, EditTool>();
@@ -155,6 +156,7 @@ public class Application
         services.AddSingleton<ITool, GetGoalsTool>();
         services.AddSingleton<ITool, UpdateGoalsTool>();
         services.AddSingleton<ITool, DeleteGoalsTool>();
+        services.AddSingleton<ITool, CalendarControlTool>();
         services.AddSingleton<ITool, QuestionTool>();
         services.AddSingleton<ITool, WriteTool>();
         services.AddSingleton<ITool, GetSecondOpinionTool>();

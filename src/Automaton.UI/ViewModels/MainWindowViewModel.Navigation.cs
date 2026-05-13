@@ -485,6 +485,17 @@ public partial class MainWindowViewModel
                         StatusText = $"Goals: {item.Project.Name}";
                     }
                     break;
+                case "CalendarProject":
+                    if (item.Project != null)
+                    {
+                        if (CalendarViewModel == null)
+                        {
+                            CalendarViewModel = new CalendarViewModel();
+                        }
+                        CalendarViewModel.InitializeForProjectAsync(_workingDirectory, item.Project.Id, item.Project.Name).FireAndForget();
+                        StatusText = $"Calendar: {item.Project.Name}";
+                    }
+                    break;
                 case "FilesProject":
                     if (item.Project != null)
                     {

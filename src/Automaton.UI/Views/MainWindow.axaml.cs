@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private ObservableCollection<MenuItemModel>? _attachedMenuItems;
     private readonly Dictionary<MenuItemModel, PathIcon> _spinnerIcons = new();
     private readonly Dictionary<MenuItemModel, DispatcherTimer> _spinnerTimers = new();
+    private readonly Dictionary<MenuItemModel, double> _spinnerAngles = new();
     private DispatcherTimer? _animationTimer;
     private SettingsService? _settingsService;
     private double _lastSidebarWidth = 220;
@@ -979,7 +980,16 @@ public partial class MainWindow : Window
         // Find the spinner PathIcon in the visual tree for this menu item
         var spinnerIcon = FindSpinnerIconForMenuItem(menuItem);
         if (spinnerIcon == null)
+        {
+            StopSpinnerAnimation(menuItem, resetVisual: false);
             return;
+        }
+
+        if (_spinnerIcons.TryGetValue(menuItem, out var existingIcon) &&
+            !ReferenceEquals(existingIcon, spinnerIcon))
+        {
+            StopSpinnerAnimation(menuItem, resetVisual: false);
+        }
 
         // Store the spinner icon reference
         _spinnerIcons[menuItem] = spinnerIcon;
@@ -1000,12 +1010,38 @@ public partial class MainWindow : Window
             Interval = TimeSpan.FromMilliseconds(16) // ~60 FPS
         };
         
-        double angle = 0;
         timer.Tick += (s, e) =>
         {
-            if (_spinnerIcons.TryGetValue(menuItem, out var icon) && icon.RenderTransform is RotateTransform transform)
+            if (!menuItem.IsProcessing)
             {
-                angle = (angle + 6) % 360; // Rotate 6 degrees per frame (360/60 = 6 for smooth rotation)
+                StopSpinnerAnimation(menuItem);
+                return;
+            }
+
+            var icon = FindSpinnerIconForMenuItem(menuItem);
+            if (icon == null)
+            {
+                _spinnerIcons.Remove(menuItem);
+                return;
+            }
+
+            if (!_spinnerIcons.TryGetValue(menuItem, out var trackedIcon) ||
+                !ReferenceEquals(trackedIcon, icon))
+            {
+                _spinnerIcons[menuItem] = icon;
+                if (icon.RenderTransform is not RotateTransform)
+                {
+                    icon.RenderTransform = new RotateTransform();
+                }
+
+                icon.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
+            }
+
+            if (icon.RenderTransform is RotateTransform transform)
+            {
+                var angle = (_spinnerAngles.TryGetValue(menuItem, out var currentAngle) ? currentAngle : 0) + 6;
+                angle %= 360; // Rotate 6 degrees per frame (360/60 = 6 for smooth rotation)
+                _spinnerAngles[menuItem] = angle;
                 transform.Angle = angle;
             }
         };
@@ -1016,12 +1052,24 @@ public partial class MainWindow : Window
 
     private void StopSpinnerAnimation(MenuItemModel menuItem)
     {
-        if (!_spinnerTimers.TryGetValue(menuItem, out var timer))
-            return;
+        StopSpinnerAnimation(menuItem, resetVisual: true);
+    }
 
-        timer.Stop();
-        _spinnerTimers.Remove(menuItem);
+    private void StopSpinnerAnimation(MenuItemModel menuItem, bool resetVisual)
+    {
+        if (_spinnerTimers.TryGetValue(menuItem, out var timer))
+        {
+            timer.Stop();
+            _spinnerTimers.Remove(menuItem);
+        }
+
         _spinnerIcons.Remove(menuItem);
+        _spinnerAngles.Remove(menuItem);
+
+        if (!resetVisual)
+        {
+            return;
+        }
 
         // Reset the rotation
         var spinnerIcon = FindSpinnerIconForMenuItem(menuItem);

@@ -2392,7 +2392,8 @@ public sealed class RemoteSessionService
         }
         else
         {
-            AutomatonDebug.Log($"[RemoteSessionService] HandleThreadRename: thread not found, threadId={body.ThreadId}");
+            var availableThreadIds = threads.Select(t => t["Id"] as string).Where(id => id != null).ToArray();
+            AutomatonDebug.LogWarning($"[RemoteSessionService] HandleThreadRename: thread not found, projectId={body.ProjectId}, threadId={body.ThreadId}, availableThreads=[{string.Join(", ", availableThreadIds)}]");
         }
     }
 

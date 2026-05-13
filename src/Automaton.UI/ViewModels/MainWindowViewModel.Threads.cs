@@ -54,14 +54,15 @@ public partial class MainWindowViewModel
                 var projectId = FindRemoteProjectId(menuItem.Device.DeviceId, menuItem.RemoteThreadId);
                 if (!string.IsNullOrEmpty(projectId))
                 {
+                    AutomatonDebug.Log($"[MainWindowViewModel] RenameThreadAsync: sending rename to remote device {menuItem.Device.DeviceId}, projectId={projectId}, threadId={menuItem.RemoteThreadId}, newName={newName}");
                     remoteSessionService.SendThreadRename(projectId, menuItem.RemoteThreadId, newName);
-                    // Update the menu item label locally
+                    // Update the menu item label locally (optimistic - remote may fail if thread was deleted)
                     menuItem.Label = newName;
                     AutomatonDebug.Log($"[MainWindowViewModel] Renamed remote thread to: {newName}");
                 }
                 else
                 {
-                    AutomatonDebug.LogWarning($"[MainWindowViewModel] RenameThreadAsync: could not find project ID for remote thread {menuItem.RemoteThreadId}");
+                    AutomatonDebug.LogWarning($"[MainWindowViewModel] RenameThreadAsync: could not find project ID for remote thread {menuItem.RemoteThreadId} - thread may have been deleted on remote device");
                 }
                 return;
             }

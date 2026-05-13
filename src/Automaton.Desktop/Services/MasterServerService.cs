@@ -485,15 +485,36 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
             return;
         }
 
-        // Locally emitted envelopes are dispatched over the wire by
-        // SlaveConnectionService (when slave-mode is also running) and/or by
-        // BroadcastEnvelopeAsync via this same routing path when they arrive
-        // FROM a peer. Routing our own outbound back into HandleInboundEnvelope
-        // produces a bogus "thread not found" lookup against the local DB and
-        // wastes a query — skip it.
+        // Two cases handled here:
+        //
+        //  (1) Envelope was emitted LOCALLY (SourceDeviceId == our id). We
+        //      must NOT call HandleInboundEnvelope on ourselves — we already
+        //      performed whatever local action produced the emit. Doing so
+        //      reruns DB writes and logs bogus "thread not found" warnings.
+        //      But we DO still need to push the envelope out to peers:
+        //      targeted ones go to the named slave, untargeted ones (e.g.
+        //      TreeSnapshot, ConversationUpdated) fan out to all peers.
+        //
+        //  (2) Envelope was originally received from a peer and re-emitted
+        //      locally (SourceDeviceId != our id). Fall through to the full
+        //      RouteEnvelopeAsync logic, which handles both self-targeted
+        //      and broadcast-to-other-peers cases.
         var localId = _deviceIdentityService.LoadOrCreate().DeviceId;
         if (string.Equals(envelope.SourceDeviceId, localId, StringComparison.Ordinal))
         {
+            if (!string.IsNullOrWhiteSpace(envelope.TargetDeviceId))
+            {
+                if (_connections.TryGetValue(envelope.TargetDeviceId, out var target))
+                {
+                    _ = SendAsync(target.Socket, json, CancellationToken.None);
+                }
+                return;
+            }
+
+            // Untargeted local emit -> broadcast to every connected peer.
+            // SourceDeviceId is the local id, which no slave connection
+            // matches, so nothing is excluded.
+            _ = BroadcastEnvelopeAsync(envelope, envelope.SourceDeviceId, CancellationToken.None);
             return;
         }
 

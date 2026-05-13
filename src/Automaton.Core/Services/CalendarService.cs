@@ -80,15 +80,17 @@ public class CalendarService
                 sql += " AND DueDate <= @To";
                 parameters.Add(new SqliteParameter("@To", to.Value.ToString("yyyy-MM-dd")));
             }
-            if (!string.IsNullOrWhiteSpace(status))
+            var normalizedStatus = NormalizeStatusFilter(status);
+            if (!string.IsNullOrWhiteSpace(normalizedStatus))
             {
-                sql += " AND Status = @Status";
-                parameters.Add(new SqliteParameter("@Status", status));
+                sql += " AND Status = @Status COLLATE NOCASE";
+                parameters.Add(new SqliteParameter("@Status", normalizedStatus));
             }
-            if (!string.IsNullOrWhiteSpace(taskType))
+            var normalizedTaskType = NormalizeTaskTypeFilter(taskType);
+            if (!string.IsNullOrWhiteSpace(normalizedTaskType))
             {
-                sql += " AND TaskType = @TaskType";
-                parameters.Add(new SqliteParameter("@TaskType", taskType));
+                sql += " AND TaskType = @TaskType COLLATE NOCASE";
+                parameters.Add(new SqliteParameter("@TaskType", normalizedTaskType));
             }
             if (!string.IsNullOrWhiteSpace(taskId))
             {
@@ -345,6 +347,30 @@ public class CalendarService
         }
 
         return task;
+    }
+
+    private static string? NormalizeStatusFilter(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+            return null;
+
+        return Enum.TryParse<CalendarTaskStatus>(status, ignoreCase: true, out var parsed)
+            ? parsed.ToString()
+            : status;
+    }
+
+    private static string? NormalizeTaskTypeFilter(string? taskType)
+    {
+        if (string.IsNullOrWhiteSpace(taskType))
+            return null;
+
+        return taskType.Trim().ToLowerInvariant() switch
+        {
+            "one_off" or "oneoff" => CalendarTaskType.OneOff.ToString(),
+            "recurring" => CalendarTaskType.Recurring.ToString(),
+            _ when Enum.TryParse<CalendarTaskType>(taskType, ignoreCase: true, out var parsed) => parsed.ToString(),
+            _ => taskType
+        };
     }
 
     private static CalendarTask CloneForOccurrence(CalendarTask template, DateTime date)

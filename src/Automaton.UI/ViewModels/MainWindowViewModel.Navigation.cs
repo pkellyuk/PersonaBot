@@ -485,6 +485,17 @@ public partial class MainWindowViewModel
                         StatusText = $"Goals: {item.Project.Name}";
                     }
                     break;
+                case "Goals":
+                    // Workspace-level goals (view type is "Goals")
+                    if (GoalsViewModel == null)
+                    {
+                        GoalsViewModel = new GoalsViewModel();
+                        GoalsViewModel.GoalsChanged += OnGoalsChanged;
+                    }
+                    GoalsViewModel.InitializeForProjectAsync(_workingDirectory, _activeProject?.Id ?? string.Empty, _activeProject?.Name ?? "Workspace").FireAndForget();
+                    StatusText = "Goals";
+                    break;
+                case "Calendar":
                 case "CalendarProject":
                     if (item.Project != null)
                     {

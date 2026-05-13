@@ -223,7 +223,7 @@ public partial class CalendarViewModel : ViewModelBase
                 await _calendarService.CompleteTaskAsync(task.Id, task.DueDate);
             else
                 await _calendarService.CompleteTaskAsync(task.Id);
-            await LoadTasksForDateAsync();
+            await LoadTasksAsync();
         }
         catch (Exception ex)
         {
@@ -238,7 +238,7 @@ public partial class CalendarViewModel : ViewModelBase
         try
         {
             await _calendarService.CancelTaskAsync(task.Id);
-            await LoadTasksForDateAsync();
+            await LoadTasksAsync();
         }
         catch (Exception ex)
         {
@@ -258,6 +258,8 @@ public partial class CalendarViewModel : ViewModelBase
         }
         try
         {
+            HasError = false;
+            ErrorMessage = string.Empty;
             AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: EditorTitle='{EditorTitle}', EditingTask={EditingTask?.Id}");
             if (string.IsNullOrWhiteSpace(EditorTitle))
             {
@@ -326,7 +328,7 @@ public partial class CalendarViewModel : ViewModelBase
 
             ShowTaskEditor = false;
             AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: Refreshing tasks...");
-            await LoadTasksForDateAsync();
+            await LoadTasksAsync();
             AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: Done, tasks count=" + TasksForSelectedDate.Count);
         }
         catch (Exception ex)
@@ -351,7 +353,7 @@ public partial class CalendarViewModel : ViewModelBase
             await _calendarService.DeleteTaskAsync(DeletingTask.Id);
             ShowDeleteConfirm = false;
             DeletingTask = null;
-            await LoadTasksForDateAsync();
+            await LoadTasksAsync();
         }
         catch (Exception ex)
         {

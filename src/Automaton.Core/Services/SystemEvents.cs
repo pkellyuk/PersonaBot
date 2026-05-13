@@ -15,6 +15,8 @@ public static class SystemEvents
     private static event Action<ConversationGenerationStatusEventInfo>? _onConversationGenerationStatusChanged;
     private static event Action? _onProjectTreeChanged;
     private static event Action? _onApplicationResumed;
+    private static event Action<RemoteThreadRenamedEventInfo>? _onRemoteThreadRenamed;
+    private static event Action<RemoteThreadRemovedEventInfo>? _onRemoteThreadRemoved;
 
     /// <summary>
     /// Event raised when a conversation state is saved.
@@ -235,6 +237,89 @@ public static class SystemEvents
         handlers?.Invoke();
         AutomatonDebug.Log("SystemEvents.RaiseApplicationResumed: Exiting");
     }
+
+    /// <summary>
+    /// Event raised when a thread we own has been renamed by an incoming
+    /// ThreadRename envelope. Subscribers (typically the UI) should update
+    /// their in-memory model so the change is visible in the tree and is
+    /// not overwritten by a subsequent stale-model save back to the DB.
+    /// </summary>
+    public static event Action<RemoteThreadRenamedEventInfo>? OnRemoteThreadRenamed
+    {
+        add
+        {
+            AutomatonDebug.Log("SystemEvents: OnRemoteThreadRenamed event handler added");
+            lock (_lock)
+            {
+                _onRemoteThreadRenamed += value;
+            }
+        }
+        remove
+        {
+            AutomatonDebug.Log("SystemEvents: OnRemoteThreadRenamed event handler removed");
+            lock (_lock)
+            {
+                _onRemoteThreadRenamed -= value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Event raised when a thread we own has been removed by an incoming
+    /// ThreadRemove envelope. Same in-memory sync rationale as
+    /// <see cref="OnRemoteThreadRenamed"/>.
+    /// </summary>
+    public static event Action<RemoteThreadRemovedEventInfo>? OnRemoteThreadRemoved
+    {
+        add
+        {
+            AutomatonDebug.Log("SystemEvents: OnRemoteThreadRemoved event handler added");
+            lock (_lock)
+            {
+                _onRemoteThreadRemoved += value;
+            }
+        }
+        remove
+        {
+            AutomatonDebug.Log("SystemEvents: OnRemoteThreadRemoved event handler removed");
+            lock (_lock)
+            {
+                _onRemoteThreadRemoved -= value;
+            }
+        }
+    }
+
+    public static void RaiseRemoteThreadRenamed(RemoteThreadRenamedEventInfo info)
+    {
+        if (info == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"SystemEvents.RaiseRemoteThreadRenamed: projectId={info.ProjectId}, threadId={info.ThreadId}, newName={info.NewName}");
+        Action<RemoteThreadRenamedEventInfo>? handlers;
+        lock (_lock)
+        {
+            handlers = _onRemoteThreadRenamed;
+        }
+        handlers?.Invoke(info);
+    }
+
+    public static void RaiseRemoteThreadRemoved(RemoteThreadRemovedEventInfo info)
+    {
+        if (info == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"SystemEvents.RaiseRemoteThreadRemoved: projectId={info.ProjectId}, threadId={info.ThreadId}");
+        Action<RemoteThreadRemovedEventInfo>? handlers;
+        lock (_lock)
+        {
+            handlers = _onRemoteThreadRemoved;
+        }
+        handlers?.Invoke(info);
+    }
 }
 
 public sealed record ConversationSavedEventInfo(string StateId, ConversationState State);
@@ -252,3 +337,7 @@ public sealed record ConversationGenerationStatusEventInfo(
     string StateId,
     bool IsProcessing,
     string StatusText);
+
+public sealed record RemoteThreadRenamedEventInfo(string ProjectId, string ThreadId, string NewName);
+
+public sealed record RemoteThreadRemovedEventInfo(string ProjectId, string ThreadId);

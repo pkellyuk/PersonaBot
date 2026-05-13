@@ -18,6 +18,110 @@ namespace Automaton.UI.ViewModels;
 public partial class MainWindowViewModel
 {
     // ============================================================================
+    // REMOTE-INITIATED MUTATIONS (DB already updated; sync the in-memory model)
+    // ============================================================================
+
+    /// <summary>
+    /// Handles a rename that arrived for a thread we own. The DB has already
+    /// been updated by HandleThreadRename; we update Project.Threads in memory
+    /// (and rebuild the menu so the tree label refreshes) so the next
+    /// PersistAsync doesn't write the stale old name back over the DB.
+    /// </summary>
+    private void OnRemoteThreadRenamed(RemoteThreadRenamedEventInfo info)
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRenamed: Entry - projectId={info?.ProjectId}, threadId={info?.ThreadId}, newName={info?.NewName}");
+        if (info == null || string.IsNullOrEmpty(info.ProjectId) || string.IsNullOrEmpty(info.ThreadId))
+        {
+            AutomatonDebug.Log("[MainWindowViewModel] OnRemoteThreadRenamed: Exit - invalid payload");
+            return;
+        }
+
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (ProjectsViewModel == null)
+            {
+                AutomatonDebug.Log("[MainWindowViewModel] OnRemoteThreadRenamed: Exit - ProjectsViewModel null");
+                return;
+            }
+
+            var project = ProjectsViewModel.Projects.FirstOrDefault(p => string.Equals(p.Id, info.ProjectId, StringComparison.Ordinal));
+            if (project == null)
+            {
+                AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRenamed: project not in memory, projectId={info.ProjectId} (likely a chat owned by a peer — nothing to sync locally)");
+                return;
+            }
+
+            var thread = project.Threads.FirstOrDefault(t => string.Equals(t.Id, info.ThreadId, StringComparison.Ordinal));
+            if (thread == null)
+            {
+                AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRenamed: thread not in memory, threadId={info.ThreadId}");
+                return;
+            }
+
+            AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRenamed: applying rename '{thread.Name}' -> '{info.NewName}'");
+            thread.Name = info.NewName;
+            thread.LastModifiedAt = DateTime.UtcNow;
+            RebuildProjectsMenu();
+
+            if (ReferenceEquals(_activeChatThread, thread))
+            {
+                ActiveThreadName = info.NewName;
+            }
+            AutomatonDebug.Log("[MainWindowViewModel] OnRemoteThreadRenamed: Exit");
+        });
+    }
+
+    /// <summary>
+    /// Handles a delete that arrived for a thread we own. The DB row is gone;
+    /// remove it from Project.Threads so the tree reflects the deletion and a
+    /// later PersistAsync does not resurrect the row.
+    /// </summary>
+    private void OnRemoteThreadRemoved(RemoteThreadRemovedEventInfo info)
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRemoved: Entry - projectId={info?.ProjectId}, threadId={info?.ThreadId}");
+        if (info == null || string.IsNullOrEmpty(info.ProjectId) || string.IsNullOrEmpty(info.ThreadId))
+        {
+            AutomatonDebug.Log("[MainWindowViewModel] OnRemoteThreadRemoved: Exit - invalid payload");
+            return;
+        }
+
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (ProjectsViewModel == null)
+            {
+                AutomatonDebug.Log("[MainWindowViewModel] OnRemoteThreadRemoved: Exit - ProjectsViewModel null");
+                return;
+            }
+
+            var project = ProjectsViewModel.Projects.FirstOrDefault(p => string.Equals(p.Id, info.ProjectId, StringComparison.Ordinal));
+            if (project == null)
+            {
+                AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRemoved: project not in memory, projectId={info.ProjectId}");
+                return;
+            }
+
+            var thread = project.Threads.FirstOrDefault(t => string.Equals(t.Id, info.ThreadId, StringComparison.Ordinal));
+            if (thread == null)
+            {
+                AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRemoved: thread not in memory, threadId={info.ThreadId}");
+                return;
+            }
+
+            var wasActive = ReferenceEquals(_activeChatThread, thread);
+            AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRemoved: removing '{thread.Name}', wasActive={wasActive}");
+            project.RemoveThread(thread);
+            project.LastModifiedAt = DateTime.UtcNow;
+            RebuildProjectsMenu();
+
+            if (wasActive)
+            {
+                SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+            }
+            AutomatonDebug.Log("[MainWindowViewModel] OnRemoteThreadRemoved: Exit");
+        });
+    }
+
+    // ============================================================================
     // THREAD CONTEXT MENU COMMANDS
     // ============================================================================
 

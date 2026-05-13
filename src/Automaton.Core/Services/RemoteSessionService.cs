@@ -2362,6 +2362,7 @@ public sealed class RemoteSessionService
         AutomatonDebug.Log($"[RemoteSessionService] HandleThreadRemove: projectId={body.ProjectId}, threadId={body.ThreadId}");
         var db = ConfigDatabase.Instance;
         db.DeleteThread(body.ThreadId);
+        SystemEvents.RaiseRemoteThreadRemoved(new RemoteThreadRemovedEventInfo(body.ProjectId, body.ThreadId));
         SystemEvents.RaiseProjectTreeChanged();
     }
 
@@ -2393,6 +2394,7 @@ public sealed class RemoteSessionService
                 Convert.ToInt32(thread["IsAutomationEnabled"] ?? 0) == 1,
                 Convert.ToDateTime(thread["CreatedAt"] ?? DateTime.UtcNow),
                 DateTime.UtcNow);
+            SystemEvents.RaiseRemoteThreadRenamed(new RemoteThreadRenamedEventInfo(body.ProjectId, body.ThreadId, body.NewName));
             SystemEvents.RaiseProjectTreeChanged();
         }
         else

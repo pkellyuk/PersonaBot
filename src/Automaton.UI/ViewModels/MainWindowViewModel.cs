@@ -831,6 +831,8 @@ public partial class MainWindowViewModel : ViewModelBase
             SystemEvents.OnConversationSavedDetailed += OnConversationStateSavedDetailed;
             SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
             SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
+            SystemEvents.OnRemoteThreadRenamed += OnRemoteThreadRenamed;
+            SystemEvents.OnRemoteThreadRemoved += OnRemoteThreadRemoved;
             RebuildDevicesMenu();
             InitializeAutomationLoopTimer();
             InitializeUiStateAsync().FireAndForget();

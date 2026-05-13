@@ -2,6 +2,7 @@
 using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -258,6 +259,20 @@ public partial class SyslogWindow : Window
     private void OnClearClick(object? sender, RoutedEventArgs e)
     {
         ClearLog();
+    }
+
+    private async void OnCopyClick(object? sender, RoutedEventArgs e)
+    {
+        FlushLogBuffer();
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard == null)
+        {
+            return;
+        }
+
+        var text = string.Join(Environment.NewLine, _filteredEntries.Select(entry => entry.Text));
+        await ClipboardExtensions.SetTextAsync(clipboard, text);
     }
 
     private void OnLogDoubleClick(object? sender, TappedEventArgs e)

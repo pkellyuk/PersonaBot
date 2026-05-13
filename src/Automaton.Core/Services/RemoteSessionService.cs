@@ -48,15 +48,12 @@ public sealed class RemoteSessionService
     // has restarted from zero and force a full re-fetch.
     private readonly string _treeSessionId = Guid.NewGuid().ToString();
 
-    // Periodic re-broadcaster for current busy state. Required because:
-    // - RaiseConversationGenerationStatusChanged only fires on TRANSITION (start/end).
-    // - WebSocket reconnects are transparent at the application layer (no fresh
-    //   session_open), so a peer that restarted mid-generation never receives a
-    //   "True/LLM busy" again and its UI cache stays empty until generation ends.
-    // We re-broadcast every entry in _activeGenerationStateIds on a 5-second interval
-    // while at least one generation is active; idle when nothing is running.
+    // Periodic re-broadcaster as a safety net. Streaming chunks already act as an
+    // implicit busy signal on the master, so this fires infrequently and only matters
+    // for the case where the LLM is in a long non-streaming phase (e.g. a tool call
+    // that takes minutes) and the master reconnects during that window.
     private System.Threading.Timer? _busyRebroadcastTimer;
-    private static readonly TimeSpan BusyRebroadcastInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan BusyRebroadcastInterval = TimeSpan.FromSeconds(15);
 
     public RemoteSessionService(
         DeviceIdentityService deviceIdentityService,
@@ -90,21 +87,26 @@ public sealed class RemoteSessionService
         try
         {
             string[] activeIds;
+            int activeCount;
             lock (_lock)
             {
-                if (_activeGenerationStateIds.Count == 0)
-                {
-                    return;
-                }
+                activeCount = _activeGenerationStateIds.Count;
                 activeIds = _activeGenerationStateIds.Keys.ToArray();
             }
 
+            // Always log so we can confirm the timer is alive even when idle.
+            AutomatonDebug.Log($"[REMOTE_BUSY] BusyRebroadcastTick: timer fired, _activeGenerationStateIds.Count={activeCount}");
+
+            if (activeCount == 0)
+            {
+                return;
+            }
+
             var identity = _deviceIdentityService.LoadOrCreate();
-            AutomatonDebug.Log($"[REMOTE_BUSY] Busy re-broadcast tick: {activeIds.Length} active generation(s) - re-emitting conversation_updated for each so reconnected/late peers see the current busy state");
             foreach (var stateId in activeIds)
             {
                 var broadcastKey = ResolveConversationBroadcastKey(stateId);
-                AutomatonDebug.Log($"[REMOTE_BUSY] Busy re-broadcast: stateId='{stateId}' broadcastKey='{broadcastKey}'");
+                AutomatonDebug.Log($"[REMOTE_BUSY] BusyRebroadcastTick: emitting conversation_updated isProcessing=True for stateId='{stateId}' broadcastKey='{broadcastKey}'");
                 EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
                     ConnectionMessageTypes.ConversationUpdated,
                     identity.DeviceId,
@@ -120,7 +122,7 @@ public sealed class RemoteSessionService
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogError($"[REMOTE_BUSY] Busy re-broadcast tick failed: {ex.Message}");
+            AutomatonDebug.LogError($"[REMOTE_BUSY] BusyRebroadcastTick failed: {ex.Message}\n{ex.StackTrace}");
         }
     }
 
@@ -3063,9 +3065,9 @@ public sealed class RemoteSessionService
 
     private static string ResolveConversationBroadcastKey(string stateId)
     {
+        // High-frequency call site (every streaming chunk); logging removed after diagnosis confirmed key resolution is consistent.
         if (string.Equals(stateId, "desktop_default", StringComparison.Ordinal))
         {
-            AutomatonDebug.Log($"[REMOTE_BUSY_KEY] ResolveConversationBroadcastKey: input='{stateId}' -> 'desktop_default' (branch=desktop-default)");
             return "desktop_default";
         }
 
@@ -3078,10 +3080,7 @@ public sealed class RemoteSessionService
                 new Microsoft.Data.Sqlite.SqliteParameter("@StateFilePath", stateId))
             .FirstOrDefault();
 
-        var resolved = row?["Id"] as string ?? stateId;
-        var branch = row == null ? "no-thread-match-fallback-to-input" : "thread-id-lookup";
-        AutomatonDebug.Log($"[REMOTE_BUSY_KEY] ResolveConversationBroadcastKey: input='{stateId}' -> '{resolved}' (branch={branch})");
-        return resolved;
+        return row?["Id"] as string ?? stateId;
     }
 
     private static string ResolveConversationDisplayName(string stateId)

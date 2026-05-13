@@ -416,15 +416,55 @@ public partial class MainWindowViewModel
 
     private void OnConversationUpdatedReceived(object? sender, RemoteConversationUpdatedEnvelope envelope)
     {
-        AutomatonDebug.Log($"[CONV_UPDATED] OnConversationUpdatedReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, streamingMessageId={envelope.StreamingMessageId}, isFinal={envelope.IsStreamingFinal}, isProcessing={envelope.IsProcessing}, status={envelope.StatusText}");
-        AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: ENTRY source=updated sourceDeviceId={envelope.SourceDeviceId} stateId='{envelope.StateId}' isProcessing={(envelope.IsProcessing.HasValue ? envelope.IsProcessing.Value.ToString() : "<null>")} statusText='{envelope.StatusText}' streamingMessageId={envelope.StreamingMessageId} isFinal={envelope.IsStreamingFinal} displayName='{envelope.DisplayName}' lastSavedAt={envelope.LastSavedAt}");
+        var isStreamingChunk = !string.IsNullOrWhiteSpace(envelope.StreamingMessageId);
+        var isExplicitStatus = envelope.IsProcessing.HasValue || !string.IsNullOrWhiteSpace(envelope.StatusText);
+
+        // Quiet path for streaming chunks (high frequency during generation): only one
+        // compact log line, no per-chunk noise. Status-bearing events stay verbose.
+        if (isStreamingChunk && !isExplicitStatus)
+        {
+            AutomatonDebug.Log($"[CONV_UPDATED] streaming chunk source={envelope.SourceDeviceId} stateId={envelope.StateId} streamingMessageId={envelope.StreamingMessageId} isFinal={envelope.IsStreamingFinal}");
+        }
+        else
+        {
+            AutomatonDebug.Log($"[CONV_UPDATED] OnConversationUpdatedReceived: sourceDeviceId={envelope.SourceDeviceId}, stateId={envelope.StateId}, streamingMessageId={envelope.StreamingMessageId}, isFinal={envelope.IsStreamingFinal}, isProcessing={envelope.IsProcessing}, status={envelope.StatusText}");
+            AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: ENTRY source=updated sourceDeviceId={envelope.SourceDeviceId} stateId='{envelope.StateId}' isProcessing={(envelope.IsProcessing.HasValue ? envelope.IsProcessing.Value.ToString() : "<null>")} statusText='{envelope.StatusText}' streamingMessageId={envelope.StreamingMessageId} isFinal={envelope.IsStreamingFinal} displayName='{envelope.DisplayName}' lastSavedAt={envelope.LastSavedAt}");
+        }
 
         if (!string.IsNullOrWhiteSpace(_localDeviceId) &&
             string.Equals(envelope.SourceDeviceId, _localDeviceId, StringComparison.Ordinal))
         {
-            AutomatonDebug.Log("[CONV_UPDATED] Ignoring local-source conversation update echo");
-            AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: EXIT (local echo) sourceDeviceId={envelope.SourceDeviceId} matches localDeviceId={_localDeviceId}");
+            // Local-echo - ignore silently (this is a non-issue, no need to log every time).
             return;
+        }
+
+        // Streaming chunks (with a streamingMessageId, not finalised) are implicit busy
+        // signals: if we're receiving deltas for a conversation, that conversation is
+        // currently generating. This is what catches a peer that reconnected mid-generation
+        // and missed the one-shot True/LLM busy transition broadcast.
+        if (isStreamingChunk && envelope.IsStreamingFinal != true && !isExplicitStatus)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                var cached = TryGetRemoteBusyCache(envelope.SourceDeviceId, envelope.StateId);
+                if (cached?.IsProcessing == true)
+                {
+                    return; // already known busy, no-op
+                }
+                AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: implicit busy from streaming chunk sourceDeviceId={envelope.SourceDeviceId} stateId='{envelope.StateId}' (caching True/LLM busy because chunk received without prior True transition)");
+                UpdateRemoteBusyCache(envelope.SourceDeviceId, envelope.StateId, true, "LLM busy");
+
+                var session = FindRemoteConversationSession(envelope.SourceDeviceId, envelope.StateId);
+                if (session != null)
+                {
+                    UpdateSessionStatus(session, "LLM busy", true);
+                }
+                else
+                {
+                    var menuItem = FindRemoteConversationMenuItem(envelope.SourceDeviceId, envelope.StateId);
+                    menuItem?.SetIsProcessing(true);
+                }
+            }, DispatcherPriority.Background);
         }
 
         // Route remote streaming through the same UI update logic as local streaming.

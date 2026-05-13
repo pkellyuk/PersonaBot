@@ -1014,7 +1014,7 @@ public partial class MainWindowViewModel
                 }
             }
 
-            AutomatonDebug.Log($"[REMOTE_BUSY_KEY] GetConversationStateId: sessionKey={session.Key} isRemote={session.IsRemoteConversation} threadId='{session.ThreadId}' remoteThreadId='{session.RemoteThreadId}' persistencePath='{session.PersistencePath}' -> '{result}' (branch={branch})");
+            // High-frequency call site; logging removed after diagnosis confirmed key resolution is consistent.
             return result;
         }
 

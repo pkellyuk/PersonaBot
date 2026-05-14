@@ -257,6 +257,14 @@ public sealed class SessionEventBody
 
     [JsonPropertyName("seq")]
     public int Seq { get; set; }
+
+    /// Per-stream monotonic counter for text deltas only. Independent of the
+    /// global per-device Seq so that interleaved non-text envelopes (permission
+    /// requests, status, structured stream events) do not introduce phantom
+    /// gaps in the receiver's text reorder buffer. Defaults to -1 ("absent")
+    /// for non-text envelopes and for legacy senders that don't emit it.
+    [JsonPropertyName("textSeq")]
+    public int TextSeq { get; set; } = -1;
 }
 
 public sealed class SessionCancelBody

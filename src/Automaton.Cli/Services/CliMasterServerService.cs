@@ -148,17 +148,10 @@ public sealed class CliMasterServerService : IAsyncDisposable
         var host = _host;
         _host = null;
 
-        foreach (var conn in _connections.Values.ToList())
-        {
-            try
-            {
-                conn.SendLock.Dispose();
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogError($"[CliMasterServerService] Failed to dispose SendLock for {conn.DeviceId}: {ex.Message}");
-            }
-        }
+        // Do NOT dispose SendLock here: fire-and-forget sends may still be in
+        // flight. SemaphoreSlim is fully managed (no unmanaged handle unless
+        // AvailableWaitHandle is touched), so GC reclaims it once outstanding
+        // sends complete.
         _connections.Clear();
         _deviceTopologyService.Clear();
         await host.StopAsync(cancellationToken);
@@ -268,7 +261,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
 
             await BroadcastTopologyAsync(cancellationToken);
             _remoteSessionService.PublishCurrentTreeSnapshot();
-            await ReplayCachedTreeSnapshotsAsync(socket, authenticatedDeviceId, cancellationToken);
+            await ReplayCachedTreeSnapshotsAsync(authenticatedDeviceId, cancellationToken);
             _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{helloBody.DeviceName}' connected.", null);
 
             while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
@@ -351,14 +344,6 @@ public sealed class CliMasterServerService : IAsyncDisposable
         {
             if (authenticatedDeviceId != null && _connections.TryRemove(authenticatedDeviceId, out var conn))
             {
-                try
-                {
-                    conn.SendLock.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    AutomatonDebug.LogError($"[CliMasterServerService] Failed to dispose SendLock for {authenticatedDeviceId}: {ex.Message}");
-                }
                 _ = BroadcastTopologyAsync(CancellationToken.None);
                 _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{conn.DeviceName}' disconnected.", null);
             }
@@ -590,8 +575,20 @@ public sealed class CliMasterServerService : IAsyncDisposable
         _latestTreeSnapshotsByDevice[envelope.SourceDeviceId] = System.Text.Json.JsonSerializer.Serialize(envelope);
     }
 
-    private async Task ReplayCachedTreeSnapshotsAsync(WebSocket socket, string authenticatedDeviceId, CancellationToken cancellationToken)
+    private async Task ReplayCachedTreeSnapshotsAsync(string authenticatedDeviceId, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(authenticatedDeviceId))
+        {
+            AutomatonDebug.LogWarning("[CliMaster ReplayCachedTreeSnapshots] authenticatedDeviceId is null/empty, skipping");
+            return;
+        }
+
+        if (!_connections.TryGetValue(authenticatedDeviceId, out var connection))
+        {
+            AutomatonDebug.LogWarning($"[CliMaster ReplayCachedTreeSnapshots] no connection registered for {authenticatedDeviceId}, skipping");
+            return;
+        }
+
         foreach (var entry in _latestTreeSnapshotsByDevice)
         {
             if (string.Equals(entry.Key, authenticatedDeviceId, StringComparison.Ordinal))
@@ -599,7 +596,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
                 continue;
             }
 
-            await SendAsync(socket, entry.Value, cancellationToken);
+            await SendAsync(connection, entry.Value, cancellationToken);
         }
     }
 

@@ -124,17 +124,10 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         var host = _host;
         _host = null;
 
-        foreach (var conn in _connections.Values.ToList())
-        {
-            try
-            {
-                conn.SendLock.Dispose();
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogError($"[MasterServerService] Failed to dispose SendLock for {conn.DeviceId}: {ex.Message}");
-            }
-        }
+        // Do NOT dispose SendLock here: fire-and-forget sends may still be in
+        // flight or queued behind it. The semaphore is fully managed (no
+        // unmanaged handle is allocated unless AvailableWaitHandle is touched),
+        // so the GC will reclaim it once outstanding sends complete.
         _connections.Clear();
         _screenViewService.StopCapture();
         _deviceTopologyService.Clear();
@@ -322,17 +315,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         {
             if (!string.IsNullOrWhiteSpace(authenticatedDeviceId))
             {
-                if (_connections.TryRemove(authenticatedDeviceId, out var removedConnection))
-                {
-                    try
-                    {
-                        removedConnection.SendLock.Dispose();
-                    }
-                    catch (Exception ex)
-                    {
-                        AutomatonDebug.LogError($"[MasterServerService] Failed to dispose SendLock for {authenticatedDeviceId}: {ex.Message}");
-                    }
-                }
+                _connections.TryRemove(authenticatedDeviceId, out _);
                 await BroadcastTopologyAsync(cancellationToken);
                 _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{authenticatedDeviceId}' disconnected.", null);
             }
@@ -619,8 +602,15 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
             targetDeviceId: sourceDeviceId,
             replyTo: envelope.Id);
 
+        if (!string.IsNullOrWhiteSpace(sourceDeviceId) && _connections.TryGetValue(sourceDeviceId, out var sourceConnection))
+        {
+            await SendAsync(sourceConnection, responseJson, cancellationToken);
+            AutomatonDebug.Log($"[MasterServerService] ScreenViewAccept sent to {sourceDeviceId} via guarded send");
+            return;
+        }
+
+        AutomatonDebug.LogWarning($"[MasterServerService] ScreenViewAccept: no registered connection for {sourceDeviceId}, falling back to raw socket send");
         await SendAsync(socket, responseJson, cancellationToken);
-        AutomatonDebug.Log($"[MasterServerService] ScreenViewAccept sent to {sourceDeviceId}");
     }
 
     private async Task HandleScreenViewStopAsync(ConnectionEnvelope envelope, CancellationToken cancellationToken)

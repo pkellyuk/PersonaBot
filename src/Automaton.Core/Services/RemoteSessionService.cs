@@ -1986,6 +1986,8 @@ public sealed class RemoteSessionService
 
             try
             {
+                var textChunkSequence = 0;
+                var textSeqLock = new object();
                 var streamingResult = await ExecuteConversationSendStreamingAsync(
                     body,
                     delta =>
@@ -1993,6 +1995,13 @@ public sealed class RemoteSessionService
                         if (string.IsNullOrEmpty(delta))
                         {
                             return;
+                        }
+
+                        int nextTextSeq;
+                        lock (textSeqLock)
+                        {
+                            textChunkSequence++;
+                            nextTextSeq = textChunkSequence;
                         }
 
                         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
@@ -2003,7 +2012,8 @@ public sealed class RemoteSessionService
                                 Kind = "output",
                                 Stream = "text",
                                 Chunk = Convert.ToBase64String(Encoding.UTF8.GetBytes(delta)),
-                                Seq = NextSequence(envelope.SourceDeviceId)
+                                Seq = NextSequence(envelope.SourceDeviceId),
+                                TextSeq = nextTextSeq
                             },
                             targetDeviceId: envelope.SourceDeviceId,
                             replyTo: envelope.Id));
@@ -2300,7 +2310,12 @@ public sealed class RemoteSessionService
                 }
             }
 
-            // For streaming queries, call OnChunk only for incremental text output
+            // For streaming queries, call OnChunk only for incremental text output.
+            // Order/dedup uses TextSeq (per-stream text-only counter) rather than
+            // the global per-device Seq, because non-text envelopes (permission
+            // requests, status, structured events) consume Seq numbers but never
+            // reach DeliverStreamingChunk and would otherwise create phantom
+            // gaps that strand text chunks in the reorder buffer.
             if (pendingQuery.IsStreaming &&
                 pendingQuery.OnChunk != null &&
                 string.Equals(body.Kind, "output", StringComparison.OrdinalIgnoreCase) &&
@@ -2309,7 +2324,10 @@ public sealed class RemoteSessionService
             {
                 try
                 {
-                    DeliverStreamingChunk(pendingQuery, body.Seq, body.Chunk);
+                    var usingTextSeq = body.TextSeq >= 0;
+                    var orderingSeq = usingTextSeq ? body.TextSeq : body.Seq;
+                    var expectedFirstSeq = usingTextSeq ? 1 : -1;
+                    DeliverStreamingChunk(pendingQuery, orderingSeq, body.Chunk, expectedFirstSeq);
                 }
                 catch (Exception ex)
                 {
@@ -2959,9 +2977,9 @@ public sealed class RemoteSessionService
         });
     }
 
-    private static void DeliverStreamingChunk(PendingRemoteQuery pendingQuery, int seq, string base64Chunk)
+    private static void DeliverStreamingChunk(PendingRemoteQuery pendingQuery, int seq, string base64Chunk, int expectedFirstSeq)
     {
-        AutomatonDebug.Log($"[STREAMORDER] DeliverStreamingChunk: Entry seq={seq} last={pendingQuery?.LastReceivedSeq ?? -2}");
+        AutomatonDebug.Log($"[STREAMORDER] DeliverStreamingChunk: Entry seq={seq} expectedFirstSeq={expectedFirstSeq} last={pendingQuery?.LastReceivedSeq ?? -2}");
         if (pendingQuery == null)
         {
             AutomatonDebug.LogWarning("[STREAMORDER] DeliverStreamingChunk: pendingQuery is null, skipping");
@@ -2999,7 +3017,31 @@ public sealed class RemoteSessionService
                 return;
             }
 
-            var expectedNext = pendingQuery.LastReceivedSeq + 1;
+            // Establish the expected-next sequence:
+            //  * Deterministic senders (TextSeq path) pass expectedFirstSeq >= 0,
+            //    so we wait for that exact starting seq and buffer anything past it.
+            //    A reordered first arrival (e.g. seq=3 before 1, 2) is buffered,
+            //    not silently adopted as the new baseline.
+            //  * Legacy senders pass expectedFirstSeq = -1; the first observed
+            //    seq becomes the baseline because the global per-device counter
+            //    can begin at any value after reconnect/replay.
+            int expectedNext;
+            if (pendingQuery.LastReceivedSeq < 0)
+            {
+                if (expectedFirstSeq < 0)
+                {
+                    AutomatonDebug.Log($"[STREAMORDER] First streaming chunk (legacy seq), adopting seq={seq} as baseline");
+                    expectedNext = seq;
+                }
+                else
+                {
+                    expectedNext = expectedFirstSeq;
+                }
+            }
+            else
+            {
+                expectedNext = pendingQuery.LastReceivedSeq + 1;
+            }
 
             if (seq < expectedNext)
             {

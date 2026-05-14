@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Automaton.Core.Abstracts;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Services;
@@ -25,7 +25,22 @@ public class QuestionTool : BaseTool<QuestionToolParameters>
             new Dictionary<string, JsonSchemaProperty>
             {
                 ["question"] = Property("string", "The complete question to ask the user. Should be clear, specific, and end with a question mark."),
-                ["options"] = Property("array", "The available choices for this question (2-4 options). Each option should be a distinct, mutually exclusive choice (unless multiSelect is enabled).", new List<string> { "object" }),
+                ["options"] = new JsonSchemaProperty
+                {
+                    Type = "array",
+                    Description = "The available choices for this question (2-4 options). Each option should be a distinct, mutually exclusive choice (unless multiSelect is enabled).",
+                    Items = new JsonSchema
+                    {
+                        Type = "object",
+                        Properties = new Dictionary<string, JsonSchemaProperty>
+                        {
+                            ["label"] = Property("string", "The display text for this option"),
+                            ["description"] = Property("string", "A brief description of this option"),
+                            ["markdown"] = Property("string", "Optional markdown content for this option")
+                        },
+                        Required = new List<string> { "label" }
+                    }
+                },
                 ["multiSelect"] = Property("boolean", "Allow the user to select multiple options instead of just one. Default: false.")
             },
             new List<string> { "question" }

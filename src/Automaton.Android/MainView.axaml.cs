@@ -43,6 +43,8 @@ public partial class MainView : UserControl
         if (NavigationTree != null)
         {
             NavigationTree.AddHandler(InputElement.TappedEvent, OnNavigationTreeTapped, RoutingStrategies.Bubble, handledEventsToo: true);
+            NavigationTree.AddHandler(PointerPressedEvent, OnNavigationTreePointerPressed, RoutingStrategies.Bubble, handledEventsToo: true);
+            NavigationTree.AddHandler(PointerReleasedEvent, OnNavigationTreePointerReleased, RoutingStrategies.Bubble, handledEventsToo: true);
         }
         
         // Set up context menu for tree view
@@ -470,7 +472,9 @@ public partial class MainView : UserControl
         var selectedItem = _attachedViewModel.SelectedMenuItem;
 
         // Determine if this is a thread node or device node
-        var isThreadNode = selectedItem?.ViewType == "ProjectThread" && selectedItem?.Thread != null;
+        // ProjectThread = local chats, RemoteConversation = remote chats
+        var isThreadNode = (selectedItem?.ViewType == "ProjectThread" && selectedItem?.Thread != null)
+            || (selectedItem?.ViewType == "RemoteConversation" && selectedItem?.RemoteThreadId != null);
         var isDeviceNode = selectedItem?.ViewType == "DeviceDetails" && selectedItem?.Device != null;
 
         // Cancel the context menu if not a thread or device node
@@ -804,6 +808,61 @@ public partial class MainView : UserControl
         }, DispatcherPriority.Background);
 
         e.Handled = true;
+    }
+
+    private MenuItemModel? _pointerPressMenuItem;
+    private Point _pointerPressPosition;
+    private DispatcherTimer? _longPressTimer;
+
+    private void OnNavigationTreePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (_attachedViewModel == null || !_attachedViewModel.IsPaneOpen)
+            return;
+
+        var source = e.Source as Visual;
+        var treeItem = source?.GetSelfAndVisualAncestors().OfType<TreeViewItem>().FirstOrDefault();
+        if (treeItem?.DataContext is not MenuItemModel menuItem)
+            return;
+
+        _pointerPressMenuItem = menuItem;
+        _pointerPressPosition = e.GetPosition(this);
+
+        // Cancel any existing timer
+        _longPressTimer?.Stop();
+
+        // Start long press timer (1000ms for context menu)
+        _longPressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+        _longPressTimer.Tick += (s, args) =>
+        {
+            _longPressTimer?.Stop();
+            ShowContextMenuForItem(menuItem, _pointerPressPosition);
+        };
+        _longPressTimer.Start();
+    }
+
+    private void OnNavigationTreePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        _longPressTimer?.Stop();
+        _pointerPressMenuItem = null;
+    }
+
+    private void ShowContextMenuForItem(MenuItemModel menuItem, Point position)
+    {
+        if (NavigationTree?.ContextMenu == null || _attachedViewModel == null)
+            return;
+
+        // Select the item first
+        if (!ReferenceEquals(NavigationTree.SelectedItem, menuItem))
+        {
+            NavigationTree.SelectedItem = menuItem;
+        }
+        if (!ReferenceEquals(_attachedViewModel.SelectedMenuItem, menuItem))
+        {
+            _attachedViewModel.SelectedMenuItem = menuItem;
+        }
+
+        // Show context menu at the press position
+        NavigationTree.ContextMenu.Open(NavigationTree);
     }
 
     private void SyncTreeSelection()

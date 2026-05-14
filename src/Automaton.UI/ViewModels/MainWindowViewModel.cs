@@ -588,7 +588,7 @@ public partial class MainWindowViewModel : ViewModelBase
     // Input is always enabled (even when LLM is busy)
     public bool IsInputEnabled => IsConnected;
 
-    public bool CanStopGeneration => IsProcessing && _generationCancellation != null;
+    public bool CanStopGeneration => IsConnected;
 
     public double CurrentSessionScrollOffsetY => _currentChatSession?.ScrollOffsetY ?? 0;
 

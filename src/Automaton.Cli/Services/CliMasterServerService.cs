@@ -298,6 +298,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
                     or ConnectionMessageTypes.SessionOpened
                     or ConnectionMessageTypes.SessionInput
                     or ConnectionMessageTypes.SessionEvent
+                    or ConnectionMessageTypes.SessionCancel
                     or ConnectionMessageTypes.TreeSnapshot
                     or ConnectionMessageTypes.ConversationUpdated
                     or ConnectionMessageTypes.ScreenViewRequest

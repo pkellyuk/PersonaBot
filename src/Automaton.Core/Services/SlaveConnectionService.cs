@@ -296,6 +296,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 case ConnectionMessageTypes.SessionOpened:
                 case ConnectionMessageTypes.SessionInput:
                 case ConnectionMessageTypes.SessionEvent:
+                case ConnectionMessageTypes.SessionCancel:
                 case ConnectionMessageTypes.TreeSnapshot:
                 case ConnectionMessageTypes.ConversationUpdated:
                 case ConnectionMessageTypes.ProjectAdd:

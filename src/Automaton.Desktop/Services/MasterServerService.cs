@@ -265,6 +265,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                     or ConnectionMessageTypes.SessionOpened
                     or ConnectionMessageTypes.SessionInput
                     or ConnectionMessageTypes.SessionEvent
+                    or ConnectionMessageTypes.SessionCancel
                     or ConnectionMessageTypes.TreeSnapshot
                     or ConnectionMessageTypes.ConversationUpdated
                     or ConnectionMessageTypes.ProjectAdd

@@ -25,6 +25,9 @@ public partial class MainWindowViewModel
         {
             _remoteDeviceProjects.Clear();
             _remoteDeviceThreads.Clear();
+            _remoteDeviceTreeRevisions.Clear();
+            _remoteDeviceTreeSessions.Clear();
+            _remoteDeviceTreeFingerprints.Clear();
             return;
         }
 
@@ -41,6 +44,21 @@ public partial class MainWindowViewModel
         foreach (var staleDeviceId in _remoteDeviceThreads.Keys.Where(id => !connectedDeviceIds.Contains(id)).ToList())
         {
             _remoteDeviceThreads.Remove(staleDeviceId);
+        }
+
+        foreach (var staleDeviceId in _remoteDeviceTreeRevisions.Keys.Where(id => !connectedDeviceIds.Contains(id)).ToList())
+        {
+            _remoteDeviceTreeRevisions.Remove(staleDeviceId);
+        }
+
+        foreach (var staleDeviceId in _remoteDeviceTreeSessions.Keys.Where(id => !connectedDeviceIds.Contains(id)).ToList())
+        {
+            _remoteDeviceTreeSessions.Remove(staleDeviceId);
+        }
+
+        foreach (var staleDeviceId in _remoteDeviceTreeFingerprints.Keys.Where(id => !connectedDeviceIds.Contains(id)).ToList())
+        {
+            _remoteDeviceTreeFingerprints.Remove(staleDeviceId);
         }
 
         RefreshActiveRemoteProjectBrowser();
@@ -182,6 +200,15 @@ public partial class MainWindowViewModel
             if (sessionChanged)
             {
                 AutomatonDebug.Log($"[TREEREMOTE] Empty tree response carried a new session for {envelope.SourceDeviceId}; requesting full tree");
+                _remoteSessionService.SendGetTreeRequest(envelope.SourceDeviceId, 0);
+            }
+            else if (!_remoteDeviceProjects.ContainsKey(envelope.SourceDeviceId) &&
+                     !_remoteDeviceThreads.ContainsKey(envelope.SourceDeviceId) &&
+                     _remoteDeviceTreeRevisions.TryGetValue(envelope.SourceDeviceId, out var trackedRevision) &&
+                     trackedRevision > 0)
+            {
+                AutomatonDebug.Log($"[TREEREMOTE] Empty tree response for {envelope.SourceDeviceId} but no cached tree exists; resetting revision and requesting full tree");
+                _remoteDeviceTreeRevisions[envelope.SourceDeviceId] = 0;
                 _remoteSessionService.SendGetTreeRequest(envelope.SourceDeviceId, 0);
             }
 

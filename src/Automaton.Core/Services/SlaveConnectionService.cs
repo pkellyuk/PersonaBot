@@ -348,7 +348,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
     private static async Task SendAsync(ClientWebSocket client, string json, CancellationToken cancellationToken)
     {
         var bytes = Encoding.UTF8.GetBytes(json);
-        var dataPreview = json.Length > 200 ? json[..200] + "...[truncated]" : json;
+        var dataPreview = json.Length > 2000 ? json[..2000] + $"...[{json.Length - 2000} chars truncated]" : json;
         AutomatonDebug.Log($"[WebSocket SEND] bytes={bytes.Length}, preview={dataPreview}");
         try
         {
@@ -397,7 +397,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
             }
 
             var json = Encoding.UTF8.GetString(stream.ToArray());
-            var dataPreview = json.Length > 200 ? json[..200] + "...[truncated]" : json;
+            var dataPreview = json.Length > 2000 ? json[..2000] + $"...[{json.Length - 2000} chars truncated]" : json;
             AutomatonDebug.Log($"[WebSocket RECEIVE] Completed, bytes={stream.Length}, preview={dataPreview}");
             return ConnectionMessageSerializer.DeserializeEnvelope(json);
         }
@@ -472,7 +472,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
             }
 
             var jsonText = Encoding.UTF8.GetString(stream.ToArray());
-            var dataPreview = jsonText.Length > 200 ? jsonText[..200] + "...[truncated]" : jsonText;
+            var dataPreview = jsonText.Length > 2000 ? jsonText[..2000] + $"...[{jsonText.Length - 2000} chars truncated]" : jsonText;
             AutomatonDebug.Log($"[WebSocket RECEIVE] Completed, bytes={stream.Length}, preview={dataPreview}");
             var envelopeText = ConnectionMessageSerializer.DeserializeEnvelope(jsonText);
             return new ReceiveResult

@@ -783,7 +783,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
             }
 
             var jsonText = Encoding.UTF8.GetString(stream.ToArray());
-            var dataPreview = jsonText.Length > 200 ? jsonText[..200] + "...[truncated]" : jsonText;
+            var dataPreview = jsonText.Length > 2000 ? jsonText[..2000] + $"...[{jsonText.Length - 2000} chars truncated]" : jsonText;
             AutomatonDebug.Log($"[WebSocket RECEIVE] Completed, bytes={stream.Length}, preview={dataPreview}");
             var envelopeText = ConnectionMessageSerializer.DeserializeEnvelope(jsonText);
             return new ReceiveResult

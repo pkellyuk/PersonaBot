@@ -161,6 +161,7 @@ public partial class MainWindowViewModel
         // is new (or unknown to us), our tracked revision is stale - drop it so the
         // next poll requests a full snapshot from revision 0. Legacy peers that do
         // not send a sessionId are ignored here (no invalidation).
+        var sessionChanged = false;
         if (!string.IsNullOrEmpty(envelope.SessionId))
         {
             _remoteDeviceTreeSessions.TryGetValue(envelope.SourceDeviceId, out var knownSession);
@@ -169,6 +170,7 @@ public partial class MainWindowViewModel
                 AutomatonDebug.Log($"[TREEREMOTE] Session changed for {envelope.SourceDeviceId} ('{knownSession ?? "<none>"}' -> '{envelope.SessionId}'); resetting tracked revision to force re-fetch");
                 _remoteDeviceTreeRevisions[envelope.SourceDeviceId] = 0;
                 _remoteDeviceTreeSessions[envelope.SourceDeviceId] = envelope.SessionId;
+                sessionChanged = true;
                 // If this response is empty there is nothing to apply yet; the next
                 // polling tick will send ifRevisionGreaterThan=0 and pull the snapshot.
                 // If non-empty we fall through and apply it normally.
@@ -177,21 +179,31 @@ public partial class MainWindowViewModel
 
         if (envelope.IsEmpty)
         {
+            if (sessionChanged)
+            {
+                AutomatonDebug.Log($"[TREEREMOTE] Empty tree response carried a new session for {envelope.SourceDeviceId}; requesting full tree");
+                _remoteSessionService.SendGetTreeRequest(envelope.SourceDeviceId, 0);
+            }
+
             // Tree hasn't changed, nothing to do
             AutomatonDebug.Log("[TREEREMOTE] Tree unchanged, skipping update");
             return;
         }
 
-        ApplyRemoteTreeSnapshot(envelope.SourceDeviceId, envelope.Revision, envelope.Snapshot);
+        ApplyRemoteTreeSnapshot(envelope.SourceDeviceId, envelope.Revision, envelope.Snapshot, updateTrackedRevision: true);
     }
 
     private void OnTreeSnapshotReceived(object? sender, RemoteTreeSnapshotEnvelope envelope)
     {
         AutomatonDebug.Log($"[TREEREMOTE] OnTreeSnapshotReceived: sourceDeviceId={envelope.SourceDeviceId}, sequence={envelope.Sequence}, projects={envelope.Snapshot?.Projects?.Count ?? 0}, threads={envelope.Snapshot?.Threads?.Count ?? 0}");
-        ApplyRemoteTreeSnapshot(envelope.SourceDeviceId, envelope.Sequence, envelope.Snapshot);
+        ApplyRemoteTreeSnapshot(envelope.SourceDeviceId, envelope.Sequence, envelope.Snapshot, updateTrackedRevision: false);
     }
 
-    private void ApplyRemoteTreeSnapshot(string sourceDeviceId, long revision, RemoteTreeSnapshot? snapshot)
+    private void ApplyRemoteTreeSnapshot(
+        string sourceDeviceId,
+        long revision,
+        RemoteTreeSnapshot? snapshot,
+        bool updateTrackedRevision)
     {
         if (snapshot == null)
         {
@@ -243,10 +255,18 @@ public partial class MainWindowViewModel
             return;
         }
 
-        // Update revision tracking only after the snapshot passes consistency
-        // checks, so a later poll can still recover from a partial response.
-        _remoteDeviceTreeRevisions[sourceDeviceId] = revision;
-        AutomatonDebug.Log($"[TREEREMOTE] Updated revision for {sourceDeviceId} to {revision}");
+        // Update request/response revision tracking only after the snapshot passes
+        // consistency checks. Broadcast tree_snapshot messages use their own
+        // sequence numbers, so they must not be sent back as get_tree revisions.
+        if (updateTrackedRevision)
+        {
+            _remoteDeviceTreeRevisions[sourceDeviceId] = revision;
+            AutomatonDebug.Log($"[TREEREMOTE] Updated revision for {sourceDeviceId} to {revision}");
+        }
+        else
+        {
+            AutomatonDebug.Log($"[TREEREMOTE] Applied broadcast tree snapshot sequence {revision} without updating request revision for {sourceDeviceId}");
+        }
 
         // Compute a fingerprint of the snapshot so we can skip rebuilding when
         // nothing has actually changed (safety net for the server-side IsEmpty).

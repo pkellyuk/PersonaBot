@@ -124,6 +124,17 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         var host = _host;
         _host = null;
 
+        foreach (var conn in _connections.Values.ToList())
+        {
+            try
+            {
+                conn.SendLock.Dispose();
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[MasterServerService] Failed to dispose SendLock for {conn.DeviceId}: {ex.Message}");
+            }
+        }
         _connections.Clear();
         _screenViewService.StopCapture();
         _deviceTopologyService.Clear();
@@ -311,7 +322,17 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         {
             if (!string.IsNullOrWhiteSpace(authenticatedDeviceId))
             {
-                _connections.TryRemove(authenticatedDeviceId, out _);
+                if (_connections.TryRemove(authenticatedDeviceId, out var removedConnection))
+                {
+                    try
+                    {
+                        removedConnection.SendLock.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        AutomatonDebug.LogError($"[MasterServerService] Failed to dispose SendLock for {authenticatedDeviceId}: {ex.Message}");
+                    }
+                }
                 await BroadcastTopologyAsync(cancellationToken);
                 _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{authenticatedDeviceId}' disconnected.", null);
             }
@@ -352,7 +373,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         {
             try
             {
-                await SendAsync(connection.Socket, payload, cancellationToken);
+                await SendAsync(connection, payload, cancellationToken);
             }
             catch (Exception ex)
             {
@@ -382,7 +403,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         {
             try
             {
-                await SendAsync(connection.Socket, payload, cancellationToken);
+                await SendAsync(connection, payload, cancellationToken);
             }
             catch (Exception ex)
             {
@@ -451,7 +472,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
 
         if (!string.IsNullOrWhiteSpace(envelope.TargetDeviceId) && _connections.TryGetValue(envelope.TargetDeviceId, out var target))
         {
-            await SendAsync(target.Socket, System.Text.Json.JsonSerializer.Serialize(envelope), cancellationToken);
+            await SendAsync(target, System.Text.Json.JsonSerializer.Serialize(envelope), cancellationToken);
         }
     }
 
@@ -459,7 +480,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
     {
         if (_connections.TryGetValue(deviceId, out var target))
         {
-            await SendAsync(target.Socket, json, CancellationToken.None);
+            await SendAsync(target, json, CancellationToken.None);
         }
     }
 
@@ -469,7 +490,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         {
             try
             {
-                await SendAsync(connection.Socket, json, CancellationToken.None);
+                await SendAsync(connection, json, CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -507,7 +528,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
             {
                 if (_connections.TryGetValue(envelope.TargetDeviceId, out var target))
                 {
-                    _ = SendAsync(target.Socket, json, CancellationToken.None);
+                    _ = SendAsync(target, json, CancellationToken.None);
                 }
                 return;
             }
@@ -535,7 +556,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
 
             try
             {
-                await SendAsync(connection.Socket, json, cancellationToken);
+                await SendAsync(connection, json, cancellationToken);
             }
             catch (Exception ex)
             {
@@ -650,6 +671,19 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
 
     private static async Task SendAsync(WebSocket socket, string json, CancellationToken cancellationToken)
     {
+        AutomatonDebug.Log($"[WebSocket SEND] Entry (raw socket): jsonLength={json?.Length ?? -1}");
+        if (socket == null)
+        {
+            AutomatonDebug.LogWarning("[WebSocket SEND] socket is null, skipping send");
+            return;
+        }
+
+        if (string.IsNullOrEmpty(json))
+        {
+            AutomatonDebug.LogWarning("[WebSocket SEND] json is null/empty, skipping send");
+            return;
+        }
+
         var bytes = Encoding.UTF8.GetBytes(json);
         var dataPreview = json.Length > 200 ? json[..200] + "...[truncated]" : json;
         AutomatonDebug.Log($"[WebSocket SEND] bytes={bytes.Length}, preview={dataPreview}");
@@ -672,6 +706,64 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         {
             AutomatonDebug.LogError($"[WebSocket SEND] Error: {ex.Message}");
             throw;
+        }
+        finally
+        {
+            AutomatonDebug.Log("[WebSocket SEND] Exit (raw socket)");
+        }
+    }
+
+    private static async Task SendAsync(AuthenticatedSocket connection, string json, CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[WebSocket SEND] Entry (guarded): deviceId={connection?.DeviceId ?? "<null>"} jsonLength={json?.Length ?? -1}");
+        if (connection == null)
+        {
+            AutomatonDebug.LogWarning("[WebSocket SEND] connection is null, skipping send");
+            return;
+        }
+
+        await connection.SendLock.WaitAsync(cancellationToken);
+        try
+        {
+            await SendAsync(connection.Socket, json, cancellationToken);
+        }
+        finally
+        {
+            connection.SendLock.Release();
+            AutomatonDebug.Log($"[WebSocket SEND] Exit (guarded): deviceId={connection.DeviceId}");
+        }
+    }
+
+    private static async Task SendBinaryAsync(AuthenticatedSocket connection, byte[] data, CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[WebSocket SEND BIN] Entry (guarded): deviceId={connection?.DeviceId ?? "<null>"} dataLength={data?.Length ?? -1}");
+        if (connection == null)
+        {
+            AutomatonDebug.LogWarning("[WebSocket SEND BIN] connection is null, skipping send");
+            return;
+        }
+
+        if (data == null || data.Length == 0)
+        {
+            AutomatonDebug.LogWarning("[WebSocket SEND BIN] data is null/empty, skipping send");
+            return;
+        }
+
+        await connection.SendLock.WaitAsync(cancellationToken);
+        try
+        {
+            await connection.Socket.SendAsync(data, WebSocketMessageType.Binary, true, cancellationToken);
+            AutomatonDebug.Log($"[WebSocket SEND BIN] Completed: deviceId={connection.DeviceId} bytesSent={data.Length}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[WebSocket SEND BIN] Error for {connection.DeviceId}: {ex.Message}");
+            throw;
+        }
+        finally
+        {
+            connection.SendLock.Release();
+            AutomatonDebug.Log($"[WebSocket SEND BIN] Exit (guarded): deviceId={connection.DeviceId}");
         }
     }
 
@@ -716,10 +808,27 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         Buffer.BlockCopy(frameBytes, 0, combined, 0, frameBytes.Length);
         Buffer.BlockCopy(e.JpegData, 0, combined, frameBytes.Length, e.JpegData.Length);
 
-        _ = target.Socket.SendAsync(combined, WebSocketMessageType.Binary, true, CancellationToken.None);
+        _ = SendBinaryAsync(target, combined, CancellationToken.None);
     }
 
-    private sealed record AuthenticatedSocket(string DeviceId, string DeviceName, string Platform, WebSocket Socket, string[] Capabilities);
+    private sealed class AuthenticatedSocket
+    {
+        public string DeviceId { get; }
+        public string DeviceName { get; }
+        public string Platform { get; }
+        public WebSocket Socket { get; }
+        public string[] Capabilities { get; }
+        public SemaphoreSlim SendLock { get; } = new(1, 1);
+
+        public AuthenticatedSocket(string deviceId, string deviceName, string platform, WebSocket socket, string[] capabilities)
+        {
+            DeviceId = deviceId;
+            DeviceName = deviceName;
+            Platform = platform;
+            Socket = socket;
+            Capabilities = capabilities;
+        }
+    }
 
     private sealed class ReceiveResult
     {

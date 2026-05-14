@@ -369,9 +369,21 @@ public partial class MainWindowViewModel
             return;
         }
 
-        // Update revision tracking
         var revisionKey = $"{envelope.SourceDeviceId}|{envelope.StateId}";
-        _remoteConversationRevisions[revisionKey] = envelope.Revision;
+        var existingRevision = _remoteConversationRevisions.TryGetValue(revisionKey, out var existing) ? existing : 0;
+        if (envelope.Revision > existingRevision)
+        {
+            AutomatonDebug.Log($"[CONV_RESPONSE] Advancing revision for key='{revisionKey}': {existingRevision} -> {envelope.Revision}");
+            _remoteConversationRevisions[revisionKey] = envelope.Revision;
+        }
+        else if (envelope.Revision == existingRevision)
+        {
+            AutomatonDebug.Log($"[CONV_RESPONSE] Revision unchanged for key='{revisionKey}': {existingRevision}");
+        }
+        else
+        {
+            AutomatonDebug.LogWarning($"[CONV_RESPONSE] Ignoring stale/empty revision for key='{revisionKey}': incoming={envelope.Revision} existing={existingRevision} isEmpty={envelope.IsEmpty}");
+        }
 
         // Apply status update if provided
         if (envelope.IsProcessing.HasValue || !string.IsNullOrWhiteSpace(envelope.StatusText))

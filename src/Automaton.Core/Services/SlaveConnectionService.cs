@@ -10,6 +10,7 @@ namespace Automaton.Core.Services;
 public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator, ISlaveScreenViewTransport
 {
     private readonly object _stateLock = new();
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly DeviceIdentityService _deviceIdentityService;
     private readonly ConnectionConfigService _connectionConfigService;
     private readonly ConnectionRuntimeStatusService _connectionRuntimeStatusService;
@@ -346,11 +347,26 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         _ = SendAsync(_client, json, _cts?.Token ?? CancellationToken.None);
     }
 
-    private static async Task SendAsync(ClientWebSocket client, string json, CancellationToken cancellationToken)
+    private async Task SendAsync(ClientWebSocket client, string json, CancellationToken cancellationToken)
     {
+        AutomatonDebug.Log($"[WebSocket SEND] Entry: jsonLength={json?.Length ?? -1}");
+        if (client == null)
+        {
+            AutomatonDebug.LogWarning("[WebSocket SEND] client is null, skipping send");
+            return;
+        }
+
+        if (string.IsNullOrEmpty(json))
+        {
+            AutomatonDebug.LogWarning("[WebSocket SEND] json is null/empty, skipping send");
+            return;
+        }
+
         var bytes = Encoding.UTF8.GetBytes(json);
         var dataPreview = json.Length > 2000 ? json[..2000] + $"...[{json.Length - 2000} chars truncated]" : json;
         AutomatonDebug.Log($"[WebSocket SEND] bytes={bytes.Length}, preview={dataPreview}");
+
+        await _sendLock.WaitAsync(cancellationToken);
         try
         {
             await client.SendAsync(bytes, WebSocketMessageType.Text, true, cancellationToken);
@@ -370,6 +386,44 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         {
             AutomatonDebug.LogError($"[WebSocket SEND] Error: {ex.Message}");
             throw;
+        }
+        finally
+        {
+            _sendLock.Release();
+            AutomatonDebug.Log("[WebSocket SEND] Exit");
+        }
+    }
+
+    private async Task SendBinaryAsync(ClientWebSocket client, byte[] data, CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[WebSocket SEND BIN] Entry: dataLength={data?.Length ?? -1}");
+        if (client == null)
+        {
+            AutomatonDebug.LogWarning("[WebSocket SEND BIN] client is null, skipping send");
+            return;
+        }
+
+        if (data == null || data.Length == 0)
+        {
+            AutomatonDebug.LogWarning("[WebSocket SEND BIN] data is null/empty, skipping send");
+            return;
+        }
+
+        await _sendLock.WaitAsync(cancellationToken);
+        try
+        {
+            await client.SendAsync(data, WebSocketMessageType.Binary, true, cancellationToken);
+            AutomatonDebug.Log($"[WebSocket SEND BIN] Completed successfully, bytesSent={data.Length}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[WebSocket SEND BIN] Error: {ex.Message}");
+            throw;
+        }
+        finally
+        {
+            _sendLock.Release();
+            AutomatonDebug.Log("[WebSocket SEND BIN] Exit");
         }
     }
 
@@ -658,15 +712,16 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
             Buffer.BlockCopy(frameBytes, 0, combined, 0, frameBytes.Length);
             Buffer.BlockCopy(e.JpegData, 0, combined, frameBytes.Length, e.JpegData.Length);
 
-            try
-            {
-                _client.SendAsync(combined, WebSocketMessageType.Binary, true, _cts?.Token ?? CancellationToken.None);
-                AutomatonDebug.Log($"[SlaveConnectionService] Sent frame {e.Sequence}, size={e.JpegData.Length}");
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogError($"[SlaveConnectionService] SendScreenFrame error: {ex.Message}");
-            }
+            _ = SendBinaryAsync(_client, combined, _cts?.Token ?? CancellationToken.None)
+                .ContinueWith(t =>
+                {
+                    if (t.IsFaulted)
+                    {
+                        AutomatonDebug.LogError($"[SlaveConnectionService] SendScreenFrame error: {t.Exception?.GetBaseException().Message}");
+                        return;
+                    }
+                    AutomatonDebug.Log($"[SlaveConnectionService] Sent frame {e.Sequence}, size={e.JpegData.Length}");
+                }, TaskScheduler.Default);
         }
     }
 

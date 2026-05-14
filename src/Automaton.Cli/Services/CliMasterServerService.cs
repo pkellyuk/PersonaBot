@@ -148,6 +148,17 @@ public sealed class CliMasterServerService : IAsyncDisposable
         var host = _host;
         _host = null;
 
+        foreach (var conn in _connections.Values.ToList())
+        {
+            try
+            {
+                conn.SendLock.Dispose();
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[CliMasterServerService] Failed to dispose SendLock for {conn.DeviceId}: {ex.Message}");
+            }
+        }
         _connections.Clear();
         _deviceTopologyService.Clear();
         await host.StopAsync(cancellationToken);
@@ -319,7 +330,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
                     }
                     else if (_connections.TryGetValue(envelope.TargetDeviceId, out var targetConnection))
                     {
-                        _ = SendAsync(targetConnection.Socket, System.Text.Json.JsonSerializer.Serialize(envelope), CancellationToken.None);
+                        _ = SendAsync(targetConnection, System.Text.Json.JsonSerializer.Serialize(envelope), CancellationToken.None);
                     }
                 }
             }
@@ -340,6 +351,14 @@ public sealed class CliMasterServerService : IAsyncDisposable
         {
             if (authenticatedDeviceId != null && _connections.TryRemove(authenticatedDeviceId, out var conn))
             {
+                try
+                {
+                    conn.SendLock.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"[CliMasterServerService] Failed to dispose SendLock for {authenticatedDeviceId}: {ex.Message}");
+                }
                 _ = BroadcastTopologyAsync(CancellationToken.None);
                 _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{conn.DeviceName}' disconnected.", null);
             }
@@ -367,7 +386,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
 
         if (_connections.TryGetValue(envelope.TargetDeviceId, out var conn))
         {
-            _ = SendAsync(conn.Socket, message, CancellationToken.None);
+            _ = SendAsync(conn, message, CancellationToken.None);
         }
     }
 
@@ -389,7 +408,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
 
         foreach (var conn in _connections.Values.Where(c => c.Socket.State == WebSocketState.Open))
         {
-            await SendAsync(conn.Socket, topologyEnvelope, cancellationToken);
+            await SendAsync(conn, topologyEnvelope, cancellationToken);
         }
     }
 
@@ -419,9 +438,88 @@ public sealed class CliMasterServerService : IAsyncDisposable
 
     private static async Task SendAsync(WebSocket socket, string message, CancellationToken cancellationToken)
     {
-        if (socket.State != WebSocketState.Open) return;
+        AutomatonDebug.Log($"[CliMaster SEND] Entry (raw socket): messageLength={message?.Length ?? -1}");
+        if (socket == null)
+        {
+            AutomatonDebug.LogWarning("[CliMaster SEND] socket is null, skipping send");
+            return;
+        }
+
+        if (string.IsNullOrEmpty(message))
+        {
+            AutomatonDebug.LogWarning("[CliMaster SEND] message is null/empty, skipping send");
+            return;
+        }
+
+        if (socket.State != WebSocketState.Open)
+        {
+            AutomatonDebug.LogWarning($"[CliMaster SEND] socket not open (state={socket.State}), skipping send");
+            return;
+        }
+
         var bytes = Encoding.UTF8.GetBytes(message);
-        await socket.SendAsync(bytes, WebSocketMessageType.Text, true, cancellationToken);
+        try
+        {
+            await socket.SendAsync(bytes, WebSocketMessageType.Text, true, cancellationToken);
+        }
+        finally
+        {
+            AutomatonDebug.Log("[CliMaster SEND] Exit (raw socket)");
+        }
+    }
+
+    private static async Task SendAsync(AuthenticatedSocket connection, string message, CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[CliMaster SEND] Entry (guarded): deviceId={connection?.DeviceId ?? "<null>"} messageLength={message?.Length ?? -1}");
+        if (connection == null)
+        {
+            AutomatonDebug.LogWarning("[CliMaster SEND] connection is null, skipping send");
+            return;
+        }
+
+        await connection.SendLock.WaitAsync(cancellationToken);
+        try
+        {
+            await SendAsync(connection.Socket, message, cancellationToken);
+        }
+        finally
+        {
+            connection.SendLock.Release();
+            AutomatonDebug.Log($"[CliMaster SEND] Exit (guarded): deviceId={connection.DeviceId}");
+        }
+    }
+
+    private static async Task SendBinaryAsync(AuthenticatedSocket connection, byte[] data, CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[CliMaster SEND BIN] Entry: deviceId={connection?.DeviceId ?? "<null>"} dataLength={data?.Length ?? -1}");
+        if (connection == null)
+        {
+            AutomatonDebug.LogWarning("[CliMaster SEND BIN] connection is null, skipping send");
+            return;
+        }
+
+        if (data == null || data.Length == 0)
+        {
+            AutomatonDebug.LogWarning("[CliMaster SEND BIN] data is null/empty, skipping send");
+            return;
+        }
+
+        if (connection.Socket.State != WebSocketState.Open)
+        {
+            AutomatonDebug.LogWarning($"[CliMaster SEND BIN] socket not open for {connection.DeviceId}, skipping send");
+            return;
+        }
+
+        await connection.SendLock.WaitAsync(cancellationToken);
+        try
+        {
+            await connection.Socket.SendAsync(data, WebSocketMessageType.Binary, true, cancellationToken);
+        }
+        finally
+        {
+            connection.SendLock.Release();
+            AutomatonDebug.Log($"[CliMaster SEND BIN] Exit: deviceId={connection.DeviceId}");
+        }
     }
 
     private static async Task SendErrorAsync(WebSocket socket, string error, CancellationToken cancellationToken)
@@ -447,7 +545,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
                 continue;
             }
 
-            await SendAsync(conn.Socket, json, cancellationToken);
+            await SendAsync(conn, json, cancellationToken);
         }
     }
 
@@ -464,7 +562,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
             if (_connections.TryGetValue(envelope.TargetDeviceId, out var targetConnection) &&
                 targetConnection.Socket.State == WebSocketState.Open)
             {
-                await targetConnection.Socket.SendAsync(combined, WebSocketMessageType.Binary, true, cancellationToken);
+                await SendBinaryAsync(targetConnection, combined, cancellationToken);
             }
 
             return;
@@ -478,7 +576,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
                 continue;
             }
 
-            await conn.Socket.SendAsync(combined, WebSocketMessageType.Binary, true, cancellationToken);
+            await SendBinaryAsync(conn, combined, cancellationToken);
         }
     }
 
@@ -623,6 +721,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
         public string Platform { get; }
         public WebSocket Socket { get; }
         public string[] Capabilities { get; }
+        public SemaphoreSlim SendLock { get; } = new(1, 1);
 
         public AuthenticatedSocket(string deviceId, string deviceName, string platform, WebSocket socket, string[] capabilities)
         {

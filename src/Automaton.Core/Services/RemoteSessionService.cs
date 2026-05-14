@@ -24,6 +24,10 @@ public sealed class RemoteSessionService
         // Sequence tracking for deduplication and ordering
         public int LastReceivedSeq { get; set; } = -1;
         public HashSet<int> ProcessedSequences { get; } = [];
+
+        // Out-of-order chunks waiting for the gap before them to be filled.
+        // Keyed by sequence number; value is the decoded chunk text.
+        public SortedDictionary<int, string> PendingOutOfOrderChunks { get; } = [];
     }
 
     private readonly object _lock = new();
@@ -2262,6 +2266,11 @@ public sealed class RemoteSessionService
                         // This is a completion event or non-streaming query - remove now
                         _pendingQueries.Remove(envelope.ReplyTo);
                         pendingQuery.StreamingCompleted = true;
+                        if (pendingQuery.PendingOutOfOrderChunks.Count > 0)
+                        {
+                            AutomatonDebug.LogWarning($"[STREAMORDER] Stream completed with {pendingQuery.PendingOutOfOrderChunks.Count} chunks still buffered (gap never filled); transcript reconcile will recover content. lastReceived={pendingQuery.LastReceivedSeq} bufferedSeqs=[{string.Join(",", pendingQuery.PendingOutOfOrderChunks.Keys)}]");
+                            pendingQuery.PendingOutOfOrderChunks.Clear();
+                        }
                     }
                 }
             }
@@ -2300,46 +2309,7 @@ public sealed class RemoteSessionService
             {
                 try
                 {
-                    // Validate sequence number for deduplication and ordering
-                    var seq = body.Seq;
-                    if (seq >= 0)
-                    {
-                        lock (pendingQuery)
-                        {
-                            // Skip if already processed (duplicate). Duplicates
-                            // can happen around reconnect/replay boundaries; they
-                            // must not tear down the websocket or strand the final
-                            // status event for the active request.
-                            if (pendingQuery.ProcessedSequences.Contains(seq))
-                            {
-                                AutomatonDebug.LogWarning($"[RemoteSessionService] Duplicate streaming chunk ignored: seq={seq}, last={pendingQuery.LastReceivedSeq}, processed count={pendingQuery.ProcessedSequences.Count}");
-                                return;
-                            }
-                            
-                            // Skip if sequence is behind last received (out of order, likely due to retransmit)
-                            if (seq < pendingQuery.LastReceivedSeq)
-                            {
-                                AutomatonDebug.LogWarning($"[RemoteSessionService] Stale streaming chunk ignored: seq={seq}, last={pendingQuery.LastReceivedSeq}, gap={pendingQuery.LastReceivedSeq - seq}");
-                                return;
-                            }
-                            
-                            // Check for gaps (missed sequences). Keep the stream
-                            // alive so the final status/transcript can still
-                            // reconcile the UI even if one delta was dropped.
-                            if (pendingQuery.LastReceivedSeq >= 0 && seq > pendingQuery.LastReceivedSeq + 1)
-                            {
-                                AutomatonDebug.LogWarning($"[RemoteSessionService] Streaming sequence gap detected: seq={seq}, last={pendingQuery.LastReceivedSeq}, missing={seq - pendingQuery.LastReceivedSeq - 1}");
-                            }
-                            
-                            // Mark as processed
-                            pendingQuery.ProcessedSequences.Add(seq);
-                            pendingQuery.LastReceivedSeq = seq;
-                        }
-                    }
-                    
-                    var decodedChunk = Encoding.UTF8.GetString(Convert.FromBase64String(body.Chunk));
-                    pendingQuery.OnChunk(decodedChunk);
-                    pendingQuery.StreamingChunks.Add(body.Chunk);
+                    DeliverStreamingChunk(pendingQuery, body.Seq, body.Chunk);
                 }
                 catch (Exception ex)
                 {
@@ -2816,6 +2786,13 @@ public sealed class RemoteSessionService
 
     private void HandleGetConversation(ConnectionEnvelope envelope)
     {
+        AutomatonDebug.Log("[REMOTESESSION] HandleGetConversation: Entry");
+        if (envelope == null)
+        {
+            AutomatonDebug.LogWarning("[REMOTESESSION] HandleGetConversation: envelope is null");
+            return;
+        }
+
         var body = ConnectionMessageSerializer.DeserializeBody<GetConversationBody>(envelope);
         if (body == null || string.IsNullOrWhiteSpace(body.StateId))
         {
@@ -2831,18 +2808,28 @@ public sealed class RemoteSessionService
 
         AutomatonDebug.Log($"[REMOTESESSION] HandleGetConversation: stateId={body.StateId}, ifRevisionGreaterThan={body.IfRevisionGreaterThan}");
 
-        // Load conversation from disk
-        var persistence = new ConversationPersistenceService(body.StateId);
+        var resolvedStateId = ResolveConversationStateId(body.StateId);
+        var lookupStateId = !string.IsNullOrWhiteSpace(resolvedStateId) ? resolvedStateId! : body.StateId;
+        AutomatonDebug.Log($"[REMOTESESSION] HandleGetConversation: lookupStateId='{lookupStateId}' (raw='{body.StateId}', resolved='{resolvedStateId ?? "<null>"}')");
+
+        var persistence = new ConversationPersistenceService(lookupStateId);
         var state = persistence.LoadStateAsync().GetAwaiter().GetResult();
-        
+
+        if (state == null && !string.Equals(lookupStateId, body.StateId, StringComparison.Ordinal))
+        {
+            AutomatonDebug.Log($"[REMOTESESSION] HandleGetConversation: not found at resolved id, retrying raw stateId='{body.StateId}'");
+            persistence = new ConversationPersistenceService(body.StateId);
+            state = persistence.LoadStateAsync().GetAwaiter().GetResult();
+        }
+
         if (state == null)
         {
-            AutomatonDebug.Log("[REMOTESESSION] HandleGetConversation: state not found");
+            AutomatonDebug.Log($"[REMOTESESSION] HandleGetConversation: state not found for raw='{body.StateId}', resolved='{resolvedStateId ?? "<null>"}'");
             EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
                 ConnectionMessageTypes.ConversationResponse,
                 _deviceIdentityService.LoadOrCreate().DeviceId,
-                new ConversationResponseBody 
-                { 
+                new ConversationResponseBody
+                {
                     StateId = body.StateId,
                     IsEmpty = true
                 },
@@ -2851,15 +2838,7 @@ public sealed class RemoteSessionService
             return;
         }
 
-        // Return empty if revision hasn't changed
-        // Overlay live generation status onto the persisted transcript fields. The
-        // persisted IsProcessing/StatusText reflects "the moment the state was last
-        // saved", which is typically stale (saved before generation began, or after it
-        // finished). When a peer rebuilds its view from a transcript (e.g. master just
-        // restarted, mid-generation), it must see the *current* live status, not the
-        // file's snapshot - otherwise the spinner stays off until the next status
-        // transition event fires.
-        var canonicalStateId = ResolveConversationStateId(body.StateId);
+        var canonicalStateId = resolvedStateId;
         bool liveIsActive;
         lock (_lock)
         {
@@ -2978,6 +2957,105 @@ public sealed class RemoteSessionService
             Direction = direction,
             Text = text
         });
+    }
+
+    private static void DeliverStreamingChunk(PendingRemoteQuery pendingQuery, int seq, string base64Chunk)
+    {
+        AutomatonDebug.Log($"[STREAMORDER] DeliverStreamingChunk: Entry seq={seq} last={pendingQuery?.LastReceivedSeq ?? -2}");
+        if (pendingQuery == null)
+        {
+            AutomatonDebug.LogWarning("[STREAMORDER] DeliverStreamingChunk: pendingQuery is null, skipping");
+            return;
+        }
+
+        if (string.IsNullOrEmpty(base64Chunk))
+        {
+            AutomatonDebug.LogWarning($"[STREAMORDER] DeliverStreamingChunk: empty chunk for seq={seq}, skipping");
+            return;
+        }
+
+        var decodedChunk = Encoding.UTF8.GetString(Convert.FromBase64String(base64Chunk));
+
+        if (seq < 0)
+        {
+            AutomatonDebug.Log($"[STREAMORDER] DeliverStreamingChunk: legacy chunk without seq, delivering immediately, length={decodedChunk.Length}");
+            pendingQuery.OnChunk?.Invoke(decodedChunk);
+            pendingQuery.StreamingChunks.Add(base64Chunk);
+            AutomatonDebug.Log("[STREAMORDER] DeliverStreamingChunk: Exit (legacy)");
+            return;
+        }
+
+        List<string> readyChunks;
+        List<string> readyBase64Chunks;
+        int firstReadySeq;
+        int lastReadySeq;
+        int bufferedAfter;
+
+        lock (pendingQuery)
+        {
+            if (pendingQuery.ProcessedSequences.Contains(seq))
+            {
+                AutomatonDebug.LogWarning($"[STREAMORDER] Duplicate streaming chunk ignored: seq={seq}, last={pendingQuery.LastReceivedSeq}, processedCount={pendingQuery.ProcessedSequences.Count}");
+                return;
+            }
+
+            var expectedNext = pendingQuery.LastReceivedSeq + 1;
+
+            if (seq < expectedNext)
+            {
+                AutomatonDebug.LogWarning($"[STREAMORDER] Stale streaming chunk ignored: seq={seq}, expectedNext={expectedNext}, last={pendingQuery.LastReceivedSeq}");
+                return;
+            }
+
+            if (seq > expectedNext)
+            {
+                if (pendingQuery.PendingOutOfOrderChunks.ContainsKey(seq))
+                {
+                    AutomatonDebug.LogWarning($"[STREAMORDER] Out-of-order chunk already buffered, ignoring duplicate: seq={seq}");
+                    return;
+                }
+
+                pendingQuery.PendingOutOfOrderChunks[seq] = decodedChunk;
+                AutomatonDebug.LogWarning($"[STREAMORDER] Buffering out-of-order chunk: seq={seq}, expectedNext={expectedNext}, missing={seq - expectedNext}, bufferedCount={pendingQuery.PendingOutOfOrderChunks.Count}");
+                return;
+            }
+
+            readyChunks = new List<string> { decodedChunk };
+            readyBase64Chunks = new List<string> { base64Chunk };
+            firstReadySeq = seq;
+            pendingQuery.ProcessedSequences.Add(seq);
+            pendingQuery.LastReceivedSeq = seq;
+
+            while (pendingQuery.PendingOutOfOrderChunks.TryGetValue(pendingQuery.LastReceivedSeq + 1, out var nextChunk))
+            {
+                var nextSeq = pendingQuery.LastReceivedSeq + 1;
+                pendingQuery.PendingOutOfOrderChunks.Remove(nextSeq);
+                readyChunks.Add(nextChunk);
+                readyBase64Chunks.Add(Convert.ToBase64String(Encoding.UTF8.GetBytes(nextChunk)));
+                pendingQuery.ProcessedSequences.Add(nextSeq);
+                pendingQuery.LastReceivedSeq = nextSeq;
+            }
+
+            lastReadySeq = pendingQuery.LastReceivedSeq;
+            bufferedAfter = pendingQuery.PendingOutOfOrderChunks.Count;
+        }
+
+        AutomatonDebug.Log($"[STREAMORDER] Delivering {readyChunks.Count} contiguous chunks: seqRange={firstReadySeq}..{lastReadySeq}, bufferedRemaining={bufferedAfter}");
+
+        for (var i = 0; i < readyChunks.Count; i++)
+        {
+            try
+            {
+                pendingQuery.OnChunk?.Invoke(readyChunks[i]);
+                pendingQuery.StreamingChunks.Add(readyBase64Chunks[i]);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[STREAMORDER] OnChunk callback threw for seq={firstReadySeq + i}: {ex.Message}");
+            }
+        }
+
+        AutomatonDebug.Log($"[STREAMORDER] DeliverStreamingChunk: Exit lastReceived={lastReadySeq} buffered={bufferedAfter}");
     }
 
     private int NextSequence(string remoteDeviceId)

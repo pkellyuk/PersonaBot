@@ -245,12 +245,25 @@ public partial class MainWindowViewModel
                 session.CollapseToolCallsEnabled);
         }
 
+        private Task SaveSessionBeforeSwitchAsync(ChatSessionState? session)
+        {
+            if (session == null)
+            {
+                return Task.CompletedTask;
+            }
+
+            if (session.IsRemoteConversation)
+            {
+                SaveConversationStateAsync(session, updateMetadata: false).FireAndForget();
+                return Task.CompletedTask;
+            }
+
+            return SaveConversationStateAsync(session, updateMetadata: false);
+        }
+
         private async Task SwitchToProjectThreadAsync(Project project, ChatThread thread)
         {
-            if (_currentChatSession != null)
-            {
-                await SaveConversationStateAsync(_currentChatSession, updateMetadata: false);
-            }
+            await SaveSessionBeforeSwitchAsync(_currentChatSession);
 
             _activeProject = project;
             _activeChatThread = thread;

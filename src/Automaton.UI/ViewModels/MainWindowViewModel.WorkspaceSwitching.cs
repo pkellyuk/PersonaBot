@@ -37,10 +37,7 @@ public partial class MainWindowViewModel
 
     private async Task SwitchToWorkspaceChatAsync()
     {
-        if (_currentChatSession != null)
-        {
-            await SaveConversationStateAsync(_currentChatSession, updateMetadata: false);
-        }
+        await SaveSessionBeforeSwitchAsync(_currentChatSession);
 
         _activeProject = null;
         _activeChatThread = null;

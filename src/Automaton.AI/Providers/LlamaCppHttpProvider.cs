@@ -267,9 +267,23 @@ public class LlamaCppHttpProvider : IAIProvider
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.ReadNonStreamingResponseAsync] Deserialized response successfully");
         var aiResponse = CreateAiResponse(responseObj);
 
-        if (textDeltaCallback != null && !string.IsNullOrEmpty(aiResponse.Text))
+        if (textDeltaCallback != null)
         {
-            textDeltaCallback(aiResponse.Text);
+            // Surface out-of-band reasoning to the live UI as a `<think>...</think>`
+            // block so the live ChatMessage.Content matches what AppendAssistantMessageContent
+            // reconstructs from Parts.reasoning on a later transcript reload.
+            // Without this, live Content lacks the think block while reload-Content has
+            // it, and AreCompatibleRemoteMessages fails the prefix check, triggering
+            // a full ReplaceAll + scroll-to-top + reformat.
+            if (!string.IsNullOrEmpty(aiResponse.Reasoning))
+            {
+                textDeltaCallback($"<think>{Environment.NewLine}{aiResponse.Reasoning.Trim()}{Environment.NewLine}</think>{Environment.NewLine}{Environment.NewLine}");
+            }
+
+            if (!string.IsNullOrEmpty(aiResponse.Text))
+            {
+                textDeltaCallback(aiResponse.Text);
+            }
         }
 
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.ReadNonStreamingResponseAsync] llama.cpp response generated with {aiResponse.ToolCalls.Count} tool calls");
@@ -450,6 +464,7 @@ public class LlamaCppHttpProvider : IAIProvider
         var contentBuilder = new StringBuilder();
         var reasoningBuilder = new StringBuilder();
         var toolCalls = new Dictionary<int, StreamingToolCallBuilder>();
+        var liveThinkState = new LiveThinkBlockState();
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -489,8 +504,16 @@ public class LlamaCppHttpProvider : IAIProvider
             var chunk = JsonSerializer.Deserialize<OpenAIStreamChunk>(payload);
             if (chunk != null)
             {
-                ProcessStreamingChunk(chunk, contentBuilder, reasoningBuilder, toolCalls, aiResponse, textDeltaCallback);
+                ProcessStreamingChunk(chunk, contentBuilder, reasoningBuilder, toolCalls, aiResponse, textDeltaCallback, liveThinkState);
             }
+        }
+
+        // Close any still-open `<think>` block in the live stream so the rendered
+        // Content stays well-formed even if the stream ended mid-reasoning.
+        if (liveThinkState.IsOpen && textDeltaCallback != null)
+        {
+            textDeltaCallback($"{Environment.NewLine}</think>{Environment.NewLine}{Environment.NewLine}");
+            liveThinkState.IsOpen = false;
         }
 
         FinalizeStreamingResponse(aiResponse, contentBuilder, reasoningBuilder, toolCalls);
@@ -504,13 +527,19 @@ public class LlamaCppHttpProvider : IAIProvider
         return aiResponse;
     }
 
+    private sealed class LiveThinkBlockState
+    {
+        public bool IsOpen { get; set; }
+    }
+
     private static void ProcessStreamingChunk(
         OpenAIStreamChunk chunk,
         StringBuilder contentBuilder,
         StringBuilder reasoningBuilder,
         Dictionary<int, StreamingToolCallBuilder> toolCalls,
         AIResponse aiResponse,
-        Action<string> textDeltaCallback)
+        Action<string>? textDeltaCallback,
+        LiveThinkBlockState liveThinkState)
     {
         var choice = chunk.Choices?.FirstOrDefault();
         if (choice == null)
@@ -523,16 +552,39 @@ public class LlamaCppHttpProvider : IAIProvider
             aiResponse.FinishReason = choice.FinishReason;
         }
 
-        if (!string.IsNullOrEmpty(choice.Delta?.Content))
-        {
-            contentBuilder.Append(choice.Delta.Content);
-            textDeltaCallback(choice.Delta.Content);
-        }
-
+        // Out-of-band reasoning is delivered separately from text content.
+        // Forward it to the live UI wrapped in `<think>...</think>` markers
+        // so the streamed Content matches what AppendAssistantMessageContent
+        // reconstructs from Parts.reasoning on a later transcript reload.
+        // Without this, live Content lacks the think block while reload-Content
+        // has it, AreCompatibleRemoteMessages fails the prefix check, and the
+        // visible bug (heavy reformat + scroll-to-top) fires on every reload.
         var reasoningDelta = choice.Delta?.ReasoningContent ?? choice.Delta?.Reasoning;
         if (!string.IsNullOrEmpty(reasoningDelta))
         {
             reasoningBuilder.Append(reasoningDelta);
+            if (textDeltaCallback != null)
+            {
+                if (!liveThinkState.IsOpen)
+                {
+                    textDeltaCallback($"<think>{Environment.NewLine}");
+                    liveThinkState.IsOpen = true;
+                }
+                textDeltaCallback(reasoningDelta);
+            }
+        }
+
+        if (!string.IsNullOrEmpty(choice.Delta?.Content))
+        {
+            // Close any open `<think>` block before emitting visible content so
+            // the live Content has well-formed `<think>...</think>` boundaries.
+            if (liveThinkState.IsOpen && textDeltaCallback != null)
+            {
+                textDeltaCallback($"{Environment.NewLine}</think>{Environment.NewLine}{Environment.NewLine}");
+                liveThinkState.IsOpen = false;
+            }
+            contentBuilder.Append(choice.Delta.Content);
+            textDeltaCallback?.Invoke(choice.Delta.Content);
         }
 
         if (choice.Delta?.ToolCalls != null)

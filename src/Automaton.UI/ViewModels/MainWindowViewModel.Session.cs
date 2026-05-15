@@ -522,6 +522,11 @@ public partial class MainWindowViewModel
 
         private async Task ReloadCurrentChatAsync()
         {
+            await ReloadCurrentChatAsync(forceRefresh: true);
+        }
+
+        private async Task ReloadCurrentChatAsync(bool forceRefresh, string? projectId = null, string? threadId = null)
+        {
             if (_currentChatSession == null)
             {
                 return;
@@ -540,14 +545,127 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            if (_activeProject != null && _activeChatThread != null)
+            var activeProject = ResolveProjectForReload(projectId ?? _activeProject?.Id);
+            var activeThread = ResolveThreadForReload(activeProject, threadId ?? _activeChatThread?.Id);
+
+            if (activeProject != null && activeThread != null)
             {
-                await SwitchToProjectThreadAsync(_activeProject, _activeChatThread);
+                if (forceRefresh)
+                {
+                    await ReloadProjectThreadFromDiskAsync(activeProject, activeThread);
+                }
+                else
+                {
+                    await SwitchToProjectThreadAsync(activeProject, activeThread);
+                }
                 return;
             }
 
             // Fallback: reload workspace chat
-            await SwitchToWorkspaceChatAsync();
+            if (forceRefresh)
+            {
+                await ReloadWorkspaceChatFromDiskAsync();
+            }
+            else
+            {
+                await SwitchToWorkspaceChatAsync();
+            }
+        }
+
+        private Project? ResolveProjectForReload(string? projectId)
+        {
+            if (ProjectsViewModel == null)
+            {
+                return _activeProject;
+            }
+
+            return string.IsNullOrWhiteSpace(projectId)
+                ? _activeProject
+                : ProjectsViewModel.Projects.FirstOrDefault(project => string.Equals(project.Id, projectId, StringComparison.OrdinalIgnoreCase)) ?? _activeProject;
+        }
+
+        private static ChatThread? ResolveThreadForReload(Project? project, string? threadId)
+        {
+            if (project == null || string.IsNullOrWhiteSpace(threadId))
+            {
+                return null;
+            }
+
+            return project.Threads.FirstOrDefault(thread => string.Equals(thread.Id, threadId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private async Task ReloadProjectThreadFromDiskAsync(Project project, ChatThread thread)
+        {
+            _activeProject = project;
+            _activeChatThread = thread;
+            project.ActiveThread = thread;
+
+            var sessionKey = GetProjectSessionKey(project, thread);
+            var session = GetOrCreateSession(sessionKey, project.FolderPath, thread.StateFilePath, project, thread.Id);
+            ResetLocalSessionForReload(session, project);
+            SetCurrentSession(session);
+
+            var loaded = await LoadSavedConversationStateAsync(session);
+            if (!loaded && session.Messages.Count == 0)
+            {
+                AddSystemMessage($"Opened thread '{thread.Name}' for project '{project.Name}'.");
+            }
+
+            SetActiveChatUseRoles(session.UseRolesEnabled);
+            SetActiveChatShowThinking(session.ShowThinkingEnabled);
+            SetActiveChatShowToolCalls(session.ShowToolCallsEnabled);
+            SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
+            SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
+            RefreshChatModelOptions(session);
+
+            IsProjectThreadActive = true;
+            ActiveProjectName = project.Name;
+            ActiveThreadName = thread.Name;
+            ActiveConversationPath = project.FolderPath;
+            SetActiveThreadAutomationToggle(thread.IsAutomationEnabled);
+            UpdateSessionStatus(session, $"Thread: {project.Name} / {thread.Name}", session.IsProcessing);
+            UpdateSessionContextUsage(session);
+            await ApplyAutomationStateForActiveThreadAsync(false);
+            UpdateAutomationLoopTimerState();
+        }
+
+        private async Task ReloadWorkspaceChatFromDiskAsync()
+        {
+            _activeProject = null;
+            _activeChatThread = null;
+
+            var session = GetOrCreateSession(GetWorkspaceSessionKey(), _workingDirectory, "desktop-conversation-state.json");
+            ResetLocalSessionForReload(session);
+            SetCurrentSession(session);
+
+            var loaded = await LoadSavedConversationStateAsync(session);
+            if (!loaded && session.Messages.Count == 0)
+            {
+                AddSystemMessage("Opened workspace chat.");
+            }
+
+            SetActiveChatUseRoles(session.UseRolesEnabled);
+            RefreshChatModelOptions(session);
+
+            IsProjectThreadActive = false;
+            ActiveProjectName = "Workspace Chat";
+            ActiveThreadName = "Default Session";
+            ActiveConversationPath = _workingDirectory;
+            SetActiveThreadAutomationToggle(false);
+            UpdateSessionStatus(session, "Workspace Chat", session.IsProcessing);
+            UpdateSessionContextUsage(session);
+            UpdateAutomationLoopTimerState();
+        }
+
+        private void ResetLocalSessionForReload(ChatSessionState session, Project? project = null)
+        {
+            session.IsLoaded = false;
+            session.Messages.ReplaceAll([]);
+            session.Context = CreateConversationContext(session.WorkingDirectory, session, project);
+            session.ContextUsage = "Context: 0 tokens";
+            _currentLocalStreamingMessage = null;
+            _currentLocalStreamingMessageId = null;
+            ResetConversationScrollState(session);
         }
 
         private static string GetRemoteConversationSessionKey(ConnectedDeviceInfo device, string threadId)

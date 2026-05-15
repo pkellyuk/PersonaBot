@@ -121,6 +121,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private sealed record RemoteConversationBusyState(bool IsProcessing, string? StatusText, DateTimeOffset LastUpdatedAt);
 
     private int _remoteFullRefreshInFlight;
+    private int _suppressProjectMenuSelectionRestore;
     private readonly DispatcherTimer _automationLoopTimer = new();
     private double _lastExpandedSidebarWidth = 220;
     private readonly Dictionary<string, ChatSessionState> _chatSessions = new();

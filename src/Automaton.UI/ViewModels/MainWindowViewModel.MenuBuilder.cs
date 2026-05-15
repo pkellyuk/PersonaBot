@@ -220,7 +220,15 @@ public partial class MainWindowViewModel
         var replacementSelection = FindMenuItemForSelection(selectedMenuItemKey, selectedViewType, selectedProjectId, selectedThreadId);
         if (replacementSelection != null && !ReferenceEquals(SelectedMenuItem, replacementSelection))
         {
-            RestoreMenuSelectionAsync(replacementSelection).FireAndForget();
+            if (_suppressProjectMenuSelectionRestore > 0)
+            {
+                SelectMenuItem(replacementSelection, suppressNavigation: true);
+            }
+            else
+            {
+                RestoreMenuSelectionAsync(replacementSelection).FireAndForget();
+            }
+
             if (hasRestoredSelection)
             {
                 AutomatonDebug.Log($"[MainWindowViewModel] Restored menu selection: key={selectedMenuItemKey}, {selectedViewType}, project={selectedProjectId}, thread={selectedThreadId}");

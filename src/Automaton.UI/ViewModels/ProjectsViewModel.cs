@@ -135,6 +135,16 @@ public partial class ProjectsViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// Forces the project tree to be re-read from persistence.
+    /// </summary>
+    public async Task ReloadAsync()
+    {
+        var reloadTask = LoadProjectsFromDatabaseAsync();
+        _initializeTask = reloadTask;
+        await reloadTask;
+    }
+
+    /// <summary>
     /// Load projects from SQLite database
     /// </summary>
     private async Task LoadProjectsFromDatabaseAsync()

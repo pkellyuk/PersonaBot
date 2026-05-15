@@ -792,12 +792,30 @@ public partial class MainWindowViewModel
 
     private async Task ReloadTreeAsync()
     {
-        AutomatonDebug.Log("[REMOTECHAT] Manual tree reload requested");
-        RebuildProjectsMenu();
-        await RefreshRemoteStateAfterResumeAsync("manual tree reload");
+        AutomatonDebug.Log("[REMOTECHAT] Manual reload requested");
+        var projectId = _activeProject?.Id;
+        var threadId = _activeChatThread?.Id;
+
+        _suppressProjectMenuSelectionRestore++;
+        try
+        {
+            if (ProjectsViewModel != null)
+            {
+                await ProjectsViewModel.ReloadAsync();
+            }
+
+            RebuildProjectsMenu();
+        }
+        finally
+        {
+            _suppressProjectMenuSelectionRestore--;
+        }
+
+        await RefreshRemoteStateAfterResumeAsync("manual reload", reloadCurrentRemoteConversation: false);
+        await ReloadCurrentChatAsync(forceRefresh: true, projectId, threadId);
     }
 
-    private async Task RefreshRemoteStateAfterResumeAsync(string reason)
+    private async Task RefreshRemoteStateAfterResumeAsync(string reason, bool reloadCurrentRemoteConversation = true)
     {
         if (_remoteSessionService == null || _deviceTopologyService == null)
         {
@@ -824,7 +842,7 @@ public partial class MainWindowViewModel
             }
 
             var session = _currentChatSession;
-            if (session?.IsRemoteConversation == true && session.RemoteDevice != null)
+            if (reloadCurrentRemoteConversation && session?.IsRemoteConversation == true && session.RemoteDevice != null)
             {
                 var stateId = GetConversationStateId(session);
                 if (!string.IsNullOrWhiteSpace(stateId))

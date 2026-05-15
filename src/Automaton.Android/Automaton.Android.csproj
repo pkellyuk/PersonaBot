@@ -8,14 +8,16 @@
     <Nullable>enable</Nullable>
     <ApplicationId>com.automaton.app</ApplicationId>
     <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>0.6.4</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>0.6.5</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <EnableAotInRelease>false</EnableAotInRelease>
     <AndroidSdkPlatform>34</AndroidSdkPlatform>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    <DebugType>none</DebugType>
-    <Debuggable>false</Debuggable>
+    <DebugType>embedded</DebugType>
+    <Debuggable>true</Debuggable>
+    <TieredCompilation>true</TieredCompilation>
   </PropertyGroup>
 
   <ItemGroup>

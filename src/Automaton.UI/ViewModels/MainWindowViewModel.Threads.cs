@@ -230,71 +230,150 @@ public partial class MainWindowViewModel
         }
 
         /// <summary>
-        /// Clones a chat thread
+        /// Clones a chat thread (local-only). The conversation state file is deserialized,
+        /// identity-bearing fields are rewritten, and the result is written under a new GUID.
+        /// Remote propagation is intentionally not performed: the existing ThreadClone protocol
+        /// message generates a divergent GUID on each receiver and carries no state payload,
+        /// which would silently produce empty, ID-inconsistent clones across devices.
         /// </summary>
         private async Task CloneThreadAsync(MenuItemModel? menuItem)
         {
-            if (menuItem?.Thread == null || menuItem.Project == null)
+            AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: entry, menuItem='{menuItem?.Label ?? "null"}'");
+
+            if (menuItem == null)
             {
+                AutomatonDebug.Log("[MainWindowViewModel] CloneThreadAsync: exit, menuItem is null");
+                return;
+            }
+
+            if (menuItem.Thread == null || menuItem.Project == null)
+            {
+                AutomatonDebug.Log("[MainWindowViewModel] CloneThreadAsync: exit, Thread or Project is null (not a local thread node)");
+                return;
+            }
+
+            if (string.IsNullOrEmpty(_workingDirectory))
+            {
+                AutomatonDebug.LogWarning("[MainWindowViewModel] CloneThreadAsync: exit, _workingDirectory is empty");
                 return;
             }
 
             var sourceThread = menuItem.Thread;
             var project = menuItem.Project;
-
-            // Create the new state file path
             var newThreadId = Guid.NewGuid().ToString();
             var newStateFilePath = System.IO.Path.Combine("projects", project.Id, $"{newThreadId}.json");
+            var newName = $"{sourceThread.Name} - copy";
 
-            // Create a new thread
-            var newThread = ChatThread.CreateNew(newStateFilePath);
-            newThread.Id = newThreadId;
-            newThread.Name = $"{sourceThread.Name} (Copy)";
+            AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: sourceId={sourceThread.Id}, newId={newThreadId}, newName='{newName}', stateFile={newStateFilePath}, automation={sourceThread.IsAutomationEnabled}");
 
-            // Copy conversation state from source thread if it exists
+            var newThread = new ChatThread
+            {
+                Id = newThreadId,
+                Name = newName,
+                CreatedAt = DateTime.UtcNow,
+                LastModifiedAt = DateTime.UtcNow,
+                StateFilePath = newStateFilePath,
+                IsAutomationEnabled = sourceThread.IsAutomationEnabled
+            };
+
+            // Copy + rewrite the conversation state file, if a source exists.
+            // On any failure we abort the clone before mutating in-memory project state.
             if (!string.IsNullOrEmpty(sourceThread.StateFilePath))
             {
                 var sourceStatePath = System.IO.Path.Combine(_workingDirectory, ".automaton", sourceThread.StateFilePath);
                 var newStatePath = System.IO.Path.Combine(_workingDirectory, ".automaton", newThread.StateFilePath);
 
-                if (System.IO.File.Exists(sourceStatePath))
+                if (!System.IO.File.Exists(sourceStatePath))
                 {
-                    await Task.Run(() =>
+                    AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: source state file missing at {sourceStatePath}, cloning thread metadata only");
+                }
+                else
+                {
+                    try
                     {
-                        var directory = System.IO.Path.GetDirectoryName(newStatePath);
-                        if (!string.IsNullOrEmpty(directory) && !System.IO.Directory.Exists(directory))
+                        await Task.Run(() =>
                         {
-                            System.IO.Directory.CreateDirectory(directory);
-                        }
+                            var directory = System.IO.Path.GetDirectoryName(newStatePath);
+                            if (!string.IsNullOrEmpty(directory) && !System.IO.Directory.Exists(directory))
+                            {
+                                System.IO.Directory.CreateDirectory(directory);
+                            }
 
-                        System.IO.File.Copy(sourceStatePath, newStatePath, overwrite: false);
-                    });
-                    AutomatonDebug.Log($"[MainWindowViewModel] Copied conversation state from {sourceStatePath} to {newStatePath}");
+                            var json = System.IO.File.ReadAllText(sourceStatePath);
+                            var jsonOptions = new JsonSerializerOptions
+                            {
+                                WriteIndented = false,
+                                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                            };
+                            var state = JsonSerializer.Deserialize<ConversationState>(json, jsonOptions);
+                            if (state == null)
+                            {
+                                throw new InvalidOperationException($"Deserialized ConversationState was null for {sourceStatePath}");
+                            }
+
+                            // Rewrite identity-bearing fields so the clone is a fresh conversation.
+                            state.SessionId = Guid.NewGuid().ToString();
+                            state.MessageId = Guid.NewGuid().ToString();
+                            state.DisplayName = newName;
+                            state.Revision = 0;
+                            state.LastSavedAt = DateTimeOffset.UtcNow;
+                            state.IsProcessing = false;
+                            state.StatusText = null;
+
+                            var newJson = JsonSerializer.Serialize(state, jsonOptions);
+                            System.IO.File.WriteAllText(newStatePath, newJson);
+                        });
+                        AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: wrote cloned state to {newStatePath}");
+                    }
+                    catch (Exception ex)
+                    {
+                        AutomatonDebug.LogError($"[MainWindowViewModel] CloneThreadAsync: state-file copy failed from {sourceStatePath} to {newStatePath}: {ex.Message}");
+                        try
+                        {
+                            if (System.IO.File.Exists(newStatePath))
+                            {
+                                System.IO.File.Delete(newStatePath);
+                                AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: cleaned up partial state file at {newStatePath}");
+                            }
+                        }
+                        catch (Exception cleanupEx)
+                        {
+                            AutomatonDebug.LogWarning($"[MainWindowViewModel] CloneThreadAsync: cleanup of partial state file failed: {cleanupEx.Message}");
+                        }
+                        AutomatonDebug.Log("[MainWindowViewModel] CloneThreadAsync: exit, clone aborted due to state-copy failure");
+                        return;
+                    }
                 }
             }
 
-            // Add the new thread to the project
+            // Commit in-memory changes. Roll back if persistence fails so the tree doesn't show a phantom thread.
             project.Threads.Add(newThread);
+            var previousActiveThread = project.ActiveThread;
             project.ActiveThread = newThread;
             project.LastModifiedAt = DateTime.UtcNow;
 
-            // Persist changes
             if (ProjectsViewModel != null)
             {
-                await ProjectsViewModel.PersistAsync();
+                try
+                {
+                    await ProjectsViewModel.PersistAsync();
+                    AutomatonDebug.Log("[MainWindowViewModel] CloneThreadAsync: persisted project after clone");
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"[MainWindowViewModel] CloneThreadAsync: persist failed, rolling back in-memory clone: {ex.Message}");
+                    project.Threads.Remove(newThread);
+                    if (ReferenceEquals(project.ActiveThread, newThread))
+                    {
+                        project.ActiveThread = previousActiveThread;
+                    }
+                    AutomatonDebug.Log("[MainWindowViewModel] CloneThreadAsync: exit, persist failed");
+                    return;
+                }
             }
 
-            // Broadcast clone to remote devices
-            if (_serviceProvider != null)
-            {
-                var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
-                remoteSessionService.SendThreadClone(project.Id, sourceThread.Id, newThread.Name);
-            }
-
-            AutomatonDebug.Log($"[MainWindowViewModel] Cloned thread '{sourceThread.Name}' to '{newThread.Name}'");
-
-            // Switch to the newly cloned thread
             await SwitchToProjectThreadAsync(project, newThread);
+            AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: exit, switched to cloned thread id={newThread.Id}");
         }
 
         /// <summary>

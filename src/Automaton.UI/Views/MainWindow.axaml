@@ -130,7 +130,7 @@
                                     </MenuItem>
                                     <MenuItem Header="Clone"
                                               x:Name="CloneMenuItem"
-                                              Command="{Binding DataContext.CloneThreadCommand, Source=#MainWindow}">
+                                              Click="OnCloneMenuItemClick">
                                         <MenuItem.Icon>
                                             <PathIcon Data="{x:Static shared:UiIcons.Clone}"/>
                                         </MenuItem.Icon>

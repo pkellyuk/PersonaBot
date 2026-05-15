@@ -234,6 +234,29 @@ public partial class MainWindow : Window
         _attachedViewModel.ShowThreadDeleteConfirm = true;
     }
 
+    private async void OnCloneMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        var selectedItem = (sender as MenuItem)?.CommandParameter as MenuItemModel
+            ?? _contextMenuTargetItem
+            ?? _attachedViewModel?.SelectedMenuItem;
+
+        if (selectedItem == null)
+        {
+            return;
+        }
+
+        // Defensive: Clone is only valid for local thread nodes.
+        if (selectedItem.ViewType != "ProjectThread" || selectedItem.Thread == null || selectedItem.Project == null)
+        {
+            return;
+        }
+
+        if (_attachedViewModel?.CloneThreadCommand is CommunityToolkit.Mvvm.Input.IAsyncRelayCommand<MenuItemModel> command)
+        {
+            await command.ExecuteAsync(selectedItem);
+        }
+    }
+
     private void OnOpenFolderMenuItemClick(object? sender, RoutedEventArgs e)
     {
         var selectedItem = (sender as MenuItem)?.CommandParameter as MenuItemModel

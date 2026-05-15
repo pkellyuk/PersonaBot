@@ -230,11 +230,13 @@ public partial class MainWindowViewModel
         }
 
         /// <summary>
-        /// Clones a chat thread (local-only). The conversation state file is deserialized,
-        /// identity-bearing fields are rewritten, and the result is written under a new GUID.
-        /// Remote propagation is intentionally not performed: the existing ThreadClone protocol
-        /// message generates a divergent GUID on each receiver and carries no state payload,
-        /// which would silently produce empty, ID-inconsistent clones across devices.
+        /// Clones a chat thread (local-only). The source ConversationState row and all
+        /// ConversationMessages rows are duplicated under the new thread's stateId
+        /// (StateFilePath). Identity-bearing fields (SessionId, MessageId, Revision,
+        /// DisplayName, timestamps, processing flags) are rewritten on the clone.
+        /// Remote propagation is intentionally not performed: the existing ThreadClone
+        /// protocol message generates a divergent GUID on each receiver and carries no
+        /// state payload, which would silently produce empty, ID-inconsistent clones.
         /// </summary>
         private async Task CloneThreadAsync(MenuItemModel? menuItem)
         {
@@ -252,19 +254,13 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            if (string.IsNullOrEmpty(_workingDirectory))
-            {
-                AutomatonDebug.LogWarning("[MainWindowViewModel] CloneThreadAsync: exit, _workingDirectory is empty");
-                return;
-            }
-
             var sourceThread = menuItem.Thread;
             var project = menuItem.Project;
             var newThreadId = Guid.NewGuid().ToString();
             var newStateFilePath = System.IO.Path.Combine("projects", project.Id, $"{newThreadId}.json");
             var newName = $"{sourceThread.Name} - copy";
 
-            AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: sourceId={sourceThread.Id}, newId={newThreadId}, newName='{newName}', stateFile={newStateFilePath}, automation={sourceThread.IsAutomationEnabled}");
+            AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: sourceId={sourceThread.Id}, newId={newThreadId}, newName='{newName}', stateId={newStateFilePath}, automation={sourceThread.IsAutomationEnabled}");
 
             var newThread = new ChatThread
             {
@@ -276,73 +272,112 @@ public partial class MainWindowViewModel
                 IsAutomationEnabled = sourceThread.IsAutomationEnabled
             };
 
-            // Copy + rewrite the conversation state file, if a source exists.
-            // On any failure we abort the clone before mutating in-memory project state.
-            if (!string.IsNullOrEmpty(sourceThread.StateFilePath))
-            {
-                var sourceStatePath = System.IO.Path.Combine(_workingDirectory, ".automaton", sourceThread.StateFilePath);
-                var newStatePath = System.IO.Path.Combine(_workingDirectory, ".automaton", newThread.StateFilePath);
+            // Clone the ConversationState row + ConversationMessages rows in SQLite.
+            // The stateId used as the row primary key is the StateFilePath string
+            // (e.g. "projects/{projectId}/{threadId}.json"). The on-disk JSON file
+            // is not the source of truth — runtime reads come from the DB.
+            var sourceStateId = sourceThread.StateFilePath ?? string.Empty;
+            var newStateId = newStateFilePath;
 
-                if (!System.IO.File.Exists(sourceStatePath))
+            if (string.IsNullOrEmpty(sourceStateId))
+            {
+                AutomatonDebug.Log("[MainWindowViewModel] CloneThreadAsync: source StateFilePath is empty, cloning metadata only");
+            }
+            else
+            {
+                try
                 {
-                    AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: source state file missing at {sourceStatePath}, cloning thread metadata only");
+                    await Task.Run(() =>
+                    {
+                        var db = ConfigDatabase.Instance;
+                        var sourceRow = db.Query(
+                            "SELECT State FROM ConversationState WHERE Id = @Id LIMIT 1",
+                            new Microsoft.Data.Sqlite.SqliteParameter("@Id", sourceStateId))
+                            .FirstOrDefault();
+
+                        if (sourceRow == null)
+                        {
+                            AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: no ConversationState row for sourceStateId={sourceStateId}, cloning metadata only");
+                            return;
+                        }
+
+                        // Rewrite identity-bearing fields inside the State JSON column.
+                        var stateJson = sourceRow["State"] as string ?? "{}";
+                        var jsonOptions = new JsonSerializerOptions
+                        {
+                            WriteIndented = false,
+                            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                        };
+                        var state = JsonSerializer.Deserialize<ConversationState>(stateJson, jsonOptions)
+                            ?? throw new InvalidOperationException($"Failed to deserialize ConversationState for sourceStateId={sourceStateId}");
+
+                        var newSessionId = Guid.NewGuid().ToString();
+                        state.SessionId = newSessionId;
+                        state.MessageId = Guid.NewGuid().ToString();
+                        state.DisplayName = newName;
+                        state.Revision = 0;
+                        state.LastSavedAt = DateTimeOffset.UtcNow;
+                        state.IsProcessing = false;
+                        state.StatusText = null;
+                        var newStateJson = JsonSerializer.Serialize(state, jsonOptions);
+                        var nowIso = DateTime.UtcNow.ToString("O");
+
+                        // INSERT ... SELECT preserves project/agent/dir/worktree/settings columns
+                        // from the source row while overriding identity, state JSON, revision, and timestamps.
+                        var inserted = db.Execute(@"
+                            INSERT INTO ConversationState (
+                                Id, ProjectId, ThreadId, State, SessionId, Agent, Directory, Worktree,
+                                UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
+                                CollapseThinkingEnabled, CollapseToolCallsEnabled,
+                                SelectedProviderKey, SelectedModelId, CompressionSettings,
+                                Revision, CreatedAt, UpdatedAt)
+                            SELECT @NewId, ProjectId, @NewSessionId, @NewState, @NewSessionId, Agent, Directory, Worktree,
+                                UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
+                                CollapseThinkingEnabled, CollapseToolCallsEnabled,
+                                SelectedProviderKey, SelectedModelId, CompressionSettings,
+                                0, @CreatedAt, @UpdatedAt
+                            FROM ConversationState WHERE Id = @SourceId",
+                            new Microsoft.Data.Sqlite.SqliteParameter("@NewId", newStateId),
+                            new Microsoft.Data.Sqlite.SqliteParameter("@NewSessionId", newSessionId),
+                            new Microsoft.Data.Sqlite.SqliteParameter("@NewState", newStateJson),
+                            new Microsoft.Data.Sqlite.SqliteParameter("@CreatedAt", nowIso),
+                            new Microsoft.Data.Sqlite.SqliteParameter("@UpdatedAt", nowIso),
+                            new Microsoft.Data.Sqlite.SqliteParameter("@SourceId", sourceStateId));
+
+                        AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: inserted {inserted} ConversationState row(s) for newStateId={newStateId}");
+
+                        // Copy messages: new PK Id per row, retarget StateId. MessageId is preserved
+                        // (unique index is on (StateId, MessageId) so cross-state duplicates are fine).
+                        var messagesCopied = db.Execute(@"
+                            INSERT INTO ConversationMessages (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, CreatedAt)
+                            SELECT lower(hex(randomblob(16))), @NewStateId, MessageIndex, MessageId, Role, Content, Parts, CreatedAt
+                            FROM ConversationMessages WHERE StateId = @SourceStateId",
+                            new Microsoft.Data.Sqlite.SqliteParameter("@NewStateId", newStateId),
+                            new Microsoft.Data.Sqlite.SqliteParameter("@SourceStateId", sourceStateId));
+
+                        AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: copied {messagesCopied} ConversationMessages row(s) for newStateId={newStateId}");
+                    });
                 }
-                else
+                catch (Exception ex)
                 {
+                    AutomatonDebug.LogError($"[MainWindowViewModel] CloneThreadAsync: DB clone failed from sourceStateId={sourceStateId} to newStateId={newStateId}: {ex.Message}");
                     try
                     {
-                        await Task.Run(() =>
-                        {
-                            var directory = System.IO.Path.GetDirectoryName(newStatePath);
-                            if (!string.IsNullOrEmpty(directory) && !System.IO.Directory.Exists(directory))
-                            {
-                                System.IO.Directory.CreateDirectory(directory);
-                            }
-
-                            var json = System.IO.File.ReadAllText(sourceStatePath);
-                            var jsonOptions = new JsonSerializerOptions
-                            {
-                                WriteIndented = false,
-                                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-                            };
-                            var state = JsonSerializer.Deserialize<ConversationState>(json, jsonOptions);
-                            if (state == null)
-                            {
-                                throw new InvalidOperationException($"Deserialized ConversationState was null for {sourceStatePath}");
-                            }
-
-                            // Rewrite identity-bearing fields so the clone is a fresh conversation.
-                            state.SessionId = Guid.NewGuid().ToString();
-                            state.MessageId = Guid.NewGuid().ToString();
-                            state.DisplayName = newName;
-                            state.Revision = 0;
-                            state.LastSavedAt = DateTimeOffset.UtcNow;
-                            state.IsProcessing = false;
-                            state.StatusText = null;
-
-                            var newJson = JsonSerializer.Serialize(state, jsonOptions);
-                            System.IO.File.WriteAllText(newStatePath, newJson);
-                        });
-                        AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: wrote cloned state to {newStatePath}");
+                        var db = ConfigDatabase.Instance;
+                        db.Execute(
+                            "DELETE FROM ConversationMessages WHERE StateId = @Id",
+                            new Microsoft.Data.Sqlite.SqliteParameter("@Id", newStateId));
+                        db.Execute(
+                            "DELETE FROM ConversationState WHERE Id = @Id",
+                            new Microsoft.Data.Sqlite.SqliteParameter("@Id", newStateId));
+                        AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: cleaned up partial DB rows for newStateId={newStateId}");
                     }
-                    catch (Exception ex)
+                    catch (Exception cleanupEx)
                     {
-                        AutomatonDebug.LogError($"[MainWindowViewModel] CloneThreadAsync: state-file copy failed from {sourceStatePath} to {newStatePath}: {ex.Message}");
-                        try
-                        {
-                            if (System.IO.File.Exists(newStatePath))
-                            {
-                                System.IO.File.Delete(newStatePath);
-                                AutomatonDebug.Log($"[MainWindowViewModel] CloneThreadAsync: cleaned up partial state file at {newStatePath}");
-                            }
-                        }
-                        catch (Exception cleanupEx)
-                        {
-                            AutomatonDebug.LogWarning($"[MainWindowViewModel] CloneThreadAsync: cleanup of partial state file failed: {cleanupEx.Message}");
-                        }
-                        AutomatonDebug.Log("[MainWindowViewModel] CloneThreadAsync: exit, clone aborted due to state-copy failure");
-                        return;
+                        AutomatonDebug.LogWarning($"[MainWindowViewModel] CloneThreadAsync: cleanup of partial DB rows failed: {cleanupEx.Message}");
                     }
+                    AutomatonDebug.Log("[MainWindowViewModel] CloneThreadAsync: exit, clone aborted due to DB clone failure");
+                    return;
                 }
             }
 

@@ -1982,6 +1982,27 @@ public partial class MainWindowViewModel : ViewModelBase
         });
     }
 
+    /// Shows the shared notification overlay with "Synchronizing chat" text.
+    /// The overlay's dim background masks the message list so the user does
+    /// not see the heavy reformat / scroll-jump that ObservableCollection.Reset
+    /// triggers when ApplyRemoteTranscriptToSession has to fall back to
+    /// ReplaceAll. Caller is responsible for invoking CloseCompactionNotification
+    /// when the apply is done.
+    public void BeginSyncNotificationDialog()
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            NotificationViewModel?.Dispose();
+            NotificationViewModel = new CompactionNotificationDialogViewModel
+            {
+                Title = "Synchronizing chat",
+                Message = "Reconciling conversation with server...",
+                OnClose = CloseCompactionNotification
+            };
+            ShowNotification = true;
+        });
+    }
+
     private sealed record ConversationLoadEstimate(bool IsLarge, int? MessageCount);
 
     private void OnProviderShareNotification(object? sender, string message)

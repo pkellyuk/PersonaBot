@@ -1164,7 +1164,20 @@ public partial class MainWindowViewModel
                     else
                     {
                         AutomatonDebug.Log($"[REMOTECHAT] ApplyRemoteTranscriptToSession: preserved merge failed; replacing messages (sessionKey={session.Key}, incomingCount={preparedTranscript.UiMessages.Count}, existingCount={session.Messages.Count})");
-                        session.Messages.ReplaceAll(preparedTranscript.UiMessages);
+                        BeginSyncNotificationDialog();
+                        var messagesToApply = preparedTranscript.UiMessages;
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                        {
+                            try
+                            {
+                                session.Messages.ReplaceAll(messagesToApply);
+                            }
+                            finally
+                            {
+                                _ = Task.Delay(700).ContinueWith(_ =>
+                                    Avalonia.Threading.Dispatcher.UIThread.Post(CloseCompactionNotification));
+                            }
+                        }, Avalonia.Threading.DispatcherPriority.Background);
                     }
                 }
             }

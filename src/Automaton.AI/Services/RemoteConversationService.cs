@@ -487,8 +487,10 @@ public sealed class RemoteConversationService : IRemoteConversationService
             onStreamEvent?.Invoke(new RemoteConversationStreamEvent
             {
                 Kind = "compaction_completed",
-                EstimatedTokens = result.EstimatedTokens,
-                TriggerTokens = result.TriggerTokens
+                EstimatedTokens = estimatedTokens,
+                FinalTokens = result.EstimatedTokens,
+                TriggerTokens = result.TriggerTokens,
+                LimitTokens = modelSelection.CompressionSettings.ContextLimitTokens
             });
         }
     }

@@ -327,7 +327,7 @@ public partial class MainWindowViewModel
                 {
                     UpdateSessionContextUsage(session);
                     if (ReferenceEquals(session, _currentChatSession))
-                        ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.TriggerTokens);
+                        ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.FinalTokens, compaction.TriggerTokens, compaction.LimitTokens);
                     if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                         OnRequestScrollToBottom();
                 });

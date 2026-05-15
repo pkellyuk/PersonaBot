@@ -20,10 +20,16 @@ namespace Automaton.UI.ViewModels
         private int _estimatedTokens;
 
         [ObservableProperty]
+        private int _finalTokens;
+
+        [ObservableProperty]
         private int _triggerTokens;
 
         [ObservableProperty]
-        private int _countdownSeconds = 2;
+        private int _limitTokens;
+
+        [ObservableProperty]
+        private int _countdownSeconds = 4;
 
         public Action? OnClose { get; set; }
 
@@ -34,15 +40,17 @@ namespace Automaton.UI.ViewModels
             // Start in compacting state, countdown will start when completed
         }
 
-        public void SetCompleted(int estimatedTokens, int triggerTokens)
+        public void SetCompleted(int estimatedTokens, int finalTokens, int triggerTokens, int limitTokens)
         {
             IsCompacting = false;
             EstimatedTokens = estimatedTokens;
+            FinalTokens = finalTokens;
             TriggerTokens = triggerTokens;
+            LimitTokens = limitTokens;
             Title = "Context Compacted";
             Message = "Your conversation context has been compressed to save tokens.";
-            CountdownSeconds = 2;
-            
+            CountdownSeconds = 4;
+
             // Start the countdown timer when compaction completes
             StartCountdown();
         }

@@ -25,4 +25,16 @@ public sealed class RemoteConversationStreamEvent
 
     [JsonPropertyName("triggerTokens")]
     public int? TriggerTokens { get; set; }
+
+    /// Post-compaction token count. Set on `compaction_completed` events so
+    /// remote viewers can show the dialog's "Tokens after" row. Null on legacy
+    /// senders and on non-completion events.
+    [JsonPropertyName("finalTokens")]
+    public int? FinalTokens { get; set; }
+
+    /// Configured context-window ceiling (ConversationCompressionSettings.ContextLimitTokens).
+    /// Lets remote viewers show the dialog's "Max tokens" row. Null on legacy
+    /// senders.
+    [JsonPropertyName("limitTokens")]
+    public int? LimitTokens { get; set; }
 }

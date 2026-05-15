@@ -71,30 +71,44 @@
                                FontWeight="SemiBold"
                                Foreground="{StaticResource TextTertiaryBrush}"/>
                     
-                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto">
                         <TextBlock Grid.Row="0" Grid.Column="0"
-                                   Text="Before compaction:"
+                                   Text="Tokens before:"
                                    FontSize="13"
                                    Foreground="{StaticResource TextHighlightBrush}"
                                    VerticalAlignment="Center"/>
                         <TextBlock Grid.Row="0" Grid.Column="1"
-                                   Text="{Binding EstimatedTokens}"
+                                   Text="{Binding EstimatedTokens, StringFormat='{}{0:N0}'}"
                                    FontSize="13"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource AccentPrimaryBrush}"
                                    VerticalAlignment="Center"/>
-                        
+
                         <TextBlock Grid.Row="1" Grid.Column="0"
-                                   Text="Compression threshold:"
+                                   Text="Tokens after:"
                                    FontSize="13"
                                    Foreground="{StaticResource TextHighlightBrush}"
                                    VerticalAlignment="Center"
                                    Margin="0,4,0,0"/>
                         <TextBlock Grid.Row="1" Grid.Column="1"
-                                   Text="{Binding TriggerTokens}"
+                                   Text="{Binding FinalTokens, StringFormat='{}{0:N0}'}"
                                    FontSize="13"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource AccentSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,4,0,0"/>
+
+                        <TextBlock Grid.Row="2" Grid.Column="0"
+                                   Text="Max tokens:"
+                                   FontSize="13"
+                                   Foreground="{StaticResource TextHighlightBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,4,0,0"/>
+                        <TextBlock Grid.Row="2" Grid.Column="1"
+                                   Text="{Binding LimitTokens, StringFormat='{}{0:N0}'}"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
                                    VerticalAlignment="Center"
                                    Margin="0,4,0,0"/>
                     </Grid>

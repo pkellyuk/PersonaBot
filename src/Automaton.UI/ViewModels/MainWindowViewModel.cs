@@ -1965,7 +1965,7 @@ public partial class MainWindowViewModel : ViewModelBase
         });
     }
 
-    private void ShowCompactionNotificationDialog(int estimatedTokens, int triggerTokens)
+    private void ShowCompactionNotificationDialog(int estimatedTokens, int finalTokens, int triggerTokens, int limitTokens)
     {
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
@@ -1978,7 +1978,7 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             ShowNotification = true;
-            NotificationViewModel.SetCompleted(estimatedTokens, triggerTokens);
+            NotificationViewModel.SetCompleted(estimatedTokens, finalTokens, triggerTokens, limitTokens);
         });
     }
 
@@ -2104,7 +2104,7 @@ public partial class MainWindowViewModel : ViewModelBase
                     await SaveConversationStateAsync(_currentChatSession, updateMetadata: false);
                 }
 
-                ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.TriggerTokens);
+                ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.FinalTokens, compaction.TriggerTokens, compaction.LimitTokens);
             }
             else
             {
@@ -2259,7 +2259,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 {
                     Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
-                        ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.TriggerTokens);
+                        ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.FinalTokens, compaction.TriggerTokens, compaction.LimitTokens);
                     });
                 }
                 else if (shouldCompact && ReferenceEquals(session, _currentChatSession))

@@ -301,7 +301,7 @@ public partial class MainWindowViewModel
                     {
                         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                         {
-                            ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.TriggerTokens);
+                            ShowCompactionNotificationDialog(compaction.StartingTokens, compaction.FinalTokens, compaction.TriggerTokens, compaction.LimitTokens);
                             UpdateSessionContextUsage(session);
                         });
                     }

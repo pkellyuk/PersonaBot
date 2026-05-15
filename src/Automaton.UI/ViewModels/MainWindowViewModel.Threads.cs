@@ -810,7 +810,9 @@ public partial class MainWindowViewModel
                                 {
                                     ShowCompactionNotificationDialog(
                                         streamEvent.EstimatedTokens ?? 0,
-                                        streamEvent.TriggerTokens ?? 0);
+                                        streamEvent.FinalTokens ?? 0,
+                                        streamEvent.TriggerTokens ?? 0,
+                                        streamEvent.LimitTokens ?? 0);
                                 });
                                 break;
 

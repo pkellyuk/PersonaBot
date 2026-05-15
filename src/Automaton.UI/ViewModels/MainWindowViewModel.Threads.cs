@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Automaton.Core.Interfaces;
@@ -1359,18 +1360,35 @@ public partial class MainWindowViewModel
 
         private static bool AreCompatibleRemoteMessages(ChatMessage existingMessage, ChatMessage incomingMessage)
         {
+            if (existingMessage == null || incomingMessage == null)
+            {
+                AutomatonDebug.LogWarning($"[MERGECMP] AreCompatibleRemoteMessages: null arg existing={existingMessage != null} incoming={incomingMessage != null}");
+                return false;
+            }
+
             if (existingMessage.Kind != incomingMessage.Kind)
             {
+                AutomatonDebug.LogWarning($"[MERGECMP] reject: KIND mismatch existing.Kind={existingMessage.Kind} incoming.Kind={incomingMessage.Kind} existing.MessageIndex={existingMessage.MessageIndex} incoming.MessageIndex={incomingMessage.MessageIndex}");
                 return false;
             }
 
             if (existingMessage.MessageIndex >= 0)
             {
-                return incomingMessage.MessageIndex == existingMessage.MessageIndex &&
-                       string.Equals(
-                           NormalizeMessageContent(existingMessage.Content),
-                           NormalizeMessageContent(incomingMessage.Content),
-                           StringComparison.Ordinal);
+                if (incomingMessage.MessageIndex != existingMessage.MessageIndex)
+                {
+                    AutomatonDebug.LogWarning($"[MERGECMP] reject: INDEXED INDEX mismatch kind={existingMessage.Kind} existing.MessageIndex={existingMessage.MessageIndex} incoming.MessageIndex={incomingMessage.MessageIndex}");
+                    return false;
+                }
+
+                var existingNormIdx = NormalizeMessageContent(existingMessage.Content);
+                var incomingNormIdx = NormalizeMessageContent(incomingMessage.Content);
+                if (string.Equals(existingNormIdx, incomingNormIdx, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                LogMergeContentDivergence("INDEXED EXACT", existingMessage, incomingMessage, existingNormIdx, incomingNormIdx);
+                return false;
             }
 
             var existingContent = NormalizeMessageContent(existingMessage.Content);
@@ -1382,6 +1400,7 @@ public partial class MainWindowViewModel
 
             if (existingMessage.Kind != ChatMessage.ChatMessageKind.Assistant)
             {
+                LogMergeContentDivergence("UNINDEXED NON-ASSISTANT", existingMessage, incomingMessage, existingContent, incomingContent);
                 return false;
             }
 
@@ -1390,15 +1409,76 @@ public partial class MainWindowViewModel
                 return true;
             }
 
-            return incomingContent.StartsWith(existingContent, StringComparison.Ordinal) ||
-                   existingContent.StartsWith(incomingContent, StringComparison.Ordinal);
+            if (incomingContent.StartsWith(existingContent, StringComparison.Ordinal) ||
+                existingContent.StartsWith(incomingContent, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            LogMergeContentDivergence("UNINDEXED ASSISTANT PREFIX", existingMessage, incomingMessage, existingContent, incomingContent);
+            return false;
         }
+
+        private static void LogMergeContentDivergence(string branch, ChatMessage existingMessage, ChatMessage incomingMessage, string existingNorm, string incomingNorm)
+        {
+            var firstDiff = -1;
+            var common = Math.Min(existingNorm.Length, incomingNorm.Length);
+            for (var i = 0; i < common; i++)
+            {
+                if (existingNorm[i] != incomingNorm[i])
+                {
+                    firstDiff = i;
+                    break;
+                }
+            }
+
+            if (firstDiff < 0 && existingNorm.Length != incomingNorm.Length)
+            {
+                firstDiff = common;
+            }
+
+            string ExtractWindow(string source, int center, int radius)
+            {
+                if (string.IsNullOrEmpty(source))
+                {
+                    return string.Empty;
+                }
+
+                var start = Math.Max(0, center - radius);
+                var end = Math.Min(source.Length, center + radius);
+                var snippet = source.Substring(start, end - start);
+                return snippet
+                    .Replace("\\", "\\\\", StringComparison.Ordinal)
+                    .Replace("\n", "\\n", StringComparison.Ordinal)
+                    .Replace("\r", "\\r", StringComparison.Ordinal)
+                    .Replace("\t", "\\t", StringComparison.Ordinal);
+            }
+
+            var radius = 40;
+            var center = firstDiff < 0 ? Math.Max(existingNorm.Length, incomingNorm.Length) - 1 : firstDiff;
+            var existingWindow = ExtractWindow(existingNorm, center, radius);
+            var incomingWindow = ExtractWindow(incomingNorm, center, radius);
+            var existingTail = ExtractWindow(existingNorm, Math.Max(0, existingNorm.Length - 1), radius);
+            var incomingTail = ExtractWindow(incomingNorm, Math.Max(0, incomingNorm.Length - 1), radius);
+
+            AutomatonDebug.LogWarning(
+                $"[MERGECMP] reject: {branch} kind={existingMessage.Kind} existing.MessageIndex={existingMessage.MessageIndex} incoming.MessageIndex={incomingMessage.MessageIndex} existing.Len={existingNorm.Length} incoming.Len={incomingNorm.Length} firstDiff={firstDiff} existing@diff='{existingWindow}' incoming@diff='{incomingWindow}' existing.tail='{existingTail}' incoming.tail='{incomingTail}'");
+        }
+
+        private static readonly Regex ConsecutiveNewlinesRegex = new("\n{2,}", RegexOptions.Compiled);
 
         private static string NormalizeMessageContent(string content)
         {
-            return (content ?? string.Empty)
-                .Replace("\r\n", "\n", StringComparison.Ordinal)
-                .Trim();
+            // Persist-time normalization on the master collapses runs of `\n`
+            // to a single `\n` (e.g. `\n\n</think>` becomes `\n</think>`).
+            // Apply the same collapse on both sides of the merge comparator so
+            // whitespace-only differences between the streamed bytes and the
+            // re-fetched persisted content do not break the prefix check and
+            // trigger a needless ReplaceAll + scroll-to-top.
+            var normalized = (content ?? string.Empty)
+                .Replace("\r\n", "\n", StringComparison.Ordinal);
+            normalized = ConsecutiveNewlinesRegex.Replace(normalized, "\n");
+            return normalized.Trim();
         }
 
         private List<ChatMessage> BuildRemoteTranscriptMessages(IEnumerable<RemoteConversationTranscriptMessage> transcriptMessages, int totalMessageCount, int startIndex = 1)

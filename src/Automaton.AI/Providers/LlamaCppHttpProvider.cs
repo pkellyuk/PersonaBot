@@ -599,9 +599,26 @@ public class LlamaCppHttpProvider : IAIProvider
             // a `<think>` block whose inner whitespace differs from reload by
             // any trailing/internal whitespace the model included, breaking
             // AreCompatibleRemoteMessages.
-            if (textDeltaCallback != null && !liveThinkState.BlockEmitted)
+            if (textDeltaCallback != null)
             {
-                liveThinkState.PendingReasoning.Append(reasoningDelta);
+                if (!liveThinkState.BlockEmitted)
+                {
+                    liveThinkState.PendingReasoning.Append(reasoningDelta);
+                }
+                else
+                {
+                    // Reasoning arrived AFTER content has already started streaming.
+                    // The live `<think>` block was already emitted (and closed) before
+                    // this delta, so we can't append into it. Persistence will still
+                    // include this in aiResponse.Reasoning, so reload will reconstruct
+                    // a `<think>` block containing both early and late reasoning,
+                    // which diverges from what the live UI shows. Track the size so
+                    // we know whether this case actually fires in production; if it
+                    // does, the right fix is to split persisted reasoning into
+                    // multiple Parts.reasoning entries (one per contiguous batch)
+                    // so reload emits matching multi-block structure.
+                    AutomatonDebug.LogWarning($"[REASONORDER] Late reasoning delta after content started: deltaLen={reasoningDelta.Length}, totalReasoningLen={reasoningBuilder.Length}, contentLen={contentBuilder.Length}. Live UI will not show this; reload will.");
+                }
             }
         }
 

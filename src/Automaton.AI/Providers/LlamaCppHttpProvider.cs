@@ -508,13 +508,10 @@ public class LlamaCppHttpProvider : IAIProvider
             }
         }
 
-        // Close any still-open `<think>` block in the live stream so the rendered
-        // Content stays well-formed even if the stream ended mid-reasoning.
-        if (liveThinkState.IsOpen && textDeltaCallback != null)
-        {
-            textDeltaCallback($"{Environment.NewLine}</think>{Environment.NewLine}{Environment.NewLine}");
-            liveThinkState.IsOpen = false;
-        }
+        // Stream ended without visible content following the reasoning (e.g. a
+        // thinking-only response, or content arrived only as tool calls). Flush
+        // the buffered reasoning so the live UI still shows the think block.
+        FlushPendingReasoningBlock(liveThinkState, textDeltaCallback);
 
         FinalizeStreamingResponse(aiResponse, contentBuilder, reasoningBuilder, toolCalls);
 
@@ -527,9 +524,42 @@ public class LlamaCppHttpProvider : IAIProvider
         return aiResponse;
     }
 
+    /// Buffers per-stream reasoning deltas so they can be emitted to the live UI
+    /// as a single trimmed block matching what AppendThinkBlock produces on
+    /// transcript reload. Per-delta emit doesn't work because the reload path
+    /// trims the whole concatenated reasoning string once, while live deltas
+    /// retain leading/trailing/internal whitespace as the model sent them.
+    /// The byte-level mismatch is enough to fail AreCompatibleRemoteMessages.
     private sealed class LiveThinkBlockState
     {
-        public bool IsOpen { get; set; }
+        public StringBuilder PendingReasoning { get; } = new();
+        public bool BlockEmitted { get; set; }
+
+        public bool HasUnflushedReasoning => PendingReasoning.Length > 0;
+    }
+
+    private static void FlushPendingReasoningBlock(LiveThinkBlockState state, Action<string>? textDeltaCallback)
+    {
+        if (state == null || textDeltaCallback == null)
+        {
+            return;
+        }
+
+        if (!state.HasUnflushedReasoning)
+        {
+            return;
+        }
+
+        var trimmed = state.PendingReasoning.ToString().Trim();
+        state.PendingReasoning.Clear();
+
+        if (trimmed.Length == 0)
+        {
+            return;
+        }
+
+        textDeltaCallback($"<think>{Environment.NewLine}{trimmed}{Environment.NewLine}</think>{Environment.NewLine}{Environment.NewLine}");
+        state.BlockEmitted = true;
     }
 
     private static void ProcessStreamingChunk(
@@ -563,26 +593,23 @@ public class LlamaCppHttpProvider : IAIProvider
         if (!string.IsNullOrEmpty(reasoningDelta))
         {
             reasoningBuilder.Append(reasoningDelta);
-            if (textDeltaCallback != null)
+            // Buffer for later flush. We deliberately do NOT emit per-delta to
+            // the live UI because the reload path trims the whole reasoning
+            // string once via AppendThinkBlock. Per-delta emit would produce
+            // a `<think>` block whose inner whitespace differs from reload by
+            // any trailing/internal whitespace the model included, breaking
+            // AreCompatibleRemoteMessages.
+            if (textDeltaCallback != null && !liveThinkState.BlockEmitted)
             {
-                if (!liveThinkState.IsOpen)
-                {
-                    textDeltaCallback($"<think>{Environment.NewLine}");
-                    liveThinkState.IsOpen = true;
-                }
-                textDeltaCallback(reasoningDelta);
+                liveThinkState.PendingReasoning.Append(reasoningDelta);
             }
         }
 
         if (!string.IsNullOrEmpty(choice.Delta?.Content))
         {
-            // Close any open `<think>` block before emitting visible content so
-            // the live Content has well-formed `<think>...</think>` boundaries.
-            if (liveThinkState.IsOpen && textDeltaCallback != null)
-            {
-                textDeltaCallback($"{Environment.NewLine}</think>{Environment.NewLine}{Environment.NewLine}");
-                liveThinkState.IsOpen = false;
-            }
+            // Flush any buffered reasoning as a single trimmed `<think>...</think>`
+            // block before the visible content begins. Matches reload exactly.
+            FlushPendingReasoningBlock(liveThinkState, textDeltaCallback);
             contentBuilder.Append(choice.Delta.Content);
             textDeltaCallback?.Invoke(choice.Delta.Content);
         }

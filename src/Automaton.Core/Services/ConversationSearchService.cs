@@ -153,10 +153,102 @@ public sealed class ConversationSearchService : IDisposable
                 ON DreamConversationSearch(ConversationId)");
 
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[ConversationSearchService] FTS5 tables initialized (ConversationSearch + DreamConversationSearch)");
+
+            BackfillDreamIndexIfEmpty(db);
         }
         catch (Exception ex)
         {
             AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[ConversationSearchService] FTS5 table initialization failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// One-shot backfill: if the dream FTS table is empty but DreamConversationState
+    /// has rows (e.g. mirrors were written by an earlier build that pre-dated the FTS
+    /// table), index every mirror from the normalized tables. Idempotent — runs on
+    /// every startup but exits immediately once the FTS table has any content.
+    /// </summary>
+    private void BackfillDreamIndexIfEmpty(ConfigDatabase db)
+    {
+        AutomatonDebug.Log("ConversationSearchService.BackfillDreamIndexIfEmpty: Entry");
+
+        try
+        {
+            var ftsCount = db.ExecuteScalar<long>("SELECT COUNT(*) FROM DreamConversationSearch");
+            if (ftsCount > 0)
+            {
+                AutomatonDebug.Log($"ConversationSearchService.BackfillDreamIndexIfEmpty: Exit - FTS already populated ({ftsCount} rows)");
+                return;
+            }
+
+            var mirrorRows = db.Query(@"
+                SELECT Id, SessionId, ProjectId
+                FROM DreamConversationState");
+
+            if (mirrorRows.Count == 0)
+            {
+                AutomatonDebug.Log("ConversationSearchService.BackfillDreamIndexIfEmpty: Exit - no mirrors to backfill");
+                return;
+            }
+
+            AutomatonDebug.Log($"ConversationSearchService.BackfillDreamIndexIfEmpty: Backfilling {mirrorRows.Count} mirror(s)");
+
+            var indexedAt = DateTime.UtcNow.ToString("O");
+            var totalMessages = 0;
+
+            foreach (var mirrorRow in mirrorRows)
+            {
+                var stateId = mirrorRow["Id"] as string;
+                if (string.IsNullOrWhiteSpace(stateId))
+                {
+                    continue;
+                }
+
+                var sessionId = mirrorRow["SessionId"] as string ?? stateId;
+                var projectId = mirrorRow["ProjectId"] as string;
+
+                var messageRows = db.Query(@"
+                    SELECT Role, Content
+                    FROM DreamConversationMessages
+                    WHERE StateId = @StateId
+                    ORDER BY MessageIndex ASC",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@StateId", stateId));
+
+                foreach (var msg in messageRows)
+                {
+                    var role = msg["Role"] as string ?? string.Empty;
+                    var content = msg["Content"] as string ?? string.Empty;
+
+                    if (string.IsNullOrWhiteSpace(content))
+                    {
+                        continue;
+                    }
+
+                    if (content.Length > 100000)
+                    {
+                        content = content[..100000] + "... [truncated]";
+                    }
+
+                    db.Execute(@"
+                        INSERT INTO DreamConversationSearch (ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp)
+                        VALUES (@ConversationId, @SessionId, @ThreadId, @ProjectId, @Role, @Content, @Timestamp)",
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ConversationId", sessionId),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@SessionId", sessionId),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ThreadId", sessionId),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ProjectId", (object?)projectId ?? DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Role", role),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Content", content),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Timestamp", indexedAt));
+
+                    totalMessages++;
+                }
+            }
+
+            AutomatonDebug.Log($"ConversationSearchService.BackfillDreamIndexIfEmpty: Exit - indexed {totalMessages} message(s) across {mirrorRows.Count} mirror(s)");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[ConversationSearchService] BackfillDreamIndexIfEmpty failed: {ex.Message}");
         }
     }
 

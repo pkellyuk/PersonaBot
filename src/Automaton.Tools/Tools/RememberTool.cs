@@ -92,8 +92,8 @@ public class RememberTool : BaseTool<RememberToolParameters>
             {
                 var result = results[i];
                 output.AppendLine($"--- Result {i + 1} ---");
-                output.AppendLine($"Conversation: {result.ConversationId[..Math.Min(8, result.ConversationId.Length)]}...");
-                
+                output.AppendLine($"Conversation: {result.ConversationId}");
+
                 if (!string.IsNullOrEmpty(result.ProjectId))
                 {
                     output.AppendLine($"Project: {result.ProjectId}");
@@ -281,7 +281,7 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
             {
                 var result = results[i];
                 output.AppendLine($"--- Result {i + 1} ---");
-                output.AppendLine($"Conversation: {result.ConversationId[..Math.Min(8, result.ConversationId.Length)]}...");
+                output.AppendLine($"Conversation: {result.ConversationId}");
 
                 if (!string.IsNullOrEmpty(result.ProjectId))
                 {
@@ -388,15 +388,22 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
 
         var db = ConfigDatabase.Instance;
 
-        // Query the conversation state - try both Id (file path) and SessionId (from JSON)
-        // The FTS index stores SessionId, but ConversationState table Id is the file path
+        // Query the conversation state - try both Id (file path) and SessionId (from JSON).
+        // The FTS index stores SessionId, but ConversationState table Id is the file path.
+        // Accept either an exact match or a prefix match so callers can pass short IDs
+        // (e.g. the first 8 chars previously surfaced by remember/remember_global output).
+        var idPrefix = parameters.ConversationId + "%";
         var row = db.Query(
-            @"SELECT Id, ProjectId, State, 
-              json_extract(State, '$.sessionId') as SessionId 
-              FROM ConversationState 
-              WHERE Id = @Id OR json_extract(State, '$.sessionId') = @Id
+            @"SELECT Id, ProjectId, State,
+              json_extract(State, '$.sessionId') as SessionId
+              FROM ConversationState
+              WHERE Id = @Id
+                 OR json_extract(State, '$.sessionId') = @Id
+                 OR Id LIKE @IdPrefix
+                 OR json_extract(State, '$.sessionId') LIKE @IdPrefix
               LIMIT 1",
-            new Microsoft.Data.Sqlite.SqliteParameter("@Id", parameters.ConversationId))
+            new Microsoft.Data.Sqlite.SqliteParameter("@Id", parameters.ConversationId),
+            new Microsoft.Data.Sqlite.SqliteParameter("@IdPrefix", idPrefix))
             .FirstOrDefault();
 
         if (row == null)

@@ -63,15 +63,21 @@ public static class DreamMirrorStore
             var stateJson = JsonSerializer.Serialize(state, JsonOptions);
 
             // Upsert the mirror state row, keyed on the source SessionId.
+            // IterationCount starts at 1 on first write and increments on every refinement,
+            // so the LLM can tell how many times it has curated a given source. LastDreamedAt
+            // tracks the most recent touch — independent from UpdatedAt (which can be bumped
+            // by other metadata changes if we add them later).
             db.Execute(@"
-                INSERT INTO DreamConversationState (Id, ProjectId, ThreadId, State, SessionId, Agent, Revision, CreatedAt, UpdatedAt)
-                VALUES (@Id, @ProjectId, @ThreadId, @State, @SessionId, @Agent, 0, @CreatedAt, @UpdatedAt)
+                INSERT INTO DreamConversationState (Id, ProjectId, ThreadId, State, SessionId, Agent, Revision, IterationCount, LastDreamedAt, CreatedAt, UpdatedAt)
+                VALUES (@Id, @ProjectId, @ThreadId, @State, @SessionId, @Agent, 0, 1, @LastDreamedAt, @CreatedAt, @UpdatedAt)
                 ON CONFLICT(Id) DO UPDATE SET
                     ProjectId = excluded.ProjectId,
                     State = excluded.State,
                     SessionId = excluded.SessionId,
                     Agent = excluded.Agent,
                     Revision = DreamConversationState.Revision + 1,
+                    IterationCount = DreamConversationState.IterationCount + 1,
+                    LastDreamedAt = excluded.LastDreamedAt,
                     UpdatedAt = excluded.UpdatedAt",
                 new SqliteParameter("@Id", sourceSessionId),
                 new SqliteParameter("@ProjectId", (object?)projectId ?? DBNull.Value),
@@ -79,6 +85,7 @@ public static class DreamMirrorStore
                 new SqliteParameter("@State", stateJson),
                 new SqliteParameter("@SessionId", sourceSessionId),
                 new SqliteParameter("@Agent", title ?? string.Empty),
+                new SqliteParameter("@LastDreamedAt", now),
                 new SqliteParameter("@CreatedAt", now),
                 new SqliteParameter("@UpdatedAt", now));
 
@@ -130,7 +137,7 @@ public static class DreamMirrorStore
         {
             var db = ConfigDatabase.Instance;
             var row = db.Query(@"
-                SELECT Id, ProjectId, Agent, UpdatedAt
+                SELECT Id, ProjectId, Agent, UpdatedAt, IterationCount, LastDreamedAt
                 FROM DreamConversationState
                 WHERE Id = @Id OR SessionId = @Id OR Id LIKE @IdPrefix OR SessionId LIKE @IdPrefix
                 LIMIT 1",
@@ -167,6 +174,8 @@ public static class DreamMirrorStore
                 ProjectId = row.TryGetValue("ProjectId", out var pid) ? pid as string : null,
                 Title = row.TryGetValue("Agent", out var agent) ? agent as string ?? string.Empty : string.Empty,
                 UpdatedAt = row.TryGetValue("UpdatedAt", out var updatedRaw) ? updatedRaw as string ?? string.Empty : string.Empty,
+                IterationCount = row.TryGetValue("IterationCount", out var iterRaw) && iterRaw != null ? Convert.ToInt32(iterRaw) : 0,
+                LastDreamedAt = row.TryGetValue("LastDreamedAt", out var lastRaw) ? lastRaw as string ?? string.Empty : string.Empty,
                 Messages = messages
             };
         }
@@ -192,7 +201,7 @@ public static class DreamMirrorStore
         try
         {
             var db = ConfigDatabase.Instance;
-            var sql = "SELECT Id, SessionId, ProjectId, Agent, UpdatedAt FROM DreamConversationState";
+            var sql = "SELECT Id, SessionId, ProjectId, Agent, UpdatedAt, IterationCount, LastDreamedAt FROM DreamConversationState";
             var parameters = new List<SqliteParameter>();
 
             if (!string.IsNullOrEmpty(projectId))
@@ -210,7 +219,9 @@ public static class DreamMirrorStore
                 SourceSessionId = r.TryGetValue("SessionId", out var sid) ? sid as string ?? string.Empty : string.Empty,
                 ProjectId = r.TryGetValue("ProjectId", out var pid) ? pid as string : null,
                 Title = r.TryGetValue("Agent", out var agent) ? agent as string ?? string.Empty : string.Empty,
-                UpdatedAt = r.TryGetValue("UpdatedAt", out var updatedRaw) ? updatedRaw as string ?? string.Empty : string.Empty
+                UpdatedAt = r.TryGetValue("UpdatedAt", out var updatedRaw) ? updatedRaw as string ?? string.Empty : string.Empty,
+                IterationCount = r.TryGetValue("IterationCount", out var iterRaw) && iterRaw != null ? Convert.ToInt32(iterRaw) : 0,
+                LastDreamedAt = r.TryGetValue("LastDreamedAt", out var lastRaw) ? lastRaw as string ?? string.Empty : string.Empty
             }).ToList();
 
             AutomatonDebug.Log($"DreamMirrorStore.ListMirrors: Exit - returned {result.Count} mirrors");
@@ -237,6 +248,8 @@ public sealed class DreamMirror
     public string? ProjectId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string UpdatedAt { get; set; } = string.Empty;
+    public int IterationCount { get; set; }
+    public string LastDreamedAt { get; set; } = string.Empty;
     public List<DreamMirrorMessage> Messages { get; set; } = [];
 }
 
@@ -246,4 +259,6 @@ public sealed class DreamMirrorSummary
     public string? ProjectId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string UpdatedAt { get; set; } = string.Empty;
+    public int IterationCount { get; set; }
+    public string LastDreamedAt { get; set; } = string.Empty;
 }

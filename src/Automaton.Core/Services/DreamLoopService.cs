@@ -23,11 +23,13 @@ public sealed class DreamLoopService : IDreamControlService
     public const string DefaultDreamPrompt =
         "[DREAM] This prompt was injected by the dream scheduler, not typed by the human user. " +
         "Pick a conversation from chat history that has not yet been curated, or pick one that would benefit from refinement. " +
-        "Use `dream_list` to see which mirrors already exist, then `remember` (source=\"chats\") to find candidate source conversations, " +
-        "and `get_conversation` to read the full source. Cross-reference related conversations with further `remember` calls. " +
+        "Use `dream_list` to see which mirrors already exist along with their IterationCount and LastDreamedAt — prefer mirrors with " +
+        "iterationCount=0 (never curated) or with stale LastDreamedAt timestamps; spend less time re-touching mirrors you refined recently. " +
+        "Then `remember` (source=\"chats\") to find candidate source conversations, and `get_conversation` to read the full source. " +
+        "Cross-reference related conversations with further `remember` calls. " +
         "If a mirror already exists for the chosen SessionId, call `dream_read` first and refine it instead of starting fresh. " +
         "Consolidate the facts, reconcile contradictions, forget what's stale, reflect on patterns. " +
-        "Then call `dream_write` with the source SessionId, a short title, and the curated messages. " +
+        "Then call `dream_write` with the source SessionId, a short title, and the curated messages. IterationCount auto-increments. " +
         "After writing one mirror, pick another conversation and continue. The user can stop you at any time by flipping the Dream toggle off.";
 
     private readonly object _lock = new();

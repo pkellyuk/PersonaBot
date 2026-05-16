@@ -322,7 +322,14 @@ public sealed class ConfigDatabase : IDisposable
             ("SelectedProviderKey", "TEXT"),
             ("SelectedModelId", "TEXT"),
             ("CompressionSettings", "TEXT"),
-            ("Revision", "INTEGER DEFAULT 0")
+            ("Revision", "INTEGER DEFAULT 0"),
+            // Archive flags: when the user clears or deletes a chat, the row is renamed
+            // to a fresh GUID and marked IsArchived=1 so content is preserved in the DB
+            // and remains searchable via remember/FTS. See ArchiveAndClearState.
+            ("IsArchived", "INTEGER NOT NULL DEFAULT 0"),
+            ("ArchivedAt", "TEXT"),
+            ("ArchivedReason", "TEXT"),
+            ("ArchivedFromId", "TEXT")
         };
 
         foreach (var (name, definition) in columnsToAdd)
@@ -393,8 +400,9 @@ public sealed class ConfigDatabase : IDisposable
     {
         AutomatonDebug.Log("ConfigDatabase.EnsureDreamSchema: Entry");
 
-        // DreamConversationState mirrors ConversationState column-for-column.
-        // Mirror rows are keyed on the source conversation's SessionId by the caller (DreamPersistenceService).
+        // DreamConversationState mirrors ConversationState column-for-column,
+        // plus IterationCount/LastDreamedAt so the LLM can see how many times
+        // it has curated a given source conversation and when it last touched it.
         using var stateCommand = connection.CreateCommand();
         stateCommand.CommandText = @"
             CREATE TABLE IF NOT EXISTS DreamConversationState (
@@ -415,11 +423,43 @@ public sealed class ConfigDatabase : IDisposable
                 SelectedModelId TEXT,
                 CompressionSettings TEXT,
                 Revision INTEGER DEFAULT 0,
+                IterationCount INTEGER NOT NULL DEFAULT 0,
+                LastDreamedAt TEXT,
                 CreatedAt TEXT NOT NULL,
                 UpdatedAt TEXT NOT NULL
             );
         ";
         stateCommand.ExecuteNonQuery();
+
+        // Backfill IterationCount/LastDreamedAt on databases that pre-date these columns.
+        var dreamColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var pragma = connection.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA table_info(DreamConversationState);";
+            using var reader = pragma.ExecuteReader();
+            while (reader.Read())
+            {
+                dreamColumns.Add(reader.GetString(1));
+            }
+        }
+
+        var dreamAdds = new (string Name, string Definition)[]
+        {
+            ("IterationCount", "INTEGER NOT NULL DEFAULT 0"),
+            ("LastDreamedAt", "TEXT")
+        };
+
+        foreach (var (name, definition) in dreamAdds)
+        {
+            if (dreamColumns.Contains(name))
+            {
+                continue;
+            }
+
+            using var alterCommand = connection.CreateCommand();
+            alterCommand.CommandText = $"ALTER TABLE DreamConversationState ADD COLUMN {name} {definition};";
+            alterCommand.ExecuteNonQuery();
+        }
 
         // DreamConversationMessages mirrors ConversationMessages column-for-column.
         using var messagesCommand = connection.CreateCommand();

@@ -172,6 +172,8 @@ public class DreamReadTool : BaseTool<DreamReadToolParameters>
         output.AppendLine($"Mirror for source SessionId: {mirror.SourceSessionId}");
         output.AppendLine($"Title: {mirror.Title}");
         output.AppendLine($"Updated: {mirror.UpdatedAt}");
+        output.AppendLine($"Iterations: {mirror.IterationCount} (this mirror has been curated {mirror.IterationCount} time(s))");
+        output.AppendLine($"Last dreamed: {(string.IsNullOrEmpty(mirror.LastDreamedAt) ? "never" : mirror.LastDreamedAt)}");
         output.AppendLine($"Messages: {mirror.Messages.Count}");
         output.AppendLine();
 
@@ -194,6 +196,8 @@ public class DreamReadTool : BaseTool<DreamReadToolParameters>
                 ["sourceSessionId"] = mirror.SourceSessionId,
                 ["title"] = mirror.Title,
                 ["updatedAt"] = mirror.UpdatedAt,
+                ["iterationCount"] = mirror.IterationCount,
+                ["lastDreamedAt"] = mirror.LastDreamedAt,
                 ["found"] = true,
                 ["messages"] = mirror.Messages.Select(m => new
                 {
@@ -266,9 +270,13 @@ public class DreamListTool : BaseTool<DreamListToolParameters>
                 {
                     output.AppendLine($"   Project: {mirror.ProjectId}");
                 }
+                output.AppendLine($"   Iterations: {mirror.IterationCount}");
+                output.AppendLine($"   Last dreamed: {(string.IsNullOrEmpty(mirror.LastDreamedAt) ? "never" : mirror.LastDreamedAt)}");
                 output.AppendLine($"   Updated: {mirror.UpdatedAt}");
                 output.AppendLine();
             }
+
+            output.AppendLine("Tip: prefer mirrors with low IterationCount or stale LastDreamedAt when picking what to refine next.");
         }
 
         AutomatonDebug.Log($"DreamListTool.ExecuteInternalAsync: Exit - returned {mirrors.Count} mirrors");
@@ -286,7 +294,9 @@ public class DreamListTool : BaseTool<DreamListToolParameters>
                     sourceSessionId = m.SourceSessionId,
                     title = m.Title,
                     projectId = m.ProjectId,
-                    updatedAt = m.UpdatedAt
+                    updatedAt = m.UpdatedAt,
+                    iterationCount = m.IterationCount,
+                    lastDreamedAt = m.LastDreamedAt
                 }).ToList()
             }
         });

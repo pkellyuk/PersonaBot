@@ -527,27 +527,94 @@ public class ConversationPersistenceService
     }
 
     /// <summary>
-    /// Clears the saved conversation state.
+    /// Clears the saved conversation state by archiving it to a fresh GUID rather than
+    /// deleting. The original state row's Id is renamed to a new archive Id and marked
+    /// IsArchived=1, ArchivedAt=now, ArchivedReason=<paramref name="reason"/>,
+    /// ArchivedFromId=&lt;original stateId&gt;. Messages move with the state row via the
+    /// renamed StateId. The original Id slot is now free for a brand-new conversation.
+    /// Content stays in the DB and remains searchable via remember/FTS.
     /// </summary>
-    public void ClearState()
+    public string ArchiveAndClearState(string reason = "cleared")
     {
-        AutomatonDebug.Log($"ConversationPersistenceService.ClearState: Entry - stateId={_stateId}");
+        AutomatonDebug.Log($"ConversationPersistenceService.ArchiveAndClearState: Entry - stateId={_stateId}, reason={reason}");
+
+        if (string.IsNullOrWhiteSpace(_stateId))
+        {
+            AutomatonDebug.LogWarning("ConversationPersistenceService.ArchiveAndClearState: Empty stateId, nothing to archive");
+            return string.Empty;
+        }
+
+        var archiveId = $"archived/{Guid.NewGuid()}";
+
         try
         {
             var db = ConfigDatabase.Instance;
-            // Delete messages first (foreign key)
-            db.Execute("DELETE FROM ConversationMessages WHERE StateId = @Id",
-                new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId));
-            // Delete state row
-            db.Execute("DELETE FROM ConversationState WHERE Id = @Id",
-                new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId));
-            AutomatonDebug.Log("ConversationPersistenceService.ClearState: State cleared");
+            var now = DateTime.UtcNow.ToString("O");
+
+            // If there's no row to archive, exit cleanly.
+            var existing = db.Query("SELECT Id FROM ConversationState WHERE Id = @Id",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId)).FirstOrDefault();
+            if (existing == null)
+            {
+                AutomatonDebug.Log("ConversationPersistenceService.ArchiveAndClearState: Exit - no existing state row");
+                return string.Empty;
+            }
+
+            // ON DELETE CASCADE on ConversationMessages.StateId means we must rename the
+            // child rows BEFORE renaming the parent — otherwise the FK reference is briefly
+            // dangling. SQLite enforces FK at statement-end with PRAGMA foreign_keys=ON,
+            // so the safe order is: insert a placeholder parent at the new Id, repoint
+            // children, delete the old parent (no cascade because children no longer
+            // reference it). Simpler approach: temporarily disable foreign keys for the
+            // rename. We use the latter — it's atomic and keeps the original row intact.
+            db.Execute("PRAGMA foreign_keys=OFF");
+            try
+            {
+                db.Execute(@"
+                    UPDATE ConversationState
+                    SET Id = @ArchiveId,
+                        IsArchived = 1,
+                        ArchivedAt = @ArchivedAt,
+                        ArchivedReason = @Reason,
+                        ArchivedFromId = @OriginalId,
+                        UpdatedAt = @ArchivedAt
+                    WHERE Id = @OriginalId",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@ArchiveId", archiveId),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@ArchivedAt", now),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@Reason", reason),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
+
+                db.Execute(@"
+                    UPDATE ConversationMessages
+                    SET StateId = @ArchiveId
+                    WHERE StateId = @OriginalId",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@ArchiveId", archiveId),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
+            }
+            finally
+            {
+                db.Execute("PRAGMA foreign_keys=ON");
+            }
+
+            AutomatonDebug.Log($"ConversationPersistenceService.ArchiveAndClearState: Exit - archived stateId={_stateId} as {archiveId}, reason={reason}");
+            return archiveId;
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogError($"ConversationPersistenceService.ClearState: Failed - {ex.Message}");
-            Console.Error.WriteLine($"Failed to clear conversation state: {ex.Message}");
+            AutomatonDebug.LogError($"ConversationPersistenceService.ArchiveAndClearState: Failed - {ex.Message}");
+            Console.Error.WriteLine($"Failed to archive conversation state: {ex.Message}");
+            return string.Empty;
         }
+    }
+
+    /// <summary>
+    /// Backwards-compatible wrapper. Now archives rather than deletes — see
+    /// <see cref="ArchiveAndClearState"/>. Kept as <c>ClearState</c> so existing
+    /// callers (remote services, etc.) continue to work without change.
+    /// </summary>
+    public void ClearState()
+    {
+        ArchiveAndClearState("cleared");
     }
 
     /// <summary>

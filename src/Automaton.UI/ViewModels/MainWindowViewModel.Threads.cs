@@ -459,6 +459,24 @@ public partial class MainWindowViewModel
                 await SwitchToWelcomeAsync();
             }
 
+            // Archive the conversation state before removing the thread metadata so
+            // chat content is preserved in the DB (under a fresh archive GUID) and
+            // remains searchable via remember/FTS. The Thread row itself still gets
+            // deleted further down via ProjectsViewModel.PersistAsync.
+            if (!string.IsNullOrWhiteSpace(thread.StateFilePath))
+            {
+                try
+                {
+                    var archivePersistence = new Core.Services.ConversationPersistenceService(thread.StateFilePath, project.FolderPath);
+                    var archivedId = archivePersistence.ArchiveAndClearState("thread_deleted");
+                    AutomatonDebug.Log($"[DeleteThreadAsync] Archived state for thread {thread.Id} as {archivedId}");
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"[DeleteThreadAsync] Archive failed for thread {thread.Id}: {ex.Message}");
+                }
+            }
+
             // Remove the thread from the project
             project.RemoveThread(thread);
             AutomatonDebug.Log($"[DeleteThreadAsync] After RemoveThread: project.Threads.Count={project.Threads.Count}, remaining threads: [{string.Join(", ", project.Threads.Select(t => t.Id))}]");

@@ -269,7 +269,8 @@ public partial class MainWindowViewModel
                 CreatedAt = DateTime.UtcNow,
                 LastModifiedAt = DateTime.UtcNow,
                 StateFilePath = newStateFilePath,
-                IsAutomationEnabled = sourceThread.IsAutomationEnabled
+                IsAutomationEnabled = sourceThread.IsAutomationEnabled,
+                IsDreamEnabled = sourceThread.IsDreamEnabled
             };
 
             // Clone the ConversationState row + ConversationMessages rows in SQLite.
@@ -513,6 +514,7 @@ public partial class MainWindowViewModel
             _activeChatThread = null;
             IsProjectThreadActive = false;
             SetActiveThreadAutomationToggle(false);
+            SetActiveThreadDreamToggle(false);
 
             var sessionKey = GetRemoteConversationSessionKey(device, threadId);
             var session = GetOrCreateSession(sessionKey, _workingDirectory, $"remote-{device.DeviceId}-{threadId}.json");

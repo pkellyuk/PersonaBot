@@ -43,6 +43,7 @@ public partial class MainWindowViewModel
                 _aiProvider = _serviceProvider!.GetRequiredService<IAIProvider>();
                 _toolRegistry = _serviceProvider!.GetRequiredService<IToolRegistry>();
                 _automatonControlService = _serviceProvider!.GetRequiredService<IAutomatonControlService>();
+                _dreamControlService = _serviceProvider!.GetRequiredService<IDreamControlService>();
                 // Initialize conversation search service to enable automatic indexing
                 ConversationSearchService.Initialize();
 
@@ -179,6 +180,14 @@ public partial class MainWindowViewModel
             _automationLoopTimer.Tick -= OnAutomationLoopTimerTick;
             _automationLoopTimer.Tick += OnAutomationLoopTimerTick;
             UpdateAutomationLoopTimerState();
+        }
+
+        private void InitializeDreamLoopTimer()
+        {
+            _dreamLoopTimer.Interval = TimeSpan.FromSeconds(1);
+            _dreamLoopTimer.Tick -= OnDreamLoopTimerTick;
+            _dreamLoopTimer.Tick += OnDreamLoopTimerTick;
+            UpdateDreamLoopTimerState();
         }
 
         private async Task ReloadProviderAsync()

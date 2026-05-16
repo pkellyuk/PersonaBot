@@ -276,6 +276,10 @@ public partial class App : Application
         services.AddSingleton<ITool, RememberGlobalTool>();
         services.AddSingleton<ITool, GetConversationTool>();
         services.AddSingleton<ITool, RebuildSearchIndexTool>();
+        // Dream curation tools — only useful inside a chat with the Dream toggle on.
+        services.AddSingleton<ITool, DreamWriteTool>();
+        services.AddSingleton<ITool, DreamReadTool>();
+        services.AddSingleton<ITool, DreamListTool>();
         // UI-specific tools
         services.AddSingleton<ITool, SyslogShellTool>();
         // (SyslogTool.cs is the older version, SyslogShellTool.cs is the current implementation)
@@ -333,6 +337,7 @@ public partial class App : Application
                 Environment.CurrentDirectory));
         // Register AutomatonControlService for autonomous mode support
         services.AddSingleton<IAutomatonControlService, AutomatonLoopService>();
+        services.AddSingleton<IDreamControlService, DreamLoopService>();
         services.AddSingleton<RemoteSessionService>(provider =>
             new RemoteSessionService(
                 provider.GetRequiredService<DeviceIdentityService>(),

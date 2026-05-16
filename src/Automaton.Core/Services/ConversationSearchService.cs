@@ -20,10 +20,11 @@ public sealed class ConversationSearchService : IDisposable
     private readonly CancellationTokenSource _indexQueueCancellation = new();
     private readonly Task _indexQueueWorker;
 
-    private readonly record struct IndexWorkItem(ConversationState? State, bool RebuildAll)
+    private readonly record struct IndexWorkItem(ConversationState? State, bool RebuildAll, bool IsDream)
     {
-        public static IndexWorkItem ForConversation(ConversationState state) => new(state, false);
-        public static IndexWorkItem Rebuild() => new(null, true);
+        public static IndexWorkItem ForConversation(ConversationState state) => new(state, false, false);
+        public static IndexWorkItem ForDream(ConversationState state) => new(state, false, true);
+        public static IndexWorkItem Rebuild() => new(null, true, false);
     }
 
     /// <summary>
@@ -88,6 +89,18 @@ public sealed class ConversationSearchService : IDisposable
                 }
             };
 
+            SystemEvents.OnDreamConversationSaved += state =>
+            {
+                try
+                {
+                    instance.QueueDreamIndex(state);
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[ConversationSearchService] Dream index failed: {ex.Message}");
+                }
+            };
+
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[ConversationSearchService] Initialized and hooked into conversation persistence");
         }
         catch (Exception ex)
@@ -121,7 +134,25 @@ public sealed class ConversationSearchService : IDisposable
                 CREATE INDEX IF NOT EXISTS idx_conversation_search_conversation
                 ON ConversationSearch(ConversationId)");
 
-            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[ConversationSearchService] FTS5 table initialized");
+            // Parallel FTS table for dream mirrors. Identical schema and tokenizer
+            // so the same query pipeline can target either source.
+            db.Execute(@"
+                CREATE VIRTUAL TABLE IF NOT EXISTS DreamConversationSearch USING fts5(
+                    ConversationId,
+                    SessionId,
+                    ThreadId,
+                    ProjectId,
+                    Role,
+                    Content,
+                    Timestamp,
+                    tokenize='porter unicode61'
+                )");
+
+            db.Execute(@"
+                CREATE INDEX IF NOT EXISTS idx_dream_conversation_search_conversation
+                ON DreamConversationSearch(ConversationId)");
+
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[ConversationSearchService] FTS5 tables initialized (ConversationSearch + DreamConversationSearch)");
         }
         catch (Exception ex)
         {
@@ -141,7 +172,23 @@ public sealed class ConversationSearchService : IDisposable
 
         lock (_lock)
         {
-            IndexConversationLocked(state);
+            IndexConversationLocked(state, dream: false);
+        }
+    }
+
+    /// <summary>
+    /// Indexes a dream mirror conversation into the dream FTS table.
+    /// </summary>
+    public void IndexDreamConversation(ConversationState state)
+    {
+        if (state == null)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            IndexConversationLocked(state, dream: true);
         }
     }
 
@@ -159,6 +206,20 @@ public sealed class ConversationSearchService : IDisposable
         }
     }
 
+    public void QueueDreamIndex(ConversationState state)
+    {
+        if (state == null)
+        {
+            return;
+        }
+
+        if (!_indexQueue.Writer.TryWrite(IndexWorkItem.ForDream(state)))
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_WARNING,
+                $"[ConversationSearchService] Failed to queue dream index for {state.SessionId}");
+        }
+    }
+
     public void RebuildIndexInBackground()
     {
         if (!_indexQueue.Writer.TryWrite(IndexWorkItem.Rebuild()))
@@ -168,15 +229,16 @@ public sealed class ConversationSearchService : IDisposable
         }
     }
 
-    private void IndexConversationLocked(ConversationState state)
+    private void IndexConversationLocked(ConversationState state, bool dream)
     {
         var db = ConfigDatabase.Instance;
         var now = DateTime.UtcNow.ToString("O");
+        var tableName = dream ? "DreamConversationSearch" : "ConversationSearch";
 
         try
         {
             db.Execute(
-                "DELETE FROM ConversationSearch WHERE ConversationId = @ConversationId",
+                $"DELETE FROM {tableName} WHERE ConversationId = @ConversationId",
                 new SqliteParameter("@ConversationId", state.SessionId));
 
             foreach (var message in state.Messages ?? [])
@@ -202,8 +264,8 @@ public sealed class ConversationSearchService : IDisposable
                     content = content[..100000] + "... [truncated]";
                 }
 
-                db.Execute(@"
-                    INSERT INTO ConversationSearch (ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp)
+                db.Execute($@"
+                    INSERT INTO {tableName} (ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp)
                     VALUES (@ConversationId, @SessionId, @ThreadId, @ProjectId, @Role, @Content, @Timestamp)",
                     new SqliteParameter("@ConversationId", state.SessionId),
                     new SqliteParameter("@SessionId", state.SessionId),
@@ -216,12 +278,12 @@ public sealed class ConversationSearchService : IDisposable
 
             OnConversationIndexed?.Invoke(state.SessionId, now);
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
-                $"[ConversationSearchService] Indexed conversation {state.SessionId} with {state.Messages?.Count ?? 0} messages");
+                $"[ConversationSearchService] Indexed {(dream ? "dream " : "")}conversation {state.SessionId} with {state.Messages?.Count ?? 0} messages");
         }
         catch (Exception ex)
         {
             AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR,
-                $"[ConversationSearchService] Failed to index conversation: {ex.Message}");
+                $"[ConversationSearchService] Failed to index {(dream ? "dream " : "")}conversation: {ex.Message}");
         }
     }
 
@@ -239,7 +301,14 @@ public sealed class ConversationSearchService : IDisposable
 
                 if (item.State != null)
                 {
-                    IndexConversation(item.State);
+                    if (item.IsDream)
+                    {
+                        IndexDreamConversation(item.State);
+                    }
+                    else
+                    {
+                        IndexConversation(item.State);
+                    }
                 }
             }
         }
@@ -288,14 +357,18 @@ public sealed class ConversationSearchService : IDisposable
     }
 
     /// <summary>
-    /// Searches all conversation history for matching text.
+    /// Searches conversation history for matching text. By default searches normal chats only;
+    /// pass <paramref name="source"/> to target dream mirrors or both pools.
     /// </summary>
-    public List<ConversationSearchResult> Search(string query, int maxResults = 10, string? projectId = null)
+    public List<ConversationSearchResult> Search(string query, int maxResults = 10, string? projectId = null, SearchSource source = SearchSource.Chats)
     {
         if (string.IsNullOrWhiteSpace(query))
         {
             return [];
         }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+            $"[ConversationSearchService] Search: query='{query}', max={maxResults}, projectId='{projectId ?? "null"}', source={source}");
 
         lock (_lock)
         {
@@ -304,20 +377,24 @@ public sealed class ConversationSearchService : IDisposable
 
             try
             {
-                results.AddRange(SearchWithFts(db, query, maxResults, projectId));
-
-                var shouldTryLiteralFallback =
-                    results.Count == 0 ||
-                    ShouldUseLiteralFallback(query);
-
-                if (results.Count < maxResults && shouldTryLiteralFallback)
+                if (source == SearchSource.Chats || source == SearchSource.Both)
                 {
-                    var remaining = maxResults - results.Count;
-                    results.AddRange(SearchWithLiteralSubstring(db, query, remaining, projectId, results));
+                    AddSearchResults(db, query, maxResults, projectId, results, dream: false);
+                }
+
+                if (source == SearchSource.Dreams || source == SearchSource.Both)
+                {
+                    var remaining = source == SearchSource.Both
+                        ? Math.Max(0, maxResults - results.Count)
+                        : maxResults;
+                    if (remaining > 0)
+                    {
+                        AddSearchResults(db, query, remaining, projectId, results, dream: true);
+                    }
                 }
 
                 AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
-                    $"[ConversationSearchService] Search for '{query}' returned {results.Count} conversations");
+                    $"[ConversationSearchService] Search for '{query}' returned {results.Count} conversations (source={source})");
             }
             catch (Exception ex)
             {
@@ -329,14 +406,45 @@ public sealed class ConversationSearchService : IDisposable
         }
     }
 
-    private List<ConversationSearchResult> SearchWithFts(ConfigDatabase db, string query, int maxResults, string? projectId)
+    private void AddSearchResults(ConfigDatabase db, string query, int maxResults, string? projectId, List<ConversationSearchResult> accumulator, bool dream)
+    {
+        var tableName = dream ? "DreamConversationSearch" : "ConversationSearch";
+        var sourceTag = dream ? "dream" : "chat";
+
+        var ftsHits = SearchWithFts(db, query, maxResults, projectId, tableName);
+        foreach (var hit in ftsHits)
+        {
+            hit.Source = sourceTag;
+            if (!accumulator.Any(r => r.ConversationId == hit.ConversationId && r.Source == hit.Source))
+            {
+                accumulator.Add(hit);
+            }
+        }
+
+        var shouldTryLiteralFallback = ftsHits.Count == 0 || ShouldUseLiteralFallback(query);
+        if (ftsHits.Count < maxResults && shouldTryLiteralFallback)
+        {
+            var remaining = maxResults - ftsHits.Count;
+            var literalHits = SearchWithLiteralSubstring(db, query, remaining, projectId, ftsHits, tableName);
+            foreach (var hit in literalHits)
+            {
+                hit.Source = sourceTag;
+                if (!accumulator.Any(r => r.ConversationId == hit.ConversationId && r.Source == hit.Source))
+                {
+                    accumulator.Add(hit);
+                }
+            }
+        }
+    }
+
+    private List<ConversationSearchResult> SearchWithFts(ConfigDatabase db, string query, int maxResults, string? projectId, string tableName)
     {
         var results = new List<ConversationSearchResult>();
         try
         {
             var ftsQuery = FormatFtsQuery(query);
 
-            var sql = @"
+            var sql = $@"
                 SELECT
                     ConversationId,
                     SessionId,
@@ -345,10 +453,10 @@ public sealed class ConversationSearchService : IDisposable
                     Role,
                     Content,
                     Timestamp,
-                    bm25(ConversationSearch) as Rank,
-                    snippet(ConversationSearch, 5, '[', ']', '...', 30) as Snippet
-                FROM ConversationSearch
-                WHERE ConversationSearch MATCH @Query";
+                    bm25({tableName}) as Rank,
+                    snippet({tableName}, 5, '[', ']', '...', 30) as Snippet
+                FROM {tableName}
+                WHERE {tableName} MATCH @Query";
 
             if (!string.IsNullOrEmpty(projectId))
             {
@@ -369,11 +477,11 @@ public sealed class ConversationSearchService : IDisposable
             }
 
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
-                $"[ConversationSearchService] Executing FTS search: query='{query}', ftsQuery='{ftsQuery}', projectId='{projectId ?? "null"}'");
+                $"[ConversationSearchService] Executing FTS search on {tableName}: query='{query}', ftsQuery='{ftsQuery}', projectId='{projectId ?? "null"}'");
 
             var rows = db.Query(sql, parameters.ToArray());
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
-                $"[ConversationSearchService] FTS query returned {rows.Count} rows");
+                $"[ConversationSearchService] FTS query on {tableName} returned {rows.Count} rows");
 
             foreach (var row in rows)
             {
@@ -383,7 +491,7 @@ public sealed class ConversationSearchService : IDisposable
         catch (Exception ex)
         {
             AutomatonDebug.Log(AutomatonDebug.DEBUG_WARNING,
-                $"[ConversationSearchService] FTS search failed for '{query}': {ex.Message}");
+                $"[ConversationSearchService] FTS search on {tableName} failed for '{query}': {ex.Message}");
         }
 
         return results;
@@ -394,7 +502,8 @@ public sealed class ConversationSearchService : IDisposable
         string query,
         int maxResults,
         string? projectId,
-        IEnumerable<ConversationSearchResult> existingResults)
+        IEnumerable<ConversationSearchResult> existingResults,
+        string tableName)
     {
         var results = new List<ConversationSearchResult>();
         var excludedConversationIds = existingResults
@@ -402,7 +511,7 @@ public sealed class ConversationSearchService : IDisposable
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .ToHashSet(StringComparer.Ordinal);
 
-        var sql = @"
+        var sql = $@"
             SELECT
                 ConversationId,
                 SessionId,
@@ -411,7 +520,7 @@ public sealed class ConversationSearchService : IDisposable
                 Role,
                 Content,
                 Timestamp
-            FROM ConversationSearch
+            FROM {tableName}
             WHERE instr(lower(Content), lower(@Query)) > 0";
 
         if (!string.IsNullOrEmpty(projectId))
@@ -433,7 +542,7 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
-            $"[ConversationSearchService] Executing literal fallback search: query='{query}', projectId='{projectId ?? "null"}'");
+            $"[ConversationSearchService] Executing literal fallback search on {tableName}: query='{query}', projectId='{projectId ?? "null"}'");
 
         var rows = db.Query(sql, parameters.ToArray());
         foreach (var row in rows)
@@ -616,7 +725,7 @@ public sealed class ConversationSearchService : IDisposable
 
                     if (state != null)
                     {
-                        IndexConversationLocked(state);
+                        IndexConversationLocked(state, dream: false);
                     }
                 }
                 catch (Exception ex)
@@ -677,4 +786,19 @@ public class ConversationSearchResult
     public string Timestamp { get; set; } = string.Empty;
     public double Rank { get; set; }
     public string Snippet { get; set; } = string.Empty;
+
+    /// <summary>
+    /// "chat" or "dream" — which pool this result came from.
+    /// </summary>
+    public string Source { get; set; } = "chat";
+}
+
+/// <summary>
+/// Which conversation pool the remember/Search call should query.
+/// </summary>
+public enum SearchSource
+{
+    Chats = 0,
+    Dreams = 1,
+    Both = 2
 }

@@ -68,6 +68,42 @@ public partial class MainWindowViewModel
             _suppressAutomationToggleChange = false;
         }
 
+        private void SetActiveThreadDreamToggle(bool value)
+        {
+            _suppressDreamToggleChange = true;
+            ActiveThreadDreamEnabled = value;
+            _suppressDreamToggleChange = false;
+        }
+
+        private async Task ApplyDreamStateForActiveThreadAsync(bool showErrors)
+        {
+            if (_activeChatThread == null || _dreamControlService == null)
+            {
+                return;
+            }
+
+            if (_activeChatThread.IsDreamEnabled != ActiveThreadDreamEnabled)
+            {
+                _activeChatThread.IsDreamEnabled = ActiveThreadDreamEnabled;
+            }
+
+            if (ActiveThreadDreamEnabled)
+            {
+                if (!_dreamControlService.GetStatus().IsRunning)
+                {
+                    await ToggleThreadDreamAsync(true);
+                }
+                else
+                {
+                    UpdateDreamLoopTimerState();
+                }
+            }
+            else
+            {
+                await StopDreamForCurrentThreadAsync(showErrors);
+            }
+        }
+
         private bool TryGetProjectThreadForSession(ChatSessionState session, out Project project, out ChatThread thread)
         {
             project = null!;
@@ -319,10 +355,13 @@ public partial class MainWindowViewModel
                 ActiveThreadName = thread.Name;
                 ActiveConversationPath = project.FolderPath;
                 SetActiveThreadAutomationToggle(thread.IsAutomationEnabled);
+                SetActiveThreadDreamToggle(thread.IsDreamEnabled);
                 UpdateSessionStatus(session, $"Thread: {project.Name} / {thread.Name}", session.IsProcessing);
                 UpdateSessionContextUsage(session);
                 await ApplyAutomationStateForActiveThreadAsync(false);
+                await ApplyDreamStateForActiveThreadAsync(false);
                 UpdateAutomationLoopTimerState();
+                UpdateDreamLoopTimerState();
                 AutomatonDebug.Log($"[MainWindowViewModel] Switched to project thread: {project.Name} / {thread.Name}, Messages restored: {session.Messages.Count}");
             }
             finally
@@ -358,6 +397,7 @@ public partial class MainWindowViewModel
             ActiveThreadName = "Start Here";
             ActiveConversationPath = _workingDirectory;
             SetActiveThreadAutomationToggle(false);
+            SetActiveThreadDreamToggle(false);
             SetActiveChatUseRoles(false);
             SetActiveChatShowThinking(false);
             SetActiveChatShowToolCalls(false);
@@ -371,6 +411,7 @@ public partial class MainWindowViewModel
             IsAtBottom = true;
             ShowScrollArrow = false;
             UpdateAutomationLoopTimerState();
+            UpdateDreamLoopTimerState();
             OnPropertyChanged(nameof(Messages));
             OnPropertyChanged(nameof(CurrentSessionScrollOffsetY));
             OnPropertyChanged(nameof(HasOlderMessages));
@@ -636,10 +677,13 @@ public partial class MainWindowViewModel
             ActiveThreadName = thread.Name;
             ActiveConversationPath = project.FolderPath;
             SetActiveThreadAutomationToggle(thread.IsAutomationEnabled);
+            SetActiveThreadDreamToggle(thread.IsDreamEnabled);
             UpdateSessionStatus(session, $"Thread: {project.Name} / {thread.Name}", session.IsProcessing);
             UpdateSessionContextUsage(session);
             await ApplyAutomationStateForActiveThreadAsync(false);
+            await ApplyDreamStateForActiveThreadAsync(false);
             UpdateAutomationLoopTimerState();
+            UpdateDreamLoopTimerState();
         }
 
         private async Task ReloadWorkspaceChatFromDiskAsync()
@@ -665,9 +709,11 @@ public partial class MainWindowViewModel
             ActiveThreadName = "Default Session";
             ActiveConversationPath = _workingDirectory;
             SetActiveThreadAutomationToggle(false);
+            SetActiveThreadDreamToggle(false);
             UpdateSessionStatus(session, "Workspace Chat", session.IsProcessing);
             UpdateSessionContextUsage(session);
             UpdateAutomationLoopTimerState();
+            UpdateDreamLoopTimerState();
         }
 
         private void ResetLocalSessionForReload(ChatSessionState session, Project? project = null)

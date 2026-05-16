@@ -15,4 +15,10 @@ public class RememberToolParameters
     /// Optional maximum number of results to return. Defaults to 10.
     /// </summary>
     public int? MaxResults { get; set; }
+
+    /// <summary>
+    /// Which conversation pool to search: "chats" (default), "dreams" (curated mirrors only),
+    /// or "both" (chats first, then dreams up to the result limit).
+    /// </summary>
+    public string? Source { get; set; }
 }

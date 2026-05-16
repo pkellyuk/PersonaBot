@@ -238,6 +238,7 @@ public partial class ProjectsViewModel : ViewModelBase
                     var threadName = threadRow["Name"] as string;
                     var stateFilePath = threadRow["StateFilePath"] as string;
                     var isAutomationEnabled = threadRow["IsAutomationEnabled"] != null && Convert.ToInt32(threadRow["IsAutomationEnabled"]) == 1;
+                    var isDreamEnabled = threadRow.TryGetValue("IsDreamEnabled", out var dreamValue) && dreamValue != null && Convert.ToInt32(dreamValue) == 1;
                     var createdAt = DateTime.TryParse(threadRow["CreatedAt"] as string, out var ca) ? ca : DateTime.UtcNow;
                     var lastModifiedAt = DateTime.TryParse(threadRow["LastModifiedAt"] as string, out var lma) ? lma : DateTime.UtcNow;
 
@@ -258,6 +259,7 @@ public partial class ProjectsViewModel : ViewModelBase
                         Name = threadName ?? "New Chat",
                         StateFilePath = stateFilePath ?? CreateThreadStateFilePath(projectId, threadId),
                         IsAutomationEnabled = isAutomationEnabled,
+                        IsDreamEnabled = isDreamEnabled,
                         CreatedAt = createdAt,
                         LastModifiedAt = lastModifiedAt
                     };
@@ -358,7 +360,8 @@ public partial class ProjectsViewModel : ViewModelBase
                             thread.StateFilePath,
                             thread.IsAutomationEnabled,
                             thread.CreatedAt,
-                            thread.LastModifiedAt);
+                            thread.LastModifiedAt,
+                            thread.IsDreamEnabled);
                     }
                 }
             });
@@ -728,7 +731,8 @@ public partial class ProjectsViewModel : ViewModelBase
                     thread.StateFilePath,
                     thread.IsAutomationEnabled,
                     thread.CreatedAt,
-                    thread.LastModifiedAt));
+                    thread.LastModifiedAt,
+                    thread.IsDreamEnabled));
             }
 
             snapshots.Add(new ProjectPersistenceSnapshot(
@@ -815,7 +819,8 @@ public partial class ProjectsViewModel : ViewModelBase
         string StateFilePath,
         bool IsAutomationEnabled,
         DateTime CreatedAt,
-        DateTime LastModifiedAt);
+        DateTime LastModifiedAt,
+        bool IsDreamEnabled);
 
     private sealed record ProjectPersistenceSnapshot(
         string Id,

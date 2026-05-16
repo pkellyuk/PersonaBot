@@ -77,6 +77,12 @@
                                           OnContent="Auto"
                                           OffContent="Manual"
                                           Margin="0,0,0,0"/>
+                            <ToggleSwitch IsChecked="{Binding ActiveThreadDreamEnabled}"
+                                          IsVisible="{Binding IsProjectThreadActive}"
+                                          OnContent="Dream"
+                                          OffContent="Awake"
+                                          Margin="0,0,0,0"
+                                          ToolTip.Tip="When on, the LLM iterates over past conversations and writes curated dream mirrors."/>
                             <StackPanel Spacing="4"
                                         Margin="0,2,0,0">
                                 <CheckBox Content="Use Roles"

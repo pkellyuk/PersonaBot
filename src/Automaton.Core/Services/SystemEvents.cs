@@ -11,6 +11,7 @@ public static class SystemEvents
     private static readonly object _lock = new();
     private static event Action<ConversationState>? _onConversationSaved;
     private static event Action<ConversationSavedEventInfo>? _onConversationSavedDetailed;
+    private static event Action<ConversationState>? _onDreamConversationSaved;
     private static event Action<ConversationStreamingEventInfo>? _onConversationStreamingUpdated;
     private static event Action<ConversationGenerationStatusEventInfo>? _onConversationGenerationStatusChanged;
     private static event Action? _onProjectTreeChanged;
@@ -38,6 +39,30 @@ public static class SystemEvents
             lock (_lock)
             {
                 _onConversationSaved -= value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Event raised when a dream mirror conversation is written.
+    /// Subscribe to this to index dream mirrors into the dream FTS table.
+    /// </summary>
+    public static event Action<ConversationState>? OnDreamConversationSaved
+    {
+        add
+        {
+            AutomatonDebug.Log("SystemEvents: OnDreamConversationSaved event handler added");
+            lock (_lock)
+            {
+                _onDreamConversationSaved += value;
+            }
+        }
+        remove
+        {
+            AutomatonDebug.Log("SystemEvents: OnDreamConversationSaved event handler removed");
+            lock (_lock)
+            {
+                _onDreamConversationSaved -= value;
             }
         }
     }
@@ -186,6 +211,27 @@ public static class SystemEvents
         handlers?.Invoke(state);
         detailedHandlers?.Invoke(new ConversationSavedEventInfo(stateId, state));
         AutomatonDebug.Log("SystemEvents.RaiseConversationSaved(stateId): Exiting");
+    }
+
+    /// <summary>
+    /// Raises the OnDreamConversationSaved event.
+    /// Called by DreamPersistenceService after a successful dream mirror write.
+    /// </summary>
+    internal static void RaiseDreamConversationSaved(ConversationState state)
+    {
+        if (state == null)
+        {
+            throw new ArgumentNullException(nameof(state));
+        }
+
+        AutomatonDebug.Log($"SystemEvents.RaiseDreamConversationSaved: Entry - state.SessionId={state.SessionId}");
+        Action<ConversationState>? handlers;
+        lock (_lock)
+        {
+            handlers = _onDreamConversationSaved;
+        }
+        handlers?.Invoke(state);
+        AutomatonDebug.Log("SystemEvents.RaiseDreamConversationSaved: Exiting");
     }
 
     internal static void RaiseConversationStreamingUpdated(ConversationStreamingEventInfo info)

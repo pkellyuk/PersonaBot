@@ -169,6 +169,9 @@ public class Application
         services.AddSingleton<ITool, RememberGlobalTool>();
         services.AddSingleton<ITool, GetConversationTool>();
         services.AddSingleton<ITool, RebuildSearchIndexTool>();
+        services.AddSingleton<ITool, DreamWriteTool>();
+        services.AddSingleton<ITool, DreamReadTool>();
+        services.AddSingleton<ITool, DreamListTool>();
 
         // WebView tools (using Carbonyl/Chrome headless)
         services.AddSingleton<CarbonylWebViewService>();

@@ -67,9 +67,11 @@ public partial class MainWindowViewModel
         ActiveThreadName = "Default Session";
         ActiveConversationPath = _workingDirectory;
         SetActiveThreadAutomationToggle(false);
+        SetActiveThreadDreamToggle(false);
         UpdateSessionStatus(session, "Workspace Chat", session.IsProcessing);
         UpdateSessionContextUsage(session);
         UpdateAutomationLoopTimerState();
+        UpdateDreamLoopTimerState();
     }
 
 }

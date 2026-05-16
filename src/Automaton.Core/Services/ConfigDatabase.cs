@@ -256,6 +256,7 @@ public sealed class ConfigDatabase : IDisposable
                 Name TEXT NOT NULL,
                 StateFilePath TEXT NOT NULL,
                 IsAutomationEnabled INTEGER NOT NULL DEFAULT 0,
+                IsDreamEnabled INTEGER NOT NULL DEFAULT 0,
                 CreatedAt TEXT NOT NULL,
                 LastModifiedAt TEXT NOT NULL
             );
@@ -355,6 +356,93 @@ public sealed class ConfigDatabase : IDisposable
             CREATE UNIQUE INDEX IF NOT EXISTS idx_conversation_messages_unique ON ConversationMessages(StateId, MessageId);
         ";
         messagesCommand.ExecuteNonQuery();
+
+        EnsureThreadsDreamColumn(connection);
+        EnsureDreamSchema(connection);
+    }
+
+    private static void EnsureThreadsDreamColumn(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("ConfigDatabase.EnsureThreadsDreamColumn: Entry");
+
+        var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA table_info(Threads);";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                existingColumns.Add(reader.GetString(1));
+            }
+        }
+
+        if (existingColumns.Contains("IsDreamEnabled"))
+        {
+            AutomatonDebug.Log("ConfigDatabase.EnsureThreadsDreamColumn: Exit - column already present");
+            return;
+        }
+
+        using var alterCommand = connection.CreateCommand();
+        alterCommand.CommandText = "ALTER TABLE Threads ADD COLUMN IsDreamEnabled INTEGER NOT NULL DEFAULT 0;";
+        alterCommand.ExecuteNonQuery();
+
+        AutomatonDebug.Log("ConfigDatabase.EnsureThreadsDreamColumn: Exit - column added");
+    }
+
+    private static void EnsureDreamSchema(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("ConfigDatabase.EnsureDreamSchema: Entry");
+
+        // DreamConversationState mirrors ConversationState column-for-column.
+        // Mirror rows are keyed on the source conversation's SessionId by the caller (DreamPersistenceService).
+        using var stateCommand = connection.CreateCommand();
+        stateCommand.CommandText = @"
+            CREATE TABLE IF NOT EXISTS DreamConversationState (
+                Id TEXT PRIMARY KEY,
+                ProjectId TEXT,
+                ThreadId TEXT,
+                State TEXT NOT NULL,
+                SessionId TEXT,
+                Agent TEXT,
+                Directory TEXT,
+                Worktree TEXT,
+                UseRolesEnabled INTEGER DEFAULT 0,
+                ShowThinkingEnabled INTEGER DEFAULT 1,
+                ShowToolCallsEnabled INTEGER DEFAULT 1,
+                CollapseThinkingEnabled INTEGER DEFAULT 0,
+                CollapseToolCallsEnabled INTEGER DEFAULT 0,
+                SelectedProviderKey TEXT,
+                SelectedModelId TEXT,
+                CompressionSettings TEXT,
+                Revision INTEGER DEFAULT 0,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+        ";
+        stateCommand.ExecuteNonQuery();
+
+        // DreamConversationMessages mirrors ConversationMessages column-for-column.
+        using var messagesCommand = connection.CreateCommand();
+        messagesCommand.CommandText = @"
+            CREATE TABLE IF NOT EXISTS DreamConversationMessages (
+                Id TEXT PRIMARY KEY,
+                StateId TEXT NOT NULL,
+                MessageIndex INTEGER NOT NULL,
+                MessageId TEXT NOT NULL,
+                Role TEXT NOT NULL,
+                Content TEXT,
+                Parts TEXT,
+                CreatedAt TEXT NOT NULL,
+                FOREIGN KEY (StateId) REFERENCES DreamConversationState(Id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_dream_messages_stateid ON DreamConversationMessages(StateId);
+            CREATE INDEX IF NOT EXISTS idx_dream_messages_index ON DreamConversationMessages(StateId, MessageIndex);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_dream_messages_unique ON DreamConversationMessages(StateId, MessageId);
+        ";
+        messagesCommand.ExecuteNonQuery();
+
+        AutomatonDebug.Log("ConfigDatabase.EnsureDreamSchema: Exit");
     }
 
     /// <summary>
@@ -479,24 +567,29 @@ public sealed class ConfigDatabase : IDisposable
     /// <summary>
     /// Saves or updates a thread.
     /// </summary>
-    public void SaveThread(string id, string projectId, string name, string stateFilePath, bool isAutomationEnabled, DateTime createdAt, DateTime lastModifiedAt)
+    public void SaveThread(string id, string projectId, string name, string stateFilePath, bool isAutomationEnabled, DateTime createdAt, DateTime lastModifiedAt, bool isDreamEnabled = false)
     {
-        var now = DateTime.UtcNow.ToString("O");
+        AutomatonDebug.Log($"ConfigDatabase.SaveThread: Entry - id={id}, projectId={projectId}, name={name}, isAutomationEnabled={isAutomationEnabled}, isDreamEnabled={isDreamEnabled}");
+
         Execute(@"
-            INSERT INTO Threads (Id, ProjectId, Name, StateFilePath, IsAutomationEnabled, CreatedAt, LastModifiedAt)
-            VALUES (@Id, @ProjectId, @Name, @StateFilePath, @IsAutomationEnabled, @CreatedAt, @LastModifiedAt)
+            INSERT INTO Threads (Id, ProjectId, Name, StateFilePath, IsAutomationEnabled, IsDreamEnabled, CreatedAt, LastModifiedAt)
+            VALUES (@Id, @ProjectId, @Name, @StateFilePath, @IsAutomationEnabled, @IsDreamEnabled, @CreatedAt, @LastModifiedAt)
             ON CONFLICT(Id) DO UPDATE SET
                 Name = @Name,
                 StateFilePath = @StateFilePath,
                 IsAutomationEnabled = @IsAutomationEnabled,
+                IsDreamEnabled = @IsDreamEnabled,
                 LastModifiedAt = @LastModifiedAt",
             new SqliteParameter("@Id", id),
             new SqliteParameter("@ProjectId", projectId),
             new SqliteParameter("@Name", name),
             new SqliteParameter("@StateFilePath", stateFilePath),
             new SqliteParameter("@IsAutomationEnabled", isAutomationEnabled ? 1 : 0),
+            new SqliteParameter("@IsDreamEnabled", isDreamEnabled ? 1 : 0),
             new SqliteParameter("@CreatedAt", createdAt.ToString("O")),
             new SqliteParameter("@LastModifiedAt", lastModifiedAt.ToString("O")));
+
+        AutomatonDebug.Log("ConfigDatabase.SaveThread: Exit");
     }
 
     /// <summary>

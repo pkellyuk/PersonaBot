@@ -539,6 +539,10 @@ public partial class MainWindowViewModel
         if (!triggered && ReferenceEquals(session, _currentChatSession))
             await TryInjectAutomatonPromptAsync();
 
+        // ── dream prompt injection (mutex with Auto so at most one fires) ──
+        if (!triggered && ReferenceEquals(session, _currentChatSession))
+            await TryInjectDreamPromptAsync();
+
         // ── process queued messages ──
         if (!triggered)
             await ProcessQueueAfterCompletionAsync(session);

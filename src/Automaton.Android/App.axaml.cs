@@ -283,6 +283,9 @@ public partial class App : Application
         // Conversation search tools
         services.AddSingleton<ITool, RememberTool>();
         services.AddSingleton<ITool, RebuildSearchIndexTool>();
+        services.AddSingleton<ITool, DreamWriteTool>();
+        services.AddSingleton<ITool, DreamReadTool>();
+        services.AddSingleton<ITool, DreamListTool>();
         // UI tools require IRuntimeUiService (CLI terminal UI feature)
         // services.AddSingleton<ITool, UiTreeGetTool>();
         // services.AddSingleton<ITool, UiWidgetCreateTool>();
@@ -336,6 +339,7 @@ public partial class App : Application
                 workingDirectory));
         // Register AutomatonControlService for autonomous mode support
         services.AddSingleton<IAutomatonControlService, AutomatonLoopService>();
+        services.AddSingleton<IDreamControlService, DreamLoopService>();
         services.AddSingleton<RemoteSessionService>(provider =>
             new RemoteSessionService(
                 provider.GetRequiredService<DeviceIdentityService>(),

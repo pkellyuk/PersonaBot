@@ -77,6 +77,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private IToolRegistry? _toolRegistry;
     private ToolContext? _context;
     private IAutomatonControlService? _automatonControlService;
+    private IDreamControlService? _dreamControlService;
     private AsyncRelayCommand? _sendMessageCommand;
     private RelayCommand? _stopGenerationCommand;
     private RelayCommand<string>? _cancelQueuedInputCommand;
@@ -86,6 +87,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private Project? _activeProject;
     private ChatThread? _activeChatThread;
     private bool _suppressAutomationToggleChange;
+    private bool _suppressDreamToggleChange;
     private bool _suppressUseRolesToggleChange;
     private bool _suppressTruncateToolResultsChange;
     private bool _suppressShowThinkingChange;
@@ -123,6 +125,8 @@ public partial class MainWindowViewModel : ViewModelBase
     private int _remoteFullRefreshInFlight;
     private int _suppressProjectMenuSelectionRestore;
     private readonly DispatcherTimer _automationLoopTimer = new();
+    private readonly DispatcherTimer _dreamLoopTimer = new();
+    private int _dreamTimerTickInFlight;
     private double _lastExpandedSidebarWidth = 220;
     private readonly Dictionary<string, ChatSessionState> _chatSessions = new();
     private ChatSessionState? _currentChatSession;
@@ -252,6 +256,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
     [ObservableProperty]
     private bool _activeThreadAutomationEnabled;
+
+    [ObservableProperty]
+    private bool _activeThreadDreamEnabled;
 
     [ObservableProperty]
     private bool _activeChatUseRoles;
@@ -851,6 +858,7 @@ public partial class MainWindowViewModel : ViewModelBase
             SystemEvents.OnRemoteThreadRemoved += OnRemoteThreadRemoved;
             RebuildDevicesMenu();
             InitializeAutomationLoopTimer();
+            InitializeDreamLoopTimer();
             InitializeUiStateAsync().FireAndForget();
 
             // Initialize screen viewing services
@@ -917,6 +925,54 @@ public partial class MainWindowViewModel : ViewModelBase
             && ActiveThreadAutomationEnabled
             && _activeChatThread != null
             && _currentChatSession != null;
+    }
+
+    private bool ShouldKeepDreamLoopTimerRunning()
+    {
+        if (_dreamControlService?.GetStatus().IsRunning != true)
+        {
+            return false;
+        }
+
+        return IsProjectThreadActive
+            && ActiveThreadDreamEnabled
+            && _activeChatThread != null
+            && _currentChatSession != null;
+    }
+
+    private async void OnDreamLoopTimerTick(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _dreamTimerTickInFlight, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!ShouldKeepDreamLoopTimerRunning())
+            {
+                UpdateDreamLoopTimerState();
+                return;
+            }
+
+            var session = _currentChatSession;
+            if (session == null || _dreamControlService == null)
+            {
+                return;
+            }
+
+            var delay = _dreamControlService.GetDelayUntilNextIteration(session.Context.Directory, DateTimeOffset.UtcNow);
+            if (delay == null || delay > TimeSpan.Zero)
+            {
+                return;
+            }
+
+            await TryInjectDreamPromptAsync();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _dreamTimerTickInFlight, 0);
+        }
     }
 
     private void InitializeTextToSpeechService(Services.AppSettings settings)
@@ -1820,8 +1876,38 @@ public partial class MainWindowViewModel : ViewModelBase
             return;
         }
 
+        // Auto and Dream are mutually exclusive — only one prompt-injection loop can drive a chat.
+        if (value && ActiveThreadDreamEnabled)
+        {
+            SetActiveThreadDreamToggle(false);
+            ToggleThreadDreamAsync(false).FireAndForget();
+        }
+
         _activeChatThread.IsAutomationEnabled = value;
         ToggleThreadAutomationAsync(value).FireAndForget();
+    }
+
+    partial void OnActiveThreadDreamEnabledChanged(bool value)
+    {
+        if (_suppressDreamToggleChange)
+        {
+            return;
+        }
+
+        if (_activeChatThread == null)
+        {
+            return;
+        }
+
+        // Auto and Dream are mutually exclusive.
+        if (value && ActiveThreadAutomationEnabled)
+        {
+            SetActiveThreadAutomationToggle(false);
+            ToggleThreadAutomationAsync(false).FireAndForget();
+        }
+
+        _activeChatThread.IsDreamEnabled = value;
+        ToggleThreadDreamAsync(value).FireAndForget();
     }
 
     partial void OnActiveChatUseRolesChanged(bool value)

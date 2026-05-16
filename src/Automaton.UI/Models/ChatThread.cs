@@ -26,6 +26,9 @@ public partial class ChatThread : ObservableObject
     [ObservableProperty]
     private bool _isAutomationEnabled;
 
+    [ObservableProperty]
+    private bool _isDreamEnabled;
+
     /// <summary>
     /// Creates a new chat thread with a default name based on timestamp
     /// </summary>

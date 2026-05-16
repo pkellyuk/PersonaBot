@@ -37,7 +37,11 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 Description = "Optional maximum number of results to return. Defaults to 10.",
                 Minimum = 1,
                 Maximum = 50
-            }
+            },
+            ["source"] = Property("string",
+                "Which conversation pool to search: 'chats' (default — raw chat history), " +
+                "'dreams' (curated dream mirrors only), or 'both'. Each result is tagged [chat] or [dream].",
+                new List<string> { "chats", "dreams", "both" })
         },
         new List<string> { "query" });
 
@@ -47,8 +51,8 @@ public class RememberTool : BaseTool<RememberToolParameters>
         {
             throw new ArgumentNullException(nameof(parameters));
         }
-        
-        AutomatonDebug.Log($"RememberTool.ExecuteInternalAsync: Entry - query={parameters.Query?.Substring(0, Math.Min(50, parameters.Query?.Length ?? 0))}...");
+
+        AutomatonDebug.Log($"RememberTool.ExecuteInternalAsync: Entry - query={parameters.Query?.Substring(0, Math.Min(50, parameters.Query?.Length ?? 0))}..., source={parameters.Source ?? "chats"}");
         if (string.IsNullOrWhiteSpace(parameters.Query))
         {
             throw new ArgumentException("query is required and cannot be empty");
@@ -56,16 +60,17 @@ public class RememberTool : BaseTool<RememberToolParameters>
 
         var searchService = ConversationSearchService.Instance;
         var maxResults = parameters.MaxResults ?? 10;
-        
+        var source = ParseSearchSource(parameters.Source);
+
         // Use ProjectPath instead of ProjectId because the FTS index stores the working directory path,
         // not the project UUID. This matches how ConversationPersistenceService stores conversations.
         var projectFilter = context.ProjectPath ?? context.ProjectId;
 
         // DEBUG: Log the search parameters
-        AutomatonDebug.Log($"RememberTool: Search - query='{parameters.Query}', maxResults={maxResults}, projectFilter='{projectFilter ?? "null"}'");
+        AutomatonDebug.Log($"RememberTool: Search - query='{parameters.Query}', maxResults={maxResults}, projectFilter='{projectFilter ?? "null"}', source={source}");
 
         // Perform the search with project filter (can be null for workspace-level chat)
-        var results = searchService.Search(parameters.Query, maxResults, projectFilter);
+        var results = searchService.Search(parameters.Query, maxResults, projectFilter, source);
         
         // DEBUG: Log the result count
         AutomatonDebug.Log($"RememberTool: Search returned {results.Count} results");
@@ -91,14 +96,14 @@ public class RememberTool : BaseTool<RememberToolParameters>
             for (int i = 0; i < results.Count; i++)
             {
                 var result = results[i];
-                output.AppendLine($"--- Result {i + 1} ---");
+                output.AppendLine($"--- Result {i + 1} [{result.Source}] ---");
                 output.AppendLine($"Conversation: {result.ConversationId}");
 
                 if (!string.IsNullOrEmpty(result.ProjectId))
                 {
                     output.AppendLine($"Project: {result.ProjectId}");
                 }
-                
+
                 output.AppendLine($"Role: {result.Role}");
                 output.AppendLine($"Relevance: {FormatRelevance(result.Rank)}");
                 output.AppendLine();
@@ -139,7 +144,8 @@ public class RememberTool : BaseTool<RememberToolParameters>
                     conversationId = r.ConversationId,
                     snippet = r.Snippet,
                     role = r.Role,
-                    rank = r.Rank
+                    rank = r.Rank,
+                    source = r.Source
                 }).ToList()
             }
         });
@@ -156,6 +162,25 @@ public class RememberTool : BaseTool<RememberToolParameters>
         if (rank > -5) return "High";
         if (rank > -10) return "Medium";
         return "Low";
+    }
+
+    /// <summary>
+    /// Parses the user-supplied source string into a SearchSource enum value.
+    /// Defaults to Chats for backward compatibility.
+    /// </summary>
+    internal static SearchSource ParseSearchSource(string? source)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return SearchSource.Chats;
+        }
+
+        return source.Trim().ToLowerInvariant() switch
+        {
+            "dreams" or "dream" => SearchSource.Dreams,
+            "both" or "all" => SearchSource.Both,
+            _ => SearchSource.Chats
+        };
     }
 }
 
@@ -243,7 +268,10 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                 Description = "Optional maximum number of results to return. Defaults to 10.",
                 Minimum = 1,
                 Maximum = 50
-            }
+            },
+            ["source"] = Property("string",
+                "Which conversation pool to search globally: 'chats' (default), 'dreams', or 'both'.",
+                new List<string> { "chats", "dreams", "both" })
         },
         new List<string> { "query" });
 
@@ -256,9 +284,12 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
 
         var searchService = ConversationSearchService.Instance;
         var maxResults = parameters.MaxResults ?? 10;
+        var source = RememberTool.ParseSearchSource(parameters.Source);
+
+        AutomatonDebug.Log($"RememberGlobalTool: Search - query='{parameters.Query}', maxResults={maxResults}, source={source}");
 
         // Search without project filter for global results
-        var results = searchService.Search(parameters.Query, maxResults, projectId: null);
+        var results = searchService.Search(parameters.Query, maxResults, projectId: null, source);
 
         // Format the results
         var output = new StringBuilder();
@@ -280,7 +311,7 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
             for (int i = 0; i < results.Count; i++)
             {
                 var result = results[i];
-                output.AppendLine($"--- Result {i + 1} ---");
+                output.AppendLine($"--- Result {i + 1} [{result.Source}] ---");
                 output.AppendLine($"Conversation: {result.ConversationId}");
 
                 if (!string.IsNullOrEmpty(result.ProjectId))
@@ -328,7 +359,8 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                     projectId = r.ProjectId,
                     snippet = r.Snippet,
                     role = r.Role,
-                    rank = r.Rank
+                    rank = r.Rank,
+                    source = r.Source
                 }).ToList()
             }
         });
@@ -349,6 +381,11 @@ public class RememberGlobalToolParameters
     /// Optional maximum number of results to return.
     /// </summary>
     public int? MaxResults { get; set; }
+
+    /// <summary>
+    /// Which conversation pool to search: "chats" (default), "dreams", or "both".
+    /// </summary>
+    public string? Source { get; set; }
 }
 
 /// <summary>

@@ -51,6 +51,26 @@ public partial class MainWindowViewModel
 
                 if (enable)
                 {
+                    // Sticky-mark this chat so it never shows up as a curation candidate
+                    // in remember(source="chats"). A dream chat is dream-loop scaffolding,
+                    // not meaningful conversation content. Once marked, stays marked even
+                    // if Dream is later toggled off — the injected prompts remain in history.
+                    if (!string.IsNullOrWhiteSpace(_activeChatThread.StateFilePath))
+                    {
+                        try
+                        {
+                            var dreamChatPersistence = new Core.Services.ConversationPersistenceService(
+                                _activeChatThread.StateFilePath,
+                                _activeProject?.FolderPath);
+                            dreamChatPersistence.MarkExcludedFromDream();
+                            AutomatonDebug.Log($"MainWindowViewModel.ToggleThreadDreamAsync: Marked stateId={_activeChatThread.StateFilePath} ExcludeFromDream=1");
+                        }
+                        catch (Exception ex)
+                        {
+                            AutomatonDebug.LogError($"MainWindowViewModel.ToggleThreadDreamAsync: MarkExcludedFromDream failed - {ex.Message}");
+                        }
+                    }
+
                     UpdateDreamLoopTimerState();
                     await TryInjectDreamPromptAsync();
                 }

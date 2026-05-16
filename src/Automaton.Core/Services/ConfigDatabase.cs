@@ -131,12 +131,28 @@ public sealed class ConfigDatabase : IDisposable
         return (T)Convert.ChangeType(scalarResult, typeof(T));
     }
 
-    private void ExecuteInTransaction(Action<SqliteConnection, SqliteTransaction> action)
+    internal void ExecuteInTransaction(Action<SqliteConnection, SqliteTransaction> action)
     {
         using var connection = CreateOpenConnection();
         using var transaction = connection.BeginTransaction();
         action(connection, transaction);
         transaction.Commit();
+    }
+
+    /// <summary>
+    /// Runs <paramref name="sql"/> against the given open connection inside the given
+    /// transaction. Used by services that need to chain multiple statements atomically
+    /// on the same connection — e.g. the FK-sensitive parent/child rename in
+    /// ConversationPersistenceService.ArchiveAndClearState.
+    /// </summary>
+    internal static int ExecuteOnConnection(SqliteConnection connection, SqliteTransaction transaction, string sql, params SqliteParameter[] parameters)
+    {
+        return ExecuteNonQuery(connection, transaction, sql, parameters);
+    }
+
+    internal static List<Dictionary<string, object?>> QueryOnConnection(SqliteConnection connection, SqliteTransaction transaction, string sql, params SqliteParameter[] parameters)
+    {
+        return ExecuteQuery(connection, transaction, sql, parameters);
     }
 
     private static void CreateTables(SqliteConnection connection)
@@ -329,7 +345,12 @@ public sealed class ConfigDatabase : IDisposable
             ("IsArchived", "INTEGER NOT NULL DEFAULT 0"),
             ("ArchivedAt", "TEXT"),
             ("ArchivedReason", "TEXT"),
-            ("ArchivedFromId", "TEXT")
+            ("ArchivedFromId", "TEXT"),
+            // Sticky flag: any chat that has ever had Dream mode toggled on is excluded
+            // from `remember(source="chats")` results. Dream chats accumulate dream-prompt
+            // injections, dream tool calls, and mirror-write traffic — none of which is
+            // meaningful conversation content for future curation. Set once, never cleared.
+            ("ExcludeFromDream", "INTEGER NOT NULL DEFAULT 0")
         };
 
         foreach (var (name, definition) in columnsToAdd)

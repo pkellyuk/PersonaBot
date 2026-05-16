@@ -551,50 +551,64 @@ public class ConversationPersistenceService
             var db = ConfigDatabase.Instance;
             var now = DateTime.UtcNow.ToString("O");
 
-            // If there's no row to archive, exit cleanly.
-            var existing = db.Query("SELECT Id FROM ConversationState WHERE Id = @Id",
-                new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId)).FirstOrDefault();
-            if (existing == null)
+            // The ConversationMessages → ConversationState foreign key is
+            // ON DELETE CASCADE (no ON UPDATE CASCADE). Renaming the parent's Id
+            // would orphan the children mid-statement, and `PRAGMA foreign_keys=OFF`
+            // doesn't help us here because ConfigDatabase.Execute opens a fresh
+            // connection per call and every fresh connection re-enables FK in
+            // CreateOpenConnection.
+            //
+            // Safe sequence inside one transaction on one connection:
+            //   1. INSERT a new state row at archiveId, copying every column from
+            //      the original row, with IsArchived/ArchivedAt/ArchivedReason set.
+            //   2. UPDATE ConversationMessages.StateId from originalId -> archiveId.
+            //   3. DELETE the original parent row. Its children no longer reference
+            //      it (step 2) so the ON DELETE CASCADE has nothing to remove.
+            db.ExecuteInTransaction((connection, transaction) =>
             {
-                AutomatonDebug.Log("ConversationPersistenceService.ArchiveAndClearState: Exit - no existing state row");
-                return string.Empty;
-            }
+                var existingRows = ConfigDatabase.QueryOnConnection(connection, transaction,
+                    "SELECT * FROM ConversationState WHERE Id = @Id",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId));
 
-            // ON DELETE CASCADE on ConversationMessages.StateId means we must rename the
-            // child rows BEFORE renaming the parent — otherwise the FK reference is briefly
-            // dangling. SQLite enforces FK at statement-end with PRAGMA foreign_keys=ON,
-            // so the safe order is: insert a placeholder parent at the new Id, repoint
-            // children, delete the old parent (no cascade because children no longer
-            // reference it). Simpler approach: temporarily disable foreign keys for the
-            // rename. We use the latter — it's atomic and keeps the original row intact.
-            db.Execute("PRAGMA foreign_keys=OFF");
-            try
-            {
-                db.Execute(@"
-                    UPDATE ConversationState
-                    SET Id = @ArchiveId,
-                        IsArchived = 1,
-                        ArchivedAt = @ArchivedAt,
-                        ArchivedReason = @Reason,
-                        ArchivedFromId = @OriginalId,
-                        UpdatedAt = @ArchivedAt
-                    WHERE Id = @OriginalId",
+                if (existingRows.Count == 0)
+                {
+                    AutomatonDebug.Log("ConversationPersistenceService.ArchiveAndClearState: no existing state row, nothing to archive");
+                    return;
+                }
+
+                var existing = existingRows[0];
+
+                // Build column→value pairs from the source row, overlaying the
+                // archive metadata. The column list is enumerated dynamically so
+                // future schema additions don't break this code path.
+                var copy = new Dictionary<string, object?>(existing, StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Id"] = archiveId,
+                    ["IsArchived"] = 1,
+                    ["ArchivedAt"] = now,
+                    ["ArchivedReason"] = reason,
+                    ["ArchivedFromId"] = _stateId,
+                    ["UpdatedAt"] = now
+                };
+
+                var columns = copy.Keys.ToList();
+                var insertSql = $"INSERT INTO ConversationState ({string.Join(", ", columns)}) " +
+                                $"VALUES ({string.Join(", ", columns.Select((_, i) => "@p" + i))})";
+                var insertParams = columns
+                    .Select((c, i) => new Microsoft.Data.Sqlite.SqliteParameter("@p" + i, copy[c] ?? DBNull.Value))
+                    .ToArray();
+
+                ConfigDatabase.ExecuteOnConnection(connection, transaction, insertSql, insertParams);
+
+                ConfigDatabase.ExecuteOnConnection(connection, transaction,
+                    "UPDATE ConversationMessages SET StateId = @ArchiveId WHERE StateId = @OriginalId",
                     new Microsoft.Data.Sqlite.SqliteParameter("@ArchiveId", archiveId),
-                    new Microsoft.Data.Sqlite.SqliteParameter("@ArchivedAt", now),
-                    new Microsoft.Data.Sqlite.SqliteParameter("@Reason", reason),
                     new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
 
-                db.Execute(@"
-                    UPDATE ConversationMessages
-                    SET StateId = @ArchiveId
-                    WHERE StateId = @OriginalId",
-                    new Microsoft.Data.Sqlite.SqliteParameter("@ArchiveId", archiveId),
+                ConfigDatabase.ExecuteOnConnection(connection, transaction,
+                    "DELETE FROM ConversationState WHERE Id = @OriginalId",
                     new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
-            }
-            finally
-            {
-                db.Execute("PRAGMA foreign_keys=ON");
-            }
+            });
 
             AutomatonDebug.Log($"ConversationPersistenceService.ArchiveAndClearState: Exit - archived stateId={_stateId} as {archiveId}, reason={reason}");
             return archiveId;
@@ -615,6 +629,38 @@ public class ConversationPersistenceService
     public void ClearState()
     {
         ArchiveAndClearState("cleared");
+    }
+
+    /// <summary>
+    /// Sticky-marks this conversation so it is hidden from <c>remember(source="chats")</c>
+    /// results. Called when the Dream toggle is turned on for a chat — dream chats are
+    /// operational artifacts (dream prompt injections, dream tool calls, mirror writes)
+    /// and should not surface as candidate sources for future curation. Idempotent.
+    /// </summary>
+    public bool MarkExcludedFromDream()
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService.MarkExcludedFromDream: Entry - stateId={_stateId}");
+
+        if (string.IsNullOrWhiteSpace(_stateId))
+        {
+            AutomatonDebug.LogWarning("ConversationPersistenceService.MarkExcludedFromDream: Empty stateId, nothing to mark");
+            return false;
+        }
+
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            var affected = db.Execute(
+                "UPDATE ConversationState SET ExcludeFromDream = 1 WHERE Id = @Id",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId));
+            AutomatonDebug.Log($"ConversationPersistenceService.MarkExcludedFromDream: Exit - rowsAffected={affected}");
+            return affected > 0;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationPersistenceService.MarkExcludedFromDream: Failed - {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>

@@ -502,7 +502,7 @@ public sealed class ConversationSearchService : IDisposable
         var tableName = dream ? "DreamConversationSearch" : "ConversationSearch";
         var sourceTag = dream ? "dream" : "chat";
 
-        var ftsHits = SearchWithFts(db, query, maxResults, projectId, tableName);
+        var ftsHits = SearchWithFts(db, query, maxResults, projectId, tableName, excludeDreamChats: !dream);
         foreach (var hit in ftsHits)
         {
             hit.Source = sourceTag;
@@ -516,7 +516,7 @@ public sealed class ConversationSearchService : IDisposable
         if (ftsHits.Count < maxResults && shouldTryLiteralFallback)
         {
             var remaining = maxResults - ftsHits.Count;
-            var literalHits = SearchWithLiteralSubstring(db, query, remaining, projectId, ftsHits, tableName);
+            var literalHits = SearchWithLiteralSubstring(db, query, remaining, projectId, ftsHits, tableName, excludeDreamChats: !dream);
             foreach (var hit in literalHits)
             {
                 hit.Source = sourceTag;
@@ -528,7 +528,7 @@ public sealed class ConversationSearchService : IDisposable
         }
     }
 
-    private List<ConversationSearchResult> SearchWithFts(ConfigDatabase db, string query, int maxResults, string? projectId, string tableName)
+    private List<ConversationSearchResult> SearchWithFts(ConfigDatabase db, string query, int maxResults, string? projectId, string tableName, bool excludeDreamChats)
     {
         var results = new List<ConversationSearchResult>();
         try
@@ -552,6 +552,18 @@ public sealed class ConversationSearchService : IDisposable
             if (!string.IsNullOrEmpty(projectId))
             {
                 sql += " AND ProjectId = @ProjectId";
+            }
+
+            // Filter out chats marked ExcludeFromDream — these are the dream-driver chats
+            // themselves (full of [DREAM] injections and dream tool traffic) and would
+            // recursively pollute future curation. Only applied when searching the chats
+            // pool; dream mirrors don't carry this flag.
+            if (excludeDreamChats)
+            {
+                sql += $@" AND NOT EXISTS (
+                    SELECT 1 FROM ConversationState cs
+                    WHERE cs.SessionId = {tableName}.ConversationId
+                      AND cs.ExcludeFromDream = 1)";
             }
 
             sql += " ORDER BY Rank LIMIT @Limit";
@@ -594,7 +606,8 @@ public sealed class ConversationSearchService : IDisposable
         int maxResults,
         string? projectId,
         IEnumerable<ConversationSearchResult> existingResults,
-        string tableName)
+        string tableName,
+        bool excludeDreamChats)
     {
         var results = new List<ConversationSearchResult>();
         var excludedConversationIds = existingResults
@@ -617,6 +630,14 @@ public sealed class ConversationSearchService : IDisposable
         if (!string.IsNullOrEmpty(projectId))
         {
             sql += " AND ProjectId = @ProjectId";
+        }
+
+        if (excludeDreamChats)
+        {
+            sql += $@" AND NOT EXISTS (
+                SELECT 1 FROM ConversationState cs
+                WHERE cs.SessionId = {tableName}.ConversationId
+                  AND cs.ExcludeFromDream = 1)";
         }
 
         sql += " ORDER BY Timestamp DESC LIMIT @Limit";

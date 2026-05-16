@@ -48,6 +48,10 @@ public partial class SettingsViewModel : ViewModelBase
                 _settingsService.SaveSystemPromptTemplate(SystemPromptTemplate)));
             CheckSettingsResult(RunSettingsStep("[SETTINGS]->[SYSTEM_PROMPT]->[LOADING]", "Reload system prompt template", () =>
                 _appSettings.SystemPromptTemplate = _settingsService.LoadSystemPromptTemplate()));
+            CheckSettingsResult(RunSettingsStep("[SETTINGS]->[DREAM_PROMPT]->[SAVING]", "Save dream prompt template", () =>
+                _settingsService.SaveDreamPromptTemplate(DreamPromptTemplate)));
+            CheckSettingsResult(RunSettingsStep("[SETTINGS]->[DREAM_PROMPT]->[LOADING]", "Reload dream prompt template", () =>
+                _appSettings.DreamPromptTemplate = _settingsService.LoadDreamPromptTemplate()));
 
             _config.Theme = SelectedTheme;
 
@@ -159,6 +163,10 @@ public partial class SettingsViewModel : ViewModelBase
                 || string.Equals(SystemPromptTemplate, Services.SystemPromptTemplate.Default, StringComparison.Ordinal)
                     ? null
                     : SystemPromptTemplate;
+            appSettingsToSave.DreamPromptTemplate = string.IsNullOrWhiteSpace(DreamPromptTemplate)
+                || string.Equals(DreamPromptTemplate, Services.DreamPromptTemplate.Default, StringComparison.Ordinal)
+                    ? null
+                    : DreamPromptTemplate;
             
             // Save font settings
             appSettingsToSave.FontFamily = SelectedFontFamily == "Default (Segoe UI)" ? null : SelectedFontFamily;

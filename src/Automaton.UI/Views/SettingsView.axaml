@@ -704,6 +704,42 @@
                     </StackPanel>
                 </Border>
 
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Dream Prompt"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <Button Grid.Column="1"
+                                    Content="Reset Default"
+                                    Command="{Binding ResetDreamPromptTemplateCommand}"
+                                    Background="{StaticResource BgDialogBrush}"
+                                    Foreground="{StaticResource WhiteBrush}"
+                                    CornerRadius="6"
+                                    Padding="12,8"/>
+                        </Grid>
+
+                        <TextBlock Text="{Binding DreamPromptPlaceholderText}"
+                                   Foreground="{StaticResource TextDimBrush}"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"/>
+
+                        <TextBox Text="{Binding DreamPromptTemplate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="220"
+                                 Background="{StaticResource BgPrimaryBrush}"
+                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                 BorderBrush="{StaticResource BgBorderBrush}"
+                                 Watermark="Injected each time the Dream loop fires. Use plain text — no placeholders."/>
+                    </StackPanel>
+                </Border>
+
                 <Grid ColumnDefinitions="*,Auto,Auto"
                       Margin="0,4,0,0">
                     <TextBlock Text="Roles"

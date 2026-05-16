@@ -14,7 +14,13 @@ public sealed class DreamLoopService : IDreamControlService
 
     private const string DreamSystemMessage = "Dream injected a curation prompt.";
 
-    private const string InjectedDreamPrompt =
+    /// <summary>
+    /// Default dream prompt. The user can override this in Settings → Dream Prompt,
+    /// and TryInjectDreamPromptAsync substitutes the user's template when present.
+    /// Exposed as <c>public</c> so the Settings UI can show the same default the
+    /// runtime would otherwise fall back to.
+    /// </summary>
+    public const string DefaultDreamPrompt =
         "[DREAM] This prompt was injected by the dream scheduler, not typed by the human user. " +
         "Pick a conversation from chat history that has not yet been curated, or pick one that would benefit from refinement. " +
         "Use `dream_list` to see which mirrors already exist, then `remember` (source=\"chats\") to find candidate source conversations, " +
@@ -169,7 +175,7 @@ public sealed class DreamLoopService : IDreamControlService
             return new DreamInjectedTurn
             {
                 SystemMessage = DreamSystemMessage,
-                Prompt = InjectedDreamPrompt
+                Prompt = DefaultDreamPrompt
             };
         }
     }

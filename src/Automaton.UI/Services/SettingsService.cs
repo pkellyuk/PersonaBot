@@ -81,6 +81,9 @@ public class AppSettings
     [JsonIgnore]
     public string? SystemPromptTemplate { get; set; }
 
+    [JsonIgnore]
+    public string? DreamPromptTemplate { get; set; }
+
     // Expanded menu item states (key = menu item identifier, value = IsExpanded)
     [JsonPropertyName("expandedMenuItems")]
     public Dictionary<string, bool> ExpandedMenuItems { get; set; } = new();
@@ -168,10 +171,21 @@ public static class SystemPromptTemplate
     }
 }
 
+/// <summary>
+/// Holds the editable default for the Dream prompt. The runtime default lives in
+/// <see cref="Automaton.Core.Services.DreamLoopService.DefaultDreamPrompt"/>; this
+/// surface re-exposes it so the Settings UI can show, save, and reset to it.
+/// </summary>
+public static class DreamPromptTemplate
+{
+    public const string Default = Automaton.Core.Services.DreamLoopService.DefaultDreamPrompt;
+}
+
 public class SettingsService
 {
     private const string SettingsKey = "ui_settings";
     private const string SystemPromptTemplateKey = "system_prompt_template";
+    private const string DreamPromptTemplateKey = "dream_prompt_template";
     private static readonly object SaveLock = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -211,6 +225,8 @@ public class SettingsService
                 settings.SystemPromptTemplate = LoadSystemPromptTemplateFromDatabase()
                     ?? ExtractLegacySystemPromptTemplate(json);
 
+                settings.DreamPromptTemplate = LoadDreamPromptTemplateFromDatabase();
+
                 return settings;
             }
         }
@@ -221,7 +237,8 @@ public class SettingsService
 
         return new AppSettings
         {
-            SystemPromptTemplate = LoadSystemPromptTemplateFromDatabase()
+            SystemPromptTemplate = LoadSystemPromptTemplateFromDatabase(),
+            DreamPromptTemplate = LoadDreamPromptTemplateFromDatabase()
         };
     }
     
@@ -353,6 +370,70 @@ public class SettingsService
         catch (Exception ex)
         {
             AppErrorReporter.Report("Failed to load system prompt template", ex);
+            return null;
+        }
+    }
+
+    public string? LoadDreamPromptTemplate()
+    {
+        return LoadDreamPromptTemplateFromDatabase();
+    }
+
+    public void SaveDreamPromptTemplate(string? template)
+    {
+        try
+        {
+            lock (SaveLock)
+            {
+                var db = ConfigDatabase.Instance;
+                // Treat null, whitespace, or the canonical default as "no override" and
+                // delete the row — that way a freshly-installed copy and a copy where the
+                // user reset the prompt look identical in the DB.
+                var normalizedTemplate = string.IsNullOrWhiteSpace(template)
+                    || string.Equals(template, DreamPromptTemplate.Default, StringComparison.Ordinal)
+                        ? null
+                        : template;
+
+                if (normalizedTemplate == null)
+                {
+                    db.Execute(
+                        "DELETE FROM Settings WHERE Key = @Key",
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Key", DreamPromptTemplateKey));
+                    db.Execute("PRAGMA wal_checkpoint(FULL)");
+                    return;
+                }
+
+                db.Execute(@"
+                    INSERT OR REPLACE INTO Settings (Key, Value, UpdatedAt)
+                    VALUES (@Key, @Value, @UpdatedAt)",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@Key", DreamPromptTemplateKey),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@Value", normalizedTemplate),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@UpdatedAt", DateTime.UtcNow.ToString("O")));
+
+                db.Execute("PRAGMA wal_checkpoint(FULL)");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppErrorReporter.Report("Failed to save dream prompt template", ex);
+            throw;
+        }
+    }
+
+    private static string? LoadDreamPromptTemplateFromDatabase()
+    {
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            var row = db.Query("SELECT Value FROM Settings WHERE Key = @Key",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Key", DreamPromptTemplateKey))
+                .FirstOrDefault();
+
+            return row?["Value"] as string;
+        }
+        catch (Exception ex)
+        {
+            AppErrorReporter.Report("Failed to load dream prompt template", ex);
             return null;
         }
     }

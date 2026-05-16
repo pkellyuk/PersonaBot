@@ -154,7 +154,14 @@ public partial class MainWindowViewModel
             return;
         }
 
-        AutomatonDebug.Log($"MainWindowViewModel.TryInjectDreamPromptAsync: Injecting dream prompt for {_activeChatThread.Name}");
+        // Source the prompt from Settings first so the user's saved template wins;
+        // fall back to the DreamLoopService default carried on injectedTurn.Prompt.
+        var customTemplate = _settingsService?.LoadDreamPromptTemplate();
+        var effectivePrompt = string.IsNullOrWhiteSpace(customTemplate)
+            ? injectedTurn.Prompt
+            : customTemplate;
+
+        AutomatonDebug.Log($"MainWindowViewModel.TryInjectDreamPromptAsync: Injecting dream prompt for {_activeChatThread.Name} (customTemplate={(string.IsNullOrWhiteSpace(customTemplate) ? "no" : "yes")})");
 
         Dispatcher.UIThread.Post(() =>
         {
@@ -173,7 +180,7 @@ public partial class MainWindowViewModel
             // Reuse the same per-turn processor that drives Auto mode. The processor
             // handles tool round-trips, streaming, compaction, and role continuation —
             // dream mode wants identical behaviour, only the injected prompt differs.
-            await ProcessAutomatonPromptAsync(session, injectedTurn.Prompt);
+            await ProcessAutomatonPromptAsync(session, effectivePrompt);
         }
         finally
         {

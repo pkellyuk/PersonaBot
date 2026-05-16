@@ -43,6 +43,25 @@ public partial class SettingsViewModel : ViewModelBase
         MarkUnsavedChanges();
     }
 
+    partial void OnDreamPromptTemplateChanged(string value)
+    {
+        var savedTemplate = string.IsNullOrWhiteSpace(_appSettings.DreamPromptTemplate)
+            ? Services.DreamPromptTemplate.Default
+            : _appSettings.DreamPromptTemplate;
+
+        if (!string.Equals(savedTemplate, value, StringComparison.Ordinal))
+        {
+            MarkSettingsChanged();
+        }
+    }
+
+    [RelayCommand]
+    private void ResetDreamPromptTemplate()
+    {
+        DreamPromptTemplate = Services.DreamPromptTemplate.Default;
+        MarkUnsavedChanges();
+    }
+
     private SettingsOperationResult LoadRoles()
     {
         return RunSettingsStep("[SETTINGS]->[ROLES]->[LOADING]", "Load role settings", () =>

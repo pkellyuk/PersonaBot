@@ -225,6 +225,13 @@ public partial class SettingsViewModel : ViewModelBase
 
     public string SystemPromptPlaceholderText => $"Placeholders: {Services.SystemPromptTemplate.AvailablePlaceholders}";
 
+    [ObservableProperty]
+    private string _dreamPromptTemplate = Services.DreamPromptTemplate.Default;
+
+    public string DreamPromptPlaceholderText =>
+        "Injected when Dream mode is on. The LLM should use remember / get_conversation / " +
+        "dream_list / dream_read / dream_write to curate mirrors of past conversations.";
+
     // Microphone settings
     [ObservableProperty]
     private MicrophoneDevice? _selectedMicrophoneDevice;
@@ -489,6 +496,9 @@ public partial class SettingsViewModel : ViewModelBase
             SystemPromptTemplate = string.IsNullOrWhiteSpace(_appSettings.SystemPromptTemplate)
                 ? Services.SystemPromptTemplate.Default
                 : _appSettings.SystemPromptTemplate;
+            DreamPromptTemplate = string.IsNullOrWhiteSpace(_appSettings.DreamPromptTemplate)
+                ? Services.DreamPromptTemplate.Default
+                : _appSettings.DreamPromptTemplate;
         });
     }
 }

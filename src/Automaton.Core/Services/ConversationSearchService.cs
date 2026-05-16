@@ -118,6 +118,13 @@ public sealed class ConversationSearchService : IDisposable
         {
             var db = ConfigDatabase.Instance;
 
+            // NOTE: FTS5 virtual tables cannot have CREATE INDEX applied to them
+            // ("virtual tables may not be indexed" — SQLite rejects it). FTS5 builds
+            // its own internal shadow tables (ConversationSearch_idx etc.) for query
+            // acceleration, so an explicit index is both redundant and a hard error.
+            // Earlier versions of this file had CREATE INDEX statements here that
+            // threw silently, aborting any code that came after them in the same try
+            // block — keep the block index-free.
             db.Execute(@"
                 CREATE VIRTUAL TABLE IF NOT EXISTS ConversationSearch USING fts5(
                     ConversationId,
@@ -129,10 +136,6 @@ public sealed class ConversationSearchService : IDisposable
                     Timestamp,
                     tokenize='porter unicode61'
                 )");
-
-            db.Execute(@"
-                CREATE INDEX IF NOT EXISTS idx_conversation_search_conversation
-                ON ConversationSearch(ConversationId)");
 
             // Parallel FTS table for dream mirrors. Identical schema and tokenizer
             // so the same query pipeline can target either source.
@@ -147,10 +150,6 @@ public sealed class ConversationSearchService : IDisposable
                     Timestamp,
                     tokenize='porter unicode61'
                 )");
-
-            db.Execute(@"
-                CREATE INDEX IF NOT EXISTS idx_dream_conversation_search_conversation
-                ON DreamConversationSearch(ConversationId)");
 
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[ConversationSearchService] FTS5 tables initialized (ConversationSearch + DreamConversationSearch)");
 

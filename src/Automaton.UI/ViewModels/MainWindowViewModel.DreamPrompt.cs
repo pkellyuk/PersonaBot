@@ -19,7 +19,7 @@ public partial class MainWindowViewModel
     //   - CompleteIteration is fired on the dream service after each turn.
     // ============================================================================
 
-    private async Task ToggleThreadDreamAsync(bool enable)
+    private async Task ToggleThreadDreamAsync(bool enable, bool injectImmediately = true)
     {
         if (_dreamControlService == null || _context == null || _activeChatThread == null)
         {
@@ -72,7 +72,10 @@ public partial class MainWindowViewModel
                     }
 
                     UpdateDreamLoopTimerState();
-                    await TryInjectDreamPromptAsync();
+                    if (injectImmediately)
+                    {
+                        await TryInjectDreamPromptAsync();
+                    }
                 }
                 else
                 {

@@ -91,7 +91,7 @@ public partial class MainWindowViewModel
             {
                 if (!_dreamControlService.GetStatus().IsRunning)
                 {
-                    await ToggleThreadDreamAsync(true);
+                    await ToggleThreadDreamAsync(true, injectImmediately: false);
                 }
                 else
                 {

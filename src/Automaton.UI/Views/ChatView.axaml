@@ -321,14 +321,33 @@
                                                                 CornerRadius="10"
                                                                 Padding="8"
                                                                 Margin="0,4,0,4">
-                                                            <TextBox Text="{Binding Text}"
-                                                                     FontFamily="Consolas, Courier New, monospace"
-                                                                     FontSize="12"
-                                                                     Foreground="{StaticResource TextPrimaryBrush}"
-                                                                     Background="{StaticResource TransparentBrush}"
-                                                                     IsReadOnly="True"
-                                                                     BorderThickness="0"
-                                                                     TextWrapping="Wrap"/>
+                                                            <Grid>
+                                                                <TextBox Text="{Binding Text}"
+                                                                         FontFamily="Consolas, Courier New, monospace"
+                                                                         FontSize="12"
+                                                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                                                         Background="{StaticResource TransparentBrush}"
+                                                                         IsReadOnly="True"
+                                                                         BorderThickness="0"
+                                                                         TextWrapping="Wrap"
+                                                                         Padding="0,0,28,0"/>
+                                                                <Button Click="OnCopyCodeBlockClick"
+                                                                        CommandParameter="{Binding .}"
+                                                                        Background="{StaticResource TransparentBrush}"
+                                                                        BorderBrush="{StaticResource TransparentBrush}"
+                                                                        BorderThickness="0"
+                                                                        Padding="2"
+                                                                        MinWidth="24"
+                                                                        MinHeight="24"
+                                                                        HorizontalAlignment="Right"
+                                                                        VerticalAlignment="Top"
+                                                                        ToolTip.Tip="Copy code">
+                                                                    <PathIcon Data="{x:Static shared:UiIcons.Copy}"
+                                                                              Width="14"
+                                                                              Height="14"
+                                                                              Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                                </Button>
+                                                            </Grid>
                                                         </Border>
                                                         <!-- Think blocks -->
                                                         <Border Background="{StaticResource BgTertiaryBrush}"

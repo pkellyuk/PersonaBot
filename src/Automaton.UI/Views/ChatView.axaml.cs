@@ -142,10 +142,23 @@ public partial class ChatView : UserControl
         var viewModel = ViewModel;
         if (viewModel == null) return;
 
-        bool isAtBottom = scrollViewer.Offset.Y >= scrollViewer.Extent.Height - scrollViewer.Viewport.Height - 1;
+        const double bottomEpsilon = 32.0;
+        bool isAtBottom = scrollViewer.Offset.Y >= scrollViewer.Extent.Height - scrollViewer.Viewport.Height - bottomEpsilon;
         bool isAtTop = scrollViewer.Offset.Y <= 1;
-
         bool hasContentToScroll = scrollViewer.Extent.Height > scrollViewer.Viewport.Height;
+
+        // If the extent grew (new content appended) and the user did NOT move the offset themselves,
+        // preserve the prior IsAtBottom state so the auto-scroll keeps following. Without this, an
+        // error/system bubble inserted at the bottom flips isAtBottom to false (because Extent
+        // jumps before Offset catches up) and we silently stop auto-scrolling for the rest of the
+        // stream.
+        bool extentGrew = e.ExtentDelta.Y > 0;
+        bool userMovedOffset = Math.Abs(e.OffsetDelta.Y) > 0.5;
+        if (extentGrew && !userMovedOffset && viewModel.IsAtBottom)
+        {
+            isAtBottom = true;
+        }
+
         viewModel.UpdateCurrentSessionScrollState(
             scrollViewer.Offset.Y,
             isAtBottom,
@@ -328,6 +341,40 @@ public partial class ChatView : UserControl
         {
             ClipboardExtensions.SetTextAsync(clipboard, text);
         }
+    }
+
+    private void OnCopyCodeBlockClick(object? sender, RoutedEventArgs e)
+    {
+        Automaton.Core.Services.AutomatonDebug.Log("ChatView.OnCopyCodeBlockClick: Entry");
+
+        if (sender is not Button button)
+        {
+            Automaton.Core.Services.AutomatonDebug.Log("ChatView.OnCopyCodeBlockClick: Exiting - sender is not Button");
+            return;
+        }
+
+        if (button.CommandParameter is not DisplayMessagePart part)
+        {
+            Automaton.Core.Services.AutomatonDebug.Log("ChatView.OnCopyCodeBlockClick: Exiting - CommandParameter is not DisplayMessagePart");
+            return;
+        }
+
+        var text = part.Text;
+        if (string.IsNullOrEmpty(text))
+        {
+            Automaton.Core.Services.AutomatonDebug.Log("ChatView.OnCopyCodeBlockClick: Exiting - code text is empty");
+            return;
+        }
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard == null)
+        {
+            Automaton.Core.Services.AutomatonDebug.Log("ChatView.OnCopyCodeBlockClick: Exiting - clipboard unavailable");
+            return;
+        }
+
+        ClipboardExtensions.SetTextAsync(clipboard, text);
+        Automaton.Core.Services.AutomatonDebug.Log($"ChatView.OnCopyCodeBlockClick: Exiting - copied {text.Length} chars");
     }
 
     private void OnInputKeyDown(object? sender, KeyEventArgs e)

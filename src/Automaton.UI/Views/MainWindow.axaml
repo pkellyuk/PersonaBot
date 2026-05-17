@@ -88,6 +88,17 @@
                                   Data="{x:Static shared:UiIcons.Refresh}"
                                   Foreground="{StaticResource TextSecondaryBrush}"/>
                     </Button>
+                    <Button Width="32"
+                            Height="32"
+                            Click="OnCopyConversationJsonClick"
+                            Background="{StaticResource TransparentBrush}"
+                            Foreground="{StaticResource TextSecondaryBrush}"
+                            ToolTip.Tip="Copy current conversation JSON to clipboard">
+                        <PathIcon Height="16"
+                                  Width="16"
+                                  Data="{x:Static shared:UiIcons.Copy}"
+                                  Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>

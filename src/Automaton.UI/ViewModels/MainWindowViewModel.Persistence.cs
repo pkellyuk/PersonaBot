@@ -431,4 +431,41 @@ public partial class MainWindowViewModel
         }
     }
 
+    public async Task<string?> GetCurrentConversationJsonAsync()
+    {
+        AutomatonDebug.Log("MainWindowViewModel.GetCurrentConversationJsonAsync: Entry");
+
+        var session = _currentChatSession;
+        if (session == null)
+        {
+            AutomatonDebug.Log("MainWindowViewModel.GetCurrentConversationJsonAsync: Exiting - no current session");
+            return null;
+        }
+
+        if (session.PersistenceService == null)
+        {
+            AutomatonDebug.Log("MainWindowViewModel.GetCurrentConversationJsonAsync: Exiting - session has no PersistenceService");
+            return null;
+        }
+
+        try
+        {
+            var state = await session.PersistenceService.LoadStateAsync();
+            if (state == null)
+            {
+                AutomatonDebug.Log("MainWindowViewModel.GetCurrentConversationJsonAsync: Exiting - LoadStateAsync returned null");
+                return null;
+            }
+
+            var json = JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true });
+            AutomatonDebug.Log($"MainWindowViewModel.GetCurrentConversationJsonAsync: Exiting - serialized {json.Length} chars");
+            return json;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MainWindowViewModel.GetCurrentConversationJsonAsync: Failed - {ex.Message}");
+            return null;
+        }
+    }
+
 }

@@ -133,6 +133,45 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnCopyConversationJsonClick(object? sender, RoutedEventArgs e)
+    {
+        AutomatonDebug.Log("MainWindow.OnCopyConversationJsonClick: Entry");
+
+        var vm = _attachedViewModel;
+        if (vm == null)
+        {
+            AutomatonDebug.Log("MainWindow.OnCopyConversationJsonClick: Exiting - no view model attached");
+            return;
+        }
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard == null)
+        {
+            AutomatonDebug.Log("MainWindow.OnCopyConversationJsonClick: Exiting - clipboard unavailable");
+            return;
+        }
+
+        try
+        {
+            var json = await vm.GetCurrentConversationJsonAsync();
+            if (string.IsNullOrEmpty(json))
+            {
+                vm.StatusText = "No conversation to copy";
+                AutomatonDebug.Log("MainWindow.OnCopyConversationJsonClick: Exiting - no JSON available");
+                return;
+            }
+
+            await ClipboardExtensions.SetTextAsync(clipboard, json);
+            vm.StatusText = $"Copied conversation JSON ({json.Length:N0} chars)";
+            AutomatonDebug.Log($"MainWindow.OnCopyConversationJsonClick: Exiting - copied {json.Length} chars");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MainWindow.OnCopyConversationJsonClick: Failed - {ex.Message}");
+            vm.StatusText = "Copy failed";
+        }
+    }
+
     private void OnRenameMenuItemClick(object? sender, RoutedEventArgs e)
     {
         // Get the selected menu item

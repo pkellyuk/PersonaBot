@@ -647,6 +647,7 @@ public partial class MainWindowViewModel : ViewModelBase
         return _serviceProvider.GetRequiredService<RemoteSessionService>().GetInboundStateUpdateSnapshot();
     }
 
+
     private void OnProviderChanged(object? sender, EventArgs e)
     {
         AutomatonDebug.Log("[MainWindowViewModel] OnProviderChanged called – scheduling debounced reload");

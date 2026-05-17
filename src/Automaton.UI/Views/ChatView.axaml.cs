@@ -450,13 +450,13 @@ public partial class ChatView : UserControl
     private void OnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
     {
         Console.WriteLine("[ChatView] OnAttachedToVisualTree");
-        
+
         var vm = ViewModel;
         if (vm != null)
         {
             Console.WriteLine($"[ChatView] ViewModel attached, Messages count: {vm.Messages.Count}");
         }
-        
+
         if (Avalonia.Application.Current is { } app)
         {
             app.ActualThemeVariantChanged += OnActualThemeVariantChanged;

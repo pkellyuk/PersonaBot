@@ -3,9 +3,7 @@ using System;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using Automaton.Core.Interfaces;
 
@@ -13,7 +11,8 @@ namespace Automaton.Desktop.Services;
 
 public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
 {
-    private NativeWebDialog? _dialog;
+    private Window? _window;
+    private NativeWebView? _webView;
     private bool _isLoading;
     private string _readyState = "complete";
     private bool _isOpen;
@@ -22,17 +21,17 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
     {
         return await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            var dialog = EnsureDialog();
+            EnsureWindow();
 
             if (!string.IsNullOrWhiteSpace(request.Title))
-                dialog.Title = request.Title;
+                _window!.Title = request.Title;
 
             if (!string.IsNullOrWhiteSpace(request.Url))
-                dialog.Navigate(new Uri(request.Url));
+                _webView!.Navigate(new Uri(request.Url));
             else if (!string.IsNullOrWhiteSpace(request.Html))
-                dialog.NavigateToString(request.Html, new Uri("about:blank"));
+                _webView!.NavigateToString(request.Html, new Uri("about:blank"));
 
-            EnsureShown(dialog);
+            EnsureShown();
             return CreateState(isOpen: true);
         });
     }
@@ -41,9 +40,9 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
     {
         return await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            var dialog = EnsureDialog();
-            dialog.Navigate(new Uri(url));
-            EnsureShown(dialog);
+            EnsureWindow();
+            _webView!.Navigate(new Uri(url));
+            EnsureShown();
             return CreateState(isOpen: true);
         });
     }
@@ -57,12 +56,12 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
     {
         return await Dispatcher.UIThread.InvokeAsync(async () =>
         {
-            var dialog = EnsureDialog();
-            var rawJson = await dialog.InvokeScript(script);
+            EnsureWindow();
+            var rawJson = await _webView!.InvokeScript(script);
             return new RuntimeWebViewEvalResult
             {
-                Url = dialog.Source?.ToString() ?? "about:blank",
-                Title = dialog.Title ?? string.Empty,
+                Url = _webView.Source?.ToString() ?? "about:blank",
+                Title = _window!.Title ?? string.Empty,
                 JsonResult = rawJson ?? "null"
             };
         });
@@ -73,7 +72,7 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
         options ??= new RuntimeWebViewSnapshotOptions();
         return await Dispatcher.UIThread.InvokeAsync(async () =>
         {
-            var dialog = EnsureDialog();
+            EnsureWindow();
             const string script = """
                 (() => JSON.stringify({
                     url: location.href,
@@ -84,7 +83,7 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
                 }))()
                 """;
 
-            var raw = await dialog.InvokeScript(script);
+            var raw = await _webView!.InvokeScript(script);
             using var doc = JsonDocument.Parse(raw ?? "{}");
             var root = doc.RootElement;
 
@@ -103,54 +102,73 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
     {
         return await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            if (_dialog != null && _isOpen)
+            if (_window != null && _isOpen)
             {
-                _dialog.Close();
+                _window.Hide();
                 _isOpen = false;
             }
             return CreateState(isOpen: false);
         });
     }
 
-    private NativeWebDialog EnsureDialog()
+    private void EnsureWindow()
     {
-        if (_dialog != null)
-            return _dialog;
+        if (_window != null)
+            return;
 
-        _dialog = new NativeWebDialog
+        _webView = new NativeWebView();
+        _webView.EnvironmentRequested += (_, args) =>
         {
-            Title = "Automaton WebView",
-            CanUserResize = true
+            if (args is Avalonia.Platform.GtkWebViewEnvironmentRequestedEventArgs gtkArgs)
+            {
+                gtkArgs.ExperimentalOffscreen = true;
+            }
         };
-        _dialog.Resize(1200, 820);
-
-        _dialog.NavigationStarted += (_, _) =>
+        _webView.NavigationStarted += (_, _) =>
         {
             _isLoading = true;
             _readyState = "loading";
         };
-        _dialog.NavigationCompleted += (_, _) =>
+        _webView.NavigationCompleted += (_, _) =>
         {
             _isLoading = false;
             _readyState = "complete";
         };
-        _dialog.Closing += (_, _) => _isOpen = false;
 
-        return _dialog;
+        _window = new Window
+        {
+            Title = "Automaton WebView",
+            Width = 1200,
+            Height = 820,
+            Content = _webView,
+            CanResize = true
+        };
+        _window.Closing += (_, e) =>
+        {
+            // Hide instead of close so the WebView can be reused
+            e.Cancel = true;
+            _window.Hide();
+            _isOpen = false;
+        };
     }
 
-    private void EnsureShown(NativeWebDialog dialog)
+    private void EnsureShown()
     {
         if (_isOpen)
             return;
 
-        var owner = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
-        if (owner != null)
-            dialog.Show(owner);
-        else
-            dialog.Show();
-
+        _window!.Show();
         _isOpen = true;
+
+        // Kick the offscreen compositor: without a size change after Show(),
+        // the first frame is sometimes black until the user resizes manually.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_window == null) return;
+            var w = _window.Width;
+            _window.Width = w + 1;
+            _window.Width = w;
+        }, DispatcherPriority.Loaded);
     }
 
     private RuntimeWebViewState CreateState(bool isOpen) => new()
@@ -158,8 +176,8 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
         IsOpen = isOpen,
         IsLoading = _isLoading,
         ReadyState = _readyState,
-        Url = _dialog?.Source?.ToString() ?? "about:blank",
-        Title = _dialog?.Title ?? string.Empty
+        Url = _webView?.Source?.ToString() ?? "about:blank",
+        Title = _window?.Title ?? string.Empty
     };
 
     private static string Trim(string? value, int maxChars)
@@ -170,8 +188,13 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
 
     public void Dispose()
     {
-        _dialog?.Dispose();
-        _dialog = null;
+        if (_window != null)
+        {
+            _window.Closing -= null;
+            _window.Close();
+            _window = null;
+        }
+        _webView = null;
     }
 }
 #endif

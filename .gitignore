@@ -368,3 +368,4 @@ FodyWeavers.xsd
 /src/Automaton.AI/obj_codex
 /src/Automaton.Tools/obj_codex
 /src/Automaton.UI/obj_codex
+.claude/settings.local.json

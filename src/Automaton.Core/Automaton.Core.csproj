@@ -6,7 +6,6 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Automaton.Core</RootNamespace>
     <AssemblyName>Automaton.Core</AssemblyName>
-    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

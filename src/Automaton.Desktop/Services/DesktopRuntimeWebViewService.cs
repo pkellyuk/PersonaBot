@@ -1,3 +1,4 @@
+#if WINDOWS
 using System;
 using System.IO;
 using System.Threading;
@@ -380,3 +381,32 @@ public sealed class DesktopRuntimeWebViewService : IRuntimeWebViewService
         }
     }
 }
+#else
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Automaton.Core.Interfaces;
+
+namespace Automaton.Desktop.Services;
+
+public sealed class DesktopRuntimeWebViewService : IRuntimeWebViewService
+{
+    public Task<RuntimeWebViewState> OpenAsync(RuntimeWebViewOpenRequest request, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("WebView is not supported on this platform");
+
+    public Task<RuntimeWebViewState> NavigateAsync(string url, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("WebView is not supported on this platform");
+
+    public Task<RuntimeWebViewEvalResult> ExecuteScriptAsync(string script, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("WebView is not supported on this platform");
+
+    public Task<RuntimeWebViewState> GetStateAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("WebView is not supported on this platform");
+
+    public Task<RuntimeWebViewSnapshot> SnapshotAsync(RuntimeWebViewSnapshotOptions? options = null, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("WebView is not supported on this platform");
+
+    public Task<RuntimeWebViewState> CloseAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("WebView is not supported on this platform");
+}
+#endif

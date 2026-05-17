@@ -231,7 +231,11 @@ public partial class App : Application
         services.AddSingleton<IToolRegistry, ToolRegistry>();
         services.AddSingleton<BackgroundProcessManager>();
         services.AddSingleton<CalendarService>();
+#if WINDOWS
         services.AddSingleton<IRuntimeWebViewService, DesktopRuntimeWebViewService>();
+#else
+        services.AddSingleton<IRuntimeWebViewService, LinuxWebViewService>();
+#endif
         
         // Tools
         services.AddSingleton<ITool, ReadTool>();

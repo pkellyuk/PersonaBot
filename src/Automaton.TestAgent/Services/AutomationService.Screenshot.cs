@@ -96,8 +96,12 @@ public partial class AutomationService
             }
             else
             {
+#if WINDOWS
                 // Use screen capture
                 bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+#else
+                throw new NotSupportedException("Screen capture requires a window on non-Windows platforms");
+#endif
             }
         }
         else if (_currentWindow != null)
@@ -106,7 +110,11 @@ public partial class AutomationService
         }
         else
         {
+#if WINDOWS
             bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+#else
+            throw new NotSupportedException("Screen capture is not supported on non-Windows platforms");
+#endif
         }
 
         using var bitmap = new Bitmap(bounds.Width, bounds.Height);

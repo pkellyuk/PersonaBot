@@ -128,6 +128,7 @@ public class Application
         services.AddSingleton<IRuntimeUiService>(provider => provider.GetRequiredService<TerminalGuiRuntimeUiService>());
         services.AddSingleton<IAutomatonControlService, AutomatonLoopService>();
         services.AddSingleton<RemoteSessionService>();
+        services.AddSingleton<ScreenViewService>();
         services.AddSingleton<SlaveConnectionService>();
         services.AddSingleton<IMasterCertificateService, CliMasterCertificateService>();
         services.AddSingleton<CliMasterServerService>();

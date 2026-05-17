@@ -4,6 +4,7 @@
              xmlns:vm="using:Automaton.UI.ViewModels"
              xmlns:local="using:Automaton.UI.Views"
              xmlns:c="using:Automaton.UI.Converters"
+             xmlns:controls="using:Automaton.UI.Controls"
              x:Name="ChatRoot"
              x:Class="Automaton.UI.Views.ChatView"
              x:DataType="vm:MainWindowViewModel">
@@ -300,19 +301,18 @@
                                                 <DataTemplate>
                                                     <StackPanel>
                                                         <!-- Regular text stays in one selectable surface so drag-selection flows through URLs -->
-                                                        <SelectableTextBlock Text="{Binding DisplayText}"
-                                                                             TextWrapping="Wrap"
-                                                                             
-                                                                             Foreground="{Binding ForegroundColor}">
-                                                            <SelectableTextBlock.IsVisible>
+                                                        <controls:SelectableText Text="{Binding DisplayText}"
+                                                                                 TextWrapping="Wrap"
+                                                                                 Foreground="{Binding ForegroundColor}">
+                                                            <controls:SelectableText.IsVisible>
                                                                 <MultiBinding Converter="{StaticResource BoolAndConverter}">
                                                                     <Binding Path="IsCode" Converter="{StaticResource InverseBoolConverter}"/>
                                                                     <Binding Path="IsThink" Converter="{StaticResource InverseBoolConverter}"/>
                                                                     <Binding Path="IsToolCall" Converter="{StaticResource InverseBoolConverter}"/>
                                                                     <Binding Path="IsEffectivelyVisible"/>
                                                                 </MultiBinding>
-                                                            </SelectableTextBlock.IsVisible>
-                                                        </SelectableTextBlock>
+                                                            </controls:SelectableText.IsVisible>
+                                                        </controls:SelectableText>
                                                         <!-- Code blocks -->
                                                         <Border IsVisible="{Binding IsCode}"
                                                                 Background="{StaticResource BgPrimaryBrush}"
@@ -380,12 +380,12 @@
                                                                     </StackPanel>
                                                                 </Button>
                                                                 <StackPanel IsVisible="{Binding IsExpanded}">
-                                                                    <SelectableTextBlock Text="{Binding Text}"
-                                                                                         FontSize="12"
-                                                                                         Foreground="{StaticResource TextTertiaryBrush}"
-                                                                                         TextWrapping="Wrap"
-                                                                                         FontStyle="Italic"
-                                                                                         Margin="0,4,0,0"/>
+                                                                    <controls:SelectableText Text="{Binding Text}"
+                                                                                             FontSize="12"
+                                                                                             Foreground="{StaticResource TextTertiaryBrush}"
+                                                                                             TextWrapping="Wrap"
+                                                                                             FontStyle="Italic"
+                                                                                             Margin="0,4,0,0"/>
                                                                     <TextBlock Text="&lt;/think&gt;"
                                                                                FontSize="10"
                                                                                FontWeight="SemiBold"
@@ -444,11 +444,11 @@
                                                                     </Button>
                                                                 </Grid>
                                                                 <StackPanel IsVisible="{Binding IsExpanded}">
-                                                                    <SelectableTextBlock Text="{Binding Text}"
-                                                                                         FontSize="12"
-                                                                                         Foreground="{StaticResource ToolMessageForegroundBrush}"
-                                                                                         TextWrapping="Wrap"
-                                                                                         Margin="0,4,0,0"/>
+                                                                    <controls:SelectableText Text="{Binding Text}"
+                                                                                             FontSize="12"
+                                                                                             Foreground="{StaticResource ToolMessageForegroundBrush}"
+                                                                                             TextWrapping="Wrap"
+                                                                                             Margin="0,4,0,0"/>
                                                                     <TextBlock Text="&lt;/toolcall&gt;"
                                                                                FontSize="10"
                                                                                FontWeight="SemiBold"

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace Automaton.Core.Services;
 
@@ -20,8 +21,10 @@ public static class AutomatonDebug
     private static readonly object _initLock = new();
     private static readonly object _recentLogLock = new();
     private static bool _initialized = false;
-    private static string _recentLogText = string.Empty;
+    private static readonly StringBuilder _recentLogBuffer = new(capacity: 4096);
     private const int MaxRecentLogLength = 1000000;
+    // Trim in chunks so we don't pay Remove(0, 1) on every overflow.
+    private const int RecentLogTrimChunk = 64 * 1024;
 
     private static string StrAppName = "APPNAME:Automaton";
 
@@ -43,7 +46,7 @@ public static class AutomatonDebug
     {
         lock (_recentLogLock)
         {
-            return _recentLogText;
+            return _recentLogBuffer.ToString();
         }
     }
 
@@ -51,7 +54,7 @@ public static class AutomatonDebug
     {
         lock (_recentLogLock)
         {
-            _recentLogText = string.Empty;
+            _recentLogBuffer.Clear();
         }
     }
 
@@ -270,9 +273,7 @@ public static class AutomatonDebug
             _ => "DEBUG"
         };
 
-        string runMode = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RUNMODE")) 
-            ? "" 
-            : Environment.GetEnvironmentVariable("RUNMODE")!;
+        string runMode = Environment.GetEnvironmentVariable("RUNMODE") ?? string.Empty;
 
         return $"{severityPrefix}:{StrAppName}{runMode}:{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}: {strMessage}";
     }
@@ -286,13 +287,17 @@ public static class AutomatonDebug
 
         lock (_recentLogLock)
         {
-            _recentLogText = string.IsNullOrEmpty(_recentLogText)
-                ? message
-                : $"{_recentLogText}{Environment.NewLine}{message}";
-
-            if (_recentLogText.Length > MaxRecentLogLength)
+            if (_recentLogBuffer.Length > 0)
             {
-                _recentLogText = _recentLogText[^MaxRecentLogLength..];
+                _recentLogBuffer.Append(Environment.NewLine);
+            }
+            _recentLogBuffer.Append(message);
+
+            // When we exceed the cap, trim a whole chunk so we don't reallocate per-message.
+            var overflow = _recentLogBuffer.Length - MaxRecentLogLength;
+            if (overflow > 0)
+            {
+                _recentLogBuffer.Remove(0, overflow + RecentLogTrimChunk);
             }
         }
     }

@@ -133,30 +133,53 @@ public class Syslog
     public void Log(Severity sev, string msg)
     {
         if (string.IsNullOrEmpty(msg)) return;
-
-        string message = "";
-        string currMsg = msg;
-
-        if (IncludeUtcTimestamp) message += DateTime.UtcNow.ToUniversalTime().ToString("MM/dd/yyyy HH:mm:ss") + " ";
-        if (IncludeSeverity) message += sev.ToString() + " ";
-        if (IncludeHostname) message += _hostname + " ";
-        if (IncludeThreadId) message += "thr-" + Thread.CurrentThread.ManagedThreadId + " ";
-
-        message += currMsg;
+        if (sev < MinimumSeverity) return;
+        if (string.IsNullOrEmpty(SyslogServerIp) || SyslogServerPort <= 0) return;
 
         if (_udp == null)
         {
-            _udp = new UdpClient(SyslogServerIp, SyslogServerPort);
-        }
-
-        if (_udp != null)
-        {
-            if (sev >= MinimumSeverity)
+            try
             {
-                if (!AsyncLogging) SendToSyslog(message);
-                else Task.Run(() => SendToSyslog(message));
+                _udp = new UdpClient(SyslogServerIp, SyslogServerPort);
+            }
+            catch
+            {
+                return;
             }
         }
+
+        var message = FormatLogLine(sev, msg);
+
+        if (!AsyncLogging) SendToSyslog(message);
+        else Task.Run(() => SendToSyslog(message));
+    }
+
+    private string FormatLogLine(Severity sev, string msg)
+    {
+        if (!IncludeUtcTimestamp && !IncludeSeverity && !IncludeHostname && !IncludeThreadId)
+        {
+            return msg;
+        }
+
+        var sb = new StringBuilder(64 + msg.Length);
+        if (IncludeUtcTimestamp)
+        {
+            sb.Append(DateTime.UtcNow.ToString("MM/dd/yyyy HH:mm:ss")).Append(' ');
+        }
+        if (IncludeSeverity)
+        {
+            sb.Append(sev.ToString()).Append(' ');
+        }
+        if (IncludeHostname)
+        {
+            sb.Append(_hostname).Append(' ');
+        }
+        if (IncludeThreadId)
+        {
+            sb.Append("thr-").Append(Thread.CurrentThread.ManagedThreadId).Append(' ');
+        }
+        sb.Append(msg);
+        return sb.ToString();
     }
 
     /// <summary>
@@ -233,22 +256,23 @@ public class Syslog
 
     private string StackToString()
     {
-        string ret = "";
-
-        StackTrace t = new StackTrace();
-        for (int i = 0; i < t.FrameCount; i++)
+        var t = new StackTrace();
+        var frameCount = t.FrameCount;
+        if (frameCount <= 0)
         {
-            if (i == 0)
-            {
-                ret += t.GetFrame(i)?.GetMethod()?.Name ?? "unknown";
-            }
-            else
-            {
-                ret += " <= " + (t.GetFrame(i)?.GetMethod()?.Name ?? "unknown");
-            }
+            return string.Empty;
         }
 
-        return ret;
+        var sb = new StringBuilder(frameCount * 32);
+        for (int i = 0; i < frameCount; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(" <= ");
+            }
+            sb.Append(t.GetFrame(i)?.GetMethod()?.Name ?? "unknown");
+        }
+        return sb.ToString();
     }
 
     #endregion

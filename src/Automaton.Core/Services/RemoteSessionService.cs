@@ -3274,7 +3274,7 @@ public sealed class RemoteSessionService
             _pendingRememberSearches[requestId] = tcs;
         }
 
-        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(10);
+        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(60);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(effectiveTimeout);
         await using var registration = timeoutCts.Token.Register(() =>
@@ -3493,7 +3493,7 @@ public sealed class RemoteSessionService
             _pendingRememberGets[requestId] = tcs;
         }
 
-        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(15);
+        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(60);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(effectiveTimeout);
         await using var registration = timeoutCts.Token.Register(() =>

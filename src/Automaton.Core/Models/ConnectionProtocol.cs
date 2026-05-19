@@ -68,6 +68,14 @@ public static class ConnectionMessageTypes
     public const string TreeResponse = "tree_response";
     public const string GetConversation = "get_conversation";
     public const string ConversationResponse = "conversation_response";
+
+    // Remote memory (remember tool) search — RPC against another device's local FTS index.
+    public const string RememberSearch = "remember_search";
+    public const string RememberSearchResponse = "remember_search_response";
+
+    // Remote conversation fetch (get_conversation tool) — RPC for a single conversation's messages.
+    public const string RememberGet = "remember_get";
+    public const string RememberGetResponse = "remember_get_response";
 }
 
 public sealed class ConnectionEnvelope
@@ -781,6 +789,110 @@ public sealed class ConversationResponseBody
 
     [JsonPropertyName("isEmpty")]
     public bool IsEmpty { get; set; }  // True when revision hasn't changed
+}
+
+public sealed class RememberSearchBody
+{
+    [JsonPropertyName("query")]
+    public string Query { get; set; } = string.Empty;
+
+    [JsonPropertyName("maxResults")]
+    public int MaxResults { get; set; } = 10;
+
+    [JsonPropertyName("source")]
+    public string Source { get; set; } = "chats";
+
+    /// <summary>Optional project path filter. Null/empty = no project filter (search whole index on the remote device).</summary>
+    [JsonPropertyName("projectFilter")]
+    public string? ProjectFilter { get; set; }
+
+    /// <summary>True if the originator called <c>remember_global</c> (no project filter, ever).</summary>
+    [JsonPropertyName("global")]
+    public bool Global { get; set; }
+}
+
+public sealed class RememberSearchHitBody
+{
+    [JsonPropertyName("conversationId")]
+    public string ConversationId { get; set; } = string.Empty;
+
+    [JsonPropertyName("projectId")]
+    public string? ProjectId { get; set; }
+
+    [JsonPropertyName("role")]
+    public string Role { get; set; } = string.Empty;
+
+    [JsonPropertyName("snippet")]
+    public string Snippet { get; set; } = string.Empty;
+
+    [JsonPropertyName("rank")]
+    public double Rank { get; set; }
+
+    [JsonPropertyName("source")]
+    public string Source { get; set; } = "chat";
+
+    [JsonPropertyName("timestamp")]
+    public string Timestamp { get; set; } = string.Empty;
+}
+
+public sealed class RememberSearchResponseBody
+{
+    [JsonPropertyName("hits")]
+    public List<RememberSearchHitBody> Hits { get; set; } = new();
+
+    [JsonPropertyName("totalMessagesIndexed")]
+    public int TotalMessagesIndexed { get; set; }
+
+    [JsonPropertyName("indexedConversations")]
+    public int IndexedConversations { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+}
+
+public sealed class RememberGetBody
+{
+    [JsonPropertyName("conversationId")]
+    public string ConversationId { get; set; } = string.Empty;
+
+    [JsonPropertyName("maxMessages")]
+    public int MaxMessages { get; set; } = 100;
+}
+
+public sealed class RememberGetMessageBody
+{
+    [JsonPropertyName("role")]
+    public string Role { get; set; } = string.Empty;
+
+    [JsonPropertyName("content")]
+    public string Content { get; set; } = string.Empty;
+}
+
+public sealed class RememberGetResponseBody
+{
+    [JsonPropertyName("found")]
+    public bool Found { get; set; }
+
+    [JsonPropertyName("conversationId")]
+    public string ConversationId { get; set; } = string.Empty;
+
+    [JsonPropertyName("sessionId")]
+    public string SessionId { get; set; } = string.Empty;
+
+    [JsonPropertyName("projectId")]
+    public string? ProjectId { get; set; }
+
+    [JsonPropertyName("totalMessages")]
+    public int TotalMessages { get; set; }
+
+    [JsonPropertyName("lastSavedAt")]
+    public string? LastSavedAt { get; set; }
+
+    [JsonPropertyName("messages")]
+    public List<RememberGetMessageBody> Messages { get; set; } = new();
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
 }
 
 public sealed class ProviderShareEventArgs : EventArgs

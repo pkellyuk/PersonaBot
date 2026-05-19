@@ -309,7 +309,11 @@ public sealed class CliMasterServerService : IAsyncDisposable
                     or ConnectionMessageTypes.ScreenViewAccept
                     or ConnectionMessageTypes.ScreenViewReject
                     or ConnectionMessageTypes.ScreenViewStop
-                    or ConnectionMessageTypes.ScreenViewInput)
+                    or ConnectionMessageTypes.ScreenViewInput
+                    or ConnectionMessageTypes.RememberSearch
+                    or ConnectionMessageTypes.RememberSearchResponse
+                    or ConnectionMessageTypes.RememberGet
+                    or ConnectionMessageTypes.RememberGetResponse)
                 {
                     if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId) ||
                         string.Equals(envelope.TargetDeviceId, _deviceIdentityService.LoadOrCreate().DeviceId, StringComparison.Ordinal))

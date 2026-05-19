@@ -38,6 +38,8 @@ public sealed class RemoteSessionService
     private readonly Dictionary<string, RemoteDeviceSession> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _sessionSequences = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingRemoteQuery> _pendingQueries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<RememberSearchResponseBody>> _pendingRememberSearches = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<RememberGetResponseBody>> _pendingRememberGets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource<bool>> _pendingPermissionResponses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _activeSessionInputCancellations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, byte> _activeGenerationStateIds = new(StringComparer.Ordinal);
@@ -83,8 +85,15 @@ public sealed class RemoteSessionService
             period: BusyRebroadcastInterval);
         AutomatonDebug.Log($"[REMOTE_BUSY] Busy re-broadcast timer started: interval={BusyRebroadcastInterval.TotalSeconds}s");
 
+        Current = this;
         AutomatonDebug.Log("RemoteSessionService: Constructor exit");
     }
+
+    /// <summary>
+    /// Process-wide accessor for the singleton RemoteSessionService. Set in the constructor
+    /// so tools without DI access (e.g. RememberTool) can issue cross-device RPC.
+    /// </summary>
+    public static RemoteSessionService? Current { get; private set; }
 
     private void OnBusyRebroadcastTimerTick(object? state)
     {
@@ -1614,6 +1623,18 @@ public sealed class RemoteSessionService
                 // conversation_response is handled asynchronously via EnqueueStateUpdate
                 EnqueueStateUpdate(envelope);
                 break;
+            case ConnectionMessageTypes.RememberSearch:
+                HandleRememberSearch(envelope);
+                break;
+            case ConnectionMessageTypes.RememberSearchResponse:
+                HandleRememberSearchResponse(envelope);
+                break;
+            case ConnectionMessageTypes.RememberGet:
+                HandleRememberGet(envelope);
+                break;
+            case ConnectionMessageTypes.RememberGetResponse:
+                HandleRememberGetResponse(envelope);
+                break;
         }
         AutomatonDebug.Log("RemoteSessionService.HandleInboundEnvelope: Exiting");
     }
@@ -3108,6 +3129,442 @@ public sealed class RemoteSessionService
             _sessionSequences[remoteDeviceId] = next;
             return next;
         }
+    }
+
+    /// <summary>
+    /// Receives a <c>remember_search</c> RPC: runs the local FTS search and replies with hits.
+    /// </summary>
+    private void HandleRememberSearch(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log("[REMOTESESSION] HandleRememberSearch: Entry");
+        if (envelope == null)
+        {
+            AutomatonDebug.LogWarning("[REMOTESESSION] HandleRememberSearch: envelope is null");
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var body = ConnectionMessageSerializer.DeserializeBody<RememberSearchBody>(envelope);
+        if (body == null || string.IsNullOrWhiteSpace(body.Query))
+        {
+            AutomatonDebug.Log("[REMOTESESSION] HandleRememberSearch: missing query");
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.RememberSearchResponse,
+                identity.DeviceId,
+                new RememberSearchResponseBody { Error = "query is required" },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+            return;
+        }
+
+        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearch: query='{body.Query}', max={body.MaxResults}, source={body.Source}, global={body.Global}, projectFilter='{body.ProjectFilter ?? "<null>"}'");
+
+        try
+        {
+            var search = ConversationSearchService.Instance;
+            var maxResults = body.MaxResults <= 0 ? 10 : Math.Min(body.MaxResults, 50);
+            var sourceEnum = body.Source?.Trim().ToLowerInvariant() switch
+            {
+                "dreams" or "dream" => SearchSource.Dreams,
+                "both" or "all" => SearchSource.Both,
+                _ => SearchSource.Chats
+            };
+
+            // remember_global passes Global=true so we ignore any inbound project filter.
+            var projectFilter = body.Global ? null : body.ProjectFilter;
+
+            var hits = search.Search(body.Query, maxResults, projectFilter, sourceEnum);
+
+            var response = new RememberSearchResponseBody
+            {
+                TotalMessagesIndexed = search.GetTotalMessagesIndexed(),
+                IndexedConversations = search.GetIndexedCount(),
+                Hits = hits.Select(h => new RememberSearchHitBody
+                {
+                    ConversationId = h.ConversationId,
+                    ProjectId = h.ProjectId,
+                    Role = h.Role,
+                    Snippet = h.Snippet,
+                    Rank = h.Rank,
+                    Source = h.Source,
+                    Timestamp = h.Timestamp
+                }).ToList()
+            };
+
+            AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearch: returning {response.Hits.Count} hits");
+
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.RememberSearchResponse,
+                identity.DeviceId,
+                response,
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[REMOTESESSION] HandleRememberSearch failed: {ex.Message}");
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.RememberSearchResponse,
+                identity.DeviceId,
+                new RememberSearchResponseBody { Error = ex.Message },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+        }
+        AutomatonDebug.Log("[REMOTESESSION] HandleRememberSearch: Exiting");
+    }
+
+    /// <summary>
+    /// Receives a <c>remember_search_response</c> reply and completes the matching pending RPC.
+    /// </summary>
+    private void HandleRememberSearchResponse(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log("[REMOTESESSION] HandleRememberSearchResponse: Entry");
+        if (envelope == null || string.IsNullOrWhiteSpace(envelope.ReplyTo))
+        {
+            AutomatonDebug.LogWarning("[REMOTESESSION] HandleRememberSearchResponse: missing replyTo");
+            return;
+        }
+
+        TaskCompletionSource<RememberSearchResponseBody>? tcs;
+        lock (_lock)
+        {
+            if (!_pendingRememberSearches.Remove(envelope.ReplyTo, out tcs))
+            {
+                AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearchResponse: no pending RPC for replyTo='{envelope.ReplyTo}'");
+                return;
+            }
+        }
+
+        var body = ConnectionMessageSerializer.DeserializeBody<RememberSearchResponseBody>(envelope)
+                   ?? new RememberSearchResponseBody { Error = "Empty response body" };
+        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearchResponse: completing RPC, hits={body.Hits.Count}, error='{body.Error ?? "<none>"}'");
+        tcs.TrySetResult(body);
+    }
+
+    /// <summary>
+    /// Issues a <c>remember_search</c> RPC to another device on the network and awaits its reply.
+    /// Times out after <paramref name="timeout"/> (default 10s) and throws <see cref="TimeoutException"/>.
+    /// </summary>
+    public async Task<RememberSearchResponseBody> SearchRemoteMemoryAsync(
+        string targetDeviceId,
+        string query,
+        int maxResults,
+        string source,
+        string? projectFilter,
+        bool global,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[REMOTESESSION] SearchRemoteMemoryAsync: Entry - target={targetDeviceId}, query='{query}', max={maxResults}, source={source}, global={global}");
+        Assertions.AssertNotNullOrEmpty(targetDeviceId, "targetDeviceId");
+        Assertions.AssertNotNullOrEmpty(query, "query");
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        targetDeviceId = ResolveTargetDeviceId(targetDeviceId, identity.DeviceId);
+
+        if (string.Equals(targetDeviceId, identity.DeviceId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("targetDeviceId is this device; call ConversationSearchService directly instead.");
+        }
+
+        var requestId = Guid.NewGuid().ToString();
+        var tcs = new TaskCompletionSource<RememberSearchResponseBody>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_lock)
+        {
+            _pendingRememberSearches[requestId] = tcs;
+        }
+
+        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(10);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(effectiveTimeout);
+        await using var registration = timeoutCts.Token.Register(() =>
+        {
+            lock (_lock)
+            {
+                _pendingRememberSearches.Remove(requestId);
+            }
+            tcs.TrySetException(cancellationToken.IsCancellationRequested
+                ? (Exception)new OperationCanceledException(cancellationToken)
+                : new TimeoutException($"remember_search RPC to '{targetDeviceId}' timed out after {effectiveTimeout.TotalSeconds:F0}s"));
+        });
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.RememberSearch,
+            identity.DeviceId,
+            new RememberSearchBody
+            {
+                Query = query,
+                MaxResults = maxResults,
+                Source = source,
+                ProjectFilter = projectFilter,
+                Global = global
+            },
+            targetDeviceId: targetDeviceId,
+            envelopeId: requestId));
+
+        var result = await tcs.Task.ConfigureAwait(false);
+        AutomatonDebug.Log($"[REMOTESESSION] SearchRemoteMemoryAsync: Exiting - hits={result.Hits.Count}, error='{result.Error ?? "<none>"}'");
+        return result;
+    }
+
+    /// <summary>
+    /// Receives a <c>remember_get</c> RPC: loads a conversation by id and replies with its messages.
+    /// </summary>
+    private void HandleRememberGet(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log("[REMOTESESSION] HandleRememberGet: Entry");
+        if (envelope == null)
+        {
+            AutomatonDebug.LogWarning("[REMOTESESSION] HandleRememberGet: envelope is null");
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var body = ConnectionMessageSerializer.DeserializeBody<RememberGetBody>(envelope);
+        if (body == null || string.IsNullOrWhiteSpace(body.ConversationId))
+        {
+            AutomatonDebug.Log("[REMOTESESSION] HandleRememberGet: missing conversationId");
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.RememberGetResponse,
+                identity.DeviceId,
+                new RememberGetResponseBody { Error = "conversationId is required" },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+            return;
+        }
+
+        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberGet: conversationId='{body.ConversationId}', maxMessages={body.MaxMessages}");
+
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            var idPrefix = body.ConversationId + "%";
+            var row = db.Query(
+                @"SELECT Id, ProjectId, State,
+                  json_extract(State, '$.sessionId') as SessionId
+                  FROM ConversationState
+                  WHERE Id = @Id
+                     OR json_extract(State, '$.sessionId') = @Id
+                     OR Id LIKE @IdPrefix
+                     OR json_extract(State, '$.sessionId') LIKE @IdPrefix
+                  LIMIT 1",
+                new SqliteParameter("@Id", body.ConversationId),
+                new SqliteParameter("@IdPrefix", idPrefix))
+                .FirstOrDefault();
+
+            if (row == null)
+            {
+                EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                    ConnectionMessageTypes.RememberGetResponse,
+                    identity.DeviceId,
+                    new RememberGetResponseBody { Found = false, ConversationId = body.ConversationId },
+                    targetDeviceId: envelope.SourceDeviceId,
+                    replyTo: envelope.Id));
+                return;
+            }
+
+            var stateJson = row["State"] as string;
+            var projectId = row["ProjectId"] as string;
+
+            if (string.IsNullOrEmpty(stateJson))
+            {
+                EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                    ConnectionMessageTypes.RememberGetResponse,
+                    identity.DeviceId,
+                    new RememberGetResponseBody { Found = true, ConversationId = body.ConversationId, ProjectId = projectId },
+                    targetDeviceId: envelope.SourceDeviceId,
+                    replyTo: envelope.Id));
+                return;
+            }
+
+            var state = JsonSerializer.Deserialize<ConversationState>(stateJson, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
+            if (state == null)
+            {
+                EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                    ConnectionMessageTypes.RememberGetResponse,
+                    identity.DeviceId,
+                    new RememberGetResponseBody { Error = "Failed to parse conversation state", ConversationId = body.ConversationId },
+                    targetDeviceId: envelope.SourceDeviceId,
+                    replyTo: envelope.Id));
+                return;
+            }
+
+            var maxMessages = body.MaxMessages;
+            IEnumerable<Interfaces.Message> messages = state.Messages;
+            if (maxMessages > 0 && state.Messages.Count > maxMessages)
+            {
+                messages = messages.TakeLast(maxMessages);
+            }
+
+            var response = new RememberGetResponseBody
+            {
+                Found = true,
+                ConversationId = body.ConversationId,
+                SessionId = state.SessionId,
+                ProjectId = projectId,
+                TotalMessages = state.Messages.Count,
+                LastSavedAt = state.LastSavedAt == default ? null : state.LastSavedAt.ToString("O"),
+                Messages = messages.Select(m => new RememberGetMessageBody
+                {
+                    Role = m.Role,
+                    Content = m.Content ?? string.Empty
+                }).ToList()
+            };
+
+            AutomatonDebug.Log($"[REMOTESESSION] HandleRememberGet: returning {response.Messages.Count}/{response.TotalMessages} messages");
+
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.RememberGetResponse,
+                identity.DeviceId,
+                response,
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[REMOTESESSION] HandleRememberGet failed: {ex.Message}");
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.RememberGetResponse,
+                identity.DeviceId,
+                new RememberGetResponseBody { Error = ex.Message, ConversationId = body.ConversationId },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+        }
+        AutomatonDebug.Log("[REMOTESESSION] HandleRememberGet: Exiting");
+    }
+
+    /// <summary>
+    /// Receives a <c>remember_get_response</c> reply and completes the matching pending RPC.
+    /// </summary>
+    private void HandleRememberGetResponse(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log("[REMOTESESSION] HandleRememberGetResponse: Entry");
+        if (envelope == null || string.IsNullOrWhiteSpace(envelope.ReplyTo))
+        {
+            AutomatonDebug.LogWarning("[REMOTESESSION] HandleRememberGetResponse: missing replyTo");
+            return;
+        }
+
+        TaskCompletionSource<RememberGetResponseBody>? tcs;
+        lock (_lock)
+        {
+            if (!_pendingRememberGets.Remove(envelope.ReplyTo, out tcs))
+            {
+                AutomatonDebug.Log($"[REMOTESESSION] HandleRememberGetResponse: no pending RPC for replyTo='{envelope.ReplyTo}'");
+                return;
+            }
+        }
+
+        var body = ConnectionMessageSerializer.DeserializeBody<RememberGetResponseBody>(envelope)
+                   ?? new RememberGetResponseBody { Error = "Empty response body" };
+        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberGetResponse: completing RPC, found={body.Found}, messages={body.Messages.Count}, error='{body.Error ?? "<none>"}'");
+        tcs.TrySetResult(body);
+    }
+
+    /// <summary>
+    /// Issues a <c>remember_get</c> RPC to another device on the network and awaits its reply.
+    /// </summary>
+    public async Task<RememberGetResponseBody> GetRemoteConversationAsync(
+        string targetDeviceId,
+        string conversationId,
+        int maxMessages,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[REMOTESESSION] GetRemoteConversationAsync: Entry - target={targetDeviceId}, conversationId='{conversationId}', maxMessages={maxMessages}");
+        Assertions.AssertNotNullOrEmpty(targetDeviceId, "targetDeviceId");
+        Assertions.AssertNotNullOrEmpty(conversationId, "conversationId");
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        targetDeviceId = ResolveTargetDeviceId(targetDeviceId, identity.DeviceId);
+
+        if (string.Equals(targetDeviceId, identity.DeviceId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("targetDeviceId is this device; query the local conversation store directly instead.");
+        }
+
+        var requestId = Guid.NewGuid().ToString();
+        var tcs = new TaskCompletionSource<RememberGetResponseBody>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_lock)
+        {
+            _pendingRememberGets[requestId] = tcs;
+        }
+
+        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(15);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(effectiveTimeout);
+        await using var registration = timeoutCts.Token.Register(() =>
+        {
+            lock (_lock)
+            {
+                _pendingRememberGets.Remove(requestId);
+            }
+            tcs.TrySetException(cancellationToken.IsCancellationRequested
+                ? (Exception)new OperationCanceledException(cancellationToken)
+                : new TimeoutException($"remember_get RPC to '{targetDeviceId}' timed out after {effectiveTimeout.TotalSeconds:F0}s"));
+        });
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.RememberGet,
+            identity.DeviceId,
+            new RememberGetBody
+            {
+                ConversationId = conversationId,
+                MaxMessages = maxMessages
+            },
+            targetDeviceId: targetDeviceId,
+            envelopeId: requestId));
+
+        var result = await tcs.Task.ConfigureAwait(false);
+        AutomatonDebug.Log($"[REMOTESESSION] GetRemoteConversationAsync: Exiting - found={result.Found}, messages={result.Messages.Count}");
+        return result;
+    }
+
+    /// <summary>
+    /// Resolves a user-supplied target value (either DeviceId or DeviceName) against the current
+    /// topology. Returns the canonical DeviceId. Throws if no device matches — failing fast here
+    /// avoids the 10s timeout that would otherwise occur when the master silently drops envelopes
+    /// addressed to unknown devices.
+    /// </summary>
+    private string ResolveTargetDeviceId(string targetIdOrName, string localDeviceId)
+    {
+        if (_deviceTopologyService == null)
+        {
+            // No topology available — assume caller passed a valid DeviceId.
+            return targetIdOrName;
+        }
+
+        var devices = _deviceTopologyService.Devices;
+        AutomatonDebug.Log($"[REMOTESESSION] ResolveTargetDeviceId: looking up '{targetIdOrName}' in {devices.Count} known device(s)");
+
+        var match = devices.FirstOrDefault(d => string.Equals(d.DeviceId, targetIdOrName, StringComparison.Ordinal));
+        if (match != null)
+        {
+            return match.DeviceId;
+        }
+
+        match = devices.FirstOrDefault(d => string.Equals(d.DeviceName, targetIdOrName, StringComparison.OrdinalIgnoreCase));
+        if (match != null)
+        {
+            AutomatonDebug.Log($"[REMOTESESSION] ResolveTargetDeviceId: resolved name '{targetIdOrName}' -> id '{match.DeviceId}'");
+            return match.DeviceId;
+        }
+
+        // Allow "self" as a sentinel string and as the local device's own name/id even when
+        // topology hasn't yet been broadcast back to us.
+        if (string.Equals(targetIdOrName, "self", StringComparison.OrdinalIgnoreCase))
+        {
+            return localDeviceId;
+        }
+
+        var available = devices.Count == 0
+            ? "(no devices in topology)"
+            : string.Join(", ", devices.Select(d => $"{d.DeviceName} [{d.DeviceId}]"));
+        throw new InvalidOperationException(
+            $"No connected device matches '{targetIdOrName}' by ID or name. Connected devices: {available}");
     }
 
     private void EmitOutbound(ConnectionEnvelope envelope)

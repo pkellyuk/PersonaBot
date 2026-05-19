@@ -41,18 +41,23 @@ public class RememberTool : BaseTool<RememberToolParameters>
             ["source"] = Property("string",
                 "Which conversation pool to search: 'chats' (default — raw chat history), " +
                 "'dreams' (curated dream mirrors only), or 'both'. Each result is tagged [chat] or [dream].",
-                new List<string> { "chats", "dreams", "both" })
+                new List<string> { "chats", "dreams", "both" }),
+            ["deviceId"] = Property("string",
+                "Optional. Remote Automaton peer to search instead of the local index. " +
+                "Accepts either the device ID (GUID) or the device name (e.g. 'desktop-demo'). " +
+                "When set, the query is forwarded to that device's local memory and its results are returned. " +
+                "Use this to recall things known by another machine on your network.")
         },
         new List<string> { "query" });
 
-    protected override Task<ToolResult> ExecuteInternalAsync(RememberToolParameters parameters, ToolContext context)
+    protected override async Task<ToolResult> ExecuteInternalAsync(RememberToolParameters parameters, ToolContext context)
     {
         if (parameters == null)
         {
             throw new ArgumentNullException(nameof(parameters));
         }
 
-        AutomatonDebug.Log($"RememberTool.ExecuteInternalAsync: Entry - query={parameters.Query?.Substring(0, Math.Min(50, parameters.Query?.Length ?? 0))}..., source={parameters.Source ?? "chats"}");
+        AutomatonDebug.Log($"RememberTool.ExecuteInternalAsync: Entry - query={parameters.Query?.Substring(0, Math.Min(50, parameters.Query?.Length ?? 0))}..., source={parameters.Source ?? "chats"}, deviceId={parameters.DeviceId ?? "<local>"}");
         if (string.IsNullOrWhiteSpace(parameters.Query))
         {
             throw new ArgumentException("query is required and cannot be empty");
@@ -66,11 +71,63 @@ public class RememberTool : BaseTool<RememberToolParameters>
         // not the project UUID. This matches how ConversationPersistenceService stores conversations.
         var projectFilter = context.ProjectPath ?? context.ProjectId;
 
-        // DEBUG: Log the search parameters
-        AutomatonDebug.Log($"RememberTool: Search - query='{parameters.Query}', maxResults={maxResults}, projectFilter='{projectFilter ?? "null"}', source={source}");
+        List<ConversationSearchResult> results;
+        int totalIndexed;
+        int totalConversations;
+        string? remoteDeviceId = string.IsNullOrWhiteSpace(parameters.DeviceId) ? null : parameters.DeviceId!.Trim();
 
-        // Perform the search with project filter (can be null for workspace-level chat)
-        var results = searchService.Search(parameters.Query, maxResults, projectFilter, source);
+        if (remoteDeviceId != null)
+        {
+            var rpc = RemoteSessionService.Current;
+            if (rpc == null)
+            {
+                throw new InvalidOperationException("Remote search requested but no RemoteSessionService is active on this device.");
+            }
+
+            AutomatonDebug.Log($"RememberTool: Remote search - target='{remoteDeviceId}', query='{parameters.Query}', maxResults={maxResults}, source={source}");
+
+            // Remote scope intentionally ignores the local project filter — projects are
+            // local to each device's tree and won't match cross-device.
+            var response = await rpc.SearchRemoteMemoryAsync(
+                remoteDeviceId,
+                parameters.Query!,
+                maxResults,
+                parameters.Source ?? "chats",
+                projectFilter: null,
+                global: false,
+                cancellationToken: context.CancellationToken).ConfigureAwait(false);
+
+            if (!string.IsNullOrEmpty(response.Error))
+            {
+                throw new InvalidOperationException($"Remote device returned error: {response.Error}");
+            }
+
+            results = response.Hits.Select(h => new ConversationSearchResult
+            {
+                ConversationId = h.ConversationId,
+                SessionId = h.ConversationId,
+                ProjectId = h.ProjectId,
+                Role = h.Role,
+                Snippet = h.Snippet,
+                Rank = h.Rank,
+                Source = h.Source,
+                Timestamp = h.Timestamp
+            }).ToList();
+            totalIndexed = response.TotalMessagesIndexed;
+            totalConversations = response.IndexedConversations;
+
+            AutomatonDebug.Log($"RememberTool: Remote search returned {results.Count} results");
+        }
+        else
+        {
+            // DEBUG: Log the search parameters
+            AutomatonDebug.Log($"RememberTool: Search - query='{parameters.Query}', maxResults={maxResults}, projectFilter='{projectFilter ?? "null"}', source={source}");
+
+            // Perform the search with project filter (can be null for workspace-level chat)
+            results = searchService.Search(parameters.Query!, maxResults, projectFilter, source);
+            totalIndexed = searchService.GetTotalMessagesIndexed();
+            totalConversations = searchService.GetIndexedCount();
+        }
         
         // DEBUG: Log the result count
         AutomatonDebug.Log($"RememberTool: Search returned {results.Count} results");
@@ -80,17 +137,24 @@ public class RememberTool : BaseTool<RememberToolParameters>
         
         if (results.Count == 0)
         {
-            output.AppendLine("No matching conversations found.");
+            output.AppendLine(remoteDeviceId == null
+                ? "No matching conversations found."
+                : $"No matching conversations found on device '{remoteDeviceId}'.");
             output.AppendLine();
             output.AppendLine("Tips:");
             output.AppendLine("• Try simpler search terms");
             output.AppendLine("• Use quotes for exact phrase matching: \"exact phrase\"");
             output.AppendLine("• Use asterisk for prefix matching: config*");
-            output.AppendLine("• Check if you're in a project-specific thread (results are filtered to current project)");
+            if (remoteDeviceId == null)
+            {
+                output.AppendLine("• Check if you're in a project-specific thread (results are filtered to current project)");
+            }
         }
         else
         {
-            output.AppendLine($"Found {results.Count} matching conversation(s):");
+            output.AppendLine(remoteDeviceId == null
+                ? $"Found {results.Count} matching conversation(s):"
+                : $"Found {results.Count} matching conversation(s) on device '{remoteDeviceId}':");
             output.AppendLine();
 
             for (int i = 0; i < results.Count; i++)
@@ -123,32 +187,36 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 output.AppendLine();
             }
 
-            // Add search stats
-            var totalIndexed = searchService.GetTotalMessagesIndexed();
-            var totalConversations = searchService.GetIndexedCount();
-            output.AppendLine($"[Searched {totalIndexed} messages across {totalConversations} conversations]");
+            var scopeLabel = remoteDeviceId == null ? "" : $" on '{remoteDeviceId}'";
+            output.AppendLine($"[Searched {totalIndexed} messages across {totalConversations} conversations{scopeLabel}]");
         }
 
-        return Task.FromResult(new ToolResult
+        var metadata = new Dictionary<string, object>
+        {
+            ["query"] = parameters.Query!,
+            ["resultCount"] = results.Count,
+            ["searchedMessages"] = totalIndexed,
+            ["indexedConversations"] = totalConversations,
+            ["results"] = results.Select(r => new
+            {
+                conversationId = r.ConversationId,
+                snippet = r.Snippet,
+                role = r.Role,
+                rank = r.Rank,
+                source = r.Source
+            }).ToList()
+        };
+        if (remoteDeviceId != null)
+        {
+            metadata["deviceId"] = remoteDeviceId;
+        }
+
+        return new ToolResult
         {
             Title = results.Count == 0 ? "No results found" : $"Found {results.Count} conversation(s)",
             Output = output.ToString(),
-            Metadata = new Dictionary<string, object>
-            {
-                ["query"] = parameters.Query,
-                ["resultCount"] = results.Count,
-                ["searchedMessages"] = searchService.GetTotalMessagesIndexed(),
-                ["indexedConversations"] = searchService.GetIndexedCount(),
-                ["results"] = results.Select(r => new
-                {
-                    conversationId = r.ConversationId,
-                    snippet = r.Snippet,
-                    role = r.Role,
-                    rank = r.Rank,
-                    source = r.Source
-                }).ToList()
-            }
-        });
+            Metadata = metadata
+        };
     }
 
     /// <summary>
@@ -271,11 +339,14 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
             },
             ["source"] = Property("string",
                 "Which conversation pool to search globally: 'chats' (default), 'dreams', or 'both'.",
-                new List<string> { "chats", "dreams", "both" })
+                new List<string> { "chats", "dreams", "both" }),
+            ["deviceId"] = Property("string",
+                "Optional. Remote Automaton peer to search instead of the local index. " +
+                "Accepts either the device ID (GUID) or the device name.")
         },
         new List<string> { "query" });
 
-    protected override Task<ToolResult> ExecuteInternalAsync(RememberGlobalToolParameters parameters, ToolContext context)
+    protected override async Task<ToolResult> ExecuteInternalAsync(RememberGlobalToolParameters parameters, ToolContext context)
     {
         if (string.IsNullOrWhiteSpace(parameters.Query))
         {
@@ -285,18 +356,66 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
         var searchService = ConversationSearchService.Instance;
         var maxResults = parameters.MaxResults ?? 10;
         var source = RememberTool.ParseSearchSource(parameters.Source);
+        string? remoteDeviceId = string.IsNullOrWhiteSpace(parameters.DeviceId) ? null : parameters.DeviceId!.Trim();
 
-        AutomatonDebug.Log($"RememberGlobalTool: Search - query='{parameters.Query}', maxResults={maxResults}, source={source}");
+        AutomatonDebug.Log($"RememberGlobalTool: Search - query='{parameters.Query}', maxResults={maxResults}, source={source}, deviceId={remoteDeviceId ?? "<local>"}");
 
-        // Search without project filter for global results
-        var results = searchService.Search(parameters.Query, maxResults, projectId: null, source);
+        List<ConversationSearchResult> results;
+        int totalIndexed;
+        int totalConversations;
+
+        if (remoteDeviceId != null)
+        {
+            var rpc = RemoteSessionService.Current;
+            if (rpc == null)
+            {
+                throw new InvalidOperationException("Remote search requested but no RemoteSessionService is active on this device.");
+            }
+
+            var response = await rpc.SearchRemoteMemoryAsync(
+                remoteDeviceId,
+                parameters.Query,
+                maxResults,
+                parameters.Source ?? "chats",
+                projectFilter: null,
+                global: true,
+                cancellationToken: context.CancellationToken).ConfigureAwait(false);
+
+            if (!string.IsNullOrEmpty(response.Error))
+            {
+                throw new InvalidOperationException($"Remote device returned error: {response.Error}");
+            }
+
+            results = response.Hits.Select(h => new ConversationSearchResult
+            {
+                ConversationId = h.ConversationId,
+                SessionId = h.ConversationId,
+                ProjectId = h.ProjectId,
+                Role = h.Role,
+                Snippet = h.Snippet,
+                Rank = h.Rank,
+                Source = h.Source,
+                Timestamp = h.Timestamp
+            }).ToList();
+            totalIndexed = response.TotalMessagesIndexed;
+            totalConversations = response.IndexedConversations;
+        }
+        else
+        {
+            // Search without project filter for global results
+            results = searchService.Search(parameters.Query, maxResults, projectId: null, source);
+            totalIndexed = searchService.GetTotalMessagesIndexed();
+            totalConversations = searchService.GetIndexedCount();
+        }
 
         // Format the results
         var output = new StringBuilder();
 
         if (results.Count == 0)
         {
-            output.AppendLine("No matching conversations found in global search.");
+            output.AppendLine(remoteDeviceId == null
+                ? "No matching conversations found in global search."
+                : $"No matching conversations found in global search on device '{remoteDeviceId}'.");
             output.AppendLine();
             output.AppendLine("Tips:");
             output.AppendLine("• Try simpler search terms");
@@ -305,7 +424,9 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
         }
         else
         {
-            output.AppendLine($"Found {results.Count} matching conversation(s) across ALL projects:");
+            output.AppendLine(remoteDeviceId == null
+                ? $"Found {results.Count} matching conversation(s) across ALL projects:"
+                : $"Found {results.Count} matching conversation(s) across ALL projects on device '{remoteDeviceId}':");
             output.AppendLine();
 
             for (int i = 0; i < results.Count; i++)
@@ -337,33 +458,38 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                 output.AppendLine();
             }
 
-            var totalIndexed = searchService.GetTotalMessagesIndexed();
-            var totalConversations = searchService.GetIndexedCount();
-            output.AppendLine($"[Searched {totalIndexed} messages across {totalConversations} global conversations]");
+            var scopeLabel = remoteDeviceId == null ? "" : $" on '{remoteDeviceId}'";
+            output.AppendLine($"[Searched {totalIndexed} messages across {totalConversations} global conversations{scopeLabel}]");
         }
 
-        return Task.FromResult(new ToolResult
+        var metadata = new Dictionary<string, object>
+        {
+            ["query"] = parameters.Query,
+            ["resultCount"] = results.Count,
+            ["searchedMessages"] = totalIndexed,
+            ["indexedConversations"] = totalConversations,
+            ["global"] = true,
+            ["results"] = results.Select(r => new
+            {
+                conversationId = r.ConversationId,
+                projectId = r.ProjectId,
+                snippet = r.Snippet,
+                role = r.Role,
+                rank = r.Rank,
+                source = r.Source
+            }).ToList()
+        };
+        if (remoteDeviceId != null)
+        {
+            metadata["deviceId"] = remoteDeviceId;
+        }
+
+        return new ToolResult
         {
             Title = results.Count == 0 ? "No results found" : $"Found {results.Count} conversation(s)",
             Output = output.ToString(),
-            Metadata = new Dictionary<string, object>
-            {
-                ["query"] = parameters.Query,
-                ["resultCount"] = results.Count,
-                ["searchedMessages"] = searchService.GetTotalMessagesIndexed(),
-                ["indexedConversations"] = searchService.GetIndexedCount(),
-                ["global"] = true,
-                ["results"] = results.Select(r => new
-                {
-                    conversationId = r.ConversationId,
-                    projectId = r.ProjectId,
-                    snippet = r.Snippet,
-                    role = r.Role,
-                    rank = r.Rank,
-                    source = r.Source
-                }).ToList()
-            }
-        });
+            Metadata = metadata
+        };
     }
 }
 
@@ -386,6 +512,11 @@ public class RememberGlobalToolParameters
     /// Which conversation pool to search: "chats" (default), "dreams", or "both".
     /// </summary>
     public string? Source { get; set; }
+
+    /// <summary>
+    /// Optional. Device ID of a remote Automaton peer to search instead of the local index.
+    /// </summary>
+    public string? DeviceId { get; set; }
 }
 
 /// <summary>
@@ -412,15 +543,96 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
                 Description = "Optional maximum number of messages to return. Defaults to 100. Use 0 for all messages.",
                 Minimum = 0,
                 Maximum = 1000
-            }
+            },
+            ["deviceId"] = Property("string",
+                "Optional. Remote Automaton peer to fetch the conversation from instead of the local store. " +
+                "Accepts either the device ID (GUID) or the device name. " +
+                "Pair with a deviceId from a previous remote remember/remember_global call.")
         },
         new List<string> { "conversationId" });
 
-    protected override Task<ToolResult> ExecuteInternalAsync(GetConversationToolParameters parameters, ToolContext context)
+    protected override async Task<ToolResult> ExecuteInternalAsync(GetConversationToolParameters parameters, ToolContext context)
     {
         if (string.IsNullOrWhiteSpace(parameters.ConversationId))
         {
             throw new ArgumentException("conversationId is required");
+        }
+
+        string? remoteDeviceId = string.IsNullOrWhiteSpace(parameters.DeviceId) ? null : parameters.DeviceId!.Trim();
+        var maxMessages = parameters.MaxMessages ?? 100;
+
+        if (remoteDeviceId != null)
+        {
+            var rpc = RemoteSessionService.Current;
+            if (rpc == null)
+            {
+                throw new InvalidOperationException("Remote fetch requested but no RemoteSessionService is active on this device.");
+            }
+
+            var response = await rpc.GetRemoteConversationAsync(
+                remoteDeviceId,
+                parameters.ConversationId,
+                maxMessages,
+                cancellationToken: context.CancellationToken).ConfigureAwait(false);
+
+            if (!string.IsNullOrEmpty(response.Error))
+            {
+                throw new InvalidOperationException($"Remote device returned error: {response.Error}");
+            }
+
+            if (!response.Found)
+            {
+                return new ToolResult
+                {
+                    Title = "Conversation not found",
+                    Output = $"No conversation found on device '{remoteDeviceId}' with ID: {parameters.ConversationId}",
+                    Metadata = new Dictionary<string, object>
+                    {
+                        ["conversationId"] = parameters.ConversationId,
+                        ["deviceId"] = remoteDeviceId,
+                        ["found"] = false
+                    }
+                };
+            }
+
+            var remoteOutput = new StringBuilder();
+            remoteOutput.AppendLine($"# Conversation: {response.SessionId} (from device '{remoteDeviceId}')");
+            remoteOutput.AppendLine($"Project: {response.ProjectId ?? "(none)"}");
+            remoteOutput.AppendLine($"Messages: {response.TotalMessages}");
+            if (!string.IsNullOrEmpty(response.LastSavedAt))
+            {
+                remoteOutput.AppendLine($"Last Saved: {response.LastSavedAt}");
+            }
+            remoteOutput.AppendLine();
+            remoteOutput.AppendLine("--- Messages ---");
+            remoteOutput.AppendLine();
+
+            foreach (var msg in response.Messages)
+            {
+                remoteOutput.AppendLine($"**{(msg.Role ?? string.Empty).ToUpper()}**");
+                remoteOutput.AppendLine(msg.Content);
+                remoteOutput.AppendLine();
+            }
+
+            return new ToolResult
+            {
+                Title = $"Conversation: {(response.SessionId.Length > 0 ? response.SessionId[..Math.Min(8, response.SessionId.Length)] : "?")}... ({response.TotalMessages} messages, from '{remoteDeviceId}')",
+                Output = remoteOutput.ToString(),
+                Metadata = new Dictionary<string, object>
+                {
+                    ["conversationId"] = response.SessionId,
+                    ["deviceId"] = remoteDeviceId,
+                    ["projectId"] = response.ProjectId ?? "",
+                    ["found"] = true,
+                    ["parsed"] = true,
+                    ["messageCount"] = response.TotalMessages,
+                    ["messages"] = response.Messages.Select(m => new
+                    {
+                        role = m.Role,
+                        contentLength = m.Content?.Length ?? 0
+                    }).ToList()
+                }
+            };
         }
 
         var db = ConfigDatabase.Instance;
@@ -445,7 +657,7 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
 
         if (row == null)
         {
-            return Task.FromResult(new ToolResult
+            return new ToolResult
             {
                 Title = "Conversation not found",
                 Output = $"No conversation found with ID: {parameters.ConversationId}",
@@ -454,7 +666,7 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
                     ["conversationId"] = parameters.ConversationId,
                     ["found"] = false
                 }
-            });
+            };
         }
 
         var stateJson = row["State"] as string;
@@ -462,7 +674,7 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
 
         if (string.IsNullOrEmpty(stateJson))
         {
-            return Task.FromResult(new ToolResult
+            return new ToolResult
             {
                 Title = "Conversation state empty",
                 Output = $"Conversation found but state is empty: {parameters.ConversationId}",
@@ -472,7 +684,7 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
                     ["found"] = true,
                     ["hasState"] = false
                 }
-            });
+            };
         }
 
         var state = System.Text.Json.JsonSerializer.Deserialize<ConversationState>(stateJson, new System.Text.Json.JsonSerializerOptions
@@ -482,7 +694,7 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
 
         if (state == null)
         {
-            return Task.FromResult(new ToolResult
+            return new ToolResult
             {
                 Title = "Failed to parse conversation",
                 Output = $"Conversation found but failed to parse: {parameters.ConversationId}",
@@ -492,10 +704,9 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
                     ["found"] = true,
                     ["parsed"] = false
                 }
-            });
+            };
         }
 
-        var maxMessages = parameters.MaxMessages ?? 100;
         var messages = state.Messages.AsEnumerable();
 
         if (maxMessages > 0 && state.Messages.Count > maxMessages)
@@ -522,7 +733,7 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
             output.AppendLine();
         }
 
-        return Task.FromResult(new ToolResult
+        return new ToolResult
         {
             Title = $"Conversation: {state.SessionId[..Math.Min(8, state.SessionId.Length)]}... ({state.Messages.Count} messages)",
             Output = output.ToString(),
@@ -539,7 +750,7 @@ public class GetConversationTool : BaseTool<GetConversationToolParameters>
                     contentLength = m.Content?.Length ?? 0
                 }).ToList()
             }
-        });
+        };
     }
 }
 
@@ -557,4 +768,10 @@ public class GetConversationToolParameters
     /// Optional maximum number of messages to return.
     /// </summary>
     public int? MaxMessages { get; set; }
+
+    /// <summary>
+    /// Optional. Device ID of a remote Automaton peer to fetch the conversation from
+    /// instead of the local store.
+    /// </summary>
+    public string? DeviceId { get; set; }
 }

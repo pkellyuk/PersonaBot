@@ -21,4 +21,11 @@ public class RememberToolParameters
     /// or "both" (chats first, then dreams up to the result limit).
     /// </summary>
     public string? Source { get; set; }
+
+    /// <summary>
+    /// Optional. Device ID of a remote Automaton peer to search instead of the local index.
+    /// When set, the tool issues an RPC to that device's RememberSearch handler and returns
+    /// its results. Use the topology snapshot to find peer device IDs.
+    /// </summary>
+    public string? DeviceId { get; set; }
 }

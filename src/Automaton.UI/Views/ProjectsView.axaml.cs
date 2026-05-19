@@ -93,11 +93,25 @@ public partial class ProjectsView : UserControl
         }
         else
         {
-            Console.WriteLine("[ProjectsView] TopLevel is null");
-            // Still set the control so GetStorageProvider can try TopLevel.GetTopLevel later
-            viewModel.SetControl(this);
-            Console.WriteLine("[ProjectsView] Set Control anyway (TopLevel was null)");
-            _storageProviderSet = true;
+            Console.WriteLine("[ProjectsView] TopLevel is null, trying FindAncestorOfType<Window>");
+            // Try finding a Window ancestor - this handles cases where the UserControl
+            // isn't directly attached to TopLevel but has a Window ancestor
+            var windowAncestor = this.FindAncestorOfType<Window>();
+            if (windowAncestor != null)
+            {
+                Console.WriteLine($"[ProjectsView] Found Window ancestor via FindAncestorOfType: {windowAncestor.GetType().Name}");
+                viewModel.SetWindow(windowAncestor);
+                Console.WriteLine("[ProjectsView] Set Window from ancestor on ProjectsViewModel");
+                _storageProviderSet = true;
+            }
+            else
+            {
+                Console.WriteLine("[ProjectsView] No Window ancestor found");
+                // Still set the control so GetStorageProvider can try TopLevel.GetTopLevel later
+                viewModel.SetControl(this);
+                Console.WriteLine("[ProjectsView] Set Control anyway (TopLevel was null)");
+                _storageProviderSet = true;
+            }
         }
     }
 }

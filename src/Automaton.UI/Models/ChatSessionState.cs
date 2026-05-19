@@ -50,6 +50,8 @@ public class ChatSessionState
 
     public CancellationTokenSource? GenerationCancellation { get; set; }
 
+    public bool UserCancellationRequested { get; set; }
+
     public bool IsAtBottom { get; set; } = true;
 
     public bool ShowScrollArrow { get; set; }

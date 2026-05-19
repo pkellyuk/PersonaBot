@@ -570,6 +570,10 @@ public partial class MainWindowViewModel
         }
 
         StatusText = "Cancelling...";
+        if (_currentChatSession != null)
+        {
+            _currentChatSession.UserCancellationRequested = true;
+        }
         generationCancellation.Cancel();
         OnPropertyChanged(nameof(CanStopGeneration));
         _stopGenerationCommand?.NotifyCanExecuteChanged();

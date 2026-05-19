@@ -837,222 +837,72 @@ public partial class MainWindowViewModel
             }
         }
 
+        private sealed class RemoteSendStreamingState
+        {
+            public ChatMessage? StreamingMessage;
+            public readonly StringBuilder BufferedAssistantText = new();
+        }
+
         private async Task SendProtocolConversationMessageAsync(ChatSessionState session, string? queuedUserMessage = null)
         {
-            if (_serviceProvider == null)
+            AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Entry, session={session?.Key ?? "<null>"}, queued={queuedUserMessage != null}");
+
+            if (session == null || _serviceProvider == null)
             {
+                AutomatonDebug.Log("[SendProtocolConversationMessageAsync] Exit early: session or serviceProvider null");
                 return;
             }
 
-            var isQueuedMessage = queuedUserMessage != null;
-            var userMessage = (queuedUserMessage ?? InputText).Trim();
-            if (string.IsNullOrWhiteSpace(userMessage))
+            if (!TryAcceptOutgoingUserMessage(session, queuedUserMessage, out var userMessage))
             {
+                AutomatonDebug.Log("[SendProtocolConversationMessageAsync] Exit early: input not accepted (queued/empty/processing)");
                 return;
-            }
-
-            if (!isQueuedMessage)
-            {
-                RecordInputHistory(userMessage);
-                InputText = string.Empty;
-            }
-
-            if (session.IsProcessing)
-            {
-                if (!isQueuedMessage)
-                {
-                    QueueUserInput(session, userMessage);
-                }
-
-                return;
-            }
-
-            session.Messages.Add(ChatMessage.UserMessage(userMessage));
-            if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-            {
-                OnRequestScrollToBottom();
             }
 
             var target = GetConversationRoute(session);
-            UpdateSessionStatus(session, $"Sending message to {target.DeviceName}...", true);
-            OnPropertyChanged(nameof(CanSend));
-            OnPropertyChanged(nameof(CanStopGeneration));
-            _sendMessageCommand?.NotifyCanExecuteChanged();
-            _stopGenerationCommand?.NotifyCanExecuteChanged();
+            BeginRemoteSendUiState(session, target);
 
-            using var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromMinutes(20));
-            AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Starting remote conversation, 20-min timeout, session={session.Key}");
-
+            CancellationTokenSource? cancellationTokenSource = null;
             try
             {
                 var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
-                session.GenerationCancellation = cancellationTokenSource;
-                if (ReferenceEquals(session, _currentChatSession))
+                var inputBody = BuildSendStreamingInputBody(session, userMessage);
+                var retryDelay = TimeSpan.FromSeconds(2);
+                var attempt = 0;
+
+                while (true)
                 {
-                    _generationCancellation = cancellationTokenSource;
-                }
+                    attempt++;
+                    cancellationTokenSource?.Dispose();
+                    cancellationTokenSource = StartRemoteSendAttempt(session, attempt);
 
-                OnPropertyChanged(nameof(CanStopGeneration));
-                _stopGenerationCommand?.NotifyCanExecuteChanged();
+                    var state = new RemoteSendStreamingState();
+                    var attemptOutcome = await RunRemoteSendAttemptAsync(
+                        remoteSessionService, session, target, inputBody, state, cancellationTokenSource);
 
-                // Track streaming state
-                ChatMessage? streamingMessage = null;
-                var bufferedAssistantText = new StringBuilder();
-
-                var result = await remoteSessionService.QueryStreamingAsync(
-                    target.DeviceId,
-                    target.DeviceName,
-                    new SessionInputBody
+                    if (attemptOutcome == RemoteSendOutcome.Success)
                     {
-                        Kind = SessionInputBody.KindConversationSendStreaming,
-                        StateId = GetConversationStateId(session),
-                        DisplayName = GetConversationDisplayName(session),
-                        FallbackWorkingDirectory = GetConversationFallbackWorkingDirectory(session),
-                        UserMessage = userMessage,
-                        SystemPrompt = GetSystemPrompt(_activeProject),
-                        UseRolesEnabled = session.UseRolesEnabled,
-                        ShowThinkingEnabled = session.ShowThinkingEnabled,
-                        ShowToolCallsEnabled = session.ShowToolCallsEnabled,
-                        SelectedProviderKey = session.SelectedProviderKey ?? string.Empty,
-                        SelectedModelId = session.SelectedModelId ?? string.Empty
-                    },
-                    onTextDelta: CreateStreamingDeltaHandler(bufferedAssistantText, delta =>
+                        AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Attempt {attempt} succeeded, session={session.Key}");
+                        break;
+                    }
+
+                    if (attemptOutcome == RemoteSendOutcome.RemoteFailure)
                     {
-                        var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
-                        assistantMessage.AppendStreamingContent(delta);
+                        AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Remote failure reported on attempt {attempt}, session={session.Key}");
+                        return;
+                    }
 
-                        if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-                        {
-                            OnRequestScrollToBottom();
-                        }
-                    }),
-                    onStreamEvent: streamEvent =>
+                    if (!await WaitForRetryAsync(session, state, attempt, retryDelay))
                     {
-                        AutomatonDebug.Log("[STREAM_EVENT]: Processing: " + streamEvent.Kind);
-                        
-                        switch (streamEvent.Kind)
-                        {
-                            case "compaction_started":
-                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                                {
-                                    BeginCompactionNotificationDialog();
-                                });
-                                break;
-
-                            case "compaction_completed":
-                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                                {
-                                    ShowCompactionNotificationDialog(
-                                        streamEvent.EstimatedTokens ?? 0,
-                                        streamEvent.FinalTokens ?? 0,
-                                        streamEvent.TriggerTokens ?? 0,
-                                        streamEvent.LimitTokens ?? 0);
-                                });
-                                break;
-
-                            case "tool_call_started":
-                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                                {
-                                    var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
-                                    assistantMessage.AddToolEntry(CreateToolCallActivityEntry(
-                                        streamEvent.ToolName ?? "unknown",
-                                        streamEvent.ToolArguments));
-                                    
-                                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-                                    {
-                                        OnRequestScrollToBottom();
-                                    }
-                                });
-                                break;
-
-                            case "tool_call_completed" when streamEvent.ToolResult != null:
-                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                                {
-                                    var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
-                                    assistantMessage.AddToolEntry(CreateToolResultActivityEntry(
-                                        streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
-                                        streamEvent.ToolResult));
-                                    
-                                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-                                    {
-                                        OnRequestScrollToBottom();
-                                    }
-                                });
-                                break;
-
-                            case "tool_call_failed":
-                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                                {
-                                    var toolName = string.IsNullOrWhiteSpace(streamEvent.ToolName) ? "unknown" : streamEvent.ToolName;
-                                    var errorMessage = string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
-                                        ? $"Tool error: {toolName}"
-                                        : $"Tool error: {toolName}: {streamEvent.ErrorMessage}";
-                                    session.Messages.Add(ChatMessage.ErrorMessage(errorMessage));
-                                    
-                                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-                                    {
-                                        OnRequestScrollToBottom();
-                                    }
-                                });
-                                break;
-
-                            case "assistant_response_rejected":
-                                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                                {
-                                    RemoveRejectedStreamingAssistantUiMessage(session, bufferedAssistantText, ref streamingMessage);
-                                    
-                                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-                                    {
-                                        OnRequestScrollToBottom();
-                                    }
-                                });
-                                break;
-                        }
-                    },
-                    recordInSession: false,
-                    cancellationToken: cancellationTokenSource.Token);
-
-                if (!result.Success)
-                {
-                    session.Messages.Add(ChatMessage.ErrorMessage(result.Output));
-                    UpdateSessionStatus(session, result.Output, false);
-                    return;
-                }
-
-                var transcript = JsonSerializer.Deserialize<RemoteConversationTranscript>(result.Output);
-                if (transcript != null)
-                {
-                    // Finalize any streaming message before reconciling the server transcript.
-                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-                    {
-                        if (streamingMessage != null)
-                        {
-                            streamingMessage.IsStreaming = false;
-                        }
-                        ApplyRemoteTranscriptToSession(session, transcript, GetConversationDisplayName(session), preserveVisibleMessages: true);
-                    });
-                }
-                else
-                {
-                    // If no transcript in result, finalize streaming message
-                    if (streamingMessage != null)
-                    {
-                        streamingMessage.IsStreaming = false;
+                        return;
                     }
                 }
-
-                UpdateRemoteSessionStatusFromCache(session, $"Chatting with {target.DeviceName}");
-
-                if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-                {
-                    OnRequestScrollToBottom();
-                }
             }
-            catch (OperationCanceledException) when (cancellationTokenSource.IsCancellationRequested)
+            catch (OperationCanceledException) when (session.UserCancellationRequested)
             {
-                AutomatonDebug.LogWarning("[SendProtocolConversationMessageAsync] Operation cancelled - this is NOT a user cancellation, investigating why...");
-                session.Messages.Add(ChatMessage.SystemMessage("Remote generation cancelled (timeout or remote disconnect)."));
-                UpdateSessionStatus(session, "Remote generation cancelled.", false);
+                AutomatonDebug.LogWarning("[SendProtocolConversationMessageAsync] User cancellation observed");
+                session.Messages.Add(ChatMessage.SystemMessage("Generation cancelled."));
+                UpdateSessionStatus(session, "Generation cancelled.", false);
             }
             catch (Exception ex)
             {
@@ -1062,16 +912,302 @@ public partial class MainWindowViewModel
             }
             finally
             {
-                session.GenerationCancellation = null;
-                _generationCancellation = null;
-                OnPropertyChanged(nameof(CanSend));
-                OnPropertyChanged(nameof(CanStopGeneration));
-                _sendMessageCommand?.NotifyCanExecuteChanged();
-                _stopGenerationCommand?.NotifyCanExecuteChanged();
+                EndRemoteSendUiState(session, cancellationTokenSource);
+                AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Exit, session={session.Key}");
             }
 
             // Process queued messages after current message completes
             await ProcessQueueAfterCompletionAsync(session);
+        }
+
+        private enum RemoteSendOutcome
+        {
+            Success,
+            RetryableCancel,
+            RemoteFailure
+        }
+
+        private bool TryAcceptOutgoingUserMessage(ChatSessionState session, string? queuedUserMessage, out string userMessage)
+        {
+            userMessage = string.Empty;
+
+            if (session == null)
+            {
+                return false;
+            }
+
+            var isQueuedMessage = queuedUserMessage != null;
+            var candidate = (queuedUserMessage ?? InputText).Trim();
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                return false;
+            }
+
+            if (!isQueuedMessage)
+            {
+                RecordInputHistory(candidate);
+                InputText = string.Empty;
+            }
+
+            if (session.IsProcessing)
+            {
+                if (!isQueuedMessage)
+                {
+                    QueueUserInput(session, candidate);
+                }
+                return false;
+            }
+
+            session.Messages.Add(ChatMessage.UserMessage(candidate));
+            ScrollIfActive(session);
+            userMessage = candidate;
+            return true;
+        }
+
+        private void BeginRemoteSendUiState(ChatSessionState session, (string DeviceId, string DeviceName) target)
+        {
+            if (session == null)
+            {
+                return;
+            }
+
+            UpdateSessionStatus(session, $"Sending message to {target.DeviceName}...", true);
+            OnPropertyChanged(nameof(CanSend));
+            OnPropertyChanged(nameof(CanStopGeneration));
+            _sendMessageCommand?.NotifyCanExecuteChanged();
+            _stopGenerationCommand?.NotifyCanExecuteChanged();
+
+            session.UserCancellationRequested = false;
+            AutomatonDebug.Log($"[BeginRemoteSendUiState] target={target.DeviceName}, session={session.Key}");
+        }
+
+        private void EndRemoteSendUiState(ChatSessionState session, CancellationTokenSource? cancellationTokenSource)
+        {
+            cancellationTokenSource?.Dispose();
+
+            if (session == null)
+            {
+                return;
+            }
+
+            session.UserCancellationRequested = false;
+            session.GenerationCancellation = null;
+            _generationCancellation = null;
+            OnPropertyChanged(nameof(CanSend));
+            OnPropertyChanged(nameof(CanStopGeneration));
+            _sendMessageCommand?.NotifyCanExecuteChanged();
+            _stopGenerationCommand?.NotifyCanExecuteChanged();
+        }
+
+        private CancellationTokenSource StartRemoteSendAttempt(ChatSessionState session, int attempt)
+        {
+            var cts = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+            AutomatonDebug.Log($"[StartRemoteSendAttempt] attempt={attempt}, session={session.Key}, timeout=20min");
+
+            session.GenerationCancellation = cts;
+            if (ReferenceEquals(session, _currentChatSession))
+            {
+                _generationCancellation = cts;
+            }
+
+            OnPropertyChanged(nameof(CanStopGeneration));
+            _stopGenerationCommand?.NotifyCanExecuteChanged();
+            return cts;
+        }
+
+        private SessionInputBody BuildSendStreamingInputBody(ChatSessionState session, string userMessage)
+        {
+            return new SessionInputBody
+            {
+                Kind = SessionInputBody.KindConversationSendStreaming,
+                StateId = GetConversationStateId(session),
+                DisplayName = GetConversationDisplayName(session),
+                FallbackWorkingDirectory = GetConversationFallbackWorkingDirectory(session),
+                UserMessage = userMessage,
+                SystemPrompt = GetSystemPrompt(_activeProject),
+                UseRolesEnabled = session.UseRolesEnabled,
+                ShowThinkingEnabled = session.ShowThinkingEnabled,
+                ShowToolCallsEnabled = session.ShowToolCallsEnabled,
+                SelectedProviderKey = session.SelectedProviderKey ?? string.Empty,
+                SelectedModelId = session.SelectedModelId ?? string.Empty
+            };
+        }
+
+        private async Task<RemoteSendOutcome> RunRemoteSendAttemptAsync(
+            RemoteSessionService remoteSessionService,
+            ChatSessionState session,
+            (string DeviceId, string DeviceName) target,
+            SessionInputBody inputBody,
+            RemoteSendStreamingState state,
+            CancellationTokenSource cancellationTokenSource)
+        {
+            try
+            {
+                var result = await remoteSessionService.QueryStreamingAsync(
+                    target.DeviceId,
+                    target.DeviceName,
+                    inputBody,
+                    onTextDelta: CreateStreamingDeltaHandler(state.BufferedAssistantText, delta =>
+                    {
+                        var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref state.StreamingMessage);
+                        assistantMessage.AppendStreamingContent(delta);
+                        ScrollIfActive(session);
+                    }),
+                    onStreamEvent: streamEvent => HandleRemoteStreamEvent(session, state, streamEvent),
+                    recordInSession: false,
+                    cancellationToken: cancellationTokenSource.Token);
+
+                if (!result.Success)
+                {
+                    session.Messages.Add(ChatMessage.ErrorMessage(result.Output));
+                    UpdateSessionStatus(session, result.Output, false);
+                    return RemoteSendOutcome.RemoteFailure;
+                }
+
+                await ApplyRemoteSendResultAsync(session, target, result, state);
+                return RemoteSendOutcome.Success;
+            }
+            catch (OperationCanceledException) when (cancellationTokenSource.IsCancellationRequested && !session.UserCancellationRequested)
+            {
+                return RemoteSendOutcome.RetryableCancel;
+            }
+        }
+
+        private void HandleRemoteStreamEvent(
+            ChatSessionState session,
+            RemoteSendStreamingState state,
+            RemoteConversationStreamEvent streamEvent)
+        {
+            if (session == null || state == null || streamEvent == null)
+            {
+                return;
+            }
+
+            AutomatonDebug.Log("[STREAM_EVENT]: Processing: " + streamEvent.Kind);
+
+            switch (streamEvent.Kind)
+            {
+                case "compaction_started":
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => BeginCompactionNotificationDialog());
+                    return;
+
+                case "compaction_completed":
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        ShowCompactionNotificationDialog(
+                            streamEvent.EstimatedTokens ?? 0,
+                            streamEvent.FinalTokens ?? 0,
+                            streamEvent.TriggerTokens ?? 0,
+                            streamEvent.LimitTokens ?? 0);
+                    });
+                    return;
+
+                case "tool_call_started":
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref state.StreamingMessage);
+                        assistantMessage.AddToolEntry(CreateToolCallActivityEntry(
+                            streamEvent.ToolName ?? "unknown",
+                            streamEvent.ToolArguments));
+                        ScrollIfActive(session);
+                    });
+                    return;
+
+                case "tool_call_completed" when streamEvent.ToolResult != null:
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref state.StreamingMessage);
+                        assistantMessage.AddToolEntry(CreateToolResultActivityEntry(
+                            streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
+                            streamEvent.ToolResult));
+                        ScrollIfActive(session);
+                    });
+                    return;
+
+                case "tool_call_failed":
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        var toolName = string.IsNullOrWhiteSpace(streamEvent.ToolName) ? "unknown" : streamEvent.ToolName;
+                        var errorMessage = string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                            ? $"Tool error: {toolName}"
+                            : $"Tool error: {toolName}: {streamEvent.ErrorMessage}";
+                        session.Messages.Add(ChatMessage.ErrorMessage(errorMessage));
+                        ScrollIfActive(session);
+                    });
+                    return;
+
+                case "assistant_response_rejected":
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        RemoveRejectedStreamingAssistantUiMessage(session, state.BufferedAssistantText, ref state.StreamingMessage);
+                        ScrollIfActive(session);
+                    });
+                    return;
+            }
+        }
+
+        private async Task ApplyRemoteSendResultAsync(
+            ChatSessionState session,
+            (string DeviceId, string DeviceName) target,
+            RemoteCommandResult result,
+            RemoteSendStreamingState state)
+        {
+            var transcript = JsonSerializer.Deserialize<RemoteConversationTranscript>(result.Output);
+            if (transcript != null)
+            {
+                // Finalize any streaming message before reconciling the server transcript.
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (state.StreamingMessage != null)
+                    {
+                        state.StreamingMessage.IsStreaming = false;
+                    }
+                    ApplyRemoteTranscriptToSession(session, transcript, GetConversationDisplayName(session), preserveVisibleMessages: true);
+                });
+            }
+            else if (state.StreamingMessage != null)
+            {
+                state.StreamingMessage.IsStreaming = false;
+            }
+
+            UpdateRemoteSessionStatusFromCache(session, $"Chatting with {target.DeviceName}");
+            ScrollIfActive(session);
+        }
+
+        private async Task<bool> WaitForRetryAsync(
+            ChatSessionState session,
+            RemoteSendStreamingState state,
+            int attempt,
+            TimeSpan retryDelay)
+        {
+            AutomatonDebug.LogWarning($"[WaitForRetryAsync] attempt {attempt} cancelled (timeout/disconnect), retrying after {retryDelay.TotalSeconds}s, session={session.Key}");
+
+            if (state.StreamingMessage != null)
+            {
+                state.StreamingMessage.IsStreaming = false;
+            }
+
+            session.Messages.Add(ChatMessage.SystemMessage($"Remote generation cancelled (timeout or remote disconnect). Retrying (attempt {attempt + 1})..."));
+            UpdateSessionStatus(session, $"Retrying (attempt {attempt + 1})...", true);
+
+            await Task.Delay(retryDelay);
+
+            if (session.UserCancellationRequested)
+            {
+                AutomatonDebug.LogWarning("[WaitForRetryAsync] User cancelled during retry backoff");
+                UpdateSessionStatus(session, "Generation cancelled.", false);
+                return false;
+            }
+
+            return true;
+        }
+
+        private void ScrollIfActive(ChatSessionState session)
+        {
+            if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+            {
+                OnRequestScrollToBottom();
+            }
         }
 
         private (string DeviceId, string DeviceName) GetConversationRoute(ChatSessionState session)

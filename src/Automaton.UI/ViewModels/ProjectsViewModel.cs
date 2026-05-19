@@ -6,8 +6,11 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Services;
 using Automaton.UI.Models;
@@ -93,30 +96,51 @@ public partial class ProjectsViewModel : ViewModelBase
     /// </summary>
     private IStorageProvider? GetStorageProvider()
     {
-        AutomatonDebug.Log("[ProjectsViewModel] GetStorageProvider called");
-        AutomatonDebug.Log($"[ProjectsViewModel] _window is null: {_window == null}");
-        AutomatonDebug.Log($"[ProjectsViewModel] _control is null: {_control == null}");
+        Console.WriteLine("[ProjectsViewModel] GetStorageProvider called");
+        Console.WriteLine($"[ProjectsViewModel] _window is null: {_window == null}");
+        Console.WriteLine($"[ProjectsViewModel] _control is null: {_control == null}");
 
         if (_window != null)
         {
-            AutomatonDebug.Log("[ProjectsViewModel] Using Window's StorageProvider");
+            Console.WriteLine("[ProjectsViewModel] Using Window's StorageProvider");
             return _window.StorageProvider;
         }
 
         if (_control != null)
         {
-            AutomatonDebug.Log("[ProjectsViewModel] Trying to get TopLevel from control");
+            Console.WriteLine("[ProjectsViewModel] Trying to get TopLevel from control");
             var topLevel = TopLevel.GetTopLevel(_control);
-            AutomatonDebug.Log($"[ProjectsViewModel] TopLevel is null: {topLevel == null}");
+            Console.WriteLine($"[ProjectsViewModel] TopLevel is null: {topLevel == null}");
             if (topLevel != null)
             {
-                AutomatonDebug.Log($"[ProjectsViewModel] TopLevel type: {topLevel.GetType().Name}");
-                AutomatonDebug.Log($"[ProjectsViewModel] TopLevel has StorageProvider: {topLevel.StorageProvider != null}");
+                Console.WriteLine($"[ProjectsViewModel] TopLevel type: {topLevel.GetType().Name}");
+                Console.WriteLine($"[ProjectsViewModel] TopLevel has StorageProvider: {topLevel.StorageProvider != null}");
                 return topLevel.StorageProvider;
+            }
+
+            // Try finding Window ancestor directly
+            var windowAncestor = _control.FindAncestorOfType<Window>();
+            if (windowAncestor != null)
+            {
+                Console.WriteLine("[ProjectsViewModel] Found Window ancestor via FindAncestorOfType");
+                return windowAncestor.StorageProvider;
             }
         }
 
-        AutomatonDebug.Log("[ProjectsViewModel] No storage provider available");
+        Console.WriteLine("[ProjectsViewModel] No storage provider available");
+
+        // Fallback: try Application.Current
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            Console.WriteLine("[ProjectsViewModel] Trying Application.Current desktop.MainWindow");
+            var mainWindow = desktop.MainWindow;
+            if (mainWindow != null)
+            {
+                Console.WriteLine("[ProjectsViewModel] Using Application.Current.MainWindow");
+                return mainWindow.StorageProvider;
+            }
+        }
+
         return null;
     }
 
@@ -384,6 +408,7 @@ public partial class ProjectsViewModel : ViewModelBase
     [RelayCommand]
     private async Task AddProjectAsync()
     {
+        Console.WriteLine("[ProjectsViewModel] AddProjectAsync ENTER");
         if (_externalStorageAccessService != null)
         {
             try
@@ -396,6 +421,7 @@ public partial class ProjectsViewModel : ViewModelBase
                     "Android Storage Access",
                     ex,
                     "The app could not obtain access to shared storage before opening the folder picker.");
+                Console.WriteLine("[ProjectsViewModel] AddProjectAsync EXCEPTION in EnsureDownloadFolderAccessAsync");
                 return;
             }
         }
@@ -404,6 +430,35 @@ public partial class ProjectsViewModel : ViewModelBase
         if (storageProvider == null)
         {
             AutomatonDebug.Log("[ProjectsViewModel] No storage provider available, cannot show folder dialog");
+            return;
+        }
+
+        // Use zenity as fallback for folder selection on Linux when native picker fails to appear.
+        // FallbackStorageProvider.OpenFolderPickerAsync hangs on some Linux configurations (e.g., Chrome Remote Desktop).
+        if (OperatingSystem.IsLinux() && storageProvider.GetType().Name == "FallbackStorageProvider")
+        {
+            var folderPath = await GetFolderPathViaZenityAsync();
+            if (string.IsNullOrWhiteSpace(folderPath))
+            {
+                return;
+            }
+
+            if (Projects.Any(project => string.Equals(NormalizePathKey(project.FolderPath), NormalizePathKey(folderPath), StringComparison.OrdinalIgnoreCase)))
+            {
+                AutomatonDebug.Log($"[ProjectsViewModel] Project already exists: {folderPath}");
+                return;
+            }
+
+            var projectId = Guid.NewGuid().ToString();
+            var initialThreadId = Guid.NewGuid().ToString();
+            var project = Project.FromFolder(folderPath, CreateThreadStateFilePath(projectId, initialThreadId));
+            project.Id = projectId;
+            project.Threads[0].Id = initialThreadId;
+            Projects.Add(project);
+            SelectedProject = project;
+            UpdateHasProjects();
+            await SaveProjectsAsync();
+            AutomatonDebug.Log($"[ProjectsViewModel] Added project: {project.Name} at {folderPath}");
             return;
         }
 
@@ -440,6 +495,54 @@ public partial class ProjectsViewModel : ViewModelBase
             await SaveProjectsAsync();
 
             AutomatonDebug.Log($"[ProjectsViewModel] Added project: {project.Name} at {folderPath}");
+        }
+    }
+
+    /// <summary>
+    /// Fallback folder picker using zenity on Linux when the native picker fails to appear.
+    /// </summary>
+    private async Task<string?> GetFolderPathViaZenityAsync()
+    {
+        try
+        {
+            var startInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "zenity",
+                Arguments = "--file-selection --directory --title=\"Select Project Folder\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            // Copy environment variables for DISPLAY and XAUTHORITY
+            var env = Environment.GetEnvironmentVariables();
+            foreach (System.Collections.DictionaryEntry var in env)
+            {
+                if (var.Key is string key && (key == "DISPLAY" || key == "XAUTHORITY" || key == "GDK_BACKEND"))
+                {
+                    startInfo.Environment[key] = var.Value?.ToString() ?? "";
+                }
+            }
+
+            using var process = System.Diagnostics.Process.Start(startInfo);
+            if (process == null)
+            {
+                AutomatonDebug.LogError("[ProjectsViewModel] Zenity process failed to start");
+                return null;
+            }
+
+            var output = await process.StandardOutput.ReadToEndAsync();
+            await process.WaitForExitAsync();
+
+            var path = output.Trim();
+            AutomatonDebug.Log($"[ProjectsViewModel] Zenity output: {path}, exit code: {process.ExitCode}");
+            return process.ExitCode == 0 && !string.IsNullOrWhiteSpace(path) ? path : null;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[ProjectsViewModel] Zenity exception: {ex.Message}");
+            return null;
         }
     }
 

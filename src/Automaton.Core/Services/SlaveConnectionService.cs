@@ -322,6 +322,10 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 case ConnectionMessageTypes.TreeResponse:
                 case ConnectionMessageTypes.GetConversation:
                 case ConnectionMessageTypes.ConversationResponse:
+                case ConnectionMessageTypes.RememberSearch:
+                case ConnectionMessageTypes.RememberSearchResponse:
+                case ConnectionMessageTypes.RememberGet:
+                case ConnectionMessageTypes.RememberGetResponse:
                     _remoteSessionService.HandleInboundEnvelope(envelope);
                     break;
                 case ConnectionMessageTypes.ScreenViewRequest:

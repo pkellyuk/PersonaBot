@@ -14,6 +14,11 @@ public sealed class ConversationTurnProcessor
     private readonly AppConfig _appConfig;
     private readonly LoopDetector _loopDetector;
     private int _ungroundedToolResponseNudgeCount;
+    private int _toolOrderingRecoveryCount;
+    private int _transientRetryCount;
+
+    private const int MaxToolOrderingRecoveries = 2;
+    private const int MaxTransientRetries = 10;
 
     private static readonly Regex UserLikelyRequiresToolPattern = new(
         @"\b(implement|fix|change|update|modify|edit|write|create|document|save|delete|remove|rename|move|copy|read|open|inspect|look\s+at|check|search|find|grep|run|build|test|execute|ssh|familiarize)\b|[A-Za-z]:\\|/[\w.-]+/|\b[\w.-]+\.(cs|md|txt|json|xml|yml|yaml|sql|log|sln|csproj|props|targets|config)\b",
@@ -66,6 +71,8 @@ public sealed class ConversationTurnProcessor
         var toolSchemas = await GetToolSchemasAsync().ConfigureAwait(false);
         _loopDetector.Reset(); // Fresh turn — reset nudge counter.
         _ungroundedToolResponseNudgeCount = 0;
+        _toolOrderingRecoveryCount = 0;
+        _transientRetryCount = 0;
 
         for (var roundTrip = 0; roundTrip < hooks.MaxToolRoundTripsPerUserMessage; roundTrip++)
         {
@@ -105,25 +112,7 @@ public sealed class ConversationTurnProcessor
                 }
             }
 
-            // Run on background thread to avoid NetworkOnMainThreadException on Android
-            var response = await Task.Run(() =>
-            {
-                if (hooks.GenerateResponseAsync != null)
-                {
-                    return hooks.GenerateResponseAsync(context.Messages!, toolSchemas, hooks.OnTextDelta, cancellationToken)!;
-                }
-                else
-                {
-                    return _aiProvider.GenerateResponseAsync(
-                        context.Messages!,
-                        toolSchemas,
-                        _llmConfig.Model,
-                        temperature: _llmConfig.Temperature,
-                        maxTokens: _llmConfig.MaxTokens,
-                        cancellationToken: cancellationToken,
-                        textDeltaCallback: hooks.OnTextDelta);
-                }
-            }, cancellationToken).ConfigureAwait(false);
+            var response = await GenerateResponseWithRecoveryAsync(context, toolSchemas, hooks, cancellationToken).ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -232,6 +221,140 @@ public sealed class ConversationTurnProcessor
 
             hooks.AfterAssistantResponse?.Invoke(response);
         }
+    }
+
+    // Runs the model call and, on a recoverable provider validation error
+    // (e.g. MiniMax "tool call result does not follow tool call (2013)"),
+    // feeds the failure back into the conversation and retries — the automated
+    // equivalent of the user typing "continue" to re-anchor the message array.
+    private async Task<AIResponse?> GenerateResponseWithRecoveryAsync(
+        ToolContext context,
+        Dictionary<string, JsonSchema> toolSchemas,
+        ConversationTurnProcessorHooks hooks,
+        CancellationToken cancellationToken)
+    {
+        if (context == null)
+        {
+            throw new ArgumentNullException(nameof(context));
+        }
+
+        if (toolSchemas == null)
+        {
+            throw new ArgumentNullException(nameof(toolSchemas));
+        }
+
+        if (hooks == null)
+        {
+            throw new ArgumentNullException(nameof(hooks));
+        }
+
+        if (context.Messages == null)
+        {
+            throw new InvalidOperationException("Messages list is null.");
+        }
+
+        AutomatonDebug.Log($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Entry - messageCount={context.Messages.Count}, recoveriesUsed={_toolOrderingRecoveryCount}");
+
+        while (true)
+        {
+            // Track whether this attempt streamed any text. If it did, we must NOT
+            // retry on a mid-stream failure, otherwise the retry's output would be
+            // appended on top of the partial text and garble the message.
+            var streamedAnyText = false;
+            Action<string>? trackingDelta = hooks.OnTextDelta == null
+                ? null
+                : delta =>
+                {
+                    streamedAnyText = true;
+                    hooks.OnTextDelta(delta);
+                };
+
+            try
+            {
+                // Run on background thread to avoid NetworkOnMainThreadException on Android
+                var response = await Task.Run(() =>
+                {
+                    if (hooks.GenerateResponseAsync != null)
+                    {
+                        return hooks.GenerateResponseAsync(context.Messages!, toolSchemas, trackingDelta, cancellationToken)!;
+                    }
+
+                    return _aiProvider.GenerateResponseAsync(
+                        context.Messages!,
+                        toolSchemas,
+                        _llmConfig.Model,
+                        temperature: _llmConfig.Temperature,
+                        maxTokens: _llmConfig.MaxTokens,
+                        cancellationToken: cancellationToken,
+                        textDeltaCallback: trackingDelta);
+                }, cancellationToken).ConfigureAwait(false);
+
+                AutomatonDebug.Log("ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Exit - model call succeeded");
+                return response;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (!streamedAnyText && _transientRetryCount < MaxTransientRetries && TransientErrorPolicy.IsTransientException(ex))
+            {
+                _transientRetryCount++;
+                var delay = TransientErrorPolicy.ComputeBackoffDelay(_transientRetryCount);
+                AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Transient provider error (attempt {_transientRetryCount}/{MaxTransientRetries}, no text streamed yet), retrying in {delay.TotalSeconds:0.#}s. Error: {ex.GetType().Name}: {ex.Message}");
+                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsRecoverableToolOrderingError(ex))
+            {
+                if (_toolOrderingRecoveryCount >= MaxToolOrderingRecoveries)
+                {
+                    AutomatonDebug.LogError($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Exhausted recovery attempts ({_toolOrderingRecoveryCount}/{MaxToolOrderingRecoveries}) for tool-ordering error, rethrowing: {ex.Message}");
+                    throw;
+                }
+
+                _toolOrderingRecoveryCount++;
+                var nudge = BuildToolOrderingRecoveryNudge(ex.Message);
+                AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Recoverable tool-ordering error (attempt {_toolOrderingRecoveryCount}/{MaxToolOrderingRecoveries}), feeding error back and retrying. Error: {ex.Message}");
+
+                context.Messages.Add(new Message
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Role = "user",
+                    Content = nudge
+                });
+            }
+        }
+    }
+
+    private static bool IsRecoverableToolOrderingError(Exception ex)
+    {
+        if (ex == null)
+        {
+            return false;
+        }
+
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            var message = current.Message;
+            if (string.IsNullOrEmpty(message))
+            {
+                continue;
+            }
+
+            if (message.Contains("tool call result does not follow tool call", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("(2013)", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string BuildToolOrderingRecoveryNudge(string providerError)
+    {
+        return "[SYSTEM] The previous request to the model was rejected because a tool result was not correctly paired with " +
+               "its tool call (provider error: " + (providerError ?? "unknown") + "). This is a transient message-ordering problem, " +
+               "not a mistake in your reasoning. Continue from the current state and re-issue any tool calls you still need.";
     }
 
     private async Task<Dictionary<string, JsonSchema>> GetToolSchemasAsync()

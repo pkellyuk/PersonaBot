@@ -11,6 +11,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Automaton.AI.Interfaces;
+using Automaton.AI.Services;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Services;
 using Microsoft.Extensions.Logging;
@@ -177,53 +178,87 @@ public class LlamaCppHttpProvider : IAIProvider
         bool useStreaming,
         CancellationToken cancellationToken)
     {
+        if (string.IsNullOrEmpty(json))
+        {
+            throw new ArgumentException("Request JSON must not be empty.", nameof(json));
+        }
+
         var completionsUrl = $"{_baseUrl}/chat/completions";
+        var attempt = 0;
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Entry - url={completionsUrl}, streaming={useStreaming}");
 
         while (true)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, completionsUrl)
-            {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            };
+            attempt++;
+            cancellationToken.ThrowIfCancellationRequested();
 
-            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Sending request to {completionsUrl}, streaming: {useStreaming}, content: {json}");
-            var response = await _httpClient.SendAsync(
-                request,
-                useStreaming ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
-                cancellationToken);
+            HttpResponseMessage response;
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, completionsUrl)
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json")
+                };
+
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Attempt {attempt} - sending request to {completionsUrl}, streaming: {useStreaming}, content: {json}");
+                response = await _httpClient.SendAsync(
+                    request,
+                    useStreaming ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
+                    cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Caller (user/host) cancelled — never retry a deliberate cancellation.
+                throw;
+            }
+            catch (Exception ex) when (TransientErrorPolicy.IsTransientException(ex))
+            {
+                // Connection refused/reset, DNS hiccup, or HttpClient timeout — typically a
+                // provider restart or a blip. Keep going rather than bailing out.
+                var delay = TransientErrorPolicy.ComputeBackoffDelay(attempt);
+                AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Transient network error on attempt {attempt} ({ex.GetType().Name}: {ex.Message}), retrying in {delay.TotalSeconds:0.#}s...");
+                await Task.Delay(delay, cancellationToken);
+                continue;
+            }
 
             if (response.IsSuccessStatusCode)
             {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Exit - success on attempt {attempt}, status={response.StatusCode}");
                 return response;
             }
 
+            var statusCode = response.StatusCode;
+            var retryAfter = response.Headers.RetryAfter?.Delta;
             var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
-            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] HTTP error {response.StatusCode}: {errorContent}");
-
-            if (response.StatusCode == (HttpStatusCode)529)
-            {
-                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Server overloaded (529), retrying in 2 seconds...");
-                response.Dispose();
-                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
-                continue;
-            }
-
-            if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            {
-                var retryAfter = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2);
-                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Rate limited (429), retrying in {retryAfter.TotalSeconds}s...");
-                response.Dispose();
-                await Task.Delay(retryAfter, cancellationToken);
-                continue;
-            }
-
             response.Dispose();
-            throw new HttpRequestException($"HTTP {response.StatusCode} from {completionsUrl}: {errorContent}");
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] HTTP error {statusCode} on attempt {attempt}: {errorContent}");
+
+            if (TransientErrorPolicy.IsTransientHttpStatus(statusCode))
+            {
+                var delay = retryAfter ?? TransientErrorPolicy.ComputeBackoffDelay(attempt);
+                AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Transient HTTP status {(int)statusCode} on attempt {attempt}, retrying in {delay.TotalSeconds:0.#}s...");
+                await Task.Delay(delay, cancellationToken);
+                continue;
+            }
+
+            // Non-transient (e.g. 400 malformed, 401/403 auth, 404). Retrying would just
+            // hang forever, so surface it for the caller to act on. The status code is
+            // attached so upstream retry logic can tell this apart from a connection drop.
+            AutomatonDebug.LogError($"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Non-transient HTTP status {(int)statusCode}, surfacing error after {attempt} attempt(s)");
+            throw new HttpRequestException($"HTTP {statusCode} from {completionsUrl}: {errorContent}", null, statusCode);
         }
     }
 
     private HttpRequestException HandleHttpException(HttpRequestException ex)
     {
+        // A definite HTTP status response (e.g. 401/400) is not a connection-level
+        // problem — pass it through unchanged so its StatusCode survives for the
+        // retry policy and it isn't misreported as a timeout/host error.
+        if (ex.StatusCode.HasValue)
+        {
+            return ex;
+        }
+
         var message = ex.Message;
 
         if (message.Contains("invalid status line"))
@@ -802,12 +837,19 @@ public class LlamaCppHttpProvider : IAIProvider
         var (validToolCallIds, skippedDeepSeekToolCallIds) = CollectValidToolCallIds(messages, requiresDeepSeekReasoning, lastUserMessageIndex);
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessages: validToolCallIds count={validToolCallIds.Count}, skippedDeepSeekToolCallIds count={skippedDeepSeekToolCallIds.Count}");
 
+        // Tool calls that actually have a matching tool result. An assistant
+        // tool call without one (e.g. the user interrupted while it was still
+        // pending) is an orphan that providers like MiniMax reject with
+        // "tool call result does not follow tool call (2013)".
+        var toolResultCallIds = CollectToolResultCallIds(messages);
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessages: toolResultCallIds count={toolResultCallIds.Count}");
+
         for (var messageIndex = 0; messageIndex < messages.Count; messageIndex++)
         {
             ConvertMessageToOpenAi(
                 messages[messageIndex], messageIndex,
                 requiresDeepSeekReasoning, lastUserMessageIndex,
-                validToolCallIds, skippedDeepSeekToolCallIds,
+                validToolCallIds, skippedDeepSeekToolCallIds, toolResultCallIds,
                 result);
         }
 
@@ -864,6 +906,39 @@ public class LlamaCppHttpProvider : IAIProvider
         return (validToolCallIds, skippedDeepSeekToolCallIds);
     }
 
+    private static HashSet<string> CollectToolResultCallIds(List<Message> messages)
+    {
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[PROVIDERHTTPCHECK] CollectToolResultCallIds: Entry");
+        var toolResultCallIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (messages == null)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[PROVIDERHTTPCHECK] CollectToolResultCallIds: Exit - messages null");
+            return toolResultCallIds;
+        }
+
+        foreach (var msg in messages)
+        {
+            if (!string.Equals(msg.Role, "tool", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            foreach (var part in msg.Parts)
+            {
+                if (part.Type != "tool" || string.IsNullOrWhiteSpace(part.CallId))
+                {
+                    continue;
+                }
+
+                toolResultCallIds.Add(part.CallId!);
+            }
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CollectToolResultCallIds: Exit - count={toolResultCallIds.Count}");
+        return toolResultCallIds;
+    }
+
     private void ConvertMessageToOpenAi(
         Message msg,
         int messageIndex,
@@ -871,6 +946,7 @@ public class LlamaCppHttpProvider : IAIProvider
         int lastUserMessageIndex,
         HashSet<string> validToolCallIds,
         HashSet<string> skippedDeepSeekToolCallIds,
+        HashSet<string> toolResultCallIds,
         List<OpenAIMessage> result)
     {
         var role = msg.Role switch
@@ -896,6 +972,15 @@ public class LlamaCppHttpProvider : IAIProvider
                 .Where(p => p.Type == "tool" && !string.IsNullOrWhiteSpace(p.Tool) && !string.IsNullOrWhiteSpace(p.CallId))
                 .ToList();
 
+            // Drop orphaned tool calls (no matching tool result), e.g. a call left
+            // pending when the user interrupted. Sending them triggers MiniMax 2013.
+            var orphanedToolParts = toolParts.Where(p => !toolResultCallIds.Contains(p.CallId!)).ToList();
+            if (orphanedToolParts.Count > 0)
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessageToOpenAi: Dropping {orphanedToolParts.Count} orphaned tool call(s) with no matching result: [{string.Join(", ", orphanedToolParts.Select(p => p.CallId))}]");
+                toolParts = toolParts.Where(p => toolResultCallIds.Contains(p.CallId!)).ToList();
+            }
+
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessageToOpenAi: assistant message has {toolParts.Count} tool parts");
             if (toolParts.Count > 0)
             {
@@ -915,12 +1000,23 @@ public class LlamaCppHttpProvider : IAIProvider
             return;
         }
 
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessageToOpenAi: Adding simple message - role={role}, contentLength={msg.Content?.Length ?? 0}");
+        var simpleContent = role == "assistant" ? StripInlineThinking(msg.Content) : msg.Content;
+        var simpleReasoning = role == "assistant" && includeDeepSeekReasoning ? reasoningContent : null;
+
+        // After dropping orphaned tool calls an assistant message can become empty.
+        // Emitting an empty assistant message is invalid for some providers, so skip it.
+        if (role == "assistant" && string.IsNullOrWhiteSpace(simpleContent) && string.IsNullOrWhiteSpace(simpleReasoning))
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[PROVIDERHTTPCHECK] ConvertMessageToOpenAi: Skipping empty assistant message (no content, no tool calls)");
+            return;
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessageToOpenAi: Adding simple message - role={role}, contentLength={simpleContent?.Length ?? 0}");
         result.Add(new OpenAIMessage
         {
             Role = role,
-            Content = role == "assistant" ? StripInlineThinking(msg.Content) : msg.Content,
-            ReasoningContent = role == "assistant" && includeDeepSeekReasoning ? reasoningContent : null
+            Content = simpleContent,
+            ReasoningContent = simpleReasoning
         });
     }
 

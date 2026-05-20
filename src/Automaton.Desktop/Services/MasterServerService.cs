@@ -688,17 +688,17 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         }
         catch (OperationCanceledException ex)
         {
-            AutomatonDebug.LogError($"[WebSocket SEND] Cancelled: {ex.Message}");
+            AutomatonDebug.LogWarning($"[WebSocket SEND] Cancelled: {ex.Message}");
             throw;
         }
         catch (TimeoutException ex)
         {
-            AutomatonDebug.LogError($"[WebSocket SEND] Timeout: {ex.Message}");
+            AutomatonDebug.LogWarning($"[WebSocket SEND] Timeout: {ex.Message}");
             throw;
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogError($"[WebSocket SEND] Error: {ex.Message}");
+            AutomatonDebug.LogWarning($"[WebSocket SEND] Error: {ex.Message}");
             throw;
         }
         finally

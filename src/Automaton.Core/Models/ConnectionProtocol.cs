@@ -76,6 +76,10 @@ public static class ConnectionMessageTypes
     // Remote conversation fetch (get_conversation tool) — RPC for a single conversation's messages.
     public const string RememberGet = "remember_get";
     public const string RememberGetResponse = "remember_get_response";
+
+    // Generic remote tool invocation — run any [IRemoteInvokable] tool on another device.
+    public const string ToolInvoke = "tool_invoke";
+    public const string ToolInvokeResponse = "tool_invoke_response";
 }
 
 public sealed class ConnectionEnvelope
@@ -890,6 +894,26 @@ public sealed class RememberGetResponseBody
 
     [JsonPropertyName("messages")]
     public List<RememberGetMessageBody> Messages { get; set; } = new();
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+}
+
+public sealed class ToolInvokeBody
+{
+    [JsonPropertyName("toolId")]
+    public string ToolId { get; set; } = string.Empty;
+
+    /// <summary>The tool's parameters as a raw JSON object string, exactly as the local tool would receive them (minus the deviceId routing field).</summary>
+    [JsonPropertyName("argsJson")]
+    public string ArgsJson { get; set; } = "{}";
+}
+
+public sealed class ToolInvokeResponseBody
+{
+    /// <summary>The remote <see cref="Automaton.Core.Interfaces.ToolResult"/> serialized as JSON. Null when <see cref="Error"/> is set.</summary>
+    [JsonPropertyName("resultJson")]
+    public string? ResultJson { get; set; }
 
     [JsonPropertyName("error")]
     public string? Error { get; set; }

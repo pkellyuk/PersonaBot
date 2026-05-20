@@ -14,7 +14,7 @@ using Debug = AutomatonDebug;
 /// <summary>
 /// Tool for executing shell commands.
 /// </summary>
-public class ShellTool : BaseTool<ShellToolParameters>
+public class ShellTool : BaseTool<ShellToolParameters>, IRemoteInvokable
 {
     private readonly BackgroundProcessManager _backgroundProcessManager;
 
@@ -35,7 +35,8 @@ public class ShellTool : BaseTool<ShellToolParameters>
                 ["workdir"] = Property("string", "The working directory to run the command in. Defaults to current directory. Use this instead of 'cd' commands."),
                 ["description"] = Property("string", "Clear, concise description of what this command does in 5-10 words. Examples: 'List files in current directory', 'Show working tree status', 'Install package dependencies'"),
                 ["shell"] = Property("string", "Optional shell to use (e.g., '/bin/bash', '/bin/sh', 'cmd.exe'). Defaults to system default."),
-                ["background"] = Property("boolean", "Set true for potentially blocking or long-running commands. The tool will return a jobId immediately so you can monitor it with process_wait or process_status.")
+                ["background"] = Property("boolean", "Set true for potentially blocking or long-running commands. The tool will return a jobId immediately so you can monitor it with process_wait or process_status."),
+                ["deviceId"] = Property("string", "Optional. Run this command on a remote Automaton device instead of locally. Accepts the device ID (GUID) or the device name. Leave unset to run on this device.")
             },
             new List<string> { "command", "description" }
         );

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using Automaton.Core.Interfaces;
@@ -40,6 +41,7 @@ public sealed class RemoteSessionService
     private readonly Dictionary<string, PendingRemoteQuery> _pendingQueries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource<RememberSearchResponseBody>> _pendingRememberSearches = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource<RememberGetResponseBody>> _pendingRememberGets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<ToolInvokeResponseBody>> _pendingToolInvokes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource<bool>> _pendingPermissionResponses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _activeSessionInputCancellations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, byte> _activeGenerationStateIds = new(StringComparer.Ordinal);
@@ -1634,6 +1636,12 @@ public sealed class RemoteSessionService
                 break;
             case ConnectionMessageTypes.RememberGetResponse:
                 HandleRememberGetResponse(envelope);
+                break;
+            case ConnectionMessageTypes.ToolInvoke:
+                HandleToolInvoke(envelope);
+                break;
+            case ConnectionMessageTypes.ToolInvokeResponse:
+                HandleToolInvokeResponse(envelope);
                 break;
         }
         AutomatonDebug.Log("RemoteSessionService.HandleInboundEnvelope: Exiting");
@@ -3520,6 +3528,205 @@ public sealed class RemoteSessionService
 
         var result = await tcs.Task.ConfigureAwait(false);
         AutomatonDebug.Log($"[REMOTESESSION] GetRemoteConversationAsync: Exiting - found={result.Found}, messages={result.Messages.Count}");
+        return result;
+    }
+
+    /// <summary>This device's own canonical DeviceId.</summary>
+    public string LocalDeviceId => _deviceIdentityService.LoadOrCreate().DeviceId;
+
+    /// <summary>
+    /// Public wrapper around <see cref="ResolveTargetDeviceId"/>: resolves a DeviceId-or-name to a
+    /// canonical DeviceId (or this device's id for "self"/local). Throws if no device matches.
+    /// </summary>
+    public string ResolveDeviceId(string targetIdOrName) => ResolveTargetDeviceId(targetIdOrName, LocalDeviceId);
+
+    /// <summary>
+    /// Receives a <c>tool_invoke</c> RPC: runs the named tool locally via the registry and replies
+    /// with the serialized <see cref="ToolResult"/>. Executed off the dispatcher thread because tool
+    /// execution (shell, ssh, etc.) can block for a long time.
+    /// </summary>
+    private void HandleToolInvoke(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log("[REMOTESESSION] HandleToolInvoke: Entry");
+        if (envelope == null)
+        {
+            AutomatonDebug.LogWarning("[REMOTESESSION] HandleToolInvoke: envelope is null");
+            return;
+        }
+
+        _ = Task.Run(() => RunToolInvokeAsync(envelope));
+    }
+
+    private async Task RunToolInvokeAsync(ConnectionEnvelope envelope)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var sourceDeviceId = envelope.SourceDeviceId;
+        var replyTo = envelope.Id;
+
+        void Reply(ToolInvokeResponseBody body)
+        {
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.ToolInvokeResponse,
+                identity.DeviceId,
+                body,
+                targetDeviceId: sourceDeviceId,
+                replyTo: replyTo));
+        }
+
+        try
+        {
+            var body = ConnectionMessageSerializer.DeserializeBody<ToolInvokeBody>(envelope);
+            if (body == null || string.IsNullOrWhiteSpace(body.ToolId))
+            {
+                AutomatonDebug.Log("[REMOTESESSION] RunToolInvokeAsync: missing toolId");
+                Reply(new ToolInvokeResponseBody { Error = "toolId is required" });
+                return;
+            }
+
+            AutomatonDebug.Log($"[REMOTESESSION] RunToolInvokeAsync: toolId='{body.ToolId}', argsLen={body.ArgsJson?.Length ?? 0}");
+
+            var registry = ToolRegistry.Current;
+            if (registry == null)
+            {
+                AutomatonDebug.LogError("[REMOTESESSION] RunToolInvokeAsync: no ToolRegistry available");
+                Reply(new ToolInvokeResponseBody { Error = "No tool registry available on remote device" });
+                return;
+            }
+
+            var tool = await registry.GetToolAsync(body.ToolId).ConfigureAwait(false);
+            if (tool == null)
+            {
+                AutomatonDebug.Log($"[REMOTESESSION] RunToolInvokeAsync: tool '{body.ToolId}' not found");
+                Reply(new ToolInvokeResponseBody { Error = $"Tool '{body.ToolId}' is not registered on the remote device" });
+                return;
+            }
+
+            if (tool is not IRemoteInvokable)
+            {
+                AutomatonDebug.LogWarning($"[REMOTESESSION] RunToolInvokeAsync: tool '{body.ToolId}' is not remote-invokable");
+                Reply(new ToolInvokeResponseBody { Error = $"Tool '{body.ToolId}' is not remote-invokable" });
+                return;
+            }
+
+            var context = BuildRemoteToolContext();
+            AutomatonDebug.Log($"[REMOTESESSION] RunToolInvokeAsync: executing '{body.ToolId}' with directory='{context.Directory}'");
+            var result = await tool.ExecuteAsync(body.ArgsJson ?? "{}", context).ConfigureAwait(false);
+
+            var resultJson = JsonSerializer.Serialize(result);
+            AutomatonDebug.Log($"[REMOTESESSION] RunToolInvokeAsync: tool '{body.ToolId}' completed, resultLen={resultJson.Length}");
+            Reply(new ToolInvokeResponseBody { ResultJson = resultJson });
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[REMOTESESSION] RunToolInvokeAsync failed: {ex.Message}");
+            Reply(new ToolInvokeResponseBody { Error = ex.Message });
+        }
+        AutomatonDebug.Log("[REMOTESESSION] RunToolInvokeAsync: Exiting");
+    }
+
+    /// <summary>
+    /// Builds a ToolContext for executing a remotely-invoked tool. The permission callback is a
+    /// non-null no-op (some tools dereference it without a null check), and the working directory
+    /// defaults to the user profile so shell/ssh have a valid CWD.
+    /// </summary>
+    private static ToolContext BuildRemoteToolContext()
+    {
+        var directory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            directory = AppContext.BaseDirectory;
+        }
+
+        return new ToolContext
+        {
+            Directory = directory,
+            Worktree = directory,
+            AskPermissionCallback = _ => Task.CompletedTask
+        };
+    }
+
+    /// <summary>
+    /// Receives a <c>tool_invoke_response</c> reply and completes the matching pending RPC.
+    /// </summary>
+    private void HandleToolInvokeResponse(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log("[REMOTESESSION] HandleToolInvokeResponse: Entry");
+        if (envelope == null || string.IsNullOrWhiteSpace(envelope.ReplyTo))
+        {
+            AutomatonDebug.LogWarning("[REMOTESESSION] HandleToolInvokeResponse: missing replyTo");
+            return;
+        }
+
+        TaskCompletionSource<ToolInvokeResponseBody>? tcs;
+        lock (_lock)
+        {
+            if (!_pendingToolInvokes.Remove(envelope.ReplyTo, out tcs))
+            {
+                AutomatonDebug.Log($"[REMOTESESSION] HandleToolInvokeResponse: no pending RPC for replyTo='{envelope.ReplyTo}'");
+                return;
+            }
+        }
+
+        var body = ConnectionMessageSerializer.DeserializeBody<ToolInvokeResponseBody>(envelope)
+                   ?? new ToolInvokeResponseBody { Error = "Empty response body" };
+        AutomatonDebug.Log($"[REMOTESESSION] HandleToolInvokeResponse: completing RPC, error='{body.Error ?? "<none>"}'");
+        tcs.TrySetResult(body);
+    }
+
+    /// <summary>
+    /// Issues a <c>tool_invoke</c> RPC to another device: runs <paramref name="toolId"/> there with
+    /// <paramref name="argsJson"/> and awaits the serialized result. Default timeout is generous
+    /// (5 min) because remote tools like shell can run for minutes.
+    /// </summary>
+    public async Task<ToolInvokeResponseBody> InvokeRemoteToolAsync(
+        string targetDeviceId,
+        string toolId,
+        string argsJson,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[REMOTESESSION] InvokeRemoteToolAsync: Entry - target={targetDeviceId}, toolId={toolId}");
+        Assertions.AssertNotNullOrEmpty(targetDeviceId, "targetDeviceId");
+        Assertions.AssertNotNullOrEmpty(toolId, "toolId");
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        targetDeviceId = ResolveTargetDeviceId(targetDeviceId, identity.DeviceId);
+
+        if (string.Equals(targetDeviceId, identity.DeviceId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("targetDeviceId is this device; run the tool locally instead.");
+        }
+
+        var requestId = Guid.NewGuid().ToString();
+        var tcs = new TaskCompletionSource<ToolInvokeResponseBody>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_lock)
+        {
+            _pendingToolInvokes[requestId] = tcs;
+        }
+
+        var effectiveTimeout = timeout ?? TimeSpan.FromMinutes(5);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(effectiveTimeout);
+        await using var registration = timeoutCts.Token.Register(() =>
+        {
+            lock (_lock)
+            {
+                _pendingToolInvokes.Remove(requestId);
+            }
+            tcs.TrySetException(cancellationToken.IsCancellationRequested
+                ? (Exception)new OperationCanceledException(cancellationToken)
+                : new TimeoutException($"tool_invoke RPC ('{toolId}') to '{targetDeviceId}' timed out after {effectiveTimeout.TotalSeconds:F0}s"));
+        });
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ToolInvoke,
+            identity.DeviceId,
+            new ToolInvokeBody { ToolId = toolId, ArgsJson = argsJson },
+            targetDeviceId: targetDeviceId,
+            envelopeId: requestId));
+
+        var result = await tcs.Task.ConfigureAwait(false);
+        AutomatonDebug.Log($"[REMOTESESSION] InvokeRemoteToolAsync: Exiting - error='{result.Error ?? "<none>"}'");
         return result;
     }
 

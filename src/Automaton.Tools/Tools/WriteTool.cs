@@ -12,7 +12,7 @@ using Debug = AutomatonDebug;
 /// <summary>
 /// Tool for writing file contents.
 /// </summary>
-public class WriteTool : BaseTool<WriteToolParameters>
+public class WriteTool : BaseTool<WriteToolParameters>, IRemoteInvokable
 {
     public override string Id => "write";
 
@@ -26,7 +26,8 @@ public class WriteTool : BaseTool<WriteToolParameters>
             new Dictionary<string, JsonSchemaProperty>
             {
                 ["filePath"] = Property("string", "The absolute path to the file to write"),
-                ["content"] = Property("string", "The content to write to the file")
+                ["content"] = Property("string", "The content to write to the file"),
+                ["deviceId"] = Property("string", "Optional. Write the file on a remote Automaton device instead of locally. Accepts the device ID (GUID) or the device name. Leave unset to write on this device.")
             },
             new List<string> { "filePath", "content" }
         );

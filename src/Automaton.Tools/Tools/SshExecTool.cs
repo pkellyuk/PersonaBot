@@ -13,7 +13,7 @@ using Debug = AutomatonDebug;
 /// <summary>
 /// Tool for executing commands on a remote host over SSH using fully managed .NET code.
 /// </summary>
-public class SshExecTool : BaseTool<SshExecToolParameters>
+public class SshExecTool : BaseTool<SshExecToolParameters>, IRemoteInvokable
 {
     private const int DefaultPort = 22;
     private const int DefaultTimeoutMs = 120000;
@@ -40,7 +40,8 @@ public class SshExecTool : BaseTool<SshExecToolParameters>
                 ["hostKeyFingerprintSha256"] = Property("string", "Recommended SHA256 host key fingerprint to trust, in the same format shown by ssh-keygen, with or without the SHA256: prefix"),
                 ["command"] = Property("string", "Remote command to execute"),
                 ["timeout"] = Property("integer", "Optional timeout in milliseconds (max 600000). Defaults to 120000."),
-                ["description"] = Property("string", "Clear, concise description of what this remote command does in 5-10 words")
+                ["description"] = Property("string", "Clear, concise description of what this remote command does in 5-10 words"),
+                ["deviceId"] = Property("string", "Optional. Run this ssh_exec from a remote Automaton device instead of locally (i.e. the SSH connection originates on that device). Accepts the device ID (GUID) or the device name. Leave unset to run on this device.")
             },
             new List<string> { "host", "username", "command", "description" }
         );

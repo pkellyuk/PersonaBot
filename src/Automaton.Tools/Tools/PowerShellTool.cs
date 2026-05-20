@@ -14,7 +14,7 @@ using Debug = AutomatonDebug;
 /// <summary>
 /// Tool for executing PowerShell commands.
 /// </summary>
-public class PowerShellTool : BaseTool<PowerShellToolParameters>
+public class PowerShellTool : BaseTool<PowerShellToolParameters>, IRemoteInvokable
 {
     private readonly BackgroundProcessManager _backgroundProcessManager;
 
@@ -34,7 +34,8 @@ public class PowerShellTool : BaseTool<PowerShellToolParameters>
                 ["timeout"] = Property("integer", "Optional timeout in milliseconds (max 600000). Defaults to 120000 (2 minutes)."),
                 ["workdir"] = Property("string", "The working directory to run the command in. Defaults to current directory. Use this instead of 'cd' commands."),
                 ["description"] = Property("string", "Clear, concise description of what this command does in 5-10 words. Examples: 'List files in current directory', 'Show working tree status', 'Install package dependencies'"),
-                ["background"] = Property("boolean", "Set true for potentially blocking or long-running commands. The tool will return a jobId immediately so you can monitor it with process_wait or process_status.")
+                ["background"] = Property("boolean", "Set true for potentially blocking or long-running commands. The tool will return a jobId immediately so you can monitor it with process_wait or process_status."),
+                ["deviceId"] = Property("string", "Optional. Run this command on a remote Automaton device instead of locally. Accepts the device ID (GUID) or the device name. Leave unset to run on this device.")
             },
             new List<string> { "command", "description" }
         );

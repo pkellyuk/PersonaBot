@@ -33,6 +33,16 @@ public interface ITool
 }
 
 /// <summary>
+/// Marker interface for tools that may be invoked on a remote device over the Automaton network.
+/// A tool opts in by implementing this; the base tool then honours a <c>deviceId</c> argument by
+/// routing the call to that device instead of executing locally. Tools that are dangerous to expose
+/// remotely (arbitrary code execution, etc.) simply do not implement it.
+/// </summary>
+public interface IRemoteInvokable
+{
+}
+
+/// <summary>
 /// JSON schema definition for tool parameters.
 /// </summary>
 public class JsonSchema

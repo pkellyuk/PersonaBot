@@ -14,6 +14,17 @@ public class ToolRegistry : IToolRegistry
     private readonly Dictionary<string, ITool> _tools = new();
     private readonly object _lock = new();
 
+    /// <summary>
+    /// Process-wide accessor for the singleton registry. Set on construction so receiver-side
+    /// remote tool invocation (which has no DI scope) can resolve tools by id.
+    /// </summary>
+    public static ToolRegistry? Current { get; private set; }
+
+    public ToolRegistry()
+    {
+        Current = this;
+    }
+
     public async Task RegisterAsync(ITool tool)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ToolRegistry.RegisterAsync] Registering tool: {tool.Id}");

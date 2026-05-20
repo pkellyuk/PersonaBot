@@ -11,7 +11,7 @@ using Debug = AutomatonDebug;
 /// <summary>
 /// Tool for reading file contents.
 /// </summary>
-public class ReadTool : BaseTool<ReadToolParameters>
+public class ReadTool : BaseTool<ReadToolParameters>, IRemoteInvokable
 {
     private const int LargeFileThresholdBytes = 64 * 1024;
     private const int DefaultChunkLineCount = 200;
@@ -31,7 +31,8 @@ public class ReadTool : BaseTool<ReadToolParameters>
             {
                 ["filePath"] = Property("string", "The absolute path to the file to read"),
                 ["offset"] = Property("integer", "Zero-based line offset to start reading from. Use this to continue reading a file chunk by chunk."),
-                ["limit"] = Property("integer", "Maximum number of lines to read for this request. Use small chunks for large or unknown-size files.")
+                ["limit"] = Property("integer", "Maximum number of lines to read for this request. Use small chunks for large or unknown-size files."),
+                ["deviceId"] = Property("string", "Optional. Read the file from a remote Automaton device instead of locally. Accepts the device ID (GUID) or the device name. Leave unset to read from this device.")
             },
             new List<string> { "filePath" }
         );

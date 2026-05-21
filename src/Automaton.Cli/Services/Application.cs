@@ -116,6 +116,11 @@ public class Application
                 return null!;
             }
         });
+        services.AddSingleton<CalendarSchedulerService>(provider =>
+            new CalendarSchedulerService(
+                provider.GetRequiredService<CalendarService>(),
+                provider.GetService<IRemoteConversationService>(),
+                provider.GetRequiredService<InboxService>()));
         services.AddSingleton<IRemoteCommandHandler>(provider =>
             new DefaultRemoteCommandHandler(
                 provider.GetRequiredService<DeviceIdentityService>(),
@@ -136,6 +141,7 @@ public class Application
         services.AddSingleton<IToolRegistry, ToolRegistry>();
         services.AddSingleton<BackgroundProcessManager>();
         services.AddSingleton<CalendarService>();
+        services.AddSingleton<InboxService>();
         services.AddSingleton<ITool, ReadTool>();
         services.AddSingleton<ITool, GlobTool>();
         services.AddSingleton<ITool, EditTool>();
@@ -257,6 +263,10 @@ public class Application
         {
             await toolRegistry.RegisterAsync(tool);
         }
+
+        // Start the calendar watch scheduler now that tools are registered, so headless
+        // watch checks have the full tool set available.
+        _serviceProvider.GetRequiredService<CalendarSchedulerService>().Start();
 
         if (!_configExistedAtStartup || RequiresProviderSetup(_appConfig))
         {

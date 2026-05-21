@@ -98,6 +98,8 @@ public partial class MainWindowViewModel : ViewModelBase
     private int _suppressNavigationSelection;
     private Timer? _providerReloadDebounceTimer;
     private readonly MenuItemModel _welcomeMenuItem;
+    private readonly MenuItemModel _inboxMenuItem;
+    private readonly MenuItemModel _calendarMenuItem;
     private readonly MenuItemModel _projectsMenuItem;
     private readonly MenuItemModel _devicesMenuItem;
     private readonly string? _localDeviceId;
@@ -464,6 +466,10 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private CalendarViewModel? _calendarViewModel;
 
+    // Inbox ViewModel (workspace-level, single global inbox of AI alerts)
+    [ObservableProperty]
+    private InboxViewModel? _inboxViewModel;
+
     // Files ViewModel (workspace-level)
     [ObservableProperty]
     private FilesViewModel? _filesViewModel;
@@ -751,6 +757,8 @@ public partial class MainWindowViewModel : ViewModelBase
         AutomatonDebug.Log($"[MainWindowViewModel] Constructor: UI SyncContext = {_uiSyncContext?.GetType().Name ?? "null"}");
 
         _welcomeMenuItem = new MenuItemModel("Welcome", UiIcons.AppLogo, "Welcome");
+        _inboxMenuItem = new MenuItemModel("Inbox", UiIcons.Inbox, "Inbox");
+        _calendarMenuItem = new MenuItemModel("Calendar", UiIcons.Calendar, "Calendar");
         _projectsMenuItem = new MenuItemModel("Projects", UiIcons.Projects, "Projects")
         {
             IsExpanded = true
@@ -762,6 +770,8 @@ public partial class MainWindowViewModel : ViewModelBase
         MenuItems =
         [
             _welcomeMenuItem,
+            _inboxMenuItem,
+            _calendarMenuItem,
             _projectsMenuItem,
             _devicesMenuItem,
             new MenuItemModel("Settings", UiIcons.Settings, "Settings")
@@ -804,6 +814,7 @@ public partial class MainWindowViewModel : ViewModelBase
         DeleteThreadCommand = new AsyncRelayCommand<MenuItemModel>(DeleteThreadAsync);
         LoadOlderMessagesCommand = new AsyncRelayCommand(LoadOlderMessagesAsync);
         Automaton.UI.Services.AppErrorReporter.ErrorReported += OnAppErrorReported;
+        SystemEvents.OnInboxItemAdded += OnInboxItemAdded;
         IsChatControlsExpanded = false;
 
         if (serviceProvider != null)
@@ -2102,6 +2113,24 @@ public partial class MainWindowViewModel : ViewModelBase
                 OnClose = CloseProviderShareNotification
             };
             ProviderShareNotificationViewModel.Show("Provider Share", message, countdownSeconds: 0);
+            ShowProviderShareNotification = true;
+        });
+    }
+
+    private void OnInboxItemAdded(InboxItem item)
+    {
+        var title = string.IsNullOrWhiteSpace(item.Title) ? "Inbox Alert" : item.Title.Trim();
+        var message = string.IsNullOrWhiteSpace(item.Message) ? "New inbox alert received." : item.Message.Trim();
+
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            ProviderShareNotificationViewModel?.Dispose();
+            ProviderShareNotificationViewModel = new ProviderShareNotificationDialogViewModel
+            {
+                OnClose = CloseProviderShareNotification
+            };
+
+            ProviderShareNotificationViewModel.Show(title, message, countdownSeconds: 0, subtitle: "Inbox Alert");
             ShowProviderShareNotification = true;
         });
     }

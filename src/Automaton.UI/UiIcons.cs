@@ -14,7 +14,7 @@ public static class UiIcons
     public static Geometry Settings { get; } = Geometry.Parse("M12,4 A2,2 0 1 0 12,8 A2,2 0 1 0 12,4 Z M11,1 H13 V4 H11 Z M11,20 H13 V23 H11 Z M1,11 H4 V13 H1 Z M20,11 H23 V13 H20 Z M4.2,4.2 L6.3,6.3 L4.9,7.7 L2.8,5.6 Z M17.7,17.7 L19.8,19.8 L18.4,21.2 L16.3,19.1 Z M17.7,6.3 L19.8,4.2 L21.2,5.6 L19.1,7.7 Z M4.2,19.8 L6.3,17.7 L7.7,19.1 L5.6,21.2 Z");
     public static Geometry MoveUp { get; } = Geometry.Parse("M12,5 L18,13 H6 Z");
     public static Geometry MoveDown { get; } = Geometry.Parse("M6,11 H18 L12,19 Z");
-    public static Geometry Delete { get; } = Geometry.Parse("M6,7 H18 V9 H6 Z M8,9 H10 V17 H8 Z M14,9 H16 V17 H14 Z M9,4 H15 V6 H9 Z");
+    public static Geometry Delete { get; } = Geometry.Parse("M9,3 H15 V5 H20 V7 H4 V5 H9 V3 M6,8 H18 L17,21 H7 L6,8 M9,10 V19 H11 V10 H9 M13,10 V19 H15 V10 H13 Z");
     public static Geometry Save { get; } = Geometry.Parse("M17,3 H5 C3.89,3 3,3.89 3,5 V19 A2,2 0 0 0 5,21 H19 A2,2 0 0 0 21,19 V7 Z M12,19 C9.79,19 8,17.21 8,15 C8,13.9 8.62,12.93 9.57,12.36 L12,14.79 L14.43,12.36 C15.38,12.93 16,13.9 16,15 C16,17.21 14.21,19 12,19 M12,5 L9.17,5 L12,7.83 L15,5 Z");
     public static Geometry Toggle { get; } = Geometry.Parse("M17,7 L17,5 L7,5 L7,7 L5,7 L5,5 A2,2 0 0 1 3,3 L3,19 A2,2 0 0 1 5,21 L19,21 A2,2 0 0 1 21,19 L21,7 Z");
 
@@ -41,4 +41,5 @@ public static class UiIcons
     public static Geometry OpenFolder { get; } = Geometry.Parse("M19,20 H5 A2,2 0 0 1 3,18 V8 H5 V18 H19 V20 M20,6 H12 L10,4 H4 A2,2 0 0 0 2,6 V18 A2,2 0 0 0 4,20 H20 A2,2 0 0 0 22,18 V8 A2,2 0 0 0 20,6 Z");
     public static Geometry Back { get; } = Geometry.Parse("M20,11 H7.83 L13.42,5.41 L12,4 L4,12 L12,20 L13.41,18.59 L7.83,13 H20 V11 Z");
     public static Geometry Calendar { get; } = Geometry.Parse("M19,4 H18 V2 H16 V4 H8 V2 H6 V4 H5 A2,2 0 0 0 3,6 V20 A2,2 0 0 0 5,22 H19 A2,2 0 0 0 21,20 V6 A2,2 0 0 0 19,4 M19,20 H5 V10 H19 V20 M19,8 H5 V6 H19 V8 M12,13 A1,1 0 0 1 13,14 A1,1 0 0 1 12,15 A1,1 0 0 1 11,14 A1,1 0 0 1 12,13 M7,13 A1,1 0 0 1 8,14 A1,1 0 0 1 7,15 A1,1 0 0 1 6,14 A1,1 0 0 1 7,13 M17,13 A1,1 0 0 1 18,14 A1,1 0 0 1 17,15 A1,1 0 0 1 16,14 A1,1 0 0 1 17,13 M12,17 A1,1 0 0 1 13,18 A1,1 0 0 1 12,19 A1,1 0 0 1 11,18 A1,1 0 0 1 12,17 M7,17 A1,1 0 0 1 8,18 A1,1 0 0 1 7,19 A1,1 0 0 1 6,18 A1,1 0 0 1 7,17 M17,17 A1,1 0 0 1 18,18 A1,1 0 0 1 17,19 A1,1 0 0 1 16,18 A1,1 0 0 1 17,17 Z");
+    public static Geometry Inbox { get; } = Geometry.Parse("M19,3 H5 A2,2 0 0 0 3,5 V19 A2,2 0 0 0 5,21 H19 A2,2 0 0 0 21,19 V5 A2,2 0 0 0 19,3 M19,5 V13 H16 L14,16 H10 L8,13 H5 V5 H19 Z");
 }

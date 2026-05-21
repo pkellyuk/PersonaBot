@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using Automaton.Core.Abstracts;
 using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.Tools.Models;
 
@@ -9,22 +10,35 @@ namespace Automaton.Tools.Tools;
 using Debug = AutomatonDebug;
 
 /// <summary>
-/// Tool for asking user questions.
+/// Tool for asking user questions, or broadcasting non-blocking alerts to the Inbox.
 /// </summary>
 public class QuestionTool : BaseTool<QuestionToolParameters>
 {
+    private readonly InboxService _inboxService;
+
     public override string Id => "question";
 
-    public override string Description => "Ask the user questions during execution. This allows you to gather user preferences or requirements, clarify ambiguous instructions, get decisions on implementation choices, or offer choices about what direction to take.";
+    public override string Description =>
+        "Ask the user a question during execution, or broadcast a non-blocking alert to the Inbox. " +
+        "Default (broadcast=false) opens an interactive modal and BLOCKS until the user answers — only use this " +
+        "when a human is actively present in this conversation. " +
+        "Set broadcast=true to instead post a one-way alert to the Inbox and return immediately, without waiting " +
+        "for an answer. Use broadcast when no human is in the loop (e.g. a scheduled background check) or to surface " +
+        "'something happened, check this' from any conversation. " +
+        "IMPORTANT: in an autonomous/background context, before taking ANY write, update, exec, or otherwise " +
+        "state-changing action, raise a broadcast alert describing what you found and the action you propose, then " +
+        "stop and leave the action for the human. Reading/inspecting is fine without asking.";
 
     public override JsonSchema Parameters { get; }
 
-    public QuestionTool()
+    public QuestionTool(InboxService inboxService)
     {
+        _inboxService = inboxService;
+
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["question"] = Property("string", "The complete question to ask the user. Should be clear, specific, and end with a question mark."),
+                ["question"] = Property("string", "The complete question or alert message. Should be clear and specific."),
                 ["options"] = new JsonSchemaProperty
                 {
                     Type = "array",
@@ -41,7 +55,9 @@ public class QuestionTool : BaseTool<QuestionToolParameters>
                         Required = new List<string> { "label" }
                     }
                 },
-                ["multiSelect"] = Property("boolean", "Allow the user to select multiple options instead of just one. Default: false.")
+                ["multiSelect"] = Property("boolean", "Allow the user to select multiple options instead of just one. Default: false."),
+                ["broadcast"] = Property("boolean", "When true, post a non-blocking alert to the Inbox and return immediately instead of opening a blocking modal. Default: false."),
+                ["title"] = Property("string", "Optional short title/heading for the inbox alert. Only used when broadcast=true.")
             },
             new List<string> { "question" }
         );
@@ -49,12 +65,17 @@ public class QuestionTool : BaseTool<QuestionToolParameters>
 
     protected override async Task<ToolResult> ExecuteInternalAsync(QuestionToolParameters parameters, ToolContext context)
     {
-        Debug.Log(Debug.DEBUG_INFO, $"[QuestionTool.ExecuteInternalAsync] Entering for question: {parameters.Question}");
-        
+        Debug.Log(Debug.DEBUG_INFO, $"[QuestionTool.ExecuteInternalAsync] Entering for question: {parameters.Question}, broadcast={parameters.Broadcast}");
+
         if (string.IsNullOrEmpty(parameters.Question))
         {
             Debug.Log(Debug.DEBUG_ERROR, $"[QuestionTool.ExecuteInternalAsync] question is required");
             throw new ArgumentException("question is required");
+        }
+
+        if (parameters.Broadcast)
+        {
+            return await BroadcastAsync(parameters, context);
         }
 
         Debug.Log(Debug.DEBUG_INFO, $"[QuestionTool.ExecuteInternalAsync] Showing question with {parameters.Options?.Count ?? 0} options");
@@ -131,6 +152,39 @@ public class QuestionTool : BaseTool<QuestionToolParameters>
                 ["selectedOptions"] = selectedOptions,
                 ["options"] = parameters.Options?.Count ?? 0,
                 ["multiSelect"] = parameters.MultiSelect
+            }
+        };
+    }
+
+    private async Task<ToolResult> BroadcastAsync(QuestionToolParameters parameters, ToolContext context)
+    {
+        Debug.Log(Debug.DEBUG_INFO, $"[QuestionTool.BroadcastAsync] Entering - sessionId={context.SessionId}, task={context.CalendarTaskId}");
+
+        var options = parameters.Options?.Select(option => option.Label).ToList() ?? new List<string>();
+
+        var item = new InboxItem
+        {
+            SourceSessionId = string.IsNullOrWhiteSpace(context.SessionId) ? null : context.SessionId,
+            SourceTaskId = string.IsNullOrWhiteSpace(context.CalendarTaskId) ? null : context.CalendarTaskId,
+            Title = string.IsNullOrWhiteSpace(parameters.Title) ? null : parameters.Title,
+            Message = parameters.Question,
+            Options = options
+        };
+
+        await _inboxService.AddAsync(item);
+
+        Debug.Log(Debug.DEBUG_INFO, $"[QuestionTool.BroadcastAsync] Posted inbox alert id={item.Id}");
+
+        return new ToolResult
+        {
+            Title = "Inbox alert posted",
+            Output = $"Posted an inbox alert (id {item.Id}). The human will see it in the Inbox; this did not block for an answer.",
+            Metadata = new Dictionary<string, object>
+            {
+                ["inboxItemId"] = item.Id,
+                ["broadcast"] = true,
+                ["sourceSessionId"] = item.SourceSessionId ?? "",
+                ["sourceTaskId"] = item.SourceTaskId ?? ""
             }
         };
     }

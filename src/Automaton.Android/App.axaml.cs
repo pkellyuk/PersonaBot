@@ -239,6 +239,7 @@ public partial class App : Application
         services.AddSingleton<IToolRegistry, ToolRegistry>();
         services.AddSingleton<BackgroundProcessManager>();
         services.AddSingleton<CalendarService>();
+        services.AddSingleton<InboxService>();
         services.AddSingleton<IRuntimeWebViewService, AndroidRuntimeWebViewService>();
         services.AddSingleton<IExternalStorageAccessService, AndroidExternalStorageAccessService>();
         

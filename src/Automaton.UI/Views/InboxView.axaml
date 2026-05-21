@@ -1,0 +1,146 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="using:Automaton.Core.Models"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:converters="using:Automaton.UI.Converters"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="600"
+             x:Class="Automaton.UI.Views.InboxView"
+             x:DataType="vm:InboxViewModel">
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,15">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="15">
+                    <PathIcon Data="{x:Static shared:UiIcons.Inbox}"
+                              Width="24" Height="24"
+                              Foreground="{StaticResource AccentPrimaryBrush}"/>
+                    <TextBlock Text="Inbox"
+                               FontSize="20" FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <Border Background="{StaticResource BgTertiaryBrush}"
+                            CornerRadius="12" Padding="10,4"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding UnreadCount, StringFormat='{}{0} unread'}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Border>
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Command="{Binding RefreshCommand}"
+                        Background="{StaticResource BgTertiaryBrush}"
+                        Padding="12,8" CornerRadius="6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <PathIcon Data="{x:Static shared:UiIcons.Refresh}"
+                                  Width="14" Height="14"
+                                  Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <TextBlock Text="Refresh" FontSize="13"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- Items -->
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      Background="{StaticResource BgPrimaryBrush}">
+            <StackPanel Margin="15" Spacing="10">
+                <TextBlock Text="No alerts yet. Watches will post here when something needs your attention."
+                           FontSize="13"
+                           Foreground="{StaticResource TextTertiaryBrush}"
+                           Margin="5,20"
+                           IsVisible="{Binding IsEmpty}"/>
+
+                <ItemsControl ItemsSource="{Binding Items}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type models:InboxItem}">
+                            <Border Background="{StaticResource BgCardBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Margin="0,0,0,10"
+                                    Padding="14">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <StackPanel Grid.Column="0" Spacing="6">
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   IsVisible="{Binding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                        <TextBlock Text="{Binding Message}"
+                                                   FontSize="13"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"/>
+                                        <ItemsControl ItemsSource="{Binding Options}" Margin="0,4,0,0">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Horizontal" Spacing="8"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="{StaticResource BgTertiaryBrush}"
+                                                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="10,6">
+                                                        <TextBlock Text="{Binding}"
+                                                                   FontSize="12"
+                                                                   Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock Text="{Binding CreatedAt, Converter={x:Static converters:UtcToLocalDateTimeConverter.Instance}, ConverterParameter='MMM dd, yyyy HH:mm'}"
+                                                   FontSize="10"
+                                                   Foreground="{StaticResource TextDim}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
+                                                VerticalAlignment="Top">
+                                        <Button Command="{Binding $parent[ItemsControl].DataContext.OpenSourceCommand}"
+                                                CommandParameter="{Binding}"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                Padding="6,4" CornerRadius="4"
+                                                ToolTip.Tip="Open source conversation"
+                                                IsVisible="{Binding SourceSessionId, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"
+                                                      Width="12" Height="12"
+                                                      Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                        </Button>
+                                        <Button Command="{Binding $parent[ItemsControl].DataContext.MarkReadCommand}"
+                                                CommandParameter="{Binding}"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                Padding="6,4" CornerRadius="4"
+                                                ToolTip.Tip="Mark as read">
+                                            <PathIcon Data="{x:Static shared:UiIcons.Check}"
+                                                      Width="12" Height="12"
+                                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        </Button>
+                                        <Button Command="{Binding $parent[ItemsControl].DataContext.ArchiveCommand}"
+                                                CommandParameter="{Binding}"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                Padding="6,4" CornerRadius="4"
+                                                ToolTip.Tip="Archive">
+                                            <PathIcon Data="{x:Static shared:UiIcons.Delete}"
+                                                      Width="12" Height="12"
+                                                      Foreground="{StaticResource TextTertiaryBrush}"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

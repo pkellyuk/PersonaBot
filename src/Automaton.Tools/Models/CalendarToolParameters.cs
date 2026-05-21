@@ -53,4 +53,26 @@ public class CalendarControlToolParameters
 
     [JsonPropertyName("status")]
     public string? Status { get; set; }
+
+    // ── watch fields (AI-managed scheduled checks) ──
+    [JsonPropertyName("isWatch")]
+    public bool? IsWatch { get; set; }
+
+    [JsonPropertyName("sourceSessionId")]
+    public string? SourceSessionId { get; set; }
+
+    [JsonPropertyName("objective")]
+    public string? Objective { get; set; }
+
+    [JsonPropertyName("intervalMinutes")]
+    public int? IntervalMinutes { get; set; }
+
+    [JsonPropertyName("notifyCriteria")]
+    public string? NotifyCriteria { get; set; }
+
+    [JsonPropertyName("stopCondition")]
+    public string? StopCondition { get; set; }
+
+    [JsonPropertyName("lastObservation")]
+    public string? LastObservation { get; set; }
 }

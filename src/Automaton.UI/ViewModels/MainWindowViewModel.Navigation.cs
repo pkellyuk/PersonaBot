@@ -57,6 +57,8 @@ public partial class MainWindowViewModel
 
                 await RegisterToolsAsync();
 
+                InitializeInbox();
+
                 IsConnected = true;
                 StatusText = "Ready";
                 ModelName = $"Model: {_llmConfig?.Model ?? "unknown"}";
@@ -506,15 +508,23 @@ public partial class MainWindowViewModel
                     break;
                 case "Calendar":
                 case "CalendarProject":
-                    if (item.Project != null)
+                    if (CalendarViewModel == null)
                     {
-                        if (CalendarViewModel == null)
-                        {
-                            CalendarViewModel = new CalendarViewModel();
-                        }
-                        CalendarViewModel.InitializeForProjectAsync(_workingDirectory, item.Project.Id, item.Project.Name).FireAndForget();
-                        StatusText = $"Calendar: {item.Project.Name}";
+                        CalendarViewModel = new CalendarViewModel();
+                        CalendarViewModel.OpenWatchSessionRequested += OnInboxOpenSourceRequested;
+                        CalendarViewModel.OpenTaskSessionRequested += OnInboxOpenSourceRequested;
                     }
+                    // Calendar is workspace-wide; project is optional (legacy path).
+                    CalendarViewModel.InitializeForProjectAsync(
+                        _workingDirectory,
+                        item.Project?.Id ?? string.Empty,
+                        item.Project?.Name ?? "Calendar").FireAndForget();
+                    StatusText = item.Project != null ? $"Calendar: {item.Project.Name}" : "Calendar";
+                    break;
+                case "Inbox":
+                    InitializeInbox();
+                    InboxViewModel?.LoadAsync().FireAndForget();
+                    StatusText = "Inbox";
                     break;
                 case "FilesProject":
                     if (item.Project != null)
@@ -558,6 +568,33 @@ public partial class MainWindowViewModel
                     }
                     break;
             }
+        }
+
+        private void InitializeInbox()
+        {
+            if (InboxViewModel != null)
+            {
+                return;
+            }
+
+            InboxViewModel = new InboxViewModel();
+            InboxViewModel.UnreadCountChanged += OnInboxUnreadCountChanged;
+            InboxViewModel.OpenSourceRequested += OnInboxOpenSourceRequested;
+            InboxViewModel.LoadAsync().FireAndForget();
+        }
+
+        private void OnInboxUnreadCountChanged(int count)
+        {
+            Dispatcher.UIThread.Post(() =>
+                _inboxMenuItem.Label = count > 0 ? $"Inbox ({count})" : "Inbox");
+        }
+
+        private void OnInboxOpenSourceRequested(string stateId)
+        {
+            // Opening an arbitrary watch/source conversation transiently (a session not in
+            // the project tree) needs a dedicated viewer — that's a follow-up. For now,
+            // surface the source stateId so the user knows where the alert came from.
+            Dispatcher.UIThread.Post(() => StatusText = $"Alert source: {stateId}");
         }
 
         private void TogglePane()

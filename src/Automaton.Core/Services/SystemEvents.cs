@@ -18,6 +18,7 @@ public static class SystemEvents
     private static event Action? _onApplicationResumed;
     private static event Action<RemoteThreadRenamedEventInfo>? _onRemoteThreadRenamed;
     private static event Action<RemoteThreadRemovedEventInfo>? _onRemoteThreadRemoved;
+    private static event Action<InboxItem>? _onInboxItemAdded;
 
     /// <summary>
     /// Event raised when a conversation state is saved.
@@ -365,6 +366,50 @@ public static class SystemEvents
             handlers = _onRemoteThreadRemoved;
         }
         handlers?.Invoke(info);
+    }
+
+    /// <summary>
+    /// Event raised when an inbox alert is added. Subscribers (typically the UI)
+    /// should refresh the inbox list and unread badge.
+    /// </summary>
+    public static event Action<InboxItem>? OnInboxItemAdded
+    {
+        add
+        {
+            AutomatonDebug.Log("SystemEvents: OnInboxItemAdded event handler added");
+            lock (_lock)
+            {
+                _onInboxItemAdded += value;
+            }
+        }
+        remove
+        {
+            AutomatonDebug.Log("SystemEvents: OnInboxItemAdded event handler removed");
+            lock (_lock)
+            {
+                _onInboxItemAdded -= value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Raises the OnInboxItemAdded event. Called by InboxService after a successful add.
+    /// </summary>
+    public static void RaiseInboxItemAdded(InboxItem item)
+    {
+        if (item == null)
+        {
+            throw new ArgumentNullException(nameof(item));
+        }
+
+        AutomatonDebug.Log($"SystemEvents.RaiseInboxItemAdded: Entry - id={item.Id}, sourceSessionId={item.SourceSessionId}");
+        Action<InboxItem>? handlers;
+        lock (_lock)
+        {
+            handlers = _onInboxItemAdded;
+        }
+        handlers?.Invoke(item);
+        AutomatonDebug.Log("SystemEvents.RaiseInboxItemAdded: Exiting");
     }
 }
 

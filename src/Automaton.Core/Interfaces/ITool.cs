@@ -161,6 +161,15 @@ public class ToolContext
     [JsonPropertyName("projectPath")]
     public string? ProjectPath { get; set; }
 
+    /// <summary>
+    /// The calendar watch (CalendarTask id) this turn is executing for, if any.
+    /// Set by the calendar scheduler when running a watch's headless check so that
+    /// inbox alerts raised during the turn are attributed back to the watch.
+    /// Null for ordinary interactive turns.
+    /// </summary>
+    [JsonPropertyName("calendarTaskId")]
+    public string? CalendarTaskId { get; set; }
+
     [JsonPropertyName("abort")]
     [JsonIgnore]
     public CancellationToken CancellationToken { get; set; }

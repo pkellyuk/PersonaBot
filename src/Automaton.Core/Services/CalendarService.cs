@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -37,9 +38,15 @@ public class CalendarService
 
             db.Execute(@"
                 INSERT INTO CalendarTasks (Id, TaskType, Title, Description, DueDate, DueTime,
-                    Recurrence, EndAfter, EndDate, Tags, Status, CreatedAt, UpdatedAt)
+                    Recurrence, EndAfter, EndDate, Tags, Status, CreatedAt, UpdatedAt,
+                    TaskSessionId, IsWatch, SourceSessionId, WatchSessionId, Objective, IntervalMinutes,
+                    NotifyCriteria, StopCondition, LastObservation, NextRunAt, LastRunAt,
+                    RunCount, LastRunError)
                 VALUES (@Id, @TaskType, @Title, @Description, @DueDate, @DueTime,
-                    @Recurrence, @EndAfter, @EndDate, @Tags, @Status, @CreatedAt, @UpdatedAt)",
+                    @Recurrence, @EndAfter, @EndDate, @Tags, @Status, @CreatedAt, @UpdatedAt,
+                    @TaskSessionId, @IsWatch, @SourceSessionId, @WatchSessionId, @Objective, @IntervalMinutes,
+                    @NotifyCriteria, @StopCondition, @LastObservation, @NextRunAt, @LastRunAt,
+                    @RunCount, @LastRunError)",
                 new SqliteParameter("@Id", task.Id),
                 new SqliteParameter("@TaskType", task.TaskType.ToString()),
                 new SqliteParameter("@Title", task.Title),
@@ -52,7 +59,20 @@ public class CalendarService
                 new SqliteParameter("@Tags", JsonSerializer.Serialize(task.Tags, JsonOptions)),
                 new SqliteParameter("@Status", task.Status.ToString()),
                 new SqliteParameter("@CreatedAt", task.CreatedAt.ToString("O")),
-                new SqliteParameter("@UpdatedAt", task.UpdatedAt.ToString("O"))
+                new SqliteParameter("@UpdatedAt", task.UpdatedAt.ToString("O")),
+                new SqliteParameter("@TaskSessionId", (object?)task.TaskSessionId ?? DBNull.Value),
+                new SqliteParameter("@IsWatch", task.IsWatch ? 1 : 0),
+                new SqliteParameter("@SourceSessionId", (object?)task.SourceSessionId ?? DBNull.Value),
+                new SqliteParameter("@WatchSessionId", (object?)task.WatchSessionId ?? DBNull.Value),
+                new SqliteParameter("@Objective", (object?)task.Objective ?? DBNull.Value),
+                new SqliteParameter("@IntervalMinutes", (object?)task.IntervalMinutes ?? DBNull.Value),
+                new SqliteParameter("@NotifyCriteria", (object?)task.NotifyCriteria ?? DBNull.Value),
+                new SqliteParameter("@StopCondition", (object?)task.StopCondition ?? DBNull.Value),
+                new SqliteParameter("@LastObservation", (object?)task.LastObservation ?? DBNull.Value),
+                new SqliteParameter("@NextRunAt", (object?)task.NextRunAt?.ToString("O") ?? DBNull.Value),
+                new SqliteParameter("@LastRunAt", (object?)task.LastRunAt?.ToString("O") ?? DBNull.Value),
+                new SqliteParameter("@RunCount", task.RunCount),
+                new SqliteParameter("@LastRunError", (object?)task.LastRunError ?? DBNull.Value)
             );
 
             return task;
@@ -201,6 +221,51 @@ public class CalendarService
                 sets.Add("Tags = @Tags");
                 parameters.Add(new SqliteParameter("@Tags", JsonSerializer.Serialize(updates.Tags, JsonOptions)));
             }
+            if (updates.SourceSessionId != null)
+            {
+                sets.Add("SourceSessionId = @SourceSessionId");
+                parameters.Add(new SqliteParameter("@SourceSessionId", updates.SourceSessionId));
+            }
+            if (updates.TaskSessionId != null)
+            {
+                sets.Add("TaskSessionId = @TaskSessionId");
+                parameters.Add(new SqliteParameter("@TaskSessionId", updates.TaskSessionId));
+            }
+            if (updates.WatchSessionId != null)
+            {
+                sets.Add("WatchSessionId = @WatchSessionId");
+                parameters.Add(new SqliteParameter("@WatchSessionId", updates.WatchSessionId));
+            }
+            if (updates.Objective != null)
+            {
+                sets.Add("Objective = @Objective");
+                parameters.Add(new SqliteParameter("@Objective", updates.Objective));
+            }
+            if (updates.IntervalMinutes.HasValue)
+            {
+                sets.Add("IntervalMinutes = @IntervalMinutes");
+                parameters.Add(new SqliteParameter("@IntervalMinutes", updates.IntervalMinutes.Value));
+            }
+            if (updates.NotifyCriteria != null)
+            {
+                sets.Add("NotifyCriteria = @NotifyCriteria");
+                parameters.Add(new SqliteParameter("@NotifyCriteria", updates.NotifyCriteria));
+            }
+            if (updates.StopCondition != null)
+            {
+                sets.Add("StopCondition = @StopCondition");
+                parameters.Add(new SqliteParameter("@StopCondition", updates.StopCondition));
+            }
+            if (updates.LastObservation != null)
+            {
+                sets.Add("LastObservation = @LastObservation");
+                parameters.Add(new SqliteParameter("@LastObservation", updates.LastObservation));
+            }
+            if (updates.NextRunAt.HasValue)
+            {
+                sets.Add("NextRunAt = @NextRunAt");
+                parameters.Add(new SqliteParameter("@NextRunAt", updates.NextRunAt.Value.ToString("O")));
+            }
 
             if (sets.Count <= 1) return; // nothing to update besides timestamp
 
@@ -263,6 +328,111 @@ public class CalendarService
             db.Execute("UPDATE CalendarTasks SET Status = @Status, UpdatedAt = @UpdatedAt WHERE Id = @Id",
                 new SqliteParameter("@Id", taskId),
                 new SqliteParameter("@Status", CalendarTaskStatus.Cancelled.ToString()),
+                new SqliteParameter("@UpdatedAt", now.ToString("O")));
+        });
+    }
+
+    // ── Watch scheduling ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Returns watches that are due to fire: IsWatch, still Pending, with a NextRunAt
+    /// at or before <paramref name="now"/>. Returned tasks are raw rows (no recurrence
+    /// expansion).
+    /// </summary>
+    public Task<List<CalendarTask>> ListDueWatchesAsync(DateTime now)
+    {
+        return Task.Run(() =>
+        {
+            var db = ConfigDatabase.Instance;
+            var rows = db.Query(@"
+                SELECT * FROM CalendarTasks
+                WHERE IsWatch = 1
+                  AND Status = @Status COLLATE NOCASE
+                  AND NextRunAt IS NOT NULL
+                  AND NextRunAt <= @Now
+                ORDER BY NextRunAt ASC",
+                new SqliteParameter("@Status", CalendarTaskStatus.Pending.ToString()),
+                new SqliteParameter("@Now", now.ToString("O")));
+
+            return rows.Select(RowToTask).ToList();
+        });
+    }
+
+    /// <summary>
+    /// Returns all watches (IsWatch=1) as raw rows, with no recurrence expansion. Use this
+    /// for the calendar UI's watch list — never ListTasksAsync() without date bounds, which
+    /// would expand unbounded recurring tasks from DateTime.MinValue to MaxValue and hang.
+    /// </summary>
+    public Task<List<CalendarTask>> ListWatchesAsync()
+    {
+        return Task.Run(() =>
+        {
+            var db = ConfigDatabase.Instance;
+            var rows = db.Query(
+                "SELECT * FROM CalendarTasks WHERE IsWatch = 1 ORDER BY NextRunAt ASC, UpdatedAt DESC");
+            return rows.Select(RowToTask).ToList();
+        });
+    }
+
+    /// <summary>
+    /// Returns tasks that have TaskSessionId set (i.e., have been executed at least once),
+    /// for viewing historic task conversations.
+    /// </summary>
+    public Task<List<CalendarTask>> ListExecutedTasksAsync(DateTime? from = null, DateTime? to = null)
+    {
+        return Task.Run(() =>
+        {
+            var db = ConfigDatabase.Instance;
+            var sql = "SELECT * FROM CalendarTasks WHERE TaskSessionId IS NOT NULL AND TaskSessionId != ''";
+            var parameters = new List<SqliteParameter>();
+
+            if (from.HasValue)
+            {
+                sql += " AND DueDate >= @From";
+                parameters.Add(new SqliteParameter("@From", from.Value.ToString("yyyy-MM-dd")));
+            }
+            if (to.HasValue)
+            {
+                sql += " AND DueDate <= @To";
+                parameters.Add(new SqliteParameter("@To", to.Value.ToString("yyyy-MM-dd")));
+            }
+
+            sql += " ORDER BY DueDate DESC, DueTime DESC";
+
+            var rows = db.Query(sql, parameters.ToArray());
+            return rows.Select(RowToTask).ToList();
+        });
+    }
+
+    /// <summary>
+    /// Records the outcome of a watch fire. Increments RunCount, sets LastRunAt to now,
+    /// sets LastRunError (null clears it), and sets NextRunAt (null stops the watch from
+    /// firing again). Expresses writes that UpdateTaskAsync cannot (null=skip semantics).
+    /// </summary>
+    public Task RecordWatchRunAsync(string taskId, DateTime? nextRunAt, string? error)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            throw new ArgumentException("taskId is required", nameof(taskId));
+        }
+
+        return Task.Run(() =>
+        {
+            var db = ConfigDatabase.Instance;
+            var now = DateTime.UtcNow;
+
+            db.Execute(@"
+                UPDATE CalendarTasks
+                SET RunCount = RunCount + 1,
+                    LastRunAt = @LastRunAt,
+                    LastRunError = @LastRunError,
+                    NextRunAt = @NextRunAt,
+                    UpdatedAt = @UpdatedAt
+                WHERE Id = @Id",
+                new SqliteParameter("@Id", taskId),
+                new SqliteParameter("@LastRunAt", now.ToString("O")),
+                new SqliteParameter("@LastRunError", (object?)error ?? DBNull.Value),
+                new SqliteParameter("@NextRunAt", (object?)nextRunAt?.ToString("O") ?? DBNull.Value),
                 new SqliteParameter("@UpdatedAt", now.ToString("O")));
         });
     }
@@ -335,9 +505,22 @@ public class CalendarService
             EndAfter = row["EndAfter"] as long? is long ea ? (int)ea : null,
             EndDate = row["EndDate"] is string ed ? DateTime.Parse(ed) : null,
             Status = Enum.TryParse<CalendarTaskStatus>(row["Status"] as string, out var st) ? st : CalendarTaskStatus.Pending,
-            CompletedAt = row["CompletedAt"] is string ca ? DateTime.Parse(ca) : null,
-            CreatedAt = DateTime.Parse(row["CreatedAt"] as string ?? DateTime.UtcNow.ToString("O")),
-            UpdatedAt = DateTime.Parse(row["UpdatedAt"] as string ?? DateTime.UtcNow.ToString("O"))
+            CompletedAt = row["CompletedAt"] is string ca ? ParseTimestamp(ca) : null,
+            CreatedAt = ParseTimestamp(row["CreatedAt"] as string) ?? DateTime.UtcNow,
+            UpdatedAt = ParseTimestamp(row["UpdatedAt"] as string) ?? DateTime.UtcNow,
+            IsWatch = row.TryGetValue("IsWatch", out var iw) && iw is long iwl && iwl != 0,
+            SourceSessionId = row.TryGetValue("SourceSessionId", out var ssi) ? ssi as string : null,
+            TaskSessionId = row.TryGetValue("TaskSessionId", out var tsi) ? tsi as string : null,
+            WatchSessionId = row.TryGetValue("WatchSessionId", out var wsi) ? wsi as string : null,
+            Objective = row.TryGetValue("Objective", out var obj) ? obj as string : null,
+            IntervalMinutes = row.TryGetValue("IntervalMinutes", out var im) && im is long iml ? (int)iml : null,
+            NotifyCriteria = row.TryGetValue("NotifyCriteria", out var nc) ? nc as string : null,
+            StopCondition = row.TryGetValue("StopCondition", out var sc) ? sc as string : null,
+            LastObservation = row.TryGetValue("LastObservation", out var lo) ? lo as string : null,
+            NextRunAt = row.TryGetValue("NextRunAt", out var nra) && nra is string nras ? ParseTimestamp(nras) : null,
+            LastRunAt = row.TryGetValue("LastRunAt", out var lra) && lra is string lras ? ParseTimestamp(lras) : null,
+            RunCount = row.TryGetValue("RunCount", out var rcv) && rcv is long rcl ? (int)rcl : 0,
+            LastRunError = row.TryGetValue("LastRunError", out var lre) ? lre as string : null
         };
 
         if (row["Tags"] is string tagsJson && !string.IsNullOrEmpty(tagsJson))
@@ -347,6 +530,28 @@ public class CalendarService
         }
 
         return task;
+    }
+
+    /// <summary>
+    /// Parses an ISO-8601 timestamp back to a UTC DateTime. Timestamps are stored with
+    /// ToString("O") from UTC values (trailing 'Z'); plain DateTime.Parse would convert the
+    /// 'Z' to local time and drop Kind, shifting every value by the local UTC offset. Using
+    /// RoundtripKind preserves the encoded kind, and we normalise any local value back to UTC
+    /// so comparisons against DateTime.UtcNow are correct.
+    /// </summary>
+    private static DateTime? ParseTimestamp(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        if (!DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+        {
+            return null;
+        }
+
+        return parsed.Kind == DateTimeKind.Local ? parsed.ToUniversalTime() : parsed;
     }
 
     private static string? NormalizeStatusFilter(string? status)

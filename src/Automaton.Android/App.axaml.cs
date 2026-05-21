@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Text.Json;
@@ -81,6 +81,7 @@ public partial class App : Application
             };
 
             StartConnectionServices(_serviceProvider);
+            _serviceProvider.GetRequiredService<CalendarSchedulerService>().Start();
         }
 
         base.OnFrameworkInitializationCompleted();
@@ -331,6 +332,11 @@ public partial class App : Application
                 return null!;
             }
         });
+        services.AddSingleton<CalendarSchedulerService>(provider =>
+            new CalendarSchedulerService(
+                provider.GetRequiredService<CalendarService>(),
+                provider.GetService<IRemoteConversationService>(),
+                provider.GetRequiredService<InboxService>()));
         services.AddSingleton<IRemoteCommandHandler>(provider =>
             new DefaultRemoteCommandHandler(
                 provider.GetRequiredService<DeviceIdentityService>(),

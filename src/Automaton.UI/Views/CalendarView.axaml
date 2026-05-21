@@ -34,21 +34,26 @@
                 BorderBrush="{StaticResource BorderPrimaryBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="20,15">
-            <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="15">
+            <Grid ColumnDefinitions="*">
+                <WrapPanel x:Name="HeaderPanel"
+                           Grid.Column="0"
+                           Orientation="Horizontal">
                     <PathIcon Data="{x:Static shared:UiIcons.Calendar}"
                               Width="24"
                               Height="24"
-                              Foreground="{StaticResource AccentPrimaryBrush}"/>
+                              Foreground="{StaticResource AccentPrimaryBrush}"
+                              Margin="0,0,15,0"/>
                     <TextBlock Text="Calendar"
                                FontSize="20"
                                FontWeight="Bold"
                                VerticalAlignment="Center"
-                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               Margin="0,0,15,0"/>
                     <Border Background="{StaticResource BgTertiaryBrush}"
                             CornerRadius="12"
                             Padding="10,4"
-                            VerticalAlignment="Center">
+                            VerticalAlignment="Center"
+                            Margin="0,0,10,8">
                         <TextBlock Text="{Binding TotalTasks, StringFormat='{}{0} tasks'}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
@@ -58,7 +63,8 @@
                             BorderThickness="1"
                             CornerRadius="6"
                             Padding="10,5"
-                            VerticalAlignment="Center">
+                            VerticalAlignment="Center"
+                            Margin="0,0,10,8">
                         <StackPanel Spacing="1">
                             <TextBlock Text="{Binding ClockText}"
                                        FontSize="14"
@@ -74,7 +80,8 @@
                             BorderThickness="1"
                             CornerRadius="6"
                             Padding="10,5"
-                            VerticalAlignment="Center">
+                            VerticalAlignment="Center"
+                            Margin="0,0,10,8">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                             <PathIcon Grid.Column="0"
                                       Data="{x:Static shared:UiIcons.Active}"
@@ -101,8 +108,10 @@
                             </StackPanel>
                         </Grid>
                     </Border>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+                    <StackPanel x:Name="HeaderActionsPanel"
+                                Orientation="Horizontal"
+                                Spacing="10"
+                                Margin="0,0,0,8">
                     <Button Command="{Binding AddTaskCommand}"
                             Background="{StaticResource AccentPrimaryBrush}"
                             Padding="12,8"
@@ -129,14 +138,19 @@
                             <TextBlock Text="Refresh"
                                        FontSize="13"
                                        Foreground="{StaticResource TextSecondaryBrush}"/>
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </WrapPanel>
             </Grid>
         </Border>
 
         <!-- Main content -->
-        <Grid Grid.Row="1" ColumnDefinitions="320,*" Margin="15" RowDefinitions="Auto,*">
+        <Grid x:Name="MainContentGrid"
+              Grid.Row="1"
+              ColumnDefinitions="320,*"
+              Margin="15"
+              RowDefinitions="Auto,*">
             <!-- Error banner -->
             <Border Grid.ColumnSpan="2"
                     Background="{StaticResource ErrorBrush}"
@@ -151,7 +165,10 @@
             </Border>
 
             <!-- Left panel: Calendar + Upcoming + Watches -->
-            <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto,Auto" Grid.Row="1">
+            <Grid x:Name="LeftPanelGrid"
+                  Grid.Column="0"
+                  RowDefinitions="Auto,*,Auto,Auto"
+                  Grid.Row="1">
                 <!-- Avalonia Calendar control -->
                 <Border Grid.Row="0"
                         Background="{StaticResource BgSecondaryBrush}"
@@ -165,7 +182,8 @@
                 </Border>
 
                 <!-- Upcoming tasks list -->
-                <Border Grid.Row="1"
+                <Border x:Name="UpcomingSummaryBorder"
+                        Grid.Row="1"
                         Background="{StaticResource BgSecondaryBrush}"
                         BorderBrush="{StaticResource BorderPrimaryBrush}"
                         BorderThickness="1"
@@ -321,7 +339,8 @@
             </Grid>
 
             <!-- Right panel: Tasks for selected date -->
-            <Border Grid.Column="1"
+            <Border x:Name="SelectedDateTasksPanel"
+                    Grid.Column="1"
                     Grid.Row="1"
                     Background="{StaticResource BgSecondaryBrush}"
                     BorderBrush="{StaticResource BorderPrimaryBrush}"
@@ -745,15 +764,22 @@
                 IsVisible="{Binding ShowTaskEditor}"
                 HorizontalAlignment="Stretch"
                 VerticalAlignment="Stretch">
-            <Border Background="{StaticResource BgSecondaryBrush}"
-                    BorderBrush="{StaticResource BorderPrimaryBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="24"
-                    Width="620"
-                    MaxWidth="720"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center">
+            <ScrollViewer x:Name="EditorScrollViewer"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Center"
+                          Margin="12">
+                <Border x:Name="EditorCard"
+                        Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="24"
+                        Width="620"
+                        MaxWidth="720"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center">
                 <StackPanel Spacing="12">
                     <TextBlock Text="{Binding EditorDialogTitle}" FontSize="18" FontWeight="Bold"
                                Foreground="{StaticResource TextPrimaryBrush}"/>
@@ -781,32 +807,43 @@
                              FontSize="13" Height="60" TextWrapping="Wrap"
                              AcceptsReturn="True"/>
 
-                    <Grid ColumnDefinitions="2*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="16" RowSpacing="8">
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Date *" FontSize="12"
+                    <Grid x:Name="EditorDateTimeGrid"
+                          ColumnDefinitions="2*,*"
+                          RowDefinitions="Auto,Auto,Auto,Auto"
+                          ColumnSpacing="16"
+                          RowSpacing="8">
+                        <TextBlock x:Name="EditorDateLabel"
+                                   Grid.Row="0" Grid.Column="0" Text="Date *" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
-                        <TextBlock Grid.Row="0" Grid.Column="1" Text="Time *" FontSize="12"
+                        <TextBlock x:Name="EditorTimeLabel"
+                                   Grid.Row="0" Grid.Column="1" Text="Time *" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
-                        <Border Grid.Row="1" Grid.Column="0" BorderThickness="0"
+                        <Border x:Name="EditorDatePickerBorder"
+                                Grid.Row="1" Grid.Column="0" BorderThickness="0"
                                 Classes.field-invalid="{Binding DueDateInvalid}">
                             <DatePicker HorizontalAlignment="Stretch"
                                         MinWidth="260"
                                         SelectedDate="{Binding EditorDueDate}"/>
                         </Border>
-                        <Border Grid.Row="1" Grid.Column="1" BorderThickness="0"
+                        <Border x:Name="EditorTimePickerBorder"
+                                Grid.Row="1" Grid.Column="1" BorderThickness="0"
                                 Classes.field-invalid="{Binding DueTimeInvalid}">
                             <TimePicker HorizontalAlignment="Stretch"
                                         MinWidth="150"
                                         SelectedTime="{Binding EditorDueTime}"/>
                         </Border>
 
-                        <CheckBox Grid.Row="2" Grid.ColumnSpan="2"
+                        <CheckBox x:Name="EditorRecurringCheckBox"
+                                  Grid.Row="2" Grid.ColumnSpan="2"
                                   IsChecked="{Binding EditorIsRecurring}"
                                   Margin="0,4,0,0">
                             <TextBlock Text="Recurring" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}"/>
                         </CheckBox>
 
-                        <StackPanel Grid.Row="3" Grid.Column="0"
+                        <StackPanel x:Name="EditorRepeatPanel"
+                                    Grid.Row="3"
+                                    Grid.Column="0"
                                     IsVisible="{Binding EditorIsRecurring}"
                                     Spacing="4">
                             <TextBlock Text="Repeat every" FontSize="12"
@@ -829,7 +866,9 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <StackPanel Grid.Row="3" Grid.Column="1"
+                        <StackPanel x:Name="EditorEndPanel"
+                                    Grid.Row="3"
+                                    Grid.Column="1"
                                     IsVisible="{Binding EditorIsRecurring}"
                                     Spacing="4">
                             <TextBlock Text="End after (times) or End date" FontSize="12"
@@ -856,7 +895,8 @@
                         </Button>
                     </StackPanel>
                 </StackPanel>
-            </Border>
+                </Border>
+            </ScrollViewer>
         </Border>
 
         <!-- Delete Confirmation Dialog -->

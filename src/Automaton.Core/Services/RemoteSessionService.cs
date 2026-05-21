@@ -94,6 +94,20 @@ public sealed class RemoteSessionService
         AutomatonDebug.Log("RemoteSessionService: Constructor exit");
     }
 
+    public RemoteSessionService(
+        DeviceIdentityService deviceIdentityService,
+        IRemoteCommandHandler remoteCommandHandler,
+        IRemoteConversationService? remoteConversationService,
+        DeviceTopologyService? deviceTopologyService)
+        : this(
+            deviceIdentityService,
+            remoteCommandHandler,
+            remoteConversationService,
+            deviceTopologyService,
+            inboxService: null)
+    {
+    }
+
     /// <summary>
     /// Process-wide accessor for the singleton RemoteSessionService. Set in the constructor
     /// so tools without DI access (e.g. RememberTool) can issue cross-device RPC.

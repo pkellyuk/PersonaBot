@@ -548,6 +548,11 @@ public partial class MainWindowViewModel
 
         if (envelope.StreamEvent != null)
         {
+            // Post at the same (default/Normal) priority as the text-delta path above.
+            // Stream events and text deltas are interleaved content on the same wire
+            // channel; posting tool events at the lower Background priority lets the
+            // dispatcher drain queued text deltas ahead of them under load, which
+            // reorders tool calls relative to the surrounding assistant text.
             Dispatcher.UIThread.Post(() =>
             {
                 var session = _currentChatSession;
@@ -560,7 +565,7 @@ public partial class MainWindowViewModel
                 }
 
                 ApplyObservedConversationStreamEvent(session, envelope.StreamEvent);
-            }, DispatcherPriority.Background);
+            });
         }
 
         if (envelope.IsProcessing.HasValue || !string.IsNullOrWhiteSpace(envelope.StatusText))

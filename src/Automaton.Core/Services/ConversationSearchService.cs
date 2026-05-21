@@ -519,7 +519,7 @@ public sealed class ConversationSearchService : IDisposable
         if (ftsHits.Count == 0 && needsOrFallback)
         {
             var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var orQuery = string.Join(" OR ", tokens.Select(t => $"\"{t.Replace("\"", "")}\""));
+            var orQuery = BuildOrFallbackQuery(tokens);
             var (orHits, _) = SearchWithFts(db, orQuery, maxResults, projectId, tableName, excludeDreamChats: !dream);
             foreach (var hit in orHits)
             {
@@ -552,6 +552,22 @@ public sealed class ConversationSearchService : IDisposable
         }
     }
 
+    private static string BuildOrFallbackQuery(string[] tokens)
+    {
+        // Broad OR searches over many common words are the slow path for remote
+        // remember queries. Keep the automatic fallback focused; callers can still
+        // pass explicit OR syntax when they really want a broad search.
+        var fallbackTokens = tokens
+            .Select(t => t.Trim().Replace("\"", ""))
+            .Where(t => t.Length > 0)
+            .OrderByDescending(t => t.Any(char.IsDigit))
+            .ThenByDescending(t => t.Length)
+            .ThenBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .Take(3);
+
+        return string.Join(" OR ", fallbackTokens.Select(t => $"\"{t}\""));
+    }
+
     private (List<ConversationSearchResult> Results, bool NeedsOrFallback) SearchWithFts(ConfigDatabase db, string query, int maxResults, string? projectId, string tableName, bool excludeDreamChats)
     {
         var results = new List<ConversationSearchResult>();
@@ -567,7 +583,6 @@ public sealed class ConversationSearchService : IDisposable
                     ThreadId,
                     ProjectId,
                     Role,
-                    Content,
                     Timestamp,
                     bm25({tableName}) as Rank,
                     snippet({tableName}, 5, '[', ']', '...', 30) as Snippet
@@ -647,8 +662,17 @@ public sealed class ConversationSearchService : IDisposable
                 ThreadId,
                 ProjectId,
                 Role,
-                Content,
-                Timestamp
+                Timestamp,
+                CASE
+                    WHEN instr(lower(Content), lower(@Query)) > 51
+                        THEN '...' || substr(Content, instr(lower(Content), lower(@Query)) - 50, length(@Query) + 100)
+                    ELSE substr(Content, 1, length(@Query) + 100)
+                END ||
+                CASE
+                    WHEN instr(lower(Content), lower(@Query)) + length(@Query) + 50 < length(Content)
+                        THEN '...'
+                    ELSE ''
+                END as Snippet
             FROM {tableName}
             WHERE instr(lower(Content), lower(@Query)) > 0";
 
@@ -690,8 +714,7 @@ public sealed class ConversationSearchService : IDisposable
                 continue;
             }
 
-            var content = row["Content"] as string ?? string.Empty;
-            AddResultIfNew(results, row, BuildLiteralSnippet(content, query), 0);
+            AddResultIfNew(results, row, row["Snippet"] as string ?? string.Empty, 0);
             excludedConversationIds.Add(conversationId);
 
             if (results.Count >= maxResults)
@@ -766,7 +789,7 @@ public sealed class ConversationSearchService : IDisposable
             ThreadId = row["ThreadId"] as string ?? string.Empty,
             ProjectId = row["ProjectId"] as string,
             Role = row["Role"] as string ?? string.Empty,
-            Content = row["Content"] as string ?? string.Empty,
+            Content = row.TryGetValue("Content", out var content) ? content as string ?? string.Empty : string.Empty,
             Timestamp = row["Timestamp"] as string ?? string.Empty,
             Rank = rank,
             Snippet = snippet

@@ -585,9 +585,43 @@ public sealed class ConfigDatabase : IDisposable
         using var connection = CreateOpenConnection();
         var results = ExecuteQuery(connection, transaction: null, sql, parameters);
 
-        var resultsJson = JsonSerializer.Serialize(results);
+        var resultsJson = JsonSerializer.Serialize(SanitizeQueryResultsForLog(results));
         AutomatonDebug.Log($"ConfigDatabase.Query: Exit - {results.Count} rows returned: {resultsJson}");
         return results;
+    }
+
+    private static object SanitizeQueryResultsForLog(List<Dictionary<string, object?>> results)
+    {
+        const int maxRows = 10;
+        const int maxStringLength = 500;
+
+        var sanitizedRows = results.Take(maxRows)
+            .Select(row => row.ToDictionary(
+                kvp => kvp.Key,
+                kvp => SanitizeQueryValueForLog(kvp.Value, maxStringLength)))
+            .ToList();
+
+        if (results.Count <= maxRows)
+        {
+            return sanitizedRows;
+        }
+
+        return new
+        {
+            rows = sanitizedRows,
+            truncated = true,
+            omittedRows = results.Count - maxRows
+        };
+    }
+
+    private static object? SanitizeQueryValueForLog(object? value, int maxStringLength)
+    {
+        if (value is not string text || text.Length <= maxStringLength)
+        {
+            return value;
+        }
+
+        return text[..maxStringLength] + $"... [truncated {text.Length - maxStringLength} chars]";
     }
 
     /// <summary>

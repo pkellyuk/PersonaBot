@@ -1887,7 +1887,10 @@ public sealed class RemoteSessionService
             StateId = resolvedKey,
             DisplayName = displayName,
             LastSavedAt = info.State.LastSavedAt.ToString("O"),
-            Messages = info.State.Messages ?? [],
+            // Full message refreshes are served by get_conversation and streaming
+            // deltas. Sending the whole transcript here makes routine save/status
+            // broadcasts scale with conversation size and can stall remote peers.
+            Messages = [],
             IsProcessing = isActiveGeneration ? true : null,
             StatusText = isActiveGeneration ? "LLM busy" : null,
             ContextUsage = RemoteConversationTranscript.BuildContextUsage(info.State.Messages ?? [], info.State.CompressionSettings)

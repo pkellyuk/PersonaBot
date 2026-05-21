@@ -19,10 +19,10 @@ public class QuestionTool : BaseTool<QuestionToolParameters>
     public override string Id => "question";
 
     public override string Description =>
-        "Ask the user a question during execution, or broadcast a non-blocking alert to the Inbox. " +
+        "Ask the user a question during execution, or broadcast a non-blocking alert to every connected device Inbox. " +
         "Default (broadcast=false) opens an interactive modal and BLOCKS until the user answers — only use this " +
         "when a human is actively present in this conversation. " +
-        "Set broadcast=true to instead post a one-way alert to the Inbox and return immediately, without waiting " +
+        "Set broadcast=true to instead post a one-way alert to the local Inbox, broadcast it to peers, and return immediately, without waiting " +
         "for an answer. Use broadcast when no human is in the loop (e.g. a scheduled background check) or to surface " +
         "'something happened, check this' from any conversation. " +
         "IMPORTANT: in an autonomous/background context, before taking ANY write, update, exec, or otherwise " +
@@ -56,7 +56,7 @@ public class QuestionTool : BaseTool<QuestionToolParameters>
                     }
                 },
                 ["multiSelect"] = Property("boolean", "Allow the user to select multiple options instead of just one. Default: false."),
-                ["broadcast"] = Property("boolean", "When true, post a non-blocking alert to the Inbox and return immediately instead of opening a blocking modal. Default: false."),
+                ["broadcast"] = Property("boolean", "When true, post a non-blocking alert to every connected device Inbox and return immediately instead of opening a blocking modal. Default: false."),
                 ["title"] = Property("string", "Optional short title/heading for the inbox alert. Only used when broadcast=true.")
             },
             new List<string> { "question" }
@@ -175,14 +175,28 @@ public class QuestionTool : BaseTool<QuestionToolParameters>
 
         Debug.Log(Debug.DEBUG_INFO, $"[QuestionTool.BroadcastAsync] Posted inbox alert id={item.Id}");
 
+        var networkBroadcastSent = false;
+        try
+        {
+            RemoteSessionService.Current?.BroadcastInboxAlert(item);
+            networkBroadcastSent = RemoteSessionService.Current != null;
+        }
+        catch (Exception ex)
+        {
+            Debug.Log(Debug.DEBUG_ERROR, $"[QuestionTool.BroadcastAsync] Failed to broadcast inbox alert: {ex.Message}");
+        }
+
         return new ToolResult
         {
             Title = "Inbox alert posted",
-            Output = $"Posted an inbox alert (id {item.Id}). The human will see it in the Inbox; this did not block for an answer.",
+            Output = networkBroadcastSent
+                ? $"Posted and broadcast an inbox alert (id {item.Id}). This did not block for an answer."
+                : $"Posted a local inbox alert (id {item.Id}). Network broadcast was unavailable; this did not block for an answer.",
             Metadata = new Dictionary<string, object>
             {
                 ["inboxItemId"] = item.Id,
                 ["broadcast"] = true,
+                ["networkBroadcastSent"] = networkBroadcastSent,
                 ["sourceSessionId"] = item.SourceSessionId ?? "",
                 ["sourceTaskId"] = item.SourceTaskId ?? ""
             }

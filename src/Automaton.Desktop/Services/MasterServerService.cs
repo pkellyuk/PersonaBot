@@ -290,6 +290,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                     or ConnectionMessageTypes.GoalSnapshot
                     or ConnectionMessageTypes.ProviderShare
                     or ConnectionMessageTypes.ProviderShareResult
+                    or ConnectionMessageTypes.InboxAlert
                     or ConnectionMessageTypes.GetTree
                     or ConnectionMessageTypes.TreeResponse
                     or ConnectionMessageTypes.GetConversation

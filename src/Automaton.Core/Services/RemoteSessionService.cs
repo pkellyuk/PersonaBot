@@ -36,6 +36,7 @@ public sealed class RemoteSessionService
     private readonly IRemoteCommandHandler _remoteCommandHandler;
     private readonly IRemoteConversationService? _remoteConversationService;
     private readonly DeviceTopologyService? _deviceTopologyService;
+    private readonly InboxService? _inboxService;
     private readonly Dictionary<string, RemoteDeviceSession> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _sessionSequences = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingRemoteQuery> _pendingQueries = new(StringComparer.Ordinal);
@@ -67,7 +68,8 @@ public sealed class RemoteSessionService
         DeviceIdentityService deviceIdentityService,
         IRemoteCommandHandler remoteCommandHandler,
         IRemoteConversationService? remoteConversationService = null,
-        DeviceTopologyService? deviceTopologyService = null)
+        DeviceTopologyService? deviceTopologyService = null,
+        InboxService? inboxService = null)
     {
         AutomatonDebug.Log("RemoteSessionService: Constructor entry");
         _deviceIdentityService = deviceIdentityService;
@@ -75,6 +77,7 @@ public sealed class RemoteSessionService
         _remoteCommandHandler = remoteCommandHandler;
         _remoteConversationService = remoteConversationService;
         _deviceTopologyService = deviceTopologyService;
+        _inboxService = inboxService;
         SystemEvents.OnProjectTreeChanged += PublishCurrentTreeSnapshot;
         SystemEvents.OnConversationSavedDetailed += OnConversationSavedDetailed;
         SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
@@ -811,6 +814,26 @@ public sealed class RemoteSessionService
     }
 
     /// <summary>
+    /// Broadcasts an inbox alert to all connected peers. The sender should already have
+    /// persisted the item locally; inbound peers persist the same alert id for dedupe.
+    /// </summary>
+    public void BroadcastInboxAlert(InboxItem item)
+    {
+        if (item == null)
+        {
+            throw new ArgumentNullException(nameof(item));
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.InboxAlert,
+            identity.DeviceId,
+            new InboxAlertBody { Item = item }));
+
+        AutomatonDebug.Log($"[RemoteSessionService] BroadcastInboxAlert: id={item.Id}, title={item.Title ?? "(untitled)"}");
+    }
+
+    /// <summary>
     /// Sends a GET_TREE request to a specific remote device.
     /// The response will be received via TreeResponseReceived event.
     /// </summary>
@@ -908,6 +931,37 @@ public sealed class RemoteSessionService
 
         // Send result back to the sender
         SendProviderShareResult(sourceDeviceId, body.ProviderKey, wasImported, message, envelope.ReplyTo);
+    }
+
+    private void HandleInboxAlert(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<InboxAlertBody>(envelope);
+        if (body?.Item == null)
+        {
+            AutomatonDebug.LogWarning("[RemoteSessionService] HandleInboxAlert: body/item is null");
+            return;
+        }
+
+        var inboxService = _inboxService ?? new InboxService();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(body.Item.Id)
+                    && await inboxService.GetAsync(body.Item.Id).ConfigureAwait(false) != null)
+                {
+                    AutomatonDebug.Log($"[RemoteSessionService] HandleInboxAlert: duplicate alert skipped id={body.Item.Id}");
+                    return;
+                }
+
+                await inboxService.AddAsync(body.Item).ConfigureAwait(false);
+                AutomatonDebug.Log($"[RemoteSessionService] HandleInboxAlert: stored alert id={body.Item.Id} from {envelope.SourceDeviceId}");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[RemoteSessionService] HandleInboxAlert failed: {ex.Message}");
+            }
+        });
     }
 
     private string ResolveDeviceName(string deviceId)
@@ -1610,6 +1664,9 @@ public sealed class RemoteSessionService
                 break;
             case ConnectionMessageTypes.ProviderShare:
                 HandleProviderShare(envelope);
+                break;
+            case ConnectionMessageTypes.InboxAlert:
+                HandleInboxAlert(envelope);
                 break;
             case ConnectionMessageTypes.GetTree:
                 HandleGetTree(envelope);

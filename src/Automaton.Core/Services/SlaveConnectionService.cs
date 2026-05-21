@@ -318,6 +318,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 case ConnectionMessageTypes.GoalSnapshot:
                 case ConnectionMessageTypes.ProviderShare:
                 case ConnectionMessageTypes.ProviderShareResult:
+                case ConnectionMessageTypes.InboxAlert:
                 case ConnectionMessageTypes.GetTree:
                 case ConnectionMessageTypes.TreeResponse:
                 case ConnectionMessageTypes.GetConversation:

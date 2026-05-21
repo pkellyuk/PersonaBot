@@ -352,7 +352,8 @@ public partial class App : Application
                 provider.GetRequiredService<DeviceIdentityService>(),
                 provider.GetRequiredService<IRemoteCommandHandler>(),
                 provider.GetService<IRemoteConversationService>(),
-                provider.GetRequiredService<DeviceTopologyService>()));
+                provider.GetRequiredService<DeviceTopologyService>(),
+                provider.GetRequiredService<InboxService>()));
         // AndroidScreenViewCoordinator reuses the existing slave chat socket for screen view traffic.
         services.AddSingleton<AndroidScreenViewCoordinator>(sp =>
         {

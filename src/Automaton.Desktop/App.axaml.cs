@@ -354,7 +354,8 @@ public partial class App : Application
                 provider.GetRequiredService<DeviceIdentityService>(),
                 provider.GetRequiredService<IRemoteCommandHandler>(),
                 provider.GetService<IRemoteConversationService>(),
-                provider.GetRequiredService<DeviceTopologyService>()));
+                provider.GetRequiredService<DeviceTopologyService>(),
+                provider.GetRequiredService<InboxService>()));
         services.AddSingleton<ScreenViewService>();
         services.AddSingleton<SlaveConnectionService>();
         services.AddSingleton<CertificateService>();

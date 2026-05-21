@@ -63,6 +63,9 @@ public static class ConnectionMessageTypes
     public const string ProviderShare = "provider_share";
     public const string ProviderShareResult = "provider_share_result";
 
+    // Inbox alert broadcast commands
+    public const string InboxAlert = "inbox_alert";
+
     // Request/Response style (no fire-and-forget)
     public const string GetTree = "get_tree";
     public const string TreeResponse = "tree_response";
@@ -728,6 +731,12 @@ public sealed class ProviderShareResultBody
 
     [JsonPropertyName("deviceName")]
     public string DeviceName { get; set; } = string.Empty;
+}
+
+public sealed class InboxAlertBody
+{
+    [JsonPropertyName("item")]
+    public InboxItem Item { get; set; } = new();
 }
 
 // Event argument classes for provider sharing

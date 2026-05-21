@@ -502,7 +502,7 @@ public sealed class ConversationSearchService : IDisposable
         var tableName = dream ? "DreamConversationSearch" : "ConversationSearch";
         var sourceTag = dream ? "dream" : "chat";
 
-        var ftsHits = SearchWithFts(db, query, maxResults, projectId, tableName, excludeDreamChats: !dream);
+        var (ftsHits, needsOrFallback) = SearchWithFts(db, query, maxResults, projectId, tableName, excludeDreamChats: !dream);
         foreach (var hit in ftsHits)
         {
             hit.Source = sourceTag;
@@ -512,10 +512,31 @@ public sealed class ConversationSearchService : IDisposable
             }
         }
 
-        // FormatFtsQuery now emits a single combined expression like
-        // ("relay" AND "ssh" AND "password") OR "relay" OR "ssh" OR "password"
-        // so both AND and OR matching happen in one FTS scan.
-        var shouldTryLiteralFallback = ftsHits.Count == 0 || ShouldUseLiteralFallback(query);
+        // When AND-connected terms find nothing, retry with OR so terms can match
+        // across different message rows. This adds a second FTS scan but only when
+        // necessary. The OR arm is kept out of the primary query to avoid BM25/snippet
+        // overhead on thousands of rows from common term matches.
+        if (ftsHits.Count == 0 && needsOrFallback)
+        {
+            var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var orQuery = string.Join(" OR ", tokens.Select(t => $"\"{t.Replace("\"", "")}\""));
+            var (orHits, _) = SearchWithFts(db, orQuery, maxResults, projectId, tableName, excludeDreamChats: !dream);
+            foreach (var hit in orHits)
+            {
+                hit.Source = sourceTag;
+                if (!accumulator.Any(r => r.ConversationId == hit.ConversationId && r.Source == hit.Source))
+                {
+                    accumulator.Add(hit);
+                }
+            }
+
+            if (orHits.Count > 0)
+            {
+                return; // OR fallback found results, skip literal fallback
+            }
+        }
+
+        var shouldTryLiteralFallback = accumulator.Count(r => r.Source == sourceTag) == 0 || ShouldUseLiteralFallback(query);
         if (accumulator.Count(r => r.Source == sourceTag) < maxResults && shouldTryLiteralFallback)
         {
             var remaining = maxResults - accumulator.Count(r => r.Source == sourceTag);
@@ -531,12 +552,13 @@ public sealed class ConversationSearchService : IDisposable
         }
     }
 
-    private List<ConversationSearchResult> SearchWithFts(ConfigDatabase db, string query, int maxResults, string? projectId, string tableName, bool excludeDreamChats)
+    private (List<ConversationSearchResult> Results, bool NeedsOrFallback) SearchWithFts(ConfigDatabase db, string query, int maxResults, string? projectId, string tableName, bool excludeDreamChats)
     {
         var results = new List<ConversationSearchResult>();
+        var needsOrFallback = false;
         try
         {
-            var ftsQuery = FormatFtsQuery(query);
+            var ftsQuery = FormatFtsQuery(query, out needsOrFallback);
 
             var sql = $@"
                 SELECT
@@ -600,7 +622,7 @@ public sealed class ConversationSearchService : IDisposable
                 $"[ConversationSearchService] FTS search on {tableName} failed for '{query}': {ex.Message}");
         }
 
-        return results;
+        return (results, needsOrFallback);
     }
 
     private List<ConversationSearchResult> SearchWithLiteralSubstring(
@@ -687,8 +709,9 @@ public sealed class ConversationSearchService : IDisposable
     /// <summary>
     /// Formats a user query into valid FTS5 syntax.
     /// </summary>
-    private static string FormatFtsQuery(string query)
+    private static string FormatFtsQuery(string query, out bool needsOrFallback)
     {
+        needsOrFallback = false;
         query = query.Trim();
 
         if (query.Contains(" AND ") || query.Contains(" OR ") ||
@@ -697,12 +720,6 @@ public sealed class ConversationSearchService : IDisposable
             return query;
         }
 
-        // Decompose plain queries into a single combined FTS expression.
-        // "relay ssh password" becomes:
-        //   ("relay" AND "ssh" AND "password") OR "relay" OR "ssh" OR "password"
-        // This lets AND terms match conversations where all words co-occur across
-        // messages, while the OR arm catches conversations that mention at least
-        // one term — all in a single FTS scan (one round-trip for remote devices).
         var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (tokens.Length == 0)
         {
@@ -716,9 +733,12 @@ public sealed class ConversationSearchService : IDisposable
             return cleanTokens[0];
         }
 
-        var andClause = string.Join(" AND ", cleanTokens);
-        var orClause = string.Join(" OR ", cleanTokens);
-        return $"({andClause}) OR {orClause}";
+        // AND-connect terms. Multi-word queries like "relay ssh password"
+        // become "relay" AND "ssh" AND "password" — terms can match across
+        // different message rows in the same conversation.
+        // If this returns nothing, the caller retries with OR.
+        needsOrFallback = true;
+        return string.Join(" AND ", cleanTokens);
     }
 
     private static bool ShouldUseLiteralFallback(string query)

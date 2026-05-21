@@ -13,6 +13,7 @@ public static class SystemEvents
     private static event Action<ConversationSavedEventInfo>? _onConversationSavedDetailed;
     private static event Action<ConversationState>? _onDreamConversationSaved;
     private static event Action<ConversationStreamingEventInfo>? _onConversationStreamingUpdated;
+    private static event Action<ConversationStreamEventInfo>? _onConversationStreamEvent;
     private static event Action<ConversationGenerationStatusEventInfo>? _onConversationGenerationStatusChanged;
     private static event Action? _onProjectTreeChanged;
     private static event Action? _onApplicationResumed;
@@ -104,6 +105,26 @@ public static class SystemEvents
             lock (_lock)
             {
                 _onConversationStreamingUpdated -= value;
+            }
+        }
+    }
+
+    public static event Action<ConversationStreamEventInfo>? OnConversationStreamEvent
+    {
+        add
+        {
+            AutomatonDebug.Log("SystemEvents: OnConversationStreamEvent event handler added");
+            lock (_lock)
+            {
+                _onConversationStreamEvent += value;
+            }
+        }
+        remove
+        {
+            AutomatonDebug.Log("SystemEvents: OnConversationStreamEvent event handler removed");
+            lock (_lock)
+            {
+                _onConversationStreamEvent -= value;
             }
         }
     }
@@ -242,6 +263,18 @@ public static class SystemEvents
         lock (_lock)
         {
             handlers = _onConversationStreamingUpdated;
+        }
+
+        handlers?.Invoke(info);
+    }
+
+    internal static void RaiseConversationStreamEvent(ConversationStreamEventInfo info)
+    {
+        AutomatonDebug.Log($"SystemEvents.RaiseConversationStreamEvent: stateId={info.StateId}, kind={info.StreamEvent.Kind}");
+        Action<ConversationStreamEventInfo>? handlers;
+        lock (_lock)
+        {
+            handlers = _onConversationStreamEvent;
         }
 
         handlers?.Invoke(info);
@@ -423,6 +456,10 @@ public sealed record ConversationStreamingEventInfo(
     string Delta,
     bool IsFinal,
     string? UserMessage = null);
+
+public sealed record ConversationStreamEventInfo(
+    string StateId,
+    RemoteConversationStreamEvent StreamEvent);
 
 public sealed record ConversationGenerationStatusEventInfo(
     string StateId,

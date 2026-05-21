@@ -74,6 +74,7 @@ public sealed class RemoteConversationUpdatedEnvelope
     public string? StreamingDelta { get; init; }
     public bool? IsStreamingFinal { get; init; }
     public string? UserMessage { get; init; }
+    public RemoteConversationStreamEvent? StreamEvent { get; init; }
 }
 
 // Request/Response envelope types for GET_TREE and GET_CONVERSATION

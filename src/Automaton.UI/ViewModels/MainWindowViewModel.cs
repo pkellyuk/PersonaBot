@@ -865,6 +865,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
             SystemEvents.OnConversationSavedDetailed += OnConversationStateSavedDetailed;
             SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
+            SystemEvents.OnConversationStreamEvent += OnConversationStreamEvent;
             SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
             SystemEvents.OnRemoteThreadRenamed += OnRemoteThreadRenamed;
             SystemEvents.OnRemoteThreadRemoved += OnRemoteThreadRemoved;

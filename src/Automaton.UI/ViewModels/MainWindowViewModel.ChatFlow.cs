@@ -357,6 +357,13 @@ public partial class MainWindowViewModel
 
             OnAssistantResponseRejected = (_, _) =>
             {
+                SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(
+                    GetConversationStateId(session),
+                    new RemoteConversationStreamEvent
+                    {
+                        Kind = "assistant_response_rejected"
+                    }));
+
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
                     RemoveRejectedStreamingAssistantUiMessage(session, bufferedAssistantText, ref sm);
@@ -367,6 +374,15 @@ public partial class MainWindowViewModel
 
             OnToolCallStarting = toolCall =>
             {
+                SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(
+                    GetConversationStateId(session),
+                    new RemoteConversationStreamEvent
+                    {
+                        Kind = "tool_call_started",
+                        ToolName = toolCall.Tool,
+                        ToolArguments = ConversationMessageFactory.DeserializeToolArgumentsSafely(toolCall.Arguments)
+                    }));
+
                 var toolEntry = CreateToolCallActivityEntry(
                     toolCall.Tool,
                     ConversationMessageFactory.DeserializeToolArgumentsSafely(toolCall.Arguments));
@@ -387,6 +403,15 @@ public partial class MainWindowViewModel
 
             OnToolCallCompleted = (toolCall, result) =>
             {
+                SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(
+                    GetConversationStateId(session),
+                    new RemoteConversationStreamEvent
+                    {
+                        Kind = "tool_call_completed",
+                        ToolName = toolCall.Tool,
+                        ToolResult = result
+                    }));
+
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
                     AddToolActivityEntry(session, CreateToolResultActivityEntry(toolCall.Tool, result));
@@ -399,6 +424,14 @@ public partial class MainWindowViewModel
 
             OnToolCallFailed = (_, ex) =>
             {
+                SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(
+                    GetConversationStateId(session),
+                    new RemoteConversationStreamEvent
+                    {
+                        Kind = "tool_call_failed",
+                        ErrorMessage = ex.Message
+                    }));
+
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
                     var msg = $"Tool error: {ex.Message}\n\n--- Stack Trace ---\n{ex.StackTrace}";

@@ -340,6 +340,9 @@ public sealed class ConversationUpdatedBody
 
     [JsonPropertyName("userMessage")]
     public string? UserMessage { get; set; }
+
+    [JsonPropertyName("streamEvent")]
+    public RemoteConversationStreamEvent? StreamEvent { get; set; }
 }
 
 // Tree operation body classes

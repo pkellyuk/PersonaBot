@@ -546,6 +546,23 @@ public partial class MainWindowViewModel
             Dispatcher.UIThread.Post(() => ApplyStreamingConversationUpdateToCurrentLocalSession(info));
         }
 
+        if (envelope.StreamEvent != null)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                var session = _currentChatSession;
+                if (session == null ||
+                    !session.IsRemoteConversation ||
+                    !string.Equals(session.RemoteDevice?.DeviceId, envelope.SourceDeviceId, StringComparison.Ordinal) ||
+                    !string.Equals(GetConversationStateId(session), envelope.StateId, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                ApplyObservedConversationStreamEvent(session, envelope.StreamEvent);
+            }, DispatcherPriority.Background);
+        }
+
         if (envelope.IsProcessing.HasValue || !string.IsNullOrWhiteSpace(envelope.StatusText))
         {
             AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationUpdatedReceived: status-bearing update detected, scheduling apply on UI thread");

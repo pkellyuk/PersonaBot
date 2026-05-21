@@ -67,6 +67,29 @@ public partial class MainWindowViewModel
         Dispatcher.UIThread.Post(() => ApplyStreamingConversationUpdateToCurrentLocalSession(info));
     }
 
+    private void OnConversationStreamEvent(ConversationStreamEventInfo info)
+    {
+        if (string.IsNullOrWhiteSpace(info.StateId) || info.StreamEvent == null)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            var session = _currentChatSession;
+            if (session == null ||
+                session.IsRemoteConversation ||
+                session.Context == null ||
+                session.GenerationCancellation != null ||
+                !IsSavedConversationStateForSession(session, info.StateId))
+            {
+                return;
+            }
+
+            ApplyObservedConversationStreamEvent(session, info.StreamEvent);
+        });
+    }
+
     private void OnConversationGenerationStatusChanged(ConversationGenerationStatusEventInfo info)
     {
         if (string.IsNullOrWhiteSpace(info.StateId))
@@ -181,6 +204,50 @@ public partial class MainWindowViewModel
 
         _currentLocalStreamingMessage.IsStreaming = true;
         return _currentLocalStreamingMessage;
+    }
+
+    private void ApplyObservedConversationStreamEvent(ChatSessionState session, RemoteConversationStreamEvent streamEvent)
+    {
+        switch (streamEvent.Kind)
+        {
+            case "tool_call_started":
+                AddToolActivityEntry(session, CreateToolCallActivityEntry(
+                    streamEvent.ToolName ?? "unknown",
+                    streamEvent.ToolArguments));
+                break;
+
+            case "tool_call_completed" when streamEvent.ToolResult != null:
+                AddToolActivityEntry(session, CreateToolResultActivityEntry(
+                    streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
+                    streamEvent.ToolResult));
+                break;
+
+            case "tool_call_failed":
+                {
+                    var toolName = string.IsNullOrWhiteSpace(streamEvent.ToolName) ? "unknown" : streamEvent.ToolName;
+                    var errorMessage = string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                        ? $"Tool error: {toolName}"
+                        : $"Tool error: {toolName}: {streamEvent.ErrorMessage}";
+                    session.Messages.Add(ChatMessage.ErrorMessage(errorMessage));
+                    break;
+                }
+
+            case "assistant_response_rejected":
+                if (_currentLocalStreamingMessage != null &&
+                    _currentLocalStreamingMessage.IsStreaming &&
+                    session.Messages.Contains(_currentLocalStreamingMessage))
+                {
+                    session.Messages.Remove(_currentLocalStreamingMessage);
+                    _currentLocalStreamingMessage = null;
+                    _currentLocalStreamingMessageId = null;
+                }
+                break;
+        }
+
+        if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+        {
+            OnRequestScrollToBottom();
+        }
     }
 
     private void ApplySavedConversationStateToCurrentLocalSession(string stateId, Core.Models.ConversationState savedState)

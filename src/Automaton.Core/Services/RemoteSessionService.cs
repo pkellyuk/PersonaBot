@@ -81,6 +81,7 @@ public sealed class RemoteSessionService
         SystemEvents.OnProjectTreeChanged += PublishCurrentTreeSnapshot;
         SystemEvents.OnConversationSavedDetailed += OnConversationSavedDetailed;
         SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
+        SystemEvents.OnConversationStreamEvent += OnConversationStreamEvent;
         SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
 
         _busyRebroadcastTimer = new System.Threading.Timer(
@@ -1154,7 +1155,11 @@ public sealed class RemoteSessionService
                 fallbackWorkingDirectory,
                 input.UserMessage,
                 onTextDelta: onTextDelta,
-                onStreamEvent: onStreamEvent,
+                onStreamEvent: streamEvent =>
+                {
+                    SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(resolvedStateId, streamEvent));
+                    onStreamEvent?.Invoke(streamEvent);
+                },
                 askPermission: askPermission,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -1795,7 +1800,8 @@ public sealed class RemoteSessionService
                             StreamingContent = body.StreamingContent,
                             StreamingDelta = body.StreamingDelta,
                             IsStreamingFinal = body.IsStreamingFinal,
-                            UserMessage = body.UserMessage
+                            UserMessage = body.UserMessage,
+                            StreamEvent = body.StreamEvent
                         });
                     }
 
@@ -1932,6 +1938,28 @@ public sealed class RemoteSessionService
                 // only means the current LLM text-chunk is done; the conversation
                 // turn may still have tool calls and follow-up rounds pending.
                 // ConversationGenerationStatusChanged owns the true busy/idle signal.
+                IsProcessing = null,
+                StatusText = null
+            }));
+    }
+
+    private void OnConversationStreamEvent(ConversationStreamEventInfo info)
+    {
+        if (string.IsNullOrWhiteSpace(info.StateId) || info.StreamEvent == null)
+        {
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ConversationUpdated,
+            identity.DeviceId,
+            new ConversationUpdatedBody
+            {
+                StateId = ResolveConversationBroadcastKey(info.StateId),
+                DisplayName = ResolveConversationDisplayName(info.StateId),
+                LastSavedAt = DateTimeOffset.UtcNow.ToString("O"),
+                StreamEvent = info.StreamEvent,
                 IsProcessing = null,
                 StatusText = null
             }));

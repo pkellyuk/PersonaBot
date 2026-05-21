@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -169,7 +169,7 @@ public sealed class CalendarSchedulerService
 
     private async Task FireDueTasksAsync(CancellationToken cancellationToken)
     {
-        if (_inboxService == null)
+        if (_remoteConversationService == null)
         {
             return;
         }
@@ -203,19 +203,29 @@ public sealed class CalendarSchedulerService
 
             try
             {
-                await _inboxService.AddAsync(new InboxItem
+                // Seed task session if not already created
+                var taskSessionId = task.TaskSessionId;
+                if (string.IsNullOrWhiteSpace(taskSessionId))
                 {
-                    SourceSessionId = string.IsNullOrWhiteSpace(task.SourceSessionId) ? null : task.SourceSessionId,
-                    SourceTaskId = task.Id,
-                    Title = string.IsNullOrWhiteSpace(task.Title) ? "Calendar task due" : task.Title,
-                    Message = string.IsNullOrWhiteSpace(task.Description)
-                        ? $"Calendar task due at {dueLocal:HH:mm}."
-                        : task.Description!,
-                    Status = InboxItemStatus.Unread
-                }).ConfigureAwait(false);
+                    taskSessionId = await EnsureTaskSessionAsync(task).ConfigureAwait(false);
+                }
 
-                await _calendarService.CompleteTaskAsync(task.Id).ConfigureAwait(false);
-                AutomatonDebug.Log($"CalendarSchedulerService.FireDueTasksAsync: Fired task reminder - taskId={task.Id}, title={task.Title}");
+                // Run the task in its child session
+                await _remoteConversationService.SendMessageWithStreamingAsync(
+                    stateId: taskSessionId,
+                    displayName: string.IsNullOrWhiteSpace(task.Title) ? "Task" : task.Title,
+                    fallbackWorkingDirectory: Environment.CurrentDirectory,
+                    userMessage: $"Your task is now due. Execute it autonomously.\n\n" +
+                        $"Task: {task.Title}\n" +
+                        $"Description: {(string.IsNullOrWhiteSpace(task.Description) ? "(none)" : task.Description)}\n" +
+                        "Complete this task using the available tools. When done, use calendar_control to update the task status.",
+                    onTextDelta: null,
+                    onStreamEvent: null,
+                    askPermission: _ => Task.CompletedTask,
+                    calendarTaskId: task.Id,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                AutomatonDebug.Log($"CalendarSchedulerService.FireDueTasksAsync: Fired task - taskId={task.Id}, title={task.Title}");
             }
             catch (Exception ex)
             {
@@ -317,10 +327,17 @@ public sealed class CalendarSchedulerService
 
         var systemMessage =
             "You are an autonomous calendar watch running headlessly on a schedule — there is no human present in this " +
-            "conversation. Each turn you are asked to perform a check, compare it against the last observed state, and " +
-            "raise an inbox alert (the question tool with broadcast=true) only when the notify criteria is met. " +
-            "Read and inspect freely. Before any write, update, exec, or otherwise state-changing action, broadcast an " +
-            "alert describing what you found and the action you propose, then stop and leave the action for the human.";
+            "conversation. Your job is to CONTINUE RUNNING on your interval until your stop condition is met. " +
+            "NEVER mark the task as complete yourself — the scheduler handles that based on your stop condition. " +
+            "Each turn: " +
+            "1. Check the current state (compare to your LastObservation if set) " +
+            "2. Take action if needed (append to file, check condition, etc.) " +
+            "3. Update your LastObservation via calendar_control tool " +
+            "4. If notify criteria is met, raise an inbox alert (question tool with broadcast=true) " +
+            "5. STOP and wait for next fire — do NOT mark complete, do NOT stop yourself. " +
+            "The scheduler will stop running you when your stop condition is satisfied. " +
+            "IMPORTANT: In broadcast alerts, include a clear message about what happened but do NOT include " +
+            "interactive options (buttons) — just a message. The human will check the inbox.";
 
         var childState = new ConversationState
         {
@@ -346,6 +363,84 @@ public sealed class CalendarSchedulerService
         {
             Id = watch.Id,
             WatchSessionId = childStateId
+        }).ConfigureAwait(false);
+
+        return childStateId;
+    }
+
+    /// <summary>
+    /// Creates and persists a dedicated child conversation for a one-off task that doesn't have one
+    /// yet. The child session inherits the parent's system prompt (for role context) and adds task-specific
+    /// instructions. The task can use the remember tool with sourceSessionId to query the parent conversation.
+    /// </summary>
+    private async Task<string> EnsureTaskSessionAsync(CalendarTask task)
+    {
+        var childStateId = $"task/{task.Id}";
+
+        AutomatonDebug.Log($"CalendarSchedulerService.EnsureTaskSessionAsync: seeding child session {childStateId} for task {task.Id}");
+
+        // Load parent session to get its system prompt
+        string parentSystemPrompt = "You are an AI assistant."; // fallback
+        if (!string.IsNullOrWhiteSpace(task.SourceSessionId))
+        {
+            try
+            {
+                var parentPersistence = new ConversationPersistenceService(task.SourceSessionId);
+                var parentState = await parentPersistence.LoadStateAsync().ConfigureAwait(false);
+                if (parentState?.Messages != null)
+                {
+                    var systemMsg = parentState.Messages.FirstOrDefault(m => m.Role == "system");
+                    if (!string.IsNullOrWhiteSpace(systemMsg?.Content))
+                    {
+                        parentSystemPrompt = systemMsg.Content;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"CalendarSchedulerService.EnsureTaskSessionAsync: Failed to load parent session {task.SourceSessionId}: {ex.Message}");
+            }
+        }
+
+        // Build task system prompt: parent prompt + task context + note about adaptation
+        var taskSystemPrompt =
+            $"{parentSystemPrompt.Trim()}\n\n" +
+            "--- TASK CONTEXT ---\n" +
+            $"This is an automated task execution running autonomously. " +
+            $"The originating chat is session: {task.SourceSessionId ?? "(unknown)"}. " +
+            $"You can use the remember tool (deviceId=\"\", query=\"[search terms]\") to look up previous conversations if needed.\n\n" +
+            $"Task: {task.Title}\n" +
+            $"Description: {(string.IsNullOrWhiteSpace(task.Description) ? "(none)" : task.Description)}\n" +
+            $"Due: {task.DueDate:yyyy-MM-dd}" +
+            (string.IsNullOrWhiteSpace(task.DueTime) ? "" : $" at {task.DueTime}") +
+            $"\n\n" +
+            "You are running as an automated adaptation of the original chat. Work autonomously to complete the task. " +
+            "When done, use the calendar_control tool to mark the task complete.\n";
+
+        var childState = new ConversationState
+        {
+            SessionId = Guid.NewGuid().ToString(),
+            Agent = "task",
+            Directory = Environment.CurrentDirectory,
+            Worktree = Environment.CurrentDirectory,
+            FullPermissionMode = true,
+            Messages = new List<Message>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Role = "system",
+                    Content = taskSystemPrompt
+                }
+            }
+        };
+
+        await new ConversationPersistenceService(childStateId).SaveStateAsync(childState).ConfigureAwait(false);
+
+        await _calendarService.UpdateTaskAsync(new CalendarTask
+        {
+            Id = task.Id,
+            TaskSessionId = childStateId
         }).ConfigureAwait(false);
 
         return childStateId;

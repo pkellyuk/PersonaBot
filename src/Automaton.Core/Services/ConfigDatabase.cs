@@ -433,7 +433,8 @@ public sealed class ConfigDatabase : IDisposable
             ("NextRunAt", "TEXT"),
             ("LastRunAt", "TEXT"),
             ("RunCount", "INTEGER NOT NULL DEFAULT 0"),
-            ("LastRunError", "TEXT")
+            ("LastRunError", "TEXT"),
+            ("TaskSessionId", "TEXT")
         };
 
         foreach (var (name, definition) in columnsToAdd)

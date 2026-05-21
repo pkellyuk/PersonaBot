@@ -512,6 +512,7 @@ public partial class MainWindowViewModel
                     {
                         CalendarViewModel = new CalendarViewModel();
                         CalendarViewModel.OpenWatchSessionRequested += OnInboxOpenSourceRequested;
+                        CalendarViewModel.OpenTaskSessionRequested += OnInboxOpenSourceRequested;
                     }
                     // Calendar is workspace-wide; project is optional (legacy path).
                     CalendarViewModel.InitializeForProjectAsync(

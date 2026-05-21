@@ -101,6 +101,14 @@ public class CalendarTask
     public string? SourceSessionId { get; set; }
 
     /// <summary>
+    /// The dedicated child conversation (stateId, by convention "task/{taskId}")
+    /// created on first run that this task executes against. Null until
+    /// the first fire creates it. Never registered in the project thread tree.
+    /// </summary>
+    [JsonPropertyName("taskSessionId")]
+    public string? TaskSessionId { get; set; }
+
+    /// <summary>
     /// The dedicated child conversation (stateId, by convention "watch/{taskId}")
     /// created on first run that this watch's checks execute against. Null until
     /// the first fire creates it. Never registered in the project thread tree.

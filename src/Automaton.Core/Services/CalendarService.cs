@@ -39,12 +39,12 @@ public class CalendarService
             db.Execute(@"
                 INSERT INTO CalendarTasks (Id, TaskType, Title, Description, DueDate, DueTime,
                     Recurrence, EndAfter, EndDate, Tags, Status, CreatedAt, UpdatedAt,
-                    IsWatch, SourceSessionId, WatchSessionId, Objective, IntervalMinutes,
+                    TaskSessionId, IsWatch, SourceSessionId, WatchSessionId, Objective, IntervalMinutes,
                     NotifyCriteria, StopCondition, LastObservation, NextRunAt, LastRunAt,
                     RunCount, LastRunError)
                 VALUES (@Id, @TaskType, @Title, @Description, @DueDate, @DueTime,
                     @Recurrence, @EndAfter, @EndDate, @Tags, @Status, @CreatedAt, @UpdatedAt,
-                    @IsWatch, @SourceSessionId, @WatchSessionId, @Objective, @IntervalMinutes,
+                    @TaskSessionId, @IsWatch, @SourceSessionId, @WatchSessionId, @Objective, @IntervalMinutes,
                     @NotifyCriteria, @StopCondition, @LastObservation, @NextRunAt, @LastRunAt,
                     @RunCount, @LastRunError)",
                 new SqliteParameter("@Id", task.Id),
@@ -60,6 +60,7 @@ public class CalendarService
                 new SqliteParameter("@Status", task.Status.ToString()),
                 new SqliteParameter("@CreatedAt", task.CreatedAt.ToString("O")),
                 new SqliteParameter("@UpdatedAt", task.UpdatedAt.ToString("O")),
+                new SqliteParameter("@TaskSessionId", (object?)task.TaskSessionId ?? DBNull.Value),
                 new SqliteParameter("@IsWatch", task.IsWatch ? 1 : 0),
                 new SqliteParameter("@SourceSessionId", (object?)task.SourceSessionId ?? DBNull.Value),
                 new SqliteParameter("@WatchSessionId", (object?)task.WatchSessionId ?? DBNull.Value),
@@ -225,6 +226,11 @@ public class CalendarService
                 sets.Add("SourceSessionId = @SourceSessionId");
                 parameters.Add(new SqliteParameter("@SourceSessionId", updates.SourceSessionId));
             }
+            if (updates.TaskSessionId != null)
+            {
+                sets.Add("TaskSessionId = @TaskSessionId");
+                parameters.Add(new SqliteParameter("@TaskSessionId", updates.TaskSessionId));
+            }
             if (updates.WatchSessionId != null)
             {
                 sets.Add("WatchSessionId = @WatchSessionId");
@@ -369,6 +375,36 @@ public class CalendarService
     }
 
     /// <summary>
+    /// Returns tasks that have TaskSessionId set (i.e., have been executed at least once),
+    /// for viewing historic task conversations.
+    /// </summary>
+    public Task<List<CalendarTask>> ListExecutedTasksAsync(DateTime? from = null, DateTime? to = null)
+    {
+        return Task.Run(() =>
+        {
+            var db = ConfigDatabase.Instance;
+            var sql = "SELECT * FROM CalendarTasks WHERE TaskSessionId IS NOT NULL AND TaskSessionId != ''";
+            var parameters = new List<SqliteParameter>();
+
+            if (from.HasValue)
+            {
+                sql += " AND DueDate >= @From";
+                parameters.Add(new SqliteParameter("@From", from.Value.ToString("yyyy-MM-dd")));
+            }
+            if (to.HasValue)
+            {
+                sql += " AND DueDate <= @To";
+                parameters.Add(new SqliteParameter("@To", to.Value.ToString("yyyy-MM-dd")));
+            }
+
+            sql += " ORDER BY DueDate DESC, DueTime DESC";
+
+            var rows = db.Query(sql, parameters.ToArray());
+            return rows.Select(RowToTask).ToList();
+        });
+    }
+
+    /// <summary>
     /// Records the outcome of a watch fire. Increments RunCount, sets LastRunAt to now,
     /// sets LastRunError (null clears it), and sets NextRunAt (null stops the watch from
     /// firing again). Expresses writes that UpdateTaskAsync cannot (null=skip semantics).
@@ -474,6 +510,7 @@ public class CalendarService
             UpdatedAt = ParseTimestamp(row["UpdatedAt"] as string) ?? DateTime.UtcNow,
             IsWatch = row.TryGetValue("IsWatch", out var iw) && iw is long iwl && iwl != 0,
             SourceSessionId = row.TryGetValue("SourceSessionId", out var ssi) ? ssi as string : null,
+            TaskSessionId = row.TryGetValue("TaskSessionId", out var tsi) ? tsi as string : null,
             WatchSessionId = row.TryGetValue("WatchSessionId", out var wsi) ? wsi as string : null,
             Objective = row.TryGetValue("Objective", out var obj) ? obj as string : null,
             IntervalMinutes = row.TryGetValue("IntervalMinutes", out var im) && im is long iml ? (int)iml : null,

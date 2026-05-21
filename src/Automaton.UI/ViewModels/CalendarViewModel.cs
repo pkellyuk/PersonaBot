@@ -32,6 +32,18 @@ public partial class CalendarViewModel : ViewModelBase
     private ObservableCollection<CalendarTask> _watches = new();
 
     [ObservableProperty]
+    private ObservableCollection<CalendarTask> _executedTasks = new();
+
+    [ObservableProperty]
+    private bool _showExecutedTasksPanel;
+
+    [ObservableProperty]
+    private bool _showTaskChat;
+
+    [ObservableProperty]
+    private string _currentTaskSessionId = string.Empty;
+
+    [ObservableProperty]
     private int _totalTasks;
 
     [ObservableProperty]
@@ -129,8 +141,18 @@ public partial class CalendarViewModel : ViewModelBase
     /// </summary>
     public event Action<string>? OpenWatchSessionRequested;
 
+    /// <summary>
+    /// Raised when the user asks to open a task's execution conversation. The argument is
+    /// the task's TaskSessionId. Handled by the host.
+    /// </summary>
+    public event Action<string>? OpenTaskSessionRequested;
+
     public ICommand RefreshCommand { get; }
     public ICommand OpenWatchSessionCommand { get; }
+    public ICommand OpenTaskSessionCommand { get; }
+    public ICommand ShowExecutedTasksCommand { get; }
+    public ICommand OpenExecutedTaskChatCommand { get; }
+    public ICommand BackToExecutedTasksCommand { get; }
     public ICommand AddTaskCommand { get; }
     public ICommand EditTaskCommand { get; }
     public ICommand DeleteTaskCommand { get; }
@@ -150,6 +172,10 @@ public partial class CalendarViewModel : ViewModelBase
 
         RefreshCommand = new AsyncRelayCommand(LoadTasksAsync);
         OpenWatchSessionCommand = new RelayCommand<CalendarTask>(OnOpenWatchSession);
+        OpenTaskSessionCommand = new RelayCommand<CalendarTask>(OnOpenTaskSession);
+        ShowExecutedTasksCommand = new RelayCommand(OnShowExecutedTasks);
+        OpenExecutedTaskChatCommand = new RelayCommand<CalendarTask>(OnOpenExecutedTaskChat);
+        BackToExecutedTasksCommand = new RelayCommand(OnBackToExecutedTasks);
         AddTaskCommand = new RelayCommand(OnAddTask);
         EditTaskCommand = new RelayCommand<CalendarTask>(OnEditTask);
         DeleteTaskCommand = new RelayCommand<CalendarTask>(OnDeleteTask);
@@ -242,6 +268,55 @@ public partial class CalendarViewModel : ViewModelBase
         }
 
         OpenWatchSessionRequested?.Invoke(watch.WatchSessionId);
+    }
+
+    private void OnOpenTaskSession(CalendarTask? task)
+    {
+        if (task == null || string.IsNullOrWhiteSpace(task.TaskSessionId))
+        {
+            return;
+        }
+
+        OpenTaskSessionRequested?.Invoke(task.TaskSessionId);
+    }
+
+    private async void OnShowExecutedTasks()
+    {
+        if (_calendarService == null) return;
+
+        IsLoading = true;
+        try
+        {
+            // Load executed tasks from past 30 days
+            var executed = await _calendarService.ListExecutedTasksAsync(
+                DateTime.Today.AddDays(-30), DateTime.Today);
+            ExecutedTasks = new ObservableCollection<CalendarTask>(executed);
+            ShowExecutedTasksPanel = true;
+            ShowTaskChat = false;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private void OnOpenExecutedTaskChat(CalendarTask? task)
+    {
+        if (task == null || string.IsNullOrWhiteSpace(task.TaskSessionId))
+        {
+            return;
+        }
+
+        CurrentTaskSessionId = task.TaskSessionId;
+        ShowExecutedTasksPanel = false;
+        ShowTaskChat = true;
+    }
+
+    private void OnBackToExecutedTasks()
+    {
+        ShowTaskChat = false;
+        ShowExecutedTasksPanel = true;
+        CurrentTaskSessionId = string.Empty;
     }
 
     private void UpdateClockAndCountdown()

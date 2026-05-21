@@ -1,10 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -14,6 +16,8 @@ public partial class CalendarViewModel : ViewModelBase
 {
     private CalendarService? _calendarService;
     private string? _projectId;
+    private readonly DispatcherTimer _clockTimer;
+    private List<CalendarTask> _scheduledTasks = new();
 
     [ObservableProperty]
     private DateTime? _selectedDate = DateTime.Today;
@@ -29,6 +33,24 @@ public partial class CalendarViewModel : ViewModelBase
 
     [ObservableProperty]
     private int _totalTasks;
+
+    [ObservableProperty]
+    private string _clockText = string.Empty;
+
+    [ObservableProperty]
+    private string _clockDateText = string.Empty;
+
+    [ObservableProperty]
+    private string _nextFireTitle = "No scheduled watch";
+
+    [ObservableProperty]
+    private string _nextFireTimeText = string.Empty;
+
+    [ObservableProperty]
+    private string _nextFireCountdownText = "No pending fires";
+
+    [ObservableProperty]
+    private bool _hasNextFire;
 
     [ObservableProperty]
     private bool _isLoading;
@@ -121,6 +143,11 @@ public partial class CalendarViewModel : ViewModelBase
 
     public CalendarViewModel()
     {
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clockTimer.Tick += (_, _) => UpdateClockAndCountdown();
+        _clockTimer.Start();
+        UpdateClockAndCountdown();
+
         RefreshCommand = new AsyncRelayCommand(LoadTasksAsync);
         OpenWatchSessionCommand = new RelayCommand<CalendarTask>(OnOpenWatchSession);
         AddTaskCommand = new RelayCommand(OnAddTask);
@@ -132,6 +159,16 @@ public partial class CalendarViewModel : ViewModelBase
         CancelEditorCommand = new RelayCommand(CancelEditor);
         ConfirmDeleteCommand = new AsyncRelayCommand(ConfirmDeleteAsync);
         CancelDeleteCommand = new RelayCommand(CancelDelete);
+    }
+
+    partial void OnWatchesChanged(ObservableCollection<CalendarTask> value)
+    {
+        UpdateClockAndCountdown();
+    }
+
+    partial void OnUpcomingTasksChanged(ObservableCollection<CalendarTask> value)
+    {
+        UpdateClockAndCountdown();
     }
 
     public async Task InitializeForProjectAsync(string workingDirectory, string projectId, string projectName)
@@ -161,11 +198,20 @@ public partial class CalendarViewModel : ViewModelBase
             var upcoming = await _calendarService.ListTasksAsync(
                 DateTime.Today, DateTime.Today.AddDays(30), "pending");
             UpcomingTasks = new ObservableCollection<CalendarTask>(upcoming);
+
+            // Keep the header countdown independent from the side panel's
+            // 30-day display range and selected-day refresh.
+            _scheduledTasks = (await _calendarService.ListTasksAsync(
+                    DateTime.Today, DateTime.Today.AddYears(1), "pending"))
+                .Where(t => !t.IsWatch)
+                .ToList();
+
             TotalTasks = TasksForSelectedDate.Count;
 
             // Load AI watches via a raw query (no recurrence expansion — see ListWatchesAsync).
             var watches = await _calendarService.ListWatchesAsync();
             Watches = new ObservableCollection<CalendarTask>(watches);
+            UpdateClockAndCountdown();
         }
         catch (Exception ex)
         {
@@ -196,6 +242,107 @@ public partial class CalendarViewModel : ViewModelBase
         }
 
         OpenWatchSessionRequested?.Invoke(watch.WatchSessionId);
+    }
+
+    private void UpdateClockAndCountdown()
+    {
+        var nowLocal = DateTime.Now;
+        var nowUtc = DateTime.UtcNow;
+
+        ClockText = nowLocal.ToString("HH:mm:ss");
+        ClockDateText = nowLocal.ToString("dddd, MMMM d");
+
+        var nextWatch = Watches
+            .Where(w => w.Status == CalendarTaskStatus.Pending && w.NextRunAt.HasValue)
+            .Select(w => new
+            {
+                Title = string.IsNullOrWhiteSpace(w.Title) ? "Untitled watch" : w.Title,
+                Kind = "AI watch",
+                TimeLabel = "fires at",
+                OccursAtUtc = NormalizeUtc(w.NextRunAt!.Value)
+            })
+            .Where(x => x.OccursAtUtc > nowUtc.AddSeconds(-30));
+
+        var scheduledTasks = _scheduledTasks.Count > 0
+            ? _scheduledTasks
+            : UpcomingTasks.Where(t => !t.IsWatch);
+
+        var nextTask = scheduledTasks
+            .Where(t => t.Status == CalendarTaskStatus.Pending)
+            .Select(t => new
+            {
+                Title = string.IsNullOrWhiteSpace(t.Title) ? "Untitled task" : t.Title,
+                Kind = "Task",
+                TimeLabel = "due at",
+                OccursAtUtc = GetTaskDueLocal(t).ToUniversalTime()
+            })
+            .Where(x => x.OccursAtUtc > nowUtc.AddSeconds(-30));
+
+        var next = nextWatch
+            .Concat(nextTask)
+            .OrderBy(x => x.OccursAtUtc)
+            .FirstOrDefault();
+
+        if (next == null)
+        {
+            HasNextFire = false;
+            NextFireTitle = "No scheduled item";
+            NextFireTimeText = string.Empty;
+            NextFireCountdownText = "No pending schedule";
+            return;
+        }
+
+        HasNextFire = true;
+        NextFireTitle = $"{next.Kind}: {next.Title}";
+
+        var localFireTime = next.OccursAtUtc.ToLocalTime();
+        NextFireTimeText = $"{next.TimeLabel} {localFireTime:HH:mm:ss}";
+
+        var remaining = next.OccursAtUtc - nowUtc;
+        if (remaining <= TimeSpan.Zero)
+        {
+            NextFireCountdownText = "Due now";
+            return;
+        }
+
+        NextFireCountdownText = FormatCountdown(remaining);
+    }
+
+    private static DateTime NormalizeUtc(DateTime value)
+    {
+        return value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
+    }
+
+    private static string FormatCountdown(TimeSpan remaining)
+    {
+        if (remaining.TotalDays >= 1)
+        {
+            return $"{(int)remaining.TotalDays}d {remaining.Hours:D2}h {remaining.Minutes:D2}m";
+        }
+
+        if (remaining.TotalHours >= 1)
+        {
+            return $"{(int)remaining.TotalHours}h {remaining.Minutes:D2}m {remaining.Seconds:D2}s";
+        }
+
+        return $"{remaining.Minutes:D2}m {remaining.Seconds:D2}s";
+    }
+
+    private static DateTime GetTaskDueLocal(CalendarTask task)
+    {
+        var due = task.DueDate.Date;
+        if (!string.IsNullOrWhiteSpace(task.DueTime) &&
+            TimeSpan.TryParse(task.DueTime, out var dueTime))
+        {
+            due = due.Add(dueTime);
+        }
+
+        return DateTime.SpecifyKind(due, DateTimeKind.Local);
     }
 
     private void OnAddTask()

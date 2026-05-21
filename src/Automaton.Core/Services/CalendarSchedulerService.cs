@@ -24,6 +24,7 @@ public sealed class CalendarSchedulerService
 
     private readonly CalendarService _calendarService;
     private readonly IRemoteConversationService? _remoteConversationService;
+    private readonly InboxService? _inboxService;
 
     private readonly object _lock = new();
     private readonly HashSet<string> _inFlight = new(StringComparer.OrdinalIgnoreCase);
@@ -32,12 +33,14 @@ public sealed class CalendarSchedulerService
 
     public CalendarSchedulerService(
         CalendarService calendarService,
-        IRemoteConversationService? remoteConversationService)
+        IRemoteConversationService? remoteConversationService,
+        InboxService? inboxService = null)
     {
         AutomatonDebug.Log("CalendarSchedulerService: Constructor entered");
         _calendarService = calendarService ?? throw new ArgumentNullException(nameof(calendarService));
         _remoteConversationService = remoteConversationService;
-        AutomatonDebug.Log($"CalendarSchedulerService: Constructor exiting - remoteConversationService={(_remoteConversationService == null ? "null" : "present")}");
+        _inboxService = inboxService;
+        AutomatonDebug.Log($"CalendarSchedulerService: Constructor exiting - remoteConversationService={(_remoteConversationService == null ? "null" : "present")}, inboxService={(_inboxService == null ? "null" : "present")}");
     }
 
     /// <summary>
@@ -55,9 +58,9 @@ public sealed class CalendarSchedulerService
                 return;
             }
 
-            if (_remoteConversationService == null)
+            if (_remoteConversationService == null && _inboxService == null)
             {
-                AutomatonDebug.LogWarning("CalendarSchedulerService.Start: No remote conversation service available; watches will not run");
+                AutomatonDebug.LogWarning("CalendarSchedulerService.Start: No remote conversation or inbox service available; scheduler will not run");
                 return;
             }
 
@@ -118,6 +121,8 @@ public sealed class CalendarSchedulerService
 
     private async Task TickAsync(CancellationToken cancellationToken)
     {
+        await FireDueTasksAsync(cancellationToken).ConfigureAwait(false);
+
         var now = DateTime.UtcNow;
         var due = await _calendarService.ListDueWatchesAsync(now).ConfigureAwait(false);
 
@@ -159,6 +164,70 @@ public sealed class CalendarSchedulerService
                     }
                 }
             }, cancellationToken);
+        }
+    }
+
+    private async Task FireDueTasksAsync(CancellationToken cancellationToken)
+    {
+        if (_inboxService == null)
+        {
+            return;
+        }
+
+        var nowLocal = DateTime.Now;
+        var tasks = await _calendarService.ListTasksAsync(
+            nowLocal.Date,
+            nowLocal.Date,
+            CalendarTaskStatus.Pending.ToString()).ConfigureAwait(false);
+
+        foreach (var task in tasks.Where(t => !t.IsWatch && t.TaskType == CalendarTaskType.OneOff))
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var dueLocal = GetTaskDueLocal(task);
+            if (dueLocal > nowLocal)
+            {
+                continue;
+            }
+
+            lock (_lock)
+            {
+                if (!_inFlight.Add(task.Id))
+                {
+                    continue;
+                }
+            }
+
+            try
+            {
+                await _inboxService.AddAsync(new InboxItem
+                {
+                    SourceSessionId = string.IsNullOrWhiteSpace(task.SourceSessionId) ? null : task.SourceSessionId,
+                    SourceTaskId = task.Id,
+                    Title = string.IsNullOrWhiteSpace(task.Title) ? "Calendar task due" : task.Title,
+                    Message = string.IsNullOrWhiteSpace(task.Description)
+                        ? $"Calendar task due at {dueLocal:HH:mm}."
+                        : task.Description!,
+                    Status = InboxItemStatus.Unread
+                }).ConfigureAwait(false);
+
+                await _calendarService.CompleteTaskAsync(task.Id).ConfigureAwait(false);
+                AutomatonDebug.Log($"CalendarSchedulerService.FireDueTasksAsync: Fired task reminder - taskId={task.Id}, title={task.Title}");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"CalendarSchedulerService.FireDueTasksAsync: task {task.Id} failed - {ex.Message}");
+            }
+            finally
+            {
+                lock (_lock)
+                {
+                    _inFlight.Remove(task.Id);
+                }
+            }
         }
     }
 
@@ -306,6 +375,18 @@ public sealed class CalendarSchedulerService
         }
 
         return next;
+    }
+
+    private static DateTime GetTaskDueLocal(CalendarTask task)
+    {
+        var due = task.DueDate.Date;
+        if (!string.IsNullOrWhiteSpace(task.DueTime) &&
+            TimeSpan.TryParse(task.DueTime, out var dueTime))
+        {
+            due = due.Add(dueTime);
+        }
+
+        return DateTime.SpecifyKind(due, DateTimeKind.Local);
     }
 
     private static string BuildCheckPrompt(CalendarTask watch)

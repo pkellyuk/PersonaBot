@@ -337,7 +337,8 @@ public partial class App : Application
         services.AddSingleton<CalendarSchedulerService>(provider =>
             new CalendarSchedulerService(
                 provider.GetRequiredService<CalendarService>(),
-                provider.GetService<IRemoteConversationService>()));
+                provider.GetService<IRemoteConversationService>(),
+                provider.GetRequiredService<InboxService>()));
         services.AddSingleton<IRemoteCommandHandler>(provider =>
             new DefaultRemoteCommandHandler(
                 provider.GetRequiredService<DeviceIdentityService>(),

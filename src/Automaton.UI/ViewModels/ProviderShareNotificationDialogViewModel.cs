@@ -14,6 +14,9 @@ namespace Automaton.UI.ViewModels
         private string _message = string.Empty;
 
         [ObservableProperty]
+        private string _subtitle = "Provider Configuration";
+
+        [ObservableProperty]
         private int _countdownSeconds = 3;
 
         [ObservableProperty]
@@ -27,10 +30,11 @@ namespace Automaton.UI.ViewModels
         {
         }
 
-        public void Show(string title, string message, int countdownSeconds = 3)
+        public void Show(string title, string message, int countdownSeconds = 3, string? subtitle = null)
         {
             Title = title;
             Message = message;
+            Subtitle = string.IsNullOrWhiteSpace(subtitle) ? "Provider Configuration" : subtitle;
             CountdownSeconds = countdownSeconds;
             if (countdownSeconds <= 0)
             {

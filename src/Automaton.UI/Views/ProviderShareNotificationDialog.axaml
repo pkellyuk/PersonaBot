@@ -18,7 +18,7 @@
                            FontSize="18"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimaryBrush}"/>
-                <TextBlock Text="Provider Configuration"
+                <TextBlock Text="{Binding Subtitle}"
                            FontSize="12"
                            Foreground="{StaticResource TextTertiaryBrush}"
                            Margin="0,4,0,0"/>

@@ -814,6 +814,7 @@ public partial class MainWindowViewModel : ViewModelBase
         DeleteThreadCommand = new AsyncRelayCommand<MenuItemModel>(DeleteThreadAsync);
         LoadOlderMessagesCommand = new AsyncRelayCommand(LoadOlderMessagesAsync);
         Automaton.UI.Services.AppErrorReporter.ErrorReported += OnAppErrorReported;
+        SystemEvents.OnInboxItemAdded += OnInboxItemAdded;
         IsChatControlsExpanded = false;
 
         if (serviceProvider != null)
@@ -2112,6 +2113,24 @@ public partial class MainWindowViewModel : ViewModelBase
                 OnClose = CloseProviderShareNotification
             };
             ProviderShareNotificationViewModel.Show("Provider Share", message, countdownSeconds: 0);
+            ShowProviderShareNotification = true;
+        });
+    }
+
+    private void OnInboxItemAdded(InboxItem item)
+    {
+        var title = string.IsNullOrWhiteSpace(item.Title) ? "Inbox Alert" : item.Title.Trim();
+        var message = string.IsNullOrWhiteSpace(item.Message) ? "New inbox alert received." : item.Message.Trim();
+
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            ProviderShareNotificationViewModel?.Dispose();
+            ProviderShareNotificationViewModel = new ProviderShareNotificationDialogViewModel
+            {
+                OnClose = CloseProviderShareNotification
+            };
+
+            ProviderShareNotificationViewModel.Show(title, message, countdownSeconds: 0, subtitle: "Inbox Alert");
             ShowProviderShareNotification = true;
         });
     }

@@ -41,6 +41,54 @@
                                    FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                     </Border>
+                    <Border Background="{StaticResource BgTertiaryBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,5"
+                            VerticalAlignment="Center">
+                        <StackPanel Spacing="1">
+                            <TextBlock Text="{Binding ClockText}"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding ClockDateText}"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="{StaticResource BgTertiaryBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,5"
+                            VerticalAlignment="Center">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                            <PathIcon Grid.Column="0"
+                                      Data="{x:Static shared:UiIcons.Active}"
+                                      Width="14"
+                                      Height="14"
+                                      VerticalAlignment="Center"
+                                      Foreground="{StaticResource AccentPrimaryBrush}"/>
+                            <StackPanel Grid.Column="1" Spacing="1">
+                                <TextBlock Text="{Binding NextFireCountdownText}"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="{Binding NextFireTitle}"
+                                               FontSize="10"
+                                               MaxWidth="180"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Text="{Binding NextFireTimeText}"
+                                               FontSize="10"
+                                               Foreground="{StaticResource TextDim}"
+                                               IsVisible="{Binding HasNextFire}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
                     <Button Command="{Binding AddTaskCommand}"
@@ -337,8 +385,9 @@
                                                         CornerRadius="6"
                                                         ToolTip.Tip="Delete task">
                                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <PathIcon Data="{x:Static shared:UiIcons.Delete}"
-                                                                  Width="13" Height="13"
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Close}"
+                                                                  Width="12"
+                                                                  Height="12"
                                                                   Foreground="{StaticResource ErrorBrush}"/>
                                                         <TextBlock Text="Delete"
                                                                    FontSize="12"

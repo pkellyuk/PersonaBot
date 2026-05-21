@@ -142,7 +142,10 @@ public class CalendarControlTool : BaseTool<CalendarControlToolParameters>
             Description = p.Description,
             DueDate = !string.IsNullOrWhiteSpace(p.DueDate) ? DateTime.Parse(p.DueDate) : DateTime.Today,
             DueTime = p.DueTime,
-            Tags = p.Tags ?? new()
+            Tags = p.Tags ?? new(),
+            SourceSessionId = !string.IsNullOrWhiteSpace(p.SourceSessionId)
+                ? p.SourceSessionId
+                : (string.IsNullOrWhiteSpace(context.SessionId) ? null : context.SessionId)
         };
 
         if (taskType == CalendarTaskType.Recurring)
@@ -170,11 +173,6 @@ public class CalendarControlTool : BaseTool<CalendarControlToolParameters>
             task.EndAfter = p.EndAfter;
             if (!string.IsNullOrWhiteSpace(p.EndDate))
                 task.EndDate = DateTime.Parse(p.EndDate);
-
-            // Default the context anchor to the current conversation.
-            task.SourceSessionId = !string.IsNullOrWhiteSpace(p.SourceSessionId)
-                ? p.SourceSessionId
-                : (string.IsNullOrWhiteSpace(context.SessionId) ? null : context.SessionId);
 
             // First fire happens one interval from now, so we don't immediately re-check
             // state the AI just observed when creating the watch.

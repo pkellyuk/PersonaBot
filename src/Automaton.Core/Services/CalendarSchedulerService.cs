@@ -31,6 +31,18 @@ public sealed class CalendarSchedulerService
     private CancellationTokenSource? _cts;
     private Task? _loopTask;
 
+    /// <summary>
+    /// Raised when a task starts (true) or finishes (false) executing. Argument: (taskId, isRunning).
+    /// Fired from a background thread — subscribers must marshal to their UI thread.
+    /// </summary>
+    public event Action<string, bool>? TaskRunningChanged;
+
+    /// <summary>
+    /// Raised as a running task makes progress, with a short one-line status. Argument: (taskId, status).
+    /// Fired from a background thread — subscribers must marshal to their UI thread.
+    /// </summary>
+    public event Action<string, string>? TaskStatusChanged;
+
     public CalendarSchedulerService(
         CalendarService calendarService,
         IRemoteConversationService? remoteConversationService,
@@ -122,6 +134,7 @@ public sealed class CalendarSchedulerService
     private async Task TickAsync(CancellationToken cancellationToken)
     {
         await FireDueTasksAsync(cancellationToken).ConfigureAwait(false);
+        await FireDueRecurringTasksAsync(cancellationToken).ConfigureAwait(false);
 
         var now = DateTime.UtcNow;
         var due = await _calendarService.ListDueWatchesAsync(now).ConfigureAwait(false);
@@ -203,28 +216,7 @@ public sealed class CalendarSchedulerService
 
             try
             {
-                // Seed task session if not already created
-                var taskSessionId = task.TaskSessionId;
-                if (string.IsNullOrWhiteSpace(taskSessionId))
-                {
-                    taskSessionId = await EnsureTaskSessionAsync(task).ConfigureAwait(false);
-                }
-
-                // Run the task in its child session
-                await _remoteConversationService.SendMessageWithStreamingAsync(
-                    stateId: taskSessionId,
-                    displayName: string.IsNullOrWhiteSpace(task.Title) ? "Task" : task.Title,
-                    fallbackWorkingDirectory: Environment.CurrentDirectory,
-                    userMessage: $"Your task is now due. Execute it autonomously.\n\n" +
-                        $"Task: {task.Title}\n" +
-                        $"Description: {(string.IsNullOrWhiteSpace(task.Description) ? "(none)" : task.Description)}\n" +
-                        "Complete this task using the available tools. When done, use calendar_control to update the task status.",
-                    onTextDelta: null,
-                    onStreamEvent: null,
-                    askPermission: _ => Task.CompletedTask,
-                    calendarTaskId: task.Id,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-
+                await ExecuteTaskAsync(task, cancellationToken).ConfigureAwait(false);
                 AutomatonDebug.Log($"CalendarSchedulerService.FireDueTasksAsync: Fired task - taskId={task.Id}, title={task.Title}");
             }
             catch (Exception ex)
@@ -239,6 +231,296 @@ public sealed class CalendarSchedulerService
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Fires recurring (non-watch) tasks whose interval has elapsed. Windows-Task-Scheduler style:
+    /// the first run is the task's due date/time, then it repeats every (unit * interval) — but never
+    /// while a previous run of the same task is still executing (single-flight via <c>_inFlight</c>).
+    /// </summary>
+    private async Task FireDueRecurringTasksAsync(CancellationToken cancellationToken)
+    {
+        if (_remoteConversationService == null)
+        {
+            return;
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var tasks = await _calendarService.ListRecurringTasksAsync().ConfigureAwait(false);
+
+        foreach (var task in tasks)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (!IsRecurringTaskDue(task, nowUtc))
+            {
+                continue;
+            }
+
+            lock (_lock)
+            {
+                if (!_inFlight.Add(task.Id))
+                {
+                    // Still running from a previous fire — skip so we never overlap.
+                    continue;
+                }
+            }
+
+            // Fire-and-forget: independent recurring tasks may run concurrently, each single-flight.
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await ExecuteTaskAsync(task, cancellationToken).ConfigureAwait(false);
+                    await AfterRecurringRunAsync(task, null).ConfigureAwait(false);
+                    AutomatonDebug.Log($"CalendarSchedulerService.FireDueRecurringTasksAsync: Fired recurring task - taskId={task.Id}, title={task.Title}");
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"CalendarSchedulerService.FireDueRecurringTasksAsync: task {task.Id} failed - {ex.Message}");
+                    await AfterRecurringRunAsync(task, ex.Message).ConfigureAwait(false);
+                }
+                finally
+                {
+                    lock (_lock)
+                    {
+                        _inFlight.Remove(task.Id);
+                    }
+                }
+            }, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// True when a recurring task is due to run: never run yet and its start (DueDate+DueTime) has
+    /// passed, or its last run plus one interval period has passed. Times are compared in UTC.
+    /// </summary>
+    private static bool IsRecurringTaskDue(CalendarTask task, DateTime nowUtc)
+    {
+        if (task.TaskType != CalendarTaskType.Recurring || !task.Recurrence.HasValue)
+        {
+            return false;
+        }
+
+        if (task.EndDate.HasValue && nowUtc.Date > task.EndDate.Value.Date)
+        {
+            return false;
+        }
+
+        if (task.LastRunAt == null)
+        {
+            var firstRunUtc = GetTaskDueLocal(task).ToUniversalTime();
+            return firstRunUtc <= nowUtc;
+        }
+
+        var interval = task.RecurrenceInterval < 1 ? 1 : task.RecurrenceInterval;
+        var nextUtc = CalendarService.AddRecurrencePeriod(task.LastRunAt.Value, task.Recurrence.Value, interval);
+        return nextUtc <= nowUtc;
+    }
+
+    /// <summary>
+    /// Records a recurring task run (LastRunAt/RunCount/error) and stops the task when a hard guard
+    /// (EndAfter occurrences or EndDate) has been reached.
+    /// </summary>
+    private async Task AfterRecurringRunAsync(CalendarTask task, string? error)
+    {
+        await _calendarService.RecordTaskRunAsync(task.Id, error).ConfigureAwait(false);
+
+        var latest = await _calendarService.GetTaskAsync(task.Id).ConfigureAwait(false);
+        if (latest == null)
+        {
+            return;
+        }
+
+        var endByCount = latest.EndAfter.HasValue && latest.RunCount >= latest.EndAfter.Value;
+
+        // Stop once the next scheduled run would fall past the hard end date.
+        var nextRunUtc = CalendarService.AddRecurrencePeriod(
+            DateTime.UtcNow,
+            latest.Recurrence ?? RecurrenceType.Daily,
+            latest.RecurrenceInterval < 1 ? 1 : latest.RecurrenceInterval);
+        var endByDate = latest.EndDate.HasValue && nextRunUtc.Date > latest.EndDate.Value.Date;
+
+        if (endByCount || endByDate)
+        {
+            await _calendarService.CompleteTaskAsync(latest.Id).ConfigureAwait(false);
+            AutomatonDebug.Log($"CalendarSchedulerService.AfterRecurringRunAsync: recurring task {latest.Id} stopped (endByCount={endByCount}, endByDate={endByDate})");
+        }
+    }
+
+    /// <summary>
+    /// Runs a single task immediately, regardless of schedule (the calendar "Run Now" action).
+    /// Seeds the task's child session synchronously so the caller can refresh and surface the chat,
+    /// then executes the turn in the background. Returns true if the task is now executing (either
+    /// started here or already running), false if it cannot run at all (no runner / task missing) —
+    /// the caller uses this to clear any optimistic "busy" UI it set.
+    /// </summary>
+    public async Task<bool> RunNowAsync(string taskId)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            throw new ArgumentException("taskId is required", nameof(taskId));
+        }
+
+        AutomatonDebug.Log($"CalendarSchedulerService.RunNowAsync: Entry - taskId={taskId}");
+
+        if (_remoteConversationService == null)
+        {
+            AutomatonDebug.LogWarning("CalendarSchedulerService.RunNowAsync: No remote conversation service; cannot run");
+            return false;
+        }
+
+        var task = await _calendarService.GetTaskAsync(taskId).ConfigureAwait(false);
+        if (task == null)
+        {
+            AutomatonDebug.LogWarning($"CalendarSchedulerService.RunNowAsync: task {taskId} not found");
+            return false;
+        }
+
+        lock (_lock)
+        {
+            if (!_inFlight.Add(task.Id))
+            {
+                // Already running (e.g. a scheduled fire) — that run drives the status, so report busy.
+                AutomatonDebug.Log($"CalendarSchedulerService.RunNowAsync: task {taskId} already running; ignoring");
+                return true;
+            }
+        }
+
+        try
+        {
+            // Seed the child session up front so a UI refresh right after this call can show the chat.
+            if (string.IsNullOrWhiteSpace(task.TaskSessionId))
+            {
+                await EnsureTaskSessionAsync(task).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"CalendarSchedulerService.RunNowAsync: seeding session for {taskId} failed - {ex.Message}");
+            lock (_lock)
+            {
+                _inFlight.Remove(task.Id);
+            }
+            return false;
+        }
+
+        var token = _cts?.Token ?? CancellationToken.None;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var fresh = await _calendarService.GetTaskAsync(task.Id).ConfigureAwait(false) ?? task;
+                await ExecuteTaskAsync(fresh, token).ConfigureAwait(false);
+                if (fresh.TaskType == CalendarTaskType.Recurring)
+                {
+                    await AfterRecurringRunAsync(fresh, null).ConfigureAwait(false);
+                }
+                AutomatonDebug.Log($"CalendarSchedulerService.RunNowAsync: Completed run for taskId={taskId}");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"CalendarSchedulerService.RunNowAsync: run for {taskId} failed - {ex.Message}");
+            }
+            finally
+            {
+                lock (_lock)
+                {
+                    _inFlight.Remove(task.Id);
+                }
+            }
+        }, token);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Executes one task turn in its dedicated child session, seeding the session on first run.
+    /// Shared by the scheduler's due-task passes and the Run Now action.
+    /// </summary>
+    private async Task ExecuteTaskAsync(CalendarTask task, CancellationToken cancellationToken)
+    {
+        if (_remoteConversationService == null)
+        {
+            return;
+        }
+
+        var taskSessionId = task.TaskSessionId;
+        if (string.IsNullOrWhiteSpace(taskSessionId))
+        {
+            taskSessionId = await EnsureTaskSessionAsync(task).ConfigureAwait(false);
+        }
+
+        var recurring = task.TaskType == CalendarTaskType.Recurring;
+        var userMessage = recurring
+            ? "This recurring task is now due. Execute it autonomously.\n\n" +
+              $"Task: {task.Title}\n" +
+              $"Description: {(string.IsNullOrWhiteSpace(task.Description) ? "(none)" : task.Description)}\n" +
+              "Complete this run using the available tools. Do NOT mark the task complete — it repeats on its schedule."
+            : "Your task is now due. Execute it autonomously.\n\n" +
+              $"Task: {task.Title}\n" +
+              $"Description: {(string.IsNullOrWhiteSpace(task.Description) ? "(none)" : task.Description)}\n" +
+              "Complete this task using the available tools. When done, use calendar_control to update the task status.";
+
+        // Coalesce repeated identical statuses (text deltas fire per token) so subscribers aren't spammed.
+        string? lastStatus = null;
+        void Report(string status)
+        {
+            if (status == lastStatus)
+            {
+                return;
+            }
+            lastStatus = status;
+            TaskStatusChanged?.Invoke(task.Id, status);
+        }
+
+        TaskRunningChanged?.Invoke(task.Id, true);
+        Report("Starting…");
+
+        try
+        {
+            await _remoteConversationService.SendMessageWithStreamingAsync(
+                stateId: taskSessionId,
+                displayName: string.IsNullOrWhiteSpace(task.Title) ? "Task" : task.Title,
+                fallbackWorkingDirectory: Environment.CurrentDirectory,
+                userMessage: userMessage,
+                onTextDelta: _ => Report("Writing response…"),
+                onStreamEvent: ev => Report(DescribeStreamEvent(ev)),
+                askPermission: _ => Task.CompletedTask,
+                calendarTaskId: task.Id,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            TaskRunningChanged?.Invoke(task.Id, false);
+        }
+    }
+
+    /// <summary>
+    /// Maps a streaming event to a short, human-readable status line for the calendar's task card.
+    /// </summary>
+    private static string DescribeStreamEvent(RemoteConversationStreamEvent ev)
+    {
+        if (ev == null)
+        {
+            return "Working…";
+        }
+
+        var tool = string.IsNullOrWhiteSpace(ev.ToolName) ? "tool" : ev.ToolName;
+        return ev.Kind switch
+        {
+            "tool_call_started" => $"Running {tool}…",
+            "tool_call_completed" => $"Finished {tool}",
+            "tool_call_failed" => $"{tool} failed",
+            "assistant_response_rejected" => "Response rejected",
+            "compaction_started" => "Compacting context…",
+            "compaction_completed" => "Context compacted",
+            _ => "Working…"
+        };
     }
 
     private async Task RunWatchAsync(CalendarTask watch, CancellationToken cancellationToken)

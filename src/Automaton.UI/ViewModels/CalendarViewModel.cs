@@ -15,6 +15,10 @@ namespace Automaton.UI.ViewModels;
 public partial class CalendarViewModel : ViewModelBase
 {
     private CalendarService? _calendarService;
+    private CalendarSchedulerService? _scheduler;
+    // Live execution state keyed by task id (id present => running). Survives list reloads so a
+    // re-bound row keeps its busy indicator. Mutated only on the UI thread.
+    private readonly Dictionary<string, string> _runningStatus = new();
     private string? _projectId;
     private readonly DispatcherTimer _clockTimer;
     private List<CalendarTask> _scheduledTasks = new();
@@ -24,7 +28,7 @@ public partial class CalendarViewModel : ViewModelBase
     private DateTime? _selectedDate = DateTime.Today;
 
     [ObservableProperty]
-    private ObservableCollection<CalendarTask> _tasksForSelectedDate = new();
+    private ObservableCollection<CalendarTaskItemViewModel> _tasksForSelectedDate = new();
 
     [ObservableProperty]
     private ObservableCollection<CalendarTask> _upcomingTasks = new();
@@ -126,7 +130,10 @@ public partial class CalendarViewModel : ViewModelBase
     private bool _editorIsRecurring;
 
     [ObservableProperty]
-    private int _editorRecurrenceIndex;  // 0=Daily, 1=Weekly, 2=Monthly
+    private int _editorRecurrenceIndex = 2;  // 0=Minutes, 1=Hours, 2=Daily, 3=Weekly, 4=Monthly (matches RecurrenceType)
+
+    [ObservableProperty]
+    private int _editorRecurrenceInterval = 1;
 
     [ObservableProperty]
     private string _editorEndAfterText = string.Empty;
@@ -219,6 +226,7 @@ public partial class CalendarViewModel : ViewModelBase
     public ICommand BackFromUpcomingCommand { get; }
     public ICommand AddTaskCommand { get; }
     public ICommand EditTaskCommand { get; }
+    public ICommand RunTaskCommand { get; }
     public ICommand DeleteTaskCommand { get; }
     public ICommand CompleteTaskCommand { get; }
     public ICommand CancelTaskCommand { get; }
@@ -245,6 +253,7 @@ public partial class CalendarViewModel : ViewModelBase
         BackFromUpcomingCommand = new RelayCommand(OnBackFromUpcoming);
         AddTaskCommand = new RelayCommand(OnAddTask);
         EditTaskCommand = new RelayCommand<CalendarTask>(OnEditTask);
+        RunTaskCommand = new AsyncRelayCommand<CalendarTaskItemViewModel>(OnRunTaskNowAsync);
         DeleteTaskCommand = new RelayCommand<CalendarTask>(OnDeleteTask);
         CompleteTaskCommand = new AsyncRelayCommand<CalendarTask>(CompleteTaskAsync);
         CancelTaskCommand = new AsyncRelayCommand<CalendarTask>(CancelTaskAsync);
@@ -263,6 +272,81 @@ public partial class CalendarViewModel : ViewModelBase
     {
         UpdateClockAndCountdown();
     }
+
+    /// <summary>
+    /// Gives the calendar a handle to the background scheduler so the "Run Now" action can fire a
+    /// task immediately. Optional — when null, Run Now reports that the scheduler is unavailable.
+    /// </summary>
+    public void AttachScheduler(CalendarSchedulerService? scheduler)
+    {
+        if (_scheduler != null)
+        {
+            _scheduler.TaskRunningChanged -= OnTaskRunningChanged;
+            _scheduler.TaskStatusChanged -= OnTaskStatusChanged;
+        }
+
+        _scheduler = scheduler;
+
+        if (_scheduler != null)
+        {
+            _scheduler.TaskRunningChanged += OnTaskRunningChanged;
+            _scheduler.TaskStatusChanged += OnTaskStatusChanged;
+        }
+    }
+
+    private void OnTaskRunningChanged(string taskId, bool isRunning)
+    {
+        if (string.IsNullOrWhiteSpace(taskId)) return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (isRunning)
+            {
+                if (!_runningStatus.ContainsKey(taskId))
+                {
+                    _runningStatus[taskId] = "Starting…";
+                }
+                ApplyExecutionStateToRow(taskId);
+            }
+            else
+            {
+                _runningStatus.Remove(taskId);
+                var row = FindRow(taskId);
+                if (row != null)
+                {
+                    row.IsExecuting = false;
+                    row.ExecutionStatus = string.Empty;
+                }
+                // The run finished — refresh just the day list so a new "View Chat" surfaces
+                // (lighter than a full calendar reload, which matters for short recurring intervals).
+                _ = LoadTasksForDateAsync();
+            }
+        });
+    }
+
+    private void OnTaskStatusChanged(string taskId, string status)
+    {
+        if (string.IsNullOrWhiteSpace(taskId)) return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            // Ignore late events for a task that already finished.
+            if (!_runningStatus.ContainsKey(taskId)) return;
+            _runningStatus[taskId] = status ?? string.Empty;
+            ApplyExecutionStateToRow(taskId);
+        });
+    }
+
+    private void ApplyExecutionStateToRow(string taskId)
+    {
+        var row = FindRow(taskId);
+        if (row == null) return;
+        row.IsExecuting = _runningStatus.TryGetValue(taskId, out var status);
+        row.ExecutionStatus = row.IsExecuting ? status! : string.Empty;
+    }
+
+    private CalendarTaskItemViewModel? FindRow(string taskId) =>
+        TasksForSelectedDate.FirstOrDefault(r => r.Task.Id == taskId);
 
     public async Task InitializeForProjectAsync(string workingDirectory, string projectId, string projectName)
     {
@@ -323,7 +407,16 @@ public partial class CalendarViewModel : ViewModelBase
 
         var date = SelectedDate.Value.Date;
         var tasks = await _calendarService.ListTasksAsync(date, date, "pending");
-        TasksForSelectedDate = new ObservableCollection<CalendarTask>(tasks);
+        TasksForSelectedDate = new ObservableCollection<CalendarTaskItemViewModel>(
+            tasks.Select(t =>
+            {
+                var running = _runningStatus.TryGetValue(t.Id, out var status);
+                return new CalendarTaskItemViewModel(t)
+                {
+                    IsExecuting = running,
+                    ExecutionStatus = running ? status! : string.Empty,
+                };
+            }));
         TotalTasks = tasks.Count;
     }
 
@@ -677,7 +770,8 @@ public partial class CalendarViewModel : ViewModelBase
             : DateTimeOffset.Now;
         EditorDueTime = TimeSpan.FromHours(9);
         EditorIsRecurring = false;
-        EditorRecurrenceIndex = 0;
+        EditorRecurrenceIndex = 2;  // Daily
+        EditorRecurrenceInterval = 1;
         EditorEndAfterText = string.Empty;
         EditorEndDate = null;
         ClearValidation();
@@ -704,13 +798,12 @@ public partial class CalendarViewModel : ViewModelBase
         EditorDueTime = string.IsNullOrEmpty(task.DueTime)
             ? TimeSpan.FromHours(9)
             : TimeSpan.Parse(task.DueTime);
-        EditorIsRecurring = task.TaskType == CalendarTaskType.Recurring;
-        EditorRecurrenceIndex = task.Recurrence switch
-        {
-            RecurrenceType.Weekly => 1,
-            RecurrenceType.Monthly => 2,
-            _ => 0
-        };
+        // Treat the task as recurring if either its type says so or it carries a recurrence rule,
+        // so the editor always reflects an existing recurrence even if the two ever disagree.
+        EditorIsRecurring = task.TaskType == CalendarTaskType.Recurring || task.Recurrence.HasValue;
+        // RecurrenceType enum order matches the dropdown indices, so the cast maps directly.
+        EditorRecurrenceIndex = task.Recurrence.HasValue ? (int)task.Recurrence.Value : 2;
+        EditorRecurrenceInterval = task.RecurrenceInterval < 1 ? 1 : task.RecurrenceInterval;
         EditorEndAfterText = task.EndAfter?.ToString() ?? string.Empty;
         EditorEndDate = task.EndDate.HasValue
             ? new DateTimeOffset(task.EndDate.Value)
@@ -724,6 +817,56 @@ public partial class CalendarViewModel : ViewModelBase
         if (task == null) return;
         DeletingTask = task;
         ShowDeleteConfirm = true;
+    }
+
+    private async Task OnRunTaskNowAsync(CalendarTaskItemViewModel? item)
+    {
+        if (item == null) return;
+        var task = item.Task;
+
+        AutomatonDebug.Log($"[CalendarVM] OnRunTaskNowAsync: Entry - taskId={task.Id}, title={task.Title}");
+
+        if (_scheduler == null)
+        {
+            ErrorMessage = "The task scheduler isn't available, so this task can't be run right now.";
+            HasError = true;
+            AutomatonDebug.LogWarning("[CalendarVM] OnRunTaskNowAsync: scheduler not attached");
+            return;
+        }
+
+        try
+        {
+            HasError = false;
+            ErrorMessage = string.Empty;
+
+            // Instant feedback before the first scheduler event arrives.
+            _runningStatus[task.Id] = "Starting…";
+            item.ExecutionStatus = "Starting…";
+            item.IsExecuting = true;
+
+            // Returns quickly; the run continues in the background and reports via scheduler events.
+            var started = await _scheduler.RunNowAsync(task.Id);
+            if (!started)
+            {
+                _runningStatus.Remove(task.Id);
+                item.IsExecuting = false;
+                item.ExecutionStatus = string.Empty;
+                ErrorMessage = "This task couldn't be started.";
+                HasError = true;
+                AutomatonDebug.LogWarning($"[CalendarVM] OnRunTaskNowAsync: scheduler reported task {task.Id} did not start");
+                return;
+            }
+            AutomatonDebug.Log($"[CalendarVM] OnRunTaskNowAsync: started run for taskId={task.Id}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[CalendarVM] OnRunTaskNowAsync failed: {ex}");
+            _runningStatus.Remove(task.Id);
+            item.IsExecuting = false;
+            item.ExecutionStatus = string.Empty;
+            ErrorMessage = ex.Message;
+            HasError = true;
+        }
     }
 
     private async Task CompleteTaskAsync(CalendarTask? task)
@@ -786,14 +929,11 @@ public partial class CalendarViewModel : ViewModelBase
                 return;
             }
 
-            var recurrenceIndex = EditorIsRecurring ? EditorRecurrenceIndex : 0;
-            RecurrenceType? recurrence = recurrenceIndex switch
-            {
-                0 when EditorIsRecurring => RecurrenceType.Daily,
-                1 when EditorIsRecurring => RecurrenceType.Weekly,
-                2 when EditorIsRecurring => RecurrenceType.Monthly,
-                _ => null
-            };
+            // EditorRecurrenceIndex matches the RecurrenceType enum order directly.
+            RecurrenceType? recurrence = EditorIsRecurring
+                ? (RecurrenceType)EditorRecurrenceIndex
+                : null;
+            var recurrenceInterval = EditorRecurrenceInterval < 1 ? 1 : EditorRecurrenceInterval;
 
             int? endAfter = null;
             if (!string.IsNullOrWhiteSpace(EditorEndAfterText) && int.TryParse(EditorEndAfterText, out var ea))
@@ -801,20 +941,22 @@ public partial class CalendarViewModel : ViewModelBase
 
             if (EditingTask != null)
             {
-                // Update existing
+                // Update existing — full editor write (honours nulls so recurrence can be cleared).
                 var updates = new CalendarTask
                 {
                     Id = EditingTask.Id,
+                    TaskType = EditorIsRecurring ? CalendarTaskType.Recurring : CalendarTaskType.OneOff,
                     Title = EditorTitle,
                     Description = EditorDescription,
                     DueDate = EditorDueDate.Value.Date,
                     DueTime = EditorDueTime?.ToString(@"hh\:mm"),
                     Recurrence = recurrence,
+                    RecurrenceInterval = recurrenceInterval,
                     EndAfter = endAfter,
                     EndDate = EditorEndDate?.Date
                 };
-                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Updating task {updates.Id}: {updates.Title}, DueDate={updates.DueDate:yyyy-MM-dd}");
-                await _calendarService.UpdateTaskAsync(updates);
+                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Updating task {updates.Id}: {updates.Title}, DueDate={updates.DueDate:yyyy-MM-dd}, recurring={EditorIsRecurring}, recurrence={recurrence}, interval={recurrenceInterval}");
+                await _calendarService.UpdateTaskFromEditorAsync(updates);
             }
             else
             {
@@ -827,6 +969,7 @@ public partial class CalendarViewModel : ViewModelBase
                     DueDate = EditorDueDate.Value.Date,
                     DueTime = EditorDueTime?.ToString(@"hh\:mm"),
                     Recurrence = recurrence,
+                    RecurrenceInterval = recurrenceInterval,
                     EndAfter = endAfter,
                     EndDate = EditorEndDate?.Date
                 };

@@ -38,12 +38,12 @@ public class CalendarService
 
             db.Execute(@"
                 INSERT INTO CalendarTasks (Id, TaskType, Title, Description, DueDate, DueTime,
-                    Recurrence, EndAfter, EndDate, Tags, Status, CreatedAt, UpdatedAt,
+                    Recurrence, RecurrenceInterval, EndAfter, EndDate, Tags, Status, CreatedAt, UpdatedAt,
                     TaskSessionId, IsWatch, SourceSessionId, WatchSessionId, Objective, IntervalMinutes,
                     NotifyCriteria, StopCondition, LastObservation, NextRunAt, LastRunAt,
                     RunCount, LastRunError)
                 VALUES (@Id, @TaskType, @Title, @Description, @DueDate, @DueTime,
-                    @Recurrence, @EndAfter, @EndDate, @Tags, @Status, @CreatedAt, @UpdatedAt,
+                    @Recurrence, @RecurrenceInterval, @EndAfter, @EndDate, @Tags, @Status, @CreatedAt, @UpdatedAt,
                     @TaskSessionId, @IsWatch, @SourceSessionId, @WatchSessionId, @Objective, @IntervalMinutes,
                     @NotifyCriteria, @StopCondition, @LastObservation, @NextRunAt, @LastRunAt,
                     @RunCount, @LastRunError)",
@@ -54,6 +54,7 @@ public class CalendarService
                 new SqliteParameter("@DueDate", task.DueDate.ToString("yyyy-MM-dd")),
                 new SqliteParameter("@DueTime", (object?)task.DueTime ?? DBNull.Value),
                 new SqliteParameter("@Recurrence", (object?)task.Recurrence?.ToString() ?? DBNull.Value),
+                new SqliteParameter("@RecurrenceInterval", task.RecurrenceInterval < 1 ? 1 : task.RecurrenceInterval),
                 new SqliteParameter("@EndAfter", (object?)task.EndAfter ?? DBNull.Value),
                 new SqliteParameter("@EndDate", (object?)task.EndDate?.ToString("yyyy-MM-dd") ?? DBNull.Value),
                 new SqliteParameter("@Tags", JsonSerializer.Serialize(task.Tags, JsonOptions)),
@@ -128,11 +129,17 @@ public class CalendarService
                 results.Add(task);
             }
 
-            // Expand recurring tasks into individual occurrences for the date range
+            // Expand recurring tasks into individual occurrences for the date range. Only
+            // date-based units (Daily/Weekly/Monthly) are expanded onto the calendar grid;
+            // sub-day units (Minutely/Hourly) are execution-only and would generate thousands
+            // of entries (and hang) if expanded, so they surface as a single entry on their
+            // start date instead.
             var expanded = new List<CalendarTask>();
             foreach (var task in results)
             {
-                if (task.TaskType == CalendarTaskType.Recurring && task.Recurrence.HasValue)
+                if (task.TaskType == CalendarTaskType.Recurring
+                    && task.Recurrence.HasValue
+                    && IsDateBasedRecurrence(task.Recurrence.Value))
                 {
                     var occurrences = ComputeOccurrences(task, from ?? DateTime.MinValue,
                         to ?? DateTime.MaxValue);
@@ -438,6 +445,109 @@ public class CalendarService
         });
     }
 
+    /// <summary>
+    /// Returns all recurring, non-watch, pending tasks as raw rows (no recurrence expansion).
+    /// The scheduler uses this to decide which recurring tasks are due to fire — date expansion
+    /// would both hang on sub-day units and lose the per-task LastRunAt/RunCount bookkeeping.
+    /// </summary>
+    public Task<List<CalendarTask>> ListRecurringTasksAsync()
+    {
+        return Task.Run(() =>
+        {
+            var db = ConfigDatabase.Instance;
+            var rows = db.Query(@"
+                SELECT * FROM CalendarTasks
+                WHERE IsWatch = 0
+                  AND TaskType = @TaskType COLLATE NOCASE
+                  AND Status = @Status COLLATE NOCASE
+                ORDER BY DueDate ASC, DueTime ASC",
+                new SqliteParameter("@TaskType", CalendarTaskType.Recurring.ToString()),
+                new SqliteParameter("@Status", CalendarTaskStatus.Pending.ToString()));
+
+            return rows.Select(RowToTask).ToList();
+        });
+    }
+
+    /// <summary>
+    /// Records a task fire: increments RunCount, sets LastRunAt to now and LastRunError
+    /// (null clears it). Unlike <see cref="RecordWatchRunAsync"/> this never touches NextRunAt —
+    /// recurring task scheduling is derived from LastRunAt + interval, not a stored NextRunAt.
+    /// </summary>
+    public Task RecordTaskRunAsync(string taskId, string? error)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            throw new ArgumentException("taskId is required", nameof(taskId));
+        }
+
+        return Task.Run(() =>
+        {
+            var db = ConfigDatabase.Instance;
+            var now = DateTime.UtcNow;
+
+            db.Execute(@"
+                UPDATE CalendarTasks
+                SET RunCount = RunCount + 1,
+                    LastRunAt = @LastRunAt,
+                    LastRunError = @LastRunError,
+                    UpdatedAt = @UpdatedAt
+                WHERE Id = @Id",
+                new SqliteParameter("@Id", taskId),
+                new SqliteParameter("@LastRunAt", now.ToString("O")),
+                new SqliteParameter("@LastRunError", (object?)error ?? DBNull.Value),
+                new SqliteParameter("@UpdatedAt", now.ToString("O")));
+        });
+    }
+
+    /// <summary>
+    /// Full update of the human-editable fields from the task editor dialog. Unlike
+    /// <see cref="UpdateTaskAsync"/> (null = skip, used by the AI tool and scheduler), this writes
+    /// every field explicitly — including NULLs — so the editor can clear recurrence/end conditions
+    /// and flip a task between one-off and recurring. Watch/scheduler bookkeeping fields are left alone.
+    /// </summary>
+    public Task UpdateTaskFromEditorAsync(CalendarTask task)
+    {
+        if (task == null)
+        {
+            throw new ArgumentNullException(nameof(task));
+        }
+        if (string.IsNullOrWhiteSpace(task.Id))
+        {
+            throw new ArgumentException("task.Id is required", nameof(task));
+        }
+
+        return Task.Run(() =>
+        {
+            var db = ConfigDatabase.Instance;
+            var now = DateTime.UtcNow;
+
+            db.Execute(@"
+                UPDATE CalendarTasks
+                SET TaskType = @TaskType,
+                    Title = @Title,
+                    Description = @Description,
+                    DueDate = @DueDate,
+                    DueTime = @DueTime,
+                    Recurrence = @Recurrence,
+                    RecurrenceInterval = @RecurrenceInterval,
+                    EndAfter = @EndAfter,
+                    EndDate = @EndDate,
+                    UpdatedAt = @UpdatedAt
+                WHERE Id = @Id",
+                new SqliteParameter("@Id", task.Id),
+                new SqliteParameter("@TaskType", task.TaskType.ToString()),
+                new SqliteParameter("@Title", task.Title ?? string.Empty),
+                new SqliteParameter("@Description", (object?)task.Description ?? DBNull.Value),
+                new SqliteParameter("@DueDate", task.DueDate.ToString("yyyy-MM-dd")),
+                new SqliteParameter("@DueTime", (object?)task.DueTime ?? DBNull.Value),
+                new SqliteParameter("@Recurrence", (object?)task.Recurrence?.ToString() ?? DBNull.Value),
+                new SqliteParameter("@RecurrenceInterval", task.RecurrenceInterval < 1 ? 1 : task.RecurrenceInterval),
+                new SqliteParameter("@EndAfter", (object?)task.EndAfter ?? DBNull.Value),
+                new SqliteParameter("@EndDate", (object?)task.EndDate?.ToString("yyyy-MM-dd") ?? DBNull.Value),
+                new SqliteParameter("@UpdatedAt", now.ToString("O")));
+        });
+    }
+
     public Task<List<CalendarTaskOccurrence>> GetOccurrencesAsync(string taskId)
     {
         return Task.Run(() =>
@@ -463,7 +573,9 @@ public class CalendarService
     {
         var results = new List<DateTime>();
         if (!template.Recurrence.HasValue) return results;
+        if (!IsDateBasedRecurrence(template.Recurrence.Value)) return results;
 
+        var interval = template.RecurrenceInterval < 1 ? 1 : template.RecurrenceInterval;
         var current = template.DueDate.Date;
         int count = 0;
 
@@ -480,14 +592,38 @@ public class CalendarService
 
             current = template.Recurrence.Value switch
             {
-                RecurrenceType.Daily => current.AddDays(1),
-                RecurrenceType.Weekly => current.AddDays(7),
-                RecurrenceType.Monthly => current.AddMonths(1),
-                _ => current.AddDays(1)
+                RecurrenceType.Daily => current.AddDays(interval),
+                RecurrenceType.Weekly => current.AddDays(7 * interval),
+                RecurrenceType.Monthly => current.AddMonths(interval),
+                _ => current.AddDays(interval)
             };
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// True for recurrence units that map onto calendar days (Daily/Weekly/Monthly) and can be
+    /// expanded into per-day occurrences. Sub-day units (Minutely/Hourly) are execution-only.
+    /// </summary>
+    public static bool IsDateBasedRecurrence(RecurrenceType recurrence) =>
+        recurrence is RecurrenceType.Daily or RecurrenceType.Weekly or RecurrenceType.Monthly;
+
+    /// <summary>
+    /// Adds one recurrence period (unit * interval) to <paramref name="from"/>.
+    /// </summary>
+    public static DateTime AddRecurrencePeriod(DateTime from, RecurrenceType unit, int interval)
+    {
+        var step = interval < 1 ? 1 : interval;
+        return unit switch
+        {
+            RecurrenceType.Minutely => from.AddMinutes(step),
+            RecurrenceType.Hourly => from.AddHours(step),
+            RecurrenceType.Daily => from.AddDays(step),
+            RecurrenceType.Weekly => from.AddDays(7 * step),
+            RecurrenceType.Monthly => from.AddMonths(step),
+            _ => from.AddDays(step)
+        };
     }
 
     // ── Helpers ───────────────────────────────────────────────────────
@@ -503,6 +639,7 @@ public class CalendarService
             DueDate = DateTime.Parse(row["DueDate"] as string ?? DateTime.Today.ToString("yyyy-MM-dd")),
             DueTime = row["DueTime"] as string,
             Recurrence = Enum.TryParse<RecurrenceType>(row["Recurrence"] as string, out var rt) ? rt : null,
+            RecurrenceInterval = row.TryGetValue("RecurrenceInterval", out var ri) && ri is long ril && ril >= 1 ? (int)ril : 1,
             EndAfter = row["EndAfter"] as long? is long ea ? (int)ea : null,
             EndDate = row["EndDate"] is string ed ? DateTime.Parse(ed) : null,
             Status = Enum.TryParse<CalendarTaskStatus>(row["Status"] as string, out var st) ? st : CalendarTaskStatus.Pending,
@@ -590,8 +727,15 @@ public class CalendarService
             DueDate = date,
             DueTime = template.DueTime,
             Recurrence = template.Recurrence,
+            RecurrenceInterval = template.RecurrenceInterval,
+            EndAfter = template.EndAfter,
+            EndDate = template.EndDate,
             Status = template.Status,
             Tags = template.Tags,
+            TaskSessionId = template.TaskSessionId,
+            SourceSessionId = template.SourceSessionId,
+            LastRunAt = template.LastRunAt,
+            RunCount = template.RunCount,
             CreatedAt = template.CreatedAt,
             UpdatedAt = template.UpdatedAt
         };

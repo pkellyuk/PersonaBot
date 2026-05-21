@@ -434,7 +434,8 @@ public sealed class ConfigDatabase : IDisposable
             ("LastRunAt", "TEXT"),
             ("RunCount", "INTEGER NOT NULL DEFAULT 0"),
             ("LastRunError", "TEXT"),
-            ("TaskSessionId", "TEXT")
+            ("TaskSessionId", "TEXT"),
+            ("RecurrenceInterval", "INTEGER NOT NULL DEFAULT 1")
         };
 
         foreach (var (name, definition) in columnsToAdd)

@@ -218,7 +218,7 @@
                     </Grid>
                 </Border>
 
-                <!-- AI Watches list -->
+                <!-- AI Watches list (hidden) -->
                 <Border Grid.Row="2"
                         Background="{StaticResource BgSecondaryBrush}"
                         BorderBrush="{StaticResource BorderPrimaryBrush}"
@@ -226,7 +226,7 @@
                         CornerRadius="8"
                         Padding="12"
                         Margin="0,10,0,0"
-                        IsVisible="{Binding Watches.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                        IsVisible="False">
                     <Grid RowDefinitions="Auto,Auto">
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
                             <PathIcon Data="{x:Static shared:UiIcons.Active}"
@@ -361,7 +361,7 @@
                                             <!-- Checkbox for completion -->
                                             <Button Grid.Column="0"
                                                     Command="{Binding $parent[UserControl].DataContext.CompleteTaskCommand}"
-                                                    CommandParameter="{Binding}"
+                                                    CommandParameter="{Binding Task}"
                                                     Background="Transparent"
                                                     Padding="0"
                                                     Margin="0,0,10,0"
@@ -375,31 +375,47 @@
                                             <!-- Task details -->
                                             <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <TextBlock Text="{Binding Title}"
+                                                    <TextBlock Text="{Binding Task.Title}"
                                                                FontSize="13"
                                                                FontWeight="SemiBold"
                                                                Foreground="{StaticResource TextPrimaryBrush}"
                                                                TextTrimming="CharacterEllipsis"/>
                                                 </StackPanel>
-                                                <TextBlock Text="{Binding Description}"
+                                                <TextBlock Text="{Binding Task.Description}"
                                                            FontSize="12"
                                                            Foreground="{StaticResource TextSecondaryBrush}"
                                                            TextTrimming="CharacterEllipsis"
                                                            MaxLines="2"
-                                                           IsVisible="{Binding Description, Converter={StaticResource StringNotEmptyConverter}}"/>
+                                                           IsVisible="{Binding Task.Description, Converter={StaticResource StringNotEmptyConverter}}"/>
                                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                                    <TextBlock Text="{Binding DueTime}"
+                                                    <TextBlock Text="{Binding Task.DueTime}"
                                                                FontSize="11"
                                                                Foreground="{StaticResource TextTertiaryBrush}"
-                                                               IsVisible="{Binding DueTime, Converter={StaticResource StringNotEmptyConverter}}"/>
+                                                               IsVisible="{Binding Task.DueTime, Converter={StaticResource StringNotEmptyConverter}}"/>
                                                     <Border Background="{StaticResource BgTertiaryBrush}"
                                                              CornerRadius="8"
                                                              Padding="6,1"
-                                                             IsVisible="{Binding Recurrence, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                                             IsVisible="{Binding Task.Recurrence, Converter={x:Static ObjectConverters.IsNotNull}}">
                                                         <TextBlock Text="Recurring"
                                                                    FontSize="10"
                                                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                                                     </Border>
+                                                </StackPanel>
+
+                                                <!-- Execution status (shown while the task is running) -->
+                                                <StackPanel Orientation="Horizontal" Spacing="8"
+                                                            Margin="0,4,0,0"
+                                                            VerticalAlignment="Center"
+                                                            IsVisible="{Binding IsExecuting}">
+                                                    <ProgressBar IsIndeterminate="True"
+                                                                 Width="90" Height="3"
+                                                                 VerticalAlignment="Center"
+                                                                 Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                    <TextBlock Text="{Binding ExecutionStatus}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource AccentPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </StackPanel>
 
@@ -408,12 +424,12 @@
                                                         VerticalAlignment="Center">
                                                 <!-- View Task Chat button (only for tasks that have run) -->
                                                 <Button Command="{Binding $parent[UserControl].DataContext.OpenTaskSessionCommand}"
-                                                        CommandParameter="{Binding}"
+                                                        CommandParameter="{Binding Task}"
                                                         Background="{StaticResource BgTertiaryBrush}"
                                                         Padding="10,6"
                                                         CornerRadius="6"
                                                         ToolTip.Tip="View task execution chat"
-                                                        IsVisible="{Binding TaskSessionId, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                                        IsVisible="{Binding Task.TaskSessionId, Converter={x:Static ObjectConverters.IsNotNull}}">
                                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                                         <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"
                                                                   Width="13" Height="13"
@@ -423,8 +439,23 @@
                                                                    Foreground="{StaticResource AccentPrimaryBrush}"/>
                                                     </StackPanel>
                                                 </Button>
-                                                <Button Command="{Binding $parent[UserControl].DataContext.EditTaskCommand}"
+                                                <Button Command="{Binding $parent[UserControl].DataContext.RunTaskCommand}"
                                                         CommandParameter="{Binding}"
+                                                        Background="{StaticResource BgTertiaryBrush}"
+                                                        Padding="10,6"
+                                                        CornerRadius="6"
+                                                        ToolTip.Tip="Run this task now">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Active}"
+                                                                  Width="13" Height="13"
+                                                                  Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                        <TextBlock Text="Run Now"
+                                                                   FontSize="12"
+                                                                   Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Command="{Binding $parent[UserControl].DataContext.EditTaskCommand}"
+                                                        CommandParameter="{Binding Task}"
                                                         Background="{StaticResource BgTertiaryBrush}"
                                                         Padding="10,6"
                                                         CornerRadius="6">
@@ -438,7 +469,7 @@
                                                     </StackPanel>
                                                 </Button>
                                                 <Button Command="{Binding $parent[UserControl].DataContext.DeleteTaskCommand}"
-                                                        CommandParameter="{Binding}"
+                                                        CommandParameter="{Binding Task}"
                                                         Background="{StaticResource BgTertiaryBrush}"
                                                         Padding="10,6"
                                                         CornerRadius="6"
@@ -778,13 +809,24 @@
                         <StackPanel Grid.Row="3" Grid.Column="0"
                                     IsVisible="{Binding EditorIsRecurring}"
                                     Spacing="4">
-                            <TextBlock Text="Recurrence" FontSize="12"
+                            <TextBlock Text="Repeat every" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}"/>
-                            <ComboBox SelectedIndex="{Binding EditorRecurrenceIndex}">
-                                <ComboBoxItem Content="Daily"/>
-                                <ComboBoxItem Content="Weekly"/>
-                                <ComboBoxItem Content="Monthly"/>
-                            </ComboBox>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <NumericUpDown Value="{Binding EditorRecurrenceInterval}"
+                                               Minimum="1" Maximum="100000" Increment="1"
+                                               FormatString="0"
+                                               Width="120"
+                                               VerticalAlignment="Center"/>
+                                <ComboBox SelectedIndex="{Binding EditorRecurrenceIndex}"
+                                          MinWidth="120"
+                                          VerticalAlignment="Center">
+                                    <ComboBoxItem Content="Minutes"/>
+                                    <ComboBoxItem Content="Hours"/>
+                                    <ComboBoxItem Content="Days"/>
+                                    <ComboBoxItem Content="Weeks"/>
+                                    <ComboBoxItem Content="Months"/>
+                                </ComboBox>
+                            </StackPanel>
                         </StackPanel>
 
                         <StackPanel Grid.Row="3" Grid.Column="1"

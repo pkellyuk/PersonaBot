@@ -24,10 +24,14 @@ public enum CalendarTaskType
 }
 
 /// <summary>
-/// Recurrence rule for recurring calendar tasks.
+/// Recurrence unit for recurring calendar tasks. The actual period is this unit multiplied
+/// by <see cref="CalendarTask.RecurrenceInterval"/> (e.g. unit=Minutely, interval=10 => every 10 minutes).
+/// Order matches the editor's recurrence dropdown so the selected index maps directly to the enum value.
 /// </summary>
 public enum RecurrenceType
 {
+    Minutely,
+    Hourly,
     Daily,
     Weekly,
     Monthly
@@ -58,6 +62,13 @@ public class CalendarTask
 
     [JsonPropertyName("recurrence")]
     public RecurrenceType? Recurrence { get; set; }
+
+    /// <summary>
+    /// Multiplier applied to the <see cref="Recurrence"/> unit (e.g. unit=Minutely, interval=10 => every
+    /// 10 minutes; unit=Daily, interval=2 => every other day). Defaults to 1. Ignored for non-recurring tasks.
+    /// </summary>
+    [JsonPropertyName("recurrenceInterval")]
+    public int RecurrenceInterval { get; set; } = 1;
 
     [JsonPropertyName("endAfter")]
     public int? EndAfter { get; set; }

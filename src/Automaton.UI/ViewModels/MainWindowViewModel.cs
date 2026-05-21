@@ -99,6 +99,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private Timer? _providerReloadDebounceTimer;
     private readonly MenuItemModel _welcomeMenuItem;
     private readonly MenuItemModel _inboxMenuItem;
+    private readonly MenuItemModel _calendarMenuItem;
     private readonly MenuItemModel _projectsMenuItem;
     private readonly MenuItemModel _devicesMenuItem;
     private readonly string? _localDeviceId;
@@ -757,6 +758,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         _welcomeMenuItem = new MenuItemModel("Welcome", UiIcons.AppLogo, "Welcome");
         _inboxMenuItem = new MenuItemModel("Inbox", UiIcons.Inbox, "Inbox");
+        _calendarMenuItem = new MenuItemModel("Calendar", UiIcons.Calendar, "Calendar");
         _projectsMenuItem = new MenuItemModel("Projects", UiIcons.Projects, "Projects")
         {
             IsExpanded = true
@@ -769,6 +771,7 @@ public partial class MainWindowViewModel : ViewModelBase
         [
             _welcomeMenuItem,
             _inboxMenuItem,
+            _calendarMenuItem,
             _projectsMenuItem,
             _devicesMenuItem,
             new MenuItemModel("Settings", UiIcons.Settings, "Settings")

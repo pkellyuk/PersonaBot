@@ -202,7 +202,7 @@
                                                                Foreground="{StaticResource TextDim}"
                                                                IsVisible="{Binding NextRunAt, Converter={x:Static ObjectConverters.IsNotNull}}">
                                                         <Run Text="next:"/>
-                                                        <Run Text="{Binding NextRunAt, StringFormat='{}{0:MMM dd HH:mm}'}"/>
+                                                        <Run Text="{Binding NextRunAt, Converter={x:Static converters:UtcToLocalDateTimeConverter.Instance}}"/>
                                                     </TextBlock>
                                                     <TextBlock Text="{Binding LastRunError}"
                                                                FontSize="10"
@@ -283,12 +283,13 @@
                                             </Button>
 
                                             <!-- Task details -->
-                                            <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                            <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                     <TextBlock Text="{Binding Title}"
                                                                FontSize="13"
                                                                FontWeight="SemiBold"
-                                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"/>
                                                 </StackPanel>
                                                 <TextBlock Text="{Binding Description}"
                                                            FontSize="12"
@@ -302,8 +303,9 @@
                                                                Foreground="{StaticResource TextTertiaryBrush}"
                                                                IsVisible="{Binding DueTime, Converter={StaticResource StringNotEmptyConverter}}"/>
                                                     <Border Background="{StaticResource BgTertiaryBrush}"
-                                                            CornerRadius="8"
-                                                            Padding="6,1">
+                                                             CornerRadius="8"
+                                                             Padding="6,1"
+                                                             IsVisible="{Binding Recurrence, Converter={x:Static ObjectConverters.IsNotNull}}">
                                                         <TextBlock Text="Recurring"
                                                                    FontSize="10"
                                                                    Foreground="{StaticResource TextSecondaryBrush}"/>
@@ -312,21 +314,36 @@
                                             </StackPanel>
 
                                             <!-- Actions -->
-                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4"
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"
                                                         VerticalAlignment="Center">
                                                 <Button Command="{Binding $parent[UserControl].DataContext.EditTaskCommand}"
                                                         CommandParameter="{Binding}"
-                                                        Background="Transparent" Padding="4">
-                                                    <PathIcon Data="{x:Static shared:UiIcons.Settings}"
-                                                              Width="14" Height="14"
-                                                              Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                        Background="{StaticResource BgTertiaryBrush}"
+                                                        Padding="10,6"
+                                                        CornerRadius="6">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Settings}"
+                                                                  Width="13" Height="13"
+                                                                  Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                        <TextBlock Text="Edit"
+                                                                   FontSize="12"
+                                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    </StackPanel>
                                                 </Button>
                                                 <Button Command="{Binding $parent[UserControl].DataContext.DeleteTaskCommand}"
                                                         CommandParameter="{Binding}"
-                                                        Background="Transparent" Padding="4">
-                                                    <PathIcon Data="{x:Static shared:UiIcons.Delete}"
-                                                              Width="14" Height="14"
-                                                              Foreground="{StaticResource ErrorBrush}"/>
+                                                        Background="{StaticResource BgTertiaryBrush}"
+                                                        Padding="10,6"
+                                                        CornerRadius="6"
+                                                        ToolTip.Tip="Delete task">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.Delete}"
+                                                                  Width="13" Height="13"
+                                                                  Foreground="{StaticResource ErrorBrush}"/>
+                                                        <TextBlock Text="Delete"
+                                                                   FontSize="12"
+                                                                   Foreground="{StaticResource ErrorBrush}"/>
+                                                    </StackPanel>
                                                 </Button>
                                             </StackPanel>
                                         </Grid>
@@ -350,11 +367,12 @@
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="24"
-                    Width="500"
+                    Width="620"
+                    MaxWidth="720"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="New Task" FontSize="18" FontWeight="Bold"
+                    <TextBlock Text="{Binding EditorDialogTitle}" FontSize="18" FontWeight="Bold"
                                Foreground="{StaticResource TextPrimaryBrush}"/>
 
                     <TextBlock Text="Title" FontSize="12"
@@ -368,15 +386,19 @@
                              FontSize="13" Height="60" TextWrapping="Wrap"
                              AcceptsReturn="True"/>
 
-                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                    <Grid ColumnDefinitions="2*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="16" RowSpacing="8">
                         <TextBlock Grid.Row="0" Grid.Column="0" Text="Date" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBlock Grid.Row="0" Grid.Column="1" Text="Time" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <DatePicker Grid.Row="1" Grid.Column="0"
-                                    SelectedDate="{Binding EditorDueDate}"/>
+                                    HorizontalAlignment="Stretch"
+                                    MinWidth="260"
+                                     SelectedDate="{Binding EditorDueDate}"/>
                         <TimePicker Grid.Row="1" Grid.Column="1"
-                                    SelectedTime="{Binding EditorDueTime}"/>
+                                    HorizontalAlignment="Stretch"
+                                    MinWidth="150"
+                                     SelectedTime="{Binding EditorDueTime}"/>
 
                         <TextBlock Grid.Row="2" Grid.Column="0" Text="Recurring" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
@@ -389,10 +411,10 @@
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    IsVisible="{Binding EditorIsRecurring}"/>
                         <ComboBox Grid.Row="3" Grid.Column="1"
-                                  SelectedIndex="{Binding EditorRecurrenceIndex}"
-                                  IsVisible="{Binding EditorIsRecurring}">
+                                   SelectedIndex="{Binding EditorRecurrenceIndex}"
+                                   HorizontalAlignment="Stretch"
+                                   IsVisible="{Binding EditorIsRecurring}">
                             <ComboBox.Items>
-                                <ComboBoxItem>None</ComboBoxItem>
                                 <ComboBoxItem>Daily</ComboBoxItem>
                                 <ComboBoxItem>Weekly</ComboBoxItem>
                                 <ComboBoxItem>Monthly</ComboBoxItem>
@@ -400,17 +422,18 @@
                         </ComboBox>
                     </Grid>
 
-                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10" RowSpacing="8"
+                    <Grid ColumnDefinitions="*,2*" ColumnSpacing="16" RowSpacing="8"
                           IsVisible="{Binding EditorIsRecurring}" RowDefinitions="Auto,Auto">
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="End after N occurrences"
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="End after"
                                    FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBox Grid.Row="1" Grid.Column="0"
-                                 Text="{Binding EditorEndAfterText}"
-                                 Watermark="e.g. 10" FontSize="13"/>
+                                  Text="{Binding EditorEndAfterText}"
+                                  Watermark="Occurrences" FontSize="13"/>
                         <TextBlock Grid.Row="0" Grid.Column="1" Text="End date"
-                                   FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
                         <DatePicker Grid.Row="1" Grid.Column="1"
-                                    SelectedDate="{Binding EditorEndDate}"/>
+                                    HorizontalAlignment="Stretch"
+                                     SelectedDate="{Binding EditorEndDate}"/>
                     </Grid>
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10"

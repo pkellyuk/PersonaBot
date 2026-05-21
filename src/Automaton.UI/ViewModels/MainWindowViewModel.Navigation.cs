@@ -508,16 +508,17 @@ public partial class MainWindowViewModel
                     break;
                 case "Calendar":
                 case "CalendarProject":
-                    if (item.Project != null)
+                    if (CalendarViewModel == null)
                     {
-                        if (CalendarViewModel == null)
-                        {
-                            CalendarViewModel = new CalendarViewModel();
-                            CalendarViewModel.OpenWatchSessionRequested += OnInboxOpenSourceRequested;
-                        }
-                        CalendarViewModel.InitializeForProjectAsync(_workingDirectory, item.Project.Id, item.Project.Name).FireAndForget();
-                        StatusText = $"Calendar: {item.Project.Name}";
+                        CalendarViewModel = new CalendarViewModel();
+                        CalendarViewModel.OpenWatchSessionRequested += OnInboxOpenSourceRequested;
                     }
+                    // Calendar is workspace-wide; project is optional (legacy path).
+                    CalendarViewModel.InitializeForProjectAsync(
+                        _workingDirectory,
+                        item.Project?.Id ?? string.Empty,
+                        item.Project?.Name ?? "Calendar").FireAndForget();
+                    StatusText = item.Project != null ? $"Calendar: {item.Project.Name}" : "Calendar";
                     break;
                 case "Inbox":
                     InitializeInbox();

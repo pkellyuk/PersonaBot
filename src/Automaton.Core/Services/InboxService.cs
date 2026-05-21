@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -158,8 +159,8 @@ public class InboxService
             Status = Enum.TryParse<InboxItemStatus>(row["Status"] as string, ignoreCase: true, out var st)
                 ? st
                 : InboxItemStatus.Unread,
-            CreatedAt = DateTime.Parse(row["CreatedAt"] as string ?? DateTime.UtcNow.ToString("O")),
-            ReadAt = row.TryGetValue("ReadAt", out var ra) && ra is string ras ? DateTime.Parse(ras) : null
+            CreatedAt = ParseTimestamp(row["CreatedAt"] as string) ?? DateTime.UtcNow,
+            ReadAt = row.TryGetValue("ReadAt", out var ra) && ra is string ras ? ParseTimestamp(ras) : null
         };
 
         if (row.TryGetValue("Options", out var opt) && opt is string optJson && !string.IsNullOrEmpty(optJson))
@@ -169,6 +170,26 @@ public class InboxService
         }
 
         return item;
+    }
+
+    /// <summary>
+    /// Parses an ISO-8601 timestamp back to a UTC DateTime, preserving the encoded kind.
+    /// See CalendarService.ParseTimestamp for the rationale (plain DateTime.Parse shifts
+    /// 'Z' values by the local UTC offset).
+    /// </summary>
+    private static DateTime? ParseTimestamp(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        if (!DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+        {
+            return null;
+        }
+
+        return parsed.Kind == DateTimeKind.Local ? parsed.ToUniversalTime() : parsed;
     }
 
     private static string? NormalizeStatusFilter(string? status)

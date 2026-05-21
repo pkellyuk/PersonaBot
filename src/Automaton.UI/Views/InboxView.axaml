@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:models="using:Automaton.Core.Models"
              xmlns:shared="using:Automaton.UI"
+             xmlns:converters="using:Automaton.UI.Converters"
              xmlns:vm="using:Automaton.UI.ViewModels"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -79,7 +80,7 @@
                                                    FontSize="13"
                                                    Foreground="{StaticResource TextSecondaryBrush}"
                                                    TextWrapping="Wrap"/>
-                                        <TextBlock Text="{Binding CreatedAt, StringFormat='{}{0:MMM dd, yyyy HH:mm}'}"
+                                        <TextBlock Text="{Binding CreatedAt, Converter={x:Static converters:UtcToLocalDateTimeConverter.Instance}, ConverterParameter='MMM dd, yyyy HH:mm'}"
                                                    FontSize="10"
                                                    Foreground="{StaticResource TextDim}"/>
                                     </StackPanel>

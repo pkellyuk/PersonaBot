@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -352,6 +353,22 @@ public class CalendarService
     }
 
     /// <summary>
+    /// Returns all watches (IsWatch=1) as raw rows, with no recurrence expansion. Use this
+    /// for the calendar UI's watch list — never ListTasksAsync() without date bounds, which
+    /// would expand unbounded recurring tasks from DateTime.MinValue to MaxValue and hang.
+    /// </summary>
+    public Task<List<CalendarTask>> ListWatchesAsync()
+    {
+        return Task.Run(() =>
+        {
+            var db = ConfigDatabase.Instance;
+            var rows = db.Query(
+                "SELECT * FROM CalendarTasks WHERE IsWatch = 1 ORDER BY NextRunAt ASC, UpdatedAt DESC");
+            return rows.Select(RowToTask).ToList();
+        });
+    }
+
+    /// <summary>
     /// Records the outcome of a watch fire. Increments RunCount, sets LastRunAt to now,
     /// sets LastRunError (null clears it), and sets NextRunAt (null stops the watch from
     /// firing again). Expresses writes that UpdateTaskAsync cannot (null=skip semantics).
@@ -452,9 +469,9 @@ public class CalendarService
             EndAfter = row["EndAfter"] as long? is long ea ? (int)ea : null,
             EndDate = row["EndDate"] is string ed ? DateTime.Parse(ed) : null,
             Status = Enum.TryParse<CalendarTaskStatus>(row["Status"] as string, out var st) ? st : CalendarTaskStatus.Pending,
-            CompletedAt = row["CompletedAt"] is string ca ? DateTime.Parse(ca) : null,
-            CreatedAt = DateTime.Parse(row["CreatedAt"] as string ?? DateTime.UtcNow.ToString("O")),
-            UpdatedAt = DateTime.Parse(row["UpdatedAt"] as string ?? DateTime.UtcNow.ToString("O")),
+            CompletedAt = row["CompletedAt"] is string ca ? ParseTimestamp(ca) : null,
+            CreatedAt = ParseTimestamp(row["CreatedAt"] as string) ?? DateTime.UtcNow,
+            UpdatedAt = ParseTimestamp(row["UpdatedAt"] as string) ?? DateTime.UtcNow,
             IsWatch = row.TryGetValue("IsWatch", out var iw) && iw is long iwl && iwl != 0,
             SourceSessionId = row.TryGetValue("SourceSessionId", out var ssi) ? ssi as string : null,
             WatchSessionId = row.TryGetValue("WatchSessionId", out var wsi) ? wsi as string : null,
@@ -463,8 +480,8 @@ public class CalendarService
             NotifyCriteria = row.TryGetValue("NotifyCriteria", out var nc) ? nc as string : null,
             StopCondition = row.TryGetValue("StopCondition", out var sc) ? sc as string : null,
             LastObservation = row.TryGetValue("LastObservation", out var lo) ? lo as string : null,
-            NextRunAt = row.TryGetValue("NextRunAt", out var nra) && nra is string nras ? DateTime.Parse(nras) : null,
-            LastRunAt = row.TryGetValue("LastRunAt", out var lra) && lra is string lras ? DateTime.Parse(lras) : null,
+            NextRunAt = row.TryGetValue("NextRunAt", out var nra) && nra is string nras ? ParseTimestamp(nras) : null,
+            LastRunAt = row.TryGetValue("LastRunAt", out var lra) && lra is string lras ? ParseTimestamp(lras) : null,
             RunCount = row.TryGetValue("RunCount", out var rcv) && rcv is long rcl ? (int)rcl : 0,
             LastRunError = row.TryGetValue("LastRunError", out var lre) ? lre as string : null
         };
@@ -476,6 +493,28 @@ public class CalendarService
         }
 
         return task;
+    }
+
+    /// <summary>
+    /// Parses an ISO-8601 timestamp back to a UTC DateTime. Timestamps are stored with
+    /// ToString("O") from UTC values (trailing 'Z'); plain DateTime.Parse would convert the
+    /// 'Z' to local time and drop Kind, shifting every value by the local UTC offset. Using
+    /// RoundtripKind preserves the encoded kind, and we normalise any local value back to UTC
+    /// so comparisons against DateTime.UtcNow are correct.
+    /// </summary>
+    private static DateTime? ParseTimestamp(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        if (!DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+        {
+            return null;
+        }
+
+        return parsed.Kind == DateTimeKind.Local ? parsed.ToUniversalTime() : parsed;
     }
 
     private static string? NormalizeStatusFilter(string? status)

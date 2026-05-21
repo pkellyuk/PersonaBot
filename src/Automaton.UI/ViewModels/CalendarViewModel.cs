@@ -49,6 +49,13 @@ public partial class CalendarViewModel : ViewModelBase
     [ObservableProperty]
     private CalendarTask? _editingTask;     // existing task being edited, null = new task
 
+    public string EditorDialogTitle => EditingTask == null ? "New Task" : "Edit Task";
+
+    partial void OnEditingTaskChanged(CalendarTask? value)
+    {
+        OnPropertyChanged(nameof(EditorDialogTitle));
+    }
+
     [ObservableProperty]
     private CalendarTask? _deletingTask;
 
@@ -69,7 +76,7 @@ public partial class CalendarViewModel : ViewModelBase
     private bool _editorIsRecurring;
 
     [ObservableProperty]
-    private int _editorRecurrenceIndex;  // 0=None, 1=Daily, 2=Weekly, 3=Monthly
+    private int _editorRecurrenceIndex;  // 0=Daily, 1=Weekly, 2=Monthly
 
     [ObservableProperty]
     private string _editorEndAfterText = string.Empty;
@@ -156,10 +163,9 @@ public partial class CalendarViewModel : ViewModelBase
             UpcomingTasks = new ObservableCollection<CalendarTask>(upcoming);
             TotalTasks = TasksForSelectedDate.Count;
 
-            // Load AI watches (global, not date-bound). Filter to watch entries.
-            var allTasks = await _calendarService.ListTasksAsync();
-            Watches = new ObservableCollection<CalendarTask>(
-                allTasks.Where(t => t.IsWatch));
+            // Load AI watches via a raw query (no recurrence expansion — see ListWatchesAsync).
+            var watches = await _calendarService.ListWatchesAsync();
+            Watches = new ObservableCollection<CalendarTask>(watches);
         }
         catch (Exception ex)
         {
@@ -221,9 +227,8 @@ public partial class CalendarViewModel : ViewModelBase
         EditorIsRecurring = task.TaskType == CalendarTaskType.Recurring;
         EditorRecurrenceIndex = task.Recurrence switch
         {
-            RecurrenceType.Daily => 1,
-            RecurrenceType.Weekly => 2,
-            RecurrenceType.Monthly => 3,
+            RecurrenceType.Weekly => 1,
+            RecurrenceType.Monthly => 2,
             _ => 0
         };
         EditorEndAfterText = task.EndAfter?.ToString() ?? string.Empty;
@@ -306,9 +311,9 @@ public partial class CalendarViewModel : ViewModelBase
             var recurrenceIndex = EditorIsRecurring ? EditorRecurrenceIndex : 0;
             RecurrenceType? recurrence = recurrenceIndex switch
             {
-                1 => RecurrenceType.Daily,
-                2 => RecurrenceType.Weekly,
-                3 => RecurrenceType.Monthly,
+                0 when EditorIsRecurring => RecurrenceType.Daily,
+                1 when EditorIsRecurring => RecurrenceType.Weekly,
+                2 when EditorIsRecurring => RecurrenceType.Monthly,
                 _ => null
             };
 

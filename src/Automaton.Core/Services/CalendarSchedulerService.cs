@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 
 namespace Automaton.Core.Services;
@@ -171,11 +172,13 @@ public sealed class CalendarSchedulerService
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(watch.WatchSessionId))
+        // A watch created via the calendar_control tool already has a seeded child session.
+        // One created another way (e.g. directly via script) may not — seed it lazily so the
+        // watch runs regardless of how it was created.
+        var watchSessionId = watch.WatchSessionId;
+        if (string.IsNullOrWhiteSpace(watchSessionId))
         {
-            AutomatonDebug.LogError($"CalendarSchedulerService.RunWatchAsync: watch {watch.Id} has no WatchSessionId; recording error");
-            await _calendarService.RecordWatchRunAsync(watch.Id, ComputeNextRunAt(watch, DateTime.UtcNow), "Watch has no child session.").ConfigureAwait(false);
-            return;
+            watchSessionId = await EnsureWatchSessionAsync(watch).ConfigureAwait(false);
         }
 
         if (!watch.IntervalMinutes.HasValue || watch.IntervalMinutes.Value < 1)
@@ -190,7 +193,7 @@ public sealed class CalendarSchedulerService
         try
         {
             await _remoteConversationService.SendMessageWithStreamingAsync(
-                stateId: watch.WatchSessionId,
+                stateId: watchSessionId,
                 displayName: string.IsNullOrWhiteSpace(watch.Title) ? "Watch" : watch.Title,
                 fallbackWorkingDirectory: Environment.CurrentDirectory,
                 userMessage: prompt,
@@ -230,6 +233,53 @@ public sealed class CalendarSchedulerService
             // Reschedule for the next interval so a transient failure doesn't kill the watch.
             await _calendarService.RecordWatchRunAsync(watch.Id, ComputeNextRunAt(watch, DateTime.UtcNow), ex.Message).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Creates and persists a dedicated child conversation for a watch that doesn't have one
+    /// yet (e.g. created outside the calendar_control tool), then records its id on the watch.
+    /// Mirrors the seeding the tool does, so a watch runs regardless of how it was created.
+    /// </summary>
+    private async Task<string> EnsureWatchSessionAsync(CalendarTask watch)
+    {
+        var childStateId = $"watch/{watch.Id}";
+
+        AutomatonDebug.Log($"CalendarSchedulerService.EnsureWatchSessionAsync: seeding child session {childStateId} for watch {watch.Id}");
+
+        var systemMessage =
+            "You are an autonomous calendar watch running headlessly on a schedule — there is no human present in this " +
+            "conversation. Each turn you are asked to perform a check, compare it against the last observed state, and " +
+            "raise an inbox alert (the question tool with broadcast=true) only when the notify criteria is met. " +
+            "Read and inspect freely. Before any write, update, exec, or otherwise state-changing action, broadcast an " +
+            "alert describing what you found and the action you propose, then stop and leave the action for the human.";
+
+        var childState = new ConversationState
+        {
+            SessionId = Guid.NewGuid().ToString(),
+            Agent = "watch",
+            Directory = Environment.CurrentDirectory,
+            Worktree = Environment.CurrentDirectory,
+            FullPermissionMode = true,
+            Messages = new List<Message>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Role = "system",
+                    Content = systemMessage
+                }
+            }
+        };
+
+        await new ConversationPersistenceService(childStateId).SaveStateAsync(childState).ConfigureAwait(false);
+
+        await _calendarService.UpdateTaskAsync(new CalendarTask
+        {
+            Id = watch.Id,
+            WatchSessionId = childStateId
+        }).ConfigureAwait(false);
+
+        return childStateId;
     }
 
     /// <summary>

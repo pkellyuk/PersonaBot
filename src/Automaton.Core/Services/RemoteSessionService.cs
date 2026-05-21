@@ -1697,7 +1697,7 @@ public sealed class RemoteSessionService
                 EnqueueStateUpdate(envelope);
                 break;
             case ConnectionMessageTypes.RememberSearch:
-                HandleRememberSearch(envelope);
+                Task.Run(() => HandleRememberSearch(envelope));
                 break;
             case ConnectionMessageTypes.RememberSearchResponse:
                 HandleRememberSearchResponse(envelope);

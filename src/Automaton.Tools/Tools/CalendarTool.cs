@@ -31,9 +31,9 @@ public class CalendarControlTool : BaseTool<CalendarControlToolParameters>
     public override string Description =>
         "Single tool for full calendar task management. Supports one-off tasks, recurring tasks, and AI-managed 'watches'. " +
         "Operations: create, list, update, delete, complete, cancel. " +
-        "For 'create', provide operation, taskType (one_off|recurring), title, dueDate (yyyy-MM-dd), " +
-        "and optionally dueTime (HH:mm), description, recurrence (daily|weekly|monthly), " +
-        "endAfter (int), endDate (yyyy-MM-dd), tags (string[]). " +
+        "For 'create' (non-watch), ALL of these are required: taskType (one_off|recurring), title, description, " +
+        "dueDate (yyyy-MM-dd), dueTime (HH:mm); for recurring tasks recurrence (daily|weekly|monthly) is also required. " +
+        "Optionally provide endAfter (int), endDate (yyyy-MM-dd), tags (string[]). " +
         "For 'list', optionally provide from, to (yyyy-MM-dd), status (pending|completed|cancelled), " +
         "and taskType filter. " +
         "For 'update', provide taskId and any fields to change. " +
@@ -55,11 +55,11 @@ public class CalendarControlTool : BaseTool<CalendarControlToolParameters>
             // ── create / update ──
             ["taskType"] = Property("string", "Task type: 'one_off' for single tasks, 'recurring' for repeating tasks.",
                 new List<string> { "one_off", "recurring" }),
-            ["title"] = Property("string", "Task title."),
-            ["description"] = Property("string", "Optional task description."),
-            ["dueDate"] = Property("string", "Due date in ISO 8601 format (yyyy-MM-dd). For recurring tasks, the first occurrence date."),
-            ["dueTime"] = Property("string", "Optional time in HH:mm format."),
-            ["recurrence"] = Property("string", "Recurrence rule: 'daily', 'weekly', or 'monthly'. Only for recurring tasks.",
+            ["title"] = Property("string", "Task title. Required for create."),
+            ["description"] = Property("string", "Task description. Required for create (non-watch)."),
+            ["dueDate"] = Property("string", "Due date in ISO 8601 format (yyyy-MM-dd). For recurring tasks, the first occurrence date. Required for create (non-watch)."),
+            ["dueTime"] = Property("string", "Time in HH:mm format. Required for create (non-watch)."),
+            ["recurrence"] = Property("string", "Recurrence rule: 'daily', 'weekly', or 'monthly'. Required when taskType=recurring.",
                 new List<string> { "daily", "weekly", "monthly" }),
             ["endAfter"] = new JsonSchemaProperty
             {
@@ -127,9 +127,19 @@ public class CalendarControlTool : BaseTool<CalendarControlToolParameters>
 
         var isWatch = p.IsWatch == true;
 
-        // Watches schedule by interval, not a due date — only require dueDate for ordinary tasks.
-        if (!isWatch && string.IsNullOrWhiteSpace(p.DueDate))
-            throw new ArgumentException("dueDate is required for create");
+        // Ordinary tasks must be fully specified. Watches schedule by interval and have their
+        // own required set (objective, intervalMinutes) validated below.
+        if (!isWatch)
+        {
+            if (string.IsNullOrWhiteSpace(p.Description))
+                throw new ArgumentException("description is required for create");
+            if (string.IsNullOrWhiteSpace(p.DueDate))
+                throw new ArgumentException("dueDate is required for create");
+            if (string.IsNullOrWhiteSpace(p.DueTime))
+                throw new ArgumentException("dueTime (HH:mm) is required for create");
+            if (p.TaskType == "recurring" && string.IsNullOrWhiteSpace(p.Recurrence))
+                throw new ArgumentException("recurrence (daily|weekly|monthly) is required for a recurring task");
+        }
 
         var taskType = p.TaskType == "recurring"
             ? CalendarTaskType.Recurring

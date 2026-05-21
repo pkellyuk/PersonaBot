@@ -383,7 +383,8 @@ public class CalendarService
         return Task.Run(() =>
         {
             var db = ConfigDatabase.Instance;
-            var sql = "SELECT * FROM CalendarTasks WHERE TaskSessionId IS NOT NULL AND TaskSessionId != ''";
+            // Filter for non-watch tasks that have executed at least once
+            var sql = "SELECT * FROM CalendarTasks WHERE TaskSessionId IS NOT NULL AND TaskSessionId != '' AND IsWatch = 0";
             var parameters = new List<SqliteParameter>();
 
             if (from.HasValue)

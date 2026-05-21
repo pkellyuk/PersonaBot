@@ -18,6 +18,7 @@ public partial class CalendarViewModel : ViewModelBase
     private string? _projectId;
     private readonly DispatcherTimer _clockTimer;
     private List<CalendarTask> _scheduledTasks = new();
+    private bool _taskChatReturnsToExecuted;
 
     [ObservableProperty]
     private DateTime? _selectedDate = DateTime.Today;
@@ -42,6 +43,21 @@ public partial class CalendarViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _currentTaskSessionId = string.Empty;
+
+    [ObservableProperty]
+    private string _currentTaskChatTitle = string.Empty;
+
+    [ObservableProperty]
+    private ObservableCollection<CalendarChatEntry> _taskChatEntries = new();
+
+    [ObservableProperty]
+    private bool _isTaskChatLoading;
+
+    [ObservableProperty]
+    private bool _taskChatIsEmpty;
+
+    [ObservableProperty]
+    private bool _showUpcomingPanel;
 
     [ObservableProperty]
     private int _totalTasks;
@@ -118,6 +134,51 @@ public partial class CalendarViewModel : ViewModelBase
     [ObservableProperty]
     private DateTimeOffset? _editorEndDate;
 
+    // Validation highlight flags for required editor fields.
+    [ObservableProperty]
+    private bool _titleInvalid;
+
+    [ObservableProperty]
+    private bool _descriptionInvalid;
+
+    [ObservableProperty]
+    private bool _dueDateInvalid;
+
+    [ObservableProperty]
+    private bool _dueTimeInvalid;
+
+    partial void OnEditorTitleChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            TitleInvalid = false;
+        }
+    }
+
+    partial void OnEditorDescriptionChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            DescriptionInvalid = false;
+        }
+    }
+
+    partial void OnEditorDueDateChanged(DateTimeOffset? value)
+    {
+        if (value.HasValue)
+        {
+            DueDateInvalid = false;
+        }
+    }
+
+    partial void OnEditorDueTimeChanged(TimeSpan? value)
+    {
+        if (value.HasValue)
+        {
+            DueTimeInvalid = false;
+        }
+    }
+
     /// <summary>
     /// Gets or sets the project ID this CalendarViewModel is associated with.
     /// </summary>
@@ -153,6 +214,9 @@ public partial class CalendarViewModel : ViewModelBase
     public ICommand ShowExecutedTasksCommand { get; }
     public ICommand OpenExecutedTaskChatCommand { get; }
     public ICommand BackToExecutedTasksCommand { get; }
+    public ICommand CloseExecutedTasksCommand { get; }
+    public ICommand ShowUpcomingCommand { get; }
+    public ICommand BackFromUpcomingCommand { get; }
     public ICommand AddTaskCommand { get; }
     public ICommand EditTaskCommand { get; }
     public ICommand DeleteTaskCommand { get; }
@@ -176,6 +240,9 @@ public partial class CalendarViewModel : ViewModelBase
         ShowExecutedTasksCommand = new RelayCommand(OnShowExecutedTasks);
         OpenExecutedTaskChatCommand = new RelayCommand<CalendarTask>(OnOpenExecutedTaskChat);
         BackToExecutedTasksCommand = new RelayCommand(OnBackToExecutedTasks);
+        CloseExecutedTasksCommand = new RelayCommand(OnCloseExecutedTasks);
+        ShowUpcomingCommand = new RelayCommand(OnShowUpcoming);
+        BackFromUpcomingCommand = new RelayCommand(OnBackFromUpcoming);
         AddTaskCommand = new RelayCommand(OnAddTask);
         EditTaskCommand = new RelayCommand<CalendarTask>(OnEditTask);
         DeleteTaskCommand = new RelayCommand<CalendarTask>(OnDeleteTask);
@@ -277,7 +344,12 @@ public partial class CalendarViewModel : ViewModelBase
             return;
         }
 
-        OpenTaskSessionRequested?.Invoke(task.TaskSessionId);
+        _taskChatReturnsToExecuted = false;
+        CurrentTaskChatTitle = string.IsNullOrWhiteSpace(task.Title) ? "Task Chat" : task.Title;
+        CurrentTaskSessionId = task.TaskSessionId;
+        ShowExecutedTasksPanel = false;
+        ShowTaskChat = true;
+        _ = LoadTaskChatAsync(task.TaskSessionId);
     }
 
     private async void OnShowExecutedTasks()
@@ -307,16 +379,191 @@ public partial class CalendarViewModel : ViewModelBase
             return;
         }
 
+        _taskChatReturnsToExecuted = true;
+        CurrentTaskChatTitle = string.IsNullOrWhiteSpace(task.Title) ? "Task Chat" : task.Title;
         CurrentTaskSessionId = task.TaskSessionId;
         ShowExecutedTasksPanel = false;
         ShowTaskChat = true;
+        _ = LoadTaskChatAsync(task.TaskSessionId);
     }
 
     private void OnBackToExecutedTasks()
     {
         ShowTaskChat = false;
-        ShowExecutedTasksPanel = true;
         CurrentTaskSessionId = string.Empty;
+        CurrentTaskChatTitle = string.Empty;
+        TaskChatEntries = new ObservableCollection<CalendarChatEntry>();
+        TaskChatIsEmpty = false;
+
+        // Return to the executed-tasks list only if the chat was opened from there;
+        // when opened from a day's task card we close back to the calendar instead.
+        ShowExecutedTasksPanel = _taskChatReturnsToExecuted;
+    }
+
+    private void OnCloseExecutedTasks()
+    {
+        ShowExecutedTasksPanel = false;
+        ShowTaskChat = false;
+        CurrentTaskSessionId = string.Empty;
+        CurrentTaskChatTitle = string.Empty;
+        TaskChatEntries = new ObservableCollection<CalendarChatEntry>();
+        TaskChatIsEmpty = false;
+    }
+
+    private void OnShowUpcoming()
+    {
+        ShowUpcomingPanel = true;
+        ShowExecutedTasksPanel = false;
+        ShowTaskChat = false;
+    }
+
+    private void OnBackFromUpcoming()
+    {
+        ShowUpcomingPanel = false;
+    }
+
+    /// <summary>
+    /// Loads the persisted conversation for a task/watch session and projects it into a
+    /// read-only transcript for display inside the Calendar's Task Chat panel.
+    /// </summary>
+    private async Task LoadTaskChatAsync(string sessionId)
+    {
+        AutomatonDebug.Log($"[CalendarVM] LoadTaskChatAsync: Entry - sessionId={sessionId}");
+
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            AutomatonDebug.Log("[CalendarVM] LoadTaskChatAsync: Exit - sessionId is empty");
+            TaskChatIsEmpty = true;
+            return;
+        }
+
+        IsTaskChatLoading = true;
+        TaskChatIsEmpty = false;
+        TaskChatEntries = new ObservableCollection<CalendarChatEntry>();
+
+        try
+        {
+            var persistence = new ConversationPersistenceService(sessionId, _projectId);
+            var state = await persistence.LoadStateAsync();
+
+            if (state == null || state.Messages == null || state.Messages.Count == 0)
+            {
+                AutomatonDebug.Log($"[CalendarVM] LoadTaskChatAsync: No saved messages for sessionId={sessionId}");
+                TaskChatIsEmpty = true;
+                return;
+            }
+
+            AutomatonDebug.Log($"[CalendarVM] LoadTaskChatAsync: Loaded {state.Messages.Count} messages for sessionId={sessionId}");
+            var entries = BuildTranscript(state);
+            TaskChatEntries = new ObservableCollection<CalendarChatEntry>(entries);
+            TaskChatIsEmpty = entries.Count == 0;
+            AutomatonDebug.Log($"[CalendarVM] LoadTaskChatAsync: Exit - rendered {entries.Count} entries");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[CalendarVM] LoadTaskChatAsync failed: {ex}");
+            TaskChatEntries = new ObservableCollection<CalendarChatEntry>
+            {
+                new CalendarChatEntry
+                {
+                    IsSystem = true,
+                    RoleLabel = "Error",
+                    Text = $"Failed to load chat: {ex.Message}"
+                }
+            };
+            TaskChatIsEmpty = false;
+        }
+        finally
+        {
+            IsTaskChatLoading = false;
+        }
+    }
+
+    private static List<CalendarChatEntry> BuildTranscript(Core.Models.ConversationState state)
+    {
+        var entries = new List<CalendarChatEntry>();
+
+        foreach (var message in state.Messages)
+        {
+            if (message == null)
+            {
+                continue;
+            }
+
+            var role = message.Role ?? string.Empty;
+
+            if (role == "system")
+            {
+                continue;
+            }
+
+            if (role == "user")
+            {
+                if (!string.IsNullOrWhiteSpace(message.Content))
+                {
+                    entries.Add(new CalendarChatEntry
+                    {
+                        IsUser = true,
+                        RoleLabel = "You",
+                        Text = message.Content.Trim()
+                    });
+                }
+
+                continue;
+            }
+
+            if (role == "assistant")
+            {
+                if (!string.IsNullOrWhiteSpace(message.Content))
+                {
+                    entries.Add(new CalendarChatEntry
+                    {
+                        IsAssistant = true,
+                        RoleLabel = "Automaton",
+                        Text = message.Content.Trim()
+                    });
+                }
+
+                foreach (var part in message.Parts ?? new List<Core.Interfaces.MessagePart>())
+                {
+                    if (part.Type == "tool" && !string.IsNullOrWhiteSpace(part.Tool))
+                    {
+                        entries.Add(new CalendarChatEntry
+                        {
+                            IsTool = true,
+                            RoleLabel = "Tool",
+                            Text = $"→ {part.Tool}"
+                        });
+                    }
+                }
+
+                continue;
+            }
+
+            if (role == "tool")
+            {
+                var toolName = message.Parts?.FirstOrDefault()?.Tool ?? "tool";
+                var output = message.Content ?? string.Empty;
+                entries.Add(new CalendarChatEntry
+                {
+                    IsTool = true,
+                    RoleLabel = toolName,
+                    Text = Truncate(output.Trim(), 600)
+                });
+            }
+        }
+
+        return entries;
+    }
+
+    private static string Truncate(string value, int max)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length <= max)
+        {
+            return value;
+        }
+
+        return value.Substring(0, max) + "…";
     }
 
     private void UpdateClockAndCountdown()
@@ -433,7 +680,18 @@ public partial class CalendarViewModel : ViewModelBase
         EditorRecurrenceIndex = 0;
         EditorEndAfterText = string.Empty;
         EditorEndDate = null;
+        ClearValidation();
         ShowTaskEditor = true;
+    }
+
+    private void ClearValidation()
+    {
+        TitleInvalid = false;
+        DescriptionInvalid = false;
+        DueDateInvalid = false;
+        DueTimeInvalid = false;
+        HasError = false;
+        ErrorMessage = string.Empty;
     }
 
     private void OnEditTask(CalendarTask? task)
@@ -457,6 +715,7 @@ public partial class CalendarViewModel : ViewModelBase
         EditorEndDate = task.EndDate.HasValue
             ? new DateTimeOffset(task.EndDate.Value)
             : null;
+        ClearValidation();
         ShowTaskEditor = true;
     }
 
@@ -514,19 +773,16 @@ public partial class CalendarViewModel : ViewModelBase
             HasError = false;
             ErrorMessage = string.Empty;
             AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: EditorTitle='{EditorTitle}', EditingTask={EditingTask?.Id}");
-            if (string.IsNullOrWhiteSpace(EditorTitle))
-            {
-                ErrorMessage = "Title is required.";
-                HasError = true;
-                AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: Title is empty, returning");
-                return;
-            }
+            TitleInvalid = string.IsNullOrWhiteSpace(EditorTitle);
+            DescriptionInvalid = string.IsNullOrWhiteSpace(EditorDescription);
+            DueDateInvalid = !EditorDueDate.HasValue;
+            DueTimeInvalid = !EditorDueTime.HasValue;
 
-            if (!EditorDueDate.HasValue)
+            if (TitleInvalid || DescriptionInvalid || DueDateInvalid || DueTimeInvalid)
             {
-                ErrorMessage = "Date is required.";
+                ErrorMessage = "Please complete all required fields (highlighted in red).";
                 HasError = true;
-                AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: DueDate is null, returning");
+                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: validation failed - title={!TitleInvalid}, desc={!DescriptionInvalid}, date={!DueDateInvalid}, time={!DueTimeInvalid}");
                 return;
             }
 

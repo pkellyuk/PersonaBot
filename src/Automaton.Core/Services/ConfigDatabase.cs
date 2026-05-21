@@ -64,6 +64,7 @@ public sealed class ConfigDatabase : IDisposable
         // Create tables
         CreateTables(connection);
         EnsureConversationSchema(connection);
+        EnsureCalendarWatchColumns(connection);
         AutomatonDebug.Log($"ConfigDatabase: Constructor exit - DatabasePath={DatabasePath}");
     }
 
@@ -299,6 +300,21 @@ public sealed class ConfigDatabase : IDisposable
             CREATE INDEX IF NOT EXISTS idx_cal_tasks_status  ON CalendarTasks(Status);
             CREATE INDEX IF NOT EXISTS idx_cal_tasks_duedate ON CalendarTasks(DueDate);
 
+            CREATE TABLE IF NOT EXISTS Inbox (
+                Id              TEXT PRIMARY KEY,
+                SourceSessionId TEXT,
+                SourceTaskId    TEXT,
+                Title           TEXT,
+                Message         TEXT NOT NULL,
+                Options         TEXT,
+                Status          TEXT NOT NULL DEFAULT 'Unread',
+                CreatedAt       TEXT NOT NULL,
+                ReadAt          TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_inbox_status  ON Inbox(Status);
+            CREATE INDEX IF NOT EXISTS idx_inbox_created ON Inbox(CreatedAt);
+
             CREATE TABLE IF NOT EXISTS CalendarTaskOccurrences (
                 TaskId         TEXT NOT NULL,
                 OccurrenceDate TEXT NOT NULL,
@@ -387,6 +403,58 @@ public sealed class ConfigDatabase : IDisposable
 
         EnsureThreadsDreamColumn(connection);
         EnsureDreamSchema(connection);
+    }
+
+    private static void EnsureCalendarWatchColumns(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("ConfigDatabase.EnsureCalendarWatchColumns: Entry");
+
+        var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA table_info(CalendarTasks);";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                existingColumns.Add(reader.GetString(1));
+            }
+        }
+
+        var columnsToAdd = new (string Name, string Definition)[]
+        {
+            ("IsWatch", "INTEGER NOT NULL DEFAULT 0"),
+            ("SourceSessionId", "TEXT"),
+            ("WatchSessionId", "TEXT"),
+            ("Objective", "TEXT"),
+            ("IntervalMinutes", "INTEGER"),
+            ("NotifyCriteria", "TEXT"),
+            ("StopCondition", "TEXT"),
+            ("LastObservation", "TEXT"),
+            ("NextRunAt", "TEXT"),
+            ("LastRunAt", "TEXT"),
+            ("RunCount", "INTEGER NOT NULL DEFAULT 0"),
+            ("LastRunError", "TEXT")
+        };
+
+        foreach (var (name, definition) in columnsToAdd)
+        {
+            if (existingColumns.Contains(name))
+            {
+                continue;
+            }
+
+            using var alterCommand = connection.CreateCommand();
+            alterCommand.CommandText = $"ALTER TABLE CalendarTasks ADD COLUMN {name} {definition};";
+            alterCommand.ExecuteNonQuery();
+            AutomatonDebug.Log($"ConfigDatabase.EnsureCalendarWatchColumns: Added column {name}");
+        }
+
+        using var indexCommand = connection.CreateCommand();
+        indexCommand.CommandText =
+            "CREATE INDEX IF NOT EXISTS idx_cal_tasks_nextrun ON CalendarTasks(IsWatch, NextRunAt);";
+        indexCommand.ExecuteNonQuery();
+
+        AutomatonDebug.Log("ConfigDatabase.EnsureCalendarWatchColumns: Exit");
     }
 
     private static void EnsureThreadsDreamColumn(SqliteConnection connection)

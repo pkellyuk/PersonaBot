@@ -20,6 +20,7 @@ public interface IRemoteConversationService
         Action<string>? onTextDelta = null,
         Action<RemoteConversationStreamEvent>? onStreamEvent = null,
         Func<PermissionRequest, Task>? askPermission = null,
+        string? calendarTaskId = null,
         CancellationToken cancellationToken = default);
 
     void ClearConversation(string stateId);

@@ -79,6 +79,92 @@ public class CalendarTask
 
     [JsonPropertyName("updatedAt")]
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    // ── Watch fields ───────────────────────────────────────────────────
+    // A "watch" is an AI-managed entry that the scheduler fires on an interval,
+    // running a headless check in its own dedicated child conversation and only
+    // alerting the human (via the Inbox) when its notify criteria is met.
+    // These are all null/false/zero for ordinary human calendar tasks.
+
+    /// <summary>
+    /// Marks this entry as an AI-managed watch. The scheduler only fires entries
+    /// where this is true; human tasks are ignored by the scheduler.
+    /// </summary>
+    [JsonPropertyName("isWatch")]
+    public bool IsWatch { get; set; }
+
+    /// <summary>
+    /// The originating chat conversation (stateId) this watch was created from.
+    /// Used by the executing AI to pull deeper context via get_conversation/remember.
+    /// </summary>
+    [JsonPropertyName("sourceSessionId")]
+    public string? SourceSessionId { get; set; }
+
+    /// <summary>
+    /// The dedicated child conversation (stateId, by convention "watch/{taskId}")
+    /// created on first run that this watch's checks execute against. Null until
+    /// the first fire creates it. Never registered in the project thread tree.
+    /// </summary>
+    [JsonPropertyName("watchSessionId")]
+    public string? WatchSessionId { get; set; }
+
+    /// <summary>
+    /// What this watch is trying to accomplish — the instruction the executing AI follows.
+    /// </summary>
+    [JsonPropertyName("objective")]
+    public string? Objective { get; set; }
+
+    /// <summary>
+    /// Fire interval in minutes (e.g. 240 = every 4 hours). Drives NextRunAt for watches,
+    /// superseding the daily/weekly/monthly Recurrence used by human tasks.
+    /// </summary>
+    [JsonPropertyName("intervalMinutes")]
+    public int? IntervalMinutes { get; set; }
+
+    /// <summary>
+    /// Natural-language condition that, when met, should trigger an inbox alert.
+    /// </summary>
+    [JsonPropertyName("notifyCriteria")]
+    public string? NotifyCriteria { get; set; }
+
+    /// <summary>
+    /// Natural-language condition that, when met, should stop the watch (mark complete).
+    /// Set by the AI per-watch from the user's phrasing. EndAfter/EndDate act as optional
+    /// hard guards alongside this.
+    /// </summary>
+    [JsonPropertyName("stopCondition")]
+    public string? StopCondition { get; set; }
+
+    /// <summary>
+    /// AI-maintained snapshot of the last observed state. The basis for change detection:
+    /// each fire compares the current observation against this and updates it.
+    /// </summary>
+    [JsonPropertyName("lastObservation")]
+    public string? LastObservation { get; set; }
+
+    /// <summary>
+    /// When the scheduler should next fire this watch. Null for non-watch tasks.
+    /// </summary>
+    [JsonPropertyName("nextRunAt")]
+    public DateTime? NextRunAt { get; set; }
+
+    /// <summary>
+    /// When this watch last fired.
+    /// </summary>
+    [JsonPropertyName("lastRunAt")]
+    public DateTime? LastRunAt { get; set; }
+
+    /// <summary>
+    /// Number of times this watch has fired.
+    /// </summary>
+    [JsonPropertyName("runCount")]
+    public int RunCount { get; set; }
+
+    /// <summary>
+    /// Error from the most recent fire, if it failed; null on success.
+    /// </summary>
+    [JsonPropertyName("lastRunError")]
+    public string? LastRunError { get; set; }
 }
 
 /// <summary>

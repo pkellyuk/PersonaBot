@@ -48,7 +48,8 @@ public partial class App : Application
             _serviceProvider = ConfigureServices();
             ApplyConfiguredTheme(_serviceProvider.GetRequiredService<AppConfig>());
             StartConnectionServices(_serviceProvider);
-            
+            _serviceProvider.GetRequiredService<CalendarSchedulerService>().Start();
+
             var mainViewModel = _serviceProvider.GetRequiredService<MainWindowViewModel>();
             RegisterInAppExceptionHandlers();
 
@@ -231,6 +232,7 @@ public partial class App : Application
         services.AddSingleton<IToolRegistry, ToolRegistry>();
         services.AddSingleton<BackgroundProcessManager>();
         services.AddSingleton<CalendarService>();
+        services.AddSingleton<InboxService>();
 #if WINDOWS
         services.AddSingleton<IRuntimeWebViewService, DesktopRuntimeWebViewService>();
 #else
@@ -332,6 +334,10 @@ public partial class App : Application
                 return null!;
             }
         });
+        services.AddSingleton<CalendarSchedulerService>(provider =>
+            new CalendarSchedulerService(
+                provider.GetRequiredService<CalendarService>(),
+                provider.GetService<IRemoteConversationService>()));
         services.AddSingleton<IRemoteCommandHandler>(provider =>
             new DefaultRemoteCommandHandler(
                 provider.GetRequiredService<DeviceIdentityService>(),

@@ -90,8 +90,8 @@
                            TextWrapping="Wrap"/>
             </Border>
 
-            <!-- Left panel: Calendar + Upcoming -->
-            <Grid Grid.Column="0" RowDefinitions="Auto,*" Grid.Row="1">
+            <!-- Left panel: Calendar + Upcoming + Watches -->
+            <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto" Grid.Row="1">
                 <!-- Avalonia Calendar control -->
                 <Border Grid.Row="0"
                         Background="{StaticResource BgSecondaryBrush}"
@@ -139,6 +139,88 @@
                                                     <Run Text="{Binding DueDate, StringFormat='{}{0:MMM dd}'}"/>
                                                 </TextBlock>
                                             </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- AI Watches list -->
+                <Border Grid.Row="2"
+                        Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12"
+                        Margin="0,10,0,0"
+                        IsVisible="{Binding Watches.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                    <Grid RowDefinitions="Auto,Auto">
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Active}"
+                                      Width="14" Height="14"
+                                      Foreground="{StaticResource AccentPrimaryBrush}"/>
+                            <TextBlock Text="AI Watches"
+                                       FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding Watches.Count, StringFormat='({0})'}"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+                        <ScrollViewer Grid.Row="1" MaxHeight="220">
+                            <ItemsControl ItemsSource="{Binding Watches}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type models:CalendarTask}">
+                                        <Border Background="{StaticResource BgCardBrush}"
+                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="8,6"
+                                                Margin="0,0,0,4">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <StackPanel Grid.Column="0" Spacing="2">
+                                                    <TextBlock Text="{Binding Title}"
+                                                               FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding Objective}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               MaxLines="2"
+                                                               TextWrapping="Wrap"
+                                                               IsVisible="{Binding Objective, Converter={StaticResource StringNotEmptyConverter}}"/>
+                                                    <TextBlock FontSize="10"
+                                                               Foreground="{StaticResource TextTertiaryBrush}">
+                                                        <Run Text="every"/>
+                                                        <Run Text="{Binding IntervalMinutes}"/>
+                                                        <Run Text="min ·"/>
+                                                        <Run Text="{Binding Status}"/>
+                                                    </TextBlock>
+                                                    <TextBlock FontSize="10"
+                                                               Foreground="{StaticResource TextDim}"
+                                                               IsVisible="{Binding NextRunAt, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                                        <Run Text="next:"/>
+                                                        <Run Text="{Binding NextRunAt, StringFormat='{}{0:MMM dd HH:mm}'}"/>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding LastRunError}"
+                                                               FontSize="10"
+                                                               Foreground="{StaticResource ErrorBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               IsVisible="{Binding LastRunError, Converter={StaticResource StringNotEmptyConverter}}"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="1"
+                                                        Command="{Binding $parent[UserControl].DataContext.OpenWatchSessionCommand}"
+                                                        CommandParameter="{Binding}"
+                                                        Background="Transparent" Padding="4"
+                                                        VerticalAlignment="Top"
+                                                        ToolTip.Tip="Open watch run">
+                                                    <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"
+                                                              Width="13" Height="13"
+                                                              Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                </Button>
+                                            </Grid>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>

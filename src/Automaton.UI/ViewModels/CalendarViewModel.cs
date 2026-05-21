@@ -25,6 +25,9 @@ public partial class CalendarViewModel : ViewModelBase
     private ObservableCollection<CalendarTask> _upcomingTasks = new();
 
     [ObservableProperty]
+    private ObservableCollection<CalendarTask> _watches = new();
+
+    [ObservableProperty]
     private int _totalTasks;
 
     [ObservableProperty]
@@ -91,7 +94,14 @@ public partial class CalendarViewModel : ViewModelBase
 
     public string? ProjectName { get; private set; }
 
+    /// <summary>
+    /// Raised when the user asks to open a watch's execution conversation. The argument is
+    /// the watch's WatchSessionId. Handled by the host.
+    /// </summary>
+    public event Action<string>? OpenWatchSessionRequested;
+
     public ICommand RefreshCommand { get; }
+    public ICommand OpenWatchSessionCommand { get; }
     public ICommand AddTaskCommand { get; }
     public ICommand EditTaskCommand { get; }
     public ICommand DeleteTaskCommand { get; }
@@ -105,6 +115,7 @@ public partial class CalendarViewModel : ViewModelBase
     public CalendarViewModel()
     {
         RefreshCommand = new AsyncRelayCommand(LoadTasksAsync);
+        OpenWatchSessionCommand = new RelayCommand<CalendarTask>(OnOpenWatchSession);
         AddTaskCommand = new RelayCommand(OnAddTask);
         EditTaskCommand = new RelayCommand<CalendarTask>(OnEditTask);
         DeleteTaskCommand = new RelayCommand<CalendarTask>(OnDeleteTask);
@@ -144,6 +155,11 @@ public partial class CalendarViewModel : ViewModelBase
                 DateTime.Today, DateTime.Today.AddDays(30), "pending");
             UpcomingTasks = new ObservableCollection<CalendarTask>(upcoming);
             TotalTasks = TasksForSelectedDate.Count;
+
+            // Load AI watches (global, not date-bound). Filter to watch entries.
+            var allTasks = await _calendarService.ListTasksAsync();
+            Watches = new ObservableCollection<CalendarTask>(
+                allTasks.Where(t => t.IsWatch));
         }
         catch (Exception ex)
         {
@@ -164,6 +180,16 @@ public partial class CalendarViewModel : ViewModelBase
         var tasks = await _calendarService.ListTasksAsync(date, date, "pending");
         TasksForSelectedDate = new ObservableCollection<CalendarTask>(tasks);
         TotalTasks = tasks.Count;
+    }
+
+    private void OnOpenWatchSession(CalendarTask? watch)
+    {
+        if (watch == null || string.IsNullOrWhiteSpace(watch.WatchSessionId))
+        {
+            return;
+        }
+
+        OpenWatchSessionRequested?.Invoke(watch.WatchSessionId);
     }
 
     private void OnAddTask()

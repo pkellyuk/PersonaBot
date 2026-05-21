@@ -74,6 +74,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         Action<string>? onTextDelta = null,
         Action<RemoteConversationStreamEvent>? onStreamEvent = null,
         Func<PermissionRequest, Task>? askPermission = null,
+        string? calendarTaskId = null,
         CancellationToken cancellationToken = default)
     {
         AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Entry - stateId={stateId}, messageLength={userMessage?.Length ?? 0}, streaming={onTextDelta != null}");
@@ -129,6 +130,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
             Directory = state.Directory,
             Worktree = state.Worktree,
             ProjectId = state.ProjectId,
+            CalendarTaskId = calendarTaskId,
             CancellationToken = cancellationToken,
             Messages = state.Messages ?? [],
             AskPermissionCallback = async request =>

@@ -98,6 +98,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private int _suppressNavigationSelection;
     private Timer? _providerReloadDebounceTimer;
     private readonly MenuItemModel _welcomeMenuItem;
+    private readonly MenuItemModel _inboxMenuItem;
     private readonly MenuItemModel _projectsMenuItem;
     private readonly MenuItemModel _devicesMenuItem;
     private readonly string? _localDeviceId;
@@ -464,6 +465,10 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private CalendarViewModel? _calendarViewModel;
 
+    // Inbox ViewModel (workspace-level, single global inbox of AI alerts)
+    [ObservableProperty]
+    private InboxViewModel? _inboxViewModel;
+
     // Files ViewModel (workspace-level)
     [ObservableProperty]
     private FilesViewModel? _filesViewModel;
@@ -751,6 +756,7 @@ public partial class MainWindowViewModel : ViewModelBase
         AutomatonDebug.Log($"[MainWindowViewModel] Constructor: UI SyncContext = {_uiSyncContext?.GetType().Name ?? "null"}");
 
         _welcomeMenuItem = new MenuItemModel("Welcome", UiIcons.AppLogo, "Welcome");
+        _inboxMenuItem = new MenuItemModel("Inbox", UiIcons.Inbox, "Inbox");
         _projectsMenuItem = new MenuItemModel("Projects", UiIcons.Projects, "Projects")
         {
             IsExpanded = true
@@ -762,6 +768,7 @@ public partial class MainWindowViewModel : ViewModelBase
         MenuItems =
         [
             _welcomeMenuItem,
+            _inboxMenuItem,
             _projectsMenuItem,
             _devicesMenuItem,
             new MenuItemModel("Settings", UiIcons.Settings, "Settings")

@@ -146,11 +146,13 @@
         </Border>
 
         <!-- Main content -->
-        <Grid x:Name="MainContentGrid"
-              Grid.Row="1"
-              ColumnDefinitions="320,*"
-              Margin="15"
-              RowDefinitions="Auto,*">
+        <ScrollViewer Grid.Row="1"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <Grid x:Name="MainContentGrid"
+                  ColumnDefinitions="*"
+                  Margin="15"
+                  RowDefinitions="Auto,Auto,Auto">
             <!-- Error banner -->
             <Border Grid.ColumnSpan="2"
                     Background="{StaticResource ErrorBrush}"
@@ -167,7 +169,7 @@
             <!-- Left panel: Calendar + Upcoming + Watches -->
             <Grid x:Name="LeftPanelGrid"
                   Grid.Column="0"
-                  RowDefinitions="Auto,*,Auto,Auto"
+                  RowDefinitions="Auto,Auto,Auto,Auto"
                   Grid.Row="1">
                 <!-- Avalonia Calendar control -->
                 <Border Grid.Row="0"
@@ -340,14 +342,14 @@
 
             <!-- Right panel: Tasks for selected date -->
             <Border x:Name="SelectedDateTasksPanel"
-                    Grid.Column="1"
-                    Grid.Row="1"
+                    Grid.Column="0"
+                    Grid.Row="2"
                     Background="{StaticResource BgSecondaryBrush}"
                     BorderBrush="{StaticResource BorderPrimaryBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="15"
-                    Margin="10,0,0,0">
+                    Margin="0,10,0,0">
                 <Grid RowDefinitions="Auto,*">
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
                         <TextBlock Grid.Column="0"
@@ -512,7 +514,8 @@
                     </ScrollViewer>
                 </Grid>
             </Border>
-        </Grid>
+            </Grid>
+        </ScrollViewer>
 
         <!-- Executed Tasks List Panel -->
         <Border Grid.Row="1"
@@ -776,10 +779,9 @@
                         BorderThickness="1"
                         CornerRadius="8"
                         Padding="24"
-                        Width="620"
                         MaxWidth="720"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center">
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Top">
                 <StackPanel Spacing="12">
                     <TextBlock Text="{Binding EditorDialogTitle}" FontSize="18" FontWeight="Bold"
                                Foreground="{StaticResource TextPrimaryBrush}"/>
@@ -808,15 +810,15 @@
                              AcceptsReturn="True"/>
 
                     <Grid x:Name="EditorDateTimeGrid"
-                          ColumnDefinitions="2*,*"
-                          RowDefinitions="Auto,Auto,Auto,Auto"
-                          ColumnSpacing="16"
+                          ColumnDefinitions="*"
+                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                          ColumnSpacing="0"
                           RowSpacing="8">
                         <TextBlock x:Name="EditorDateLabel"
                                    Grid.Row="0" Grid.Column="0" Text="Date *" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBlock x:Name="EditorTimeLabel"
-                                   Grid.Row="0" Grid.Column="1" Text="Time *" FontSize="12"
+                                   Grid.Row="2" Grid.Column="0" Text="Time *" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <Border x:Name="EditorDatePickerBorder"
                                 Grid.Row="1" Grid.Column="0" BorderThickness="0"
@@ -826,7 +828,7 @@
                                         SelectedDate="{Binding EditorDueDate}"/>
                         </Border>
                         <Border x:Name="EditorTimePickerBorder"
-                                Grid.Row="1" Grid.Column="1" BorderThickness="0"
+                                Grid.Row="3" Grid.Column="0" BorderThickness="0"
                                 Classes.field-invalid="{Binding DueTimeInvalid}">
                             <TimePicker HorizontalAlignment="Stretch"
                                         MinWidth="150"
@@ -834,7 +836,7 @@
                         </Border>
 
                         <CheckBox x:Name="EditorRecurringCheckBox"
-                                  Grid.Row="2" Grid.ColumnSpan="2"
+                                  Grid.Row="4" Grid.ColumnSpan="1"
                                   IsChecked="{Binding EditorIsRecurring}"
                                   Margin="0,4,0,0">
                             <TextBlock Text="Recurring" FontSize="12"
@@ -842,7 +844,7 @@
                         </CheckBox>
 
                         <StackPanel x:Name="EditorRepeatPanel"
-                                    Grid.Row="3"
+                                    Grid.Row="5"
                                     Grid.Column="0"
                                     IsVisible="{Binding EditorIsRecurring}"
                                     Spacing="4">
@@ -867,8 +869,8 @@
                         </StackPanel>
 
                         <StackPanel x:Name="EditorEndPanel"
-                                    Grid.Row="3"
-                                    Grid.Column="1"
+                                    Grid.Row="6"
+                                    Grid.Column="0"
                                     IsVisible="{Binding EditorIsRecurring}"
                                     Spacing="4">
                             <TextBlock Text="End after (times) or End date" FontSize="12"

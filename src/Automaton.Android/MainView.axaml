@@ -322,6 +322,16 @@
                             </ContentControl.ContentTemplate>
                         </ContentControl>
 
+                        <!-- Inbox View -->
+                        <ContentControl Content="{Binding InboxViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Inbox}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:InboxViewModel">
+                                    <views:InboxView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
                         <!-- Projects View -->
                         <ContentControl Content="{Binding ProjectsViewModel}"
                                         IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=Projects}">

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
@@ -512,10 +512,37 @@ public sealed class ConversationSearchService : IDisposable
             }
         }
 
-        var shouldTryLiteralFallback = ftsHits.Count == 0 || ShouldUseLiteralFallback(query);
-        if (ftsHits.Count < maxResults && shouldTryLiteralFallback)
+        // When the AND-connected query returns nothing and the user entered multiple
+        // plain words, retry with OR so terms can match across different message rows.
+        // E.g. "relay ssh password" fails as AND but "relay" OR "ssh" OR "password"
+        // surfaces the conversation that mentions all three across separate messages.
+        if (ftsHits.Count == 0)
         {
-            var remaining = maxResults - ftsHits.Count;
+            var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length > 1)
+            {
+                var orQuery = string.Join(" OR ", tokens.Select(t => $"\"{t.Replace("\"", "")}\""));
+                var orHits = SearchWithFts(db, orQuery, maxResults, projectId, tableName, excludeDreamChats: !dream);
+                foreach (var hit in orHits)
+                {
+                    hit.Source = sourceTag;
+                    if (!accumulator.Any(r => r.ConversationId == hit.ConversationId && r.Source == hit.Source))
+                    {
+                        accumulator.Add(hit);
+                    }
+                }
+
+                if (orHits.Count > 0)
+                {
+                    return; // OR fallback found results, skip literal fallback
+                }
+            }
+        }
+
+        var shouldTryLiteralFallback = ftsHits.Count == 0 || ShouldUseLiteralFallback(query);
+        if (accumulator.Count(r => r.Source == sourceTag) < maxResults && shouldTryLiteralFallback)
+        {
+            var remaining = maxResults - accumulator.Count(r => r.Source == sourceTag);
             var literalHits = SearchWithLiteralSubstring(db, query, remaining, projectId, ftsHits, tableName, excludeDreamChats: !dream);
             foreach (var hit in literalHits)
             {
@@ -694,7 +721,22 @@ public sealed class ConversationSearchService : IDisposable
             return query;
         }
 
-        return $"\"{query.Replace("\"", "")}\"";
+        // Decompose plain queries into individual AND-connected terms.
+        // "relay ssh password" becomes "relay" AND "ssh" AND "password",
+        // which lets FTS5 match terms across rows instead of requiring
+        // an exact phrase in a single row.
+        var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0)
+        {
+            return query;
+        }
+
+        if (tokens.Length == 1)
+        {
+            return $"\"{tokens[0].Replace("\"", "")}\"";
+        }
+
+        return string.Join(" AND ", tokens.Select(t => $"\"{t.Replace("\"", "")}\""));
     }
 
     private static bool ShouldUseLiteralFallback(string query)

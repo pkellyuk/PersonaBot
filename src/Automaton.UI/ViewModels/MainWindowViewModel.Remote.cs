@@ -705,6 +705,21 @@ public partial class MainWindowViewModel
         var key = BuildRemoteBusyKey(sourceDeviceId, stateId);
         _remoteConversationBusyState.TryGetValue(key, out var state);
         AutomatonDebug.Log($"[REMOTE_BUSY_CACHE] TryGetRemoteBusyCache: key={key} -> {(state == null ? "MISS" : $"HIT isProcessing={state.IsProcessing} statusText='{state.StatusText}' updatedAt={state.LastUpdatedAt:O}")}");
+
+        // Safety net: if a busy entry hasn't been refreshed by a streaming chunk or
+        // status envelope in 20s, the host almost certainly dropped its terminal
+        // IsProcessing=false (crash, network blip). Force-clear so the Stop/LLM-busy
+        // UI doesn't stay stuck forever.
+        if (state is { IsProcessing: true } &&
+            DateTimeOffset.UtcNow - state.LastUpdatedAt > TimeSpan.FromSeconds(20))
+        {
+            var age = DateTimeOffset.UtcNow - state.LastUpdatedAt;
+            AutomatonDebug.LogWarning($"[REMOTE_BUSY_CACHE] TryGetRemoteBusyCache: stale busy entry for key={key} (age={age}); treating as idle");
+            var idle = new RemoteConversationBusyState(false, "Chatting", DateTimeOffset.UtcNow);
+            _remoteConversationBusyState[key] = idle;
+            return idle;
+        }
+
         return state;
     }
 
@@ -888,5 +903,49 @@ public partial class MainWindowViewModel
         {
             Interlocked.Exchange(ref _remoteFullRefreshInFlight, 0);
         }
+    }
+
+    private void OnRemoteConversationStopRequested(object? sender, string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[REMOTE_STOP] OnRemoteConversationStopRequested: stateId={stateId}");
+
+        // Find a local (non-remote) session matching this stateId. Only the host
+        // device that's actually generating will have a live CancellationTokenSource.
+        // Spectators will find nothing and no-op.
+        ChatSessionState? hostSession = null;
+        foreach (var session in _chatSessions.Values)
+        {
+            if (session.IsRemoteConversation)
+            {
+                continue;
+            }
+            if (string.Equals(GetConversationStateId(session), stateId, StringComparison.Ordinal))
+            {
+                hostSession = session;
+                break;
+            }
+        }
+
+        if (hostSession == null)
+        {
+            AutomatonDebug.Log($"[REMOTE_STOP] No local session for stateId={stateId}, ignoring (we are not the host)");
+            return;
+        }
+
+        var cts = hostSession.GenerationCancellation;
+        if (cts is null || cts.IsCancellationRequested)
+        {
+            AutomatonDebug.Log($"[REMOTE_STOP] Local session for stateId={stateId} has no active generation, ignoring");
+            return;
+        }
+
+        AutomatonDebug.LogWarning($"[REMOTE_STOP] Cancelling local generation for stateId={stateId} on remote request");
+        hostSession.UserCancellationRequested = true;
+        cts.Cancel();
     }
 }

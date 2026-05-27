@@ -832,6 +832,7 @@ public partial class MainWindowViewModel : ViewModelBase
             remoteSessionService.TreeResponseReceived += OnTreeResponseReceived;
             remoteSessionService.ConversationResponseReceived += OnConversationResponseReceived;
             remoteSessionService.ConversationUpdatedReceived += OnConversationUpdatedReceived;
+            remoteSessionService.ConversationStopRequested += OnRemoteConversationStopRequested;
             remoteSessionService.RemotePermissionRequestReceived += (_, args) =>
                 _ = HandleRemotePermissionRequestAsync(args.SourceDeviceId, args.Body);
             serviceProvider.GetRequiredService<ConnectionRuntimeStatusService>().StatusChanged += OnConnectionRuntimeStatusChanged;

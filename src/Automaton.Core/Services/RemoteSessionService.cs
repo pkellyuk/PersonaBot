@@ -164,6 +164,7 @@ public sealed class RemoteSessionService
     public event EventHandler<string>? OutboundMessageCreated;
     public event EventHandler<RemoteTreeSnapshotEnvelope>? TreeSnapshotReceived;
     public event EventHandler<RemoteConversationUpdatedEnvelope>? ConversationUpdatedReceived;
+    public event EventHandler<string>? ConversationStopRequested;
     
     // Provider share events
     public event EventHandler<ProviderShareEventArgs>? ProviderShareSent;
@@ -708,6 +709,15 @@ public sealed class RemoteSessionService
             ConnectionMessageTypes.ConversationSetPermissionMode,
             identity.DeviceId,
             new ConversationSetPermissionModeBody { StateId = stateId, FullPermissionMode = fullPermissionMode }));
+    }
+
+    public void SendConversationStop(string stateId)
+    {
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ConversationStop,
+            identity.DeviceId,
+            new ConversationStopBody { StateId = stateId }));
     }
 
     public void SendRemotePermissionResponse(string remoteDeviceId, string requestId, bool granted)
@@ -1665,6 +1675,9 @@ public sealed class RemoteSessionService
                 break;
             case ConnectionMessageTypes.ConversationSetPermissionMode:
                 HandleConversationSetPermissionMode(envelope);
+                break;
+            case ConnectionMessageTypes.ConversationStop:
+                HandleConversationStop(envelope);
                 break;
             case ConnectionMessageTypes.GoalAdd:
                 HandleGoalAdd(envelope);
@@ -2709,6 +2722,18 @@ public sealed class RemoteSessionService
                 DateTime.UtcNow);
             SystemEvents.RaiseProjectTreeChanged();
         }
+    }
+
+    private void HandleConversationStop(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<ConversationStopBody>(envelope);
+        if (body == null || string.IsNullOrWhiteSpace(body.StateId))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] HandleConversationStop: stateId={body.StateId} from {envelope.SourceDeviceId}");
+        ConversationStopRequested?.Invoke(this, body.StateId);
     }
 
     private void HandleConversationCompact(ConnectionEnvelope envelope)

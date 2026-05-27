@@ -311,6 +311,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 case ConnectionMessageTypes.ThreadSetAutomation:
                 case ConnectionMessageTypes.ConversationCompact:
                 case ConnectionMessageTypes.ConversationSetPermissionMode:
+                case ConnectionMessageTypes.ConversationStop:
                 case ConnectionMessageTypes.GoalAdd:
                 case ConnectionMessageTypes.GoalUpdate:
                 case ConnectionMessageTypes.GoalDelete:

@@ -43,6 +43,7 @@ public static class ConnectionMessageTypes
     public const string ThreadSetAutomation = "thread_set_automation";
     public const string ConversationCompact = "conversation_compact";
     public const string ConversationSetPermissionMode = "conversation_set_permission_mode";
+    public const string ConversationStop = "conversation_stop";
 
     // Goal operation commands
     public const string GoalAdd = "goal_add";
@@ -438,6 +439,12 @@ public sealed class ThreadSetAutomationBody
 }
 
 public sealed class ConversationCompactBody
+{
+    [JsonPropertyName("stateId")]
+    public string StateId { get; set; } = string.Empty;
+}
+
+public sealed class ConversationStopBody
 {
     [JsonPropertyName("stateId")]
     public string StateId { get; set; } = string.Empty;

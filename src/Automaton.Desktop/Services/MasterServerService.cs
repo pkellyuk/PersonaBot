@@ -283,6 +283,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                     or ConnectionMessageTypes.ThreadSetAutomation
                     or ConnectionMessageTypes.ConversationCompact
                     or ConnectionMessageTypes.ConversationSetPermissionMode
+                    or ConnectionMessageTypes.ConversationStop
                     or ConnectionMessageTypes.GoalAdd
                     or ConnectionMessageTypes.GoalUpdate
                     or ConnectionMessageTypes.GoalDelete

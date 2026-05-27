@@ -596,6 +596,25 @@ public partial class MainWindowViewModel
     }
     private void StopGeneration()
     {
+        // Remote chat: the LLM is running on another device. Send a stop message
+        // addressed by stateId; the host device cancels its own generation CTS
+        // when it receives it. There is no local CTS to cancel here.
+        if (_currentChatSession?.IsRemoteConversation == true)
+        {
+            var remoteStateId = GetConversationStateId(_currentChatSession);
+            if (string.IsNullOrWhiteSpace(remoteStateId))
+            {
+                AutomatonDebug.LogWarning("[REMOTE_STOP] StopGeneration: remote session has no stateId, cannot send stop");
+                return;
+            }
+
+            AutomatonDebug.LogWarning($"[REMOTE_STOP] StopGeneration: sending conversation_stop for stateId={remoteStateId} device={_currentChatSession.RemoteDevice?.DeviceId}");
+            StatusText = "Cancelling...";
+            _currentChatSession.UserCancellationRequested = true;
+            _remoteSessionService.SendConversationStop(remoteStateId);
+            return;
+        }
+
         var generationCancellation = _currentChatSession?.GenerationCancellation ?? _generationCancellation;
         if (generationCancellation is not { IsCancellationRequested: false })
         {

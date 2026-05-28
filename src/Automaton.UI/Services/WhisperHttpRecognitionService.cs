@@ -588,7 +588,7 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService
     public async Task TestServerAsync()
     {
         AutomatonDebug.Log("[WhisperHttp] Testing server with sample audio...");
-        string samplePath = @"C:\Users\developer\dev\whisper.cpp\samples\jfk.wav";
+        string samplePath = @"C:\Users\YourName\dev\whisper.cpp\samples\jfk.wav";
         
         if (File.Exists(samplePath))
         {

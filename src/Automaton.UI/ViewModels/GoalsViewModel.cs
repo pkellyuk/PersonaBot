@@ -270,7 +270,7 @@ public partial class GoalsViewModel : ViewModelBase
         {
             Id = Guid.NewGuid().ToString(),
             Description = "Implement Kanban Board for Goals",
-            WorkingFolder = "C:\\Users\\developer\\dev\\automaton",
+            WorkingFolder = "C:\\Users\\YourName\\dev\\automaton",
             Status = GoalStatus.Active,
             SuccessCriteria = new() { "Create UI", "Create ViewModel", "Add navigation" },
             Milestones = new() 
@@ -291,7 +291,7 @@ public partial class GoalsViewModel : ViewModelBase
         {
             Id = Guid.NewGuid().ToString(),
             Description = "Add Drag and Drop Support",
-            WorkingFolder = "C:\\Users\\developer\\dev\\automaton",
+            WorkingFolder = "C:\\Users\\YourName\\dev\\automaton",
             Status = GoalStatus.Blocked,
             SuccessCriteria = new() { "Drag cards between columns" },
             CreatedAt = DateTime.UtcNow.AddDays(-5),
@@ -302,7 +302,7 @@ public partial class GoalsViewModel : ViewModelBase
         {
             Id = Guid.NewGuid().ToString(),
             Description = "Set up Project Structure",
-            WorkingFolder = "C:\\Users\\developer\\dev\\automaton",
+            WorkingFolder = "C:\\Users\\YourName\\dev\\automaton",
             Status = GoalStatus.Completed,
             SuccessCriteria = new() { "Create folders", "Set up solution" },
             CreatedAt = DateTime.UtcNow.AddDays(-10),

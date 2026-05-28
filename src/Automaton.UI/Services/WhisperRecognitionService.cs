@@ -27,7 +27,7 @@ public class WhisperCliRecognitionService : IVoiceRecognitionService
     public IReadOnlyList<Models.MicrophoneDevice> AvailableDevices { get; } = new List<Models.MicrophoneDevice>();
     
     public WhisperCliRecognitionService(
-        string whisperCliPath = @"C:\Users\developer\dev\whisper.cpp\build\bin\Release\whisper-cli.exe",
+        string whisperCliPath = @"C:\Users\YourName\dev\whisper.cpp\build\bin\Release\whisper-cli.exe",
         string modelPath = @"D:\AI Models\Whisper\ggml-base.en.bin")
     {
         _whisperCliPath = whisperCliPath;

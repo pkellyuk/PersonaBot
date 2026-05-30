@@ -138,13 +138,14 @@ public static class SystemPromptTemplate
         "[OSPATHEXAMPLES][PROJECTCONTEXT]";
 
     public const string AvailablePlaceholders =
-        "[OSVERSION], [OSDETAILS], [OSGUIDANCE], [OSPATHEXAMPLES], [PROJECTCONTEXT], [PROJECTID], [PROJECTNAME], [PROJECTDIRECTORY]";
+        "[OSVERSION], [OSDETAILS], [OSGUIDANCE], [OSPATHEXAMPLES], [PROJECTCONTEXT], [PROJECTID], [PROJECTNAME], [PROJECTDIRECTORY], [DATETIME]";
 
     public static string Resolve(string? template, Project? project = null)
     {
         var resolved = string.IsNullOrWhiteSpace(template) ? Default : template;
 
         return resolved
+            .Replace("[DATETIME]", DateTime.Now.ToString("F"), StringComparison.OrdinalIgnoreCase)
             .Replace("[OSVERSION]", Environment.OSVersion.VersionString, StringComparison.OrdinalIgnoreCase)
             .Replace("[OSDETAILS]", OSUtility.GetOSDetails(), StringComparison.OrdinalIgnoreCase)
             .Replace("[OSGUIDANCE]", OSUtility.GetOSGuidance(), StringComparison.OrdinalIgnoreCase)

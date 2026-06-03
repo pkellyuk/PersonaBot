@@ -1,5 +1,6 @@
-using Automaton.Core.Interfaces;
+﻿using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
+using Automaton.Core.Streaming;
 
 namespace Automaton.Core.Services;
 
@@ -21,6 +22,7 @@ public interface IRemoteConversationService
         Action<RemoteConversationStreamEvent>? onStreamEvent = null,
         Func<PermissionRequest, Task>? askPermission = null,
         string? calendarTaskId = null,
+        RawStreamRecorder? rawStreamRecorder = null,
         CancellationToken cancellationToken = default);
 
     void ClearConversation(string stateId);

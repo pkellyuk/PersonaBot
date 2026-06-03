@@ -75,6 +75,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         Action<RemoteConversationStreamEvent>? onStreamEvent = null,
         Func<PermissionRequest, Task>? askPermission = null,
         string? calendarTaskId = null,
+        RawStreamRecorder? rawStreamRecorder = null,
         CancellationToken cancellationToken = default)
     {
         AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Entry - stateId={stateId}, messageLength={userMessage?.Length ?? 0}, streaming={onTextDelta != null}");
@@ -269,7 +270,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
                             temperature: _llmConfig.Temperature,
                             maxTokens: _llmConfig.MaxTokens,
                             cancellationToken: token,
-                            textDeltaCallback: forwardingTextDelta).ConfigureAwait(false);
+                            textDeltaCallback: forwardingTextDelta,
+                            rawStreamRecorder: rawStreamRecorder).ConfigureAwait(false);
 
                         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] RemoteConversationService GenerateResponseAsync: got response - textLen={response?.Text?.Length ?? 0}, toolCalls={response?.ToolCalls?.Count ?? 0}");
 

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
+using Automaton.Core.Streaming;
 using Microsoft.Data.Sqlite;
 
 namespace Automaton.Core.Services;
@@ -1108,6 +1109,7 @@ public sealed class RemoteSessionService
         Action<string>? onTextDelta,
         Action<RemoteConversationStreamEvent>? onStreamEvent,
         Func<PermissionRequest, Task>? askPermission,
+        RawStreamRecorder? rawStreamRecorder,
         CancellationToken cancellationToken)
     {
         if (_remoteConversationService == null)
@@ -1171,6 +1173,7 @@ public sealed class RemoteSessionService
                     onStreamEvent?.Invoke(streamEvent);
                 },
                 askPermission: askPermission,
+                rawStreamRecorder: rawStreamRecorder,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             return new RemoteCommandResult
@@ -2132,6 +2135,7 @@ public sealed class RemoteSessionService
             {
                 var textChunkSequence = 0;
                 var textSeqLock = new object();
+                var rawStreamRecorder = new RawStreamRecorder();
                 var streamingResult = await ExecuteConversationSendStreamingAsync(
                     body,
                     delta =>
@@ -2181,7 +2185,38 @@ public sealed class RemoteSessionService
                         envelope.Id,
                         request,
                         inputCancellation.Token),
+                    rawStreamRecorder,
                     inputCancellation.Token).ConfigureAwait(false);
+
+                // M3 (XCHAT): after the streaming call returns, replay the
+                // recorded raw SSE lines to the remote as Stream = "raw"
+                // SessionEvents. The remote replay client (M4) consumes this
+                // stream kind and feeds the lines through the shared
+                // OpenAIStreamDecoder + LlmStreamApplier, arriving at
+                // byte-identical state with the owner. The emit happens before
+                // the session status frame so the remote sees raw lines first.
+                if (rawStreamRecorder.Lines.Count > 0)
+                {
+                    var rawChunkSequence = 0;
+                    foreach (var rawLine in rawStreamRecorder.Lines)
+                    {
+                        rawChunkSequence++;
+                        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                            ConnectionMessageTypes.SessionEvent,
+                            identity.DeviceId,
+                            new SessionEventBody
+                            {
+                                Kind = "output",
+                                Stream = "raw",
+                                Chunk = Convert.ToBase64String(Encoding.UTF8.GetBytes(rawLine)),
+                                Seq = NextSequence(envelope.SourceDeviceId),
+                                TextSeq = rawChunkSequence
+                            },
+                            targetDeviceId: envelope.SourceDeviceId,
+                            replyTo: envelope.Id));
+                    }
+                    AutomatonDebug.Log($"[XCHAT-RAW] Emitted {rawStreamRecorder.Lines.Count} raw line(s) to {envelope.SourceDeviceId} for envelope {envelope.Id}");
+                }
 
                 EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
                     ConnectionMessageTypes.SessionEvent,

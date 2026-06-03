@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Threading;
 using Automaton.AI.Interfaces;
 using Automaton.Core.Interfaces;
+using Automaton.Core.Streaming;
 using Microsoft.Extensions.Logging;
 
 namespace Automaton.AI.Providers;
@@ -29,7 +30,8 @@ public class MockProvider : IAIProvider
         double? temperature = null,
         int? maxTokens = null,
         CancellationToken cancellationToken = default,
-        Action<string>? textDeltaCallback = null)
+        Action<string>? textDeltaCallback = null,
+        RawStreamRecorder? rawStreamRecorder = null)
     {
         _logger?.LogInformation("Mock provider generating response for {MessageCount} messages", messages.Count);
 

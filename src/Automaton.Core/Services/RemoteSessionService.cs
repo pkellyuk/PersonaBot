@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using Automaton.AI.Interfaces;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Streaming;
@@ -42,6 +43,13 @@ public sealed class RemoteSessionService
         public AIResponse? RawAiResponse { get; set; }
         public LiveThinkBlockState? RawLiveThinkState { get; set; }
         public bool RawReplayFlushed { get; set; }
+
+        // M4 (XCHAT): per-query capture of text the raw replay PATH would
+        // have emitted, used only for diagnostics. The live `text` stream
+        // remains the sole driver of the UI; the raw replay reconstructs
+        // state but routes its deltas here so we can confirm convergence
+        // without double-rendering the assistant message.
+        public StringBuilder RawEmitted { get; } = new();
 
         // M4: raw stream uses its own TextSeq space (XCHAT §9.4) so a
         // raw line and a text chunk can never collide in the reorder
@@ -496,7 +504,7 @@ public sealed class RemoteSessionService
         if (string.Equals(remoteDeviceId, identity.DeviceId, StringComparison.Ordinal))
         {
             // Local loopback - use streaming
-            return await ExecuteConversationSendStreamingAsync(input, onTextDelta, onStreamEvent, null, cancellationToken).ConfigureAwait(false);
+            return await ExecuteConversationSendStreamingAsync(input, onTextDelta, onStreamEvent, null, null, cancellationToken).ConfigureAwait(false);
         }
 
         // For remote devices, use streaming via SessionEvent chunks
@@ -2361,7 +2369,7 @@ public sealed class RemoteSessionService
 
         if (string.Equals(body.Kind, SessionInputBody.KindConversationSendStreaming, StringComparison.Ordinal))
         {
-            return await ExecuteConversationSendStreamingAsync(body, null, null, null, CancellationToken.None).ConfigureAwait(false);
+            return await ExecuteConversationSendStreamingAsync(body, null, null, null, null, CancellationToken.None).ConfigureAwait(false);
         }
 
         if (string.Equals(body.Kind, SessionInputBody.KindConversationConfigure, StringComparison.Ordinal))
@@ -3502,7 +3510,7 @@ public sealed class RemoteSessionService
                 pendingQuery.RawReasoningBuilder,
                 pendingQuery.RawToolCalls,
                 pendingQuery.RawAiResponse,
-                pendingQuery.OnChunk,
+                delta => pendingQuery.RawEmitted.Append(delta),
                 pendingQuery.RawLiveThinkState);
         }
     }
@@ -3524,7 +3532,8 @@ public sealed class RemoteSessionService
         }
 
         pendingQuery.RawReplayFlushed = true;
-        LlmStreamApplier.FlushPendingReasoningBlock(pendingQuery.RawLiveThinkState, pendingQuery.OnChunk);
+        LlmStreamApplier.FlushPendingReasoningBlock(pendingQuery.RawLiveThinkState, delta => pendingQuery.RawEmitted.Append(delta));
+        AutomatonDebug.Log($"[XCHAT-RAW] Replay reconstructed {pendingQuery.RawEmitted.Length} chars (not emitted to UI; text stream drives display)");
     }
 
     private int NextSequence(string remoteDeviceId)

@@ -3,6 +3,7 @@ using System.Text;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Streaming;
 
 namespace Automaton.AI.Services;
 

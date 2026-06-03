@@ -71,7 +71,8 @@ public class LlamaCppHttpProvider : IAIProvider
         double? temperature = null,
         int? maxTokens = null,
         CancellationToken cancellationToken = default,
-        Action<string>? textDeltaCallback = null)
+        Action<string>? textDeltaCallback = null,
+        RawStreamRecorder? rawStreamRecorder = null)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.GenerateResponseAsync] Entering for model: {model}");
         var gateEntered = false;
@@ -94,7 +95,7 @@ public class LlamaCppHttpProvider : IAIProvider
 
             if (useStreaming)
             {
-                return await ReadStreamingResponseAsync(response, textDeltaCallback!, cancellationToken);
+                return await ReadStreamingResponseAsync(response, textDeltaCallback!, cancellationToken, rawStreamRecorder);
             }
 
             return await ReadNonStreamingResponseAsync(response, textDeltaCallback, cancellationToken);
@@ -491,7 +492,8 @@ public class LlamaCppHttpProvider : IAIProvider
     private async Task<AIResponse> ReadStreamingResponseAsync(
         HttpResponseMessage response,
         Action<string> textDeltaCallback,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RawStreamRecorder? rawStreamRecorder = null)
     {
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream);
@@ -524,6 +526,24 @@ public class LlamaCppHttpProvider : IAIProvider
             if (line == null)
             {
                 break;
+            }
+
+            // M2 (XCHAT): record the raw line for the future replay path. Fire-and-
+            // forget — a recorder failure must never perturb the live decode/apply
+            // stream the user is already seeing. Nulls are excluded by the break
+            // above; the line is the verbatim byte string off the socket, including
+            // blank SSE separators and the `data: [DONE]` terminator.
+            if (rawStreamRecorder != null)
+            {
+                try
+                {
+                    rawStreamRecorder.RecordLine(line);
+                }
+                catch (Exception recorderEx)
+                {
+                    AutomatonDebug.LogWarning($"[XCHAT-RECORDER] RawStreamRecorder.RecordLine failed; continuing without recording further lines this stream. ex={recorderEx.GetType().Name}: {recorderEx.Message}");
+                    rawStreamRecorder = null;
+                }
             }
 
             // This loop is pure IO: it only pulls raw lines off the socket. All wire

@@ -14,6 +14,7 @@ using Automaton.AI.Interfaces;
 using Automaton.AI.Services;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Services;
+using Automaton.Core.Streaming;
 using Microsoft.Extensions.Logging;
 
 namespace Automaton.AI.Providers;
@@ -527,11 +528,12 @@ public class LlamaCppHttpProvider : IAIProvider
 
             // This loop is pure IO: it only pulls raw lines off the socket. All wire
             // decoding (SSE framing, [DONE], JSON -> typed deltas) lives in the pure
-            // OpenAIStreamDecoder, and all side effects (accumulators, the live
-            // `<think>` flush, textDeltaCallback) live in ApplyStreamEvent. Keeping
-            // those three concerns separate is what lets a future remote client replay
-            // a recorded byte buffer through the *same* decoder + apply path and get
-            // byte-identical state — no reconciliation needed. See OpenAIStreamDecoder.
+            // OpenAIStreamDecoder in Automaton.Core.Streaming, and all side effects
+            // (accumulators, the live `<think>` flush, textDeltaCallback) live in
+            // LlmStreamApplier. Keeping those three concerns separate is what lets
+            // a future remote client replay a recorded byte buffer through the
+            // *same* decoder + apply path and get byte-identical state — no
+            // reconciliation needed. See XCHAT.md §3, §7 #4.
             var streamComplete = false;
             foreach (var streamEvent in OpenAIStreamDecoder.DecodeLine(line))
             {
@@ -541,7 +543,7 @@ public class LlamaCppHttpProvider : IAIProvider
                     break;
                 }
 
-                ApplyStreamEvent(
+                LlmStreamApplier.Apply(
                     streamEvent,
                     contentBuilder,
                     reasoningBuilder,
@@ -560,7 +562,7 @@ public class LlamaCppHttpProvider : IAIProvider
         // Stream ended without visible content following the reasoning (e.g. a
         // thinking-only response, or content arrived only as tool calls). Flush
         // the buffered reasoning so the live UI still shows the think block.
-        FlushPendingReasoningBlock(liveThinkState, textDeltaCallback);
+        LlmStreamApplier.FlushPendingReasoningBlock(liveThinkState, textDeltaCallback);
 
         FinalizeStreamingResponse(aiResponse, contentBuilder, reasoningBuilder, toolCalls);
 
@@ -573,248 +575,25 @@ public class LlamaCppHttpProvider : IAIProvider
         return aiResponse;
     }
 
-    /// Buffers per-stream reasoning deltas so they can be emitted to the live UI
-    /// as a single trimmed block matching what AppendThinkBlock produces on
-    /// transcript reload. Per-delta emit doesn't work because the reload path
-    /// trims the whole concatenated reasoning string once, while live deltas
-    /// retain leading/trailing/internal whitespace as the model sent them.
-    /// The byte-level mismatch is enough to fail AreCompatibleRemoteMessages.
-    private sealed class LiveThinkBlockState
-    {
-        public StringBuilder PendingReasoning { get; } = new();
-        public bool BlockEmitted { get; set; }
-
-        public bool HasUnflushedReasoning => PendingReasoning.Length > 0;
-    }
-
-    private static void FlushPendingReasoningBlock(LiveThinkBlockState state, Action<string>? textDeltaCallback)
-    {
-        if (state == null || textDeltaCallback == null)
-        {
-            return;
-        }
-
-        if (!state.HasUnflushedReasoning)
-        {
-            return;
-        }
-
-        var trimmed = state.PendingReasoning.ToString().Trim();
-        state.PendingReasoning.Clear();
-
-        if (trimmed.Length == 0)
-        {
-            return;
-        }
-
-        textDeltaCallback($"<think>{Environment.NewLine}{trimmed}{Environment.NewLine}</think>{Environment.NewLine}{Environment.NewLine}");
-        state.BlockEmitted = true;
-    }
-
     // ========================================================================
     // Wire decode (pure) vs. apply (side effects)
     //
     // The streaming pipeline is split into three concerns so the remote "replay
     // a recorded byte buffer through the same decoder" design is reachable:
     //   1. IO            — ReadStreamingResponseAsync's loop reads raw lines.
-    //   2. Decode (pure) — OpenAIStreamDecoder turns a raw SSE line into typed
-    //                      LlmStreamEvents. No socket, no callbacks, no mutable
-    //                      accumulators. Same bytes in => same events out.
-    //   3. Apply         — ApplyStreamEvent folds events into the accumulators and
-    //                      drives the live `<think>` flush + textDeltaCallback.
+    //   2. Decode (pure) — OpenAIStreamDecoder (Automaton.Core.Streaming) turns
+    //                      a raw SSE line into typed LlmStreamEvents. No socket,
+    //                      no callbacks, no mutable accumulators. Same bytes in
+    //                      => same events out.
+    //   3. Apply         — LlmStreamApplier (Automaton.Core.Streaming) folds
+    //                      events into the accumulators and drives the live
+    //                      `<think>` flush + textDeltaCallback.
     //
     // A future remote client can record the raw response bytes, then feed them
-    // back through OpenAIStreamDecoder + ApplyStreamEvent and arrive at byte-
+    // back through OpenAIStreamDecoder + LlmStreamApplier and arrive at byte-
     // identical state as the owner — which is what removes the need for the
-    // transcript reconciliation layer entirely.
+    // transcript reconciliation layer entirely. See XCHAT.md §3, §7 #4.
     // ========================================================================
-
-    /// One semantic event decoded from the LLM wire stream. Deliberately free of
-    /// any wire/JSON detail so the apply step (and a future replay client) depends
-    /// only on meaning, not on the OpenAI SSE shape.
-    private abstract record LlmStreamEvent;
-
-    private sealed record FinishEvent(string Reason) : LlmStreamEvent;
-
-    private sealed record ReasoningDeltaEvent(string Text) : LlmStreamEvent;
-
-    private sealed record ContentDeltaEvent(string Text) : LlmStreamEvent;
-
-    private sealed record ToolCallDeltaEvent(int Index, string? Id, string? Type, string? Name, string? ArgumentsFragment) : LlmStreamEvent;
-
-    private sealed record UsageEvent(int PromptTokens, int CompletionTokens, int TotalTokens) : LlmStreamEvent;
-
-    /// Terminal marker for the `data: [DONE]` sentinel. Signals the IO loop to stop;
-    /// carries no state.
-    private sealed record StreamDoneEvent : LlmStreamEvent;
-
-    /// Pure decoder: raw SSE line -> ordered semantic events. No IO, no side
-    /// effects, no mutable state. The event ordering within a chunk (finish,
-    /// reasoning, content, tool calls, usage) is fixed and mirrors the original
-    /// inline processing so apply produces identical results.
-    private static class OpenAIStreamDecoder
-    {
-        public static IReadOnlyList<LlmStreamEvent> DecodeLine(string? rawLine)
-        {
-            if (string.IsNullOrWhiteSpace(rawLine) || !rawLine.StartsWith("data:", StringComparison.Ordinal))
-            {
-                return Array.Empty<LlmStreamEvent>();
-            }
-
-            var payload = rawLine["data:".Length..].Trim();
-            if (payload == "[DONE]")
-            {
-                return new LlmStreamEvent[] { new StreamDoneEvent() };
-            }
-
-            var chunk = JsonSerializer.Deserialize<OpenAIStreamChunk>(payload);
-            if (chunk == null)
-            {
-                return Array.Empty<LlmStreamEvent>();
-            }
-
-            return DecodeChunk(chunk);
-        }
-
-        private static IReadOnlyList<LlmStreamEvent> DecodeChunk(OpenAIStreamChunk chunk)
-        {
-            var choice = chunk.Choices?.FirstOrDefault();
-            if (choice == null)
-            {
-                return Array.Empty<LlmStreamEvent>();
-            }
-
-            var events = new List<LlmStreamEvent>();
-
-            if (!string.IsNullOrEmpty(choice.FinishReason))
-            {
-                events.Add(new FinishEvent(choice.FinishReason));
-            }
-
-            var reasoningDelta = choice.Delta?.ReasoningContent ?? choice.Delta?.Reasoning;
-            if (!string.IsNullOrEmpty(reasoningDelta))
-            {
-                events.Add(new ReasoningDeltaEvent(reasoningDelta));
-            }
-
-            // Emit even whitespace-only content; the apply step decides whether to
-            // swallow it (see the stray-whitespace handling there).
-            var contentDelta = choice.Delta?.Content;
-            if (!string.IsNullOrEmpty(contentDelta))
-            {
-                events.Add(new ContentDeltaEvent(contentDelta));
-            }
-
-            if (choice.Delta?.ToolCalls != null)
-            {
-                foreach (var toolCallDelta in choice.Delta.ToolCalls)
-                {
-                    events.Add(new ToolCallDeltaEvent(
-                        toolCallDelta.Index ?? 0,
-                        toolCallDelta.Id,
-                        toolCallDelta.Type,
-                        toolCallDelta.Function?.Name,
-                        toolCallDelta.Function?.Arguments));
-                }
-            }
-
-            if (chunk.Usage != null)
-            {
-                events.Add(new UsageEvent(
-                    chunk.Usage.PromptTokens,
-                    chunk.Usage.CompletionTokens,
-                    chunk.Usage.TotalTokens));
-            }
-
-            return events;
-        }
-    }
-
-    /// Folds one decoded event into the streaming accumulators and drives the live
-    /// UI side effects. This is the only place in the streaming path that mutates
-    /// state or calls back into the UI.
-    private static void ApplyStreamEvent(
-        LlmStreamEvent streamEvent,
-        StringBuilder contentBuilder,
-        StringBuilder reasoningBuilder,
-        Dictionary<int, StreamingToolCallBuilder> toolCalls,
-        AIResponse aiResponse,
-        Action<string>? textDeltaCallback,
-        LiveThinkBlockState liveThinkState)
-    {
-        switch (streamEvent)
-        {
-            case FinishEvent finish:
-                aiResponse.FinishReason = finish.Reason;
-                break;
-
-            case ReasoningDeltaEvent reasoning:
-                // Out-of-band reasoning is delivered separately from text content.
-                // It is buffered (not emitted per-delta) so the live UI can later
-                // flush a single `<think>...</think>` block that matches what
-                // AppendAssistantMessageContent reconstructs from Parts.reasoning on
-                // reload — per-delta emit would diverge on whitespace and break the
-                // prefix check.
-                reasoningBuilder.Append(reasoning.Text);
-                if (textDeltaCallback != null)
-                {
-                    if (!liveThinkState.BlockEmitted)
-                    {
-                        liveThinkState.PendingReasoning.Append(reasoning.Text);
-                    }
-                    else
-                    {
-                        // Reasoning arrived AFTER content already started streaming, so
-                        // the live `<think>` block is already closed and can't take it.
-                        // It still lands in aiResponse.Reasoning, so reload reconstructs
-                        // a block containing both early and late reasoning that diverges
-                        // from the live UI. Logged so we know if this actually fires; the
-                        // real fix is splitting persisted reasoning into multiple
-                        // Parts.reasoning entries (one per contiguous batch).
-                        AutomatonDebug.LogWarning($"[REASONORDER] Late reasoning delta after content started: deltaLen={reasoning.Text.Length}, totalReasoningLen={reasoningBuilder.Length}, contentLen={contentBuilder.Length}. Live UI will not show this; reload will.");
-                    }
-                }
-                break;
-
-            case ContentDeltaEvent content:
-                // Some models emit a stray whitespace delta (e.g. a lone "\n") between
-                // the reasoning stream and the tool-call/visible-text stream. Flushing
-                // the reasoning block on that whitespace would close the live `<think>`
-                // block *before reasoning finished streaming*, producing a truncated
-                // block; the full reasoning then reappears as a second block on reload
-                // (the duplicated/truncated `<think>` bug). So while reasoning is still
-                // streaming, swallow whitespace-only deltas instead of flushing.
-                var isStrayWhitespaceBeforeReasoningFlush =
-                    liveThinkState.HasUnflushedReasoning && string.IsNullOrWhiteSpace(content.Text);
-                if (!isStrayWhitespaceBeforeReasoningFlush)
-                {
-                    // Flush any buffered reasoning as a single trimmed `<think>...</think>`
-                    // block before the visible content begins. Matches reload exactly.
-                    FlushPendingReasoningBlock(liveThinkState, textDeltaCallback);
-                    contentBuilder.Append(content.Text);
-                    textDeltaCallback?.Invoke(content.Text);
-                }
-                break;
-
-            case ToolCallDeltaEvent toolCall:
-                if (!toolCalls.TryGetValue(toolCall.Index, out var builder))
-                {
-                    builder = new StreamingToolCallBuilder();
-                    toolCalls[toolCall.Index] = builder;
-                }
-                builder.Apply(toolCall.Id, toolCall.Type, toolCall.Name, toolCall.ArgumentsFragment);
-                break;
-
-            case UsageEvent usage:
-                aiResponse.Usage = new AIUsage
-                {
-                    InputTokens = usage.PromptTokens,
-                    OutputTokens = usage.CompletionTokens,
-                    TotalTokens = usage.TotalTokens
-                };
-                break;
-        }
-    }
 
     private static void FinalizeStreamingResponse(
         AIResponse aiResponse,
@@ -1369,39 +1148,6 @@ public class LlamaCppHttpProvider : IAIProvider
         public string? FinishReason { get; set; }
     }
 
-    private class OpenAIStreamChunk
-    {
-        [JsonPropertyName("choices")]
-        public List<OpenAIStreamChoice>? Choices { get; set; }
-
-        [JsonPropertyName("usage")]
-        public OpenAIUsage? Usage { get; set; }
-    }
-
-    private class OpenAIStreamChoice
-    {
-        [JsonPropertyName("delta")]
-        public OpenAIStreamDelta? Delta { get; set; }
-
-        [JsonPropertyName("finish_reason")]
-        public string? FinishReason { get; set; }
-    }
-
-    private class OpenAIStreamDelta
-    {
-        [JsonPropertyName("content")]
-        public string? Content { get; set; }
-
-        [JsonPropertyName("reasoning")]
-        public string? Reasoning { get; set; }
-
-        [JsonPropertyName("reasoning_content")]
-        public string? ReasoningContent { get; set; }
-
-        [JsonPropertyName("tool_calls")]
-        public List<OpenAIToolCallDelta>? ToolCalls { get; set; }
-    }
-
     private class OpenAIMessage
     {
         [JsonPropertyName("role")]
@@ -1435,21 +1181,6 @@ public class LlamaCppHttpProvider : IAIProvider
         public OpenAIFunctionCall? Function { get; set; }
     }
 
-    private class OpenAIToolCallDelta
-    {
-        [JsonPropertyName("index")]
-        public int? Index { get; set; }
-
-        [JsonPropertyName("id")]
-        public string? Id { get; set; }
-
-        [JsonPropertyName("type")]
-        public string? Type { get; set; }
-
-        [JsonPropertyName("function")]
-        public OpenAIFunctionCallDelta? Function { get; set; }
-    }
-
     private class OpenAIFunctionCall
     {
         [JsonPropertyName("name")]
@@ -1457,77 +1188,6 @@ public class LlamaCppHttpProvider : IAIProvider
 
         [JsonPropertyName("arguments")]
         public JsonElement? Arguments { get; set; }
-    }
-
-    private class OpenAIFunctionCallDelta
-    {
-        [JsonPropertyName("name")]
-        public string? Name { get; set; }
-
-        [JsonPropertyName("arguments")]
-        public string? Arguments { get; set; }
-    }
-
-    private class OpenAIUsage
-    {
-        [JsonPropertyName("prompt_tokens")]
-        public int PromptTokens { get; set; }
-
-        [JsonPropertyName("completion_tokens")]
-        public int CompletionTokens { get; set; }
-
-        [JsonPropertyName("total_tokens")]
-        public int TotalTokens { get; set; }
-    }
-
-    private sealed class StreamingToolCallBuilder
-    {
-        private readonly StringBuilder _arguments = new();
-
-        public string? Id { get; private set; }
-
-        public string? Type { get; private set; }
-
-        public string? Name { get; private set; }
-
-        public void Apply(string? id, string? type, string? name, string? argumentsFragment)
-        {
-            if (!string.IsNullOrWhiteSpace(id))
-            {
-                Id = id;
-            }
-
-            if (!string.IsNullOrWhiteSpace(type))
-            {
-                Type = type;
-            }
-
-            if (!string.IsNullOrWhiteSpace(name))
-            {
-                Name = name;
-            }
-
-            if (!string.IsNullOrEmpty(argumentsFragment))
-            {
-                _arguments.Append(argumentsFragment);
-            }
-        }
-
-        public ToolCallRequest? ToToolCallRequest()
-        {
-            if (string.IsNullOrWhiteSpace(Name))
-            {
-                return null;
-            }
-
-            var arguments = _arguments.Length == 0 ? "{}" : _arguments.ToString();
-            return new ToolCallRequest
-            {
-                Id = string.IsNullOrWhiteSpace(Id) ? Guid.NewGuid().ToString("N") : Id,
-                Tool = Name,
-                Arguments = arguments
-            };
-        }
     }
 }
 

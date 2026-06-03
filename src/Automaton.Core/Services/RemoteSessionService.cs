@@ -22,7 +22,7 @@ public sealed class RemoteSessionService
         public bool IsStreaming { get; init; }
         public List<string> StreamingChunks { get; init; } = [];
         public bool StreamingCompleted { get; set; }
-        
+
         // Sequence tracking for deduplication and ordering
         public int LastReceivedSeq { get; set; } = -1;
         public HashSet<int> ProcessedSequences { get; } = [];
@@ -30,6 +30,25 @@ public sealed class RemoteSessionService
         // Out-of-order chunks waiting for the gap before them to be filled.
         // Keyed by sequence number; value is the decoded chunk text.
         public SortedDictionary<int, string> PendingOutOfOrderChunks { get; } = [];
+
+        // M4 (XCHAT): raw-stream replay state. Lazily initialised when the
+        // first Stream = "raw" line arrives for this query, so streams that
+        // only get decoded text don't pay the allocation cost. Used by the
+        // DeliverRawLineChunk -> OpenAIStreamDecoder -> LlmStreamApplier
+        // pipeline that mirrors the owner's IO loop on the remote side.
+        public StringBuilder? RawContentBuilder { get; set; }
+        public StringBuilder? RawReasoningBuilder { get; set; }
+        public Dictionary<int, StreamingToolCallBuilder>? RawToolCalls { get; set; }
+        public AIResponse? RawAiResponse { get; set; }
+        public LiveThinkBlockState? RawLiveThinkState { get; set; }
+        public bool RawReplayFlushed { get; set; }
+
+        // M4: raw stream uses its own TextSeq space (XCHAT §9.4) so a
+        // raw line and a text chunk can never collide in the reorder
+        // buffer. Same dedup / out-of-order shape as the text path.
+        public int LastReceivedRawSeq { get; set; } = -1;
+        public HashSet<int> RawProcessedSequences { get; } = [];
+        public SortedDictionary<int, string> PendingRawOutOfOrderChunks { get; } = [];
     }
 
     private readonly object _lock = new();
@@ -2460,6 +2479,14 @@ public sealed class RemoteSessionService
                             AutomatonDebug.LogWarning($"[STREAMORDER] Stream completed with {pendingQuery.PendingOutOfOrderChunks.Count} chunks still buffered (gap never filled); transcript reconcile will recover content. lastReceived={pendingQuery.LastReceivedSeq} bufferedSeqs=[{string.Join(",", pendingQuery.PendingOutOfOrderChunks.Keys)}]");
                             pendingQuery.PendingOutOfOrderChunks.Clear();
                         }
+                        // M4 (XCHAT): flush the raw replay on stream end. This
+                        // is the analog of the owner's post-loop
+                        // FlushPendingReasoningBlock call — it emits a single
+                        // trimmed <think>...</think> block to the OnChunk
+                        // callback for any reasoning that didn't get a
+                        // following content delta, matching what reload
+                        // reconstruction would produce.
+                        FlushRawReplay(pendingQuery);
                     }
                 }
             }
@@ -2511,6 +2538,39 @@ public sealed class RemoteSessionService
                 catch (Exception ex)
                 {
                     AutomatonDebug.LogError($"[RemoteSessionService] Error decoding base64 chunk in OnChunk callback: {ex.Message}");
+                }
+            }
+
+            // M4 (XCHAT): raw stream replay. When the owner ships the raw
+            // SSE bytes (M3), the remote replays them through the same pure
+            // decoder + isolated apply pipeline the owner ran, producing the
+            // same text-delta stream that the decoded-text path would have.
+            // The raw stream uses its own TextSeq space (§9.4), so the
+            // order/dedup buffer is separate from the text path. Per the
+            // rollout shape decision in §9.2, both raw and text may arrive
+            // for the same query during the rollout window; we replay both
+            // into the same OnChunk callback. In practice only one will
+            // arrive per stream — owners running a new build emit raw,
+            // owners running an old build emit text. The two paths converge
+            // to the same text-delta stream, so replaying both is harmless
+            // if it does happen (the OnChunk consumer on the UI side
+            // dedupes by content equality).
+            if (pendingQuery.IsStreaming &&
+                pendingQuery.OnChunk != null &&
+                string.Equals(body.Kind, "output", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(body.Stream, "raw", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrEmpty(body.Chunk))
+            {
+                try
+                {
+                    var usingTextSeq = body.TextSeq >= 0;
+                    var orderingSeq = usingTextSeq ? body.TextSeq : body.Seq;
+                    var expectedFirstSeq = usingTextSeq ? 1 : -1;
+                    DeliverRawLineChunk(pendingQuery, orderingSeq, body.Chunk, expectedFirstSeq);
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"[XCHAT-RAW] Error decoding base64 raw line in DeliverRawLineChunk: {ex.Message}");
                 }
             }
 
@@ -3289,6 +3349,182 @@ public sealed class RemoteSessionService
         }
 
         AutomatonDebug.Log($"[STREAMORDER] DeliverStreamingChunk: Exit lastReceived={lastReadySeq} buffered={bufferedAfter}");
+    }
+
+    /// <summary>
+    /// M4 (XCHAT): receive a single raw SSE line from the owner and replay
+    /// it through the same pure-decode + isolated-apply pipeline the owner
+    /// ran. Mirrors the shape of <see cref="DeliverStreamingChunk"/> (dedup
+    /// via <c>RawProcessedSequences</c>, reorder via
+    /// <c>PendingRawOutOfOrderChunks</c>) but the "ready" items are SSE
+    /// lines fed through <see cref="OpenAIStreamDecoder.DecodeLine"/> +
+    /// <see cref="LlmStreamApplier.Apply"/>, with the same
+    /// <c>pendingQuery.OnChunk</c> callback as the text path. The remote UI
+    /// sees a byte-identical text-delta stream as the owner, just produced
+    /// by replaying raw bytes rather than the already-decoded deltas.
+    /// </summary>
+    private void DeliverRawLineChunk(PendingRemoteQuery pendingQuery, int seq, string base64Line, int expectedFirstSeq)
+    {
+        if (pendingQuery == null)
+        {
+            AutomatonDebug.LogWarning("[XCHAT-RAW] DeliverRawLineChunk: pendingQuery is null, skipping");
+            return;
+        }
+
+        if (string.IsNullOrEmpty(base64Line))
+        {
+            AutomatonDebug.LogWarning($"[XCHAT-RAW] DeliverRawLineChunk: empty raw line for seq={seq}, skipping");
+            return;
+        }
+
+        var decodedLine = Encoding.UTF8.GetString(Convert.FromBase64String(base64Line));
+
+        if (seq < 0)
+        {
+            // Legacy/unspecified seq: deliver immediately.
+            AutomatonDebug.LogWarning($"[XCHAT-RAW] DeliverRawLineChunk: legacy raw line without TextSeq, delivering immediately, length={decodedLine.Length}");
+            ReplayRawLine(pendingQuery, decodedLine);
+            return;
+        }
+
+        List<string> readyLines;
+        int firstReadySeq;
+        int lastReadySeq;
+        int bufferedAfter;
+
+        lock (pendingQuery)
+        {
+            if (pendingQuery.RawProcessedSequences.Contains(seq))
+            {
+                AutomatonDebug.LogWarning($"[XCHAT-RAW] Duplicate raw line ignored: seq={seq}, last={pendingQuery.LastReceivedRawSeq}, processedCount={pendingQuery.RawProcessedSequences.Count}");
+                return;
+            }
+
+            int expectedNext;
+            if (pendingQuery.LastReceivedRawSeq < 0)
+            {
+                if (expectedFirstSeq < 0)
+                {
+                    expectedNext = seq;
+                }
+                else
+                {
+                    expectedNext = expectedFirstSeq;
+                }
+            }
+            else
+            {
+                expectedNext = pendingQuery.LastReceivedRawSeq + 1;
+            }
+
+            if (seq < expectedNext)
+            {
+                AutomatonDebug.LogWarning($"[XCHAT-RAW] Stale raw line ignored: seq={seq}, expectedNext={expectedNext}, last={pendingQuery.LastReceivedRawSeq}");
+                return;
+            }
+
+            if (seq > expectedNext)
+            {
+                if (pendingQuery.PendingRawOutOfOrderChunks.ContainsKey(seq))
+                {
+                    AutomatonDebug.LogWarning($"[XCHAT-RAW] Out-of-order raw line already buffered, ignoring duplicate: seq={seq}");
+                    return;
+                }
+
+                pendingQuery.PendingRawOutOfOrderChunks[seq] = decodedLine;
+                AutomatonDebug.LogWarning($"[XCHAT-RAW] Buffering out-of-order raw line: seq={seq}, expectedNext={expectedNext}, missing={seq - expectedNext}, bufferedCount={pendingQuery.PendingRawOutOfOrderChunks.Count}");
+                return;
+            }
+
+            readyLines = new List<string> { decodedLine };
+            firstReadySeq = seq;
+            pendingQuery.RawProcessedSequences.Add(seq);
+            pendingQuery.LastReceivedRawSeq = seq;
+
+            while (pendingQuery.PendingRawOutOfOrderChunks.TryGetValue(pendingQuery.LastReceivedRawSeq + 1, out var nextLine))
+            {
+                var nextSeq = pendingQuery.LastReceivedRawSeq + 1;
+                pendingQuery.PendingRawOutOfOrderChunks.Remove(nextSeq);
+                readyLines.Add(nextLine);
+                pendingQuery.RawProcessedSequences.Add(nextSeq);
+                pendingQuery.LastReceivedRawSeq = nextSeq;
+            }
+
+            lastReadySeq = pendingQuery.LastReceivedRawSeq;
+            bufferedAfter = pendingQuery.PendingRawOutOfOrderChunks.Count;
+        }
+
+        AutomatonDebug.Log($"[XCHAT-RAW] Replaying {readyLines.Count} contiguous raw line(s): seqRange={firstReadySeq}..{lastReadySeq}, bufferedRemaining={bufferedAfter}");
+
+        for (var i = 0; i < readyLines.Count; i++)
+        {
+            try
+            {
+                ReplayRawLine(pendingQuery, readyLines[i]);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[XCHAT-RAW] ReplayRawLine threw for seq={firstReadySeq + i}: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// M4 (XCHAT): run one raw SSE line through the shared decoder + apply
+    /// pipeline. Lazily allocates the per-stream replay state on the first
+    /// call so streams that only get decoded text don't pay the cost.
+    /// </summary>
+    private void ReplayRawLine(PendingRemoteQuery pendingQuery, string rawLine)
+    {
+        if (pendingQuery.RawContentBuilder == null)
+        {
+            pendingQuery.RawContentBuilder = new StringBuilder();
+            pendingQuery.RawReasoningBuilder = new StringBuilder();
+            pendingQuery.RawToolCalls = new Dictionary<int, StreamingToolCallBuilder>();
+            pendingQuery.RawAiResponse = new AIResponse();
+            pendingQuery.RawLiveThinkState = new LiveThinkBlockState();
+            pendingQuery.RawReplayFlushed = false;
+            AutomatonDebug.Log("[XCHAT-RAW] Initialised raw replay state for new stream");
+        }
+
+        foreach (var streamEvent in OpenAIStreamDecoder.DecodeLine(rawLine))
+        {
+            // StreamDoneEvent is the IO-loop stop signal in the owner; on the
+            // remote replay side there is no IO loop, so we just drop it.
+            if (streamEvent is StreamDoneEvent)
+            {
+                continue;
+            }
+
+            LlmStreamApplier.Apply(
+                streamEvent,
+                pendingQuery.RawContentBuilder,
+                pendingQuery.RawReasoningBuilder,
+                pendingQuery.RawToolCalls,
+                pendingQuery.RawAiResponse,
+                pendingQuery.OnChunk,
+                pendingQuery.RawLiveThinkState);
+        }
+    }
+
+    /// <summary>
+    /// M4 (XCHAT): flush any pending reasoning on stream end, mirroring the
+    /// owner's post-loop <c>FlushPendingReasoningBlock</c> call.
+    /// </summary>
+    private void FlushRawReplay(PendingRemoteQuery pendingQuery)
+    {
+        if (pendingQuery.RawLiveThinkState == null)
+        {
+            return;
+        }
+
+        if (pendingQuery.RawReplayFlushed)
+        {
+            return;
+        }
+
+        pendingQuery.RawReplayFlushed = true;
+        LlmStreamApplier.FlushPendingReasoningBlock(pendingQuery.RawLiveThinkState, pendingQuery.OnChunk);
     }
 
     private int NextSequence(string remoteDeviceId)

@@ -1436,6 +1436,7 @@ public partial class MainWindowViewModel
                     else
                     {
                         AutomatonDebug.Log($"[REMOTECHAT] ApplyRemoteTranscriptToSession: preserved merge failed; replacing messages (sessionKey={session.Key}, incomingCount={preparedTranscript.UiMessages.Count}, existingCount={session.Messages.Count})");
+                        LogReconcileFallbackCause(session, preparedTranscript.UiMessages);
                         BeginSyncNotificationDialog();
                         var messagesToApply = preparedTranscript.UiMessages;
                         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -1748,6 +1749,67 @@ public partial class MainWindowViewModel
 
             AutomatonDebug.LogWarning(
                 $"[MERGECMP] reject: {branch} kind={existingMessage.Kind} existing.MessageIndex={existingMessage.MessageIndex} incoming.MessageIndex={incomingMessage.MessageIndex} existing.Len={existingNorm.Length} incoming.Len={incomingNorm.Length} firstDiff={firstDiff} existing@diff='{existingWindow}' incoming@diff='{incomingWindow}' existing.tail='{existingTail}' incoming.tail='{incomingTail}'");
+        }
+
+        /// Emits a single decisive `[RECONCILE]` line at the point we fall back to
+        /// ReplaceAll (the "Reconciling conversation with server..." overlay). The
+        /// per-window `[MERGECMP] reject` lines are noisy — FindCompatibleRemoteMessageWindow
+        /// logs a reject for every candidate alignment it probes — so they don't
+        /// tell you which divergence actually forced the rebuild. This re-runs the
+        /// same compatibility logic against the latest (most-likely) alignment and
+        /// reports the first message that genuinely diverges, so the cause is
+        /// greppable as a single line in the syslog overlay.
+        private static void LogReconcileFallbackCause(ChatSessionState session, IReadOnlyList<ChatMessage> incomingMessages)
+        {
+            var existing = session.Messages;
+            if (incomingMessages.Count < existing.Count)
+            {
+                AutomatonDebug.LogWarning(
+                    $"[RECONCILE] fallback ReplaceAll cause=SHORTER_TRANSCRIPT existingCount={existing.Count} incomingCount={incomingMessages.Count} sessionKey={session.Key}");
+                return;
+            }
+
+            // Align existing onto the tail of incoming — the same window the merge
+            // would prefer (FindCompatibleRemoteMessageWindow probes latest first).
+            var startIndex = incomingMessages.Count - existing.Count;
+            for (var i = 0; i < existing.Count; i++)
+            {
+                var e = existing[i];
+                var inc = incomingMessages[startIndex + i];
+
+                if (e.Kind != inc.Kind)
+                {
+                    AutomatonDebug.LogWarning(
+                        $"[RECONCILE] fallback ReplaceAll cause=KIND_MISMATCH atMessage={i} existing.Kind={e.Kind} incoming.Kind={inc.Kind} existingCount={existing.Count} incomingCount={incomingMessages.Count} sessionKey={session.Key}");
+                    return;
+                }
+
+                var en = NormalizeMessageContent(e.Content);
+                var cn = NormalizeMessageContent(inc.Content);
+                if (string.Equals(en, cn, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                // Assistant content is allowed to differ as long as one is a prefix
+                // of the other (streaming tail still arriving) — mirrors AreCompatibleRemoteMessages.
+                if (e.Kind == ChatMessage.ChatMessageKind.Assistant &&
+                    (string.IsNullOrWhiteSpace(en) || string.IsNullOrWhiteSpace(cn) ||
+                     cn.StartsWith(en, StringComparison.Ordinal) || en.StartsWith(cn, StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+
+                AutomatonDebug.LogWarning(
+                    $"[RECONCILE] fallback ReplaceAll cause=CONTENT_DIVERGE atMessage={i} kind={e.Kind} existingCount={existing.Count} incomingCount={incomingMessages.Count} sessionKey={session.Key}");
+                LogMergeContentDivergence("RECONCILE", e, inc, en, cn);
+                return;
+            }
+
+            // No per-message divergence at the latest alignment — the merge failed
+            // to find any compatible window (ordering/insertion shift), not a content edit.
+            AutomatonDebug.LogWarning(
+                $"[RECONCILE] fallback ReplaceAll cause=NO_COMPATIBLE_WINDOW existingCount={existing.Count} incomingCount={incomingMessages.Count} sessionKey={session.Key}");
         }
 
         private static readonly Regex ConsecutiveNewlinesRegex = new("\n{2,}", RegexOptions.Compiled);

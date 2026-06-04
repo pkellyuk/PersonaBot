@@ -422,6 +422,11 @@ public partial class MainWindowViewModel : ViewModelBase
 
     partial void OnSelectedMenuItemChanged(MenuItemModel? value)
     {
+        // Tear down the embedded web chat surface before any navigation so the
+        // single shared host Control is never bound into a second ChatView
+        // instance (which would throw in Avalonia.Win32 and crash the app).
+        ResetWebChatEmbedOnNavigation();
+
         if (_suppressNavigationSelection > 0)
         {
             return;

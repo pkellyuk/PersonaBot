@@ -35,6 +35,9 @@ public partial class MainWindowViewModel
     private Control? _embeddedWebHostControl;
 
     private bool _embedWired;
+    private IEmbeddedWebChatHost? _embedHost;
+    private ChatSurfaceEventBus? _embedBus;
+    private Action<ChatSurfaceEvent>? _embedHandler;
 
     // The "Web view" ToggleButton two-way binds IsChecked to ShowWebChat, so the
     // click sets ShowWebChat directly. React here to create/wire the embedded host
@@ -64,11 +67,39 @@ public partial class MainWindowViewModel
         }
 
         var host = factory.Create();
+        _embedHost = host;
+        _embedBus = bus;
+        _embedHandler = e => { _ = host.PushAsync(ChatSurfaceBridge.ToBridgeJson(e)); };
         EmbeddedWebHostControl = host.Control;
-        bus.EventPublished += e => { _ = host.PushAsync(ChatSurfaceBridge.ToBridgeJson(e)); };
+        bus.EventPublished += _embedHandler;
         producer.Start();
         _embedWired = true;
         AutomatonDebug.Log("[WebChat] embedded host wired");
+    }
+
+    // Tears the embedded host down so its (single, shared) Control is detached
+    // from the ChatView ContentControl before any navigation re-binds it into a
+    // different ChatView instance. Detaching the Control triggers
+    // DestroyNativeControlCore -> the WebView2 controller closes. Idempotent.
+    private void ResetWebChatEmbedOnNavigation()
+    {
+        if (!_embedWired && _embedHost is null && EmbeddedWebHostControl is null && !ShowWebChat)
+        {
+            return;
+        }
+
+        if (_embedBus is not null && _embedHandler is not null)
+        {
+            _embedBus.EventPublished -= _embedHandler;
+        }
+
+        ShowWebChat = false;
+        EmbeddedWebHostControl = null;
+        _embedHost = null;
+        _embedBus = null;
+        _embedHandler = null;
+        _embedWired = false;
+        AutomatonDebug.Log("[WebChat] embed reset on navigation");
     }
 
     [RelayCommand]

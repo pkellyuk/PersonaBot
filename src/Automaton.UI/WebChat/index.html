@@ -1242,10 +1242,15 @@
     }, 3600);
   }
 
-  // Run demo on load.
+  // Run demo on load ONLY when standalone (a plain browser). When hosted inside
+  // the app (WebView2 exposes window.chrome.webview), stay empty and render only
+  // the live events the host pushes via window.automaton.applyEvent.
   window.addEventListener("load", function () {
     autoGrow();
-    setTimeout(runDemo, 350);
+    var hosted = !!(window.chrome && window.chrome.webview);
+    if (!hosted) {
+      setTimeout(runDemo, 350);
+    }
   });
 
 })();

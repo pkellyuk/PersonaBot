@@ -22,7 +22,10 @@ using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Automaton.Core.Interfaces;
+using Automaton.Core.Streaming;
 using Automaton.Desktop.Services;
+using Automaton.UI.Models;
+using Automaton.UI.Surfaces;
 
 namespace Automaton.WebChatPreview;
 
@@ -272,6 +275,111 @@ internal static class Program
             Console.WriteLine("[host] >> injected web->host sendMessage; waiting 1500 ms for echo to render...");
             await Task.Delay(1500);
             Console.WriteLine("[host] --- self-test complete ---");
+
+            // ---- Increment 7: replay recorded SSE through OpenAIStreamDecoder
+            // Proves the full pipeline: raw bytes -> OpenAIStreamDecoder ->
+            // LlmStreamEvent -> ChatSurfaceEvent -> ChatSurfaceBridge ->
+            // window.automaton.applyEvent in the web Shell. Uses the same
+            // Push helper shape as the scripted turn but drives every event
+            // through the shared bridge serializer instead of an inline anon
+            // object, so the bridge is exercised end to end.
+            Console.WriteLine();
+            Console.WriteLine("[host] --- replaying recorded SSE through OpenAIStreamDecoder ---");
+
+            await svc.ExecuteScriptAsync("window.automaton.reset();");
+
+            // Bridge-driven Push: serialise a ChatSurfaceEvent via the
+            // reusable ChatSurfaceBridge and push it as before.
+            async Task PushCse(ChatSurfaceEvent cse)
+            {
+                var json = ChatSurfaceBridge.ToBridgeJson(cse);
+                await svc.ExecuteScriptAsync($"window.automaton.applyEvent({json});");
+                Console.WriteLine($"[host] >> {json}");
+            }
+
+            const string sseMsgId = "h_sse_replay";
+            const string sseConvId = "c_sse_replay";
+
+            await PushCse(new GenerationStatus(true, "Replaying recorded SSE"));
+            await Task.Delay(150);
+            await PushCse(new MessageStarted(sseMsgId, ChatMessage.ChatMessageKind.Assistant));
+            await Task.Delay(150);
+
+            // Recorded raw SSE stream for a single assistant turn: two
+            // reasoning deltas, a heartbeat blank line, a content delta,
+            // a finish line, and the [DONE] sentinel.
+            var rawLines = new List<string>
+            {
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Decoding raw bytes...\"}}]}",
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\" almost there.\"}}]}",
+                "",
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"This text was DECODED from a raw SSE stream by OpenAIStreamDecoder.\"}}]}",
+                "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                "data: [DONE]"
+            };
+
+            // Track reasoning-block lifecycle so we can close the thinking
+            // block on the Shell the first time a content delta arrives.
+            var reasoningSeen = false;
+            var reasoningClosedYet = false;
+
+            foreach (var raw in rawLines)
+            {
+                Console.WriteLine($"[host]   raw: {raw}");
+
+                foreach (var llm in OpenAIStreamDecoder.DecodeLine(raw))
+                {
+                    Console.WriteLine($"[host]   decoded: {llm.GetType().Name} {llm}");
+
+                    switch (llm)
+                    {
+                        case ReasoningDeltaEvent r:
+                        {
+                            var cse = new ReasoningDelta(sseMsgId, r.Text)
+                            {
+                                ConversationId = sseConvId
+                            };
+                            await PushCse(cse);
+                            reasoningSeen = true;
+                            break;
+                        }
+                        case ContentDeltaEvent c:
+                        {
+                            if (reasoningSeen && !reasoningClosedYet)
+                            {
+                                await PushCse(new ReasoningClosed(sseMsgId));
+                                reasoningClosedYet = true;
+                            }
+                            var cse = new TextDelta(sseMsgId, c.Text)
+                            {
+                                ConversationId = sseConvId
+                            };
+                            await PushCse(cse);
+                            break;
+                        }
+                        case FinishEvent f:
+                        {
+                            var cse = new MessageFinished(sseMsgId, f.Reason, null)
+                            {
+                                ConversationId = sseConvId
+                            };
+                            await PushCse(cse);
+                            break;
+                        }
+                        case StreamDoneEvent:
+                        case UsageEvent:
+                        default:
+                            // StreamDone/Usage/other LlmStreamEvent subtypes:
+                            // intentionally not surfaced to the Shell.
+                            break;
+                    }
+
+                    await Task.Delay(120);
+                }
+            }
+
+            await PushCse(new GenerationStatus(false, "Ready"));
+            Console.WriteLine("[host] --- recorded-SSE replay complete ---");
 
             Console.WriteLine();
             Console.WriteLine("[host] scripted turn complete. Bridge events delivered.");

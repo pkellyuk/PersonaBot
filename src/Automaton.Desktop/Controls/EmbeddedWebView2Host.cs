@@ -100,8 +100,16 @@ public sealed class EmbeddedWebView2Host : NativeControlHost, IEmbeddedWebChatHo
     private void UpdateBounds()
     {
         if (_controller is null) return;
+        // this.Bounds is in device-independent pixels; the WebView2 controller's
+        // Bounds (and the underlying child HWND) are in PHYSICAL pixels. On a
+        // scaled display (e.g. 4K @ 150%) using DIPs would size the view to
+        // width/scale and leave the pane partly uncovered, so multiply by the
+        // top-level render scaling.
+        var scale = Avalonia.Controls.TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
         var b = this.Bounds;
-        _controller.Bounds = new System.Drawing.Rectangle(0, 0, Math.Max(0, (int)b.Width), Math.Max(0, (int)b.Height));
+        var w = Math.Max(0, (int)(b.Width * scale));
+        var h = Math.Max(0, (int)(b.Height * scale));
+        _controller.Bounds = new System.Drawing.Rectangle(0, 0, w, h);
     }
 
     public async Task LoadShellAsync(string html)

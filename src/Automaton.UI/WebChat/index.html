@@ -1250,6 +1250,11 @@
     var hosted = !!(window.chrome && window.chrome.webview);
     if (!hosted) {
       setTimeout(runDemo, 350);
+    } else {
+      // Hosted in the app: the native Avalonia composer is the input, so hide
+      // the Shell's own composer to avoid a redundant second input box.
+      var composer = document.querySelector(".composer");
+      if (composer) { composer.style.display = "none"; }
     }
   });
 

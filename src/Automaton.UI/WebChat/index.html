@@ -529,30 +529,50 @@
   // Supports: # / ## / ###, **bold**, `code`, fenced ``` blocks, - / * lists,
   // simple links [t](u), blockquotes, hr.
   function renderMarkdown(src) {
-    var s = escHtml(safeStr(src));
-    if (!s) return "";
+    var raw = safeStr(src);
+    if (!raw) return "";
 
-    // Fenced code blocks ```lang\n...\n```
-    var fenceRe = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
+    // Fenced code blocks ```lang\n...\n```  -- use raw (unescaped) source
+    // so artifact bodies are not HTML-escaped.
+    var fenceRe = /```([^\n]*)\n([\s\S]*?)```/g;
     var parts = [];
     var last = 0;
     var m;
-    while ((m = fenceRe.exec(s)) !== null) {
-      if (m.index > last) parts.push({ t: "md", v: s.slice(last, m.index) });
-      parts.push({ t: "code", lang: m[1] || "", body: m[2] });
+    while ((m = fenceRe.exec(raw)) !== null) {
+      if (m.index > last) parts.push({ t: "md", v: raw.slice(last, m.index) });
+      var infoStr = m[1] || "";
+      var body = m[2];
+      // Check if this is an inline fenced artifact
+      var artInfo = parseArtifactInfo(infoStr);
+      if (artInfo) {
+        parts.push({ t: "artifact", type: artInfo.type, title: artInfo.title, id: artInfo.id, body: body });
+      } else {
+        parts.push({ t: "code", lang: infoStr, body: body });
+      }
       last = m.index + m[0].length;
     }
-    if (last < s.length) parts.push({ t: "md", v: s.slice(last) });
+    if (last < raw.length) parts.push({ t: "md", v: raw.slice(last) });
 
     var out = [];
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
       if (p.t === "code") {
-        out.push('<pre><code' + (p.lang ? ' class="lang-' + escHtml(p.lang) + '"' : '') + '>'
-          + p.body.replace(/<\/code>/gi, "<\\/code>") + '</code></pre>');
+        // Escape both info string and body for <pre><code> display
+        var escLang = escHtml(p.lang);
+        var escBody = escHtml(p.body).replace(/<\/code>/gi, "<\\/code>");
+        out.push('<pre><code' + (escLang ? ' class="lang-' + escLang + '"' : '') + '>'
+          + escBody + '</code></pre>');
         continue;
       }
-      out.push(renderInlineMarkdown(p.v));
+      if (p.t === "artifact") {
+        // Store artifact data and emit a placeholder span
+        var idx = _artifactStore.length;
+        _artifactStore.push({ type: p.type, title: p.title, id: p.id, body: p.body });
+        out.push('<span class="artifact-anchor" data-artifact-index="' + idx + '"></span>');
+        continue;
+      }
+      // Regular markdown: escape first, then render
+      out.push(renderInlineMarkdown(escHtml(p.v)));
     }
     return out.join("\n");
   }
@@ -649,6 +669,91 @@
     return s;
   }
 
+  // ---------- Artifact helpers ----------------------------------------------
+  var _artifactStore = []; // side-channel for fenced artifacts in markdown
+
+  function wrapSvgContent(svgBody) {
+    return '<!doctype html><html><head><meta charset="utf-8"><style>' +
+      'html,body{margin:0;height:100%;background:#fff;display:flex;' +
+      'align-items:center;justify-content:center;overflow:hidden}' +
+      '</style></head><body>' + svgBody + '</body></html>';
+  }
+
+  function renderArtifactDOM(type, content, title, id) {
+    var dispType = type || "html";
+    var dispTitle = title || dispType;
+    var dispId = id || ("a_" + (++seq));
+    var wrap = el("div", { class: "artifact" });
+    var head = el("div", { class: "artifact-head" }, [
+      el("span", { class: "badge", text: "Artifact" }),
+      el("span", { class: "title", text: dispTitle + "  -  " + dispId })
+    ]);
+    var frameContent = (dispType === "svg") ? wrapSvgContent(content) : content;
+    var iframe = el("iframe", {
+      class: "artifact-frame",
+      sandbox: "allow-scripts",
+      title: "Artifact " + dispId,
+      srcdoc: frameContent
+    });
+    iframe.setAttribute("sandbox", "allow-scripts");
+    wrap.appendChild(head);
+    wrap.appendChild(iframe);
+    return wrap;
+  }
+
+  function parseArtifactInfo(infoStr) {
+    // infoStr e.g. "artifact type=html title=\"Orbit\" id=orbit_1"
+    var result = { type: "html", title: "", id: "" };
+    if (!infoStr) return result;
+    var s = infoStr.trim();
+    if (!s) return result;
+    // Tokenise: split on whitespace but keep quoted strings together;
+    // merge key= with a following quoted value.
+    var rawTokens = [];
+    var i = 0;
+    var len = s.length;
+    while (i < len) {
+      while (i < len && s[i] === ' ') i++;
+      if (i >= len) break;
+      if (s[i] === '"') {
+        var start = ++i;
+        while (i < len && s[i] !== '"') i++;
+        rawTokens.push({ v: s.slice(start, i), q: true });
+        i++; // skip closing quote
+      } else {
+        var start2 = i;
+        while (i < len && s[i] !== ' ') i++;
+        rawTokens.push({ v: s.slice(start2, i), q: false });
+      }
+    }
+    if (rawTokens.length === 0) return result;
+    // first token must be "artifact"
+    if (rawTokens[0].v.toLowerCase() !== "artifact") return null;
+    // Merge "key=" + quoted-value into single key=value tokens
+    var tokens = [];
+    for (var j = 1; j < rawTokens.length; j++) {
+      var cur = rawTokens[j];
+      if (!cur.q && cur.v.indexOf("=") === cur.v.length - 1 && j + 1 < rawTokens.length && rawTokens[j + 1].q) {
+        // key= followed by "quoted value"
+        tokens.push(cur.v + rawTokens[j + 1].v);
+        j++; // consume the quoted token
+      } else {
+        tokens.push(cur.v);
+      }
+    }
+    for (var k = 0; k < tokens.length; k++) {
+      var kv = tokens[k];
+      var eq = kv.indexOf("=");
+      if (eq < 0) continue;
+      var key = kv.slice(0, eq).toLowerCase();
+      var val = kv.slice(eq + 1);
+      if (key === "type") result.type = val;
+      else if (key === "title") result.title = val;
+      else if (key === "id") result.id = val;
+    }
+    return result;
+  }
+
   // ---------- Message & turn construction ----------
   function getOrCreateMessage(messageId, role) {
     if (!messageId) return null;
@@ -727,7 +832,20 @@
     if (!chunk) return;
     m.rawText += chunk;
     if (m.mdEl) {
+      _artifactStore = [];
       m.mdEl.innerHTML = renderMarkdown(m.rawText);
+      // Resolve inline fenced artifacts
+      var anchors = m.mdEl.querySelectorAll(".artifact-anchor");
+      for (var ai = 0; ai < anchors.length; ai++) {
+        var anchor = anchors[ai];
+        var idx = Number(anchor.getAttribute("data-artifact-index"));
+        var artData = _artifactStore[idx];
+        if (artData) {
+          var artEl = renderArtifactDOM(artData.type, artData.body, artData.title, artData.id);
+          anchor.parentNode.replaceChild(artEl, anchor);
+        }
+      }
+      _artifactStore = [];
     }
     autoscroll();
   }
@@ -813,22 +931,11 @@
       }
       return;
     }
-    var wrap = el("div", { class: "artifact" });
-    var head = el("div", { class: "artifact-head" }, [
-      el("span", { class: "badge", text: "Artifact" }),
-      el("span", { class: "title", text: safeStr(payload.artifactType || "html") + "  *  " + artifactId })
-    ]);
-    var iframe = el("iframe", {
-      class: "artifact-frame",
-      sandbox: "allow-scripts",
-      title: "Artifact " + artifactId,
-      srcdoc: safeStr(payload.content)
-    });
-    iframe.setAttribute("sandbox", "allow-scripts");
-    wrap.appendChild(head);
-    wrap.appendChild(iframe);
+    var dispType = safeStr(payload.artifactType || "html");
+    var dispTitle = safeStr(payload.title || dispType);
+    var wrap = renderArtifactDOM(dispType, safeStr(payload.content), dispTitle, artifactId);
     m.bodyEl.appendChild(wrap);
-    m.artifactEls[artifactId] = { wrap: wrap, frameEl: iframe, payload: payload };
+    m.artifactEls[artifactId] = { wrap: wrap, frameEl: wrap.querySelector("iframe"), payload: payload };
     autoscroll();
   }
 
@@ -1037,10 +1144,39 @@
       applyEvent({ event: "ToolCallCompleted", callId: callId, result: { value: 437 } });
     }, 2300);
 
-    // More text
+    // More text with inline fenced artifact
     setTimeout(function () {
-      applyEvent({ event: "TextDelta", messageId: mid, text: "The answer is **437**. Here is the orbit:\n" });
+      applyEvent({ event: "TextDelta", messageId: mid, text: "The answer is **437**. Here is a bouncing box (inline fenced artifact):\n\n" });
     }, 2500);
+    setTimeout(function () {
+      var bounceHtml = [
+        '<!doctype html><html><head><meta charset="utf-8"><style>',
+        'html,body{margin:0;height:100%;background:#0b0b0f;display:flex;',
+        'align-items:center;justify-content:center;overflow:hidden}',
+        'canvas{background:#0b0b0f;border-radius:8px;display:block}',
+        '</style></head><body>',
+        '<canvas id="bc" width="320" height="200"></canvas>',
+        '<script>',
+        '(function(){',
+        'var c=document.getElementById("bc");var ctx=c.getContext("2d");',
+        'var x=40,y=40,vx=2.3,vy=1.7,w=30,h=30;',
+        'function frame(){',
+        'ctx.clearRect(0,0,c.width,c.height);',
+        'ctx.fillStyle="#7c5cff";',
+        'ctx.fillRect(x,y,w,h);',
+        'x+=vx;y+=vy;',
+        'if(x<=0||x+w>=c.width)vx=-vx;',
+        'if(y<=0||y+h>=c.height)vy=-vy;',
+        'requestAnimationFrame(frame);',
+        '}',
+        'frame();',
+        '})();',
+        '<\/script></body></html>'
+      ].join("\n");
+      applyEvent({ event: "TextDelta", messageId: mid, text:
+        '```artifact type=html title="Bouncing Box" id=bounce_1\n' + bounceHtml + '\n```\n\n' +
+        'And here is the orbit via CanvasDirective:\n' });
+    }, 2550);
 
     // Artifact (canvas directive)
     setTimeout(function () {
@@ -1052,7 +1188,7 @@
         "canvas{background:#0b0b0f;border-radius:8px;display:block}",
         ".lbl{position:fixed;top:8px;left:12px;font-size:11px;color:#9a9aa6;letter-spacing:.4px;text-transform:uppercase}",
         "</style></head><body>",
-        "<div class=\"lbl\">orbit  *  r=120</div>",
+        "<div class=\"lbl\">orbit  -  r=120</div>",
         "<canvas id=\"c\" width=\"320\" height=\"320\"></canvas>",
         "<script>",
         "(function(){",
@@ -1087,15 +1223,15 @@
           content: orbitHtml
         }
       });
-    }, 2700);
+    }, 3000);
 
     // Finish
     setTimeout(function () {
       applyEvent({ event: "MessageFinished", messageId: mid, finishReason: "stop" });
-    }, 3200);
+    }, 3500);
     setTimeout(function () {
       applyEvent({ event: "GenerationStatus", isBusy: false, statusText: "Ready" });
-    }, 3300);
+    }, 3600);
   }
 
   // Run demo on load.

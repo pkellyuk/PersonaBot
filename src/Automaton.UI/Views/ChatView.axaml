@@ -226,8 +226,9 @@
                                Foreground="{StaticResource WhiteBrush}"
                                TextWrapping="Wrap"/>
                 </Border>
-                <ScrollViewer Name="ConversationScroller" 
+                <ScrollViewer Name="ConversationScroller"
                               Grid.Row="1"
+                              IsVisible="{Binding !ShowWebChat}"
                               Background="{StaticResource TransparentBrush}"
                               HorizontalScrollBarVisibility="Disabled"
                               VerticalScrollBarVisibility="Auto"
@@ -489,7 +490,7 @@
                     </ItemsControl>
                     </StackPanel>
                 </ScrollViewer>
-                <Canvas Grid.Row="1" Panel.ZIndex="1">
+                <Canvas Grid.Row="1" Panel.ZIndex="1" IsVisible="{Binding !ShowWebChat}">
                     <Button Name="ScrollDownButton"
                             Click="OnScrollDownButtonClick"
                             IsVisible="{Binding ShowScrollArrow}"
@@ -522,6 +523,11 @@
                 <ContentControl Grid.Row="1"
                                 Content="{Binding EmbeddedWebHostControl}"
                                 IsVisible="{Binding ShowWebChat}"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch"
+                                Background="{StaticResource BgPrimaryBrush}"
                                 ZIndex="50"/>
             </Grid>
         </Border>

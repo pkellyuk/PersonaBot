@@ -1055,23 +1055,31 @@
       doSend();
     }
   });
+  function postToHost(obj) {
+    try {
+      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+        window.chrome.webview.postMessage(JSON.stringify(obj));
+        return;
+      }
+    } catch (e) {}
+    // Fallback: legacy in-page hooks (kept for non-WebView hosts / dev).
+    if (obj && obj.type === "sendMessage" && typeof window.automatonSend === "function") {
+      try { window.automatonSend(obj.text || ""); return; } catch (e) {}
+    }
+    if (obj && obj.type === "stopGeneration" && typeof window.automatonStop === "function") {
+      try { window.automatonStop(); return; } catch (e) {}
+    }
+    try { console.log("postToHost", obj); } catch (e) {}
+  }
   function doSend() {
     var txt = inputEl.value;
     if (!txt || !txt.trim()) return;
-    if (typeof window.automatonSend === "function") {
-      try { window.automatonSend(txt); } catch (e) { console.log("send", txt); }
-    } else {
-      console.log("automaton send:", txt);
-    }
+    postToHost({ type: "sendMessage", text: txt });
     inputEl.value = "";
     autoGrow();
   }
   function doStop() {
-    if (typeof window.automatonStop === "function") {
-      try { window.automatonStop(); } catch (e) { console.log("stop"); }
-    } else {
-      console.log("automaton stop");
-    }
+    postToHost({ type: "stopGeneration" });
   }
   sendBtn.addEventListener("click", doSend);
   stopBtn.addEventListener("click", doStop);

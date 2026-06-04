@@ -71,6 +71,51 @@ internal static class Program
                 Console.WriteLine($"[host] >> {json}");
             }
 
+            // ---- Web -> host bridge handler (increment 6) -------------------
+            // Self-test hook: when the web composer posts a "sendMessage" via
+            // window.chrome.webview.postMessage, the raw JSON arrives here and
+            // we echo a turn back into the transcript so the round trip is
+            // visible end-to-end without a human typing.
+            svc.WebMessageReceived += raw =>
+            {
+                Console.WriteLine($"[host] <<< web->host: {raw}");
+                try
+                {
+                    using var doc = JsonDocument.Parse(raw);
+                    if (doc.RootElement.TryGetProperty("type", out var t) && t.GetString() == "sendMessage")
+                    {
+                        var text = doc.RootElement.TryGetProperty("text", out var tx) ? tx.GetString() : "";
+                        _ = EchoAsync(text ?? "");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[host] parse error: {ex.Message}");
+                }
+            };
+
+            async Task EchoAsync(string text)
+            {
+                const string uId = "h_user_echo";
+                const string aId = "h_assistant_echo";
+                await Push(new { @event = "MessageStarted", messageId = uId, role = "User" });
+                await Task.Delay(80);
+                await Push(new { @event = "TextDelta", messageId = uId, text = text });
+                await Task.Delay(80);
+                await Push(new { @event = "MessageFinished", messageId = uId, finishReason = "stop" });
+                await Task.Delay(80);
+                await Push(new { @event = "MessageStarted", messageId = aId, role = "Assistant" });
+                await Task.Delay(80);
+                await Push(new
+                {
+                    @event = "TextDelta",
+                    messageId = aId,
+                    text = "Host received via web->host bridge: \"" + text + "\"."
+                });
+                await Task.Delay(80);
+                await Push(new { @event = "MessageFinished", messageId = aId, finishReason = "stop" });
+            }
+
             // ---- Distinct, clearly-C#-driven scripted turn ------------------
             const string hUser = "h_user_1";
             const string h1 = "h_assistant_1";
@@ -219,6 +264,14 @@ internal static class Program
                 isBusy = false,
                 statusText = "Ready"
             });
+
+            // ---- Self-test: simulate the composer posting to the host ----
+            Console.WriteLine();
+            Console.WriteLine("[host] --- self-test: simulating composer -> host ---");
+            await svc.ExecuteScriptAsync("window.chrome.webview.postMessage(JSON.stringify({type:'sendMessage', text:'hello from the composer (simulated)'}));");
+            Console.WriteLine("[host] >> injected web->host sendMessage; waiting 1500 ms for echo to render...");
+            await Task.Delay(1500);
+            Console.WriteLine("[host] --- self-test complete ---");
 
             Console.WriteLine();
             Console.WriteLine("[host] scripted turn complete. Bridge events delivered.");

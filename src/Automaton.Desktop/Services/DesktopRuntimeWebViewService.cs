@@ -16,6 +16,10 @@ public sealed class DesktopRuntimeWebViewService : IRuntimeWebViewService
     private readonly object _syncRoot = new();
     private Task<BrowserHost>? _hostTask;
 
+    public event Action<string>? WebMessageReceived;
+
+    private void RaiseWebMessage(string m) => WebMessageReceived?.Invoke(m);
+
     public async Task<RuntimeWebViewState> OpenAsync(RuntimeWebViewOpenRequest request, CancellationToken cancellationToken = default)
     {
         var host = await EnsureHostAsync(cancellationToken);
@@ -56,7 +60,7 @@ public sealed class DesktopRuntimeWebViewService : IRuntimeWebViewService
     {
         lock (_syncRoot)
         {
-            _hostTask ??= BrowserHost.CreateAsync(cancellationToken);
+            _hostTask ??= BrowserHost.CreateAsync(RaiseWebMessage, cancellationToken);
             return _hostTask;
         }
     }
@@ -70,14 +74,14 @@ public sealed class DesktopRuntimeWebViewService : IRuntimeWebViewService
             _window = window;
         }
 
-        public static Task<BrowserHost> CreateAsync(CancellationToken cancellationToken)
+        public static Task<BrowserHost> CreateAsync(Action<string> onWebMessage, CancellationToken cancellationToken)
         {
             var ready = new TaskCompletionSource<BrowserHost>(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() =>
             {
                 try
                 {
-                    var window = new BrowserWindow();
+                    var window = new BrowserWindow(onWebMessage);
                     _ = window.Handle;
                     ready.TrySetResult(new BrowserHost(window));
                     WinForms.Application.Run(window);
@@ -124,12 +128,14 @@ public sealed class DesktopRuntimeWebViewService : IRuntimeWebViewService
     private sealed class BrowserWindow : WinForms.Form
     {
         private readonly WebView2 _webView;
+        private readonly Action<string>? _onWebMessage;
         private readonly TaskCompletionSource<bool> _initialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private bool _initializationStarted;
         private bool _isLoading;
         private string _readyState = "complete";
-        public BrowserWindow()
+        public BrowserWindow(Action<string>? onWebMessage)
         {
+            _onWebMessage = onWebMessage;
             Text = "Automaton WebView";
             Width = 1200;
             Height = 820;
@@ -288,6 +294,13 @@ public sealed class DesktopRuntimeWebViewService : IRuntimeWebViewService
 
                     var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: userDataFolder);
                     await _webView.EnsureCoreWebView2Async(environment);
+                    _webView.CoreWebView2.WebMessageReceived += (_, e) =>
+                    {
+                        string msg;
+                        try { msg = e.TryGetWebMessageAsString() ?? string.Empty; }
+                        catch { msg = e.WebMessageAsJson ?? string.Empty; }
+                        _onWebMessage?.Invoke(msg);
+                    };
                     _webView.CoreWebView2.NavigationStarting += (_, _) =>
                     {
                         _isLoading = true;

@@ -242,6 +242,7 @@ public partial class App : Application
         services.AddSingleton<ChatSurfaceEventBus>();
         services.AddSingleton<ChatSurfaceProducer>();
         services.AddSingleton<ILiveWebChatController, LiveWebChatController>();
+        services.AddSingleton<Automaton.UI.Surfaces.IEmbeddedWebChatHostFactory, Automaton.Desktop.Controls.EmbeddedWebChatHostFactory>();
         
         // Tools
         services.AddSingleton<ITool, ReadTool>();

@@ -1,6 +1,8 @@
 using System.Threading.Tasks;
+using Avalonia.Controls;
 using Automaton.Core.Services;
 using Automaton.UI.Surfaces;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -13,9 +15,61 @@ namespace Automaton.UI.ViewModels;
 /// in the existing WebView2 window. The default chat UI is left
 /// untouched; this only adds a button to launch the in-app web chat
 /// surface when the user explicitly asks for it.
+///
+/// Increment 10b: in-window embedded web chat surface. A
+/// <see cref="ShowWebChat"/> flag toggles an overlay <c>ContentControl</c>
+/// in <c>ChatView</c> that hosts a <see cref="IEmbeddedWebChatHost"/>
+/// created via the platform-specific
+/// <see cref="IEmbeddedWebChatHostFactory"/>. The embedded host is
+/// wired exactly once: its <c>PushAsync</c> sink is fed by the shared
+/// <see cref="ChatSurfaceEventBus"/> via <see cref="ChatSurfaceBridge"/>
+/// and the matching <see cref="ChatSurfaceProducer"/> is started so
+/// the Shell receives the same event stream the live controller does.
 /// </summary>
 public partial class MainWindowViewModel
 {
+    [ObservableProperty]
+    private bool _showWebChat;
+
+    [ObservableProperty]
+    private Control? _embeddedWebHostControl;
+
+    private bool _embedWired;
+
+    [RelayCommand]
+    private void ToggleWebChat()
+    {
+        ShowWebChat = !ShowWebChat;
+        if (ShowWebChat)
+        {
+            EnsureEmbed();
+        }
+    }
+
+    private void EnsureEmbed()
+    {
+        if (_embedWired)
+        {
+            return;
+        }
+
+        var factory = _serviceProvider?.GetService<IEmbeddedWebChatHostFactory>();
+        var bus = _serviceProvider?.GetService<ChatSurfaceEventBus>();
+        var producer = _serviceProvider?.GetService<ChatSurfaceProducer>();
+        if (factory is null || bus is null || producer is null)
+        {
+            AutomatonDebug.Log("[WebChat] embed deps unavailable");
+            return;
+        }
+
+        var host = factory.Create();
+        EmbeddedWebHostControl = host.Control;
+        bus.EventPublished += e => { _ = host.PushAsync(ChatSurfaceBridge.ToBridgeJson(e)); };
+        producer.Start();
+        _embedWired = true;
+        AutomatonDebug.Log("[WebChat] embedded host wired");
+    }
+
     [RelayCommand]
     private async Task OpenLiveWebChat()
     {

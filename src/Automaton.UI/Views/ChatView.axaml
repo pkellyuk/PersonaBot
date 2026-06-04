@@ -190,6 +190,17 @@
                                         HorizontalAlignment="Stretch"
                                         FontSize="10"
                                         ToolTip.Tip="Open the live web chat shell in the WebView"/>
+                                <ToggleButton Content="Web view"
+                                              IsChecked="{Binding ShowWebChat}"
+                                              Command="{Binding ToggleWebChatCommand}"
+                                              Background="{StaticResource BgTertiaryBrush}"
+                                              Foreground="{StaticResource TextSecondaryBrush}"
+                                              BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                              BorderThickness="1"
+                                              Padding="8,2"
+                                              HorizontalAlignment="Stretch"
+                                              FontSize="10"
+                                              ToolTip.Tip="Overlay an in-window embedded web chat shell on this conversation"/>
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>
@@ -509,6 +520,10 @@
                         <TextBlock Text="{x:Static shared:UiText.ScrollUp}" FontSize="20" Foreground="{StaticResource WhiteBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Button>
                 </Canvas>
+                <ContentControl Grid.Row="1"
+                                Content="{Binding EmbeddedWebHostControl}"
+                                IsVisible="{Binding ShowWebChat}"
+                                ZIndex="50"/>
             </Grid>
         </Border>
 

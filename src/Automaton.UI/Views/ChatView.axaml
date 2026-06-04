@@ -192,7 +192,6 @@
                                         ToolTip.Tip="Open the live web chat shell in the WebView"/>
                                 <ToggleButton Content="Web view"
                                               IsChecked="{Binding ShowWebChat}"
-                                              Command="{Binding ToggleWebChatCommand}"
                                               Background="{StaticResource BgTertiaryBrush}"
                                               Foreground="{StaticResource TextSecondaryBrush}"
                                               BorderBrush="{StaticResource BorderPrimaryBrush}"

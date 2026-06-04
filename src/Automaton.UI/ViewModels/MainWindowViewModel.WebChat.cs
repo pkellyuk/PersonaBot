@@ -36,11 +36,12 @@ public partial class MainWindowViewModel
 
     private bool _embedWired;
 
-    [RelayCommand]
-    private void ToggleWebChat()
+    // The "Web view" ToggleButton two-way binds IsChecked to ShowWebChat, so the
+    // click sets ShowWebChat directly. React here to create/wire the embedded host
+    // the first time it is switched on. (A separate command double-toggled it.)
+    partial void OnShowWebChatChanged(bool value)
     {
-        ShowWebChat = !ShowWebChat;
-        if (ShowWebChat)
+        if (value)
         {
             EnsureEmbed();
         }

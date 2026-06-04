@@ -840,10 +840,13 @@
   // it can render in the collapsible Thinking UI instead of as raw tags inline.
   // Handles the streaming case where </think> hasn't arrived yet (think is open).
   // The native flattened message Content embeds <toolcall>...</toolcall> count
-  // blocks; strip them for the transcript-reset render (tool cards come from
-  // live ToolCall* events, not from this text).
-  function stripToolMarkers(s) {
-    return safeStr(s).replace(/<toolcall>[\s\S]*?<\/toolcall>/g, "").replace(/^\s+|\s+$/g, "");
+  // blocks. Render them as a visible blockquote line (so tool activity still
+  // shows in the mirrored transcript) rather than dropping them.
+  function renderToolMarkers(s) {
+    return safeStr(s).replace(/<toolcall>([\s\S]*?)<\/toolcall>/g, function (_, inner) {
+      var line = safeStr(inner).replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
+      return line ? ("\n\n" + line + "\n\n") : "";
+    }).replace(/^\s+|\s+$/g, "");
   }
 
   function splitThink(raw) {
@@ -1068,7 +1071,7 @@
           for (var ti = 0; ti < msgs.length; ti++) {
             var mm = msgs[ti] || {};
             var trole = (safeStr(mm.role) === "User") ? "User" : "Assistant";
-            var content = stripToolMarkers(safeStr(mm.content));
+            var content = renderToolMarkers(safeStr(mm.content));
             if (!content) continue;
             var tm = getOrCreateMessage("t_" + ti, trole);
             if (tm) { appendAssistantText(tm, content); tm.finished = true; }

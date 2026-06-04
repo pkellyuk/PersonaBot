@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using Automaton.AI.Interfaces;
 using Automaton.Core.Services;
 using Automaton.Core.Streaming;
 

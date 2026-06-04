@@ -17,6 +17,7 @@ using Automaton.Core.Services;
 using Automaton.Tools.Services;
 using Automaton.UI;
 using Automaton.UI.Services;
+using Automaton.UI.Surfaces;
 using Automaton.UI.ViewModels;
 using Automaton.UI.Views;
 using Automaton.Tools.Tools;
@@ -238,6 +239,9 @@ public partial class App : Application
 #else
         services.AddSingleton<IRuntimeWebViewService, LinuxWebViewService>();
 #endif
+        services.AddSingleton<ChatSurfaceEventBus>();
+        services.AddSingleton<ChatSurfaceProducer>();
+        services.AddSingleton<ILiveWebChatController, LiveWebChatController>();
         
         // Tools
         services.AddSingleton<ITool, ReadTool>();

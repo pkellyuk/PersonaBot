@@ -180,6 +180,16 @@
                                         HorizontalAlignment="Stretch"
                                         FontSize="10"
                                         ToolTip.Tip="Clear the conversation"/>
+                                <Button Content="Open Web Chat"
+                                        Command="{Binding OpenLiveWebChatCommand}"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        Padding="8,2"
+                                        HorizontalAlignment="Stretch"
+                                        FontSize="10"
+                                        ToolTip.Tip="Open the live web chat shell in the WebView"/>
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>

@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="App.axaml" />
+    <EmbeddedResource Include="..\Automaton.UI\WebChat\index.html"><LogicalName>WebChatShell.html</LogicalName></EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>

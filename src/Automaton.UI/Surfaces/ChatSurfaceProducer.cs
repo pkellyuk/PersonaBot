@@ -32,7 +32,10 @@ public sealed class ChatSurfaceProducer : IDisposable
     private readonly ChatSurfaceEventBus _bus;
     private readonly HashSet<string> _seenMessageIds = new();
     private readonly Dictionary<string, string> _lastCallIdByConversation = new();
+    private readonly Dictionary<string, string> _lastAssistantMessageId = new();
+    private readonly Dictionary<string, string> _lastUserMessageShown = new();
     private long _toolSeq;
+    private long _userSeq;
     private bool _started;
     private bool _disposed;
 
@@ -119,8 +122,25 @@ public sealed class ChatSurfaceProducer : IDisposable
                 return;
             }
 
+            // Remember the active assistant message so tool-call events (which
+            // carry no message id of their own) can be attached to it.
+            _lastAssistantMessageId[cid] = mid;
+
             if (_seenMessageIds.Add(cid + "|" + mid))
             {
+                // Emit the user's message once, just before the assistant turn it
+                // triggered, so the web Shell shows both sides of the exchange.
+                string userMsg = info.UserMessage ?? string.Empty;
+                if (!string.IsNullOrEmpty(userMsg) &&
+                    (!_lastUserMessageShown.TryGetValue(cid, out string? prevUser) || prevUser != userMsg))
+                {
+                    _lastUserMessageShown[cid] = userMsg;
+                    string uid = "u_" + (++_userSeq);
+                    _bus.Publish(new MessageStarted(uid, ChatMessage.ChatMessageKind.User) { ConversationId = cid });
+                    _bus.Publish(new TextDelta(uid, userMsg) { ConversationId = cid });
+                    _bus.Publish(new MessageFinished(uid, null, null) { ConversationId = cid });
+                }
+
                 _bus.Publish(new MessageStarted(mid, ChatMessage.ChatMessageKind.Assistant) { ConversationId = cid });
             }
 
@@ -162,10 +182,11 @@ public sealed class ChatSurfaceProducer : IDisposable
                 {
                     string callId = "tc_" + (++_toolSeq);
                     _lastCallIdByConversation[cid] = callId;
+                    string toolMid = _lastAssistantMessageId.TryGetValue(cid, out string? amid) ? amid : string.Empty;
                     JsonElement args = se.ToolArguments is null
                         ? EmptyJsonObject
                         : JsonSerializer.SerializeToElement(se.ToolArguments);
-                    _bus.Publish(new ToolCallStarted(string.Empty, callId, se.ToolName ?? "tool", args) { ConversationId = cid });
+                    _bus.Publish(new ToolCallStarted(toolMid, callId, se.ToolName ?? "tool", args) { ConversationId = cid });
                     break;
                 }
                 case "tool_call_completed":

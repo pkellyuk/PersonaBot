@@ -505,11 +505,19 @@
       colEl.appendChild(emptyEl);
     }
   }
-  function autoscroll() {
-    // Smooth autoscroll; bail if user has scrolled away from bottom.
+  // Stay pinned to the bottom while streaming, UNLESS the user has scrolled up.
+  // A flag (not a per-call distance check) is used so a single large delta that
+  // momentarily grows the content past the threshold doesn't permanently stop
+  // auto-scrolling.
+  var stickToBottom = true;
+  transcript.addEventListener("scroll", function () {
     var dist = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop;
-    if (dist > 80) return;
-    transcript.scrollTop = transcript.scrollHeight;
+    stickToBottom = dist <= 80;
+  });
+  function autoscroll() {
+    if (stickToBottom) {
+      transcript.scrollTop = transcript.scrollHeight;
+    }
   }
   function prettyJson(v) {
     if (v === null || v === undefined) return "";
@@ -789,11 +797,11 @@
       rawText: "",
       finished: false
     };
-    if (role !== "User") {
-      m.mdEl = el("div", { class: "md" });
-      inner.appendChild(m.mdEl);
-      m.textEl = m.mdEl; // alias
-    }
+    // Both roles get a markdown body so TextDelta renders for user messages too
+    // (the user bubble was previously left empty because it had no mdEl).
+    m.mdEl = el("div", { class: "md" });
+    inner.appendChild(m.mdEl);
+    m.textEl = m.mdEl; // alias
     messagesById[messageId] = m;
     autoscroll();
     return m;
@@ -828,12 +836,35 @@
     if (head) head.textContent = "Thought for a moment";
   }
 
+  // Split a <think>...</think> block out of the (post-decode) assistant text so
+  // it can render in the collapsible Thinking UI instead of as raw tags inline.
+  // Handles the streaming case where </think> hasn't arrived yet (think is open).
+  function splitThink(raw) {
+    var open = raw.indexOf("<think>");
+    if (open < 0) { return { think: null, closed: false, visible: raw }; }
+    var after = raw.slice(open + 7);
+    var close = after.indexOf("</think>");
+    if (close < 0) {
+      return { think: after, closed: false, visible: raw.slice(0, open) };
+    }
+    return { think: after.slice(0, close), closed: true, visible: raw.slice(0, open) + after.slice(close + 8) };
+  }
+
   function appendAssistantText(m, chunk) {
     if (!chunk) return;
     m.rawText += chunk;
+    var parts = splitThink(m.rawText);
+    if (parts.think !== null) {
+      ensureThinkingBlock(m);
+      if (m.thinkingBodyEl) { m.thinkingBodyEl.textContent = parts.think.replace(/^\s+|\s+$/g, ""); }
+      if (parts.closed && m.thinkingState !== "closed") {
+        m.thinkingState = "closed";
+        collapseThinking(m);
+      }
+    }
     if (m.mdEl) {
       _artifactStore = [];
-      m.mdEl.innerHTML = renderMarkdown(m.rawText);
+      m.mdEl.innerHTML = renderMarkdown(parts.visible);
       // Resolve inline fenced artifacts
       var anchors = m.mdEl.querySelectorAll(".artifact-anchor");
       for (var ai = 0; ai < anchors.length; ai++) {
@@ -1252,9 +1283,12 @@
       setTimeout(runDemo, 350);
     } else {
       // Hosted in the app: the native Avalonia composer is the input, so hide
-      // the Shell's own composer to avoid a redundant second input box.
+      // the Shell's own composer to avoid a redundant second input box, and hide
+      // the "Run demo" button (the live conversation drives the view).
       var composer = document.querySelector(".composer");
       if (composer) { composer.style.display = "none"; }
+      var demoButton = document.getElementById("demoBtn");
+      if (demoButton) { demoButton.style.display = "none"; }
     }
   });
 

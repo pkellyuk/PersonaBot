@@ -72,6 +72,7 @@ public partial class MainWindowViewModel
         var host = factory.Create();
         _embedHost = host;
         _embedSession = session;
+        host.MessageReceived += OnEmbedHostMessage;
         EmbeddedWebHostControl = host.Control;
 
         if (session is not null)
@@ -88,6 +89,45 @@ public partial class MainWindowViewModel
 
         // Push the existing transcript once the Shell has had time to load.
         DispatcherTimer.RunOnce(PushEmbedTranscript, System.TimeSpan.FromMilliseconds(1200));
+    }
+
+    // Messages posted from the web shell (window.chrome.webview.postMessage).
+    // Currently just "copyText": the embedded webview can't be drag-selected on
+    // Linux (offscreen renderer), so the shell's per-message Copy button routes
+    // the raw text here and the host writes it to the platform clipboard.
+    private void OnEmbedHostMessage(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            if (!doc.RootElement.TryGetProperty("type", out var typeEl)
+                || typeEl.GetString() != "copyText")
+            {
+                return;
+            }
+
+            var text = doc.RootElement.TryGetProperty("text", out var textEl)
+                ? textEl.GetString() ?? string.Empty
+                : string.Empty;
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                var clipboard = Avalonia.Controls.TopLevel.GetTopLevel(EmbeddedWebHostControl)?.Clipboard;
+                if (clipboard != null)
+                {
+                    _ = Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, text);
+                }
+            });
+        }
+        catch (System.Exception ex)
+        {
+            AutomatonDebug.Log($"[WebChat] embed host message ignored: {ex.Message}");
+        }
     }
 
     private void SubscribeEmbedMessage(ChatMessage m)
@@ -186,6 +226,11 @@ public partial class MainWindowViewModel
         }
 
         _embedResyncTimer?.Stop();
+
+        if (_embedHost is not null)
+        {
+            _embedHost.MessageReceived -= OnEmbedHostMessage;
+        }
 
         if (_embedSession is not null)
         {

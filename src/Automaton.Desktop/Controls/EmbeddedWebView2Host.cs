@@ -1,3 +1,4 @@
+#if WINDOWS
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -132,3 +133,4 @@ public sealed class EmbeddedWebView2Host : NativeControlHost, IEmbeddedWebChatHo
             await _controller!.CoreWebView2.ExecuteScriptAsync("window.automaton.reset();"));
     }
 }
+#endif

@@ -139,6 +139,17 @@
     margin: 0 0 4px; letter-spacing: 0.4px; text-transform: uppercase;
   }
   .turn.user .meta { text-align: right; }
+  /* Copy affordance — the embedded webview can't be drag-selected on Linux
+     (offscreen renderer), so each message offers an explicit copy button that
+     routes the raw text through the host clipboard. */
+  .copy-btn {
+    margin-left: 8px; cursor: pointer; user-select: none;
+    color: var(--text-faint); opacity: 0; transition: opacity 0.12s ease;
+    font-size: 11px; letter-spacing: 0.4px;
+  }
+  .turn:hover .copy-btn { opacity: 0.8; }
+  .copy-btn:hover { opacity: 1 !important; color: var(--text); }
+  .copy-btn.copied { opacity: 1 !important; color: var(--accent); }
 
   .assistant-body {
     width: 100%;
@@ -770,13 +781,14 @@
     hideEmpty();
     var turnEl = el("div", { class: "turn " + (role === "User" ? "user" : "assistant") });
     var inner;
+    var copyBtn = el("span", { class: "copy-btn", title: "Copy message" }, ["Copy"]);
     if (role === "User") {
-      var meta = el("div", { class: "meta" }, ["You"]);
+      var meta = el("div", { class: "meta" }, ["You", copyBtn]);
       inner = el("div", { class: "bubble user" });
       turnEl.appendChild(meta);
       turnEl.appendChild(inner);
     } else {
-      var meta2 = el("div", { class: "meta" }, ["Assistant"]);
+      var meta2 = el("div", { class: "meta" }, ["Assistant", copyBtn]);
       inner = el("div", { class: "assistant-body" });
       turnEl.appendChild(meta2);
       turnEl.appendChild(inner);
@@ -803,8 +815,50 @@
     inner.appendChild(m.mdEl);
     m.textEl = m.mdEl; // alias
     messagesById[messageId] = m;
+    copyBtn.addEventListener("click", function () {
+      copyText(m.rawText || "");
+      flashCopied(copyBtn);
+    });
     autoscroll();
     return m;
+  }
+
+  function flashCopied(btn) {
+    if (!btn) return;
+    var prev = btn.textContent;
+    btn.textContent = "Copied";
+    btn.classList.add("copied");
+    setTimeout(function () {
+      btn.textContent = prev;
+      btn.classList.remove("copied");
+    }, 1200);
+  }
+
+  // Copy a message's raw text. Prefer the host clipboard: the embedded webview
+  // renders offscreen on Linux, so JS clipboard APIs can't reliably reach the
+  // system clipboard — the host (Avalonia) owns it. Fall back to the in-page
+  // clipboard APIs when standalone (a plain browser, no host bridge).
+  function copyText(text) {
+    try {
+      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+        window.chrome.webview.postMessage(JSON.stringify({ type: "copyText", text: text || "" }));
+        return;
+      }
+    } catch (e) {}
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text || "");
+        return;
+      }
+    } catch (e) {}
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text || "";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (e) {}
   }
 
   function ensureThinkingBlock(m) {
@@ -1299,11 +1353,14 @@
   }
 
   // Run demo on load ONLY when standalone (a plain browser). When hosted inside
-  // the app (WebView2 exposes window.chrome.webview), stay empty and render only
-  // the live events the host pushes via window.automaton.applyEvent.
+  // the app, stay empty and render only the live events the host pushes via
+  // window.automaton.applyEvent. Hosted is detected via the WebView2 bridge
+  // (window.chrome.webview, present synchronously) OR an explicit flag the host
+  // injects before load — the GTK/WebKit bridge is injected after this script
+  // runs, so the flag is what marks "hosted" on Linux.
   window.addEventListener("load", function () {
     autoGrow();
-    var hosted = !!(window.chrome && window.chrome.webview);
+    var hosted = !!(window.chrome && window.chrome.webview) || window.__AUTOMATON_HOSTED__ === true;
     if (!hosted) {
       setTimeout(runDemo, 350);
     } else {

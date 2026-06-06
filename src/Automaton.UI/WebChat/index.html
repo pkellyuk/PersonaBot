@@ -672,7 +672,11 @@
     var stash = [];
     s = s.replace(/`([^`\n]+)`/g, function (_, code) {
       stash.push(code);
-      return "\u0000" + stash.length - 1 + "\u0000";
+      // Parenthesize stash.length - 1: '+' and '-' are equal precedence and
+      // left-associative, so without parens (" " + stash.length) stringifies
+      // first, the subtraction then yields NaN, and every inline `code` span
+      // renders as the literal text "NaN".
+      return "\u0000" + (stash.length - 1) + "\u0000";
     });
     // Bold
     s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");

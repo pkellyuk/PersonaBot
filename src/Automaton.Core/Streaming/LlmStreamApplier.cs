@@ -38,6 +38,12 @@ public static class LlmStreamApplier
                 // reload — per-delta emit would diverge on whitespace and break the
                 // prefix check.
                 reasoningBuilder.Append(reasoning.Text);
+                // Mark that this stream carries reasoning out-of-band. Some models
+                // (e.g. Minimax M3) ALSO mirror the same reasoning as inline
+                // `<think>` tags in the content channel; once we know the out-of-
+                // band channel is in use, the inline copy is a duplicate and the
+                // content channel is stripped of it (see ContentDeltaEvent below).
+                liveThinkState.SawOutOfBandReasoning = true;
                 if (textDeltaCallback != null)
                 {
                     if (!liveThinkState.BlockEmitted)
@@ -59,6 +65,29 @@ public static class LlmStreamApplier
                 break;
 
             case ContentDeltaEvent content:
+                var contentText = content.Text;
+
+                // Dual-channel dedupe: when this stream also delivers reasoning
+                // out-of-band, any inline `<think>...</think>` in the content
+                // channel is a duplicate of it (the Minimax M3 case). Strip it
+                // here so (a) the inline copy never reaches the live UI or
+                // contentBuilder, and (b) its non-whitespace opener can't trigger
+                // an early flush of the still-incomplete out-of-band buffer (which
+                // is what produced the truncated "ghost" + full duplicate block).
+                // Single-channel models never set the flag, so they are untouched.
+                if (liveThinkState.SawOutOfBandReasoning)
+                {
+                    contentText = liveThinkState.InlineThinkStripper.Strip(contentText);
+                    if (contentText.Length == 0)
+                    {
+                        // Entire delta was inline-think (or a partial tag carried to
+                        // the next delta). Nothing visible to show, and crucially no
+                        // flush — the out-of-band buffer keeps accumulating until the
+                        // first real visible content (or end of stream).
+                        break;
+                    }
+                }
+
                 // Some models emit a stray whitespace delta (e.g. a lone "\n") between
                 // the reasoning stream and the tool-call/visible-text stream. Flushing
                 // the reasoning block on that whitespace would close the live `<think>`
@@ -67,14 +96,14 @@ public static class LlmStreamApplier
                 // (the duplicated/truncated `<think>` bug). So while reasoning is still
                 // streaming, swallow whitespace-only deltas instead of flushing.
                 var isStrayWhitespaceBeforeReasoningFlush =
-                    liveThinkState.HasUnflushedReasoning && string.IsNullOrWhiteSpace(content.Text);
+                    liveThinkState.HasUnflushedReasoning && string.IsNullOrWhiteSpace(contentText);
                 if (!isStrayWhitespaceBeforeReasoningFlush)
                 {
                     // Flush any buffered reasoning as a single trimmed `<think>...</think>`
                     // block before the visible content begins. Matches reload exactly.
                     FlushPendingReasoningBlock(liveThinkState, textDeltaCallback);
-                    contentBuilder.Append(content.Text);
-                    textDeltaCallback?.Invoke(content.Text);
+                    contentBuilder.Append(contentText);
+                    textDeltaCallback?.Invoke(contentText);
                 }
                 break;
 
@@ -128,6 +157,34 @@ public static class LlmStreamApplier
         textDeltaCallback($"<think>{Environment.NewLine}{trimmed}{Environment.NewLine}</think>{Environment.NewLine}{Environment.NewLine}");
         state.BlockEmitted = true;
     }
+
+    /// <summary>
+    /// Emits any content the inline-think stripper held back at end of stream
+    /// (a false partial tag that turned out to be literal text). Called from the
+    /// IO loop after the stream ends, alongside
+    /// <see cref="FlushPendingReasoningBlock"/>. No-op unless dual-channel
+    /// stripping was active and a tail was carried.
+    /// </summary>
+    public static void FlushInlineThinkCarry(
+        LiveThinkBlockState state,
+        StringBuilder contentBuilder,
+        Action<string>? textDeltaCallback)
+    {
+        if (state == null || !state.SawOutOfBandReasoning)
+        {
+            return;
+        }
+
+        var leftover = state.InlineThinkStripper.Flush();
+        if (leftover.Length == 0)
+        {
+            return;
+        }
+
+        FlushPendingReasoningBlock(state, textDeltaCallback);
+        contentBuilder.Append(leftover);
+        textDeltaCallback?.Invoke(leftover);
+    }
 }
 
 /// <summary>
@@ -142,6 +199,20 @@ public sealed class LiveThinkBlockState
 {
     public StringBuilder PendingReasoning { get; } = new();
     public bool BlockEmitted { get; set; }
+
+    /// <summary>
+    /// Set once this stream delivers reasoning out-of-band (a
+    /// <c>reasoning_content</c>/<c>reasoning</c> delta). Gates the dual-channel
+    /// inline-`&lt;think&gt;` stripping in <see cref="LlmStreamApplier.Apply"/>.
+    /// </summary>
+    public bool SawOutOfBandReasoning { get; set; }
+
+    /// <summary>
+    /// Strips the duplicate inline `&lt;think&gt;` copy from the content channel
+    /// for models that emit reasoning on both channels. Only consulted once
+    /// <see cref="SawOutOfBandReasoning"/> is true.
+    /// </summary>
+    public InlineThinkStripper InlineThinkStripper { get; } = new();
 
     public bool HasUnflushedReasoning => PendingReasoning.Length > 0;
 }

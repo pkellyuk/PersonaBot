@@ -528,6 +528,14 @@ public class LlamaCppHttpProvider : IAIProvider
                 break;
             }
 
+            // Diagnostic capture: when AUTOMATON_DUMP_SSE points at a file path,
+            // append the verbatim raw SSE line. Opt-in and fire-and-forget so it
+            // can never perturb the live stream. Use this to confirm a model's
+            // exact wire layout (e.g. whether Minimax M3 emits reasoning on both
+            // `reasoning_content` AND inline `<think>` content). Disabled unless
+            // the env var is set.
+            DumpRawSseLine(line);
+
             // M2 (XCHAT): record the raw line for the future replay path. Fire-and-
             // forget — a recorder failure must never perturb the live decode/apply
             // stream the user is already seeing. Nulls are excluded by the break
@@ -578,6 +586,12 @@ public class LlamaCppHttpProvider : IAIProvider
                 break;
             }
         }
+
+        // If dual-channel inline-`<think>` stripping was active, emit any tail
+        // the stripper held back (a false partial tag that turned out to be
+        // literal content). Must run before the reasoning flush so ordering of
+        // any flushed think block vs. trailing content matches the live stream.
+        LlmStreamApplier.FlushInlineThinkCarry(liveThinkState, contentBuilder, textDeltaCallback);
 
         // Stream ended without visible content following the reasoning (e.g. a
         // thinking-only response, or content arrived only as tool calls). Flush
@@ -635,6 +649,29 @@ public class LlamaCppHttpProvider : IAIProvider
         if (string.IsNullOrEmpty(aiResponse.FinishReason))
         {
             aiResponse.FinishReason = "stop";
+        }
+    }
+
+    // Opt-in raw SSE capture. No-op unless AUTOMATON_DUMP_SSE is set to a file
+    // path. Best-effort: any failure is swallowed so diagnostics never break a
+    // live response. Each line is written verbatim (one per line) so the dump
+    // can be replayed or eyeballed to confirm a model's reasoning/content wire
+    // layout.
+    private static void DumpRawSseLine(string line)
+    {
+        var path = Environment.GetEnvironmentVariable("AUTOMATON_DUMP_SSE");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        try
+        {
+            File.AppendAllText(path, line + Environment.NewLine);
+        }
+        catch
+        {
+            // Diagnostics must never perturb the live stream.
         }
     }
 

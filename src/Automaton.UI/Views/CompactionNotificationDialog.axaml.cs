@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Automaton.UI.ViewModels;
 
@@ -10,6 +11,7 @@ public partial class CompactionNotificationDialog : UserControl
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        KeyDown += OnDialogKeyDown;
     }
 
     private void OnLoaded(object? sender, RoutedEventArgs e)
@@ -20,6 +22,19 @@ public partial class CompactionNotificationDialog : UserControl
         {
             // Reset countdown to 2 if it was somehow 0
             viewModel.CountdownSeconds = 2;
+        }
+
+        // Make sure the dialog can receive key events even though it's an overlay
+        Focusable = true;
+        Focus();
+    }
+
+    private void OnDialogKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && DataContext is CompactionNotificationDialogViewModel vm)
+        {
+            vm.DismissCommand.Execute(null);
+            e.Handled = true;
         }
     }
 

@@ -137,6 +137,16 @@
                                Foreground="{StaticResource TextTertiaryBrush}"/>
                 </StackPanel>
             </Border>
+
+            <!-- Close button (always available — cancels the auto-dismiss countdown) -->
+            <Button Content="Close"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center"
+                    Command="{Binding DismissCommand}"
+                    Background="{StaticResource BgTertiaryBrush}"
+                    Foreground="{StaticResource TextPrimaryBrush}"
+                    Padding="16,10"
+                    CornerRadius="6"/>
         </StackPanel>
     </Border>
 </UserControl>

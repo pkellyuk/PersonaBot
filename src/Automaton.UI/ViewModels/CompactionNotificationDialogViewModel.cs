@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace Automaton.UI.ViewModels
 {
@@ -38,6 +39,21 @@ namespace Automaton.UI.ViewModels
         public CompactionNotificationDialogViewModel()
         {
             // Start in compacting state, countdown will start when completed
+        }
+
+        /// <summary>
+        /// Cancels the auto-dismiss countdown (if running) and asks the host
+        /// to close the dialog. The underlying compaction continues in the
+        /// background — this only dismisses the overlay so the user can read
+        /// the chat again.
+        /// </summary>
+        [RelayCommand]
+        private void Dismiss()
+        {
+            _countdownCts?.Cancel();
+            _countdownCts?.Dispose();
+            _countdownCts = null;
+            OnClose?.Invoke();
         }
 
         public void SetCompleted(int estimatedTokens, int finalTokens, int triggerTokens, int limitTokens)

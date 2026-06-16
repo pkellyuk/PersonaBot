@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace Automaton.UI.ViewModels
 {
@@ -79,10 +80,12 @@ namespace Automaton.UI.ViewModels
             }, token);
         }
 
-        public void Dismiss()
+        [RelayCommand]
+        private void Dismiss()
         {
             _countdownCts?.Cancel();
             _countdownCts?.Dispose();
+            _countdownCts = null;
             IsCountingDown = false;
             OnClose?.Invoke();
         }

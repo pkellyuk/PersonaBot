@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Automaton.Core\Automaton.Core.csproj" />
+    <ProjectReference Include="..\Automaton.Mcp\Automaton.Mcp.csproj" />
     <ProjectReference Include="..\Automaton.Tools\Automaton.Tools.csproj" />
     <ProjectReference Include="..\Automaton.AI\Automaton.AI.csproj" />
   </ItemGroup>

@@ -290,7 +290,12 @@ public class AgentService
             var tool = await _toolRegistry.GetToolAsync(toolId);
             if (tool != null)
             {
-                schemas[toolId] = tool.Parameters;
+                var schema = tool.Parameters;
+                if (string.IsNullOrEmpty(schema.Description))
+                {
+                    schema.Description = tool.Description;
+                }
+                schemas[toolId] = schema;
                 AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[AgentService.GetToolSchemasAsync] Added schema for tool: {toolId}");
             }
         }

@@ -99,6 +99,9 @@ public partial class SettingsViewModel : ViewModelBase
             }
             _config.DefaultAgent = "build";
 
+            // Update MCP servers from UI
+            _config.McpServers = BuildMcpServerConfigs();
+
             CheckSettingsResult(RunSettingsStep("[SETTINGS]->[PROVIDERS]->[ROLES]->[SAVING]", "Save provider and role config", () =>
                 _configService.SaveConfig(_config)));
 
@@ -205,6 +208,7 @@ public partial class SettingsViewModel : ViewModelBase
             SystemPromptChanged?.Invoke(this, EventArgs.Empty);
             OnMicrophoneChanged();
             TextToSpeechChanged?.Invoke(this, EventArgs.Empty);
+            McpServersChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
@@ -232,6 +236,7 @@ public partial class SettingsViewModel : ViewModelBase
             CheckSettingsResult(LoadConnectionSettings());
             CheckSettingsResult(LoadProviders());
             CheckSettingsResult(LoadRoles());
+            CheckSettingsResult(LoadMcpServers());
             CheckSettingsResult(LoadMicrophoneDevices());
             CheckSettingsResult(LoadSttProviders());
             CheckSettingsResult(LoadTtsProviders());
@@ -343,6 +348,8 @@ public partial class SettingsViewModel : ViewModelBase
         {
             errors.Add("Choose a default provider");
         }
+
+        errors.AddRange(ValidateMcpServers());
 
         foreach (var item in Roles.Where(role => role.IsEnabled))
         {

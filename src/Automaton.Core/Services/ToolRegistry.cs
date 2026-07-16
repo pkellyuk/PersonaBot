@@ -38,6 +38,26 @@ public class ToolRegistry : IToolRegistry
         await Task.CompletedTask;
     }
 
+    public async Task<bool> UnregisterAsync(string toolId)
+    {
+        if (string.IsNullOrWhiteSpace(toolId))
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_WARNING, "[ToolRegistry.UnregisterAsync] Called with null/empty toolId");
+            return false;
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ToolRegistry.UnregisterAsync] Unregistering tool: {toolId}");
+
+        bool removed;
+        lock (_lock)
+        {
+            removed = _tools.Remove(toolId);
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ToolRegistry.UnregisterAsync] Tool {toolId} removed={removed}");
+        return await Task.FromResult(removed);
+    }
+
     public async Task<ITool?> GetToolAsync(string toolId)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ToolRegistry.GetToolAsync] Looking up tool: {toolId}");

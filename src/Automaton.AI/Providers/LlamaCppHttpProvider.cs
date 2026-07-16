@@ -146,8 +146,10 @@ public class LlamaCppHttpProvider : IAIProvider
             function = new
             {
                 name = kvp.Key,
-                description = kvp.Value.Properties.TryGetValue("description", out var descProp)
-                    ? descProp.Description : string.Empty,
+                description = !string.IsNullOrEmpty(kvp.Value.Description)
+                    ? kvp.Value.Description
+                    : (kvp.Value.Properties.TryGetValue("description", out var descProp)
+                        ? descProp.Description : string.Empty),
                 parameters = ConvertSchema(kvp.Value)
             }
         }).ToList();
@@ -1118,8 +1120,15 @@ public class LlamaCppHttpProvider : IAIProvider
         return (visible.Trim(), reasoning.Count == 0 ? null : string.Join("\n", reasoning));
     }
 
-    private Dictionary<string, object> ConvertSchema(JsonSchema schema)
+    private object ConvertSchema(JsonSchema schema)
     {
+        // Externally supplied schemas (e.g. MCP tools) are passed through verbatim so no
+        // JSON-schema features are lost in the simplified typed model below.
+        if (schema.RawSchema.HasValue && schema.RawSchema.Value.ValueKind == JsonValueKind.Object)
+        {
+            return schema.RawSchema.Value;
+        }
+
         var result = new Dictionary<string, object>
         {
             ["type"] = schema.Type,

@@ -86,6 +86,20 @@ public partial class App : Application
             ApplyFontSettings(settings);
             
             desktop.MainWindow = mainWindow;
+
+            desktop.Exit += (_, _) =>
+            {
+                try
+                {
+                    // Stop MCP child processes so no orphaned servers outlive the app.
+                    _serviceProvider?.GetService<Automaton.Mcp.Integration.McpConnectionManager>()
+                        ?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[App] Error stopping MCP servers on exit: {ex.Message}");
+                }
+            };
         }
 
         base.OnFrameworkInitializationCompleted();
@@ -231,6 +245,7 @@ public partial class App : Application
         });
         
         services.AddSingleton<IToolRegistry, ToolRegistry>();
+        services.AddSingleton<Automaton.Mcp.Integration.McpConnectionManager>();
         services.AddSingleton<BackgroundProcessManager>();
         services.AddSingleton<CalendarService>();
         services.AddSingleton<InboxService>();

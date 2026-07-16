@@ -457,6 +457,7 @@ public partial class SettingsViewModel : ViewModelBase
             CheckSettingsResult(LoadConnectionSettings());
             CheckSettingsResult(LoadProviders());
             CheckSettingsResult(LoadRoles());
+            CheckSettingsResult(LoadMcpServers());
             CheckSettingsResult(LoadMicrophoneDevices());
             CheckSettingsResult(LoadSttProviders());
             CheckSettingsResult(LoadTtsProviders());

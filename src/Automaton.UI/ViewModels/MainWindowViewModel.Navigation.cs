@@ -36,6 +36,39 @@ public partial class MainWindowViewModel
             }
         }
 
+        /// <summary>
+        /// Connects every enabled MCP server from config.json and registers their tools.
+        /// Runs in the background so a slow/dead server never delays app startup; called
+        /// again after the Settings page saves MCP changes (the manager diffs the config).
+        /// </summary>
+        private void StartMcpServersInBackground()
+        {
+            var mcpManager = _serviceProvider?.GetService<Automaton.Mcp.Integration.McpConnectionManager>();
+            if (mcpManager == null)
+            {
+                AutomatonDebug.Log("[MainWindowViewModel.StartMcpServersInBackground] No MCP connection manager registered on this platform; skipping");
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await mcpManager.ApplyConfigurationAsync();
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"[MainWindowViewModel.StartMcpServersInBackground] Failed to apply MCP configuration: {ex.Message}");
+                }
+            });
+        }
+
+        private void OnMcpServersChanged(object? sender, EventArgs e)
+        {
+            AutomatonDebug.Log("[MainWindowViewModel.OnMcpServersChanged] MCP settings saved; reapplying configuration");
+            StartMcpServersInBackground();
+        }
+
         private async Task InitializeServicesAsync()
         {
             try
@@ -56,6 +89,8 @@ public partial class MainWindowViewModel
                 }
 
                 await RegisterToolsAsync();
+
+                StartMcpServersInBackground();
 
                 InitializeInbox();
 
@@ -408,7 +443,9 @@ public partial class MainWindowViewModel
                     connectionRuntimeCoordinator,
                     masterCertificateService,
                     remoteSessionService);
+                SettingsViewModel.McpConnectionManager = _serviceProvider.GetService<Automaton.Mcp.Integration.McpConnectionManager>();
                 SettingsViewModel.ProviderChanged += OnProviderChanged;
+                SettingsViewModel.McpServersChanged += OnMcpServersChanged;
                 SettingsViewModel.SystemPromptChanged += OnSystemPromptChanged;
                 SettingsViewModel.MicrophoneChanged += OnMicrophoneChanged;
                 SettingsViewModel.TextToSpeechChanged += OnTextToSpeechChanged;

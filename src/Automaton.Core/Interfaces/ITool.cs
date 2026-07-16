@@ -47,6 +47,21 @@ public interface IRemoteInvokable
 /// </summary>
 public class JsonSchema
 {
+    /// <summary>
+    /// Human-readable description of the tool this schema belongs to. Populated so
+    /// providers can forward the tool description to the model alongside the schema.
+    /// </summary>
+    [JsonPropertyName("description")]
+    public string? Description { get; set; }
+
+    /// <summary>
+    /// Optional verbatim JSON schema. When set, providers should send this to the model
+    /// instead of the simplified typed representation below. Used for externally supplied
+    /// schemas (e.g. MCP tools) that use JSON-schema features the typed model can't express.
+    /// </summary>
+    [JsonPropertyName("rawSchema")]
+    public JsonElement? RawSchema { get; set; }
+
     [JsonPropertyName("type")]
     public string Type { get; set; } = "object";
 

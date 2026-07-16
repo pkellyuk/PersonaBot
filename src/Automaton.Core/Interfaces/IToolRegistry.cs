@@ -14,6 +14,13 @@ public interface IToolRegistry
     Task RegisterAsync(ITool tool);
 
     /// <summary>
+    /// Removes a tool from the registry. No-op when the id is not registered.
+    /// </summary>
+    /// <param name="toolId">Tool identifier to remove.</param>
+    /// <returns>True when a tool was removed.</returns>
+    Task<bool> UnregisterAsync(string toolId);
+
+    /// <summary>
     /// Gets a tool by its ID.
     /// </summary>
     /// <param name="toolId">Tool identifier.</param>

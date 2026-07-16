@@ -892,6 +892,253 @@
                     </StackPanel>
                 </Border>
 
+                <!-- MCP Servers -->
+                <Grid ColumnDefinitions="*,Auto,Auto"
+                      Margin="0,4,0,0">
+                    <TextBlock Text="MCP Servers"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <Button Grid.Column="1"
+                            Content="+ Add MCP Server"
+                            Command="{Binding AddMcpServerCommand}"
+                            Background="{StaticResource BgDialogBrush}"
+                            Foreground="{StaticResource WhiteBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"/>
+                    <Button Grid.Column="2"
+                            Content="Delete Server"
+                            IsEnabled="{Binding CanDeleteSelectedMcpServer}"
+                            Command="{Binding DeleteMcpServerCommand}"
+                            CommandParameter="{Binding SelectedMcpServer}"
+                            Background="{StaticResource ErrorBrush}"
+                            Foreground="{StaticResource WhiteBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            Margin="8,0,0,0"/>
+                </Grid>
+
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Connect Model Context Protocol servers to give the assistant extra tools (file systems, GitHub, databases, web search, …). Add a server, press Test to check it, then Save Changes to connect."
+                                   Foreground="{StaticResource TextDimBrush}"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"/>
+
+                        <ListBox ItemsSource="{Binding McpServers}"
+                                 SelectedItem="{Binding SelectedMcpServer}"
+                                 Background="{StaticResource TransparentBrush}"
+                                 BorderThickness="1"
+                                 BorderBrush="{StaticResource BgBorderBrush}"
+                                 CornerRadius="6">
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem">
+                                    <Setter Property="Padding" Value="10"/>
+                                    <Setter Property="Margin" Value="0,2"/>
+                                    <Setter Property="Background" Value="{StaticResource TransparentBrush}"/>
+                                    <Setter Property="CornerRadius" Value="4"/>
+                                </Style>
+                                <Style Selector="ListBoxItem:pointerover">
+                                    <Setter Property="Background" Value="{StaticResource BgSecondaryBrush}"/>
+                                </Style>
+                                <Style Selector="ListBoxItem:selected">
+                                    <Setter Property="Background" Value="{StaticResource BgBorderBrush}"/>
+                                </Style>
+                            </ListBox.Styles>
+
+                            <ListBox.ItemTemplate>
+                                <DataTemplate DataType="vm:McpServerItem">
+                                    <StackPanel Spacing="6">
+                                        <Grid ColumnDefinitions="*,Auto,Auto">
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding Name}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding Transport}"
+                                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                                       Margin="10,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="11"/>
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{Binding IsEnabled, StringFormat='Enabled: {0}'}"
+                                                       Foreground="{Binding IsEnabled, Converter={x:Static converters:BoolToColorConverter.Instance}}"
+                                                       Margin="10,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="11"/>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Summary}"
+                                                   Foreground="{StaticResource TextDimBrush}"
+                                                   FontSize="11"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding StatusText}"
+                                                   IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                                   FontSize="11"
+                                                   TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <Border.IsVisible>
+                        <Binding Path="SelectedMcpServer" Converter="{x:Static converters:ObjectToBooleanConverter.Instance}"/>
+                    </Border.IsVisible>
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="MCP Server Configuration"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                        <CheckBox Content="Enabled"
+                                  IsChecked="{Binding SelectedMcpServer.IsEnabled}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Name"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedMcpServer.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"
+                                     Watermark="e.g. filesystem, github, postgres"/>
+                            <TextBlock Text="Tool names are prefixed with this (mcp_&lt;name&gt;_&lt;tool&gt;)."
+                                       Foreground="{StaticResource TextDimBrush}"
+                                       FontSize="11"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Transport"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <ComboBox ItemsSource="{Binding AvailableMcpTransports}"
+                                      SelectedItem="{Binding SelectedMcpServer.Transport}"
+                                      Background="{StaticResource BgPrimaryBrush}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      BorderBrush="{StaticResource BgBorderBrush}"/>
+                            <TextBlock Text="stdio launches a local process; http connects to a remote MCP endpoint."
+                                       Foreground="{StaticResource TextDimBrush}"
+                                       FontSize="11"/>
+                        </StackPanel>
+
+                        <!-- stdio fields -->
+                        <StackPanel Spacing="12" IsVisible="{Binding SelectedMcpServer.IsStdio}">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Command"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding SelectedMcpServer.Command, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         Watermark="e.g. npx, uvx, node, python"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Arguments"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding SelectedMcpServer.Arguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         Watermark='e.g. -y @modelcontextprotocol/server-filesystem "C:\Projects"'/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Working Directory (optional)"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding SelectedMcpServer.WorkingDirectory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Environment Variables (optional, one KEY=VALUE per line)"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding SelectedMcpServer.EnvironmentText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         MinHeight="60"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         Watermark="GITHUB_TOKEN=ghp_..."/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- http fields -->
+                        <StackPanel Spacing="12" IsVisible="{Binding SelectedMcpServer.IsHttp}">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="URL"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding SelectedMcpServer.Url, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         Watermark="https://example.com/mcp"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Headers (optional, one KEY=VALUE per line)"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding SelectedMcpServer.HeadersText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         MinHeight="60"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         Watermark="Authorization=Bearer ..."/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Tool Timeout Seconds (optional, default 120)"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedMcpServer.ToolTimeoutSecondsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Width="120"
+                                     HorizontalAlignment="Left"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Test Connection"
+                                    Command="{Binding TestMcpServerCommand}"
+                                    CommandParameter="{Binding SelectedMcpServer}"
+                                    IsEnabled="{Binding SelectedMcpServer.IsTesting, Converter={StaticResource InverseBool}}"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextPrimaryBrush}"
+                                    CornerRadius="6"
+                                    Padding="12,8"/>
+                            <ProgressBar IsIndeterminate="True"
+                                         IsVisible="{Binding SelectedMcpServer.IsTesting}"
+                                         Width="120"
+                                         Height="6"
+                                         VerticalAlignment="Center"/>
+                        </StackPanel>
+
+                        <TextBlock Text="{Binding SelectedMcpServer.StatusText}"
+                                   IsVisible="{Binding SelectedMcpServer.StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
                 <!-- Voice Settings -->
                 <Border Background="{StaticResource BgSecondaryBrush}"
                         BorderBrush="{StaticResource BorderPrimaryBrush}"

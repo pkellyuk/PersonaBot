@@ -27,6 +27,9 @@ public class AppConfig
 
     [JsonPropertyName("theme")]
     public string Theme { get; set; } = "Light"; // Default, Light, Dark
+
+    [JsonPropertyName("mcpServers")]
+    public List<McpServerConfig> McpServers { get; set; } = new();
 }
 
 public class LlmConfig

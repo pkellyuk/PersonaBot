@@ -373,7 +373,12 @@ public sealed class ConversationTurnProcessor
             var tool = await _toolRegistry.GetToolAsync(toolId).ConfigureAwait(false);
             if (tool != null)
             {
-                schemas[tool.Id] = tool.Parameters;
+                var schema = tool.Parameters;
+                if (string.IsNullOrEmpty(schema.Description))
+                {
+                    schema.Description = tool.Description;
+                }
+                schemas[tool.Id] = schema;
             }
         }
 

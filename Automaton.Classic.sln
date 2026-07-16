@@ -21,6 +21,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Automaton.Cli", "src\Automa
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Automaton.Desktop", "src\Automaton.Desktop\Automaton.Desktop.csproj", "{A5CBDF43-B44D-41DB-82F4-AF902DC81054}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Automaton.Mcp", "src\Automaton.Mcp\Automaton.Mcp.csproj", "{0409356F-B156-465D-BAEE-79C736564789}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -126,7 +128,19 @@ Global
 		{A5CBDF43-B44D-41DB-82F4-AF902DC81054}.Release|x64.ActiveCfg = Release|Any CPU
 		{A5CBDF43-B44D-41DB-82F4-AF902DC81054}.Release|x64.Build.0 = Release|Any CPU
 		{A5CBDF43-B44D-41DB-82F4-AF902DC81054}.Release|x86.ActiveCfg = Release|Any CPU
-		EndGlobalSection
+		{0409356F-B156-465D-BAEE-79C736564789}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Debug|x64.Build.0 = Debug|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Debug|x86.Build.0 = Debug|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Release|x64.ActiveCfg = Release|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Release|x64.Build.0 = Release|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Release|x86.ActiveCfg = Release|Any CPU
+		{0409356F-B156-465D-BAEE-79C736564789}.Release|x86.Build.0 = Release|Any CPU
+	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
 	EndGlobalSection
@@ -139,5 +153,6 @@ Global
 		{1A62F4F3-33BB-4504-B7C0-531B8660C02D} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{1D665DBE-7E39-4962-9EE4-0E51133FF2BA} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{A5CBDF43-B44D-41DB-82F4-AF902DC81054} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{0409356F-B156-465D-BAEE-79C736564789} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

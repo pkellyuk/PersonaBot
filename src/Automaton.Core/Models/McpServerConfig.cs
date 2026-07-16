@@ -15,6 +15,9 @@ public class McpServerConfig
     /// <summary>Streamable HTTP transport: the server is reached over HTTP(S).</summary>
     public const string TransportHttp = "http";
 
+    /// <summary>WebSocket transport: the server is reached over ws:// or wss://.</summary>
+    public const string TransportWebSocket = "ws";
+
     /// <summary>Display name; also used to derive tool id prefixes (e.g. mcp_github_*).</summary>
     [JsonPropertyName("name")]
     public string Name { get; set; } = string.Empty;

@@ -1028,7 +1028,7 @@
                                       Background="{StaticResource BgPrimaryBrush}"
                                       Foreground="{StaticResource TextPrimaryBrush}"
                                       BorderBrush="{StaticResource BgBorderBrush}"/>
-                            <TextBlock Text="stdio launches a local process; http connects to a remote MCP endpoint."
+                            <TextBlock Text="stdio launches a local process; http connects to a Streamable HTTP endpoint; ws connects over WebSocket."
                                        Foreground="{StaticResource TextDimBrush}"
                                        FontSize="11"/>
                         </StackPanel>
@@ -1078,8 +1078,8 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- http fields -->
-                        <StackPanel Spacing="12" IsVisible="{Binding SelectedMcpServer.IsHttp}">
+                        <!-- http / ws fields -->
+                        <StackPanel Spacing="12" IsVisible="{Binding SelectedMcpServer.IsRemote}">
                             <StackPanel Spacing="4">
                                 <TextBlock Text="URL"
                                            Foreground="{StaticResource TextTertiaryBrush}"/>
@@ -1087,7 +1087,7 @@
                                          Background="{StaticResource BgPrimaryBrush}"
                                          Foreground="{StaticResource TextPrimaryBrush}"
                                          BorderBrush="{StaticResource BgBorderBrush}"
-                                         Watermark="https://example.com/mcp"/>
+                                         Watermark="https://example.com/mcp or ws://localhost:3001"/>
                             </StackPanel>
 
                             <StackPanel Spacing="4">

@@ -59,10 +59,14 @@ public partial class McpServerItem : ObservableObject
 
     public bool IsStdio => string.Equals(Transport, McpServerConfig.TransportStdio, StringComparison.OrdinalIgnoreCase);
     public bool IsHttp => string.Equals(Transport, McpServerConfig.TransportHttp, StringComparison.OrdinalIgnoreCase);
+    public bool IsWebSocket => string.Equals(Transport, McpServerConfig.TransportWebSocket, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True for URL-based transports (http and ws) that share the URL/headers fields.</summary>
+    public bool IsRemote => IsHttp || IsWebSocket;
 
     /// <summary>Short one-line summary shown in the server list.</summary>
-    public string Summary => IsHttp
-        ? (string.IsNullOrWhiteSpace(Url) ? "http — no URL set" : Url)
+    public string Summary => IsRemote
+        ? (string.IsNullOrWhiteSpace(Url) ? $"{Transport} — no URL set" : Url)
         : (string.IsNullOrWhiteSpace(Command) ? "stdio — no command set" : $"{Command} {Arguments}".Trim());
 
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
@@ -73,6 +77,8 @@ public partial class McpServerItem : ObservableObject
         {
             OnPropertyChanged(nameof(IsStdio));
             OnPropertyChanged(nameof(IsHttp));
+            OnPropertyChanged(nameof(IsWebSocket));
+            OnPropertyChanged(nameof(IsRemote));
         }
 
         if (e.PropertyName is nameof(Transport) or nameof(Command) or nameof(Arguments) or nameof(Url))
@@ -81,7 +87,7 @@ public partial class McpServerItem : ObservableObject
         }
 
         // Status fields are runtime-only; touching them must not mark settings dirty.
-        if (e.PropertyName is not (nameof(StatusText) or nameof(IsTesting) or nameof(Summary) or nameof(IsStdio) or nameof(IsHttp)))
+        if (e.PropertyName is not (nameof(StatusText) or nameof(IsTesting) or nameof(Summary) or nameof(IsStdio) or nameof(IsHttp) or nameof(IsWebSocket) or nameof(IsRemote)))
         {
             OnPropertyChange?.Invoke(this);
         }
@@ -132,7 +138,8 @@ public partial class SettingsViewModel : ViewModelBase
     public IReadOnlyList<string> AvailableMcpTransports { get; } = new[]
     {
         McpServerConfig.TransportStdio,
-        McpServerConfig.TransportHttp
+        McpServerConfig.TransportHttp,
+        McpServerConfig.TransportWebSocket
     };
 
     public bool CanDeleteSelectedMcpServer => SelectedMcpServer != null;
@@ -168,9 +175,7 @@ public partial class SettingsViewModel : ViewModelBase
         return new McpServerItem
         {
             Name = server.Name,
-            Transport = string.Equals(server.Transport, McpServerConfig.TransportHttp, StringComparison.OrdinalIgnoreCase)
-                ? McpServerConfig.TransportHttp
-                : McpServerConfig.TransportStdio,
+            Transport = NormalizeTransport(server.Transport),
             Command = server.Command ?? string.Empty,
             Arguments = server.Arguments ?? string.Empty,
             WorkingDirectory = server.WorkingDirectory ?? string.Empty,
@@ -363,6 +368,15 @@ public partial class SettingsViewModel : ViewModelBase
                 return "a valid http(s) URL is required";
             }
         }
+        else if (item.IsWebSocket)
+        {
+            if (string.IsNullOrWhiteSpace(item.Url) ||
+                !Uri.TryCreate(item.Url.Trim(), UriKind.Absolute, out var wsUri) ||
+                (wsUri.Scheme != Uri.UriSchemeWs && wsUri.Scheme != Uri.UriSchemeWss))
+            {
+                return "a valid ws(s):// URL is required";
+            }
+        }
         else if (string.IsNullOrWhiteSpace(item.Command))
         {
             return "a command is required (e.g. npx, uvx, node)";
@@ -403,7 +417,7 @@ public partial class SettingsViewModel : ViewModelBase
         return new McpServerConfig
         {
             Name = item.Name.Trim(),
-            Transport = item.IsHttp ? McpServerConfig.TransportHttp : McpServerConfig.TransportStdio,
+            Transport = NormalizeTransport(item.Transport),
             Command = string.IsNullOrWhiteSpace(item.Command) ? null : item.Command.Trim(),
             Arguments = string.IsNullOrWhiteSpace(item.Arguments) ? null : item.Arguments.Trim(),
             WorkingDirectory = string.IsNullOrWhiteSpace(item.WorkingDirectory) ? null : item.WorkingDirectory.Trim(),
@@ -413,6 +427,21 @@ public partial class SettingsViewModel : ViewModelBase
             Enabled = item.IsEnabled,
             ToolTimeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 0
         };
+    }
+
+    private static string NormalizeTransport(string? transport)
+    {
+        if (string.Equals(transport, McpServerConfig.TransportHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            return McpServerConfig.TransportHttp;
+        }
+
+        if (string.Equals(transport, McpServerConfig.TransportWebSocket, StringComparison.OrdinalIgnoreCase))
+        {
+            return McpServerConfig.TransportWebSocket;
+        }
+
+        return McpServerConfig.TransportStdio;
     }
 
     private List<McpServerConfig> BuildMcpServerConfigs()

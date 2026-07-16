@@ -87,6 +87,11 @@ public sealed class McpServerConnection : IAsyncDisposable
             return new HttpTransport(_config.Url ?? string.Empty, _config.Headers, Name);
         }
 
+        if (string.Equals(_config.Transport, McpServerConfig.TransportWebSocket, StringComparison.OrdinalIgnoreCase))
+        {
+            return new WebSocketTransport(_config.Url ?? string.Empty, _config.Headers, Name);
+        }
+
         var arguments = CommandLineSplitter.Split(_config.Arguments ?? string.Empty);
         return new StdioTransport(
             _config.Command ?? string.Empty,

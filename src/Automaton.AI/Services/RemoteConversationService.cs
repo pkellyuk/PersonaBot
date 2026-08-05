@@ -213,6 +213,14 @@ public sealed class RemoteConversationService : IRemoteConversationService
                             ToolName = toolCall.Tool,
                             ErrorMessage = ex.Message
                         }),
+                    OnStreamingLoopAborted = (_, diagnosis) =>
+                        // The partial message is kept and already finalized, so
+                        // unlike a rejection there is no placeholder to clean up.
+                        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                        {
+                            Kind = "streaming_loop_aborted",
+                            ErrorMessage = $"The model was repeating itself and was stopped mid-response ({diagnosis}). Retrying with a different approach."
+                        }),
                     OnAssistantResponseRejected = (_, reason) =>
                     {
                         if (streamingState != null && streamingMessageId != null && persistence != null)

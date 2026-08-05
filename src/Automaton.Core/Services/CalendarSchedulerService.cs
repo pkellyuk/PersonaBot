@@ -517,6 +517,7 @@ public sealed class CalendarSchedulerService
             "tool_call_completed" => $"Finished {tool}",
             "tool_call_failed" => $"{tool} failed",
             "assistant_response_rejected" => "Response rejected",
+            "streaming_loop_aborted" => "Stopped a looping response",
             "compaction_started" => "Compacting context…",
             "compaction_completed" => "Context compacted",
             _ => "Working…"

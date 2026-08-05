@@ -16,9 +16,17 @@ public sealed class ConversationTurnProcessor
     private int _ungroundedToolResponseNudgeCount;
     private int _toolOrderingRecoveryCount;
     private int _transientRetryCount;
+    private int _streamingLoopAbortCount;
 
     private const int MaxToolOrderingRecoveries = 2;
     private const int MaxTransientRetries = 10;
+
+    /// <summary>
+    /// How many times a single user turn may have its stream aborted for looping
+    /// before the turn fails outright. A model that spirals three times running is
+    /// stuck on the task itself, and further nudges only burn tokens.
+    /// </summary>
+    private const int MaxStreamingLoopAborts = 2;
 
     private static readonly Regex UserLikelyRequiresToolPattern = new(
         @"\b(implement|fix|change|update|modify|edit|write|create|document|save|delete|remove|rename|move|copy|read|open|inspect|look\s+at|check|search|find|grep|run|build|test|execute|ssh|familiarize)\b|[A-Za-z]:\\|/[\w.-]+/|\b[\w.-]+\.(cs|md|txt|json|xml|yml|yaml|sql|log|sln|csproj|props|targets|config)\b",
@@ -73,6 +81,7 @@ public sealed class ConversationTurnProcessor
         _ungroundedToolResponseNudgeCount = 0;
         _toolOrderingRecoveryCount = 0;
         _transientRetryCount = 0;
+        _streamingLoopAbortCount = 0;
 
         for (var roundTrip = 0; roundTrip < hooks.MaxToolRoundTripsPerUserMessage; roundTrip++)
         {
@@ -126,6 +135,44 @@ public sealed class ConversationTurnProcessor
             {
                 throw new InvalidOperationException("Messages list is null.");
             }
+
+            // The stream was cut short mid-spiral. The partial response is kept so
+            // the user can see what the model was doing, but it carries no tool
+            // calls and answers nothing, so the turn cannot simply continue from
+            // it — either nudge onto a different approach or stop.
+            if (response.LoopAborted)
+            {
+                AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} aborted mid-stream as a loop. {response.LoopAbortDiagnosis}");
+                context.Messages.Add(ConversationMessageFactory.CreateAssistantMessage(
+                    response,
+                    hooks.CreateAssistantMessageId?.Invoke()));
+
+                // The aborted response terminates its assistant message the same
+                // way a no-tool-call response does, so the UI needs the same
+                // finalization — otherwise the live streaming message is never
+                // closed and the next round trip's deltas append to it.
+                hooks.AfterAssistantResponse?.Invoke(response);
+                hooks.OnStreamingLoopAborted?.Invoke(response, response.LoopAbortDiagnosis ?? "unknown");
+
+                if (_streamingLoopAbortCount >= MaxStreamingLoopAborts)
+                {
+                    var error = $"The model looped mid-response {_streamingLoopAbortCount + 1} times and was stopped each time. Last detection: {response.LoopAbortDiagnosis}.";
+                    AutomatonDebug.LogError($"ConversationTurnProcessor.ProcessAsync: {error}");
+                    hooks.OnAssistantResponseRejected?.Invoke(response, error);
+                    throw new InvalidOperationException(error);
+                }
+
+                _streamingLoopAbortCount++;
+                context.Messages.Add(new Message
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Role = "user",
+                    Content = LoopDetector.BuildStreamingAbortNudge(response.LoopAbortDiagnosis)
+                });
+
+                continue;
+            }
+
             var hasToolCalls = response.ToolCalls.Count > 0;
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ProcessAsync: RoundTrip={roundTrip}, hasToolCalls={hasToolCalls}, response.Text Length={response.Text?.Length ?? 0}");
             if (!hasToolCalls && IsUngroundedToolResponse(context.Messages, response, toolSchemas, roundTrip))
@@ -520,6 +567,14 @@ public sealed class ConversationTurnProcessorHooks
     public Action<string>? OnTextDelta { get; set; }
     public Action<AIResponse>? AfterAssistantResponse { get; set; }
     public Action<AIResponse, string>? OnAssistantResponseRejected { get; set; }
+
+    /// <summary>
+    /// Raised when a response was cut short mid-stream because the model was
+    /// looping. The string is the human-readable diagnosis. Lets the UI surface
+    /// "the model got stuck and was stopped" rather than silently showing a
+    /// truncated think block.
+    /// </summary>
+    public Action<AIResponse, string>? OnStreamingLoopAborted { get; set; }
     public Action<ToolCallRequest>? OnToolCallStarting { get; set; }
     public Action<ToolCallRequest, ToolResult>? OnToolCallCompleted { get; set; }
     public Action<ToolCallRequest, Exception>? OnToolCallFailed { get; set; }

@@ -1143,6 +1143,19 @@ public partial class MainWindowViewModel
                         ScrollIfActive(session);
                     });
                     return;
+
+                case "streaming_loop_aborted":
+                    // Unlike a rejection the partial message is kept, so nothing
+                    // is removed here — only the explanation is appended.
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        session.Messages.Add(ChatMessage.ErrorMessage(
+                            string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                                ? "The model was repeating itself and was stopped mid-response."
+                                : streamEvent.ErrorMessage));
+                        ScrollIfActive(session);
+                    });
+                    return;
             }
         }
 

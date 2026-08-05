@@ -31,6 +31,21 @@ public class AIResponse
     /// Usage statistics for the request.
     /// </summary>
     public AIUsage? Usage { get; set; }
+
+    /// <summary>
+    /// Set when the stream was cut short because the model was detected looping
+    /// mid-response (see <c>StreamingLoopMonitor</c>). The response is partial:
+    /// <see cref="Text"/> and <see cref="Reasoning"/> hold whatever had arrived,
+    /// and <see cref="ToolCalls"/> is deliberately empty — a half-streamed call
+    /// would carry truncated JSON arguments and an unpaired call id.
+    /// </summary>
+    public bool LoopAborted { get; set; }
+
+    /// <summary>
+    /// Human-readable description of the detected loop. Set only when
+    /// <see cref="LoopAborted"/> is true.
+    /// </summary>
+    public string? LoopAbortDiagnosis { get; set; }
 }
 
 /// <summary>

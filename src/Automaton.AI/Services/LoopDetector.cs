@@ -1,5 +1,7 @@
-﻿using System.Text.RegularExpressions;
+﻿using System.Text;
+using System.Text.RegularExpressions;
 using Automaton.Core.Interfaces;
+using Automaton.Core.Services;
 
 namespace Automaton.AI.Services;
 
@@ -8,6 +10,11 @@ namespace Automaton.AI.Services;
 /// messages for repetitive text patterns and common self-referential loop phrases.
 /// When a loop is detected, provides a nudge message to inject into the conversation
 /// so the model can break out.
+///
+/// Both channels are analyzed: the visible <see cref="Message.Content"/> and the
+/// out-of-band reasoning carried in <c>Parts[type=reasoning]</c>. Thinking models
+/// spiral almost entirely in the reasoning channel while emitting little or no
+/// visible content, so a content-only analysis sees empty strings and never fires.
 /// </summary>
 public sealed class LoopDetector
 {
@@ -52,6 +59,33 @@ public sealed class LoopDetector
         new(@"let me use the \[ObservableProperty\]", RegexOptions.IgnoreCase | RegexOptions.Compiled),
     ];
 
+    /// <summary>
+    /// Number of consecutive words forming one shingle for internal-repetition
+    /// analysis. Long enough that ordinary phrasing overlap ("I need to check the")
+    /// does not collide, short enough that a re-worded restatement of the same
+    /// thought still shares shingles with its original.
+    /// </summary>
+    private const int ShingleSize = 8;
+
+    /// <summary>
+    /// Minimum token count before internal-repetition analysis runs at all.
+    /// Short messages cannot carry a meaningful repetition signal.
+    /// </summary>
+    private const int MinTokensForInternalRepetition = 120;
+
+    /// <summary>
+    /// Fraction of shingle positions that must be repeats of an earlier shingle
+    /// before the text is considered internally repetitive.
+    /// </summary>
+    private const double InternalRepetitionRatioThreshold = 0.35;
+
+    /// <summary>
+    /// Number of times a single shingle must recur to declare a loop on its own,
+    /// regardless of the overall ratio. Catches a short phrase hammered many times
+    /// inside an otherwise long and varied message.
+    /// </summary>
+    private const int MaxShingleRepeatThreshold = 4;
+
     public LoopDetector(
         int windowSize = 5,
         double similarityThreshold = 0.70,
@@ -70,24 +104,50 @@ public sealed class LoopDetector
     /// </summary>
     public string? DetectAndNudge(List<Message> messages)
     {
+        AutomatonDebug.Log($"LoopDetector.DetectAndNudge: Entry - messageCount={messages?.Count ?? 0}, nudgeCount={_nudgeCount}/{_maxNudges}");
+
+        if (messages == null)
+        {
+            throw new ArgumentNullException(nameof(messages));
+        }
+
         if (_nudgeCount >= _maxNudges)
         {
+            AutomatonDebug.Log("LoopDetector.DetectAndNudge: Exit - nudge budget exhausted");
             return null; // Already nudged too many times, give up.
         }
 
-        // Collect the most recent assistant text messages.
+        // Collect the most recent assistant messages, merging the visible content
+        // and the out-of-band reasoning channel. A thinking model can loop with an
+        // empty Content and thousands of reasoning tokens, so filtering on Content
+        // alone would discard exactly the messages we need to inspect.
         var recentTexts = new List<string>();
         for (var i = messages.Count - 1; i >= 0 && recentTexts.Count < _windowSize; i--)
         {
             var msg = messages[i];
-            if (msg.Role == "assistant" && !string.IsNullOrWhiteSpace(msg.Content))
+            if (msg == null || msg.Role != "assistant")
             {
-                recentTexts.Add(msg.Content);
+                continue;
             }
+
+            var analyzable = ExtractAnalyzableText(msg);
+            if (string.IsNullOrWhiteSpace(analyzable))
+            {
+                continue;
+            }
+
+            recentTexts.Add(analyzable);
         }
 
-        if (recentTexts.Count < 2)
+        AutomatonDebug.Log($"LoopDetector.DetectAndNudge: Collected {recentTexts.Count} assistant texts (window={_windowSize})");
+
+        // One message is enough for the phrase and internal-repetition checks; only
+        // the cross-message similarity check needs a pair. A single response can
+        // spiral entirely within its own reasoning block, which is the common
+        // failure mode for thinking models.
+        if (recentTexts.Count < 1)
         {
+            AutomatonDebug.Log("LoopDetector.DetectAndNudge: Exit - no assistant text to analyze");
             return null; // Not enough history to detect a loop.
         }
 
@@ -108,6 +168,7 @@ public sealed class LoopDetector
         if (phraseMatches >= 2)
         {
             _nudgeCount++;
+            AutomatonDebug.Log($"LoopDetector.DetectAndNudge: Exit - loop detected via phrases (matches={phraseMatches})");
             return BuildNudgeMessage(recentTexts.Count, "repeated self-referential phrases");
         }
 
@@ -129,26 +190,24 @@ public sealed class LoopDetector
         if (consecutivePairs >= _minConsecutivePairs)
         {
             _nudgeCount++;
+            AutomatonDebug.Log($"LoopDetector.DetectAndNudge: Exit - loop detected via cross-message similarity (pairs={consecutivePairs})");
             return BuildNudgeMessage(recentTexts.Count, $"high text similarity across {consecutivePairs + 1} consecutive messages");
         }
 
-        // --- Check 3: single-message sentence-level repetition ---
-        // The model may repeat itself *within* one long message.
-        if (latestText.Length > 200)
+        // --- Check 3: single-message internal repetition ---
+        // The model may repeat itself *within* one long message — the dominant
+        // failure mode for thinking models, which restate the same paragraph over
+        // and over inside a single reasoning block.
+        var repetition = ComputeInternalRepetition(latestText);
+        if (repetition.IsRepetitive)
         {
-            var sentences = SplitIntoSentences(latestText);
-            if (sentences.Count >= 4)
-            {
-                var duplicateRatio = ComputeInternalRepetition(sentences);
-                if (duplicateRatio >= 0.5)
-                {
-                    _nudgeCount++;
-                    return BuildNudgeMessage(recentTexts.Count,
-                        $"internal sentence repetition ({duplicateRatio:P0} of sentences are duplicates)");
-                }
-            }
+            _nudgeCount++;
+            AutomatonDebug.Log($"LoopDetector.DetectAndNudge: Exit - loop detected via internal repetition (ratio={repetition.RepeatRatio:F2}, maxRepeat={repetition.MaxShingleRepeat}, tokens={repetition.TokenCount})");
+            return BuildNudgeMessage(recentTexts.Count,
+                $"internal repetition — {repetition.RepeatRatio:P0} of {ShingleSize}-word phrases recur, one repeated {repetition.MaxShingleRepeat} times");
         }
 
+        AutomatonDebug.Log($"LoopDetector.DetectAndNudge: Exit - no loop detected (repeatRatio={repetition.RepeatRatio:F2}, maxRepeat={repetition.MaxShingleRepeat}, consecutivePairs={consecutivePairs}, phraseMatches={phraseMatches})");
         return null;
     }
 
@@ -158,6 +217,24 @@ public sealed class LoopDetector
     public void Reset() => _nudgeCount = 0;
 
     // ─────────────────────── helpers ───────────────────────
+
+    /// <summary>
+    /// Nudge for a response that was cut short mid-stream by the live loop
+    /// monitor. Distinct from the post-hoc nudge because the model needs telling
+    /// that its previous message is a truncated fragment it should not try to
+    /// continue from.
+    /// </summary>
+    public static string BuildStreamingAbortNudge(string? diagnosis)
+    {
+        var detail = string.IsNullOrWhiteSpace(diagnosis) ? "repeated phrasing" : diagnosis;
+        return $"[SYSTEM] Your previous response was stopped mid-way because you were repeating yourself ({detail}). " +
+               "That message is an incomplete fragment — do not continue it and do not summarize it.\n" +
+               "Start fresh:\n" +
+               "1. Re-read the user's original request.\n" +
+               "2. Pick ONE concrete action that is different from what you were just attempting and execute it immediately.\n" +
+               "3. Do NOT restate your reasoning or re-plan — act.\n" +
+               "4. If the approach you were repeating cannot work, say so plainly and ask the user a specific question instead.";
+    }
 
     private static string BuildNudgeMessage(int messageCount, string reason)
     {
@@ -204,30 +281,133 @@ public sealed class LoopDetector
     }
 
     /// <summary>
-    /// Split text into sentences (rough heuristic).
+    /// Merges the analyzable text channels of one assistant message: the visible
+    /// content plus every out-of-band reasoning part, in order.
+    ///
+    /// <see cref="ConversationMessageFactory.CreateAssistantMessage"/> routes the
+    /// model's reasoning into <c>Parts[type=reasoning]</c> and never into
+    /// <see cref="Message.Content"/>, so a content-only read of a thinking model's
+    /// message is typically empty or a one-line summary while the loop itself sits
+    /// unexamined in the reasoning part.
     /// </summary>
-    private static List<string> SplitIntoSentences(string text)
+    private static string ExtractAnalyzableText(Message message)
     {
-        var parts = Regex.Split(text, @"(?<=[.!?])\s+");
-        return parts.Where(s => s.Length > 10).ToList();
+        if (message == null)
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(message.Content))
+        {
+            builder.Append(message.Content);
+        }
+
+        if (message.Parts == null)
+        {
+            return builder.ToString();
+        }
+
+        foreach (var part in message.Parts)
+        {
+            if (part == null || !string.Equals(part.Type, "reasoning", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(part.Text))
+            {
+                continue;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(part.Text);
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>
-    /// What fraction of sentences appear more than once?
+    /// Outcome of the internal-repetition analysis for one message.
     /// </summary>
-    private static double ComputeInternalRepetition(List<string> sentences)
-    {
-        var normalized = sentences.Select(s =>
-            Regex.Replace(s.ToLowerInvariant(), @"\s+", " ").Trim()
-        ).ToList();
+    private readonly record struct InternalRepetition(
+        bool IsRepetitive,
+        double RepeatRatio,
+        int MaxShingleRepeat,
+        int TokenCount);
 
-        var counts = new Dictionary<string, int>();
-        foreach (var s in normalized)
+    /// <summary>
+    /// Measures how much of a single message restates itself, by hashing every
+    /// overlapping window of <see cref="ShingleSize"/> words and counting how often
+    /// a window recurs.
+    ///
+    /// Shingles rather than whole sentences: a looping model rarely reproduces a
+    /// sentence byte-for-byte — it re-punctuates, swaps a backtick, or splits one
+    /// sentence across two lines. Exact sentence equality scores all of those as
+    /// distinct and misses the loop; an 8-word window survives that drift while
+    /// still being long enough that ordinary phrasing overlap does not collide.
+    /// </summary>
+    private static InternalRepetition ComputeInternalRepetition(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
         {
-            counts[s] = counts.GetValueOrDefault(s) + 1;
+            return new InternalRepetition(false, 0.0, 0, 0);
         }
 
-        var duplicates = counts.Values.Count(c => c > 1);
-        return sentences.Count == 0 ? 0.0 : (double)duplicates / counts.Count;
+        var tokens = Tokenize(text);
+        if (tokens.Count < MinTokensForInternalRepetition)
+        {
+            return new InternalRepetition(false, 0.0, 0, tokens.Count);
+        }
+
+        var shingleCount = tokens.Count - ShingleSize + 1;
+        if (shingleCount < 2)
+        {
+            return new InternalRepetition(false, 0.0, 0, tokens.Count);
+        }
+
+        var counts = new Dictionary<string, int>(shingleCount);
+        var builder = new StringBuilder();
+        var maxRepeat = 0;
+        var repeatedPositions = 0;
+
+        for (var i = 0; i < shingleCount; i++)
+        {
+            builder.Clear();
+            for (var k = 0; k < ShingleSize; k++)
+            {
+                if (k > 0)
+                {
+                    builder.Append(' ');
+                }
+
+                builder.Append(tokens[i + k]);
+            }
+
+            var shingle = builder.ToString();
+            var seen = counts.GetValueOrDefault(shingle);
+            counts[shingle] = seen + 1;
+
+            // Every occurrence after the first is a repeated position.
+            if (seen > 0)
+            {
+                repeatedPositions++;
+            }
+
+            if (seen + 1 > maxRepeat)
+            {
+                maxRepeat = seen + 1;
+            }
+        }
+
+        var ratio = (double)repeatedPositions / shingleCount;
+        var isRepetitive = ratio >= InternalRepetitionRatioThreshold
+            || maxRepeat >= MaxShingleRepeatThreshold;
+
+        return new InternalRepetition(isRepetitive, ratio, maxRepeat, tokens.Count);
     }
 }

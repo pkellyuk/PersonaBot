@@ -505,6 +505,7 @@ public class LlamaCppHttpProvider : IAIProvider
         var reasoningBuilder = new StringBuilder();
         var toolCalls = new Dictionary<int, StreamingToolCallBuilder>();
         var liveThinkState = new LiveThinkBlockState();
+        var loopMonitor = new StreamingLoopMonitor();
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -565,6 +566,7 @@ public class LlamaCppHttpProvider : IAIProvider
             // *same* decoder + apply path and get byte-identical state — no
             // reconciliation needed. See XCHAT.md §3, §7 #4.
             var streamComplete = false;
+            var loopAborted = false;
             foreach (var streamEvent in OpenAIStreamDecoder.DecodeLine(line))
             {
                 if (streamEvent is StreamDoneEvent)
@@ -581,6 +583,32 @@ public class LlamaCppHttpProvider : IAIProvider
                     aiResponse,
                     textDeltaCallback,
                     liveThinkState);
+
+                // Loop watch runs in the IO loop, never inside Apply — see the
+                // StreamingLoopMonitor class docs for why the apply step has to
+                // stay a pure fold. Observed after Apply so SawOutOfBandReasoning
+                // reflects this event.
+                if (ObserveForLoop(streamEvent, loopMonitor, liveThinkState))
+                {
+                    loopAborted = true;
+                    break;
+                }
+            }
+
+            if (loopAborted)
+            {
+                // Discard any partially-streamed tool calls. Their JSON arguments
+                // are truncated and their call ids would never be answered, which
+                // breaks call/result pairing on the next request.
+                var discarded = toolCalls.Count;
+                toolCalls.Clear();
+
+                aiResponse.LoopAborted = true;
+                aiResponse.LoopAbortDiagnosis = loopMonitor.Diagnosis;
+                aiResponse.FinishReason = "loop_detected";
+
+                AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.ReadStreamingResponseAsync] Aborting stream: model is looping. {loopMonitor.Diagnosis}. Discarded {discarded} partial tool call(s); keeping {contentBuilder.Length} content chars and {reasoningBuilder.Length} reasoning chars.");
+                break;
             }
 
             if (streamComplete)
@@ -630,6 +658,42 @@ public class LlamaCppHttpProvider : IAIProvider
     // identical state as the owner — which is what removes the need for the
     // transcript reconciliation layer entirely. See XCHAT.md §3, §7 #4.
     // ========================================================================
+
+    /// <summary>
+    /// Feeds one decoded event to the live loop monitor and reports whether it
+    /// tripped detection.
+    ///
+    /// Channel routing matters here. Out-of-band reasoning is always analyzed.
+    /// Content is analyzed only while the stream has *not* delivered reasoning
+    /// out-of-band: models that do both (e.g. Minimax M3) mirror identical
+    /// reasoning on the content channel as inline <c>&lt;think&gt;</c>, and
+    /// counting the same text on both channels would manufacture a false loop.
+    /// For inline-only models the content channel is the only place reasoning
+    /// appears, and the monitor picks out just the think spans — visible answer
+    /// text is never abortable.
+    /// </summary>
+    private static bool ObserveForLoop(
+        LlmStreamEvent streamEvent,
+        StreamingLoopMonitor loopMonitor,
+        LiveThinkBlockState liveThinkState)
+    {
+        if (streamEvent == null || loopMonitor == null || liveThinkState == null)
+        {
+            return false;
+        }
+
+        if (streamEvent is ReasoningDeltaEvent reasoning)
+        {
+            return loopMonitor.ObserveReasoning(reasoning.Text);
+        }
+
+        if (streamEvent is ContentDeltaEvent content && !liveThinkState.SawOutOfBandReasoning)
+        {
+            return loopMonitor.ObserveContent(content.Text);
+        }
+
+        return false;
+    }
 
     private static void FinalizeStreamingResponse(
         AIResponse aiResponse,

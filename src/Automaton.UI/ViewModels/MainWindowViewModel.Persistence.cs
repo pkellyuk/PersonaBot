@@ -242,6 +242,15 @@ public partial class MainWindowViewModel
                     _currentLocalStreamingMessageId = null;
                 }
                 break;
+
+            case "streaming_loop_aborted":
+                // The partial message stays — it shows what the model was stuck
+                // on. This just explains why it stops mid-thought.
+                session.Messages.Add(ChatMessage.ErrorMessage(
+                    string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                        ? "The model was repeating itself and was stopped mid-response."
+                        : streamEvent.ErrorMessage));
+                break;
         }
 
         if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)

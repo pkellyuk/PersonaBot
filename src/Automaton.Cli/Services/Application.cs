@@ -871,6 +871,10 @@ public class Application
                     chatConsole.ClearAssistantStream();
                     chatConsole.AddSystemMessage("Retrying because the model answered without the required tool call.");
                 },
+                OnStreamingLoopAborted = (_, diagnosis) =>
+                {
+                    chatConsole.AddSystemMessage($"Stopped the model mid-response: it was repeating itself ({diagnosis}). Retrying with a different approach.");
+                },
                 OnToolCallStarting = toolCall => chatConsole.AddToolMessage($"Tool call: {toolCall.Tool}"),
                 OnToolCallCompleted = (_, result) =>
                 {

@@ -355,6 +355,20 @@ public partial class MainWindowViewModel
                 });
             },
 
+            OnStreamingLoopAborted = (_, diagnosis) =>
+            {
+                // The partial message stays on screen (AfterAssistantResponse has
+                // already finalized it); this only tells the user why it stops
+                // mid-thought instead of leaving it looking like a dropped stream.
+                SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(
+                    GetConversationStateId(session),
+                    new RemoteConversationStreamEvent
+                    {
+                        Kind = "streaming_loop_aborted",
+                        ErrorMessage = $"The model was repeating itself and was stopped mid-response ({diagnosis}). Retrying with a different approach."
+                    }));
+            },
+
             OnAssistantResponseRejected = (_, _) =>
             {
                 SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(

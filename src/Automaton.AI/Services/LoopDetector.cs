@@ -71,25 +71,53 @@ public sealed class LoopDetector
     /// Minimum token count before internal-repetition analysis runs at all.
     /// Short messages cannot carry a meaningful repetition signal.
     /// </summary>
-    private const int MinTokensForInternalRepetition = 120;
+    private const int MinTokensForInternalRepetition = 200;
 
     /// <summary>
     /// Fraction of shingle positions that must be repeats of an earlier shingle
     /// before the text is considered internally repetitive.
     /// </summary>
-    private const double InternalRepetitionRatioThreshold = 0.35;
+    private const double InternalRepetitionRatioThreshold = 0.60;
+
+    /// <summary>
+    /// A shingle must recur at least this many times before the ratio alone can
+    /// declare a loop.
+    ///
+    /// Without this, restating something exactly once — a tool inventory listed
+    /// twice, a command block quoted and then repeated — scores around 50% with a
+    /// max repeat of 2 and was reported as a loop. Saying a thing twice is normal
+    /// writing; a loop is the same content hammered over and over, which always
+    /// pushes some shingle past two occurrences.
+    /// </summary>
+    private const int MinShingleRepeatForRatio = 3;
 
     /// <summary>
     /// Number of times a single shingle must recur to declare a loop on its own,
     /// regardless of the overall ratio. Catches a short phrase hammered many times
     /// inside an otherwise long and varied message.
     /// </summary>
-    private const int MaxShingleRepeatThreshold = 4;
+    private const int MaxShingleRepeatThreshold = 6;
+
+    /// <summary>
+    /// Minimum token count on *both* sides of a pair before cross-message
+    /// similarity is meaningful. Word-set overlap on short messages is near
+    /// worthless: two brief status lines of the same shape ("Get the current
+    /// date: date /t") share almost their whole vocabulary and score close to 1.0
+    /// without either being a repeat of the other.
+    /// </summary>
+    private const int MinTokensForSimilarity = 60;
+
+    /// <summary>
+    /// Minimum token count before the loop-phrase check runs. The phrases are
+    /// common in ordinary short narration and only indicate a loop when the model
+    /// is producing substantial text alongside them.
+    /// </summary>
+    private const int MinTokensForPhraseCheck = 60;
 
     public LoopDetector(
         int windowSize = 5,
-        double similarityThreshold = 0.70,
-        int minConsecutivePairs = 2,
+        double similarityThreshold = 0.85,
+        int minConsecutivePairs = 3,
         int maxNudges = 3)
     {
         _windowSize = windowSize;
@@ -155,12 +183,16 @@ public sealed class LoopDetector
 
         // --- Check 1: phrase-based detection on the latest message ---
         var latestText = recentTexts[^1];
+        var latestTokenCount = Tokenize(latestText).Count;
         var phraseMatches = 0;
-        foreach (var pattern in LoopPhrasePatterns)
+        if (latestTokenCount >= MinTokensForPhraseCheck)
         {
-            if (pattern.IsMatch(latestText))
+            foreach (var pattern in LoopPhrasePatterns)
             {
-                phraseMatches++;
+                if (pattern.IsMatch(latestText))
+                {
+                    phraseMatches++;
+                }
             }
         }
 
@@ -176,6 +208,14 @@ public sealed class LoopDetector
         var consecutivePairs = 0;
         for (var i = 0; i < recentTexts.Count - 1; i++)
         {
+            var tokensA = Tokenize(recentTexts[i]).Count;
+            var tokensB = Tokenize(recentTexts[i + 1]).Count;
+            if (tokensA < MinTokensForSimilarity || tokensB < MinTokensForSimilarity)
+            {
+                consecutivePairs = 0; // Too short to compare meaningfully.
+                continue;
+            }
+
             var similarity = ComputeSimilarity(recentTexts[i], recentTexts[i + 1]);
             if (similarity >= _similarityThreshold)
             {
@@ -405,7 +445,8 @@ public sealed class LoopDetector
         }
 
         var ratio = (double)repeatedPositions / shingleCount;
-        var isRepetitive = ratio >= InternalRepetitionRatioThreshold
+        var isRepetitive =
+            (ratio >= InternalRepetitionRatioThreshold && maxRepeat >= MinShingleRepeatForRatio)
             || maxRepeat >= MaxShingleRepeatThreshold;
 
         return new InternalRepetition(isRepetitive, ratio, maxRepeat, tokens.Count);

@@ -39,17 +39,26 @@ public sealed class StreamingLoopMonitor
     /// Short reasoning cannot carry a trustworthy repetition signal, and aborting
     /// early would be the most damaging kind of false positive.
     /// </summary>
-    private const int MinTokensBeforeAbort = 300;
+    private const int MinTokensBeforeAbort = 500;
 
     /// <summary>
     /// Fraction of shingle positions that must be repeats of an earlier shingle.
     /// </summary>
-    private const double RepeatRatioThreshold = 0.45;
+    private const double RepeatRatioThreshold = 0.60;
+
+    /// <summary>
+    /// A shingle must recur at least this many times before the ratio alone can
+    /// abort. Restating something exactly once — a tool inventory listed twice, a
+    /// command block quoted then repeated — scores around 50% with a max repeat of
+    /// 2, which is ordinary writing rather than a loop. A genuine spiral always
+    /// drives some shingle past two occurrences.
+    /// </summary>
+    private const int MinShingleRepeatForRatio = 3;
 
     /// <summary>
     /// Recurrences of a single shingle that declare a loop on their own.
     /// </summary>
-    private const int MaxShingleRepeatThreshold = 5;
+    private const int MaxShingleRepeatThreshold = 8;
 
     /// <summary>
     /// Upper bound on tracked shingles. A runaway response would otherwise grow
@@ -239,7 +248,8 @@ public sealed class StreamingLoopMonitor
         }
 
         var ratio = _shingleTotal == 0 ? 0.0 : (double)_repeatedPositions / _shingleTotal;
-        if (ratio < RepeatRatioThreshold && _maxShingleRepeat < MaxShingleRepeatThreshold)
+        var ratioTrips = ratio >= RepeatRatioThreshold && _maxShingleRepeat >= MinShingleRepeatForRatio;
+        if (!ratioTrips && _maxShingleRepeat < MaxShingleRepeatThreshold)
         {
             return false;
         }

@@ -151,6 +151,8 @@ public partial class SettingsViewModel : ViewModelBase
             appSettingsToSave.WhisperSilenceTimeoutMs = Math.Clamp(WhisperSilenceTimeoutMs, 200, 5000);
             appSettingsToSave.WhisperMinSpeechMs = Math.Clamp(WhisperMinSpeechMs, 100, 3000);
             appSettingsToSave.WhisperPrompt = string.IsNullOrWhiteSpace(WhisperPrompt) ? null : WhisperPrompt;
+            appSettingsToSave.WhisperAutoSubmitOnSilence = WhisperAutoSubmitOnSilence;
+            appSettingsToSave.WhisperAutoSubmitSilenceMs = Math.Clamp(WhisperAutoSubmitSilenceMs, 500, 10000);
 
             VoiceRecognitionServiceFactory.SetWhisperOptions(new WhisperOptions
             {
@@ -158,7 +160,9 @@ public partial class SettingsViewModel : ViewModelBase
                 VadSensitivity = appSettingsToSave.WhisperVadSensitivity,
                 SilenceTimeoutMs = appSettingsToSave.WhisperSilenceTimeoutMs,
                 MinSpeechMs = appSettingsToSave.WhisperMinSpeechMs,
-                Prompt = appSettingsToSave.WhisperPrompt
+                Prompt = appSettingsToSave.WhisperPrompt,
+                AutoSubmitOnSilence = appSettingsToSave.WhisperAutoSubmitOnSilence,
+                AutoSubmitSilenceMs = appSettingsToSave.WhisperAutoSubmitSilenceMs
             });
             
             // Save TTS settings

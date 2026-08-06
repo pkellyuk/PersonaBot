@@ -1323,6 +1323,32 @@
                             </StackPanel>
 
                             <StackPanel Spacing="4">
+                                <CheckBox Content="Send automatically when I stop speaking"
+                                          IsChecked="{Binding WhisperAutoSubmitOnSilence, Mode=TwoWay}"
+                                          Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <StackPanel Spacing="4"
+                                            IsVisible="{Binding WhisperAutoSubmitOnSilence}"
+                                            Margin="0,4,0,0">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="Pause Before Sending"
+                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                        <TextBlock Text="{Binding WhisperAutoSubmitSilenceMs, StringFormat='{}{0} ms'}"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    </StackPanel>
+                                    <Slider Value="{Binding WhisperAutoSubmitSilenceMs, Mode=TwoWay}"
+                                            Minimum="500"
+                                            Maximum="6000"
+                                            TickFrequency="250"
+                                            IsSnapToTickEnabled="True"/>
+                                    <TextBlock Text="Measured from when you stop talking, not from when transcription finishes, so this is the delay you actually experience."
+                                               Foreground="{StaticResource TextTertiaryBrush}"
+                                               FontSize="11"
+                                               Opacity="0.7"
+                                               TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
                                 <TextBlock Text="Vocabulary Hint"
                                            Foreground="{StaticResource TextTertiaryBrush}"/>
                                 <TextBox Text="{Binding WhisperPrompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

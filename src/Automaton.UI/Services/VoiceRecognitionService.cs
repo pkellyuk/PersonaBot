@@ -146,6 +146,14 @@ public interface IVoiceRecognitionService
     /// Fires when the voice status changes (e.g., "Listening...", "Voice detected...", "Sending to processor...", etc.)
     /// </summary>
     event EventHandler<string>? VoiceStatusChanged;
+
+    /// <summary>
+    /// Fires when the speaker has been silent long enough to be considered finished,
+    /// and all speech captured up to that point has been transcribed and delivered.
+    /// Consumers use this to auto-submit dictated input. Providers that cannot
+    /// determine this simply never raise it.
+    /// </summary>
+    event EventHandler? SpeechEndedAfterSilence;
     bool IsListening { get; }
     string? SelectedDeviceId { get; set; }
     IReadOnlyList<Models.MicrophoneDevice> AvailableDevices { get; }
@@ -171,6 +179,7 @@ public class WindowsVoiceRecognitionService : IVoiceRecognitionService
     public event EventHandler? ListeningStateChanged;
     public event EventHandler<float>? AudioLevelChanged;
     public event EventHandler<string>? VoiceStatusChanged;
+    public event EventHandler? SpeechEndedAfterSilence;
 
     public bool IsListening => _isListening;
     
@@ -461,9 +470,10 @@ public class StubVoiceRecognitionService : IVoiceRecognitionService
     public event EventHandler? ListeningStateChanged;
     public event EventHandler<float>? AudioLevelChanged;
     public event EventHandler<string>? VoiceStatusChanged;
-    
+    public event EventHandler? SpeechEndedAfterSilence;
+
     public bool IsListening => _isListening;
-    
+
     public string? SelectedDeviceId { get; set; }
     
     public IReadOnlyList<Models.MicrophoneDevice> AvailableDevices => _availableDevices.AsReadOnly();

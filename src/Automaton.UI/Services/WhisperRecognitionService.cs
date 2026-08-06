@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -19,6 +19,7 @@ public class WhisperCliRecognitionService : IVoiceRecognitionService
     public event EventHandler? ListeningStateChanged;
     public event EventHandler<float>? AudioLevelChanged;
     public event EventHandler<string>? VoiceStatusChanged;
+    public event EventHandler? SpeechEndedAfterSilence;
     
     public bool IsListening { get; private set; }
     

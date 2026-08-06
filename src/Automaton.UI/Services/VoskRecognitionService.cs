@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -137,6 +137,7 @@ namespace Automaton.UI.Services
         public event EventHandler? ListeningStateChanged;
         public event EventHandler<float>? AudioLevelChanged;
         public event EventHandler<string>? VoiceStatusChanged;
+    public event EventHandler? SpeechEndedAfterSilence;
 
         public bool IsListening => _isListening;
         

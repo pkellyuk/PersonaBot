@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -34,6 +34,7 @@ public class GoogleCloudRecognitionService : IVoiceRecognitionService
     public event EventHandler? ListeningStateChanged;
     public event EventHandler<float>? AudioLevelChanged;
     public event EventHandler<string>? VoiceStatusChanged;
+    public event EventHandler? SpeechEndedAfterSilence;
 
     public bool IsListening => _isListening;
     
@@ -305,6 +306,7 @@ public class GoogleCloudRecognitionService : IVoiceRecognitionService
     public event EventHandler? ListeningStateChanged;
     public event EventHandler<float>? AudioLevelChanged;
     public event EventHandler<string>? VoiceStatusChanged;
+    public event EventHandler? SpeechEndedAfterSilence;
     
     public bool IsListening => _isListening;
     public string? SelectedDeviceId { get => _selectedDeviceId; set => _selectedDeviceId = value; }

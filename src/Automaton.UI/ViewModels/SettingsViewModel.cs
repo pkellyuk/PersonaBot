@@ -262,6 +262,12 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private string _whisperPrompt = string.Empty;
 
+    [ObservableProperty]
+    private bool _whisperAutoSubmitOnSilence = true;
+
+    [ObservableProperty]
+    private int _whisperAutoSubmitSilenceMs = 2000;
+
     /// <summary>Whisper tuning is only meaningful when the Whisper provider is selected.</summary>
     public bool ShowWhisperSettings => SelectedSttProvider?.Provider == SpeechToTextProvider.Whisper;
 

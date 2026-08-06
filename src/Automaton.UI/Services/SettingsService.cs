@@ -44,6 +44,14 @@ public class AppSettings
     [JsonPropertyName("whisperPrompt")]
     public string? WhisperPrompt { get; set; }
 
+    /// <summary>Send the dictated message automatically once the speaker pauses.</summary>
+    [JsonPropertyName("whisperAutoSubmitOnSilence")]
+    public bool WhisperAutoSubmitOnSilence { get; set; } = true;
+
+    /// <summary>Pause length (ms) that counts as finished speaking.</summary>
+    [JsonPropertyName("whisperAutoSubmitSilenceMs")]
+    public int WhisperAutoSubmitSilenceMs { get; set; } = 2000;
+
     // TTS (Text-to-Speech) settings
     [JsonPropertyName("textToSpeechProvider")]
     public TextToSpeechProvider? TextToSpeechProvider { get; set; }

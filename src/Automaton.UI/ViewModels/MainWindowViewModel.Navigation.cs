@@ -183,7 +183,9 @@ public partial class MainWindowViewModel
                 VadSensitivity = settings.WhisperVadSensitivity,
                 SilenceTimeoutMs = settings.WhisperSilenceTimeoutMs,
                 MinSpeechMs = settings.WhisperMinSpeechMs,
-                Prompt = settings.WhisperPrompt
+                Prompt = settings.WhisperPrompt,
+                AutoSubmitOnSilence = settings.WhisperAutoSubmitOnSilence,
+                AutoSubmitSilenceMs = settings.WhisperAutoSubmitSilenceMs
             });
 
             _voiceRecognitionService = VoiceRecognitionServiceFactory.Create();
@@ -191,6 +193,7 @@ public partial class MainWindowViewModel
             _voiceRecognitionService.ListeningStateChanged += OnVoiceListeningStateChanged;
             _voiceRecognitionService.AudioLevelChanged += OnVoiceAudioLevelChanged;
             _voiceRecognitionService.VoiceStatusChanged += OnVoiceStatusChanged;
+            _voiceRecognitionService.SpeechEndedAfterSilence += OnSpeechEndedAfterSilence;
 
             if (_voiceRecognitionService != null && !string.IsNullOrEmpty(settings.MicrophoneDeviceId))
             {

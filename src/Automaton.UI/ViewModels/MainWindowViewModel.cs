@@ -1684,6 +1684,42 @@ public partial class MainWindowViewModel : ViewModelBase
         });
     }
 
+    /// <summary>
+    /// Auto-submits dictated input once the speaker has paused. Raised by the
+    /// recognition service only after every captured utterance has been
+    /// transcribed and appended, so InputText is complete by the time this runs.
+    /// </summary>
+    private void OnSpeechEndedAfterSilence(object? sender, EventArgs e)
+    {
+        AutomatonDebug.Log("[Voice] OnSpeechEndedAfterSilence - entry");
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsVoiceListening)
+            {
+                AutomatonDebug.Log("[Voice] Auto-submit skipped - no longer in voice mode");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(InputText))
+            {
+                AutomatonDebug.Log("[Voice] Auto-submit skipped - input is empty");
+                return;
+            }
+
+            if (!CanSend)
+            {
+                AutomatonDebug.Log("[Voice] Auto-submit skipped - CanSend is false");
+                return;
+            }
+
+            AutomatonDebug.Log($"[Voice] Auto-submitting {InputText.Length} chars after speech pause");
+            SendMessageCommand.Execute(null);
+        });
+
+        AutomatonDebug.Log("[Voice] OnSpeechEndedAfterSilence - exit");
+    }
+
     private void StartAudioLevelTimer()
     {
         StopAudioLevelTimer();

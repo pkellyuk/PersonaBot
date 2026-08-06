@@ -97,7 +97,19 @@ public partial class SettingsViewModel : ViewModelBase
             WhisperSilenceTimeoutMs = _appSettings.WhisperSilenceTimeoutMs;
             WhisperMinSpeechMs = _appSettings.WhisperMinSpeechMs;
             WhisperPrompt = _appSettings.WhisperPrompt ?? string.Empty;
+            WhisperAutoSubmitOnSilence = _appSettings.WhisperAutoSubmitOnSilence;
+            WhisperAutoSubmitSilenceMs = _appSettings.WhisperAutoSubmitSilenceMs;
         });
+    }
+
+    partial void OnWhisperAutoSubmitOnSilenceChanged(bool value)
+    {
+        MarkSettingsChanged();
+    }
+
+    partial void OnWhisperAutoSubmitSilenceMsChanged(int value)
+    {
+        MarkSettingsChanged();
     }
 
     partial void OnWhisperServerUrlChanged(string value)

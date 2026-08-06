@@ -63,6 +63,19 @@ public class WhisperOptions
 
     /// <summary>Normalise captured audio to a consistent peak level before sending.</summary>
     public bool NormaliseAudio { get; set; } = true;
+
+    /// <summary>
+    /// Raise SpeechEndedAfterSilence once the speaker has paused for
+    /// AutoSubmitSilenceMs, so dictated input can be submitted automatically.
+    /// </summary>
+    public bool AutoSubmitOnSilence { get; set; } = true;
+
+    /// <summary>
+    /// Pause length (ms) that counts as "finished speaking". Measured from the last
+    /// voiced audio, not from when transcription returned, so the wait the user
+    /// experiences is this value regardless of how long the server takes.
+    /// </summary>
+    public int AutoSubmitSilenceMs { get; set; } = 2000;
 }
 
 /// <summary>
@@ -157,6 +170,14 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
     private float _maxRmsObserved;
     private bool _silenceWarningIssued;
 
+    // Auto-submit state. _silenceSinceVoiceMs accrues on every non-voiced chunk
+    // regardless of capture state, so it measures the pause the user actually
+    // took rather than time since the endpoint fired.
+    private int _silenceSinceVoiceMs;
+    private bool _hasUndeliveredText;
+    private bool _autoSubmitRaised;
+    private int _pendingTranscriptions;
+
     // Single-consumer transcription queue - audio is never dropped.
     private Channel<byte[]>? _transcriptionQueue;
     private Task? _transcriptionWorker;
@@ -168,6 +189,7 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
     public event EventHandler? ListeningStateChanged;
     public event EventHandler<float>? AudioLevelChanged;
     public event EventHandler<string>? VoiceStatusChanged;
+    public event EventHandler? SpeechEndedAfterSilence;
 
     public bool IsListening => _isListening;
 
@@ -369,6 +391,10 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
             _listeningMs = 0;
             _maxRmsObserved = 0;
             _silenceWarningIssued = false;
+            _silenceSinceVoiceMs = 0;
+            _hasUndeliveredText = false;
+            _autoSubmitRaised = false;
+            Volatile.Write(ref _pendingTranscriptions, 0);
         }
     }
 
@@ -388,6 +414,7 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
         AudioLevelChanged?.Invoke(this, peak);
 
         int chunkMs = BytesToMs(chunk.Length);
+        bool raiseAutoSubmit = false;
 
         lock (_captureLock)
         {
@@ -402,14 +429,68 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
 
             bool isVoiced = rms > _triggerThreshold;
 
+            raiseAutoSubmit = TrackSilenceForAutoSubmitLocked(chunkMs, isVoiced);
+
             if (!_inSpeech)
             {
                 HandleIdleChunkLocked(chunk, chunkMs, rms, isVoiced);
-                return;
             }
-
-            HandleSpeechChunkLocked(chunk, chunkMs, isVoiced);
+            else
+            {
+                HandleSpeechChunkLocked(chunk, chunkMs, isVoiced);
+            }
         }
+
+        // Raised outside the lock: handlers marshal to the UI thread and go on to
+        // send a message, which must not run while the audio callback holds the lock.
+        if (raiseAutoSubmit)
+        {
+            AutomatonDebug.Log("[WhisperHttp] Speech ended after silence - requesting auto-submit");
+            SpeechEndedAfterSilence?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>
+    /// Decides whether the speaker has finished. Requires three things together:
+    /// a long enough pause since the last voiced audio, at least one transcription
+    /// already delivered, and nothing still queued or in flight - otherwise the
+    /// submit would fire before the words it is meant to send have arrived.
+    /// Returns true exactly once per utterance group.
+    /// </summary>
+    private bool TrackSilenceForAutoSubmitLocked(int chunkMs, bool isVoiced)
+    {
+        if (isVoiced)
+        {
+            _silenceSinceVoiceMs = 0;
+            _autoSubmitRaised = false;
+            return false;
+        }
+
+        _silenceSinceVoiceMs += chunkMs;
+
+        if (!_options.AutoSubmitOnSilence)
+        {
+            return false;
+        }
+
+        if (_autoSubmitRaised || !_hasUndeliveredText)
+        {
+            return false;
+        }
+
+        if (_silenceSinceVoiceMs < _options.AutoSubmitSilenceMs)
+        {
+            return false;
+        }
+
+        if (Volatile.Read(ref _pendingTranscriptions) > 0)
+        {
+            return false;
+        }
+
+        _autoSubmitRaised = true;
+        _hasUndeliveredText = false;
+        return true;
     }
 
     /// <summary>
@@ -684,8 +765,13 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
             return;
         }
 
+        // Counted before the write so the auto-submit check can never observe an
+        // empty queue while an utterance is on its way into it.
+        Interlocked.Increment(ref _pendingTranscriptions);
+
         if (!queue.Writer.TryWrite(combined))
         {
+            Interlocked.Decrement(ref _pendingTranscriptions);
             AutomatonDebug.LogError("[WhisperHttp] Failed to enqueue utterance for transcription");
             return;
         }
@@ -725,6 +811,12 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
                 catch (Exception ex)
                 {
                     AutomatonDebug.LogError($"[WhisperHttp] Error processing utterance: {ex.Message}");
+                }
+                finally
+                {
+                    // Decremented even on failure, otherwise one bad request would
+                    // block auto-submit for the rest of the session.
+                    Interlocked.Decrement(ref _pendingTranscriptions);
                 }
             }
         }
@@ -771,6 +863,13 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
         }
 
         AutomatonDebug.Log($"[WhisperHttp] Recognized: '{cleanText}'");
+
+        lock (_captureLock)
+        {
+            _hasUndeliveredText = true;
+            _autoSubmitRaised = false;
+        }
+
         TextRecognized?.Invoke(this, cleanText);
         VoiceStatusChanged?.Invoke(this, "Listening...");
 

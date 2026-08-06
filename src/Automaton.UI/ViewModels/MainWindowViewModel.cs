@@ -1010,9 +1010,12 @@ public partial class MainWindowViewModel : ViewModelBase
             _textToSpeechService.SpeechCompleted += OnTtsSpeechCompleted;
             _textToSpeechService.ErrorOccurred += OnTtsErrorOccurred;
 
-            // Apply saved settings (convert old settings to new TtsMode)
-            // Always start in Off mode to avoid unexpected TTS at startup
-            TtsMode = TtsModeType.Off;
+            // Restore the saved mode. Speech only happens after a turn completes,
+            // so restoring it cannot produce unprompted audio at startup.
+            TtsMode = Enum.TryParse<TtsModeType>(settings.TtsMode, ignoreCase: true, out var savedMode)
+                ? savedMode
+                : TtsModeType.Off;
+            AutomatonDebug.Log($"[TTS] Restored saved mode: {TtsMode}");
             OnPropertyChanged(nameof(IsTtsEnabled));
             OnPropertyChanged(nameof(IsTtsSummaryModeEnabled));
             OnPropertyChanged(nameof(IsTtsRawModeEnabled));

@@ -65,6 +65,10 @@ public class AppSettings
     [JsonPropertyName("ttsSummaryModeEnabled")]
     public bool TtsSummaryModeEnabled { get; set; } = false;
 
+    /// <summary>Persisted TTS mode: "Off", "Raw" or "Summary".</summary>
+    [JsonPropertyName("ttsMode")]
+    public string? TtsMode { get; set; }
+
     [JsonPropertyName("ttsVolume")]
     public float TtsVolume { get; set; } = 1.0f;
 

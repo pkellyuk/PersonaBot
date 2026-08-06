@@ -197,8 +197,16 @@ public partial class MainWindowViewModel
                 });
             }
 
-            // Create a summary prompt - conversational and very brief, like telling a friend
-            var summaryPrompt = $"In one or two short sentences, as if casually telling a friend what happened in this conversation, what did we accomplish or what was discussed? Be natural and conversational.";
+            // The "model manager": a third party narrating what the assistant just
+            // did, briefly and in plain speech. Explicitly forbids reading content
+            // aloud - that is what Raw mode is for.
+            var summaryPrompt =
+                "You are a colleague sitting beside the user, watching an AI assistant work on their behalf. " +
+                "In ONE short spoken sentence (rarely two), tell the user what the assistant just did. " +
+                "Speak about it in the third person, e.g. \"It's pulled up the config and fixed the timeout\" " +
+                "or \"It's finished the refactor, looks like three files changed\". " +
+                "Be casual and natural, as if speaking aloud. Do not read its answer back. " +
+                "Do not use markdown, lists, code, or headings. Reply with the sentence only.";
 
             conversationForSummary.Add(new Message
             {
@@ -206,16 +214,25 @@ public partial class MainWindowViewModel
                 Content = summaryPrompt
             });
 
-            AutomatonDebug.Log($"[TTS Summary] Calling LLM for conversational summary...");
+            // Use whatever model the chat is configured with. The previous
+            // hardcoded fallback pinned a specific Claude model id, which fails
+            // outright against a local or non-Anthropic provider.
+            var summaryModel = _llmConfig?.Model;
+            if (string.IsNullOrWhiteSpace(summaryModel))
+            {
+                AutomatonDebug.LogWarning("[TTS Summary] Skipping - no model configured for the current chat");
+                return;
+            }
 
-            // Get summary from LLM
+            AutomatonDebug.Log($"[TTS Summary] Calling {summaryModel} for narration...");
+
             var response = await _aiProvider.GenerateResponseAsync(
-            conversationForSummary,
-            new Dictionary<string, JsonSchema>(),
-            model: _llmConfig?.Model ?? "claude-sonnet-4-20250514",
-            temperature: 0.7, // Higher temperature for more natural summaries
-            maxTokens: 100, // Keep it very short
-            cancellationToken: default
+                conversationForSummary,
+                new Dictionary<string, JsonSchema>(),
+                model: summaryModel,
+                temperature: 0.7, // Higher temperature for more natural phrasing
+                maxTokens: 100,   // One sentence
+                cancellationToken: default
             );
 
             AutomatonDebug.Log($"[TTS Summary] LLM response received: {response?.Text?.Length ?? 0} chars");
@@ -231,15 +248,18 @@ public partial class MainWindowViewModel
                 .Replace("\n", " ")
                 .Trim();
 
-                AutomatonDebug.Log($"[TTS Summary] Cleaned summary ({cleanedSummary.Length} chars): {cleanedSummary.Substring(0, Math.Min(100, cleanedSummary.Length))}...");
+                AutomatonDebug.Log($"[TTS Summary] Cleaned summary ({cleanedSummary.Length} chars): {cleanedSummary}");
 
-                if (cleanedSummary.Length > 50) // Only speak if summary is meaningful
+                // A one-sentence summary is the goal, so only genuinely empty output
+                // is rejected. The previous 50-character floor silently discarded
+                // exactly the brief replies this mode asks for.
+                if (cleanedSummary.Length >= 2)
                 {
                     await SpeakWithTtsAsync(cleanedSummary);
                 }
                 else
                 {
-                    AutomatonDebug.Log("[TTS Summary] Summary too short, not speaking");
+                    AutomatonDebug.Log("[TTS Summary] Summary was empty, not speaking");
                 }
             }
             else

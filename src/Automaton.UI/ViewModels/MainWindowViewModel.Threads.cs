@@ -862,6 +862,7 @@ public partial class MainWindowViewModel
             var target = GetConversationRoute(session);
             BeginRemoteSendUiState(session, target);
 
+            var turnSucceeded = false;
             CancellationTokenSource? cancellationTokenSource = null;
             try
             {
@@ -883,6 +884,7 @@ public partial class MainWindowViewModel
                     if (attemptOutcome == RemoteSendOutcome.Success)
                     {
                         AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Attempt {attempt} succeeded, session={session.Key}");
+                        turnSucceeded = true;
                         break;
                     }
 
@@ -914,6 +916,15 @@ public partial class MainWindowViewModel
             {
                 EndRemoteSendUiState(session, cancellationTokenSource);
                 AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Exit, session={session.Key}");
+            }
+
+            // Speak the response. This is the live chat path; FinalizeTurnAsync,
+            // which also calls this, sits in the legacy branch of SendMessageAsync
+            // that TrySendViaProtocolService short-circuits, so without this hook
+            // TTS never ran at all.
+            if (turnSucceeded && ReferenceEquals(session, _currentChatSession))
+            {
+                await SpeakAssistantResponseAsync(session);
             }
 
             // Process queued messages after current message completes

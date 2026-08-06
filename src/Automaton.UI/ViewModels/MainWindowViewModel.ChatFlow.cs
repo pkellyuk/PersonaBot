@@ -713,7 +713,39 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsTtsSummaryModeEnabled));
         OnPropertyChanged(nameof(IsTtsRawModeEnabled));
 
+        // Stop anything currently being spoken when switching away from a
+        // speaking mode, otherwise turning TTS off mid-sentence does nothing.
+        if (TtsMode == TtsModeType.Off)
+        {
+            _textToSpeechService?.Stop();
+            IsTtsSpeaking = false;
+        }
+
+        PersistTtsMode();
+
         AutomatonDebug.Log($"[TTS] Mode toggled: {TtsMode}");
+    }
+
+    /// <summary>Saves the current TTS mode so it survives a restart.</summary>
+    private void PersistTtsMode()
+    {
+        if (_settingsService == null)
+        {
+            AutomatonDebug.LogWarning("[TTS] Cannot persist mode - settings service is null");
+            return;
+        }
+
+        try
+        {
+            var settings = _settingsService.LoadSettings();
+            settings.TtsMode = TtsMode.ToString();
+            _settingsService.SaveSettings(settings);
+            AutomatonDebug.Log($"[TTS] Persisted mode: {TtsMode}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[TTS] Failed to persist mode: {ex.Message}");
+        }
     }
 
     private void StopTts()

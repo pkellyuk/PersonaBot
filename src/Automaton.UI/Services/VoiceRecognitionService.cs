@@ -695,6 +695,9 @@ public class WindowsTextToSpeechService : ITextToSpeechService
     private System.Speech.Synthesis.SpeechSynthesizer? _synthesizer;
     private bool _isEnabled = true;
     private CancellationTokenSource? _currentCts;
+
+    /// <summary>Completed by OnSpeakCompleted so SpeakAsync can await the real end of speech.</summary>
+    private TaskCompletionSource<bool>? _speakCompletion;
     
     public event EventHandler? SpeechCompleted;
     public event EventHandler<string>? ErrorOccurred;
@@ -761,68 +764,78 @@ public class WindowsTextToSpeechService : ITextToSpeechService
     
     private void OnSpeakCompleted(object? sender, System.Speech.Synthesis.SpeakCompletedEventArgs e)
     {
+        AutomatonDebug.Log($"[TTS] SpeakCompleted - cancelled: {e?.Cancelled}, error: {e?.Error?.Message ?? "none"}");
+
+        // Hand the result to whoever is awaiting SpeakAsync before announcing
+        // completion, so the awaiter resumes even if a handler throws.
+        var completion = Interlocked.Exchange(ref _speakCompletion, null);
+        completion?.TrySetResult(true);
+
         SpeechCompleted?.Invoke(this, EventArgs.Empty);
-        _currentCts?.Cancel();
     }
-    
+
     public async Task SpeakAsync(string text, CancellationToken cancellationToken = default)
     {
-        AutomatonDebug.Log($"[TTS] SpeakAsync called - enabled: {_isEnabled}, synthesizer: {_synthesizer != null}");
-        
+        AutomatonDebug.Log($"[TTS] SpeakAsync - entry, enabled: {_isEnabled}, synthesizer: {_synthesizer != null}");
+
         if (_synthesizer == null)
         {
-            AutomatonDebug.Log("[TTS] Synthesizer is null - cannot speak");
+            AutomatonDebug.Log("[TTS] SpeakAsync - exit, synthesizer is null");
             return;
         }
-        
+
         if (!_isEnabled)
         {
-            AutomatonDebug.Log("[TTS] TTS is disabled - cannot speak");
+            AutomatonDebug.Log("[TTS] SpeakAsync - exit, TTS is disabled");
             return;
         }
-        
+
         if (string.IsNullOrWhiteSpace(text))
         {
-            AutomatonDebug.Log("[TTS] Text is empty - nothing to speak");
+            AutomatonDebug.Log("[TTS] SpeakAsync - exit, text is empty");
             return;
         }
-        
-        // Stop any current speech
+
+        // Stop any current speech before starting new speech.
         Stop();
-        
+
+        _currentCts?.Dispose();
         _currentCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        
+
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Interlocked.Exchange(ref _speakCompletion, completion);
+
         try
         {
             var displayText = text.Length > 100 ? text.Substring(0, 100) + "..." : text;
-            AutomatonDebug.Log($"[TTS] Speaking text ({text.Length} chars): {displayText}");
-            
-            // Use a task to run the synchronous Speak on a background thread
-            await Task.Run(() =>
+            AutomatonDebug.Log($"[TTS] Speaking ({text.Length} chars): {displayText}");
+
+            // SpeakAsync rather than the synchronous Speak: only the async form
+            // raises SpeakCompleted, and only it can be interrupted by
+            // SpeakAsyncCancelAll. With the synchronous call, Stop() could not
+            // interrupt a long reading and SpeechCompleted never fired, leaving
+            // the speaking indicator stuck on.
+            _synthesizer.SpeakAsync(text);
+
+            using (_currentCts.Token.Register(() => completion.TrySetResult(false)))
             {
-                try
-                {
-                    AutomatonDebug.Log($"[TTS] Starting synthesizer.Speak()...");
-                    _synthesizer.Speak(text);
-                    AutomatonDebug.Log($"[TTS] synthesizer.Speak() completed");
-                }
-                catch (Exception ex)
-                {
-                    ErrorOccurred?.Invoke(this, ex.Message);
-                    AutomatonDebug.LogError($"[TTS] Error speaking: {ex.Message}");
-                }
-            }, _currentCts.Token);
-            
-            AutomatonDebug.Log("[TTS] Task.Run completed");
+                await completion.Task;
+            }
+
+            AutomatonDebug.Log("[TTS] SpeakAsync - exit, speech finished");
         }
         catch (OperationCanceledException)
         {
-            AutomatonDebug.LogWarning("[TTS] Speech cancelled");
+            AutomatonDebug.LogWarning("[TTS] SpeakAsync - cancelled");
         }
         catch (Exception ex)
         {
             ErrorOccurred?.Invoke(this, ex.Message);
-            AutomatonDebug.LogError($"[TTS] Error: {ex.Message}");
+            AutomatonDebug.LogError($"[TTS] SpeakAsync - error: {ex.Message}");
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _speakCompletion, null, completion);
         }
     }
     
@@ -875,8 +888,15 @@ public class WindowsTextToSpeechService : ITextToSpeechService
     {
         try
         {
-            _currentCts?.Cancel();
             _synthesizer?.SpeakAsyncCancelAll();
+
+            // Release any awaiting SpeakAsync. SpeakAsyncCancelAll does raise
+            // SpeakCompleted with Cancelled set, but completing here as well makes
+            // the await safe even if that event is missed.
+            var completion = Interlocked.Exchange(ref _speakCompletion, null);
+            completion?.TrySetResult(false);
+
+            _currentCts?.Cancel();
         }
         catch (Exception ex)
         {

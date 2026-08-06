@@ -246,6 +246,25 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private string _sttApiKey = string.Empty;
 
+    // Whisper (local whisper-server) settings
+    [ObservableProperty]
+    private string _whisperServerUrl = WhisperOptions.DefaultServerUrl;
+
+    [ObservableProperty]
+    private double _whisperVadSensitivity = 0.5;
+
+    [ObservableProperty]
+    private int _whisperSilenceTimeoutMs = 900;
+
+    [ObservableProperty]
+    private int _whisperMinSpeechMs = 400;
+
+    [ObservableProperty]
+    private string _whisperPrompt = string.Empty;
+
+    /// <summary>Whisper tuning is only meaningful when the Whisper provider is selected.</summary>
+    public bool ShowWhisperSettings => SelectedSttProvider?.Provider == SpeechToTextProvider.Whisper;
+
     public ObservableCollection<SpeechToTextProviderInfo> AvailableSttProviders { get; } = new();
 
     // Helper properties for UI visibility

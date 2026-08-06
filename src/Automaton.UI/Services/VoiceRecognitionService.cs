@@ -126,7 +126,7 @@ public class SpeechToTextProviderInfo
             {
                 Provider = SpeechToTextProvider.Whisper,
                 Name = "Whisper (Offline)",
-                Description = "OpenAI Whisper via whisper-server (localhost:8080)",
+                Description = "OpenAI Whisper via local whisper-server",
                 RequiresApiKey = false,
                 RequiresDownload = false, // Model already downloaded
                 ModelDownloadUrl = null,
@@ -495,7 +495,27 @@ public class StubVoiceRecognitionService : IVoiceRecognitionService
 public static class VoiceRecognitionServiceFactory
 {
     public static SpeechToTextProvider CurrentProvider { get; private set; } = SpeechToTextProvider.Whisper;
-    
+
+    /// <summary>
+    /// Options applied to Whisper services created by this factory.
+    /// Set from saved settings before calling Create.
+    /// </summary>
+    public static WhisperOptions WhisperOptions { get; private set; } = new();
+
+    public static void SetWhisperOptions(WhisperOptions options)
+    {
+        if (options == null)
+        {
+            AutomatonDebug.LogWarning("[VoiceRecognition] SetWhisperOptions called with null - keeping existing options");
+            return;
+        }
+
+        WhisperOptions = options;
+        AutomatonDebug.Log($"[VoiceRecognition] Whisper options set - url: {options.ServerUrl}, " +
+                           $"sensitivity: {options.VadSensitivity:F2}, silence: {options.SilenceTimeoutMs}ms, " +
+                           $"minSpeech: {options.MinSpeechMs}ms");
+    }
+
     public static void SetProvider(SpeechToTextProvider provider)
     {
         CurrentProvider = provider;
@@ -544,16 +564,10 @@ public static class VoiceRecognitionServiceFactory
                 try
                 {
                     AutomatonDebug.Log("[VoiceRecognition] Using Whisper HTTP Service");
-                    // Try HTTP service first (whisper-server), fall back to CLI
-                    try
-                    {
-                        return new WhisperHttpRecognitionService();
-                    }
-                    catch
-                    {
-                        AutomatonDebug.LogWarning("[VoiceRecognition] HTTP service unavailable, trying CLI...");
-                        return new WhisperCliRecognitionService();
-                    }
+                    // Note: the CLI service is not used as a fallback - it has no audio
+                    // capture of its own, so falling back to it yields a silently dead
+                    // microphone. If whisper-server is down, that must surface as an error.
+                    return new WhisperHttpRecognitionService(WhisperOptions);
                 }
                 catch (Exception ex)
                 {

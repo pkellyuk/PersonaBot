@@ -175,6 +175,17 @@ public partial class MainWindowViewModel
                 AutomatonDebug.Log($"[MainWindowViewModel] Using saved STT provider: {settings.SpeechToTextProvider}");
             }
 
+            VoiceRecognitionServiceFactory.SetWhisperOptions(new WhisperOptions
+            {
+                ServerUrl = string.IsNullOrWhiteSpace(settings.WhisperServerUrl)
+                    ? WhisperOptions.DefaultServerUrl
+                    : settings.WhisperServerUrl,
+                VadSensitivity = settings.WhisperVadSensitivity,
+                SilenceTimeoutMs = settings.WhisperSilenceTimeoutMs,
+                MinSpeechMs = settings.WhisperMinSpeechMs,
+                Prompt = settings.WhisperPrompt
+            });
+
             _voiceRecognitionService = VoiceRecognitionServiceFactory.Create();
             _voiceRecognitionService.TextRecognized += OnVoiceTextRecognized;
             _voiceRecognitionService.ListeningStateChanged += OnVoiceListeningStateChanged;

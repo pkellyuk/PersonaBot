@@ -89,7 +89,40 @@ public partial class SettingsViewModel : ViewModelBase
 
             SelectedSttProvider = providerToSelect;
             SttApiKey = _appSettings.SpeechToTextApiKey ?? string.Empty;
+
+            WhisperServerUrl = string.IsNullOrWhiteSpace(_appSettings.WhisperServerUrl)
+                ? WhisperOptions.DefaultServerUrl
+                : _appSettings.WhisperServerUrl;
+            WhisperVadSensitivity = _appSettings.WhisperVadSensitivity;
+            WhisperSilenceTimeoutMs = _appSettings.WhisperSilenceTimeoutMs;
+            WhisperMinSpeechMs = _appSettings.WhisperMinSpeechMs;
+            WhisperPrompt = _appSettings.WhisperPrompt ?? string.Empty;
         });
+    }
+
+    partial void OnWhisperServerUrlChanged(string value)
+    {
+        MarkSettingsChanged();
+    }
+
+    partial void OnWhisperVadSensitivityChanged(double value)
+    {
+        MarkSettingsChanged();
+    }
+
+    partial void OnWhisperSilenceTimeoutMsChanged(int value)
+    {
+        MarkSettingsChanged();
+    }
+
+    partial void OnWhisperMinSpeechMsChanged(int value)
+    {
+        MarkSettingsChanged();
+    }
+
+    partial void OnWhisperPromptChanged(string value)
+    {
+        MarkSettingsChanged();
     }
 
     partial void OnSelectedSttProviderChanged(SpeechToTextProviderInfo? value)
@@ -101,6 +134,7 @@ public partial class SettingsViewModel : ViewModelBase
             // Notify UI about visibility changes
             OnPropertyChanged(nameof(SelectedSttProviderRequiresApiKey));
             OnPropertyChanged(nameof(SelectedSttProviderRequiresDownload));
+            OnPropertyChanged(nameof(ShowWhisperSettings));
             OnPropertyChanged(nameof(SelectedSttModelDownloaded));
             OnPropertyChanged(nameof(ShowDownloadButton));
             OnPropertyChanged(nameof(ShowModelDownloaded));

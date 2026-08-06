@@ -143,6 +143,23 @@ public partial class SettingsViewModel : ViewModelBase
             appSettingsToSave.MicrophoneDeviceId = SelectedMicrophoneDeviceId;
             appSettingsToSave.SpeechToTextProvider = SelectedSttProvider?.Provider;
             appSettingsToSave.SpeechToTextApiKey = string.IsNullOrWhiteSpace(SttApiKey) ? null : SttApiKey;
+
+            // Save Whisper tuning and push it to the factory so a newly created
+            // service picks it up without an app restart.
+            appSettingsToSave.WhisperServerUrl = string.IsNullOrWhiteSpace(WhisperServerUrl) ? null : WhisperServerUrl;
+            appSettingsToSave.WhisperVadSensitivity = Math.Clamp(WhisperVadSensitivity, 0.0, 1.0);
+            appSettingsToSave.WhisperSilenceTimeoutMs = Math.Clamp(WhisperSilenceTimeoutMs, 200, 5000);
+            appSettingsToSave.WhisperMinSpeechMs = Math.Clamp(WhisperMinSpeechMs, 100, 3000);
+            appSettingsToSave.WhisperPrompt = string.IsNullOrWhiteSpace(WhisperPrompt) ? null : WhisperPrompt;
+
+            VoiceRecognitionServiceFactory.SetWhisperOptions(new WhisperOptions
+            {
+                ServerUrl = appSettingsToSave.WhisperServerUrl ?? WhisperOptions.DefaultServerUrl,
+                VadSensitivity = appSettingsToSave.WhisperVadSensitivity,
+                SilenceTimeoutMs = appSettingsToSave.WhisperSilenceTimeoutMs,
+                MinSpeechMs = appSettingsToSave.WhisperMinSpeechMs,
+                Prompt = appSettingsToSave.WhisperPrompt
+            });
             
             // Save TTS settings
             appSettingsToSave.TextToSpeechProvider = SelectedTtsProvider?.Provider;

@@ -21,6 +21,29 @@ public class AppSettings
     [JsonPropertyName("speechToTextApiKey")]
     public string? SpeechToTextApiKey { get; set; }
 
+    // Whisper (local whisper-server) settings
+    [JsonPropertyName("whisperServerUrl")]
+    public string? WhisperServerUrl { get; set; }
+
+    /// <summary>
+    /// Voice detection sensitivity, 0.0 (least sensitive) to 1.0 (most sensitive).
+    /// Applied as a multiple of the measured ambient noise floor.
+    /// </summary>
+    [JsonPropertyName("whisperVadSensitivity")]
+    public double WhisperVadSensitivity { get; set; } = 0.5;
+
+    /// <summary>Milliseconds of trailing silence that ends an utterance.</summary>
+    [JsonPropertyName("whisperSilenceTimeoutMs")]
+    public int WhisperSilenceTimeoutMs { get; set; } = 900;
+
+    /// <summary>Minimum voiced duration (ms) before audio is sent for transcription.</summary>
+    [JsonPropertyName("whisperMinSpeechMs")]
+    public int WhisperMinSpeechMs { get; set; } = 400;
+
+    /// <summary>Initial prompt used to prime the decoder with domain vocabulary.</summary>
+    [JsonPropertyName("whisperPrompt")]
+    public string? WhisperPrompt { get; set; }
+
     // TTS (Text-to-Speech) settings
     [JsonPropertyName("textToSpeechProvider")]
     public TextToSpeechProvider? TextToSpeechProvider { get; set; }

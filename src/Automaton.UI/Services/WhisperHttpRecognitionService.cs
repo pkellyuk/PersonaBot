@@ -1,64 +1,176 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Automaton.Core.Services;
 using MicrophoneDevice = Automaton.UI.Models.MicrophoneDevice;
 
 #if WINDOWS
 using NAudio.Wave;
-using System.Speech.Recognition;
 #endif
 
 namespace Automaton.UI.Services;
 
 /// <summary>
-/// Whisper recognition service using whisper-server HTTP API (OpenAI-compatible).
-/// This is the preferred service for local Whisper-based transcription.
-/// 
-/// To use, start whisper-server first:
-///   whisper-server -m models/ggml-base.en.bin -mt n -l en
-/// 
-/// The server runs on http://localhost:8080 by default.
+/// Tunable options for the Whisper HTTP recognition pipeline.
+/// Defaults are chosen to work with whisper-server started by start-whisper.cmd.
 /// </summary>
-public class WhisperHttpRecognitionService : IVoiceRecognitionService
+public class WhisperOptions
 {
+    /// <summary>
+    /// Default whisper-server address. Port 8081 rather than whisper.cpp's own
+    /// default of 8080, which llama-server occupies. On Windows both processes can
+    /// bind 8080 simultaneously (0.0.0.0 vs 127.0.0.1) and whichever wins a given
+    /// request is a race - transcription then silently POSTs audio to the LLM
+    /// server and gets back a 401, which surfaces as "recognition stopped working".
+    /// </summary>
+    public const string DefaultServerUrl = "http://localhost:8081";
+
+    /// <summary>Base URL of whisper-server (no trailing slash required).</summary>
+    public string ServerUrl { get; set; } = DefaultServerUrl;
+
+    /// <summary>
+    /// Voice detection sensitivity, 0.0 (least sensitive) to 1.0 (most sensitive).
+    /// Maps to a multiple of the measured noise floor - higher sensitivity means a
+    /// lower trigger threshold, so quieter speech starts a capture.
+    /// </summary>
+    public double VadSensitivity { get; set; } = 0.5;
+
+    /// <summary>Milliseconds of trailing silence that ends an utterance.</summary>
+    public int SilenceTimeoutMs { get; set; } = 900;
+
+    /// <summary>
+    /// Minimum voiced duration (ms) required before audio is sent for transcription.
+    /// Fragments shorter than this are discarded - Whisper hallucinates on them.
+    /// </summary>
+    public int MinSpeechMs { get; set; } = 400;
+
+    /// <summary>Hard cap on a single utterance (ms) before it is flushed.</summary>
+    public int MaxUtteranceMs { get; set; } = 30000;
+
+    /// <summary>Language hint sent to the server. Null or empty omits the field.</summary>
+    public string? Language { get; set; } = "en";
+
+    /// <summary>
+    /// Initial prompt used to prime the decoder with domain vocabulary.
+    /// Significantly improves proper nouns and jargon.
+    /// </summary>
+    public string? Prompt { get; set; }
+
+    /// <summary>Normalise captured audio to a consistent peak level before sending.</summary>
+    public bool NormaliseAudio { get; set; } = true;
+}
+
+/// <summary>
+/// Whisper recognition service using whisper-server HTTP API.
+///
+/// Capture pipeline:
+///   microphone -> 50ms chunks -> pre-roll ring buffer
+///     -> [speech onset detected] -> continuous capture of EVERY chunk
+///     -> [trailing silence] -> normalise -> WAV -> transcription queue -> server
+///
+/// The capture is deliberately continuous once triggered. Gating individual chunks
+/// on level would splice out word onsets, unvoiced consonants and inter-word gaps,
+/// which destroys recognition accuracy.
+///
+/// To use, start whisper-server first (see start-whisper.cmd).
+/// </summary>
+public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposable
+{
+    private readonly WhisperOptions _options;
     private readonly string _serverUrl;
     private readonly HttpClient _httpClient;
+    private readonly List<MicrophoneDevice> _availableDevices = new();
+
+    private const int SampleRate = 16000;
+    private const int Channels = 1;
+    private const int BytesPerSample = 2;
+    private const int ChunkMs = 50;
+
+    /// <summary>Audio retained before speech onset so the first syllable is not clipped.</summary>
+    private const int PreRollMs = 500;
+
+    /// <summary>Consecutive above-threshold audio required to declare speech onset.</summary>
+    private const int OnsetMs = 100;
+
+    /// <summary>Duration of the initial noise-floor measurement.</summary>
+    private const int CalibrationMs = 750;
+
+    /// <summary>
+    /// Absolute bounds on the computed trigger threshold, in int16 RMS units.
+    /// The upper bound matters: without it a noisy calibration window produces a
+    /// threshold that normal speech can never reach, and capture stops working
+    /// permanently with no way to recover.
+    /// </summary>
+    private const float MinTriggerThreshold = 60f;
+    private const float MaxTriggerThreshold = 1200f;
+
+    /// <summary>How often to log the idle level/threshold comparison.</summary>
+    private const int IdleDiagnosticIntervalMs = 3000;
+
+    /// <summary>
+    /// How long to listen before concluding the microphone is producing nothing at
+    /// all, and the peak RMS below which that conclusion is drawn. A device can be
+    /// "Active" to Windows - even be the system default - and still deliver digital
+    /// silence, e.g. a powered-off or muted headset. Without this check that is
+    /// indistinguishable from the user simply not speaking.
+    /// </summary>
+    private const int SilenceWatchdogMs = 4000;
+    private const float SilenceWatchdogRms = 10f;
+
+    /// <summary>Utterances shorter than this are padded with silence before sending.</summary>
+    private const int PadToMs = 1000;
+
+    private bool _isListening;
+    private string? _selectedDeviceId;
+    private bool _disposed;
+
 #if WINDOWS
     private WaveInEvent? _waveIn;
-    private readonly List<MicrophoneDevice> _availableDevices = new();
-    private readonly object _waveInLock = new();
-    private readonly Queue<byte[]> _audioBuffer = new(); // Stores COPIED audio chunks (NAudio reuses its buffer)
-    private readonly object _bufferLock = new();
-#else
-    private readonly List<MicrophoneDevice> _availableDevices = new();
+    private readonly object _captureLock = new();
+
+    // Pre-roll ring buffer of chunks captured while idle.
+    private readonly Queue<byte[]> _preRoll = new();
+    private int _preRollBytes;
+
+    // Utterance being accumulated once speech onset fires.
+    private readonly List<byte[]> _utterance = new();
+    private int _utteranceBytes;
+    private int _voicedMs;
+    private int _trailingSilenceMs;
+    private int _onsetRunMs;
+    private bool _inSpeech;
+
+    // Noise-floor calibration state.
+    private readonly List<float> _calibrationSamples = new();
+    private bool _isCalibrated;
+    private float _triggerThreshold;
+    private float _noiseFloor;
+    private int _idleDiagnosticAccumMs;
+
+    // Silence watchdog state.
+    private int _listeningMs;
+    private float _maxRmsObserved;
+    private bool _silenceWarningIssued;
+
+    // Single-consumer transcription queue - audio is never dropped.
+    private Channel<byte[]>? _transcriptionQueue;
+    private Task? _transcriptionWorker;
+    private CancellationTokenSource? _workerCts;
 #endif
-    
-    private readonly int _sampleRate = 16000;
-    private readonly int _channels = 1;
-    
-    private bool _isListening;
-    private bool _isTranscribing;
-    private string? _selectedDeviceId;
-    private CancellationTokenSource? _transcriptionCts;
-    private Timer? _transcriptionTimer;
-    
-    // Audio capture settings
-    private readonly int _bufferMs = 50; // Capture 50ms chunks for smooth visualization (~20 FPS)
-    private readonly int _vadThreshold = 200; // RMS threshold for voice detection (lower for weaker mics)
-    private readonly int _silenceTimeoutMs = 2500; // Stop capture after 2.5s of silence
-    
+
     public event EventHandler<string>? TextRecognized;
     public event EventHandler<string>? TextHypothesized;
     public event EventHandler? ListeningStateChanged;
     public event EventHandler<float>? AudioLevelChanged;
     public event EventHandler<string>? VoiceStatusChanged;
-    
+
     public bool IsListening => _isListening;
-    
+
     public string? SelectedDeviceId
     {
         get => _selectedDeviceId;
@@ -72,33 +184,46 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService
             }
         }
     }
-    
+
     public IReadOnlyList<MicrophoneDevice> AvailableDevices => _availableDevices.AsReadOnly();
-    
-    public WhisperHttpRecognitionService(string serverUrl = "http://localhost:8080")
+
+    public WhisperHttpRecognitionService(WhisperOptions? options = null)
     {
-        _serverUrl = serverUrl.TrimEnd('/');
+        _options = options ?? new WhisperOptions();
+        _serverUrl = (string.IsNullOrWhiteSpace(_options.ServerUrl)
+            ? WhisperOptions.DefaultServerUrl
+            : _options.ServerUrl).TrimEnd('/');
+
         _httpClient = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(120) // 2 minutes for whisper processing
+            Timeout = TimeSpan.FromSeconds(120)
         };
-        
+
         LoadDevices();
-        
-        AutomatonDebug.Log($"[WhisperHttp] Initialized with server: {_serverUrl}");
+
+        AutomatonDebug.Log($"[WhisperHttp] Initialized - server: {_serverUrl}, sensitivity: {_options.VadSensitivity:F2}, " +
+                           $"silenceTimeout: {_options.SilenceTimeoutMs}ms, minSpeech: {_options.MinSpeechMs}ms");
     }
-    
+
+    /// <summary>Convenience overload retained for callers that only override the URL.</summary>
+    public WhisperHttpRecognitionService(string serverUrl)
+        : this(new WhisperOptions { ServerUrl = serverUrl })
+    {
+    }
+
     private void LoadDevices()
     {
+        AutomatonDebug.Log("[WhisperHttp] LoadDevices - entry");
+
         _availableDevices.Clear();
         _availableDevices.Add(new MicrophoneDevice { Id = "default", Name = "Default Microphone" });
-        
+
 #if WINDOWS
         try
         {
             int deviceCount = WaveInEvent.DeviceCount;
             AutomatonDebug.Log($"[WhisperHttp] Found {deviceCount} WaveIn devices");
-            
+
             for (int i = 0; i < deviceCount; i++)
             {
                 try
@@ -122,8 +247,10 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService
             AutomatonDebug.LogError($"[WhisperHttp] Error loading devices: {ex.Message}");
         }
 #endif
+
+        AutomatonDebug.Log($"[WhisperHttp] LoadDevices - exit, {_availableDevices.Count} devices");
     }
-    
+
 #if WINDOWS
     private int GetDeviceNumber()
     {
@@ -131,155 +258,699 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService
         {
             return 0;
         }
-        
+
         if (int.TryParse(_selectedDeviceId, out int deviceNum))
         {
             return deviceNum;
         }
-        
+
         return 0;
     }
-    
+
     private void StartAudioCapture()
     {
+        AutomatonDebug.Log("[WhisperHttp] StartAudioCapture - entry");
+
         int deviceNum = GetDeviceNumber();
-        
+
+        ResetCaptureState();
+
+        _workerCts = new CancellationTokenSource();
+
+        var queue = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = true
+        });
+        _transcriptionQueue = queue;
+
+        // The channel is passed explicitly rather than read from the field, so a
+        // stop/start cycle cannot leave the previous worker draining the new queue.
+        var token = _workerCts.Token;
+        _transcriptionWorker = Task.Run(() => TranscriptionWorkerAsync(queue, token));
+
         _waveIn = new WaveInEvent
         {
             DeviceNumber = deviceNum,
-            WaveFormat = new WaveFormat(_sampleRate, 16, _channels),
-            BufferMilliseconds = _bufferMs
+            WaveFormat = new WaveFormat(SampleRate, 16, Channels),
+            BufferMilliseconds = ChunkMs
         };
-        
+
         _waveIn.DataAvailable += OnDataAvailable;
         _waveIn.RecordingStopped += OnRecordingStopped;
-        
         _waveIn.StartRecording();
-        AutomatonDebug.Log($"[WhisperHttp] Audio capture started on device {deviceNum}");
+
+        AutomatonDebug.Log($"[WhisperHttp] StartAudioCapture - exit, capturing on device {DescribeSelectedDevice()}");
     }
-    
+
     private void StopAudioCapture()
     {
+        AutomatonDebug.Log("[WhisperHttp] StopAudioCapture - entry");
+
         if (_waveIn != null)
         {
-            _waveIn.StopRecording();
-            _waveIn.DataAvailable -= OnDataAvailable;
-            _waveIn.RecordingStopped -= OnRecordingStopped;
-            _waveIn.Dispose();
-            _waveIn = null;
+            try
+            {
+                _waveIn.StopRecording();
+                _waveIn.DataAvailable -= OnDataAvailable;
+                _waveIn.RecordingStopped -= OnRecordingStopped;
+                _waveIn.Dispose();
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[WhisperHttp] Error stopping capture: {ex.Message}");
+            }
+            finally
+            {
+                _waveIn = null;
+            }
         }
-        
-        lock (_bufferLock)
+
+        // Flush any in-flight utterance before shutting the queue so the user does
+        // not lose the words they were part-way through speaking.
+        lock (_captureLock)
         {
-            _audioBuffer.Clear();
+            if (_inSpeech && _voicedMs >= _options.MinSpeechMs)
+            {
+                AutomatonDebug.Log($"[WhisperHttp] Flushing in-flight utterance on stop ({_voicedMs}ms voiced)");
+                QueueUtteranceLocked();
+            }
         }
-        
-        AutomatonDebug.Log("[WhisperHttp] Audio capture stopped");
+
+        // Completing the writer lets the worker drain whatever is already queued and
+        // exit on its own. Deliberately not waited on: Stop is called from the UI
+        // thread when the user toggles the mic, and an in-flight transcription would
+        // otherwise freeze the window for the duration of the request.
+        _transcriptionQueue?.Writer.TryComplete();
+        _transcriptionQueue = null;
+
+        ResetCaptureState();
+
+        AutomatonDebug.Log("[WhisperHttp] StopAudioCapture - exit");
     }
-    
+
+    private void ResetCaptureState()
+    {
+        lock (_captureLock)
+        {
+            _preRoll.Clear();
+            _preRollBytes = 0;
+            _utterance.Clear();
+            _utteranceBytes = 0;
+            _voicedMs = 0;
+            _trailingSilenceMs = 0;
+            _onsetRunMs = 0;
+            _inSpeech = false;
+            _calibrationSamples.Clear();
+            _isCalibrated = false;
+            _triggerThreshold = 0;
+            _noiseFloor = 0;
+            _idleDiagnosticAccumMs = 0;
+            _listeningMs = 0;
+            _maxRmsObserved = 0;
+            _silenceWarningIssued = false;
+        }
+    }
+
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
     {
-        // Calculate audio level for visualization
-        float max = 0;
-        for (int i = 0; i < e.BytesRecorded; i += 2)
+        if (e == null || e.BytesRecorded <= 0)
         {
-            short sample = (short)(e.Buffer[i] | (e.Buffer[i + 1] << 8));
-            float sample32 = sample / 32768f;
-            if (sample32 < 0) sample32 = -sample32;
-            if (sample32 > max) max = sample32;
+            return;
         }
-        AudioLevelChanged?.Invoke(this, max);
-        
-        // VAD - Voice Activity Detection
-        float rms = CalculateRms(e.Buffer, e.BytesRecorded);
-        
-        if (rms > _vadThreshold)
+
+        // NAudio reuses its buffer across callbacks - snapshot before anything else.
+        byte[] chunk = new byte[e.BytesRecorded];
+        Buffer.BlockCopy(e.Buffer, 0, chunk, 0, e.BytesRecorded);
+
+        float rms = CalculateRms(chunk, chunk.Length);
+        float peak = CalculatePeak(chunk, chunk.Length);
+        AudioLevelChanged?.Invoke(this, peak);
+
+        int chunkMs = BytesToMs(chunk.Length);
+
+        lock (_captureLock)
         {
-            // Voice detected - COPY the audio buffer immediately.
-            // NAudio reuses WaveInEventArgs.Buffer across callbacks, so we must
-            // snapshot the data before the next DataAvailable event overwrites it.
-            byte[] snapshot = new byte[e.BytesRecorded];
-            Buffer.BlockCopy(e.Buffer, 0, snapshot, 0, e.BytesRecorded);
-            
-            lock (_bufferLock)
+            CheckForSilentDeviceLocked(rms, chunkMs);
+
+            if (!_isCalibrated)
             {
-                _audioBuffer.Enqueue(snapshot);
+                CalibrateLocked(rms, chunkMs);
+                PushPreRollLocked(chunk);
+                return;
             }
-            
-            // Reset silence timer only if not already transcribing
-            // This prevents buffering up audio while transcription is in progress
-            if (!_isTranscribing)
+
+            bool isVoiced = rms > _triggerThreshold;
+
+            if (!_inSpeech)
             {
-                _transcriptionTimer?.Dispose();
-                _transcriptionTimer = new Timer(OnSilenceTimeout, null, _silenceTimeoutMs, Timeout.Infinite);
+                HandleIdleChunkLocked(chunk, chunkMs, rms, isVoiced);
+                return;
             }
-            
-            // Report voice detected status (every ~1s to avoid spam)
-            if (_audioBuffer.Count == 1)
-            {
-                VoiceStatusChanged?.Invoke(this, "Voice detected...");
-            }
+
+            HandleSpeechChunkLocked(chunk, chunkMs, isVoiced);
         }
     }
-    
-    private void OnRecordingStopped(object? sender, StoppedEventArgs e)
+
+    /// <summary>
+    /// Measures the ambient noise floor over the first CalibrationMs of capture and
+    /// derives a trigger threshold from it, so the same settings work on a quiet
+    /// headset and in a noisy room.
+    /// </summary>
+    private void CalibrateLocked(float rms, int chunkMs)
     {
-        if (e.Exception != null)
+        _calibrationSamples.Add(rms);
+
+        int elapsedMs = _calibrationSamples.Count * Math.Max(chunkMs, 1);
+        if (elapsedMs < CalibrationMs)
         {
-            AutomatonDebug.Log($"[WhisperHttp] Recording stopped with error: {e.Exception.Message}");
+            return;
         }
+
+        // 25th percentile rather than the median: if the user clicks the mic and
+        // starts talking immediately, or the click itself is picked up, over half
+        // the window can be speech. A low percentile still lands on the quiet part.
+        var sorted = _calibrationSamples.OrderBy(v => v).ToList();
+        float percentile25 = sorted[sorted.Count / 4];
+
+        _noiseFloor = Math.Max(percentile25, 10f);
+        _triggerThreshold = ComputeThreshold(_noiseFloor);
+        _isCalibrated = true;
+
+        AutomatonDebug.Log($"[WhisperHttp] Calibrated over {elapsedMs}ms - noiseFloor: {_noiseFloor:F1}, " +
+                           $"triggerThreshold: {_triggerThreshold:F1}");
+        VoiceStatusChanged?.Invoke(this, "Listening...");
     }
-    
-    private float CalculateRms(byte[] buffer, int bytesRecorded)
+
+    /// <summary>
+    /// Derives the speech trigger threshold from the sensitivity setting and the
+    /// measured noise floor.
+    ///
+    /// The sensitivity term is an absolute level and is what normally decides the
+    /// threshold - at the default 0.5 it produces 200, the value this pipeline is
+    /// known to work at. The noise floor only ever raises it, for genuinely noisy
+    /// rooms, and the result is hard-capped so it can never exceed what speech can
+    /// reach.
+    /// </summary>
+    private float ComputeThreshold(float noiseFloor)
     {
-        double sum = 0;
-        for (int i = 0; i < bytesRecorded; i += 2)
+        double sensitivity = Math.Clamp(_options.VadSensitivity, 0.0, 1.0);
+
+        // sensitivity 1.0 -> 60 (most sensitive), 0.5 -> 200, 0.0 -> 340.
+        double sensitivityFloor = 340.0 - (sensitivity * 280.0);
+
+        // Only 2.5x the noise floor, so a moderately noisy room nudges the
+        // threshold up rather than dominating it.
+        double noiseDerived = noiseFloor * 2.5;
+
+        double threshold = Math.Max(sensitivityFloor, noiseDerived);
+        return (float)Math.Clamp(threshold, MinTriggerThreshold, MaxTriggerThreshold);
+    }
+
+    /// <summary>
+    /// Tracks the noise floor while idle so a bad initial calibration corrects
+    /// itself instead of wedging capture permanently. Only quiet chunks feed the
+    /// estimate, and it moves slowly.
+    /// </summary>
+    private void UpdateNoiseFloorLocked(float rms)
+    {
+        if (rms > _triggerThreshold)
         {
-            short sample = (short)(buffer[i] | (buffer[i + 1] << 8));
-            sum += sample * sample;
+            return;
         }
-        return (float)Math.Sqrt(sum / (bytesRecorded / 2));
+
+        _noiseFloor = (_noiseFloor * 0.95f) + (rms * 0.05f);
+        _triggerThreshold = ComputeThreshold(_noiseFloor);
     }
-    
-    private void OnSilenceTimeout(object? state)
+
+    /// <summary>
+    /// Detects a capture device that is open and delivering chunks but whose audio
+    /// is flat silence, and reports it once. Windows will happily hand out a
+    /// muted or powered-off device as the system default, and every downstream
+    /// symptom of that looks identical to "the user said nothing".
+    /// </summary>
+    private void CheckForSilentDeviceLocked(float rms, int chunkMs)
     {
-        // Process buffered audio (already copied in OnDataAvailable)
-        Task.Run(async () =>
+        if (_silenceWarningIssued)
         {
-            List<byte[]> audioChunks;
-            lock (_bufferLock)
-            {
-                audioChunks = _audioBuffer.ToList();
-                _audioBuffer.Clear();
-            }
-            
-            if (audioChunks.Count > 0)
-            {
-                int totalBytes = audioChunks.Sum(c => c.Length);
-                double durationMs = (double)totalBytes / (_sampleRate * _channels * 2) * 1000.0;
-                AutomatonDebug.Log($"[WhisperHttp] Silence timeout - sending {totalBytes} bytes ({durationMs:F0}ms) for transcription ({audioChunks.Count} chunks)");
-                
-                VoiceStatusChanged?.Invoke(this, "Sending to processor...");
-                await TranscribeAudioAsync(audioChunks);
-                VoiceStatusChanged?.Invoke(this, "");
-            }
-        });
+            return;
+        }
+
+        if (rms > _maxRmsObserved)
+        {
+            _maxRmsObserved = rms;
+        }
+
+        _listeningMs += chunkMs;
+        if (_listeningMs < SilenceWatchdogMs)
+        {
+            return;
+        }
+
+        _silenceWarningIssued = true;
+
+        if (_maxRmsObserved >= SilenceWatchdogRms)
+        {
+            AutomatonDebug.Log($"[WhisperHttp] Device check passed - peak RMS {_maxRmsObserved:F1} over " +
+                               $"{_listeningMs}ms");
+            return;
+        }
+
+        AutomatonDebug.LogError($"[WhisperHttp] Microphone appears SILENT - peak RMS {_maxRmsObserved:F1} over " +
+                                $"{_listeningMs}ms on device '{DescribeSelectedDevice()}'. The device is open but " +
+                                "producing no audio (muted, powered off, or the wrong endpoint). " +
+                                "Choose a different Microphone Device in Settings.");
+        VoiceStatusChanged?.Invoke(this, "Microphone is silent - check device in Settings");
     }
-#endif
-    
-    public void Start()
+
+    private string DescribeSelectedDevice()
     {
-        if (_isListening) return;
-        
         try
         {
+            int deviceNum = GetDeviceNumber();
+            if (deviceNum < 0 || deviceNum >= WaveInEvent.DeviceCount)
+            {
+                return $"index {deviceNum}";
+            }
+
+            return $"{deviceNum}: {WaveInEvent.GetCapabilities(deviceNum).ProductName}";
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[WhisperHttp] Could not describe device: {ex.Message}");
+            return "unknown";
+        }
+    }
+
+    private void LogIdleDiagnosticLocked(float rms, int chunkMs)
+    {
+        _idleDiagnosticAccumMs += chunkMs;
+        if (_idleDiagnosticAccumMs < IdleDiagnosticIntervalMs)
+        {
+            return;
+        }
+
+        _idleDiagnosticAccumMs = 0;
+        AutomatonDebug.Log($"[WhisperHttp] Idle - rms: {rms:F1}, noiseFloor: {_noiseFloor:F1}, " +
+                           $"threshold: {_triggerThreshold:F1} (speak to compare)");
+    }
+
+    private void HandleIdleChunkLocked(byte[] chunk, int chunkMs, float rms, bool isVoiced)
+    {
+        PushPreRollLocked(chunk);
+        LogIdleDiagnosticLocked(rms, chunkMs);
+
+        if (!isVoiced)
+        {
+            UpdateNoiseFloorLocked(rms);
+            _onsetRunMs = 0;
+            return;
+        }
+
+        _onsetRunMs += chunkMs;
+        if (_onsetRunMs < OnsetMs)
+        {
+            return;
+        }
+
+        // Speech onset confirmed - seed the utterance with the pre-roll so the
+        // leading syllable (already spoken before the threshold was crossed) survives.
+        _inSpeech = true;
+        _trailingSilenceMs = 0;
+        _voicedMs = _onsetRunMs;
+        _onsetRunMs = 0;
+
+        _utterance.Clear();
+        _utteranceBytes = 0;
+
+        foreach (var preRollChunk in _preRoll)
+        {
+            _utterance.Add(preRollChunk);
+            _utteranceBytes += preRollChunk.Length;
+        }
+
+        _preRoll.Clear();
+        _preRollBytes = 0;
+
+        AutomatonDebug.Log($"[WhisperHttp] Speech onset - seeded with {BytesToMs(_utteranceBytes)}ms of pre-roll " +
+                           $"(threshold was {_triggerThreshold:F1})");
+        VoiceStatusChanged?.Invoke(this, "Voice detected...");
+    }
+
+    private void HandleSpeechChunkLocked(byte[] chunk, int chunkMs, bool isVoiced)
+    {
+        // Every chunk is kept while in speech, voiced or not. The silences between
+        // words are part of the signal Whisper needs.
+        _utterance.Add(chunk);
+        _utteranceBytes += chunk.Length;
+
+        if (isVoiced)
+        {
+            _voicedMs += chunkMs;
+            _trailingSilenceMs = 0;
+        }
+        else
+        {
+            _trailingSilenceMs += chunkMs;
+        }
+
+        if (_trailingSilenceMs >= _options.SilenceTimeoutMs)
+        {
+            AutomatonDebug.Log($"[WhisperHttp] Endpoint - {_trailingSilenceMs}ms trailing silence, " +
+                               $"{_voicedMs}ms voiced, {BytesToMs(_utteranceBytes)}ms total");
+            EndUtteranceLocked();
+            return;
+        }
+
+        if (BytesToMs(_utteranceBytes) >= _options.MaxUtteranceMs)
+        {
+            AutomatonDebug.LogWarning($"[WhisperHttp] Max utterance length reached ({_options.MaxUtteranceMs}ms) - flushing");
+            EndUtteranceLocked();
+        }
+    }
+
+    private void EndUtteranceLocked()
+    {
+        bool longEnough = _voicedMs >= _options.MinSpeechMs;
+
+        if (!longEnough)
+        {
+            AutomatonDebug.Log($"[WhisperHttp] Discarding utterance - only {_voicedMs}ms voiced, " +
+                               $"minimum is {_options.MinSpeechMs}ms");
+        }
+        else
+        {
+            QueueUtteranceLocked();
+        }
+
+        _utterance.Clear();
+        _utteranceBytes = 0;
+        _voicedMs = 0;
+        _trailingSilenceMs = 0;
+        _onsetRunMs = 0;
+        _inSpeech = false;
+
+        if (longEnough)
+        {
+            return;
+        }
+
+        VoiceStatusChanged?.Invoke(this, "Listening...");
+    }
+
+    /// <summary>
+    /// Hands the accumulated utterance to the transcription queue. Must be called
+    /// with _captureLock held.
+    /// </summary>
+    private void QueueUtteranceLocked()
+    {
+        if (_utteranceBytes <= 0)
+        {
+            return;
+        }
+
+        byte[] combined = new byte[_utteranceBytes];
+        int offset = 0;
+        foreach (var chunk in _utterance)
+        {
+            Buffer.BlockCopy(chunk, 0, combined, offset, chunk.Length);
+            offset += chunk.Length;
+        }
+
+        var queue = _transcriptionQueue;
+        if (queue == null)
+        {
+            AutomatonDebug.LogWarning("[WhisperHttp] Transcription queue unavailable - utterance dropped");
+            return;
+        }
+
+        if (!queue.Writer.TryWrite(combined))
+        {
+            AutomatonDebug.LogError("[WhisperHttp] Failed to enqueue utterance for transcription");
+            return;
+        }
+
+        AutomatonDebug.Log($"[WhisperHttp] Queued {BytesToMs(combined.Length)}ms of audio for transcription");
+        VoiceStatusChanged?.Invoke(this, "Sending to processor...");
+    }
+
+    /// <summary>
+    /// Single consumer that drains the transcription queue in order. Because it is
+    /// the only consumer, transcriptions never overlap and audio is never dropped
+    /// because a previous request was still running.
+    /// </summary>
+    private async Task TranscriptionWorkerAsync(Channel<byte[]> queue, CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log("[WhisperHttp] TranscriptionWorker - started");
+
+        if (queue == null)
+        {
+            AutomatonDebug.LogError("[WhisperHttp] TranscriptionWorker - queue was null, exiting");
+            return;
+        }
+
+        try
+        {
+            await foreach (var pcm in queue.Reader.ReadAllAsync(cancellationToken))
+            {
+                if (pcm == null || pcm.Length == 0)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await ProcessUtteranceAsync(pcm);
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"[WhisperHttp] Error processing utterance: {ex.Message}");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            AutomatonDebug.LogWarning("[WhisperHttp] TranscriptionWorker - cancelled");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[WhisperHttp] TranscriptionWorker - fatal: {ex.Message}");
+        }
+
+        AutomatonDebug.Log("[WhisperHttp] TranscriptionWorker - exited");
+    }
+
+    private async Task ProcessUtteranceAsync(byte[] pcm)
+    {
+        if (pcm == null || pcm.Length == 0)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[WhisperHttp] ProcessUtterance - entry, {BytesToMs(pcm.Length)}ms");
+
+        byte[] prepared = _options.NormaliseAudio ? Normalise(pcm) : pcm;
+        prepared = PadToMinimumDuration(prepared, PadToMs);
+
+        byte[] wav = CreateWavFromPcm(prepared);
+        string? text = await SendToWhisperAsync(wav);
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            AutomatonDebug.Log("[WhisperHttp] ProcessUtterance - exit, no text returned");
+            VoiceStatusChanged?.Invoke(this, "Listening...");
+            return;
+        }
+
+        string cleanText = FilterSoundAnnotations(text.Trim());
+        if (string.IsNullOrWhiteSpace(cleanText))
+        {
+            AutomatonDebug.Log($"[WhisperHttp] ProcessUtterance - exit, discarded as annotation-only: '{text.Trim()}'");
+            VoiceStatusChanged?.Invoke(this, "Listening...");
+            return;
+        }
+
+        AutomatonDebug.Log($"[WhisperHttp] Recognized: '{cleanText}'");
+        TextRecognized?.Invoke(this, cleanText);
+        VoiceStatusChanged?.Invoke(this, "Listening...");
+
+        AutomatonDebug.Log("[WhisperHttp] ProcessUtterance - exit");
+    }
+
+    private void PushPreRollLocked(byte[] chunk)
+    {
+        _preRoll.Enqueue(chunk);
+        _preRollBytes += chunk.Length;
+
+        int maxBytes = MsToBytes(PreRollMs);
+        while (_preRollBytes > maxBytes && _preRoll.Count > 0)
+        {
+            var evicted = _preRoll.Dequeue();
+            _preRollBytes -= evicted.Length;
+        }
+    }
+
+    private void OnRecordingStopped(object? sender, StoppedEventArgs e)
+    {
+        if (e?.Exception != null)
+        {
+            AutomatonDebug.LogError($"[WhisperHttp] Recording stopped with error: {e.Exception.Message}");
+        }
+    }
+#endif
+
+    private static int BytesToMs(int bytes)
+    {
+        return (int)((long)bytes * 1000 / (SampleRate * Channels * BytesPerSample));
+    }
+
+    private static int MsToBytes(int ms)
+    {
+        return ms * SampleRate * Channels * BytesPerSample / 1000;
+    }
+
+    private static float CalculateRms(byte[] buffer, int byteCount)
+    {
+        if (buffer == null || byteCount <= 1)
+        {
+            return 0f;
+        }
+
+        double sum = 0;
+        int sampleCount = byteCount / 2;
+        for (int i = 0; i + 1 < byteCount; i += 2)
+        {
+            short sample = (short)(buffer[i] | (buffer[i + 1] << 8));
+            sum += (double)sample * sample;
+        }
+
+        return (float)Math.Sqrt(sum / sampleCount);
+    }
+
+    private static float CalculatePeak(byte[] buffer, int byteCount)
+    {
+        if (buffer == null || byteCount <= 1)
+        {
+            return 0f;
+        }
+
+        float max = 0f;
+        for (int i = 0; i + 1 < byteCount; i += 2)
+        {
+            short sample = (short)(buffer[i] | (buffer[i + 1] << 8));
+            float magnitude = Math.Abs(sample / 32768f);
+            if (magnitude > max)
+            {
+                max = magnitude;
+            }
+        }
+
+        return max;
+    }
+
+    /// <summary>
+    /// Scales the utterance so its peak sits near -3 dBFS. Whisper is noticeably
+    /// worse on quiet input. Gain is capped so a near-silent capture is not
+    /// amplified into pure noise.
+    /// </summary>
+    private static byte[] Normalise(byte[] pcm)
+    {
+        if (pcm == null || pcm.Length < 2)
+        {
+            return pcm ?? Array.Empty<byte>();
+        }
+
+        short peak = 0;
+        for (int i = 0; i + 1 < pcm.Length; i += 2)
+        {
+            short sample = (short)(pcm[i] | (pcm[i + 1] << 8));
+            int magnitude = Math.Abs((int)sample);
+            if (magnitude > peak)
+            {
+                peak = (short)Math.Min(magnitude, short.MaxValue);
+            }
+        }
+
+        if (peak <= 0)
+        {
+            return pcm;
+        }
+
+        const float targetPeak = 23197f; // ~ -3 dBFS
+        float gain = targetPeak / peak;
+
+        if (gain <= 1.05f)
+        {
+            return pcm;
+        }
+
+        gain = Math.Min(gain, 8f);
+
+        byte[] result = new byte[pcm.Length];
+        for (int i = 0; i + 1 < pcm.Length; i += 2)
+        {
+            short sample = (short)(pcm[i] | (pcm[i + 1] << 8));
+            int scaled = (int)(sample * gain);
+            scaled = Math.Clamp(scaled, short.MinValue, short.MaxValue);
+            result[i] = (byte)(scaled & 0xFF);
+            result[i + 1] = (byte)((scaled >> 8) & 0xFF);
+        }
+
+        AutomatonDebug.Log($"[WhisperHttp] Normalised audio - peak {peak} -> gain {gain:F2}x");
+        return result;
+    }
+
+    /// <summary>
+    /// Pads short utterances with trailing silence. Whisper operates on 30s windows
+    /// and produces hallucinated filler ("Thank you.", "Bye.") on very short input.
+    /// </summary>
+    private static byte[] PadToMinimumDuration(byte[] pcm, int minimumMs)
+    {
+        if (pcm == null)
+        {
+            return Array.Empty<byte>();
+        }
+
+        int minimumBytes = MsToBytes(minimumMs);
+        if (pcm.Length >= minimumBytes)
+        {
+            return pcm;
+        }
+
+        byte[] padded = new byte[minimumBytes];
+        Buffer.BlockCopy(pcm, 0, padded, 0, pcm.Length);
+        return padded;
+    }
+
+    public void Start()
+    {
+        AutomatonDebug.Log("[WhisperHttp] Start - entry");
+
+        if (_isListening)
+        {
+            AutomatonDebug.Log("[WhisperHttp] Start - exit, already listening");
+            return;
+        }
+
+        try
+        {
+            // Status is set before capture starts: calibration completes within a
+            // second and emits "Listening...", which a later "Calibrating..." would
+            // overwrite and leave stuck.
+            VoiceStatusChanged?.Invoke(this, "Calibrating...");
+
 #if WINDOWS
             StartAudioCapture();
 #endif
             _isListening = true;
             ListeningStateChanged?.Invoke(this, EventArgs.Empty);
-            VoiceStatusChanged?.Invoke(this, "Listening...");
-            AutomatonDebug.Log("[WhisperHttp] Started listening");
+
+            // Confirm the server is actually there. Without this an unreachable or
+            // wrong-port server is indistinguishable from "nothing was said" - the
+            // status just sits on Listening and no text ever appears.
+            _ = Task.Run(VerifyServerReachableAsync);
+
+            AutomatonDebug.Log("[WhisperHttp] Start - exit, listening");
         }
         catch (Exception ex)
         {
@@ -290,326 +961,322 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService
             _isListening = false;
         }
     }
-    
+
     public void Stop()
     {
-        if (!_isListening) return;
-        
+        AutomatonDebug.Log("[WhisperHttp] Stop - entry");
+
+        if (!_isListening)
+        {
+            AutomatonDebug.Log("[WhisperHttp] Stop - exit, not listening");
+            return;
+        }
+
         try
         {
             _isListening = false;
-            _transcriptionCts?.Cancel();
-            
+
 #if WINDOWS
             StopAudioCapture();
 #endif
+            AudioLevelChanged?.Invoke(this, 0f);
             VoiceStatusChanged?.Invoke(this, "");
             ListeningStateChanged?.Invoke(this, EventArgs.Empty);
-            AutomatonDebug.Log("[WhisperHttp] Stopped listening");
+            AutomatonDebug.Log("[WhisperHttp] Stop - exit");
         }
         catch (Exception ex)
         {
             AutomatonDebug.LogError($"[WhisperHttp] Error stopping: {ex.Message}");
         }
     }
-    
+
     public void Toggle()
     {
         if (_isListening)
+        {
             Stop();
-        else
-            Start();
+            return;
+        }
+
+        Start();
     }
-    
-    public async Task<string?> TranscribeAsync(byte[] audioData)
-    {
-        if (_isTranscribing)
-        {
-            AutomatonDebug.Log("[WhisperHttp] Already transcribing, queuing...");
-            return null;
-        }
-        
-        _isTranscribing = true;
-        
-        try
-        {
-            _transcriptionCts = new CancellationTokenSource();
-            
-            // Convert raw PCM to WAV
-            byte[] wavData = CreateWavFromPcm(audioData);
-            
-            return await SendToWhisperAsync(wavData);
-        }
-        catch (OperationCanceledException)
-        {
-            AutomatonDebug.LogWarning("[WhisperHttp] Transcription cancelled");
-            return null;
-        }
-        catch (Exception ex)
-        {
-            AutomatonDebug.LogError($"[WhisperHttp] Transcription error: {ex.Message}");
-            return null;
-        }
-        finally
-        {
-            _isTranscribing = false;
-        }
-    }
-    
-#if WINDOWS
-    private async Task TranscribeAudioAsync(List<byte[]> audioChunks)
-    {
-        if (_isTranscribing || audioChunks.Count == 0) return;
-        
-        _isTranscribing = true;
-        
-        try
-        {
-            // Concatenate all audio chunks
-            int totalBytes = 0;
-            foreach (var chunk in audioChunks)
-            {
-                totalBytes += chunk.Length;
-            }
-            
-            byte[] combined = new byte[totalBytes];
-            int offset = 0;
-            foreach (var chunk in audioChunks)
-            {
-                Array.Copy(chunk, 0, combined, offset, chunk.Length);
-                offset += chunk.Length;
-            }
-            
-            byte[] wavData = CreateWavFromPcm(combined);
-            var text = await SendToWhisperAsync(wavData);
-            
-            AutomatonDebug.Log($"[WhisperHttp] TranscribeAudioAsync got text: '{text ?? "null"}'");
-            
-            if (!string.IsNullOrWhiteSpace(text))
-            {
-                // Filter out placeholder text for blank audio
-                var cleanText = FilterSoundAnnotations(text.Trim());
-                if (string.IsNullOrWhiteSpace(cleanText))
-                {
-                    AutomatonDebug.Log($"[WhisperHttp] Ignoring - text was only sound annotations");
-                }
-                else
-                {
-                    AutomatonDebug.Log($"[WhisperHttp] Invoking TextRecognized event...");
-                    TextRecognized?.Invoke(this, cleanText);
-                    AutomatonDebug.Log($"[WhisperHttp] TextRecognized event invoked with: '{cleanText}'");
-                }
-            }
-            else
-            {
-                AutomatonDebug.Log($"[WhisperHttp] Text was null or whitespace, not invoking event");
-            }
-        }
-        catch (Exception ex)
-        {
-            AutomatonDebug.LogError($"[WhisperHttp] Transcription error: {ex.Message}");
-        }
-        finally
-        {
-            _isTranscribing = false;
-        }
-    }
-#endif
-    
+
     private byte[] CreateWavFromPcm(byte[] pcmData)
     {
+        if (pcmData == null)
+        {
+            pcmData = Array.Empty<byte>();
+        }
+
         using var ms = new MemoryStream();
-        
-        // WAV header
-        int byteRate = _sampleRate * _channels * 2; // 16-bit = 2 bytes per sample
-        int blockAlign = _channels * 2;
-        
-        // RIFF header
+
+        int byteRate = SampleRate * Channels * BytesPerSample;
+        int blockAlign = Channels * BytesPerSample;
+
         ms.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
-        ms.Write(BitConverter.GetBytes(36 + pcmData.Length)); // File size - 8
+        ms.Write(BitConverter.GetBytes(36 + pcmData.Length));
         ms.Write(System.Text.Encoding.ASCII.GetBytes("WAVE"));
-        
-        // fmt subchunk
+
         ms.Write(System.Text.Encoding.ASCII.GetBytes("fmt "));
-        ms.Write(BitConverter.GetBytes(16)); // Subchunk1Size for PCM
-        ms.Write(BitConverter.GetBytes((short)1)); // AudioFormat (1 = PCM)
-        ms.Write(BitConverter.GetBytes((short)_channels)); // NumChannels
-        ms.Write(BitConverter.GetBytes(_sampleRate)); // SampleRate
-        ms.Write(BitConverter.GetBytes(byteRate)); // ByteRate
-        ms.Write(BitConverter.GetBytes((short)blockAlign)); // BlockAlign
-        ms.Write(BitConverter.GetBytes((short)16)); // BitsPerSample
-        
-        // data subchunk
+        ms.Write(BitConverter.GetBytes(16));
+        ms.Write(BitConverter.GetBytes((short)1));
+        ms.Write(BitConverter.GetBytes((short)Channels));
+        ms.Write(BitConverter.GetBytes(SampleRate));
+        ms.Write(BitConverter.GetBytes(byteRate));
+        ms.Write(BitConverter.GetBytes((short)blockAlign));
+        ms.Write(BitConverter.GetBytes((short)16));
+
         ms.Write(System.Text.Encoding.ASCII.GetBytes("data"));
         ms.Write(BitConverter.GetBytes(pcmData.Length));
         ms.Write(pcmData);
-        
+
         return ms.ToArray();
     }
-    
+
     /// <summary>
-    /// Filters out sound annotations from Whisper transcription.
-    /// Removes patterns like [beep], (wind blowing), [laughter], etc.
+    /// Removes sound annotations such as [BLANK_AUDIO] or (wind blowing).
+    /// The server's -sns flag suppresses most of these at the decoder; this is a
+    /// backstop for the rest.
     /// </summary>
     private static string FilterSoundAnnotations(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
+        {
             return text;
-            
-        // Remove patterns like [beep], [BLANK_AUDIO], [laughter], [coughing], etc.
-        // Pattern matches [...] with any content inside (word characters, spaces, hyphens)
+        }
+
         var result = System.Text.RegularExpressions.Regex.Replace(
-            text, 
-            @"\[([^\]]+)\]", 
+            text,
+            @"\[([^\]]+)\]",
             " ",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        
-        // Remove patterns like (wind blowing), (coughing), (sighing), etc.
+
         result = System.Text.RegularExpressions.Regex.Replace(
             result,
             @"\(([^\)]+)\)",
             " ",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        
-        // Clean up multiple spaces and trim
+
         result = System.Text.RegularExpressions.Regex.Replace(result, @"\s+", " ").Trim();
-        
+
         return result;
     }
-    
+
+    private void AddInferenceFields(MultipartFormDataContent content)
+    {
+        if (content == null)
+        {
+            return;
+        }
+
+        content.Add(new StringContent("0.0"), "temperature");
+        content.Add(new StringContent("json"), "response_format");
+
+        if (!string.IsNullOrWhiteSpace(_options.Language))
+        {
+            content.Add(new StringContent(_options.Language), "language");
+        }
+
+        if (!string.IsNullOrWhiteSpace(_options.Prompt))
+        {
+            content.Add(new StringContent(_options.Prompt), "prompt");
+        }
+    }
+
     private async Task<string?> SendToWhisperAsync(byte[] wavData)
     {
+        if (wavData == null || wavData.Length == 0)
+        {
+            AutomatonDebug.LogWarning("[WhisperHttp] SendToWhisper - no data");
+            return null;
+        }
+
+        AutomatonDebug.Log($"[WhisperHttp] SendToWhisper - entry, posting {wavData.Length} bytes to {_serverUrl}/inference");
+
         try
         {
-            AutomatonDebug.Log($"[WhisperHttp] Step 1: Sending {wavData.Length} bytes for transcription...");
-            
-            AutomatonDebug.Log("[WhisperHttp] Step 2: Creating MultipartFormDataContent...");
             using var content = new MultipartFormDataContent();
-            
-            AutomatonDebug.Log("[WhisperHttp] Step 3: Creating ByteArrayContent...");
             using var fileContent = new ByteArrayContent(wavData);
-            
-            AutomatonDebug.Log("[WhisperHttp] Step 4: Setting content type...");
             fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            
-            AutomatonDebug.Log("[WhisperHttp] Step 5: Adding file to content...");
             content.Add(fileContent, "file", "audio.wav");
-            
-            AutomatonDebug.Log("[WhisperHttp] Step 6: Adding parameters...");
-            content.Add(new StringContent("0.0"), "temperature");
-            content.Add(new StringContent("json"), "response_format");
-            
-            AutomatonDebug.Log($"[WhisperHttp] Step 7: Posting to {_serverUrl}/inference...");
+            AddInferenceFields(content);
+
             var response = await _httpClient.PostAsync($"{_serverUrl}/inference", content);
-            AutomatonDebug.Log($"[WhisperHttp] Step 8: Response received, status: {response.StatusCode}");
-            
             var rawResponse = await response.Content.ReadAsStringAsync();
-            AutomatonDebug.Log($"[WhisperHttp] Raw response: {rawResponse}");
-            
-            if (response.IsSuccessStatusCode)
+
+            if (!response.IsSuccessStatusCode)
             {
-                var options = new System.Text.Json.JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                };
-                var result = System.Text.Json.JsonSerializer.Deserialize<WhisperResponse>(rawResponse, options);
-                if (result != null && !string.IsNullOrWhiteSpace(result.Text))
-                {
-                    return result.Text.Trim();
-                }
-                AutomatonDebug.Log("[WhisperHttp] Deserialization returned null or empty");
+                AutomatonDebug.LogError($"[WhisperHttp] SendToWhisper - failed {response.StatusCode}: {rawResponse}");
                 return null;
             }
-            else
+
+            var options = new System.Text.Json.JsonSerializerOptions
             {
-                AutomatonDebug.Log($"[WhisperHttp] Transcription failed: {response.StatusCode}");
+                PropertyNameCaseInsensitive = true
+            };
+            var result = System.Text.Json.JsonSerializer.Deserialize<WhisperResponse>(rawResponse, options);
+
+            if (result == null || string.IsNullOrWhiteSpace(result.Text))
+            {
+                AutomatonDebug.Log($"[WhisperHttp] SendToWhisper - exit, empty result. Raw: {rawResponse}");
                 return null;
             }
+
+            AutomatonDebug.Log($"[WhisperHttp] SendToWhisper - exit, got {result.Text.Trim().Length} chars");
+            return result.Text.Trim();
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogError($"[WhisperHttp] Transcription error: {ex.Message}");
-            AutomatonDebug.Log($"[WhisperHttp] Stack trace: {ex.StackTrace}");
+            AutomatonDebug.LogError($"[WhisperHttp] SendToWhisper - error: {ex.Message}");
             return null;
         }
     }
-    
+
     public async Task<string?> TranscribeFileAsync(string wavFilePath)
     {
+        if (string.IsNullOrWhiteSpace(wavFilePath))
+        {
+            AutomatonDebug.LogWarning("[WhisperHttp] TranscribeFile - no path supplied");
+            return null;
+        }
+
+        AutomatonDebug.Log($"[WhisperHttp] TranscribeFile - entry: {wavFilePath}");
+
+        if (!File.Exists(wavFilePath))
+        {
+            AutomatonDebug.LogError($"[WhisperHttp] TranscribeFile - file not found: {wavFilePath}");
+            return null;
+        }
+
         try
         {
-            if (!File.Exists(wavFilePath))
-            {
-                AutomatonDebug.Log($"[WhisperHttp] File not found: {wavFilePath}");
-                return null;
-            }
-            
             byte[] wavData = await File.ReadAllBytesAsync(wavFilePath);
-            
+
             using var content = new MultipartFormDataContent();
             using var fileContent = new ByteArrayContent(wavData);
             fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
             content.Add(fileContent, "file", Path.GetFileName(wavFilePath));
-            content.Add(new StringContent("0.0"), "temperature");
-            content.Add(new StringContent("json"), "response_format");
-            
+            AddInferenceFields(content);
+
             var response = await _httpClient.PostAsync($"{_serverUrl}/inference", content);
-            
             var rawResponse = await response.Content.ReadAsStringAsync();
-            AutomatonDebug.Log($"[WhisperHttp] File response ({response.StatusCode}): {rawResponse}");
-            
-            if (response.IsSuccessStatusCode)
+
+            if (!response.IsSuccessStatusCode)
             {
-                var result = System.Text.Json.JsonSerializer.Deserialize<WhisperResponse>(rawResponse);
-                return result?.Text?.Trim();
-            }
-            else
-            {
-                AutomatonDebug.Log($"[WhisperHttp] File transcription failed: {response.StatusCode}");
+                AutomatonDebug.LogError($"[WhisperHttp] TranscribeFile - failed {response.StatusCode}: {rawResponse}");
                 return null;
             }
+
+            var options = new System.Text.Json.JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            };
+            var result = System.Text.Json.JsonSerializer.Deserialize<WhisperResponse>(rawResponse, options);
+
+            AutomatonDebug.Log("[WhisperHttp] TranscribeFile - exit");
+            return result?.Text?.Trim();
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogError($"[WhisperHttp] File transcription error: {ex.Message}");
+            AutomatonDebug.LogError($"[WhisperHttp] TranscribeFile - error: {ex.Message}");
             return null;
         }
     }
-    
+
+    /// <summary>
+    /// Pings the server once at startup and reports the outcome through the status
+    /// channel, so a misconfigured URL or a server that was never started shows up
+    /// immediately instead of looking like silence.
+    /// </summary>
+    private async Task VerifyServerReachableAsync()
+    {
+        AutomatonDebug.Log($"[WhisperHttp] VerifyServerReachable - entry, {_serverUrl}");
+
+        var result = await PingAsync();
+
+        if (!_isListening)
+        {
+            AutomatonDebug.Log("[WhisperHttp] VerifyServerReachable - exit, no longer listening");
+            return;
+        }
+
+        if (result == null)
+        {
+            AutomatonDebug.LogError($"[WhisperHttp] Whisper server not reachable at {_serverUrl} - " +
+                                    "start whisper-server, or correct the URL in Settings");
+            VoiceStatusChanged?.Invoke(this, $"Whisper server unreachable ({_serverUrl})");
+            return;
+        }
+
+        AutomatonDebug.Log("[WhisperHttp] VerifyServerReachable - exit, server responding");
+    }
+
+    /// <summary>
+    /// Verifies the server is reachable and responding. Returns null on failure.
+    /// </summary>
+    public async Task<string?> PingAsync()
+    {
+        AutomatonDebug.Log("[WhisperHttp] Ping - entry");
+
+        try
+        {
+            // A plain GET, not a silent inference. Posting a second of silence to
+            // /inference on every mic start burns a GPU decode and - with server
+            // side VAD enabled - emits an alarming "0 speech segments" banner in
+            // the whisper console that looks like a transcription failure.
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var response = await _httpClient.GetAsync(_serverUrl, cts.Token);
+
+            AutomatonDebug.Log($"[WhisperHttp] Ping - exit, status {response.StatusCode}");
+            return response.IsSuccessStatusCode ? response.StatusCode.ToString() : null;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[WhisperHttp] Ping - error: {ex.Message}");
+            return null;
+        }
+    }
+
     private class WhisperResponse
     {
         [System.Text.Json.Serialization.JsonPropertyName("text")]
         public string? Text { get; set; }
     }
-    
-    /// <summary>
-    /// Test method - transcribe the sample JFK audio file to verify server connectivity.
-    /// </summary>
-    public async Task TestServerAsync()
-    {
-        AutomatonDebug.Log("[WhisperHttp] Testing server with sample audio...");
-        string samplePath = @"C:\Users\YourName\dev\whisper.cpp\samples\jfk.wav";
-        
-        if (File.Exists(samplePath))
-        {
-            var result = await TranscribeFileAsync(samplePath);
-            AutomatonDebug.Log($"[WhisperHttp] Test result: {result ?? "null"}");
-        }
-        else
-        {
-            AutomatonDebug.Log($"[WhisperHttp] Sample file not found: {samplePath}");
-        }
-    }
-    
+
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        AutomatonDebug.Log("[WhisperHttp] Dispose - entry");
+
         Stop();
-        _transcriptionCts?.Cancel();
-        _transcriptionCts?.Dispose();
-        _transcriptionTimer?.Dispose();
-        _httpClient.Dispose();
+
 #if WINDOWS
-        _waveIn?.Dispose();
+        // Give a draining transcription a brief chance to finish before the
+        // HttpClient it is using is torn out from under it.
+        try
+        {
+            _transcriptionWorker?.Wait(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[WhisperHttp] Transcription worker did not finish cleanly: {ex.Message}");
+        }
+
+        _workerCts?.Cancel();
+        _workerCts?.Dispose();
+        _workerCts = null;
+        _transcriptionWorker = null;
 #endif
+
+        _httpClient.Dispose();
+
+        AutomatonDebug.Log("[WhisperHttp] Dispose - exit");
+        GC.SuppressFinalize(this);
     }
 }

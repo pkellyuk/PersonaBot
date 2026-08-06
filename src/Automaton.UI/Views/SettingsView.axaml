@@ -1245,6 +1245,101 @@
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
                         </StackPanel>
+
+                        <!-- Whisper tuning (local whisper-server) -->
+                        <StackPanel Spacing="10"
+                                    IsVisible="{Binding ShowWhisperSettings}"
+                                    Margin="0,8,0,0">
+
+                            <TextBlock Text="Whisper Server"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Server URL"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding WhisperServerUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         Watermark="http://localhost:8081"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="Microphone Sensitivity"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Text="{Binding WhisperVadSensitivity, StringFormat='{}{0:F2}'}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                                <Slider Value="{Binding WhisperVadSensitivity, Mode=TwoWay}"
+                                        Minimum="0"
+                                        Maximum="1"
+                                        TickFrequency="0.05"
+                                        IsSnapToTickEnabled="True"/>
+                                <TextBlock Text="Higher picks up quieter speech. Lower ignores background noise. Measured against the room's noise floor at startup."
+                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                           FontSize="11"
+                                           Opacity="0.7"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="End-of-speech Silence"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Text="{Binding WhisperSilenceTimeoutMs, StringFormat='{}{0} ms'}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                                <Slider Value="{Binding WhisperSilenceTimeoutMs, Mode=TwoWay}"
+                                        Minimum="200"
+                                        Maximum="3000"
+                                        TickFrequency="100"
+                                        IsSnapToTickEnabled="True"/>
+                                <TextBlock Text="How long to wait after you stop talking before transcribing. Lower is snappier; raise it if sentences are being cut in half."
+                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                           FontSize="11"
+                                           Opacity="0.7"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="Minimum Speech Length"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Text="{Binding WhisperMinSpeechMs, StringFormat='{}{0} ms'}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                                <Slider Value="{Binding WhisperMinSpeechMs, Mode=TwoWay}"
+                                        Minimum="100"
+                                        Maximum="2000"
+                                        TickFrequency="50"
+                                        IsSnapToTickEnabled="True"/>
+                                <TextBlock Text="Audio shorter than this is discarded rather than transcribed. Raising it suppresses spurious output from coughs and keyboard noise."
+                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                           FontSize="11"
+                                           Opacity="0.7"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Vocabulary Hint"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding WhisperPrompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         MinHeight="60"
+                                         Watermark="Names and jargon you use often, comma separated"/>
+                                <TextBlock Text="Primes the model with words it should expect. Most useful for proper nouns and technical terms it keeps getting wrong."
+                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                           FontSize="11"
+                                           Opacity="0.7"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 

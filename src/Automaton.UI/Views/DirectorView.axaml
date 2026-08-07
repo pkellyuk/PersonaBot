@@ -4,74 +4,132 @@
              xmlns:vm="using:Automaton.UI.ViewModels"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="600"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="700"
              x:Class="Automaton.UI.Views.DirectorView"
              x:DataType="vm:DirectorViewModel">
 
-    <Grid RowDefinitions="Auto,*">
+    <UserControl.Styles>
+        <!-- Small, deliberately gentle motions: enough life for a voice focal point
+             without competing with the transcript or the background-work board. -->
+        <Style Selector="Grid.companion-float">
+            <Style.Animations>
+                <Animation Duration="0:0:1.6" IterationCount="Infinite"
+                           PlaybackDirection="Alternate" Easing="SineEaseInOut">
+                    <!-- Avalonia 12 does not register an animator for the composite
+                         RenderTransform property. Opacity gives Orbit a quiet breathing
+                         motion without failing when the Director view is attached. -->
+                    <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.92"/></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1"/></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Ellipse.listen-ring-a">
+            <Style.Animations>
+                <Animation Duration="0:0:1.1" IterationCount="Infinite"
+                           PlaybackDirection="Alternate" Easing="SineEaseInOut">
+                    <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.12"/></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.72"/></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Ellipse.listen-ring-b">
+            <Style.Animations>
+                <Animation Duration="0:0:1.45" IterationCount="Infinite"
+                           PlaybackDirection="Alternate" Easing="SineEaseInOut">
+                    <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.5"/></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.08"/></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Ellipse.think-dot-a">
+            <Style.Animations>
+                <Animation Duration="0:0:0.65" IterationCount="Infinite" PlaybackDirection="Alternate">
+                    <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.2"/></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1"/></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Ellipse.think-dot-b">
+            <Style.Animations>
+                <Animation Duration="0:0:0.9" IterationCount="Infinite" PlaybackDirection="Alternate">
+                    <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1"/></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.2"/></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Border.speak-bar-a">
+            <Style.Animations>
+                <Animation Duration="0:0:0.38" IterationCount="Infinite" PlaybackDirection="Alternate">
+                    <KeyFrame Cue="0%"><Setter Property="Height" Value="4"/></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Height" Value="15"/></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Border.speak-bar-b">
+            <Style.Animations>
+                <Animation Duration="0:0:0.52" IterationCount="Infinite" PlaybackDirection="Alternate">
+                    <KeyFrame Cue="0%"><Setter Property="Height" Value="14"/></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Height" Value="5"/></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+    </UserControl.Styles>
 
-        <!-- Header: the microphone toggle is the primary control here -->
+    <Grid RowDefinitions="Auto,*" Background="{StaticResource BgPrimaryBrush}">
+
+        <!-- The Director is a conversational role, not another worker. -->
         <Border Grid.Row="0"
                 Background="{StaticResource BgSecondaryBrush}"
                 BorderBrush="{StaticResource BorderPrimaryBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="20,15">
-            <Grid ColumnDefinitions="Auto,*,Auto">
-
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="15">
-                    <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
-                              Width="24" Height="24"
-                              Foreground="{StaticResource AccentPrimaryBrush}"/>
-                    <TextBlock Text="Director"
-                               FontSize="20" FontWeight="Bold"
-                               VerticalAlignment="Center"
-                               Foreground="{StaticResource TextPrimaryBrush}"/>
-                    <Border Background="{StaticResource BgTertiaryBrush}"
-                            CornerRadius="12" Padding="10,4"
-                            VerticalAlignment="Center">
-                        <TextBlock Text="{Binding RunningSummary}"
-                                   FontSize="12"
-                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                Padding="20,14">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
+                    <Border Width="40" Height="40" CornerRadius="20"
+                            Background="{StaticResource AccentPrimaryBrush}">
+                        <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
+                                  Width="19" Height="19"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Foreground="White"/>
                     </Border>
+                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="Director" FontSize="20" FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <Border Background="{StaticResource BgTertiaryBrush}"
+                                    CornerRadius="9" Padding="7,2" VerticalAlignment="Center">
+                                <TextBlock Text="LOCAL VOICE" FontSize="9" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="Talk here. The Director delegates and reports back; it does not do the work itself."
+                                   FontSize="11" Foreground="{StaticResource TextTertiaryBrush}"/>
+                    </StackPanel>
                 </StackPanel>
 
-                <TextBlock Grid.Column="1"
-                           Text="{Binding DirectorStatusText}"
-                           FontSize="13"
-                           Margin="20,0"
-                           VerticalAlignment="Center"
-                           Foreground="{StaticResource AccentPrimaryBrush}"/>
-
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                     <Button Command="{Binding RefreshCommand}"
                             Background="{StaticResource BgTertiaryBrush}"
-                            Padding="12,8" CornerRadius="6"
-                            ToolTip.Tip="Refresh">
-                        <PathIcon Data="{x:Static shared:UiIcons.Refresh}"
-                                  Width="14" Height="14"
+                            Padding="11,8" CornerRadius="6" ToolTip.Tip="Refresh background work">
+                        <PathIcon Data="{x:Static shared:UiIcons.Refresh}" Width="14" Height="14"
                                   Foreground="{StaticResource TextSecondaryBrush}"/>
                     </Button>
-
-                    <!-- Two panels rather than a converter: the live microphone should be
-                         unmistakable, and swapping the whole label is clearer than tinting. -->
                     <Button Command="{Binding ToggleDirectorCommand}"
                             Background="{StaticResource BgTertiaryBrush}"
                             Padding="16,8" CornerRadius="6">
                         <Panel>
                             <StackPanel Orientation="Horizontal" Spacing="8"
                                         IsVisible="{Binding !IsDirectorActive}">
-                                <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
-                                          Width="14" Height="14"
+                                <PathIcon Data="{x:Static shared:UiIcons.Microphone}" Width="14" Height="14"
                                           Foreground="{StaticResource TextSecondaryBrush}"/>
-                                <TextBlock Text="Start listening" FontSize="13"
+                                <TextBlock Text="Talk to Director" FontSize="13"
                                            Foreground="{StaticResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8"
                                         IsVisible="{Binding IsDirectorActive}">
-                                <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
-                                          Width="14" Height="14"
+                                <PathIcon Data="{x:Static shared:UiIcons.Microphone}" Width="14" Height="14"
                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
-                                <TextBlock Text="Listening — stop" FontSize="13"
+                                <TextBlock Text="Director is listening — stop" FontSize="13"
                                            Foreground="{StaticResource AccentPrimaryBrush}"/>
                             </StackPanel>
                         </Panel>
@@ -80,190 +138,343 @@
             </Grid>
         </Border>
 
-        <ScrollViewer Grid.Row="1"
-                      VerticalScrollBarVisibility="Auto"
-                      Background="{StaticResource BgPrimaryBrush}">
-            <StackPanel Margin="15" Spacing="16">
+        <Grid Grid.Row="1" Margin="16" ColumnDefinitions="2*,3*" ColumnSpacing="16">
 
-                <TextBlock Text="Nothing on the go. Turn the Director on and tell it what you want done."
-                           FontSize="13"
-                           Foreground="{StaticResource TextTertiaryBrush}"
-                           Margin="5,20"
-                           IsVisible="{Binding !HasActive}"/>
-
-                <!-- Roster: running, blocked, then the queue -->
-                <StackPanel Spacing="10" IsVisible="{Binding HasActive}">
-                    <TextBlock Text="On the go"
-                               FontSize="13" FontWeight="SemiBold"
-                               Foreground="{StaticResource TextSecondaryBrush}"/>
-
-                    <ItemsControl ItemsSource="{Binding Active}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type vm:DirectorGoalItemViewModel}">
-                                <Border Background="{StaticResource BgCardBrush}"
-                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Margin="0,0,0,8"
-                                        Padding="14">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <StackPanel Grid.Column="0" Spacing="5">
-                                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                                <TextBlock Text="{Binding Title}"
-                                                           FontSize="14" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                                           TextWrapping="Wrap"/>
-                                                <Border Background="{StaticResource BgTertiaryBrush}"
-                                                        CornerRadius="10" Padding="8,2"
-                                                        VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding StatusText}"
-                                                               FontSize="11"
-                                                               Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                </Border>
-                                                <TextBlock Text="{Binding ElapsedText}"
-                                                           FontSize="11"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{StaticResource TextDim}"/>
-                                            </StackPanel>
-
-                                            <TextBlock Text="{Binding ActivityText}"
-                                                       FontSize="12"
-                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                       TextWrapping="Wrap"
-                                                       IsVisible="{Binding HasActivity}"/>
-
-                                            <TextBlock Text="{Binding Detail}"
-                                                       FontSize="11"
-                                                       Foreground="{StaticResource TextTertiaryBrush}"
-                                                       TextWrapping="Wrap"
-                                                       IsVisible="{Binding HasDetail}"/>
-                                        </StackPanel>
-
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
-                                                    VerticalAlignment="Top">
-                                            <Button Command="{Binding $parent[ItemsControl].DataContext.StartGoalCommand}"
-                                                    CommandParameter="{Binding}"
-                                                    Background="{StaticResource BgTertiaryBrush}"
-                                                    Padding="8,5" CornerRadius="4"
-                                                    ToolTip.Tip="Start now"
-                                                    IsVisible="{Binding !IsRunning}">
-                                                <TextBlock Text="Start" FontSize="11"
-                                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
-                                            </Button>
-
-                                            <Button Command="{Binding $parent[ItemsControl].DataContext.StopGoalCommand}"
-                                                    CommandParameter="{Binding}"
-                                                    Background="{StaticResource BgTertiaryBrush}"
-                                                    Padding="8,5" CornerRadius="4"
-                                                    ToolTip.Tip="Stop this worker"
-                                                    IsVisible="{Binding IsRunning}">
-                                                <TextBlock Text="Stop" FontSize="11"
-                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
-                                            </Button>
-
-                                            <Button Command="{Binding $parent[ItemsControl].DataContext.OpenWorkerSessionCommand}"
-                                                    CommandParameter="{Binding}"
-                                                    Background="{StaticResource BgTertiaryBrush}"
-                                                    Padding="8,5" CornerRadius="4"
-                                                    ToolTip.Tip="Open the worker's session"
-                                                    IsVisible="{Binding HasWorkerSession}">
-                                                <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"
-                                                          Width="12" Height="12"
-                                                          Foreground="{StaticResource TextSecondaryBrush}"/>
-                                            </Button>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-
-                <!-- What was said out loud -->
-                <StackPanel Spacing="8" IsVisible="{Binding HasTranscript}">
-                    <TextBlock Text="Conversation"
-                               FontSize="13" FontWeight="SemiBold"
-                               Foreground="{StaticResource TextSecondaryBrush}"/>
-                    <Border Background="{StaticResource BgCardBrush}"
+            <!-- Left: only the live human/Director conversation. -->
+            <Border Grid.Column="0"
+                    Background="{StaticResource BgSecondaryBrush}"
+                    BorderBrush="{StaticResource AccentPrimaryBrush}"
+                    BorderThickness="1" CornerRadius="8">
+                <Grid RowDefinitions="Auto,Auto,*,Auto">
+                    <Border Grid.Row="0" Padding="16,13"
                             BorderBrush="{StaticResource BorderPrimaryBrush}"
-                            BorderThickness="1"
-                            CornerRadius="6"
-                            Padding="14">
-                        <ItemsControl ItemsSource="{Binding Transcript}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding}"
-                                               FontSize="12"
-                                               Margin="0,0,0,4"
-                                               TextWrapping="Wrap"
-                                               Foreground="{StaticResource TextSecondaryBrush}"/>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                            BorderThickness="0,0,0,1">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="2">
+                                <TextBlock Text="YOU ↔ DIRECTOR" FontSize="11" FontWeight="Bold"
+                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                <TextBlock Text="Voice conversation" FontSize="15" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </StackPanel>
+                            <Border Grid.Column="1" Background="{StaticResource BgTertiaryBrush}"
+                                    CornerRadius="10" Padding="9,4" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding ConversationStateText}" FontSize="11"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </Border>
+                        </Grid>
                     </Border>
-                </StackPanel>
 
-                <!-- Recently finished -->
-                <StackPanel Spacing="10" IsVisible="{Binding HasFinished}">
-                    <TextBlock Text="Finished"
-                               FontSize="13" FontWeight="SemiBold"
-                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <!-- Orbit: an original local vector companion. It reflects the
+                         conversation lifecycle only; worker activity stays on the right. -->
+                    <Border Grid.Row="1" Margin="14,12,14,0" Padding="10,8"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            CornerRadius="8">
+                        <Grid ColumnDefinitions="130,*">
+                            <Grid Grid.Column="0" Width="126" Height="92"
+                                  Classes="companion-float">
+                                <!-- Listening ripples -->
+                                <Ellipse Width="110" Height="76" Stroke="{StaticResource AccentPrimaryBrush}"
+                                         StrokeThickness="1" Classes="listen-ring-a"
+                                         IsVisible="{Binding IsCompanionListening}"/>
+                                <Ellipse Width="92" Height="64" Stroke="{StaticResource AccentPrimaryBrush}"
+                                         StrokeThickness="2" Classes="listen-ring-b"
+                                         IsVisible="{Binding IsCompanionListening}"/>
 
-                    <ItemsControl ItemsSource="{Binding Finished}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type vm:DirectorGoalItemViewModel}">
-                                <Border Background="{StaticResource BgCardBrush}"
-                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Margin="0,0,0,8"
-                                        Padding="14">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <StackPanel Grid.Column="0" Spacing="5">
-                                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                                <TextBlock Text="{Binding Title}"
-                                                           FontSize="13"
-                                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                                           TextWrapping="Wrap"/>
-                                                <Border Background="{StaticResource BgTertiaryBrush}"
-                                                        CornerRadius="10" Padding="8,2"
-                                                        VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding StatusText}"
-                                                               FontSize="11"
-                                                               Foreground="{StaticResource TextTertiaryBrush}"/>
-                                                </Border>
-                                                <TextBlock Text="{Binding ElapsedText}"
-                                                           FontSize="11"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{StaticResource TextDim}"/>
-                                            </StackPanel>
-                                            <TextBlock Text="{Binding ActivityText}"
-                                                       FontSize="12"
-                                                       Foreground="{StaticResource TextTertiaryBrush}"
-                                                       TextWrapping="Wrap"
-                                                       IsVisible="{Binding HasActivity}"/>
+                                <!-- Antenna and soft pebble body -->
+                                <Rectangle Width="3" Height="17" RadiusX="2" RadiusY="2"
+                                           Margin="0,0,0,58" Fill="{StaticResource TextTertiaryBrush}"/>
+                                <Ellipse Width="9" Height="9" Margin="0,0,0,76"
+                                         Fill="{StaticResource AccentPrimaryBrush}"/>
+                                <Border Width="72" Height="58" CornerRadius="34,34,27,27"
+                                        Background="{StaticResource AccentSecondaryBrush}"
+                                        BorderBrush="{StaticResource AccentPrimaryBrush}"
+                                        BorderThickness="2">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" Spacing="18"
+                                                    HorizontalAlignment="Center" Margin="0,17,0,0"
+                                                    VerticalAlignment="Top">
+                                            <Ellipse Width="7" Height="10" Fill="White"/>
+                                            <Ellipse Width="7" Height="10" Fill="White"/>
                                         </StackPanel>
-
-                                        <Button Grid.Column="1"
-                                                Command="{Binding $parent[ItemsControl].DataContext.OpenWorkerSessionCommand}"
-                                                CommandParameter="{Binding}"
-                                                Background="{StaticResource BgTertiaryBrush}"
-                                                Padding="8,5" CornerRadius="4"
-                                                VerticalAlignment="Top"
-                                                ToolTip.Tip="Open the worker's session"
-                                                IsVisible="{Binding HasWorkerSession}">
-                                            <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"
-                                                      Width="12" Height="12"
-                                                      Foreground="{StaticResource TextSecondaryBrush}"/>
-                                        </Button>
+                                        <Border Width="18" Height="5" CornerRadius="3"
+                                                Background="White" Opacity="0.78"
+                                                HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                                Margin="0,0,0,12"/>
                                     </Grid>
                                 </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
 
-            </StackPanel>
-        </ScrollViewer>
+                                <!-- Ready spark -->
+                                <TextBlock Text="✦" FontSize="18" Margin="88,3,0,0"
+                                           Foreground="{StaticResource AccentPrimaryBrush}"
+                                           IsVisible="{Binding IsCompanionIdle}"/>
+
+                                <!-- Thinking orbit -->
+                                <Ellipse Width="9" Height="9" Margin="83,7,0,0"
+                                         Fill="{StaticResource AccentPrimaryBrush}" Classes="think-dot-a"
+                                         IsVisible="{Binding IsCompanionThinking}"/>
+                                <Ellipse Width="6" Height="6" Margin="101,30,0,0"
+                                         Fill="{StaticResource TextSecondaryBrush}" Classes="think-dot-b"
+                                         IsVisible="{Binding IsCompanionThinking}"/>
+                                <Ellipse Width="5" Height="5" Margin="-92,42,0,0"
+                                         Fill="{StaticResource AccentPrimaryBrush}" Classes="think-dot-a"
+                                         IsVisible="{Binding IsCompanionThinking}"/>
+
+                                <!-- Speaking equalizer -->
+                                <StackPanel Orientation="Horizontal" Spacing="3"
+                                            HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                            Margin="0,0,3,13" Height="18"
+                                            IsVisible="{Binding IsCompanionSpeaking}">
+                                    <Border Width="3" Height="4" CornerRadius="2"
+                                            VerticalAlignment="Center" Background="{StaticResource AccentPrimaryBrush}"
+                                            Classes="speak-bar-a"/>
+                                    <Border Width="3" Height="14" CornerRadius="2"
+                                            VerticalAlignment="Center" Background="{StaticResource AccentPrimaryBrush}"
+                                            Classes="speak-bar-b"/>
+                                    <Border Width="3" Height="4" CornerRadius="2"
+                                            VerticalAlignment="Center" Background="{StaticResource AccentPrimaryBrush}"
+                                            Classes="speak-bar-a"/>
+                                </StackPanel>
+
+                                <!-- Muted pose -->
+                                <Border Width="78" Height="64" CornerRadius="34"
+                                        Background="{StaticResource BgPrimaryBrush}" Opacity="0.62"
+                                        IsVisible="{Binding IsCompanionMuted}"/>
+                                <Border Width="58" Height="2" Background="{StaticResource TextDim}"
+                                        RenderTransform="rotate(-28deg)"
+                                        IsVisible="{Binding IsCompanionMuted}"/>
+                            </Grid>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3"
+                                        Margin="8,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <TextBlock Text="ORBIT" FontSize="10" FontWeight="Bold"
+                                               Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                    <Border Background="{StaticResource BgCardBrush}" CornerRadius="9" Padding="7,2">
+                                        <TextBlock Text="{Binding CompanionStateText}" FontSize="10"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="{Binding CompanionHintText}" FontSize="11"
+                                           TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Grid Grid.Row="2">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Margin="24" Spacing="8" IsVisible="{Binding !HasTranscript}">
+                            <PathIcon Data="{x:Static shared:UiIcons.Microphone}" Width="30" Height="30"
+                                      Foreground="{StaticResource TextDim}"/>
+                            <TextBlock Text="Your conversation with the Director appears here."
+                                       TextAlignment="Center" TextWrapping="Wrap" FontSize="13"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <TextBlock Text="Ask it to queue work, start a task, or summarize what workers are doing."
+                                       TextAlignment="Center" TextWrapping="Wrap" FontSize="11"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      IsVisible="{Binding HasTranscript}">
+                            <ItemsControl ItemsSource="{Binding Transcript}" Margin="14">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:DirectorTranscriptItemViewModel}">
+                                        <Panel Margin="0,0,0,10">
+                                            <Border HorizontalAlignment="Right" MaxWidth="360"
+                                                    Background="{StaticResource AccentPrimaryBrush}"
+                                                    CornerRadius="10,10,2,10" Padding="11,8"
+                                                    IsVisible="{Binding IsUser}">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Text="YOU" FontSize="9" FontWeight="Bold"
+                                                               Foreground="White" Opacity="0.8"/>
+                                                    <TextBlock Text="{Binding Text}" FontSize="12"
+                                                               TextWrapping="Wrap" Foreground="White"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border HorizontalAlignment="Left" MaxWidth="360"
+                                                    Background="{StaticResource BgCardBrush}"
+                                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                    BorderThickness="1" CornerRadius="10,10,10,2" Padding="11,8"
+                                                    IsVisible="{Binding IsDirector}">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Text="DIRECTOR" FontSize="9" FontWeight="Bold"
+                                                               Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                    <TextBlock Text="{Binding Text}" FontSize="12"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Panel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <Border Grid.Row="3" Padding="14,10"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="0,1,0,0">
+                        <TextBlock Text="The microphone belongs to the Director while listening; chat dictation resumes when stopped."
+                                   FontSize="10" TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Right: independently executing work, never presented as conversation. -->
+            <Border Grid.Column="1"
+                    Background="{StaticResource BgSecondaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="1" CornerRadius="8">
+                <Grid RowDefinitions="Auto,*">
+                    <Border Grid.Row="0" Padding="16,13"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="0,0,0,1">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="2">
+                                <TextBlock Text="BACKGROUND WORK" FontSize="11" FontWeight="Bold"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <TextBlock Text="Independent workers and queued tasks" FontSize="15" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
+                                        VerticalAlignment="Center">
+                                <Border Background="{StaticResource BgTertiaryBrush}" CornerRadius="10" Padding="8,4">
+                                    <TextBlock Text="{Binding RunningCount, StringFormat='{}{0} running'}" FontSize="10"
+                                               Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                </Border>
+                                <Border Background="{StaticResource BgTertiaryBrush}" CornerRadius="10" Padding="8,4">
+                                    <TextBlock Text="{Binding QueuedCount, StringFormat='{}{0} queued'}" FontSize="10"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="14" Spacing="16">
+                            <StackPanel HorizontalAlignment="Center" Margin="24,36" Spacing="7"
+                                        IsVisible="{Binding !HasActive}">
+                                <TextBlock Text="No background work is active" FontSize="14" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <TextBlock Text="Tell the Director what outcome you want. A separate worker will appear here when dispatched."
+                                           FontSize="11" TextAlignment="Center" TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="9" IsVisible="{Binding HasActive}">
+                                <TextBlock Text="ACTIVE AND QUEUED" FontSize="10" FontWeight="Bold"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <ItemsControl ItemsSource="{Binding Active}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:DirectorGoalItemViewModel}">
+                                            <Border Background="{StaticResource BgCardBrush}"
+                                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                    BorderThickness="1" CornerRadius="6"
+                                                    Margin="0,0,0,8" Padding="13">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <StackPanel Grid.Column="0" Spacing="5">
+                                                        <TextBlock Text="{Binding WorkerLabel}" FontSize="9" FontWeight="Bold"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <StackPanel Orientation="Horizontal" Spacing="9">
+                                                            <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                                       TextWrapping="Wrap"/>
+                                                            <Border Background="{StaticResource BgTertiaryBrush}"
+                                                                    CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding StatusText}" FontSize="10"
+                                                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                            </Border>
+                                                            <TextBlock Text="{Binding ElapsedText}" FontSize="10"
+                                                                       VerticalAlignment="Center"
+                                                                       Foreground="{StaticResource TextDim}"/>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding ActivityText}" FontSize="12"
+                                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                                   TextWrapping="Wrap" IsVisible="{Binding HasActivity}"/>
+                                                        <TextBlock Text="{Binding Detail}" FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                                                   TextWrapping="Wrap" IsVisible="{Binding HasDetail}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
+                                                                VerticalAlignment="Top" Margin="10,0,0,0">
+                                                        <Button Command="{Binding $parent[ItemsControl].DataContext.StartGoalCommand}"
+                                                                CommandParameter="{Binding}" Background="{StaticResource BgTertiaryBrush}"
+                                                                Padding="8,5" CornerRadius="4" ToolTip.Tip="Start this background task"
+                                                                IsVisible="{Binding !IsRunning}">
+                                                            <TextBlock Text="Start worker" FontSize="10"
+                                                                       Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                        </Button>
+                                                        <Button Command="{Binding $parent[ItemsControl].DataContext.StopGoalCommand}"
+                                                                CommandParameter="{Binding}" Background="{StaticResource BgTertiaryBrush}"
+                                                                Padding="8,5" CornerRadius="4" ToolTip.Tip="Stop this background worker"
+                                                                IsVisible="{Binding IsRunning}">
+                                                            <TextBlock Text="Stop worker" FontSize="10"
+                                                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                        </Button>
+                                                        <Button Command="{Binding $parent[ItemsControl].DataContext.OpenWorkerSessionCommand}"
+                                                                CommandParameter="{Binding}" Background="{StaticResource BgTertiaryBrush}"
+                                                                Padding="8,5" CornerRadius="4" ToolTip.Tip="Show the worker session ID"
+                                                                IsVisible="{Binding HasWorkerSession}">
+                                                            <PathIcon Data="{x:Static shared:UiIcons.OpenLink}" Width="12" Height="12"
+                                                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                        </Button>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <StackPanel Spacing="9" IsVisible="{Binding HasFinished}">
+                                <TextBlock Text="RECENTLY FINISHED" FontSize="10" FontWeight="Bold"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <ItemsControl ItemsSource="{Binding Finished}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:DirectorGoalItemViewModel}">
+                                            <Border Background="{StaticResource BgCardBrush}"
+                                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                    BorderThickness="1" CornerRadius="6"
+                                                    Margin="0,0,0,8" Padding="12">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <StackPanel Grid.Column="0" Spacing="4">
+                                                        <TextBlock Text="BACKGROUND TASK" FontSize="9" FontWeight="Bold"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        <StackPanel Orientation="Horizontal" Spacing="9">
+                                                            <TextBlock Text="{Binding Title}" FontSize="13"
+                                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                                       TextWrapping="Wrap"/>
+                                                            <TextBlock Text="{Binding StatusText}" FontSize="10"
+                                                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                            <TextBlock Text="{Binding ElapsedText}" FontSize="10"
+                                                                       Foreground="{StaticResource TextDim}"/>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding ActivityText}" FontSize="11"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                                                   TextWrapping="Wrap" IsVisible="{Binding HasActivity}"/>
+                                                    </StackPanel>
+                                                    <Button Grid.Column="1"
+                                                            Command="{Binding $parent[ItemsControl].DataContext.OpenWorkerSessionCommand}"
+                                                            CommandParameter="{Binding}" Background="{StaticResource BgTertiaryBrush}"
+                                                            Padding="8,5" CornerRadius="4" VerticalAlignment="Top"
+                                                            ToolTip.Tip="Show the worker session ID"
+                                                            IsVisible="{Binding HasWorkerSession}">
+                                                        <PathIcon Data="{x:Static shared:UiIcons.OpenLink}" Width="12" Height="12"
+                                                                  Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    </Button>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </UserControl>

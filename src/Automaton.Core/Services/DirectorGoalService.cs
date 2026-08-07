@@ -63,16 +63,18 @@ public class DirectorGoalService
 
             db.Execute(@"
                 INSERT INTO DirectorGoals
-                    (Id, Title, Detail, WorkingDirectory, ProjectId, Position, Status,
+                    (Id, Title, Detail, WorkingDirectory, ProjectId, OriginatingThreadId, OriginatingSessionKey, Position, Status,
                      WorkerStateId, LastStatus, Outcome, BlockedQuestion, PendingAnswer, CreatedAt, StartedAt, FinishedAt)
                 VALUES
-                    (@Id, @Title, @Detail, @WorkingDirectory, @ProjectId, @Position, @Status,
+                    (@Id, @Title, @Detail, @WorkingDirectory, @ProjectId, @OriginatingThreadId, @OriginatingSessionKey, @Position, @Status,
                      @WorkerStateId, @LastStatus, @Outcome, @BlockedQuestion, @PendingAnswer, @CreatedAt, @StartedAt, @FinishedAt)",
                 new SqliteParameter("@Id", goal.Id),
                 new SqliteParameter("@Title", goal.Title),
                 new SqliteParameter("@Detail", (object?)goal.Detail ?? DBNull.Value),
                 new SqliteParameter("@WorkingDirectory", goal.WorkingDirectory ?? string.Empty),
                 new SqliteParameter("@ProjectId", (object?)goal.ProjectId ?? DBNull.Value),
+                new SqliteParameter("@OriginatingThreadId", (object?)goal.OriginatingThreadId ?? DBNull.Value),
+                new SqliteParameter("@OriginatingSessionKey", (object?)goal.OriginatingSessionKey ?? DBNull.Value),
                 new SqliteParameter("@Position", goal.Position),
                 new SqliteParameter("@Status", goal.Status.ToString()),
                 new SqliteParameter("@WorkerStateId", (object?)goal.WorkerStateId ?? DBNull.Value),
@@ -507,6 +509,8 @@ public class DirectorGoalService
             Detail = row.TryGetValue("Detail", out var detail) ? detail as string : null,
             WorkingDirectory = row["WorkingDirectory"] as string ?? string.Empty,
             ProjectId = row.TryGetValue("ProjectId", out var projectId) ? projectId as string : null,
+            OriginatingThreadId = row.TryGetValue("OriginatingThreadId", out var originThread) ? originThread as string : null,
+            OriginatingSessionKey = row.TryGetValue("OriginatingSessionKey", out var originSession) ? originSession as string : null,
             Position = row.TryGetValue("Position", out var position) ? Convert.ToInt32(position ?? 0) : 0,
             Status = Enum.TryParse<DirectorGoalStatus>(row["Status"] as string, ignoreCase: true, out var status)
                 ? status

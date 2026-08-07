@@ -12,6 +12,25 @@ using CommunityToolkit.Mvvm.Input;
 namespace Automaton.UI.ViewModels;
 
 /// <summary>
+/// One spoken turn in the Director conversation. Keeping the speaker separate from
+/// the text lets the view make the human/Director relationship visually explicit;
+/// worker activity never enters this collection.
+/// </summary>
+public sealed class DirectorTranscriptItemViewModel
+{
+    public DirectorTranscriptItemViewModel(string speaker, string text)
+    {
+        Speaker = speaker;
+        Text = text;
+    }
+
+    public string Speaker { get; }
+    public string Text { get; }
+    public bool IsUser => string.Equals(Speaker, "You", StringComparison.OrdinalIgnoreCase);
+    public bool IsDirector => !IsUser;
+}
+
+/// <summary>
 /// One goal as the roster shows it. Wraps <see cref="DirectorGoal"/> so live status
 /// updates raise change notifications without rebuilding the list - a worker emits a
 /// status line every few hundred milliseconds and the row should not flicker.
@@ -30,7 +49,15 @@ public partial class DirectorGoalItemViewModel : ObservableObject
     public string? Detail => Goal.Detail;
     public string? WorkerStateId => Goal.WorkerStateId;
 
-    public string StatusText => Goal.Status.ToString();
+    public string StatusText => Goal.Status switch
+    {
+        DirectorGoalStatus.Running => "Working",
+        DirectorGoalStatus.Blocked => "Needs input",
+        DirectorGoalStatus.Done => "Finished",
+        _ => Goal.Status.ToString()
+    };
+
+    public string WorkerLabel => IsRunning ? "BACKGROUND WORKER · ACTIVE" : "BACKGROUND TASK";
 
     public bool IsRunning => Goal.Status == DirectorGoalStatus.Running;
     public bool IsBlocked => Goal.Status == DirectorGoalStatus.Blocked;
@@ -83,6 +110,7 @@ public partial class DirectorGoalItemViewModel : ObservableObject
         OnPropertyChanged(nameof(HasDetail));
         OnPropertyChanged(nameof(WorkerStateId));
         OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(WorkerLabel));
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(IsBlocked));
         OnPropertyChanged(nameof(HasWorkerSession));
@@ -112,7 +140,7 @@ public partial class DirectorViewModel : ViewModelBase
 
     public ObservableCollection<DirectorGoalItemViewModel> Active { get; } = new();
     public ObservableCollection<DirectorGoalItemViewModel> Finished { get; } = new();
-    public ObservableCollection<string> Transcript { get; } = new();
+    public ObservableCollection<DirectorTranscriptItemViewModel> Transcript { get; } = new();
 
     [ObservableProperty]
     private bool _isDirectorActive;
@@ -127,13 +155,62 @@ public partial class DirectorViewModel : ViewModelBase
     public bool HasFinished => Finished.Count > 0;
     public bool HasTranscript => Transcript.Count > 0;
 
+    public int RunningCount => Active.Count(item => item.IsRunning);
+    public int BlockedCount => Active.Count(item => item.IsBlocked);
+    public int QueuedCount => Active.Count(item => !item.IsRunning && !item.IsBlocked);
+
+    public string ConversationStateText => IsDirectorActive
+        ? string.IsNullOrWhiteSpace(DirectorStatusText) ? "Listening to you" : DirectorStatusText
+        : "Microphone is off";
+
+    public string CompanionStateText
+    {
+        get
+        {
+            if (!IsDirectorActive)
+            {
+                return "Muted";
+            }
+
+            if (DirectorStatusText.Contains("thinking", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Thinking";
+            }
+
+            if (DirectorStatusText.Contains("speaking", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Speaking";
+            }
+
+            if (DirectorStatusText.Contains("listening", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Listening";
+            }
+
+            return "Ready";
+        }
+    }
+
+    public string CompanionHintText => CompanionStateText switch
+    {
+        "Listening" => "Orbit is listening for your next direction",
+        "Thinking" => "Orbit is helping the Director plan the hand-off",
+        "Speaking" => "Orbit is delivering the Director's update",
+        "Ready" => "Orbit is ready when you are",
+        _ => "Start the Director when you want to talk"
+    };
+
+    public bool IsCompanionMuted => !IsDirectorActive;
+    public bool IsCompanionIdle => IsDirectorActive && CompanionStateText == "Ready";
+    public bool IsCompanionListening => IsDirectorActive && CompanionStateText == "Listening";
+    public bool IsCompanionThinking => IsDirectorActive && CompanionStateText == "Thinking";
+    public bool IsCompanionSpeaking => IsDirectorActive && CompanionStateText == "Speaking";
+
     public string RunningSummary
     {
         get
         {
-            var running = Active.Count(item => item.IsRunning);
-            var queued = Active.Count(item => !item.IsRunning && !item.IsBlocked);
-            return $"{running} running · {queued} queued";
+            return $"{RunningCount} running · {QueuedCount} queued";
         }
     }
 
@@ -219,7 +296,7 @@ public partial class DirectorViewModel : ViewModelBase
 
         Dispatcher.UIThread.Post(() =>
         {
-            Transcript.Add($"{speaker}: {text}");
+            Transcript.Add(new DirectorTranscriptItemViewModel(speaker, text));
 
             while (Transcript.Count > MaxTranscriptLines)
             {
@@ -302,5 +379,30 @@ public partial class DirectorViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasFinished));
         OnPropertyChanged(nameof(HasTranscript));
         OnPropertyChanged(nameof(RunningSummary));
+        OnPropertyChanged(nameof(RunningCount));
+        OnPropertyChanged(nameof(BlockedCount));
+        OnPropertyChanged(nameof(QueuedCount));
+    }
+
+    partial void OnIsDirectorActiveChanged(bool value)
+    {
+        RaiseCompanionState();
+    }
+
+    partial void OnDirectorStatusTextChanged(string value)
+    {
+        RaiseCompanionState();
+    }
+
+    private void RaiseCompanionState()
+    {
+        OnPropertyChanged(nameof(ConversationStateText));
+        OnPropertyChanged(nameof(CompanionStateText));
+        OnPropertyChanged(nameof(CompanionHintText));
+        OnPropertyChanged(nameof(IsCompanionMuted));
+        OnPropertyChanged(nameof(IsCompanionIdle));
+        OnPropertyChanged(nameof(IsCompanionListening));
+        OnPropertyChanged(nameof(IsCompanionThinking));
+        OnPropertyChanged(nameof(IsCompanionSpeaking));
     }
 }

@@ -131,11 +131,16 @@ public sealed class QueueGoalTool : DirectorToolBase
 {
     private readonly DirectorGoalService _goals;
     private readonly Func<string> _defaultWorkingDirectory;
+    private readonly Func<DirectorConversationScope?> _scope;
 
-    public QueueGoalTool(DirectorGoalService goals, Func<string> defaultWorkingDirectory)
+    public QueueGoalTool(
+        DirectorGoalService goals,
+        Func<string> defaultWorkingDirectory,
+        Func<DirectorConversationScope?>? scope = null)
     {
         _goals = goals ?? throw new ArgumentNullException(nameof(goals));
         _defaultWorkingDirectory = defaultWorkingDirectory ?? throw new ArgumentNullException(nameof(defaultWorkingDirectory));
+        _scope = scope ?? (() => null);
     }
 
     public override string Id => "queue_goal";
@@ -164,10 +169,11 @@ public sealed class QueueGoalTool : DirectorToolBase
             return "Error: a goal needs a title.";
         }
 
+        var activeScope = _scope();
         var directory = GetString(args, "workingDirectory");
         if (string.IsNullOrWhiteSpace(directory))
         {
-            directory = _defaultWorkingDirectory();
+            directory = activeScope?.WorkingDirectory ?? _defaultWorkingDirectory();
         }
 
         var goal = await _goals.QueueAsync(new DirectorGoal
@@ -175,7 +181,9 @@ public sealed class QueueGoalTool : DirectorToolBase
             Title = title.Trim(),
             Detail = GetString(args, "detail"),
             WorkingDirectory = directory,
-            ProjectId = context?.ProjectId
+            ProjectId = activeScope?.ProjectId ?? context?.ProjectId,
+            OriginatingThreadId = activeScope?.ThreadId,
+            OriginatingSessionKey = activeScope?.SessionKey
         }).ConfigureAwait(false);
 
         var queuedCount = await _goals.CountAsync(DirectorGoalStatus.Queued).ConfigureAwait(false);

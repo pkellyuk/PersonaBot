@@ -322,6 +322,8 @@ public sealed class ConfigDatabase : IDisposable
                 Detail           TEXT,
                 WorkingDirectory TEXT NOT NULL,
                 ProjectId        TEXT,
+                OriginatingThreadId TEXT,
+                OriginatingSessionKey TEXT,
                 Position         INTEGER NOT NULL DEFAULT 0,
                 Status           TEXT NOT NULL DEFAULT 'Queued',
                 WorkerStateId    TEXT,
@@ -460,7 +462,9 @@ public sealed class ConfigDatabase : IDisposable
 
         var columnsToAdd = new (string Name, string Definition)[]
         {
-            ("PendingAnswer", "TEXT")
+            ("PendingAnswer", "TEXT"),
+            ("OriginatingThreadId", "TEXT"),
+            ("OriginatingSessionKey", "TEXT")
         };
 
         foreach (var (name, definition) in columnsToAdd)

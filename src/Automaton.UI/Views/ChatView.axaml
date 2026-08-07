@@ -657,37 +657,6 @@
                              Margin="0,0,10,0"/>
 
                     <StackPanel Grid.Column="1" Orientation="Vertical" Spacing="4" VerticalAlignment="Center" Margin="0,0,10,0">
-                        <!-- TTS Button - Three-way toggle: Off, Raw (read text), Summary (conversational) -->
-                        <Border Background="{StaticResource BgTertiaryBrush}"
-                                CornerRadius="8"
-                                Padding="4"
-                                Cursor="Hand"
-                                ToolTip.Tip="Text-to-Speech: Click to cycle Off ? Raw ? Summary">
-                            <Button Command="{Binding ToggleTtsModeTypeCommand}"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    Padding="8">
-                                <StackPanel Orientation="Vertical" Spacing="2">
-                                    <!-- Speaker icon - color changes based on mode -->
-                                    <PathIcon Data="{x:Static shared:UiIcons.Speaker}"
-                                              Width="20"
-                                              Height="20"
-                                              Foreground="{Binding TtsMode, Converter={StaticResource TtsModeToColorConverter}}"/>
-                                    <!-- Mode indicator - shows R for Raw, S for Summary -->
-                                    <Border Background="{Binding TtsMode, Converter={StaticResource TtsModeToIndicatorColorConverter}}"
-                                            CornerRadius="2"
-                                            Padding="2,1"
-                                            MinWidth="12">
-                                        <TextBlock Text="{Binding TtsMode, Converter={StaticResource TtsModeToIndicatorConverter}}"
-                                                   FontSize="8"
-                                                   FontWeight="Bold"
-                                                   Foreground="{StaticResource WhiteBrush}"
-                                                   HorizontalAlignment="Center"/>
-                                    </Border>
-                                </StackPanel>
-                            </Button>
-                        </Border>
-                        
                         <!-- Mic Button -->
                         <Border Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
                                 CornerRadius="8"
@@ -903,8 +872,254 @@
             </Grid>
         </Border>
 
+        <!-- Chat-scoped Director: its one microphone owns both the Whisper input
+             loop and spoken summary output for this chat. -->
+        <Button Grid.Row="0" Grid.RowSpan="5"
+                ZIndex="80"
+                HorizontalAlignment="Right" VerticalAlignment="Top"
+                Margin="0,76,18,0" Padding="11,7"
+                Command="{Binding ToggleChatDirectorVoiceCommand}"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource AccentPrimaryBrush}"
+                BorderThickness="1" CornerRadius="18"
+                IsVisible="{Binding !IsChatDirectorPanelOpen}"
+                ToolTip.Tip="Start the Director for this chat (voice and spoken summaries)">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+                <Border Width="22" Height="22" CornerRadius="11"
+                        Background="{StaticResource AccentPrimaryBrush}">
+                    <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
+                              Width="11" Height="11"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Foreground="White"/>
+                </Border>
+                <StackPanel Spacing="0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ChatDirectorVoiceLabel}" FontSize="11" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Text="This chat · voice + summaries" FontSize="9"
+                               Foreground="{StaticResource AccentPrimaryBrush}"/>
+                </StackPanel>
+            </StackPanel>
+        </Button>
+
+        <Border Grid.Row="0" Grid.RowSpan="5"
+                ZIndex="80"
+                Width="370" MaxHeight="520"
+                HorizontalAlignment="Right" VerticalAlignment="Top"
+                Margin="0,76,18,0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource AccentPrimaryBrush}"
+                BorderThickness="1" CornerRadius="10"
+                BoxShadow="0 10 30 0 #60000000"
+                IsVisible="{Binding IsChatDirectorPanelOpen}">
+            <Grid RowDefinitions="Auto,*">
+                <Border Grid.Row="0" Padding="13,11"
+                        Background="{StaticResource BgTertiaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="0,0,0,1"
+                        CornerRadius="10,10,0,0">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <!-- A quiet mini-Orbit identifies the Director without reusing
+                             the larger animated control-room companion. -->
+                        <Grid Grid.Column="0" Width="34" Height="34">
+                            <Border Width="30" Height="25" CornerRadius="14,14,11,11"
+                                    Background="{StaticResource AccentSecondaryBrush}"
+                                    BorderBrush="{StaticResource AccentPrimaryBrush}"
+                                    BorderThickness="1.5" VerticalAlignment="Bottom">
+                                <StackPanel Orientation="Horizontal" Spacing="7"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Ellipse Width="4" Height="6" Fill="White"/>
+                                    <Ellipse Width="4" Height="6" Fill="White"/>
+                                </StackPanel>
+                            </Border>
+                            <Ellipse Width="5" Height="5" Margin="0,0,0,28"
+                                     Fill="{StaticResource AccentPrimaryBrush}"/>
+                        </Grid>
+                        <StackPanel Grid.Column="1" Spacing="1">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <TextBlock Text="CHAT DIRECTOR" FontSize="10" FontWeight="Bold"
+                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                <Border Background="{StaticResource BgCardBrush}"
+                                        CornerRadius="8" Padding="6,1">
+                                    <TextBlock Text="THIS CHAT" FontSize="8" FontWeight="Bold"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding ChatDirectorScopeTitle}" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <Button Grid.Column="2" Command="{Binding CloseChatDirectorPanelCommand}"
+                                Content="×" FontSize="17" Padding="7,2"
+                                Background="Transparent" BorderThickness="0"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                ToolTip.Tip="Close chat Director"/>
+                    </Grid>
+                </Border>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="13" Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <Border Grid.Column="0"
+                                    Background="{Binding IsChatDirectorVoiceActive, Converter={StaticResource BoolToVoiceColorConverter}}"
+                                    BorderBrush="{StaticResource BorderAccentBrush}"
+                                    BorderThickness="1" CornerRadius="8" Padding="3">
+                                <Button Command="{Binding ToggleChatDirectorVoiceCommand}"
+                                        Background="Transparent" BorderThickness="0" Padding="10,8"
+                                        HorizontalContentAlignment="Stretch"
+                                        ToolTip.Tip="Start or stop the entire chat Director session">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                        <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
+                                                  Width="18" Height="18" VerticalAlignment="Center"
+                                                  Foreground="{Binding IsChatDirectorVoiceActive, Converter={StaticResource BoolToVoiceIconColorConverter}}"/>
+                                        <StackPanel Grid.Column="1" Spacing="1">
+                                            <TextBlock Text="{Binding ChatDirectorVoiceLabel}" FontSize="12" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                                            <TextBlock Text="{Binding ChatDirectorVoiceDetail}" FontSize="9"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="SESSION ON" FontSize="8" FontWeight="Bold"
+                                                   VerticalAlignment="Center" Foreground="{StaticResource AccentPrimaryBrush}"
+                                                   IsVisible="{Binding IsChatDirectorVoiceActive}"/>
+                                    </Grid>
+                                </Button>
+                            </Border>
+
+                            <Border Grid.Column="1" MinWidth="82"
+                                    Background="{Binding IsChatDirectorMicrophoneMuted, Converter={StaticResource BoolToVoiceColorConverter}}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1" CornerRadius="8" Padding="3">
+                                <Button Command="{Binding ToggleChatDirectorMuteCommand}"
+                                        IsEnabled="{Binding CanToggleChatDirectorMute}"
+                                        Background="Transparent" BorderThickness="0" Padding="8,7"
+                                        ToolTip.Tip="Mute only the microphone; the Director session and spoken summaries stay active">
+                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                        <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
+                                                  Width="16" Height="16" HorizontalAlignment="Center"
+                                                  Foreground="{Binding IsChatDirectorMicrophoneMuted, Converter={StaticResource BoolToVoiceIconColorConverter}}"/>
+                                        <TextBlock Text="{Binding ChatDirectorMuteLabel}" FontSize="9" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    </StackPanel>
+                                </Button>
+                            </Border>
+                        </Grid>
+
+                        <Border Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1" CornerRadius="7" Padding="10"
+                                IsVisible="{Binding IsChatDirectorVoiceActive}">
+                            <StackPanel Spacing="5">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="LIVE SPEECH" FontSize="9" FontWeight="Bold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Grid.Column="1" Text="LOCAL BUFFER" FontSize="8" FontWeight="Bold"
+                                               Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                </Grid>
+                                <TextBlock Text="Listening for your next Director turn…"
+                                           FontSize="10" FontStyle="Italic"
+                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                           IsVisible="{Binding !HasChatDirectorLiveTranscription}"/>
+                                <TextBlock Text="{Binding ChatDirectorLiveTranscription}"
+                                           FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           IsVisible="{Binding HasChatDirectorLiveTranscription}"/>
+                                <TextBlock Text="Finalized speech is copied into this chat as a local Director record; it is not sent to the chat model."
+                                           FontSize="8" TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="PINNED SCOPE" FontSize="9" FontWeight="Bold"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <Border Background="{StaticResource BgCardBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1" CornerRadius="7" Padding="10">
+                                <StackPanel Spacing="5">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <TextBlock Text="Project" FontSize="10"
+                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding ChatDirectorProjectText}"
+                                                   FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <TextBlock Text="Identity" FontSize="10"
+                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding ChatDirectorIdentityText}"
+                                                   FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                    <TextBlock Text="{Binding ChatDirectorPathText}" FontSize="9"
+                                               Foreground="{StaticResource TextTertiaryBrush}"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="CONVERSATION CONTEXT" FontSize="9" FontWeight="Bold"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBlock Text="{Binding ChatDirectorContextText}" FontSize="11"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="BACKGROUND WORK &amp; QUEUE" FontSize="9" FontWeight="Bold"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding ChatDirectorTaskSummary}"
+                                           FontSize="9" Foreground="{StaticResource TextTertiaryBrush}"/>
+                            </Grid>
+
+                            <TextBlock Text="Nothing running or queued for this scope."
+                                       FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"
+                                       IsVisible="{Binding !HasChatDirectorRelatedTasks}"/>
+
+                            <ItemsControl ItemsSource="{Binding ChatDirectorRelatedTasks}"
+                                          IsVisible="{Binding HasChatDirectorRelatedTasks}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:ChatDirectorTaskItemViewModel}">
+                                        <Border Background="{StaticResource BgCardBrush}"
+                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                BorderThickness="1" CornerRadius="6"
+                                                Margin="0,0,0,5" Padding="8">
+                                            <StackPanel Spacing="3">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <TextBlock Text="{Binding Title}" FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Status}" FontSize="9"
+                                                               Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Activity}" FontSize="9" TextWrapping="Wrap"
+                                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                                           IsVisible="{Binding HasActivity}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding ChatDirectorTaskScopeNote}" FontSize="9"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+
+                        <Border Background="{StaticResource BgTertiaryBrush}" CornerRadius="6" Padding="9">
+                            <TextBlock Text="The microphone sends each turn with this pinned chat context. Director replies and chat summaries are spoken locally while it is on."
+                                       FontSize="9" TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
         <Border Grid.Row="0"
                 Grid.RowSpan="5"
+                ZIndex="100"
                 IsVisible="{Binding ShowSyslogOverlay, FallbackValue=False}"
                 Background="#A0000000"
                 Padding="16">

@@ -17,9 +17,19 @@ namespace Automaton.UI.ViewModels;
 /// </summary>
 public partial class MainWindowViewModel
 {
+    private enum DirectorVoiceScope
+    {
+        None,
+        Global,
+        Chat
+    }
+
     private DirectorVoiceLoop? _directorVoiceLoop;
+    private DirectorConversationService? _directorConversationService;
     private bool _isDirectorActive;
+    private bool _isDirectorMicrophoneMuted;
     private TtsModeType _ttsModeBeforeDirector = TtsModeType.Off;
+    private DirectorVoiceScope _directorVoiceScope;
 
     /// <summary>True while the Director holds the microphone.</summary>
     public bool IsDirectorActive
@@ -34,6 +44,12 @@ public partial class MainWindowViewModel
 
             _isDirectorActive = value;
             OnPropertyChanged(nameof(IsDirectorActive));
+            OnPropertyChanged(nameof(IsChatDirectorVoiceActive));
+            OnPropertyChanged(nameof(ChatDirectorVoiceLabel));
+            OnPropertyChanged(nameof(ChatDirectorVoiceDetail));
+            OnPropertyChanged(nameof(CanToggleChatDirectorMute));
+            OnPropertyChanged(nameof(IsChatDirectorMicrophoneMuted));
+            OnPropertyChanged(nameof(ChatDirectorMuteLabel));
 
             // Keep the roster's toggle in step whether it was flipped from the view or
             // from anywhere else.
@@ -43,6 +59,28 @@ public partial class MainWindowViewModel
             }
         }
     }
+
+    public bool IsChatDirectorVoiceActive =>
+        IsDirectorActive && _directorVoiceScope == DirectorVoiceScope.Chat;
+
+    public string ChatDirectorVoiceLabel => IsChatDirectorVoiceActive
+        ? "Stop Director"
+        : "Talk to Director";
+
+    public string ChatDirectorVoiceDetail => IsChatDirectorVoiceActive
+        ? IsChatDirectorMicrophoneMuted
+            ? "Microphone muted · session and summaries continue"
+            : string.IsNullOrWhiteSpace(DirectorStatusText) ? "Voice and spoken summaries are on" : DirectorStatusText
+        : "Voice and spoken summaries";
+
+    public bool CanToggleChatDirectorMute => IsChatDirectorVoiceActive;
+
+    public bool IsChatDirectorMicrophoneMuted =>
+        IsChatDirectorVoiceActive && _isDirectorMicrophoneMuted;
+
+    public string ChatDirectorMuteLabel => IsChatDirectorMicrophoneMuted
+        ? "Unmute mic"
+        : "Mute mic";
 
     private string _directorStatusText = string.Empty;
 
@@ -59,6 +97,7 @@ public partial class MainWindowViewModel
 
             _directorStatusText = value;
             OnPropertyChanged(nameof(DirectorStatusText));
+            OnPropertyChanged(nameof(ChatDirectorVoiceDetail));
 
             if (DirectorViewModel != null)
             {
@@ -67,9 +106,11 @@ public partial class MainWindowViewModel
         }
     }
 
-    private void ToggleDirector()
+    private void ToggleDirector() => ToggleDirector(DirectorVoiceScope.Global);
+
+    private void ToggleDirector(DirectorVoiceScope requestedScope)
     {
-        AutomatonDebug.Log($"[MainWindowViewModel] ToggleDirector - entry, active={IsDirectorActive}");
+        AutomatonDebug.Log($"[MainWindowViewModel] ToggleDirector - entry, active={IsDirectorActive}, scope={requestedScope}");
 
         var loop = EnsureDirectorVoiceLoop();
         if (loop == null)
@@ -81,31 +122,110 @@ public partial class MainWindowViewModel
 
         if (loop.IsActive)
         {
-            loop.Stop();
+            var changingScope = _directorVoiceScope != requestedScope;
+            StopDirectorVoice(loop);
 
-            // Give chat TTS back whatever it was set to.
-            TtsMode = _ttsModeBeforeDirector;
-            OnPropertyChanged(nameof(IsTtsEnabled));
-            OnPropertyChanged(nameof(IsTtsSummaryModeEnabled));
-            OnPropertyChanged(nameof(IsTtsRawModeEnabled));
+            if (!changingScope)
+            {
+                AutomatonDebug.Log("[MainWindowViewModel] ToggleDirector - exit, stopped");
+                return;
+            }
+        }
 
-            AutomatonDebug.Log("[MainWindowViewModel] ToggleDirector - exit, stopped");
+        _ttsModeBeforeDirector = TtsMode;
+        _textToSpeechService?.Stop();
+
+        _directorVoiceScope = requestedScope;
+        ConfigureDirectorConversationScope(requestedScope);
+        loop.UtteranceTransform = requestedScope == DirectorVoiceScope.Chat
+            ? BuildChatDirectorUtterance
+            : null;
+
+        // The chat-scoped microphone is intentionally one lifecycle switch: Whisper
+        // input and conversational summary output come on and go off together. The
+        // shared half-duplex speaker serialises Director replies and chat summaries.
+        SetTtsMode(requestedScope == DirectorVoiceScope.Chat
+            ? TtsModeType.Summary
+            : TtsModeType.Off);
+
+        loop.Start();
+        OnPropertyChanged(nameof(IsChatDirectorVoiceActive));
+        OnPropertyChanged(nameof(ChatDirectorVoiceLabel));
+        OnPropertyChanged(nameof(ChatDirectorVoiceDetail));
+
+        AutomatonDebug.Log("[MainWindowViewModel] ToggleDirector - exit, started");
+    }
+
+    private void SetDirectorMicrophoneMuted(bool muted)
+    {
+        if (_isDirectorMicrophoneMuted == muted)
+        {
             return;
         }
 
-        // Silence chat TTS for the duration. The Director speaks constantly; a chat
-        // summary talking over it would be unintelligible and would also confuse the
-        // barge-in detector.
-        _ttsModeBeforeDirector = TtsMode;
-        TtsMode = TtsModeType.Off;
-        _textToSpeechService?.Stop();
+        _isDirectorMicrophoneMuted = muted;
+        OnPropertyChanged(nameof(IsChatDirectorMicrophoneMuted));
+        OnPropertyChanged(nameof(ChatDirectorMuteLabel));
+        OnPropertyChanged(nameof(ChatDirectorVoiceDetail));
+    }
+
+    private void StopDirectorVoice(DirectorVoiceLoop loop)
+    {
+        var stoppedScope = _directorVoiceScope;
+        loop.Stop();
+        loop.UtteranceTransform = null;
+        _directorConversationService?.SetScope(null);
+        _chatDirectorVoiceSessionKey = null;
+        _directorVoiceScope = DirectorVoiceScope.None;
+
+        // Chat voice owns summary output, so it leaves no hidden speech mode behind.
+        // The global control room retains its previous compatibility behaviour.
+        SetTtsMode(stoppedScope == DirectorVoiceScope.Chat
+            ? TtsModeType.Off
+            : _ttsModeBeforeDirector);
+
+        OnPropertyChanged(nameof(IsChatDirectorVoiceActive));
+        OnPropertyChanged(nameof(ChatDirectorVoiceLabel));
+        OnPropertyChanged(nameof(ChatDirectorVoiceDetail));
+    }
+
+    private void SetTtsMode(TtsModeType mode)
+    {
+        TtsMode = mode;
         OnPropertyChanged(nameof(IsTtsEnabled));
         OnPropertyChanged(nameof(IsTtsSummaryModeEnabled));
         OnPropertyChanged(nameof(IsTtsRawModeEnabled));
 
-        loop.Start();
+        if (mode == TtsModeType.Off)
+        {
+            _textToSpeechService?.Stop();
+            IsTtsSpeaking = false;
+        }
+    }
 
-        AutomatonDebug.Log("[MainWindowViewModel] ToggleDirector - exit, started");
+    private string BuildChatDirectorUtterance(string utterance)
+    {
+        return $"[Chat scope: {ChatDirectorScopeTitle}; project: {ChatDirectorProjectText}; " +
+               $"working folder: {ChatDirectorPathText}; {ChatDirectorIdentityText}. " +
+               $"Conversation snapshot: {ChatDirectorContextText}]\n\n{utterance}";
+    }
+
+    private void ConfigureDirectorConversationScope(DirectorVoiceScope scope)
+    {
+        if (scope != DirectorVoiceScope.Chat || _currentChatSession == null)
+        {
+            _chatDirectorVoiceSessionKey = null;
+            _directorConversationService?.SetScope(null);
+            return;
+        }
+
+        var session = _currentChatSession;
+        _chatDirectorVoiceSessionKey = session.Key;
+        _directorConversationService?.SetScope(new DirectorConversationScope(
+            session.Key,
+            session.ThreadId ?? session.RemoteThreadId,
+            _activeProject?.Id,
+            session.IsRemoteConversation ? session.RemoteDirectory ?? session.WorkingDirectory : session.WorkingDirectory));
     }
 
     /// <summary>
@@ -134,6 +254,7 @@ public partial class MainWindowViewModel
         try
         {
             var conversation = _serviceProvider.GetRequiredService<DirectorConversationService>();
+            _directorConversationService = conversation;
 
             // Shares the speaker with chat TTS deliberately: one synthesiser, so a
             // stray chat utterance and a Director utterance queue instead of overlap.
@@ -144,14 +265,29 @@ public partial class MainWindowViewModel
                 IsDirectorActive = active;
                 if (!active)
                 {
+                    SetDirectorMicrophoneMuted(false);
                     DirectorStatusText = string.Empty;
                 }
             });
 
+            loop.MutedChanged += muted => Dispatcher.UIThread.Post(() => SetDirectorMicrophoneMuted(muted));
+
             loop.StatusChanged += status => Dispatcher.UIThread.Post(() => DirectorStatusText = status);
 
+            loop.RecognitionBufferChanged += text =>
+                Dispatcher.UIThread.Post(() => ChatDirectorLiveTranscription = text);
+            loop.RecognitionFinalized += text =>
+            {
+                var sessionKey = _chatDirectorVoiceSessionKey;
+                Dispatcher.UIThread.Post(() => AppendChatDirectorConversationRecord(sessionKey, "You", text));
+            };
             loop.Heard += text => AutomatonDebug.Log($"[Director] Heard: {text}");
-            loop.Said += text => AutomatonDebug.Log($"[Director] Said: {text}");
+            loop.Said += text =>
+            {
+                AutomatonDebug.Log($"[Director] Said: {text}");
+                var sessionKey = _chatDirectorVoiceSessionKey;
+                Dispatcher.UIThread.Post(() => AppendChatDirectorConversationRecord(sessionKey, "Director", text));
+            };
 
             _directorVoiceLoop = loop;
             AutomatonDebug.Log("[MainWindowViewModel] EnsureDirectorVoiceLoop - built");

@@ -251,6 +251,11 @@ public partial class MainWindowViewModel
 
         private void OnSessionMessagesCollectionChanged(ChatSessionState session, NotifyCollectionChangedEventArgs e)
         {
+            if (ReferenceEquals(session, _currentChatSession))
+            {
+                RefreshChatDirectorContext();
+            }
+
             if (e.Action == NotifyCollectionChangedAction.Reset)
             {
                 foreach (var message in session.Messages)

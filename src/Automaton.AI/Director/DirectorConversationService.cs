@@ -6,6 +6,13 @@ using Automaton.Core.Services;
 
 namespace Automaton.AI.Director;
 
+/// <summary>Local chat identity attached to work queued from a chat-scoped Director.</summary>
+public sealed record DirectorConversationScope(
+    string SessionKey,
+    string? ThreadId,
+    string? ProjectId,
+    string WorkingDirectory);
+
 /// <summary>
 /// The Director itself: an ordinary agentic conversation whose only tools are the
 /// queue and the roster.
@@ -36,6 +43,15 @@ public sealed class DirectorConversationService
 
     private readonly SemaphoreSlim _turnGate = new(1, 1);
     private bool _seeded;
+    private DirectorConversationScope? _currentScope;
+
+    public DirectorConversationScope? CurrentScope => Volatile.Read(ref _currentScope);
+
+    public void SetScope(DirectorConversationScope? scope)
+    {
+        Volatile.Write(ref _currentScope, scope);
+        AutomatonDebug.Log($"DirectorConversationService.SetScope: {scope?.SessionKey ?? "global"}");
+    }
 
     /// <summary>
     /// Whether worker events should make the Director speak unprompted. Off by
@@ -220,7 +236,7 @@ public sealed class DirectorConversationService
 
         var tools = new ITool[]
         {
-            new QueueGoalTool(_goals, _defaultWorkingDirectory),
+            new QueueGoalTool(_goals, _defaultWorkingDirectory, () => CurrentScope),
             new ListGoalsTool(_goals),
             new StartGoalTool(_director, _goals),
             new StopGoalTool(_director),

@@ -65,6 +65,17 @@ public class DirectorGoal
     [JsonPropertyName("projectId")]
     public string? ProjectId { get; set; }
 
+    /// <summary>The chat thread that explicitly queued this goal, when known.</summary>
+    [JsonPropertyName("originatingThreadId")]
+    public string? OriginatingThreadId { get; set; }
+
+    /// <summary>
+    /// Stable local session key used to route visible lifecycle records back to the
+    /// exact chat that queued the work. Null for global or legacy Director goals.
+    /// </summary>
+    [JsonPropertyName("originatingSessionKey")]
+    public string? OriginatingSessionKey { get; set; }
+
     /// <summary>
     /// Queue order. Lower runs first. Contiguous within the queued set, renumbered on
     /// reorder - see <c>DirectorGoalService.ReprioritiseAsync</c>.

@@ -569,6 +569,24 @@ public partial class ChatMessage : ObservableObject
         return message;
     }
 
+    /// <summary>
+    /// A visible, local-only activity record. Callers deliberately add this to the UI
+    /// collection but not the conversation context, so it is never treated as an LLM
+    /// prompt or assistant response.
+    /// </summary>
+    public static ChatMessage LocalRecord(string role, string content)
+    {
+        var message = new ChatMessage
+        {
+            Role = role,
+            Content = content,
+            Kind = ChatMessageKind.System,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
+        };
+        message.RefreshThemeColors();
+        return message;
+    }
+
     public static ChatMessage ErrorMessage(string content)
     {
         var message = new ChatMessage

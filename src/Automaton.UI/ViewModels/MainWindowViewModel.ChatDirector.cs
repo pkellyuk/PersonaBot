@@ -1,0 +1,372 @@
+using System;
+using System.Collections.ObjectModel;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Avalonia.Threading;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.UI.Models;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Automaton.UI.ViewModels;
+
+/// <summary>A compact task snapshot for the chat-scoped Director panel.</summary>
+public sealed class ChatDirectorTaskItemViewModel
+{
+    public ChatDirectorTaskItemViewModel(DirectorGoal goal)
+    {
+        Title = goal.Title;
+        Status = goal.Status switch
+        {
+            DirectorGoalStatus.Running => "Working",
+            DirectorGoalStatus.Blocked => "Needs input",
+            _ => goal.Status.ToString()
+        };
+        Activity = goal.Status == DirectorGoalStatus.Blocked
+            ? goal.BlockedQuestion
+            : goal.LastStatus;
+    }
+
+    public string Title { get; }
+    public string Status { get; }
+    public string? Activity { get; }
+    public bool HasActivity => !string.IsNullOrWhiteSpace(Activity);
+}
+
+/// <summary>
+/// Presentation state for the Director anchored inside a chat. This first slice is
+/// intentionally read-only: it proves and exposes the scope that a later dedicated
+/// chat-Director conversation will receive, without leaking turns into director/main.
+/// </summary>
+public partial class MainWindowViewModel
+{
+    private const int ChatDirectorContextPreviewLength = 180;
+    private DirectorGoalService? _chatDirectorGoals;
+    private string? _chatDirectorVoiceSessionKey;
+    private readonly HashSet<string> _recordedChatDirectorCompletionIds = new(StringComparer.OrdinalIgnoreCase);
+
+    [ObservableProperty]
+    private bool _isChatDirectorPanelOpen;
+
+    [ObservableProperty]
+    private string _chatDirectorContextText = "No conversation context yet.";
+
+    [ObservableProperty]
+    private string _chatDirectorTaskScopeNote = "Background work is matched by project and working folder.";
+
+    [ObservableProperty]
+    private string _chatDirectorLiveTranscription = string.Empty;
+
+    public bool HasChatDirectorLiveTranscription => !string.IsNullOrWhiteSpace(ChatDirectorLiveTranscription);
+
+    public ObservableCollection<ChatDirectorTaskItemViewModel> ChatDirectorRelatedTasks { get; } = new();
+
+    public string ChatDirectorScopeTitle => string.IsNullOrWhiteSpace(ActiveThreadName)
+        ? "Current chat"
+        : ActiveThreadName;
+
+    public string ChatDirectorProjectText => string.IsNullOrWhiteSpace(ActiveProjectName)
+        ? "Workspace"
+        : ActiveProjectName;
+
+    public string ChatDirectorPathText => string.IsNullOrWhiteSpace(ActiveConversationPath)
+        ? "No working folder"
+        : ActiveConversationPath;
+
+    public string ChatDirectorIdentityText
+    {
+        get
+        {
+            var identity = _currentChatSession?.ThreadId;
+            if (string.IsNullOrWhiteSpace(identity))
+            {
+                identity = _currentChatSession?.RemoteThreadId;
+            }
+
+            if (string.IsNullOrWhiteSpace(identity))
+            {
+                identity = _currentChatSession?.Key;
+            }
+
+            return string.IsNullOrWhiteSpace(identity) ? "Session not loaded" : $"Thread {Shorten(identity, 20)}";
+        }
+    }
+
+    public bool HasChatDirectorRelatedTasks => ChatDirectorRelatedTasks.Count > 0;
+
+    public string ChatDirectorTaskSummary => ChatDirectorRelatedTasks.Count switch
+    {
+        0 => "No related background work",
+        1 => "1 related background task",
+        _ => $"{ChatDirectorRelatedTasks.Count} related background tasks"
+    };
+
+    private void InitializeChatDirector()
+    {
+        _chatDirectorGoals = _serviceProvider?.GetService<DirectorGoalService>();
+        if (_chatDirectorGoals != null)
+        {
+            _chatDirectorGoals.GoalChanged += OnChatDirectorGoalChanged;
+        }
+
+        RefreshChatDirectorContext();
+    }
+
+    [RelayCommand]
+    private void ToggleChatDirectorPanel()
+    {
+        IsChatDirectorPanelOpen = !IsChatDirectorPanelOpen;
+        if (IsChatDirectorPanelOpen)
+        {
+            RefreshChatDirectorScope();
+        }
+    }
+
+    [RelayCommand]
+    private void CloseChatDirectorPanel()
+    {
+        IsChatDirectorPanelOpen = false;
+    }
+
+    [RelayCommand]
+    private void ToggleChatDirectorVoice()
+    {
+        IsChatDirectorPanelOpen = true;
+        RefreshChatDirectorScope();
+        ToggleDirector(DirectorVoiceScope.Chat);
+    }
+
+    [RelayCommand]
+    private void ToggleChatDirectorMute()
+    {
+        if (!IsChatDirectorVoiceActive)
+        {
+            return;
+        }
+
+        _directorVoiceLoop?.ToggleMute();
+    }
+
+    private void AppendChatDirectorConversationRecord(string? sessionKey, string speaker, string text)
+    {
+        if (string.IsNullOrWhiteSpace(sessionKey)
+            || string.IsNullOrWhiteSpace(text)
+            || !_chatSessions.TryGetValue(sessionKey, out var session))
+        {
+            return;
+        }
+
+        session.Messages.Add(ChatMessage.LocalRecord($"Director conversation · {speaker}", text.Trim()));
+        if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+        {
+            OnRequestScrollToBottom();
+        }
+    }
+
+    private void RefreshChatDirectorScope()
+    {
+        OnPropertyChanged(nameof(ChatDirectorScopeTitle));
+        OnPropertyChanged(nameof(ChatDirectorProjectText));
+        OnPropertyChanged(nameof(ChatDirectorPathText));
+        OnPropertyChanged(nameof(ChatDirectorIdentityText));
+        RefreshChatDirectorContext();
+        RefreshChatDirectorRelatedTasksAsync().FireAndForget();
+    }
+
+    private void RefreshChatDirectorContext()
+    {
+        var session = _currentChatSession;
+        if (session == null)
+        {
+            ChatDirectorContextText = "No conversation context yet.";
+            return;
+        }
+
+        var latestUserMessage = session.Messages
+            .LastOrDefault(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase)
+                                      && !string.IsNullOrWhiteSpace(message.Content))
+            ?.Content
+            ?.Trim();
+
+        ChatDirectorContextText = string.IsNullOrWhiteSpace(latestUserMessage)
+            ? $"{session.Messages.Count} messages. No user request has been recorded yet."
+            : $"{session.Messages.Count} messages. Latest request: {Shorten(latestUserMessage, ChatDirectorContextPreviewLength)}";
+    }
+
+    private async System.Threading.Tasks.Task RefreshChatDirectorRelatedTasksAsync()
+    {
+        var goals = _chatDirectorGoals;
+        var session = _currentChatSession;
+        if (goals == null || session == null)
+        {
+            ReplaceChatDirectorTasks([]);
+            return;
+        }
+
+        var sessionKey = session.Key;
+        var projectId = _activeProject?.Id;
+        var workingDirectory = session.IsRemoteConversation
+            ? session.RemoteDirectory
+            : session.WorkingDirectory;
+
+        if (session.IsRemoteConversation)
+        {
+            ChatDirectorTaskScopeNote = "Remote task linking is not available in this first slice.";
+        }
+        else if (!string.IsNullOrWhiteSpace(projectId))
+        {
+            ChatDirectorTaskScopeNote = "Matched by project or working folder; task records are not thread-specific yet.";
+        }
+        else
+        {
+            ChatDirectorTaskScopeNote = "Matched by this chat's working folder.";
+        }
+
+        var active = await goals.ListActiveAsync().ConfigureAwait(true);
+        if (_currentChatSession?.Key != sessionKey)
+        {
+            return;
+        }
+
+        var related = active
+            .Where(goal => IsGoalRelated(goal, projectId, workingDirectory, session.IsRemoteConversation))
+            .Take(4)
+            .Select(goal => new ChatDirectorTaskItemViewModel(goal))
+            .ToList();
+
+        ReplaceChatDirectorTasks(related);
+    }
+
+    private void ReplaceChatDirectorTasks(System.Collections.Generic.IEnumerable<ChatDirectorTaskItemViewModel> tasks)
+    {
+        ChatDirectorRelatedTasks.Clear();
+        foreach (var task in tasks)
+        {
+            ChatDirectorRelatedTasks.Add(task);
+        }
+
+        OnPropertyChanged(nameof(HasChatDirectorRelatedTasks));
+        OnPropertyChanged(nameof(ChatDirectorTaskSummary));
+    }
+
+    private void OnChatDirectorGoalChanged(DirectorGoal goal)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            AppendChatDirectorCompletionRecord(goal);
+            if (IsChatDirectorPanelOpen)
+            {
+                RefreshChatDirectorRelatedTasksAsync().FireAndForget();
+            }
+        });
+    }
+
+    private void AppendChatDirectorCompletionRecord(DirectorGoal goal)
+    {
+        if (!goal.IsTerminal
+            || string.IsNullOrWhiteSpace(goal.OriginatingSessionKey)
+            || !_recordedChatDirectorCompletionIds.Add(goal.Id)
+            || !_chatSessions.TryGetValue(goal.OriginatingSessionKey, out var session))
+        {
+            return;
+        }
+
+        var sessionThreadId = session.ThreadId ?? session.RemoteThreadId;
+        if (!string.IsNullOrWhiteSpace(goal.OriginatingThreadId)
+            && !string.Equals(goal.OriginatingThreadId, sessionThreadId, StringComparison.OrdinalIgnoreCase))
+        {
+            AutomatonDebug.LogWarning($"[ChatDirector] Refusing completion record for mismatched thread, goal={goal.Id}");
+            return;
+        }
+
+        var status = goal.Status switch
+        {
+            DirectorGoalStatus.Done => "Completed",
+            DirectorGoalStatus.Cancelled => "Stopped",
+            _ => "Failed"
+        };
+        var process = string.IsNullOrWhiteSpace(goal.WorkerStateId)
+            ? "Director worker"
+            : $"Worker {Shorten(goal.WorkerStateId, 18)}";
+        var outcome = string.IsNullOrWhiteSpace(goal.Outcome) ? "No result summary was provided." : goal.Outcome.Trim();
+
+        session.Messages.Add(ChatMessage.LocalRecord(
+            $"Background work · {status}",
+            $"{goal.Title}\n{process}\n{outcome}"));
+
+        if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+        {
+            OnRequestScrollToBottom();
+        }
+    }
+
+    partial void OnChatDirectorLiveTranscriptionChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasChatDirectorLiveTranscription));
+    }
+
+    private static bool IsGoalRelated(
+        DirectorGoal goal,
+        string? projectId,
+        string? workingDirectory,
+        bool isRemote)
+    {
+        if (isRemote)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(projectId)
+            && string.Equals(goal.ProjectId, projectId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return PathsEqual(goal.WorkingDirectory, workingDirectory);
+    }
+
+    private static bool PathsEqual(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+        {
+            return false;
+        }
+
+        try
+        {
+            return string.Equals(
+                Path.GetFullPath(left).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                Path.GetFullPath(right).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static string Shorten(string value, int maxLength)
+    {
+        var singleLine = string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return singleLine.Length <= maxLength ? singleLine : singleLine[..maxLength] + "…";
+    }
+
+    partial void OnActiveProjectNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(ChatDirectorProjectText));
+    }
+
+    partial void OnActiveThreadNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(ChatDirectorScopeTitle));
+        RefreshChatDirectorScope();
+    }
+
+    partial void OnActiveConversationPathChanged(string value)
+    {
+        OnPropertyChanged(nameof(ChatDirectorPathText));
+    }
+}

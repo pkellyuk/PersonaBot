@@ -30,9 +30,25 @@ public sealed class DirectorVoiceLoop
 
     private MicrophoneLease? _lease;
     private CancellationTokenSource? _cts;
+    private bool _isMuted;
 
     /// <summary>Raised when the loop starts or stops, so a view can show the state.</summary>
     public event Action<bool>? ActiveChanged;
+
+    /// <summary>Raised when capture is muted or resumed without ending the session.</summary>
+    public event Action<bool>? MutedChanged;
+
+    /// <summary>
+    /// The locally recognised fragments accumulated for the current spoken turn.
+    /// Empty means the live buffer was finalized or deliberately discarded.
+    /// </summary>
+    public event Action<string>? RecognitionBufferChanged;
+
+    /// <summary>
+    /// Recognised speech leaving the live buffer, whether it became a Director turn
+    /// or was locally finalized by mute/stop before submission.
+    /// </summary>
+    public event Action<string>? RecognitionFinalized;
 
     /// <summary>What the human was heard to say, once a turn is complete.</summary>
     public event Action<string>? Heard;
@@ -42,6 +58,13 @@ public sealed class DirectorVoiceLoop
 
     /// <summary>Short status for a view: "Listening…", "Thinking…", "Speaking…".</summary>
     public event Action<string>? StatusChanged;
+
+    /// <summary>
+    /// Optional local context wrapper applied immediately before a recognised turn is
+    /// sent to the Director. The unmodified words are still reported through
+    /// <see cref="Heard"/>, so UI and diagnostics reflect what the user actually said.
+    /// </summary>
+    public Func<string, string>? UtteranceTransform { get; set; }
 
     public DirectorVoiceLoop(
         DirectorConversationService director,
@@ -64,6 +87,18 @@ public sealed class DirectorVoiceLoop
             lock (_lock)
             {
                 return _lease != null;
+            }
+        }
+    }
+
+    /// <summary>True while the session remains active but microphone capture is stopped.</summary>
+    public bool IsMuted
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _lease != null && _isMuted;
             }
         }
     }
@@ -93,6 +128,7 @@ public sealed class DirectorVoiceLoop
             _lease.SpeechEndedAfterSilence += OnSpeechEnded;
 
             _heard.Clear();
+            _isMuted = false;
         }
 
         // Everything the Director says goes out through the half-duplex speaker, which
@@ -108,9 +144,54 @@ public sealed class DirectorVoiceLoop
         _lease!.Start();
 
         ActiveChanged?.Invoke(true);
+        RecognitionBufferChanged?.Invoke(string.Empty);
         StatusChanged?.Invoke("Listening…");
 
         AutomatonDebug.Log("DirectorVoiceLoop.Start: Exit - listening");
+    }
+
+    /// <summary>
+    /// Stops or resumes only microphone capture. The Director conversation,
+    /// notifications, queued speech, and summary output remain active.
+    /// </summary>
+    public void ToggleMute()
+    {
+        MicrophoneLease? lease;
+        bool muted;
+        string finalizedText;
+
+        lock (_lock)
+        {
+            if (_lease == null)
+            {
+                AutomatonDebug.Log("DirectorVoiceLoop.ToggleMute: ignored - session is not active");
+                return;
+            }
+
+            lease = _lease;
+            _isMuted = !_isMuted;
+            muted = _isMuted;
+            finalizedText = _heard.ToString().Trim();
+            _heard.Clear();
+        }
+
+        if (muted)
+        {
+            lease.Stop();
+        }
+        else
+        {
+            lease.Start();
+        }
+
+        MutedChanged?.Invoke(muted);
+        if (!string.IsNullOrWhiteSpace(finalizedText))
+        {
+            RecognitionFinalized?.Invoke(finalizedText);
+        }
+        RecognitionBufferChanged?.Invoke(string.Empty);
+        StatusChanged?.Invoke(muted ? "Microphone muted" : "Listening…");
+        AutomatonDebug.Log($"DirectorVoiceLoop.ToggleMute: muted={muted}");
     }
 
     /// <summary>
@@ -122,7 +203,9 @@ public sealed class DirectorVoiceLoop
 
         MicrophoneLease? lease;
         CancellationTokenSource? cts;
+        string finalizedText;
 
+        bool wasMuted;
         lock (_lock)
         {
             if (_lease == null)
@@ -135,7 +218,10 @@ public sealed class DirectorVoiceLoop
             cts = _cts;
             _lease = null;
             _cts = null;
+            finalizedText = _heard.ToString().Trim();
             _heard.Clear();
+            wasMuted = _isMuted;
+            _isMuted = false;
         }
 
         _director.NotificationsEnabled = false;
@@ -163,6 +249,15 @@ public sealed class DirectorVoiceLoop
         }
 
         ActiveChanged?.Invoke(false);
+        if (!string.IsNullOrWhiteSpace(finalizedText))
+        {
+            RecognitionFinalized?.Invoke(finalizedText);
+        }
+        RecognitionBufferChanged?.Invoke(string.Empty);
+        if (wasMuted)
+        {
+            MutedChanged?.Invoke(false);
+        }
         StatusChanged?.Invoke(string.Empty);
 
         AutomatonDebug.Log("DirectorVoiceLoop.Stop: Exit");
@@ -179,16 +274,24 @@ public sealed class DirectorVoiceLoop
             return;
         }
 
+        string buffer;
         lock (_lock)
         {
+            if (_isMuted)
+            {
+                return;
+            }
+
             if (_heard.Length > 0)
             {
                 _heard.Append(' ');
             }
 
             _heard.Append(text.Trim());
+            buffer = _heard.ToString();
         }
 
+        RecognitionBufferChanged?.Invoke(buffer);
         AutomatonDebug.Log($"[DirectorVoiceLoop] Heard fragment: {text}");
     }
 
@@ -202,7 +305,7 @@ public sealed class DirectorVoiceLoop
 
         lock (_lock)
         {
-            if (_lease == null)
+            if (_lease == null || _isMuted)
             {
                 return;
             }
@@ -211,6 +314,9 @@ public sealed class DirectorVoiceLoop
             _heard.Clear();
             token = _cts?.Token ?? CancellationToken.None;
         }
+
+        RecognitionBufferChanged?.Invoke(string.Empty);
+        RecognitionFinalized?.Invoke(utterance);
 
         if (string.IsNullOrWhiteSpace(utterance))
         {
@@ -224,7 +330,8 @@ public sealed class DirectorVoiceLoop
         // Fire-and-forget: the audio callback thread must not wait on a model call.
         // DirectorConversationService serialises turns internally, so a second
         // utterance arriving mid-thought queues rather than interleaves.
-        _ = Task.Run(() => RunTurnAsync(utterance, token), CancellationToken.None);
+        var directorUtterance = UtteranceTransform?.Invoke(utterance) ?? utterance;
+        _ = Task.Run(() => RunTurnAsync(directorUtterance, token), CancellationToken.None);
     }
 
     private async Task RunTurnAsync(string utterance, CancellationToken cancellationToken)
@@ -256,7 +363,7 @@ public sealed class DirectorVoiceLoop
         {
             if (IsActive)
             {
-                StatusChanged?.Invoke("Listening…");
+                StatusChanged?.Invoke(IsMuted ? "Microphone muted" : "Listening…");
             }
         }
 
@@ -298,7 +405,7 @@ public sealed class DirectorVoiceLoop
         {
             if (IsActive)
             {
-                StatusChanged?.Invoke("Listening…");
+                StatusChanged?.Invoke(IsMuted ? "Microphone muted" : "Listening…");
             }
         }
     }
@@ -310,6 +417,6 @@ public sealed class DirectorVoiceLoop
     private void OnBargedIn(object? sender, EventArgs e)
     {
         AutomatonDebug.Log("[DirectorVoiceLoop] Interrupted by the human");
-        StatusChanged?.Invoke("Listening…");
+        StatusChanged?.Invoke(IsMuted ? "Microphone muted" : "Listening…");
     }
 }

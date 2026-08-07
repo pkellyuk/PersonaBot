@@ -635,8 +635,6 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public ICommand ToggleVoiceRecognitionCommand { get; }
 
-    public ICommand ToggleTtsModeTypeCommand { get; }
-
     public ICommand StopTtsCommand { get; }
 
     /// <summary>Turns the Voice Director on and off. See MainWindowViewModel.Director.cs.</summary>
@@ -808,6 +806,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _serviceProvider = serviceProvider;
         _llmConfig = llmConfig;
         _workingDirectory = workingDirectory ?? Environment.CurrentDirectory;
+        InitializeChatDirector();
         ActiveConversationPath = _workingDirectory;
         ProjectsViewModel = new ProjectsViewModel(
             _workingDirectory,
@@ -825,7 +824,6 @@ public partial class MainWindowViewModel : ViewModelBase
         _cancelQueuedInputCommand = new RelayCommand<string>(CancelQueuedInput);
         _makeQueuedInputImmediateCommand = new RelayCommand<string>(MakeQueuedInputImmediate);
         ToggleVoiceRecognitionCommand = new RelayCommand(ToggleVoiceRecognition);
-        ToggleTtsModeTypeCommand = new RelayCommand(ToggleTtsModeType);
         StopTtsCommand = new RelayCommand(StopTts);
         ToggleDirectorCommand = new RelayCommand(ToggleDirector);
         StopScreenViewCommand = new AsyncRelayCommand(StopScreenViewAsync);
@@ -1038,12 +1036,12 @@ public partial class MainWindowViewModel : ViewModelBase
             // microphone for the duration so the app cannot transcribe itself.
             _halfDuplexSpeaker = new HalfDuplexSpeaker(_textToSpeechService, MicrophoneArbiter.Instance);
 
-            // Restore the saved mode. Speech only happens after a turn completes,
-            // so restoring it cannot produce unprompted audio at startup.
-            TtsMode = Enum.TryParse<TtsModeType>(settings.TtsMode, ignoreCase: true, out var savedMode)
-                ? savedMode
-                : TtsModeType.Off;
-            AutomatonDebug.Log($"[TTS] Restored saved mode: {TtsMode}");
+            // Speech output no longer has an independent user mode. The chat Director
+            // microphone enables Summary for its lifetime; otherwise output is off.
+            // Ignore legacy persisted Raw/Summary values so an upgrade cannot leave
+            // hidden speech enabled without its owning microphone control.
+            TtsMode = TtsModeType.Off;
+            AutomatonDebug.Log("[TTS] Initialized off; chat Director owns summary output");
             OnPropertyChanged(nameof(IsTtsEnabled));
             OnPropertyChanged(nameof(IsTtsSummaryModeEnabled));
             OnPropertyChanged(nameof(IsTtsRawModeEnabled));

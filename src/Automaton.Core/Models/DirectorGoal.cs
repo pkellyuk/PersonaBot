@@ -1,0 +1,146 @@
+using System;
+using System.Text.Json.Serialization;
+
+namespace Automaton.Core.Models;
+
+/// <summary>
+/// Where a goal is in its life. Only <see cref="Queued"/> goals are candidates for
+/// dispatch, and only <see cref="Running"/> ones have a live worker.
+/// </summary>
+public enum DirectorGoalStatus
+{
+    /// <summary>Waiting for a free worker slot.</summary>
+    Queued,
+
+    /// <summary>A worker is executing it now.</summary>
+    Running,
+
+    /// <summary>The worker needs an answer from the human before it can continue.</summary>
+    Blocked,
+
+    /// <summary>The worker finished and reported an outcome.</summary>
+    Done,
+
+    /// <summary>The worker stopped on an error.</summary>
+    Failed,
+
+    /// <summary>Stopped by the human before it finished, or dropped from the queue.</summary>
+    Cancelled
+}
+
+/// <summary>
+/// One unit of work the Voice Director manages: a goal the human asked for, plus the
+/// dispatch record of the worker executing it.
+///
+/// Deliberately not the same thing as <c>ProjectGoal</c> (the per-project backlog
+/// edited by hand and by <c>goal_tool</c>). A ProjectGoal is planning state with no
+/// notion of execution; a DirectorGoal has a worker session and a lifecycle. Merging
+/// them would make every hand-written backlog item look like something the Director
+/// ought to be running.
+///
+/// Persisted in the DirectorGoals table in config.db so the queue survives a restart.
+/// </summary>
+public class DirectorGoal
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+
+    /// <summary>Short name, the way the human said it. Spoken back to them verbatim.</summary>
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The fuller brief handed to the worker. May be empty when the title says it all.
+    /// </summary>
+    [JsonPropertyName("detail")]
+    public string? Detail { get; set; }
+
+    /// <summary>
+    /// Where the worker runs. Passed as the conversation's fallback working directory.
+    /// </summary>
+    [JsonPropertyName("workingDirectory")]
+    public string WorkingDirectory { get; set; } = string.Empty;
+
+    /// <summary>Optional project association, for grouping in the UI.</summary>
+    [JsonPropertyName("projectId")]
+    public string? ProjectId { get; set; }
+
+    /// <summary>
+    /// Queue order. Lower runs first. Contiguous within the queued set, renumbered on
+    /// reorder - see <c>DirectorGoalService.ReprioritiseAsync</c>.
+    /// </summary>
+    [JsonPropertyName("position")]
+    public int Position { get; set; }
+
+    [JsonPropertyName("status")]
+    public DirectorGoalStatus Status { get; set; } = DirectorGoalStatus.Queued;
+
+    /// <summary>
+    /// The conversation this goal's worker runs in - a stateId, so the session is an
+    /// ordinary chat session that can be opened and read like any other. Assigned when
+    /// the goal is first dispatched and kept afterwards, so a finished goal can still
+    /// be opened to see what the worker actually did.
+    /// </summary>
+    [JsonPropertyName("workerStateId")]
+    public string? WorkerStateId { get; set; }
+
+    /// <summary>
+    /// The worker's most recent one-line status ("Running read…", "Finished bash").
+    /// Overwritten constantly while running; it is a progress indicator, not a log.
+    /// </summary>
+    [JsonPropertyName("lastStatus")]
+    public string? LastStatus { get; set; }
+
+    /// <summary>The worker's closing summary, for "what did it do?".</summary>
+    [JsonPropertyName("outcome")]
+    public string? Outcome { get; set; }
+
+    /// <summary>
+    /// What the worker needs answered while <see cref="DirectorGoalStatus.Blocked"/>.
+    /// The Director asks this in its own words rather than reading it aloud.
+    /// </summary>
+    [JsonPropertyName("blockedQuestion")]
+    public string? BlockedQuestion { get; set; }
+
+    /// <summary>
+    /// The human's answer to <see cref="BlockedQuestion"/>, waiting to be handed to the
+    /// worker. Included in the brief on the next dispatch and cleared once delivered -
+    /// otherwise the worker would be told the answer again every time it restarted.
+    /// </summary>
+    [JsonPropertyName("pendingAnswer")]
+    public string? PendingAnswer { get; set; }
+
+    [JsonPropertyName("createdAt")]
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    [JsonPropertyName("startedAt")]
+    public DateTime? StartedAt { get; set; }
+
+    [JsonPropertyName("finishedAt")]
+    public DateTime? FinishedAt { get; set; }
+
+    /// <summary>True for the statuses that mean the goal will not run again.</summary>
+    [JsonIgnore]
+    public bool IsTerminal =>
+        Status == DirectorGoalStatus.Done ||
+        Status == DirectorGoalStatus.Failed ||
+        Status == DirectorGoalStatus.Cancelled;
+
+    /// <summary>
+    /// How long the worker ran, or has been running. Null before dispatch. Spoken as
+    /// "took about four minutes", so callers should round it.
+    /// </summary>
+    [JsonIgnore]
+    public TimeSpan? Elapsed
+    {
+        get
+        {
+            if (StartedAt == null)
+            {
+                return null;
+            }
+
+            return (FinishedAt ?? DateTime.UtcNow) - StartedAt.Value;
+        }
+    }
+}

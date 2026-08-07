@@ -1,4 +1,4 @@
-﻿using Automaton.Core.Interfaces;
+using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Streaming;
 
@@ -21,6 +21,7 @@ public interface IRemoteConversationService
         Action<string>? onTextDelta = null,
         Action<RemoteConversationStreamEvent>? onStreamEvent = null,
         Func<PermissionRequest, Task>? askPermission = null,
+        Func<QuestionRequest, Task<QuestionResponse>>? askQuestion = null,
         string? calendarTaskId = null,
         RawStreamRecorder? rawStreamRecorder = null,
         CancellationToken cancellationToken = default);

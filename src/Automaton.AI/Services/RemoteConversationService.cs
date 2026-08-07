@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
@@ -75,6 +75,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         Action<string>? onTextDelta = null,
         Action<RemoteConversationStreamEvent>? onStreamEvent = null,
         Func<PermissionRequest, Task>? askPermission = null,
+        Func<QuestionRequest, Task<QuestionResponse>>? askQuestion = null,
         string? calendarTaskId = null,
         RawStreamRecorder? rawStreamRecorder = null,
         CancellationToken cancellationToken = default)
@@ -121,7 +122,12 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // Capture the registered callbacks at this point in time.
         // They may be null (no UI registered) or set to interactive handlers.
         var effectiveAskPermission = askPermission ?? this.AskPermissionCallback;
-        var askQuestion = this.AskQuestionCallback;
+
+        // Per-call override, same shape as askPermission above. The Director's workers
+        // need their questions routed to the Director rather than to a chat dialog the
+        // human is not looking at, and the service-level callback is shared by every
+        // conversation so it cannot tell them apart.
+        var effectiveAskQuestion = askQuestion ?? this.AskQuestionCallback;
         var uiMessage = this.UIMessageCallback;
 
         var toolContext = new ToolContext
@@ -158,7 +164,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                     $"Permission denied for '{request.Permission}'. The conversation is in ASK mode. " +
                     "Click the 'Perm: ASK' button in Chat Controls to switch to FULL mode and allow tool execution.");
             },
-            AskQuestionCallback = askQuestion,
+            AskQuestionCallback = effectiveAskQuestion,
             UIMessageCallback = uiMessage ?? (_ => { })
         };
 

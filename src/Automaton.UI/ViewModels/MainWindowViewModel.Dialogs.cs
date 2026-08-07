@@ -26,7 +26,22 @@ public partial class MainWindowViewModel
 
         private void ToggleVoiceRecognition()
         {
-            _voiceRecognitionService?.Toggle();
+            // The Voice Director takes the microphone when it is switched on, which
+            // revokes this lease. Re-acquire on demand rather than assuming the one
+            // taken at startup is still ours.
+            if (_voiceRecognitionService is not { IsValid: true })
+            {
+                _voiceRecognitionService = AcquireComposerMicrophone();
+            }
+
+            if (_voiceRecognitionService == null)
+            {
+                AutomatonDebug.LogWarning(
+                    $"[MainWindowViewModel] Dictation unavailable - microphone held by {MicrophoneArbiter.Instance.CurrentOwner}");
+                return;
+            }
+
+            _voiceRecognitionService.Toggle();
         }
 
         private void RaiseQuestionDialogStateChanged()
@@ -212,7 +227,19 @@ public partial class MainWindowViewModel
             try
             {
                 IsTtsSpeaking = true;
-                await _textToSpeechService.SpeakAsync(text);
+
+                // Through the half-duplex speaker, so the microphone is closed for the
+                // duration and the app does not dictate its own voice back into the
+                // composer. Falls back to speaking directly if the speaker could not
+                // be built.
+                if (_halfDuplexSpeaker != null)
+                {
+                    await _halfDuplexSpeaker.SpeakAsync(text);
+                }
+                else
+                {
+                    await _textToSpeechService.SpeakAsync(text);
+                }
             }
             catch (Exception ex)
             {

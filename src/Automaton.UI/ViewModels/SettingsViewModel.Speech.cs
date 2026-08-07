@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -35,7 +35,6 @@ public partial class SettingsViewModel : ViewModelBase
                 ?? AvailableTtsProviders.First();
 
             SelectedTtsProvider = providerToSelect;
-            TtsApiKey = _appSettings.TextToSpeechApiKey ?? string.Empty;
             TtsVolume = _appSettings.TtsVolume;
             TtsRate = _appSettings.TtsRate;
         });
@@ -46,20 +45,12 @@ public partial class SettingsViewModel : ViewModelBase
         if (value != null)
         {
             MarkSettingsChanged();
-            
-            // Notify UI about visibility changes
-            OnPropertyChanged(nameof(SelectedTtsProviderRequiresApiKey));
-            
+
             // Create the appropriate TTS service
             TextToSpeechServiceFactory.SetProvider(value.Provider);
             TextToSpeechChanged?.Invoke(this, EventArgs.Empty);
             AutomatonDebug.Log($"[SettingsViewModel] TTS provider changed to: {value.Name}");
         }
-    }
-    
-    partial void OnTtsApiKeyChanged(string value)
-    {
-        MarkSettingsChanged();
     }
     
     partial void OnTtsVolumeChanged(float value)
@@ -88,7 +79,6 @@ public partial class SettingsViewModel : ViewModelBase
                 ?? AvailableSttProviders.First();
 
             SelectedSttProvider = providerToSelect;
-            SttApiKey = _appSettings.SpeechToTextApiKey ?? string.Empty;
 
             WhisperServerUrl = string.IsNullOrWhiteSpace(_appSettings.WhisperServerUrl)
                 ? WhisperOptions.DefaultServerUrl
@@ -142,69 +132,14 @@ public partial class SettingsViewModel : ViewModelBase
         if (value != null)
         {
             MarkSettingsChanged();
-            
-            // Notify UI about visibility changes
-            OnPropertyChanged(nameof(SelectedSttProviderRequiresApiKey));
-            OnPropertyChanged(nameof(SelectedSttProviderRequiresDownload));
+
             OnPropertyChanged(nameof(ShowWhisperSettings));
-            OnPropertyChanged(nameof(SelectedSttModelDownloaded));
-            OnPropertyChanged(nameof(ShowDownloadButton));
-            OnPropertyChanged(nameof(ShowModelDownloaded));
+
             
             // Create the appropriate voice service
             VoiceRecognitionServiceFactory.SetProvider(value.Provider);
             AutomatonDebug.Log($"[SettingsViewModel] STT provider changed to: {value.Name}");
         }
-    }
-
-    partial void OnSttApiKeyChanged(string value)
-    {
-        MarkSettingsChanged();
-    }
-
-
-    [RelayCommand]
-    private async Task DownloadSttModelAsync()
-    {
-        if (SelectedSttProvider == null || !SelectedSttProvider.RequiresDownload) return;
-        
-        // Create and show the download dialog
-        var dialogVm = new DownloadDialogViewModel(_modelDownloadService);
-        dialogVm.Initialize(SelectedSttProvider);
-        dialogVm.CloseRequested += OnDownloadDialogCloseRequested;
-        dialogVm.DownloadCompleted += OnDownloadDialogCompleted;
-        
-        DownloadDialogViewModel = dialogVm;
-        ShowDownloadDialog = true;
-        
-        // Start the download
-        await _modelDownloadService.DownloadModelAsync(SelectedSttProvider);
-    }
-    
-    private void OnDownloadDialogCloseRequested(object? sender, EventArgs e)
-    {
-        ShowDownloadDialog = false;
-        if (DownloadDialogViewModel != null)
-        {
-            DownloadDialogViewModel.CloseRequested -= OnDownloadDialogCloseRequested;
-            DownloadDialogViewModel.DownloadCompleted -= OnDownloadDialogCompleted;
-            DownloadDialogViewModel = null;
-        }
-        RefreshDownloadState();
-    }
-    
-    private void OnDownloadDialogCompleted(object? sender, EventArgs e)
-    {
-        // Keep dialog open to show completion status
-        RefreshDownloadState();
-    }
-    
-    private void RefreshDownloadState()
-    {
-        OnPropertyChanged(nameof(SelectedSttModelDownloaded));
-        OnPropertyChanged(nameof(ShowDownloadButton));
-        OnPropertyChanged(nameof(ShowModelDownloaded));
-        OnPropertyChanged(nameof(IsModelDownloading));
     }
 
     partial void OnSelectedMicrophoneDeviceChanged(MicrophoneDevice? value)
@@ -222,7 +157,10 @@ public partial class SettingsViewModel : ViewModelBase
         return RunSettingsStep("[SETTINGS]->[AUDIO]->[MICROPHONE]->[LOADING]", "Load microphone devices", () =>
         {
             MicrophoneDevices.Clear();
-            var voiceService = VoiceRecognitionServiceFactory.Create();
+
+            // Asks the shared device owner rather than constructing a throwaway
+            // recognition service just to read the device list off it.
+            var devices = MicrophoneArbiter.Instance.AvailableDevices;
 
             MicrophoneDevices.Add(new MicrophoneDevice
             {
@@ -230,7 +168,7 @@ public partial class SettingsViewModel : ViewModelBase
                 Name = "Default Microphone"
             });
 
-            foreach (var device in voiceService.AvailableDevices)
+            foreach (var device in devices)
             {
                 if (device.Id != "default" && !MicrophoneDevices.Any(d => d.Id == device.Id))
                 {

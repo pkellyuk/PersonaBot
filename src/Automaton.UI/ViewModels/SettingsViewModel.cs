@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -243,9 +243,6 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private SpeechToTextProviderInfo? _selectedSttProvider;
 
-    [ObservableProperty]
-    private string _sttApiKey = string.Empty;
-
     // Whisper (local whisper-server) settings
     [ObservableProperty]
     private string _whisperServerUrl = WhisperOptions.DefaultServerUrl;
@@ -273,16 +270,9 @@ public partial class SettingsViewModel : ViewModelBase
 
     public ObservableCollection<SpeechToTextProviderInfo> AvailableSttProviders { get; } = new();
 
-    // Helper properties for UI visibility
-    public bool SelectedSttProviderRequiresApiKey => SelectedSttProvider?.RequiresApiKey ?? false;
-    public bool SelectedSttProviderRequiresDownload => SelectedSttProvider?.RequiresDownload ?? false;
-    
     // TTS Provider settings
     [ObservableProperty]
     private TextToSpeechProviderInfo? _selectedTtsProvider;
-
-    [ObservableProperty]
-    private string _ttsApiKey = string.Empty;
 
     [ObservableProperty]
     private float _ttsVolume = 1.0f;
@@ -292,36 +282,8 @@ public partial class SettingsViewModel : ViewModelBase
 
     public ObservableCollection<TextToSpeechProviderInfo> AvailableTtsProviders { get; } = new();
 
-    // Helper properties for TTS UI visibility
-    public bool SelectedTtsProviderRequiresApiKey => SelectedTtsProvider?.RequiresApiKey ?? false;
-    
     // Event to notify when TTS settings change
     public event EventHandler? TextToSpeechChanged;
-    
-    // Model download service for offline providers
-    private readonly ModelDownloadService _modelDownloadService = new();
-    public ModelDownloadService ModelDownloadService => _modelDownloadService;
-    
-    // Download dialog state
-    [ObservableProperty]
-    private bool _showDownloadDialog;
-    
-    [ObservableProperty]
-    private DownloadDialogViewModel? _downloadDialogViewModel;
-    
-    // Helper property for download status
-    public bool SelectedSttModelDownloaded => SelectedSttProvider != null &&
-        ModelDownloadService.IsModelDownloaded(SelectedSttProvider.Provider);
-
-    // Expose IsDownloading from the download service for binding
-    public bool IsModelDownloading => _modelDownloadService.IsDownloading;
-
-    // Show download button when provider requires download and not currently downloading
-    public bool ShowDownloadButton => SelectedSttProviderRequiresDownload &&
-        !_modelDownloadService.IsDownloading;
-    
-    public bool ShowModelDownloaded => SelectedSttProviderRequiresDownload && 
-        SelectedSttModelDownloaded && !_modelDownloadService.IsDownloading;
 
     public ObservableCollection<ProviderItem> Providers { get; } = new();
     public ObservableCollection<RoleItem> Roles { get; } = new();

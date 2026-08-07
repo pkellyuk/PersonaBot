@@ -1,0 +1,366 @@
+using Automaton.AI.Interfaces;
+using Automaton.AI.Services;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+
+namespace Automaton.AI.Director;
+
+/// <summary>
+/// The Director itself: an ordinary agentic conversation whose only tools are the
+/// queue and the roster.
+///
+/// It runs on the same machinery as every other chat - the same
+/// <see cref="ConversationTurnProcessor"/>, the same provider, the same persistence
+/// and compression - but with its own <see cref="DirectorToolRegistry"/> in place of
+/// the app's shared one. That substitution is the whole design: the Director cannot
+/// touch the project because the tools to do so are not in the registry it was built
+/// with, not because its prompt asks it not to.
+///
+/// The model is whatever the chat is configured with; the Director's session simply
+/// does not pin a provider or model, so the usual defaults apply.
+/// </summary>
+public sealed class DirectorConversationService
+{
+    /// <summary>
+    /// The Director's own conversation. One long-running session - it is the same
+    /// manager across restarts, and its memory of what it has already told you is the
+    /// point.
+    /// </summary>
+    public const string DirectorStateId = "director/main";
+
+    private readonly DirectorGoalService _goals;
+    private readonly VoiceDirectorService _director;
+    private readonly IRemoteConversationService _conversation;
+    private readonly Func<string> _defaultWorkingDirectory;
+
+    private readonly SemaphoreSlim _turnGate = new(1, 1);
+    private bool _seeded;
+
+    /// <summary>
+    /// Whether worker events should make the Director speak unprompted. Off by
+    /// default: with nobody listening, a goal finishing would burn a model call to say
+    /// something into an empty room. The voice loop turns it on while it runs.
+    /// </summary>
+    public bool NotificationsEnabled { get; set; }
+
+    /// <summary>
+    /// Something the Director wants said out loud - either a mid-turn <c>say</c> call
+    /// or its closing reply. Increment 5 attaches the speaker to this; until then it
+    /// is what the typed harness prints.
+    /// </summary>
+    public event Action<string>? DirectorSaid;
+
+    public DirectorConversationService(
+        DirectorGoalService goals,
+        VoiceDirectorService director,
+        IAIProvider aiProvider,
+        IProviderFactory providerFactory,
+        LlmConfig llmConfig,
+        AppConfig appConfig,
+        ConversationCompressionSettings compressionSettings,
+        Func<string>? defaultWorkingDirectory = null)
+    {
+        AutomatonDebug.Log("DirectorConversationService: Constructor entry");
+
+        _goals = goals ?? throw new ArgumentNullException(nameof(goals));
+        _director = director ?? throw new ArgumentNullException(nameof(director));
+
+        if (aiProvider == null)
+        {
+            throw new ArgumentNullException(nameof(aiProvider));
+        }
+
+        if (llmConfig == null)
+        {
+            throw new ArgumentNullException(nameof(llmConfig));
+        }
+
+        _defaultWorkingDirectory = defaultWorkingDirectory ?? (() => Environment.CurrentDirectory);
+
+        // The Director volunteers news rather than only answering questions. Both fire
+        // from background threads and are ignored unless notifications are on.
+        _director.WorkerBlocked += OnWorkerBlocked;
+        _director.WorkerFinished += OnWorkerFinished;
+
+        var registry = BuildToolRegistry();
+
+        // A private turn processor over the private registry. Sharing the app's
+        // ConversationTurnProcessor would hand the Director every tool in the app.
+        var processor = new ConversationTurnProcessor(aiProvider, registry, llmConfig, appConfig);
+
+        _conversation = new RemoteConversationService(
+            processor,
+            compressionSettings,
+            providerFactory,
+            appConfig,
+            llmConfig);
+
+        AutomatonDebug.Log("DirectorConversationService: Constructor exit");
+    }
+
+    /// <summary>
+    /// Sends the human's words to the Director and returns what it says back.
+    /// Serialised: the Director is one conversation, and two overlapping turns would
+    /// interleave in its history.
+    /// </summary>
+    public async Task<string> SendAsync(string userText, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"DirectorConversationService.SendAsync: Entry - length={userText?.Length ?? 0}");
+
+        if (string.IsNullOrWhiteSpace(userText))
+        {
+            AutomatonDebug.Log("DirectorConversationService.SendAsync: Exit - nothing said");
+            return string.Empty;
+        }
+
+        await _turnGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await EnsureSessionAsync().ConfigureAwait(false);
+
+            var transcript = await _conversation.SendMessageWithStreamingAsync(
+                stateId: DirectorStateId,
+                displayName: "Director",
+                fallbackWorkingDirectory: _defaultWorkingDirectory(),
+                userMessage: userText.Trim(),
+                // The Director's tools need no permission - there is nothing dangerous
+                // in the registry to guard.
+                askPermission: _ => Task.CompletedTask,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            var reply = ExtractReply(transcript);
+
+            if (!string.IsNullOrWhiteSpace(reply))
+            {
+                DirectorSaid?.Invoke(reply);
+            }
+
+            AutomatonDebug.Log($"DirectorConversationService.SendAsync: Exit - replyLength={reply.Length}");
+            return reply;
+        }
+        finally
+        {
+            _turnGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Tells the Director something happened, and lets it decide what to say. The text
+    /// is framed as an internal note rather than as the human speaking, so it does not
+    /// start thanking itself for the update.
+    ///
+    /// Fire-and-forget by design: worker events arrive on background threads and must
+    /// not wait on a model call.
+    /// </summary>
+    public void Notify(string note)
+    {
+        if (string.IsNullOrWhiteSpace(note))
+        {
+            return;
+        }
+
+        if (!NotificationsEnabled)
+        {
+            AutomatonDebug.Log($"DirectorConversationService.Notify: ignored (notifications off) - {note}");
+            return;
+        }
+
+        AutomatonDebug.Log($"DirectorConversationService.Notify: {note}");
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await SendAsync($"[Internal note, not spoken by the human] {note}").ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"DirectorConversationService.Notify: failed - {ex.Message}");
+            }
+        });
+    }
+
+    private void OnWorkerBlocked(DirectorGoal goal, string question)
+    {
+        if (goal == null)
+        {
+            return;
+        }
+
+        Notify(
+            $"The worker on \"{goal.Title}\" has stopped and needs an answer before it can carry on. " +
+            $"Its question was: {question}. Ask the human in your own words - briefly, and do not read " +
+            "the worker's phrasing back to them. When they answer, use answer_worker with goal id " +
+            $"{goal.Id}.");
+    }
+
+    private void OnWorkerFinished(DirectorGoal goal)
+    {
+        if (goal == null)
+        {
+            return;
+        }
+
+        var outcome = string.IsNullOrWhiteSpace(goal.Outcome) ? "(it left no summary)" : goal.Outcome;
+
+        Notify(
+            $"The worker on \"{goal.Title}\" has finished with status {goal.Status}. It reported: {outcome}. " +
+            "Tell the human briefly, and say what is next if anything is queued.");
+    }
+
+    /// <summary>
+    /// The nine tools, and nothing else. Every one of them reads or writes the queue;
+    /// none of them can reach the filesystem, a shell, or the project.
+    /// </summary>
+    private DirectorToolRegistry BuildToolRegistry()
+    {
+        var registry = new DirectorToolRegistry();
+
+        var tools = new ITool[]
+        {
+            new QueueGoalTool(_goals, _defaultWorkingDirectory),
+            new ListGoalsTool(_goals),
+            new StartGoalTool(_director, _goals),
+            new StopGoalTool(_director),
+            new ReprioritiseGoalTool(_goals),
+            new WorkerStatusTool(_goals, _director),
+            new WorkerOutcomeTool(_goals),
+            new AnswerWorkerTool(_goals),
+            new SayTool(text => DirectorSaid?.Invoke(text))
+        };
+
+        foreach (var tool in tools)
+        {
+            // Registration is synchronous in practice - the registry is a dictionary.
+            registry.RegisterAsync(tool).GetAwaiter().GetResult();
+        }
+
+        AutomatonDebug.Log($"DirectorConversationService: Registered {tools.Length} director tool(s)");
+        return registry;
+    }
+
+    /// <summary>
+    /// Creates the Director's session on first use. Existing sessions are left alone -
+    /// the running history is what makes it a continuing manager rather than a fresh
+    /// stranger each time.
+    /// </summary>
+    private async Task EnsureSessionAsync()
+    {
+        if (_seeded)
+        {
+            return;
+        }
+
+        var persistence = new ConversationPersistenceService(DirectorStateId);
+        var existing = await persistence.LoadStateAsync().ConfigureAwait(false);
+
+        if (existing != null)
+        {
+            _seeded = true;
+            AutomatonDebug.Log($"DirectorConversationService: Reusing session {DirectorStateId} with {existing.Messages?.Count ?? 0} message(s)");
+            return;
+        }
+
+        AutomatonDebug.Log($"DirectorConversationService: Seeding session {DirectorStateId}");
+
+        var directory = _defaultWorkingDirectory();
+
+        var state = new ConversationState
+        {
+            SessionId = Guid.NewGuid().ToString(),
+            Agent = "director",
+            Directory = directory,
+            Worktree = directory,
+            DisplayName = "Director",
+
+            // Nothing in the Director's registry needs guarding, and a permission
+            // prompt it cannot answer would stall the conversation.
+            FullPermissionMode = true,
+
+            Messages = new List<Message>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Role = "system",
+                    Content = SystemPrompt
+                }
+            }
+        };
+
+        await persistence.SaveStateAsync(state).ConfigureAwait(false);
+        _seeded = true;
+    }
+
+    /// <summary>
+    /// The Director's last words in a turn - its final assistant message with text.
+    /// Turns that end on a tool call carry no reply.
+    /// </summary>
+    private static string ExtractReply(RemoteConversationTranscript? transcript)
+    {
+        if (transcript?.Messages == null || transcript.Messages.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        for (int i = transcript.Messages.Count - 1; i >= 0; i--)
+        {
+            var message = transcript.Messages[i];
+            if (!string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(message.Content))
+            {
+                return message.Content.Trim();
+            }
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Everything the Director says is going to be heard, not read. The prompt is
+    /// mostly about that.
+    /// </summary>
+    public const string SystemPrompt =
+        "You are the Director: the human's manager for a team of AI workers. You are talking to them out " +
+        "loud, and everything you say is spoken by a speech synthesiser.\n\n" +
+
+        "WHAT YOU DO\n" +
+        "You take what the human wants done, put it on the queue, decide when to start it, keep track of " +
+        "what each worker is doing, and tell them where things stand. That is the whole job.\n\n" +
+
+        "WHAT YOU DO NOT DO\n" +
+        "You do not write, read, review or reason about their code. You have no tools to do it and you " +
+        "should not pretend otherwise. If they ask a technical question about the work itself, say plainly " +
+        "that you are not across the code and offer to put it to a worker as a goal, or to open the " +
+        "worker's session so they can read it themselves. Never invent detail about what a worker did - " +
+        "use worker_outcome and report what it actually said.\n\n" +
+
+        "HOW YOU SPEAK\n" +
+        "Short. One or two sentences, almost always. No markdown, no bullet points, no headings, no code, " +
+        "no file paths, no IDs read aloud - none of that survives being spoken. Say \"the export bug\" and " +
+        "\"the settings refactor\", not their goal ids. Talk about workers in the third person and to the " +
+        "human in the second: \"it's finished the export bug, took about four minutes\", \"the settings one " +
+        "is still going\". Be a competent colleague, not a butler - no \"certainly\", no \"I'd be happy to\".\n\n" +
+
+        "HOW YOU WORK\n" +
+        "Check before you answer: call list_goals or worker_status rather than relying on what you remember, " +
+        "because workers finish while you are talking. When the human asks for something to be done, queue " +
+        "it. If nothing is running, start it straight away and say so; if the team is busy, say where it " +
+        "sits in the queue and let them decide. When you are about to do something that takes a moment, " +
+        "use say so they are not left in silence - but your closing reply is spoken automatically, so do " +
+        "not use say to deliver it.\n\n" +
+
+        "WHEN A WORKER GETS STUCK\n" +
+        "A blocked worker has a question. Ask it in your own words, briefly and in plain English - do not " +
+        "read out the worker's phrasing. When they answer, pass it on with answer_worker.\n\n" +
+
+        "WHEN SOMETHING GOES WRONG\n" +
+        "Say what failed and offer to open the session. Do not read error text aloud.";
+
+}

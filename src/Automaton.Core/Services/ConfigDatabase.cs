@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
@@ -65,6 +65,7 @@ public sealed class ConfigDatabase : IDisposable
         CreateTables(connection);
         EnsureConversationSchema(connection);
         EnsureCalendarWatchColumns(connection);
+        EnsureDirectorGoalColumns(connection);
         AutomatonDebug.Log($"ConfigDatabase: Constructor exit - DatabasePath={DatabasePath}");
     }
 
@@ -315,6 +316,27 @@ public sealed class ConfigDatabase : IDisposable
             CREATE INDEX IF NOT EXISTS idx_inbox_status  ON Inbox(Status);
             CREATE INDEX IF NOT EXISTS idx_inbox_created ON Inbox(CreatedAt);
 
+            CREATE TABLE IF NOT EXISTS DirectorGoals (
+                Id               TEXT PRIMARY KEY,
+                Title            TEXT NOT NULL,
+                Detail           TEXT,
+                WorkingDirectory TEXT NOT NULL,
+                ProjectId        TEXT,
+                Position         INTEGER NOT NULL DEFAULT 0,
+                Status           TEXT NOT NULL DEFAULT 'Queued',
+                WorkerStateId    TEXT,
+                LastStatus       TEXT,
+                Outcome          TEXT,
+                BlockedQuestion  TEXT,
+                PendingAnswer    TEXT,
+                CreatedAt        TEXT NOT NULL,
+                StartedAt        TEXT,
+                FinishedAt       TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_director_goals_status   ON DirectorGoals(Status);
+            CREATE INDEX IF NOT EXISTS idx_director_goals_position ON DirectorGoals(Position);
+
             CREATE TABLE IF NOT EXISTS CalendarTaskOccurrences (
                 TaskId         TEXT NOT NULL,
                 OccurrenceDate TEXT NOT NULL,
@@ -366,7 +388,11 @@ public sealed class ConfigDatabase : IDisposable
             // from `remember(source="chats")` results. Dream chats accumulate dream-prompt
             // injections, dream tool calls, and mirror-write traffic — none of which is
             // meaningful conversation content for future curation. Set once, never cleared.
-            ("ExcludeFromDream", "INTEGER NOT NULL DEFAULT 0")
+            ("ExcludeFromDream", "INTEGER NOT NULL DEFAULT 0"),
+            // Auto-approve tool permissions for this conversation. Previously only ever
+            // reached the State JSON blob, which LoadStateAsync does not read once the
+            // normalized row exists - so it silently reverted to ASK on every load.
+            ("FullPermissionMode", "INTEGER NOT NULL DEFAULT 0")
         };
 
         foreach (var (name, definition) in columnsToAdd)
@@ -403,6 +429,54 @@ public sealed class ConfigDatabase : IDisposable
 
         EnsureThreadsDreamColumn(connection);
         EnsureDreamSchema(connection);
+    }
+
+    /// <summary>
+    /// Adds DirectorGoals columns introduced after the table first shipped.
+    /// CREATE TABLE IF NOT EXISTS is a no-op once the table exists, so a column added
+    /// to that statement never reaches an install that already ran an earlier build -
+    /// every insert then fails on the missing column.
+    /// </summary>
+    private static void EnsureDirectorGoalColumns(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("ConfigDatabase.EnsureDirectorGoalColumns: Entry");
+
+        var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA table_info(DirectorGoals);";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                existingColumns.Add(reader.GetString(1));
+            }
+        }
+
+        if (existingColumns.Count == 0)
+        {
+            AutomatonDebug.Log("ConfigDatabase.EnsureDirectorGoalColumns: Exit - table does not exist yet");
+            return;
+        }
+
+        var columnsToAdd = new (string Name, string Definition)[]
+        {
+            ("PendingAnswer", "TEXT")
+        };
+
+        foreach (var (name, definition) in columnsToAdd)
+        {
+            if (existingColumns.Contains(name))
+            {
+                continue;
+            }
+
+            using var alterCommand = connection.CreateCommand();
+            alterCommand.CommandText = $"ALTER TABLE DirectorGoals ADD COLUMN {name} {definition};";
+            alterCommand.ExecuteNonQuery();
+            AutomatonDebug.Log($"ConfigDatabase.EnsureDirectorGoalColumns: Added column {name}");
+        }
+
+        AutomatonDebug.Log("ConfigDatabase.EnsureDirectorGoalColumns: Exit");
     }
 
     private static void EnsureCalendarWatchColumns(SqliteConnection connection)
@@ -992,7 +1066,7 @@ public sealed class ConfigDatabase : IDisposable
         bool useRolesEnabled, bool showThinkingEnabled, bool showToolCallsEnabled,
         bool collapseThinkingEnabled, bool collapseToolCallsEnabled,
         string? selectedProviderKey, string? selectedModelId, string? compressionSettingsJson,
-        string? projectId, string? threadId, long revision)
+        string? projectId, string? threadId, long revision, bool fullPermissionMode)
     {
         Execute(@"
             UPDATE ConversationState
@@ -1011,6 +1085,7 @@ public sealed class ConfigDatabase : IDisposable
                 ProjectId = @ProjectId,
                 ThreadId = @ThreadId,
                 Revision = @Revision,
+                FullPermissionMode = @FullPermissionMode,
                 UpdatedAt = @UpdatedAt
             WHERE Id = @StateId",
             new SqliteParameter("@StateId", stateId),
@@ -1029,6 +1104,7 @@ public sealed class ConfigDatabase : IDisposable
             new SqliteParameter("@ProjectId", projectId ?? (object)DBNull.Value),
             new SqliteParameter("@ThreadId", threadId ?? (object)DBNull.Value),
             new SqliteParameter("@Revision", revision),
+            new SqliteParameter("@FullPermissionMode", fullPermissionMode ? 1 : 0),
             new SqliteParameter("@UpdatedAt", DateTime.UtcNow.ToString("O")));
     }
 
@@ -1180,7 +1256,8 @@ public sealed class ConfigDatabase : IDisposable
             SELECT Id, ProjectId, ThreadId, SessionId, Agent, Directory, Worktree,
                    UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
                    CollapseThinkingEnabled, CollapseToolCallsEnabled,
-                   SelectedProviderKey, SelectedModelId, CompressionSettings, Revision, UpdatedAt
+                   SelectedProviderKey, SelectedModelId, CompressionSettings, Revision,
+                   FullPermissionMode, UpdatedAt
             FROM ConversationState
             WHERE Id = @Id",
             new SqliteParameter("@Id", stateId)).FirstOrDefault();
@@ -1219,6 +1296,10 @@ public sealed class ConfigDatabase : IDisposable
             var revision = root.TryGetProperty("revision", out var revisionProp) && revisionProp.TryGetInt64(out var parsedRevision)
                 ? parsedRevision
                 : 0L;
+            // The JSON blob is where this value survived while there was no column for
+            // it, so migrating a legacy row is the one chance to recover it.
+            var fullPermissionMode = root.TryGetProperty("fullPermissionMode", out var permProp)
+                && permProp.ValueKind == System.Text.Json.JsonValueKind.True;
 
             var messages = new List<Dictionary<string, object?>>();
             if (root.TryGetProperty("messages", out var msgsProp) && msgsProp.ValueKind == System.Text.Json.JsonValueKind.Array)
@@ -1239,7 +1320,7 @@ public sealed class ConfigDatabase : IDisposable
             UpdateConversationStateMetadata(
                 stateId, sessionId, agent, directory, worktree,
                 useRoles, showThinking, showTools, collapseThinking, collapseTools,
-                providerKey, modelId, compressionSettings, null, null, revision);
+                providerKey, modelId, compressionSettings, null, null, revision, fullPermissionMode);
 
             if (messages.Count > 0)
             {

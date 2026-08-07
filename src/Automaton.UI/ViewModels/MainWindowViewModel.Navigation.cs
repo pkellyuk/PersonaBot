@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -188,25 +188,48 @@ public partial class MainWindowViewModel
                 AutoSubmitSilenceMs = settings.WhisperAutoSubmitSilenceMs
             });
 
-            _voiceRecognitionService = VoiceRecognitionServiceFactory.Create();
-            _voiceRecognitionService.TextRecognized += OnVoiceTextRecognized;
-            _voiceRecognitionService.ListeningStateChanged += OnVoiceListeningStateChanged;
-            _voiceRecognitionService.AudioLevelChanged += OnVoiceAudioLevelChanged;
-            _voiceRecognitionService.VoiceStatusChanged += OnVoiceStatusChanged;
-            _voiceRecognitionService.SpeechEndedAfterSilence += OnSpeechEndedAfterSilence;
-
-            if (_voiceRecognitionService != null && !string.IsNullOrEmpty(settings.MicrophoneDeviceId))
-            {
-                _voiceRecognitionService.SelectedDeviceId = settings.MicrophoneDeviceId;
-                AutomatonDebug.Log($"[MainWindowViewModel] Applied saved microphone device: {settings.MicrophoneDeviceId}");
-            }
-
-            if (_voiceRecognitionService is Services.GoogleCloudRecognitionService googleService && !string.IsNullOrEmpty(settings.SpeechToTextApiKey))
-            {
-                googleService.SetApiKey(settings.SpeechToTextApiKey);
-            }
+            // The composer takes the microphone at startup and holds it until the
+            // Voice Director takes it. A denied lease means something else already owns
+            // the device - dictation is unavailable until it lets go.
+            _savedMicrophoneDeviceId = settings.MicrophoneDeviceId;
+            _voiceRecognitionService = AcquireComposerMicrophone();
 
             InitializeTextToSpeechService(settings);
+        }
+
+        /// <summary>
+        /// Takes the microphone for the chat composer and wires the dictation handlers.
+        /// Returns null when another owner (the Voice Director) holds it.
+        ///
+        /// Called at startup and again whenever dictation is used after the Director
+        /// has handed the device back, because a revoked lease is inert and cannot
+        /// simply be reused.
+        /// </summary>
+        private MicrophoneLease? AcquireComposerMicrophone()
+        {
+            AutomatonDebug.Log("[MainWindowViewModel] AcquireComposerMicrophone - entry");
+
+            var lease = MicrophoneArbiter.Instance.TryAcquire(MicrophoneOwner.Composer);
+            if (lease == null)
+            {
+                AutomatonDebug.LogWarning($"[MainWindowViewModel] AcquireComposerMicrophone - exit, held by {MicrophoneArbiter.Instance.CurrentOwner}");
+                return null;
+            }
+
+            lease.TextRecognized += OnVoiceTextRecognized;
+            lease.ListeningStateChanged += OnVoiceListeningStateChanged;
+            lease.AudioLevelChanged += OnVoiceAudioLevelChanged;
+            lease.VoiceStatusChanged += OnVoiceStatusChanged;
+            lease.SpeechEndedAfterSilence += OnSpeechEndedAfterSilence;
+
+            if (!string.IsNullOrEmpty(_savedMicrophoneDeviceId))
+            {
+                lease.SelectedDeviceId = _savedMicrophoneDeviceId;
+                AutomatonDebug.Log($"[MainWindowViewModel] Applied saved microphone device: {_savedMicrophoneDeviceId}");
+            }
+
+            AutomatonDebug.Log("[MainWindowViewModel] AcquireComposerMicrophone - exit, granted");
+            return lease;
         }
 
         private async Task InitializeUiStateAsync()
@@ -579,6 +602,11 @@ public partial class MainWindowViewModel
                     InboxViewModel?.LoadAsync().FireAndForget();
                     StatusText = "Inbox";
                     break;
+                case "Director":
+                    InitializeDirector();
+                    DirectorViewModel?.LoadAsync().FireAndForget();
+                    StatusText = "Director";
+                    break;
                 case "FilesProject":
                     if (item.Project != null)
                     {
@@ -621,6 +649,51 @@ public partial class MainWindowViewModel
                     }
                     break;
             }
+        }
+
+        /// <summary>
+        /// Builds the Director's roster view on first use, and connects it to the voice
+        /// loop so the toggle, status line and transcript all reflect the same session.
+        /// </summary>
+        private void InitializeDirector()
+        {
+            if (DirectorViewModel != null)
+            {
+                return;
+            }
+
+            if (_serviceProvider == null)
+            {
+                AutomatonDebug.LogWarning("[MainWindowViewModel] InitializeDirector - no service provider");
+                return;
+            }
+
+            var goals = _serviceProvider.GetService<DirectorGoalService>();
+            var director = _serviceProvider.GetService<VoiceDirectorService>();
+
+            if (goals == null || director == null)
+            {
+                AutomatonDebug.LogWarning("[MainWindowViewModel] InitializeDirector - director services unavailable");
+                return;
+            }
+
+            var viewModel = new DirectorViewModel(goals, director, ToggleDirector);
+            viewModel.OpenWorkerSessionRequested += OnInboxOpenSourceRequested;
+            viewModel.IsDirectorActive = IsDirectorActive;
+            viewModel.DirectorStatusText = DirectorStatusText;
+
+            DirectorViewModel = viewModel;
+
+            // The loop may already be running - starting the Director does not require
+            // this view to have been opened first.
+            var loop = EnsureDirectorVoiceLoop();
+            if (loop != null)
+            {
+                loop.Heard += text => viewModel.AppendTranscript("You", text);
+                loop.Said += text => viewModel.AppendTranscript("Director", text);
+            }
+
+            viewModel.LoadAsync().FireAndForget();
         }
 
         private void InitializeInbox()

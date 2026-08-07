@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -489,7 +489,7 @@ public sealed class CalendarSchedulerService
                 fallbackWorkingDirectory: Environment.CurrentDirectory,
                 userMessage: userMessage,
                 onTextDelta: _ => Report("Writing response…"),
-                onStreamEvent: ev => Report(DescribeStreamEvent(ev)),
+                onStreamEvent: ev => Report(StreamEventDescriber.Describe(ev)),
                 askPermission: _ => Task.CompletedTask,
                 calendarTaskId: task.Id,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -498,30 +498,6 @@ public sealed class CalendarSchedulerService
         {
             TaskRunningChanged?.Invoke(task.Id, false);
         }
-    }
-
-    /// <summary>
-    /// Maps a streaming event to a short, human-readable status line for the calendar's task card.
-    /// </summary>
-    private static string DescribeStreamEvent(RemoteConversationStreamEvent ev)
-    {
-        if (ev == null)
-        {
-            return "Working…";
-        }
-
-        var tool = string.IsNullOrWhiteSpace(ev.ToolName) ? "tool" : ev.ToolName;
-        return ev.Kind switch
-        {
-            "tool_call_started" => $"Running {tool}…",
-            "tool_call_completed" => $"Finished {tool}",
-            "tool_call_failed" => $"{tool} failed",
-            "assistant_response_rejected" => "Response rejected",
-            "streaming_loop_aborted" => "Stopped a looping response",
-            "compaction_started" => "Compacting context…",
-            "compaction_completed" => "Context compacted",
-            _ => "Working…"
-        };
     }
 
     private async Task RunWatchAsync(CalendarTask watch, CancellationToken cancellationToken)

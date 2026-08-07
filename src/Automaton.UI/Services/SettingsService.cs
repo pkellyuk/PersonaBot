@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -17,9 +17,6 @@ public class AppSettings
 
     [JsonPropertyName("speechToTextProvider")]
     public SpeechToTextProvider? SpeechToTextProvider { get; set; }
-
-    [JsonPropertyName("speechToTextApiKey")]
-    public string? SpeechToTextApiKey { get; set; }
 
     // Whisper (local whisper-server) settings
     [JsonPropertyName("whisperServerUrl")]
@@ -55,9 +52,6 @@ public class AppSettings
     // TTS (Text-to-Speech) settings
     [JsonPropertyName("textToSpeechProvider")]
     public TextToSpeechProvider? TextToSpeechProvider { get; set; }
-
-    [JsonPropertyName("textToSpeechApiKey")]
-    public string? TextToSpeechApiKey { get; set; }
 
     [JsonPropertyName("ttsEnabled")]
     public bool TtsEnabled { get; set; } = true;

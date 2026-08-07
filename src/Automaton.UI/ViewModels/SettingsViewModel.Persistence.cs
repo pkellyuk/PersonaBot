@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -142,10 +142,11 @@ public partial class SettingsViewModel : ViewModelBase
             var appSettingsToSave = _settingsService.LoadSettings();
             appSettingsToSave.MicrophoneDeviceId = SelectedMicrophoneDeviceId;
             appSettingsToSave.SpeechToTextProvider = SelectedSttProvider?.Provider;
-            appSettingsToSave.SpeechToTextApiKey = string.IsNullOrWhiteSpace(SttApiKey) ? null : SttApiKey;
 
-            // Save Whisper tuning and push it to the factory so a newly created
-            // service picks it up without an app restart.
+            // Save Whisper tuning and push it to the factory, then rebuild the live
+            // service through the arbiter. Pushing options at the factory alone only
+            // affected services created afterwards - the one already capturing kept
+            // the options it was constructed with until the app restarted.
             appSettingsToSave.WhisperServerUrl = string.IsNullOrWhiteSpace(WhisperServerUrl) ? null : WhisperServerUrl;
             appSettingsToSave.WhisperVadSensitivity = Math.Clamp(WhisperVadSensitivity, 0.0, 1.0);
             appSettingsToSave.WhisperSilenceTimeoutMs = Math.Clamp(WhisperSilenceTimeoutMs, 200, 5000);
@@ -164,10 +165,12 @@ public partial class SettingsViewModel : ViewModelBase
                 AutoSubmitOnSilence = appSettingsToSave.WhisperAutoSubmitOnSilence,
                 AutoSubmitSilenceMs = appSettingsToSave.WhisperAutoSubmitSilenceMs
             });
-            
+
+            MicrophoneArbiter.Instance.ApplyFactorySettings();
+
+
             // Save TTS settings
             appSettingsToSave.TextToSpeechProvider = SelectedTtsProvider?.Provider;
-            appSettingsToSave.TextToSpeechApiKey = string.IsNullOrWhiteSpace(TtsApiKey) ? null : TtsApiKey;
             appSettingsToSave.TtsVolume = TtsVolume;
             appSettingsToSave.TtsRate = TtsRate;
             

@@ -1,4 +1,4 @@
-﻿<Window xmlns="https://github.com/avaloniaui"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="using:Avalonia.UI.Controls"
         xmlns:vm="using:Automaton.UI.ViewModels"
@@ -523,6 +523,16 @@
                             <ContentControl.ContentTemplate>
                                 <DataTemplate DataType="vm:CalendarViewModel">
                                     <views:CalendarView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <!-- Director View (the Voice Director's roster and transcript) -->
+                        <ContentControl Content="{Binding DirectorViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Director}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:DirectorViewModel">
+                                    <views:DirectorView />
                                 </DataTemplate>
                             </ContentControl.ContentTemplate>
                         </ContentControl>

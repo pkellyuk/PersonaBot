@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -99,6 +99,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private Timer? _providerReloadDebounceTimer;
     private readonly MenuItemModel _welcomeMenuItem;
     private readonly MenuItemModel _inboxMenuItem;
+    private readonly MenuItemModel _directorMenuItem;
     private readonly MenuItemModel _calendarMenuItem;
     private readonly MenuItemModel _projectsMenuItem;
     private readonly MenuItemModel _devicesMenuItem;
@@ -475,6 +476,10 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private InboxViewModel? _inboxViewModel;
 
+    // Director ViewModel (workspace-level, the Voice Director's roster and transcript)
+    [ObservableProperty]
+    private DirectorViewModel? _directorViewModel;
+
     // Files ViewModel (workspace-level)
     [ObservableProperty]
     private FilesViewModel? _filesViewModel;
@@ -496,8 +501,14 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private RemoteConversationViewModel? _remoteConversationViewModel;
 
-    // Voice Recognition
-    private IVoiceRecognitionService? _voiceRecognitionService;
+    // Voice Recognition. The composer holds a lease on the shared capture device
+    // rather than its own service instance, so the Voice Director can take the
+    // microphone from it cleanly instead of opening the same device a second time.
+    private MicrophoneLease? _voiceRecognitionService;
+
+    /// <summary>Saved device id, reapplied whenever the composer retakes the microphone.</summary>
+    private string? _savedMicrophoneDeviceId;
+
     private float _currentAudioLevel;
     private System.Threading.Timer? _audioLevelTimer;
     private readonly float[] _barLevels = new float[10]; // Individual levels for each bar
@@ -537,6 +548,13 @@ public partial class MainWindowViewModel : ViewModelBase
     public enum TtsModeType { Off, Raw, Summary }
 
     private ITextToSpeechService? _textToSpeechService;
+
+    /// <summary>
+    /// Wraps <see cref="_textToSpeechService"/> and closes the microphone while it
+    /// speaks. Null only if TTS failed to initialise.
+    /// </summary>
+    private HalfDuplexSpeaker? _halfDuplexSpeaker;
+
     private string? _pendingSummaryText;
 
     [ObservableProperty]
@@ -620,6 +638,9 @@ public partial class MainWindowViewModel : ViewModelBase
     public ICommand ToggleTtsModeTypeCommand { get; }
 
     public ICommand StopTtsCommand { get; }
+
+    /// <summary>Turns the Voice Director on and off. See MainWindowViewModel.Director.cs.</summary>
+    public ICommand ToggleDirectorCommand { get; }
 
     public ICommand StopScreenViewCommand { get; }
 
@@ -763,6 +784,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         _welcomeMenuItem = new MenuItemModel("Welcome", UiIcons.AppLogo, "Welcome");
         _inboxMenuItem = new MenuItemModel("Inbox", UiIcons.Inbox, "Inbox");
+        _directorMenuItem = new MenuItemModel("Director", UiIcons.Microphone, "Director");
         _calendarMenuItem = new MenuItemModel("Calendar", UiIcons.Calendar, "Calendar");
         _projectsMenuItem = new MenuItemModel("Projects", UiIcons.Projects, "Projects")
         {
@@ -775,6 +797,7 @@ public partial class MainWindowViewModel : ViewModelBase
         MenuItems =
         [
             _welcomeMenuItem,
+            _directorMenuItem,
             _inboxMenuItem,
             _calendarMenuItem,
             _projectsMenuItem,
@@ -804,6 +827,7 @@ public partial class MainWindowViewModel : ViewModelBase
         ToggleVoiceRecognitionCommand = new RelayCommand(ToggleVoiceRecognition);
         ToggleTtsModeTypeCommand = new RelayCommand(ToggleTtsModeType);
         StopTtsCommand = new RelayCommand(StopTts);
+        ToggleDirectorCommand = new RelayCommand(ToggleDirector);
         StopScreenViewCommand = new AsyncRelayCommand(StopScreenViewAsync);
         ClearInputCommand = new RelayCommand(ClearInput);
         ClearConversationCommand = new RelayCommand(ClearConversation);
@@ -1010,6 +1034,10 @@ public partial class MainWindowViewModel : ViewModelBase
             _textToSpeechService.SpeechCompleted += OnTtsSpeechCompleted;
             _textToSpeechService.ErrorOccurred += OnTtsErrorOccurred;
 
+            // Everything the app says goes out through here, which closes the
+            // microphone for the duration so the app cannot transcribe itself.
+            _halfDuplexSpeaker = new HalfDuplexSpeaker(_textToSpeechService, MicrophoneArbiter.Instance);
+
             // Restore the saved mode. Speech only happens after a turn completes,
             // so restoring it cannot produce unprompted audio at startup.
             TtsMode = Enum.TryParse<TtsModeType>(settings.TtsMode, ignoreCase: true, out var savedMode)
@@ -1047,6 +1075,7 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             AutomatonDebug.LogError($"[MainWindowViewModel] Failed to initialize TTS: {ex.Message}");
             _textToSpeechService = null;
+            _halfDuplexSpeaker = null;
         }
     }
 

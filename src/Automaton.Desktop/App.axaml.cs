@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
@@ -50,6 +50,10 @@ public partial class App : Application
             ApplyConfiguredTheme(_serviceProvider.GetRequiredService<AppConfig>());
             StartConnectionServices(_serviceProvider);
             _serviceProvider.GetRequiredService<CalendarSchedulerService>().Start();
+
+            // A goal stored as Running is a lie at startup - nothing is executing yet.
+            // Requeue those before anything can read the roster.
+            _ = _serviceProvider.GetRequiredService<DirectorGoalService>().ReconcileInterruptedAsync();
 
             var mainViewModel = _serviceProvider.GetRequiredService<MainWindowViewModel>();
             RegisterInAppExceptionHandlers();
@@ -359,6 +363,20 @@ public partial class App : Application
                 provider.GetRequiredService<CalendarService>(),
                 provider.GetService<IRemoteConversationService>(),
                 provider.GetRequiredService<InboxService>()));
+        services.AddSingleton<DirectorGoalService>();
+        services.AddSingleton<Automaton.AI.Director.DirectorConversationService>(provider =>
+            new Automaton.AI.Director.DirectorConversationService(
+                provider.GetRequiredService<DirectorGoalService>(),
+                provider.GetRequiredService<VoiceDirectorService>(),
+                provider.GetRequiredService<IAIProvider>(),
+                provider.GetRequiredService<Automaton.AI.Interfaces.IProviderFactory>(),
+                provider.GetRequiredService<LlmConfig>(),
+                provider.GetRequiredService<AppConfig>(),
+                provider.GetRequiredService<ConversationCompressionSettings>()));
+        services.AddSingleton<VoiceDirectorService>(provider =>
+            new VoiceDirectorService(
+                provider.GetRequiredService<DirectorGoalService>(),
+                provider.GetService<IRemoteConversationService>()));
         services.AddSingleton<IRemoteCommandHandler>(provider =>
             new DefaultRemoteCommandHandler(
                 provider.GetRequiredService<DeviceIdentityService>(),

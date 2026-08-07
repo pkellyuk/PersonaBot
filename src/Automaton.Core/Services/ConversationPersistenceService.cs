@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -214,7 +214,8 @@ public class ConversationPersistenceService
                         compressionSettingsJson: state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : null,
                         projectId: _projectId,
                         threadId: state.SessionId,
-                        revision: state.Revision);
+                        revision: state.Revision,
+                        fullPermissionMode: state.FullPermissionMode);
 
                     // Upsert every message, not just brand-new IDs. Streaming can create
                     // placeholder assistant rows before tool-call parts are attached; those
@@ -261,7 +262,8 @@ public class ConversationPersistenceService
             compressionSettingsJson: state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : null,
             projectId: _projectId,
             threadId: state.SessionId,
-            revision: state.Revision);
+            revision: state.Revision,
+            fullPermissionMode: state.FullPermissionMode);
 
         if (state.Messages is { Count: > 0 })
         {
@@ -376,6 +378,7 @@ public class ConversationPersistenceService
                         CollapseToolCallsEnabled = metadata.ContainsKey("CollapseToolCallsEnabled") && Convert.ToInt32(metadata["CollapseToolCallsEnabled"]) == 1,
                         SelectedProviderKey = metadata.ContainsKey("SelectedProviderKey") ? metadata["SelectedProviderKey"]?.ToString() : null,
                         SelectedModelId = metadata.ContainsKey("SelectedModelId") ? metadata["SelectedModelId"]?.ToString() : null,
+                        FullPermissionMode = ReadMetadataBool(metadata, "FullPermissionMode", defaultValue: false),
                         Revision = ReadMetadataLong(metadata, "Revision"),
                         LastSavedAt = ReadMetadataDateTimeOffset(metadata, "UpdatedAt"),
                         Version = 1
@@ -958,7 +961,8 @@ public class ConversationPersistenceService
                 compressionSettingsJson: state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : null,
                 projectId: _projectId,
                 threadId: state.SessionId,
-                revision: state.Revision);
+                revision: state.Revision,
+                fullPermissionMode: state.FullPermissionMode);
 
             return true;
         }

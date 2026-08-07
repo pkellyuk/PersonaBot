@@ -92,7 +92,7 @@ public class WhisperOptions
 ///
 /// To use, start whisper-server first (see start-whisper.cmd).
 /// </summary>
-public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposable
+public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureGating, IDisposable
 {
     private readonly WhisperOptions _options;
     private readonly string _serverUrl;
@@ -138,6 +138,19 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
     /// <summary>Utterances shorter than this are padded with silence before sending.</summary>
     private const int PadToMs = 1000;
 
+    /// <summary>
+    /// Barge-in detection while capture is suspended (see <see cref="ICaptureGating"/>).
+    /// The threshold is a multiple of the ordinary speech trigger, because the app's
+    /// own voice coming back through the speakers also clears the ordinary trigger -
+    /// only something markedly louder is likely to be the user talking over it. There
+    /// is no acoustic echo cancellation here, so with loud speakers and an open,
+    /// sensitive microphone this can still fire on the app's own voice. The cost of
+    /// that is a sentence cut short, not corrupted input, because capture is only
+    /// re-armed after the speech is stopped.
+    /// </summary>
+    private const float BargeInThresholdMultiplier = 2.5f;
+    private const int BargeInSustainMs = 300;
+
     private bool _isListening;
     private string? _selectedDeviceId;
     private bool _disposed;
@@ -182,6 +195,12 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
     private Channel<byte[]>? _transcriptionQueue;
     private Task? _transcriptionWorker;
     private CancellationTokenSource? _workerCts;
+
+    // Capture gating state (ICaptureGating). Guarded by _captureLock except for
+    // _captureSuspended, which the audio callback reads on every chunk.
+    private volatile bool _captureSuspended;
+    private int _bargeInRunMs;
+    private bool _bargeInRaised;
 #endif
 
     public event EventHandler<string>? TextRecognized;
@@ -190,8 +209,15 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
     public event EventHandler<float>? AudioLevelChanged;
     public event EventHandler<string>? VoiceStatusChanged;
     public event EventHandler? SpeechEndedAfterSilence;
+    public event EventHandler? BargeInDetected;
 
     public bool IsListening => _isListening;
+
+#if WINDOWS
+    public bool IsCaptureSuspended => _captureSuspended;
+#else
+    public bool IsCaptureSuspended => false;
+#endif
 
     public string? SelectedDeviceId
     {
@@ -394,8 +420,64 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
             _silenceSinceVoiceMs = 0;
             _hasUndeliveredText = false;
             _autoSubmitRaised = false;
+            _bargeInRunMs = 0;
+            _bargeInRaised = false;
             Volatile.Write(ref _pendingTranscriptions, 0);
         }
+
+        // Deliberately outside the state reset above: a stop/start cycle must come
+        // back with a live microphone even if something suspended it and never
+        // resumed. Suspension is re-applied by whoever wants it.
+        _captureSuspended = false;
+    }
+
+    /// <summary>
+    /// Clears the speech-detection accumulators without touching the noise-floor
+    /// calibration or the auto-submit bookkeeping. Used on resume so that audio from
+    /// before a suspension is not stitched onto audio from after it.
+    /// Caller must hold <see cref="_captureLock"/>.
+    /// </summary>
+    private void ResetSpeechDetectionLocked()
+    {
+        _preRoll.Clear();
+        _preRollBytes = 0;
+        _utterance.Clear();
+        _utteranceBytes = 0;
+        _voicedMs = 0;
+        _trailingSilenceMs = 0;
+        _onsetRunMs = 0;
+        _inSpeech = false;
+        _bargeInRunMs = 0;
+        _bargeInRaised = false;
+    }
+
+    /// <summary>
+    /// Accumulates consecutive loud chunks while suspended and reports the moment the
+    /// run gets long enough to be the user talking over the app. Returns true once per
+    /// suspension. Caller must hold <see cref="_captureLock"/>.
+    /// </summary>
+    private bool TrackBargeInLocked(float rms, int chunkMs)
+    {
+        if (!_isCalibrated || _bargeInRaised)
+        {
+            return false;
+        }
+
+        if (rms <= _triggerThreshold * BargeInThresholdMultiplier)
+        {
+            _bargeInRunMs = 0;
+            return false;
+        }
+
+        _bargeInRunMs += chunkMs;
+
+        if (_bargeInRunMs < BargeInSustainMs)
+        {
+            return false;
+        }
+
+        _bargeInRaised = true;
+        return true;
     }
 
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
@@ -415,6 +497,25 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
 
         int chunkMs = BytesToMs(chunk.Length);
         bool raiseAutoSubmit = false;
+
+        // Suspended: the audio is discarded rather than recognised, but the level is
+        // still watched so the user can talk over whatever the app is saying.
+        if (_captureSuspended)
+        {
+            bool raiseBargeIn;
+            lock (_captureLock)
+            {
+                raiseBargeIn = TrackBargeInLocked(rms, chunkMs);
+            }
+
+            if (raiseBargeIn)
+            {
+                AutomatonDebug.Log($"[WhisperHttp] Barge-in detected while suspended (rms {rms:F0} over {BargeInSustainMs}ms)");
+                BargeInDetected?.Invoke(this, EventArgs.Empty);
+            }
+
+            return;
+        }
 
         lock (_captureLock)
         {
@@ -1098,6 +1199,63 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, IDisposab
         }
 
         Start();
+    }
+
+    public void SuspendCapture(string reason)
+    {
+        AutomatonDebug.Log($"[WhisperHttp] SuspendCapture - entry, reason={reason ?? "(none)"}");
+
+#if WINDOWS
+        if (_captureSuspended)
+        {
+            AutomatonDebug.Log("[WhisperHttp] SuspendCapture - exit, already suspended");
+            return;
+        }
+
+        _captureSuspended = true;
+
+        // Anything the user was part-way through saying is sent for transcription
+        // rather than thrown away - suspension is about ignoring what comes next,
+        // not about discarding words already spoken.
+        lock (_captureLock)
+        {
+            if (_inSpeech && _voicedMs >= _options.MinSpeechMs)
+            {
+                AutomatonDebug.Log($"[WhisperHttp] SuspendCapture - flushing in-flight utterance ({_voicedMs}ms voiced)");
+                QueueUtteranceLocked();
+            }
+
+            ResetSpeechDetectionLocked();
+        }
+
+        AutomatonDebug.Log("[WhisperHttp] SuspendCapture - exit, suspended");
+#else
+        AutomatonDebug.Log("[WhisperHttp] SuspendCapture - exit, no capture on this platform");
+#endif
+    }
+
+    public void ResumeCapture(string reason)
+    {
+        AutomatonDebug.Log($"[WhisperHttp] ResumeCapture - entry, reason={reason ?? "(none)"}");
+
+#if WINDOWS
+        if (!_captureSuspended)
+        {
+            AutomatonDebug.Log("[WhisperHttp] ResumeCapture - exit, not suspended");
+            return;
+        }
+
+        lock (_captureLock)
+        {
+            ResetSpeechDetectionLocked();
+        }
+
+        _captureSuspended = false;
+
+        AutomatonDebug.Log("[WhisperHttp] ResumeCapture - exit, capturing");
+#else
+        AutomatonDebug.Log("[WhisperHttp] ResumeCapture - exit, no capture on this platform");
+#endif
     }
 
     private byte[] CreateWavFromPcm(byte[] pcmData)

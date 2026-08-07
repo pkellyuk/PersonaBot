@@ -1,4 +1,4 @@
-﻿<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Automaton.UI.ViewModels"
              xmlns:services="using:Automaton.UI.Services"
@@ -1177,55 +1177,6 @@
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
                             
-                            <!-- API Key field for cloud providers -->
-                            <StackPanel IsVisible="{Binding SelectedSttProviderRequiresApiKey}"
-                                        Spacing="4"
-                                        Margin="0,8,0,0">
-                                <TextBlock Text="API Key"
-                                           Foreground="{StaticResource TextTertiaryBrush}"/>
-                                <TextBox Text="{Binding SttApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PasswordChar="*"
-                                         Background="{StaticResource BgPrimaryBrush}"
-                                         Foreground="{StaticResource TextPrimaryBrush}"
-                                         BorderBrush="{StaticResource BgBorderBrush}"
-                                         Watermark="Enter your API key"/>
-                            </StackPanel>
-                            
-                            <!-- Download section for offline providers -->
-                            <StackPanel IsVisible="{Binding SelectedSttProviderRequiresDownload}"
-                                        Spacing="8"
-                                        Margin="0,8,0,0">
-                                
-                                <!-- Download button (shown when not downloaded and not downloading) -->
-                                <StackPanel Orientation="Horizontal" 
-                                            Spacing="10"
-                                            IsVisible="{Binding ShowDownloadButton}">
-                                    <Button Content="Download Model"
-                                            Command="{Binding DownloadSttModelCommand}"
-                                            Background="{StaticResource AccentPrimaryBrush}"
-                                            Foreground="{StaticResource WhiteBrush}"
-                                            CornerRadius="6"
-                                            Padding="12,8"/>
-                                    <TextBlock Text="{Binding SelectedSttProvider.ModelSizeDisplay, StringFormat='(~{0})'}"
-                                               Foreground="{StaticResource TextTertiaryBrush}"
-                                               VerticalAlignment="Center"
-                                               FontSize="12"/>
-                                </StackPanel>
-                                
-                                <!-- Download progress (shown while downloading) -->
-                                <!-- Model downloaded indicator -->
-                                <StackPanel Orientation="Horizontal" 
-                                            Spacing="6"
-                                            IsVisible="{Binding ShowModelDownloaded}">
-                                    <TextBlock Text="✓"
-                                               Foreground="{StaticResource SuccessBrush}"
-                                               FontSize="14"
-                                               FontWeight="Bold"/>
-                                    <TextBlock Text="Model downloaded"
-                                               Foreground="{StaticResource SuccessBrush}"
-                                               VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </StackPanel>
                         </StackPanel>
 
                         <StackPanel Spacing="4">
@@ -1408,19 +1359,6 @@
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
                             
-                            <!-- API Key field for cloud providers -->
-                            <StackPanel IsVisible="{Binding SelectedTtsProviderRequiresApiKey}"
-                                        Spacing="4"
-                                        Margin="0,8,0,0">
-                                <TextBlock Text="API Key"
-                                           Foreground="{StaticResource TextTertiaryBrush}"/>
-                                <TextBox Text="{Binding TtsApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PasswordChar="*"
-                                         Background="{StaticResource BgPrimaryBrush}"
-                                         Foreground="{StaticResource TextPrimaryBrush}"
-                                         BorderBrush="{StaticResource BgBorderBrush}"
-                                         Watermark="Enter your API key"/>
-                            </StackPanel>
                         </StackPanel>
 
                         <!-- Volume and Rate sliders -->
@@ -1591,18 +1529,6 @@
                         Background="{StaticResource TransparentBrush}"/>
             </StackPanel>
         </ScrollViewer>
-        
-        <!-- Download Dialog Overlay -->
-        <Border Grid.RowSpan="2"
-                Background="#80000000"
-                IsVisible="{Binding ShowDownloadDialog}">
-            <Border HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    MinWidth="450"
-                    MaxWidth="550">
-                <views:DownloadDialog DataContext="{Binding DownloadDialogViewModel}"/>
-            </Border>
-        </Border>
         
         <!-- Save Confirmation Dialog Overlay -->
         <!--<Border Grid.RowSpan="2"

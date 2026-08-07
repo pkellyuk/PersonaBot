@@ -253,8 +253,11 @@ public partial class MainWindowViewModel
 
         try
         {
-            var conversation = _serviceProvider.GetRequiredService<DirectorConversationService>();
-            _directorConversationService = conversation;
+            var conversation = EnsureDirectorConversationService();
+            if (conversation == null)
+            {
+                return null;
+            }
 
             // Shares the speaker with chat TTS deliberately: one synthesiser, so a
             // stray chat utterance and a Director utterance queue instead of overlap.
@@ -296,6 +299,31 @@ public partial class MainWindowViewModel
         catch (Exception ex)
         {
             AutomatonDebug.LogError($"[MainWindowViewModel] EnsureDirectorVoiceLoop - failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private DirectorConversationService? EnsureDirectorConversationService()
+    {
+        if (_directorConversationService != null)
+        {
+            return _directorConversationService;
+        }
+
+        if (_serviceProvider == null)
+        {
+            AutomatonDebug.LogWarning("[MainWindowViewModel] Director conversation unavailable - no service provider");
+            return null;
+        }
+
+        try
+        {
+            _directorConversationService = _serviceProvider.GetRequiredService<DirectorConversationService>();
+            return _directorConversationService;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindowViewModel] Director conversation unavailable: {ex.Message}");
             return null;
         }
     }

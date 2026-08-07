@@ -641,11 +641,18 @@
         <Border Grid.Row="3" Background="{StaticResource BgSecondaryBrush}" Padding="10" BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,1,0,0">
             <Grid>
                 <Grid IsVisible="{Binding #ChatRoot.UseCompactComposer, Converter={StaticResource InverseBoolConverter}}"
-                      ColumnDefinitions="*,Auto,Auto">
+                      ColumnDefinitions="Auto,*,Auto,Auto">
+                    <ToggleButton Grid.Column="0"
+                                  IsChecked="{Binding IsChatDirectorComposerMode}"
+                                  Content="Director"
+                                  MinWidth="86"
+                                  Margin="0,0,10,0"
+                                  VerticalContentAlignment="Center"
+                                  ToolTip.Tip="Switch this composer between the main chat model and this chat's Director"/>
                     <TextBox Name="InputTextBox"
-                             Grid.Column="0"
+                             Grid.Column="1"
                              Text="{Binding InputText}"
-                             Watermark="Type your message..."
+                             Watermark="{Binding ChatComposerWatermark}"
                              AcceptsReturn="{Binding IsMultiline}"
                              TextWrapping="Wrap"
                              MinHeight="60"
@@ -656,7 +663,7 @@
                              KeyDown="OnInputKeyDown"
                              Margin="0,0,10,0"/>
 
-                    <StackPanel Grid.Column="1" Orientation="Vertical" Spacing="4" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <StackPanel Grid.Column="2" Orientation="Vertical" Spacing="4" VerticalAlignment="Center" Margin="0,0,10,0">
                         <!-- Mic Button -->
                         <Border Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
                                 CornerRadius="8"
@@ -694,7 +701,7 @@
                         </Border>
                     </StackPanel>
 
-                    <Border Grid.Column="2"
+                    <Border Grid.Column="3"
                             Background="{StaticResource BgTertiaryBrush}"
                             BorderBrush="{StaticResource BorderAccentBrush}"
                             BorderThickness="1"
@@ -732,11 +739,11 @@
                                         Width="60"
                                         VerticalAlignment="Center"
                                         ToolTip.Tip="Clear input text"/>
-                                <Button Content="Send"
+                                <Button Content="{Binding ChatComposerSendLabel}"
                                         PointerPressed="OnSendButtonPointerPressed"
                                         Click="OnSendButtonClick"
                                         IsEnabled="{Binding CanSend}"
-                                        Width="80"
+                                        MinWidth="80"
                                         VerticalAlignment="Center"/>
                             </StackPanel>
                         </Grid>
@@ -745,17 +752,26 @@
 
                 <StackPanel IsVisible="{Binding #ChatRoot.UseCompactComposer}"
                             Spacing="10">
-                    <TextBox Name="CompactInputTextBox"
-                             Text="{Binding InputText}"
-                             Watermark="Type your message..."
-                             AcceptsReturn="{Binding IsMultiline}"
-                             TextWrapping="Wrap"
-                             MinHeight="84"
-                             MaxHeight="180"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             IsEnabled="{Binding IsInputEnabled}"
-                             GotFocus="OnInputGotFocus"
-                             KeyDown="OnInputKeyDown"/>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <ToggleButton Grid.Column="0"
+                                      IsChecked="{Binding IsChatDirectorComposerMode}"
+                                      Content="Director"
+                                      MinWidth="86"
+                                      VerticalContentAlignment="Center"
+                                      ToolTip.Tip="Switch this composer between the main chat model and this chat's Director"/>
+                        <TextBox Name="CompactInputTextBox"
+                                 Grid.Column="1"
+                                 Text="{Binding InputText}"
+                                 Watermark="{Binding ChatComposerWatermark}"
+                                 AcceptsReturn="{Binding IsMultiline}"
+                                 TextWrapping="Wrap"
+                                 MinHeight="84"
+                                 MaxHeight="180"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 IsEnabled="{Binding IsInputEnabled}"
+                                 GotFocus="OnInputGotFocus"
+                                 KeyDown="OnInputKeyDown"/>
+                    </Grid>
 
                     <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
                         <CheckBox Grid.Column="0"
@@ -793,7 +809,7 @@
                                 MinWidth="72"
                                 VerticalAlignment="Center"/>
                         <Button Grid.Column="4"
-                                Content="Send"
+                                Content="{Binding ChatComposerSendLabel}"
                                 PointerPressed="OnSendButtonPointerPressed"
                                 Click="OnSendButtonClick"
                                 IsEnabled="{Binding CanSend}"

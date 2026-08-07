@@ -619,8 +619,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public string? OlderMessageDisplayText => _currentChatSession?.OlderMessageDisplayText;
 
-    // CanSend is always true when connected (allows queuing while typing)
-    public bool CanSend => IsConnected;
+    // Normal chat input can queue while its LLM is busy. A Director turn owns the
+    // shared composer until its serialized private reply completes.
+    public bool CanSend => IsConnected && !IsChatDirectorTypedTurnRunning;
 
     // Input is always enabled (even when LLM is busy)
     public bool IsInputEnabled => IsConnected;

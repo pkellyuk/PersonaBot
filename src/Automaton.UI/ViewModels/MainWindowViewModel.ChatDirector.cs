@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Avalonia.Threading;
+using Automaton.AI.Director;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.UI.Models;
@@ -37,9 +38,9 @@ public sealed class ChatDirectorTaskItemViewModel
 }
 
 /// <summary>
-/// Presentation state for the Director anchored inside a chat. This first slice is
-/// intentionally read-only: it proves and exposes the scope that a later dedicated
-/// chat-Director conversation will receive, without leaking turns into director/main.
+/// Presentation and local conversation state for the Director anchored inside a
+/// chat. Director turns are shown in the transcript but deliberately remain outside
+/// the chat session's model context.
 /// </summary>
 public partial class MainWindowViewModel
 {
@@ -60,7 +61,21 @@ public partial class MainWindowViewModel
     [ObservableProperty]
     private string _chatDirectorLiveTranscription = string.Empty;
 
+    [ObservableProperty]
+    private bool _isChatDirectorComposerMode;
+
+    [ObservableProperty]
+    private bool _isChatDirectorTypedTurnRunning;
+
     public bool HasChatDirectorLiveTranscription => !string.IsNullOrWhiteSpace(ChatDirectorLiveTranscription);
+
+    public string ChatComposerWatermark => IsChatDirectorComposerMode
+        ? "Message this chat's Director (kept out of the main chat model)..."
+        : "Type your message...";
+
+    public string ChatComposerSendLabel => IsChatDirectorComposerMode
+        ? IsChatDirectorTypedTurnRunning ? "Director…" : "Send to Director"
+        : "Send";
 
     public ObservableCollection<ChatDirectorTaskItemViewModel> ChatDirectorRelatedTasks { get; } = new();
 
@@ -163,6 +178,78 @@ public partial class MainWindowViewModel
         if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
         {
             OnRequestScrollToBottom();
+        }
+    }
+
+    private async System.Threading.Tasks.Task SendChatDirectorTypedMessageAsync(ChatSessionState session)
+    {
+        var userText = InputText.Trim();
+        if (string.IsNullOrWhiteSpace(userText) || IsChatDirectorTypedTurnRunning)
+        {
+            return;
+        }
+
+        if (IsDirectorActive && _directorVoiceScope != DirectorVoiceScope.Chat)
+        {
+            AppendChatDirectorConversationRecord(
+                session.Key,
+                "Director",
+                "The global Director voice session is active. Stop it before sending to this chat's Director.");
+            return;
+        }
+
+        if (IsChatDirectorVoiceActive
+            && !string.Equals(_chatDirectorVoiceSessionKey, session.Key, StringComparison.Ordinal))
+        {
+            AppendChatDirectorConversationRecord(
+                session.Key,
+                "Director",
+                "Voice is still scoped to another chat. Stop that Director session before sending here.");
+            return;
+        }
+
+        var conversation = EnsureDirectorConversationService();
+        if (conversation == null)
+        {
+            AppendChatDirectorConversationRecord(session.Key, "Director", "Director is unavailable on this device.");
+            return;
+        }
+
+        var scope = new DirectorConversationScope(
+            session.Key,
+            session.ThreadId ?? session.RemoteThreadId,
+            _activeProject?.Id,
+            session.IsRemoteConversation
+                ? session.RemoteDirectory ?? session.WorkingDirectory
+                : session.WorkingDirectory);
+        var scopedText = BuildChatDirectorUtterance(userText);
+        var voiceWillRenderReply = IsChatDirectorVoiceActive;
+
+        RecordInputHistory(userText);
+        InputText = string.Empty;
+        AppendChatDirectorConversationRecord(session.Key, "You (typed)", userText);
+
+        IsChatDirectorTypedTurnRunning = true;
+        try
+        {
+            var reply = await conversation.SendScopedAsync(
+                scopedText,
+                scope,
+                announceReply: voiceWillRenderReply).ConfigureAwait(true);
+
+            if (!voiceWillRenderReply && !string.IsNullOrWhiteSpace(reply))
+            {
+                AppendChatDirectorConversationRecord(session.Key, "Director", reply);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[ChatDirector] Typed turn failed: {ex.Message}");
+            AppendChatDirectorConversationRecord(session.Key, "Director error", ex.Message);
+        }
+        finally
+        {
+            IsChatDirectorTypedTurnRunning = false;
         }
     }
 
@@ -306,6 +393,19 @@ public partial class MainWindowViewModel
     partial void OnChatDirectorLiveTranscriptionChanged(string value)
     {
         OnPropertyChanged(nameof(HasChatDirectorLiveTranscription));
+    }
+
+    partial void OnIsChatDirectorComposerModeChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ChatComposerWatermark));
+        OnPropertyChanged(nameof(ChatComposerSendLabel));
+    }
+
+    partial void OnIsChatDirectorTypedTurnRunningChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ChatComposerSendLabel));
+        OnPropertyChanged(nameof(CanSend));
+        _sendMessageCommand?.NotifyCanExecuteChanged();
     }
 
     private static bool IsGoalRelated(

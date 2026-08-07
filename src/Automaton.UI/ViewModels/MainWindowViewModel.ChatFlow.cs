@@ -95,6 +95,16 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // Director mode is an explicit alternate destination for the shared composer.
+        // It exits before slash commands, protocol dispatch, context insertion, or the
+        // normal chat provider can observe the text.
+        if (IsChatDirectorComposerMode)
+        {
+            await SendChatDirectorTypedMessageAsync(session);
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (chat Director)");
+            return;
+        }
+
         if (!await HandleSlashCommandPreFlightAsync())
         {
             AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (slash command handled)");

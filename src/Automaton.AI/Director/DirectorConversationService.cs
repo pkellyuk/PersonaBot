@@ -122,6 +122,34 @@ public sealed class DirectorConversationService
     /// </summary>
     public async Task<string> SendAsync(string userText, CancellationToken cancellationToken = default)
     {
+        return await SendCoreAsync(userText, scope: null, restoreScope: false, announceReply: true, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs one explicitly scoped typed turn. The scope is installed only while the
+    /// Director owns its serial turn gate, so queued work cannot accidentally inherit
+    /// another chat's identity. Typed callers may suppress the speech event when no
+    /// voice session is active and render the returned reply themselves.
+    /// </summary>
+    public async Task<string> SendScopedAsync(
+        string userText,
+        DirectorConversationScope scope,
+        bool announceReply,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        return await SendCoreAsync(userText, scope, restoreScope: true, announceReply, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<string> SendCoreAsync(
+        string userText,
+        DirectorConversationScope? scope,
+        bool restoreScope,
+        bool announceReply,
+        CancellationToken cancellationToken)
+    {
         AutomatonDebug.Log($"DirectorConversationService.SendAsync: Entry - length={userText?.Length ?? 0}");
 
         if (string.IsNullOrWhiteSpace(userText))
@@ -132,8 +160,14 @@ public sealed class DirectorConversationService
 
         await _turnGate.WaitAsync(cancellationToken).ConfigureAwait(false);
 
+        var previousScope = CurrentScope;
         try
         {
+            if (scope != null)
+            {
+                SetScope(scope);
+            }
+
             await EnsureSessionAsync().ConfigureAwait(false);
 
             var transcript = await _conversation.SendMessageWithStreamingAsync(
@@ -148,7 +182,7 @@ public sealed class DirectorConversationService
 
             var reply = ExtractReply(transcript);
 
-            if (!string.IsNullOrWhiteSpace(reply))
+            if (announceReply && !string.IsNullOrWhiteSpace(reply))
             {
                 DirectorSaid?.Invoke(reply);
             }
@@ -158,6 +192,11 @@ public sealed class DirectorConversationService
         }
         finally
         {
+            if (restoreScope)
+            {
+                SetScope(previousScope);
+            }
+
             _turnGate.Release();
         }
     }

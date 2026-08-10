@@ -1,0 +1,3 @@
+# ONNX Runtime 1.27+ PyPI wheels require CUDA 13. KittenTTS is configured with
+# CUDA 12 NVIDIA wheels, so keep this on the CUDA 12 / cuDNN 9 release line.
+onnxruntime-gpu[cuda,cudnn]==1.23.2

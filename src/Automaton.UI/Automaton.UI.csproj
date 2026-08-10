@@ -35,5 +35,6 @@
     <AvaloniaResource Include="Assets\**" />
     <AvaloniaResource Include="Styles\**" />
     <Content Include="Services\kittentts_bridge.py" CopyToOutputDirectory="PreserveNewest" TargetPath="kittentts_bridge.py" />
+    <Content Include="Services\requirements-kittentts-gpu.txt" CopyToOutputDirectory="PreserveNewest" TargetPath="requirements-kittentts-gpu.txt" />
   </ItemGroup>
 </Project>

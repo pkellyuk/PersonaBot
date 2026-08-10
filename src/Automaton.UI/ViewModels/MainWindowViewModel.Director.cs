@@ -285,6 +285,13 @@ public partial class MainWindowViewModel
                 Dispatcher.UIThread.Post(() => AppendChatDirectorConversationRecord(sessionKey, "You", text));
             };
             loop.Heard += text => AutomatonDebug.Log($"[Director] Heard: {text}");
+            loop.Ignored += text =>
+            {
+                AutomatonDebug.Log($"[Director] Ignored: {text}");
+                var sessionKey = _chatDirectorVoiceSessionKey;
+                Dispatcher.UIThread.Post(() =>
+                    AppendChatDirectorConversationRecord(sessionKey, "Filter", "Text ignored"));
+            };
             loop.Said += text =>
             {
                 AutomatonDebug.Log($"[Director] Said: {text}");

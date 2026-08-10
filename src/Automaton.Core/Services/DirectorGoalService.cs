@@ -94,6 +94,107 @@ public class DirectorGoalService
     }
 
     /// <summary>
+    /// Adds a goal unless an equivalent active goal already exists. Equivalence is
+    /// scoped to the same chat/project/folder and compares normalized title and
+    /// detail. The lookup and insert share one SQLite transaction so concurrent
+    /// Director calls cannot both pass the check.
+    /// </summary>
+    public Task<(DirectorGoal Goal, bool Created)> QueueUniqueActiveAsync(DirectorGoal goal)
+    {
+        if (goal == null)
+        {
+            throw new ArgumentNullException(nameof(goal));
+        }
+
+        if (string.IsNullOrWhiteSpace(goal.Title))
+        {
+            throw new ArgumentException("A goal needs a title", nameof(goal));
+        }
+
+        return Task.Run(() =>
+        {
+            AutomatonDebug.Log($"DirectorGoalService.QueueUniqueActiveAsync: Entry - title={goal.Title}, dir={goal.WorkingDirectory}");
+
+            var db = ConfigDatabase.Instance;
+            DirectorGoal? stored = null;
+            var created = false;
+
+            db.ExecuteInTransaction((connection, transaction) =>
+            {
+                var existingRows = ConfigDatabase.QueryOnConnection(connection, transaction, @"
+                    SELECT * FROM DirectorGoals
+                    WHERE Status IN ('Queued', 'Running', 'Blocked')
+                      AND TRIM(Title) = TRIM(@Title) COLLATE NOCASE
+                      AND TRIM(COALESCE(Detail, '')) = TRIM(COALESCE(@Detail, '')) COLLATE NOCASE
+                      AND TRIM(WorkingDirectory) = TRIM(@WorkingDirectory) COLLATE NOCASE
+                      AND COALESCE(ProjectId, '') = COALESCE(@ProjectId, '') COLLATE NOCASE
+                      AND COALESCE(OriginatingThreadId, '') = COALESCE(@OriginatingThreadId, '') COLLATE NOCASE
+                      AND COALESCE(OriginatingSessionKey, '') = COALESCE(@OriginatingSessionKey, '') COLLATE NOCASE
+                    ORDER BY Position ASC
+                    LIMIT 1",
+                    new SqliteParameter("@Title", goal.Title),
+                    new SqliteParameter("@Detail", (object?)goal.Detail ?? DBNull.Value),
+                    new SqliteParameter("@WorkingDirectory", goal.WorkingDirectory ?? string.Empty),
+                    new SqliteParameter("@ProjectId", (object?)goal.ProjectId ?? DBNull.Value),
+                    new SqliteParameter("@OriginatingThreadId", (object?)goal.OriginatingThreadId ?? DBNull.Value),
+                    new SqliteParameter("@OriginatingSessionKey", (object?)goal.OriginatingSessionKey ?? DBNull.Value));
+
+                if (existingRows.Count > 0)
+                {
+                    stored = RowToGoal(existingRows[0]);
+                    return;
+                }
+
+                goal.Id = string.IsNullOrWhiteSpace(goal.Id) ? Guid.NewGuid().ToString() : goal.Id;
+                goal.CreatedAt = goal.CreatedAt == default ? DateTime.UtcNow : goal.CreatedAt;
+
+                var positionRows = ConfigDatabase.QueryOnConnection(connection, transaction,
+                    "SELECT COALESCE(MAX(Position), 0) + 1 AS NextPosition FROM DirectorGoals");
+                goal.Position = positionRows.Count == 0
+                    ? 1
+                    : Convert.ToInt32(positionRows[0]["NextPosition"] ?? 1);
+
+                ConfigDatabase.ExecuteOnConnection(connection, transaction, @"
+                    INSERT INTO DirectorGoals
+                        (Id, Title, Detail, WorkingDirectory, ProjectId, OriginatingThreadId, OriginatingSessionKey, Position, Status,
+                         WorkerStateId, LastStatus, Outcome, BlockedQuestion, PendingAnswer, CreatedAt, StartedAt, FinishedAt)
+                    VALUES
+                        (@Id, @Title, @Detail, @WorkingDirectory, @ProjectId, @OriginatingThreadId, @OriginatingSessionKey, @Position, @Status,
+                         @WorkerStateId, @LastStatus, @Outcome, @BlockedQuestion, @PendingAnswer, @CreatedAt, @StartedAt, @FinishedAt)",
+                    new SqliteParameter("@Id", goal.Id),
+                    new SqliteParameter("@Title", goal.Title),
+                    new SqliteParameter("@Detail", (object?)goal.Detail ?? DBNull.Value),
+                    new SqliteParameter("@WorkingDirectory", goal.WorkingDirectory ?? string.Empty),
+                    new SqliteParameter("@ProjectId", (object?)goal.ProjectId ?? DBNull.Value),
+                    new SqliteParameter("@OriginatingThreadId", (object?)goal.OriginatingThreadId ?? DBNull.Value),
+                    new SqliteParameter("@OriginatingSessionKey", (object?)goal.OriginatingSessionKey ?? DBNull.Value),
+                    new SqliteParameter("@Position", goal.Position),
+                    new SqliteParameter("@Status", goal.Status.ToString()),
+                    new SqliteParameter("@WorkerStateId", (object?)goal.WorkerStateId ?? DBNull.Value),
+                    new SqliteParameter("@LastStatus", (object?)goal.LastStatus ?? DBNull.Value),
+                    new SqliteParameter("@Outcome", (object?)goal.Outcome ?? DBNull.Value),
+                    new SqliteParameter("@BlockedQuestion", (object?)goal.BlockedQuestion ?? DBNull.Value),
+                    new SqliteParameter("@PendingAnswer", (object?)goal.PendingAnswer ?? DBNull.Value),
+                    new SqliteParameter("@CreatedAt", goal.CreatedAt.ToString("O")),
+                    new SqliteParameter("@StartedAt", (object?)goal.StartedAt?.ToString("O") ?? DBNull.Value),
+                    new SqliteParameter("@FinishedAt", (object?)goal.FinishedAt?.ToString("O") ?? DBNull.Value));
+
+                stored = goal;
+                created = true;
+            });
+
+            var result = stored ?? throw new InvalidOperationException("The goal transaction produced no result.");
+            if (created)
+            {
+                GoalChanged?.Invoke(result);
+            }
+
+            AutomatonDebug.Log($"DirectorGoalService.QueueUniqueActiveAsync: Exit - id={result.Id}, created={created}");
+            return (result, created);
+        });
+    }
+
+    /// <summary>
     /// Lists goals in queue order, optionally filtered to one status.
     /// </summary>
     public Task<List<DirectorGoal>> ListAsync(DirectorGoalStatus? status = null)

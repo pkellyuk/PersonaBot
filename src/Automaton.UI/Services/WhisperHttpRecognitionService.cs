@@ -140,16 +140,21 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
 
     /// <summary>
     /// Barge-in detection while capture is suspended (see <see cref="ICaptureGating"/>).
-    /// The threshold is a multiple of the ordinary speech trigger, because the app's
-    /// own voice coming back through the speakers also clears the ordinary trigger -
-    /// only something markedly louder is likely to be the user talking over it. There
-    /// is no acoustic echo cancellation here, so with loud speakers and an open,
-    /// sensitive microphone this can still fire on the app's own voice. The cost of
-    /// that is a sentence cut short, not corrupted input, because capture is only
-    /// re-armed after the speech is stopped.
+    /// The ordinary speech threshold alone cannot distinguish a nearby user from the
+    /// app's own voice leaking from the speakers. Once playback first becomes audible,
+    /// sample its microphone leakage for a short warm-up and require an interruption
+    /// to be markedly louder than both that observed level and the ordinary trigger.
+    /// This is deliberately conservative: the opening fraction of a sentence cannot
+    /// be interrupted, but the Director no longer treats its own sustained speech as
+    /// an interruption merely because the speakers are loud.
     /// </summary>
     private const float BargeInThresholdMultiplier = 2.5f;
-    private const int BargeInSustainMs = 300;
+    private const float BargeInPlaybackMultiplier = 1.5f;
+    private const int BargeInPlaybackWarmupMs = 600;
+    // People naturally speak over the end of another speaker for a moment. Requiring
+    // a longer, continuous run keeps that overlap conversational and reserves an
+    // actual cut-off for someone clearly taking the floor.
+    private const int BargeInSustainMs = 2000;
 
     private bool _isListening;
     private string? _selectedDeviceId;
@@ -201,6 +206,8 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
     private volatile bool _captureSuspended;
     private int _bargeInRunMs;
     private bool _bargeInRaised;
+    private int _bargeInPlaybackWarmupMs;
+    private float _bargeInPlaybackPeakRms;
 #endif
 
     public event EventHandler<string>? TextRecognized;
@@ -422,6 +429,8 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
             _autoSubmitRaised = false;
             _bargeInRunMs = 0;
             _bargeInRaised = false;
+            _bargeInPlaybackWarmupMs = 0;
+            _bargeInPlaybackPeakRms = 0;
             Volatile.Write(ref _pendingTranscriptions, 0);
         }
 
@@ -449,12 +458,14 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
         _inSpeech = false;
         _bargeInRunMs = 0;
         _bargeInRaised = false;
+        _bargeInPlaybackWarmupMs = 0;
+        _bargeInPlaybackPeakRms = 0;
     }
 
     /// <summary>
-    /// Accumulates consecutive loud chunks while suspended and reports the moment the
-    /// run gets long enough to be the user talking over the app. Returns true once per
-    /// suspension. Caller must hold <see cref="_captureLock"/>.
+    /// Learns the level at which playback leaks into the microphone, then accumulates
+    /// consecutive chunks that are louder still. Returns true once per suspension.
+    /// Caller must hold <see cref="_captureLock"/>.
     /// </summary>
     private bool TrackBargeInLocked(float rms, int chunkMs)
     {
@@ -463,7 +474,29 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
             return false;
         }
 
-        if (rms <= _triggerThreshold * BargeInThresholdMultiplier)
+        float ordinaryBargeInThreshold = _triggerThreshold * BargeInThresholdMultiplier;
+
+        // Do not begin the warm-up while TTS is still being generated and the room is
+        // quiet. Starting on the first playback-like chunk makes this independent of
+        // provider/network latency between SuspendCapture and audible speech.
+        if (_bargeInPlaybackWarmupMs == 0 && rms <= ordinaryBargeInThreshold)
+        {
+            return false;
+        }
+
+        if (_bargeInPlaybackWarmupMs < BargeInPlaybackWarmupMs)
+        {
+            _bargeInPlaybackPeakRms = Math.Max(_bargeInPlaybackPeakRms, rms);
+            _bargeInPlaybackWarmupMs += chunkMs;
+            _bargeInRunMs = 0;
+            return false;
+        }
+
+        float playbackAwareThreshold = Math.Max(
+            ordinaryBargeInThreshold,
+            _bargeInPlaybackPeakRms * BargeInPlaybackMultiplier);
+
+        if (rms <= playbackAwareThreshold)
         {
             _bargeInRunMs = 0;
             return false;

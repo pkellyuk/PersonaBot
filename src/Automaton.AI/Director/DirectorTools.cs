@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Runtime.CompilerServices;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
@@ -12,6 +13,14 @@ namespace Automaton.AI.Director;
 /// </summary>
 public abstract class DirectorToolBase : ITool
 {
+    private static readonly ConditionalWeakTable<ToolContext, ExecutedToolCalls> ExecutedCallsByTurn = new();
+
+    private sealed class ExecutedToolCalls
+    {
+        public object SyncRoot { get; } = new();
+        public HashSet<string> Signatures { get; } = new(StringComparer.Ordinal);
+    }
+
     private static readonly JsonDocumentOptions ParseOptions = new()
     {
         AllowTrailingCommas = true,
@@ -35,6 +44,19 @@ public abstract class DirectorToolBase : ITool
             {
                 using var document = JsonDocument.Parse(args, ParseOptions);
                 parsed = document.RootElement.Clone();
+            }
+
+            var calls = ExecutedCallsByTurn.GetValue(context, _ => new ExecutedToolCalls());
+            var signature = $"{Id}\n{(parsed.ValueKind == JsonValueKind.Undefined ? string.Empty : parsed.GetRawText())}";
+            lock (calls.SyncRoot)
+            {
+                if (!calls.Signatures.Add(signature))
+                {
+                    var blocked = $"Repeated {Id} call blocked: these exact arguments already ran in this turn. " +
+                                  "Use the earlier result and give the human a final response; do not call it again.";
+                    AutomatonDebug.LogWarning($"[DirectorTool.{Id}] {blocked}");
+                    return new ToolResult { Title = $"{Id} repetition blocked", Output = blocked };
+                }
             }
 
             var output = await RunAsync(parsed, context).ConfigureAwait(false);
@@ -176,7 +198,7 @@ public sealed class QueueGoalTool : DirectorToolBase
             directory = activeScope?.WorkingDirectory ?? _defaultWorkingDirectory();
         }
 
-        var goal = await _goals.QueueAsync(new DirectorGoal
+        var result = await _goals.QueueUniqueActiveAsync(new DirectorGoal
         {
             Title = title.Trim(),
             Detail = GetString(args, "detail"),
@@ -185,6 +207,13 @@ public sealed class QueueGoalTool : DirectorToolBase
             OriginatingThreadId = activeScope?.ThreadId,
             OriginatingSessionKey = activeScope?.SessionKey
         }).ConfigureAwait(false);
+
+        var goal = result.Goal;
+
+        if (!result.Created)
+        {
+            return $"Not queued again: [{goal.Id}] \"{goal.Title}\" is already {goal.Status}. Use that existing goal.";
+        }
 
         var queuedCount = await _goals.CountAsync(DirectorGoalStatus.Queued).ConfigureAwait(false);
         return $"Queued [{goal.Id}] \"{goal.Title}\". {queuedCount} goal(s) now waiting.";
@@ -311,19 +340,23 @@ public sealed class StartGoalTool : DirectorToolBase
     }
 }
 
-/// <summary>Cancels a running worker.</summary>
+/// <summary>Cancels a queued, blocked, or running goal.</summary>
 public sealed class StopGoalTool : DirectorToolBase
 {
     private readonly VoiceDirectorService _director;
+    private readonly DirectorGoalService _goals;
 
-    public StopGoalTool(VoiceDirectorService director)
+    public StopGoalTool(VoiceDirectorService director, DirectorGoalService goals)
     {
         _director = director ?? throw new ArgumentNullException(nameof(director));
+        _goals = goals ?? throw new ArgumentNullException(nameof(goals));
     }
 
     public override string Id => "stop_goal";
 
-    public override string Description => "Stop a running worker. The goal is marked cancelled.";
+    public override string Description =>
+        "Cancel a goal. Running work is stopped; queued or blocked work is removed from the active queue. " +
+        "The goal remains in history as cancelled.";
 
     public override JsonSchema Parameters => new()
     {
@@ -335,18 +368,37 @@ public sealed class StopGoalTool : DirectorToolBase
         Required = new List<string> { "goalId" }
     };
 
-    protected override Task<string> RunAsync(JsonElement args, ToolContext context)
+    protected override async Task<string> RunAsync(JsonElement args, ToolContext context)
     {
         var goalId = GetString(args, "goalId");
         if (string.IsNullOrWhiteSpace(goalId))
         {
-            return Task.FromResult("Error: goalId is required.");
+            return "Error: goalId is required.";
         }
 
-        var stopped = _director.StopGoal(goalId);
-        return Task.FromResult(stopped
-            ? $"Stopping [{goalId}]."
-            : $"Nothing to stop: [{goalId}] is not running.");
+        var goal = await _goals.GetAsync(goalId).ConfigureAwait(false);
+        if (goal == null)
+        {
+            return $"Nothing to cancel: no goal with id {goalId}.";
+        }
+
+        if (goal.IsTerminal)
+        {
+            return $"Nothing to cancel: \"{goal.Title}\" already finished ({goal.Status}).";
+        }
+
+        if (goal.Status == DirectorGoalStatus.Running)
+        {
+            return _director.StopGoal(goalId)
+                ? $"Stopping [{goalId}] \"{goal.Title}\"."
+                : $"Nothing to stop: [{goalId}] is not currently running.";
+        }
+
+        await _goals.MarkFinishedAsync(
+            goalId,
+            DirectorGoalStatus.Cancelled,
+            "Cancelled before dispatch.").ConfigureAwait(false);
+        return $"Cancelled [{goalId}] \"{goal.Title}\" and removed it from the active queue.";
     }
 }
 

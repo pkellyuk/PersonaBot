@@ -14,6 +14,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
     private readonly Automaton.AI.Interfaces.IProviderFactory _providerFactory;
     private readonly AppConfig _appConfig;
     private readonly LlmConfig _llmConfig;
+    private readonly int _maxToolRoundTripsPerUserMessage;
 
     /// <summary>
     /// Optional callback for tool permission requests.
@@ -39,7 +40,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
         ConversationCompressionSettings compressionSettings,
         Automaton.AI.Interfaces.IProviderFactory providerFactory,
         AppConfig appConfig,
-        LlmConfig llmConfig)
+        LlmConfig llmConfig,
+        int maxToolRoundTripsPerUserMessage = 64)
     {
         AutomatonDebug.Log("RemoteConversationService: Constructor entry");
         _conversationTurnProcessor = conversationTurnProcessor;
@@ -47,6 +49,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         _providerFactory = providerFactory;
         _appConfig = appConfig;
         _llmConfig = llmConfig;
+        _maxToolRoundTripsPerUserMessage = Math.Max(1, maxToolRoundTripsPerUserMessage);
         AutomatonDebug.Log("RemoteConversationService: Constructor exit");
     }
 
@@ -189,7 +192,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 toolContext,
                 new ConversationTurnProcessorHooks
                 {
-                    MaxToolRoundTripsPerUserMessage = 64,
+                    MaxToolRoundTripsPerUserMessage = _maxToolRoundTripsPerUserMessage,
                     BeforeRoundTripAsync = (_, _, _) =>
                     {
                         streamingState = null;

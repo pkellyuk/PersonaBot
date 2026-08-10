@@ -25,6 +25,8 @@ namespace Automaton.Core.Services;
 /// </summary>
 public sealed class VoiceDirectorService
 {
+    private static readonly TimeSpan WorkerDispatchGracePeriod = TimeSpan.FromMilliseconds(500);
+
     private readonly DirectorGoalService _goals;
     private readonly IRemoteConversationService? _conversations;
 
@@ -302,6 +304,11 @@ public sealed class VoiceDirectorService
 
         try
         {
+            // start_goal is itself part of a Director model turn. Give the Director's
+            // closing-response request a brief head start before a worker competes for
+            // the same provider (especially important for single-slot local servers).
+            await Task.Delay(WorkerDispatchGracePeriod, cts.Token).ConfigureAwait(false);
+
             var transcript = await _conversations!.SendMessageWithStreamingAsync(
                 stateId: workerStateId,
                 displayName: string.IsNullOrWhiteSpace(goal.Title) ? "Worker" : goal.Title,

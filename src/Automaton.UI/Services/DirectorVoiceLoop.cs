@@ -27,6 +27,7 @@ public sealed class DirectorVoiceLoop
 
     private readonly object _lock = new();
     private readonly StringBuilder _heard = new();
+    private readonly SemaphoreSlim _voiceTurnGate = new(1, 1);
 
     private MicrophoneLease? _lease;
     private CancellationTokenSource? _cts;
@@ -55,6 +56,12 @@ public sealed class DirectorVoiceLoop
 
     /// <summary>What the Director said back. Already spoken by the time this fires.</summary>
     public event Action<string>? Said;
+
+    /// <summary>
+    /// A completed transcript rejected as noise or unrelated background speech.
+    /// This is a text-only event and is never sent through the speaker.
+    /// </summary>
+    public event Action<string>? Ignored;
 
     /// <summary>Short status for a view: "Listening…", "Thinking…", "Speaking…".</summary>
     public event Action<string>? StatusChanged;
@@ -331,10 +338,13 @@ public sealed class DirectorVoiceLoop
         // DirectorConversationService serialises turns internally, so a second
         // utterance arriving mid-thought queues rather than interleaves.
         var directorUtterance = UtteranceTransform?.Invoke(utterance) ?? utterance;
-        _ = Task.Run(() => RunTurnAsync(directorUtterance, token), CancellationToken.None);
+        _ = Task.Run(() => RunTurnAsync(utterance, directorUtterance, token), CancellationToken.None);
     }
 
-    private async Task RunTurnAsync(string utterance, CancellationToken cancellationToken)
+    private async Task RunTurnAsync(
+        string utterance,
+        string directorUtterance,
+        CancellationToken cancellationToken)
     {
         AutomatonDebug.Log("[DirectorVoiceLoop] RunTurnAsync - entry");
 
@@ -342,10 +352,33 @@ public sealed class DirectorVoiceLoop
 
         try
         {
-            // The reply is spoken by OnDirectorSaid, which the conversation raises for
-            // both mid-turn `say` calls and the closing reply. Deliberately not spoken
-            // from the return value as well - that would say it twice.
-            await _director.SendAsync(utterance, cancellationToken).ConfigureAwait(false);
+            // Keep classification and the resulting Director turn in arrival order.
+            // Rejected speech never crosses into the persistent Director conversation.
+            await _voiceTurnGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                using var humanTurn = _director.ReserveHumanTurn();
+                var accepted = await _director.ShouldAcceptVoiceUtteranceAsync(
+                    utterance,
+                    directorUtterance,
+                    cancellationToken).ConfigureAwait(false);
+
+                if (!accepted)
+                {
+                    AutomatonDebug.Log($"[DirectorVoiceLoop] Ignored transcript: {utterance}");
+                    Ignored?.Invoke(utterance);
+                    return;
+                }
+
+                // The reply is spoken by OnDirectorSaid, which the conversation raises for
+                // both mid-turn `say` calls and the closing reply. Deliberately not spoken
+                // from the return value as well - that would say it twice.
+                await _director.SendAsync(directorUtterance, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _voiceTurnGate.Release();
+            }
         }
         catch (OperationCanceledException)
         {

@@ -690,6 +690,7 @@ public partial class MainWindowViewModel
             if (loop != null)
             {
                 loop.Heard += text => viewModel.AppendTranscript("You", text);
+                loop.Ignored += _ => viewModel.AppendTranscript("Filter", "Text ignored");
                 loop.Said += text => viewModel.AppendTranscript("Director", text);
             }
 

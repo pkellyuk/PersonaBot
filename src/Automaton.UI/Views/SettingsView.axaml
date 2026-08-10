@@ -1361,6 +1361,23 @@
                             
                         </StackPanel>
 
+                        <StackPanel Spacing="4"
+                                    IsVisible="{Binding ShowKittenTtsSettings}">
+                            <TextBlock Text="Kitten Voice"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <ComboBox ItemsSource="{Binding AvailableKittenTtsVoices}"
+                                      SelectedItem="{Binding SelectedKittenTtsVoice}"
+                                      IsEnabled="{Binding ShowKittenTtsSettings}"
+                                      Background="{StaticResource BgPrimaryBrush}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      BorderBrush="{StaticResource BgBorderBrush}"
+                                      MinWidth="250"/>
+                            <TextBlock Text="Applied to direct voice responses after saving settings."
+                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                       FontSize="11"
+                                       Opacity="0.7"/>
+                        </StackPanel>
+
                         <!-- Volume and Rate sliders -->
                         <StackPanel Spacing="8" Margin="0,8,0,0">
                             <StackPanel Spacing="4">

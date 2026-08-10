@@ -53,6 +53,9 @@ public class AppSettings
     [JsonPropertyName("textToSpeechProvider")]
     public TextToSpeechProvider? TextToSpeechProvider { get; set; }
 
+    [JsonPropertyName("kittenTtsVoice")]
+    public string KittenTtsVoice { get; set; } = KittenTtsVoices.Default;
+
     [JsonPropertyName("ttsEnabled")]
     public bool TtsEnabled { get; set; } = true;
 

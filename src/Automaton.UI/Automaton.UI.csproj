@@ -34,5 +34,6 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
     <AvaloniaResource Include="Styles\**" />
+    <Content Include="Services\kittentts_bridge.py" CopyToOutputDirectory="PreserveNewest" TargetPath="kittentts_bridge.py" />
   </ItemGroup>
 </Project>

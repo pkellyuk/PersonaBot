@@ -171,6 +171,7 @@ public partial class SettingsViewModel : ViewModelBase
 
             // Save TTS settings
             appSettingsToSave.TextToSpeechProvider = SelectedTtsProvider?.Provider;
+            appSettingsToSave.KittenTtsVoice = KittenTtsVoices.Normalize(SelectedKittenTtsVoice);
             appSettingsToSave.TtsVolume = TtsVolume;
             appSettingsToSave.TtsRate = TtsRate;
             

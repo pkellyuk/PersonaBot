@@ -1028,14 +1028,36 @@ public partial class MainWindowViewModel : ViewModelBase
                 AutomatonDebug.Log($"[MainWindowViewModel] Using saved TTS provider: {settings.TextToSpeechProvider}");
             }
 
-            // Create the TTS service
-            _textToSpeechService = TextToSpeechServiceFactory.Create();
-            _textToSpeechService.SpeechCompleted += OnTtsSpeechCompleted;
-            _textToSpeechService.ErrorOccurred += OnTtsErrorOccurred;
+            // Create the selected service before replacing the current one. The
+            // HalfDuplexSpeaker is stable because the Director voice loop keeps it;
+            // switching the service behind that speaker makes a saved Settings
+            // change apply to subsequent direct voice responses immediately.
+            var previousService = _textToSpeechService;
+            var selectedService = TextToSpeechServiceFactory.Create(
+                TextToSpeechServiceFactory.CurrentProvider,
+                settings.KittenTtsVoice);
+            selectedService.SpeechCompleted += OnTtsSpeechCompleted;
+            selectedService.ErrorOccurred += OnTtsErrorOccurred;
+            _textToSpeechService = selectedService;
 
             // Everything the app says goes out through here, which closes the
             // microphone for the duration so the app cannot transcribe itself.
-            _halfDuplexSpeaker = new HalfDuplexSpeaker(_textToSpeechService, MicrophoneArbiter.Instance);
+            if (_halfDuplexSpeaker == null)
+            {
+                _halfDuplexSpeaker = new HalfDuplexSpeaker(selectedService, MicrophoneArbiter.Instance);
+            }
+            else
+            {
+                _halfDuplexSpeaker.ReplaceTextToSpeechService(selectedService);
+            }
+
+            if (previousService != null)
+            {
+                previousService.SpeechCompleted -= OnTtsSpeechCompleted;
+                previousService.ErrorOccurred -= OnTtsErrorOccurred;
+                previousService.Stop();
+                (previousService as IDisposable)?.Dispose();
+            }
 
             // Speech output no longer has an independent user mode. The chat Director
             // microphone enables Summary for its lifetime; otherwise output is off.

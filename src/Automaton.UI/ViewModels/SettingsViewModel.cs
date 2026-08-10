@@ -275,12 +275,20 @@ public partial class SettingsViewModel : ViewModelBase
     private TextToSpeechProviderInfo? _selectedTtsProvider;
 
     [ObservableProperty]
+    private string _selectedKittenTtsVoice = KittenTtsVoices.Default;
+
+    [ObservableProperty]
     private float _ttsVolume = 1.0f;
 
     [ObservableProperty]
     private float _ttsRate = 1.0f;
 
     public ObservableCollection<TextToSpeechProviderInfo> AvailableTtsProviders { get; } = new();
+
+    public IReadOnlyList<string> AvailableKittenTtsVoices { get; } = KittenTtsVoices.All;
+
+    public bool ShowKittenTtsSettings =>
+        SelectedTtsProvider?.Provider == TextToSpeechProvider.KittenTts;
 
     // Event to notify when TTS settings change
     public event EventHandler? TextToSpeechChanged;

@@ -193,10 +193,7 @@ public static class VoiceRecognitionServiceFactory
 // ============================================
 
 /// <summary>
-/// Available text-to-speech providers. Windows Speech is the only one. The Google
-/// Cloud, Azure and ElevenLabs entries were selectable in Settings but every one of
-/// them silently returned the Windows synthesiser, so choosing them changed nothing
-/// except what the UI claimed was in use.
+/// Available text-to-speech providers.
 /// </summary>
 public enum TextToSpeechProvider
 {
@@ -204,7 +201,13 @@ public enum TextToSpeechProvider
     /// Windows built-in Speech Synthesis. Value 0, matching the ordinal it already
     /// had - settings persist enums as bare integers.
     /// </summary>
-    WindowsSpeech = 0
+    WindowsSpeech = 0,
+
+    /// <summary>
+    /// Local Kitten TTS runtime. Value 1 is new; Windows remains value 0 so existing
+    /// persisted settings retain their meaning.
+    /// </summary>
+    KittenTts = 1
 }
 
 /// <summary>
@@ -225,6 +228,12 @@ public class TextToSpeechProviderInfo
                 Provider = TextToSpeechProvider.WindowsSpeech,
                 Name = "Windows Speech",
                 Description = "Built-in Windows speech synthesis (no setup required)"
+            },
+            new TextToSpeechProviderInfo
+            {
+                Provider = TextToSpeechProvider.KittenTts,
+                Name = "Kitten TTS",
+                Description = "Local neural speech synthesis (falls back to Windows Speech if unavailable)"
             }
         };
     }
@@ -505,11 +514,22 @@ public static class TextToSpeechServiceFactory
         return Create(CurrentProvider);
     }
     
-    public static ITextToSpeechService Create(TextToSpeechProvider provider)
+    public static ITextToSpeechService Create(TextToSpeechProvider provider, string? kittenVoice = null)
     {
         CurrentProvider = provider;
 
 #if WINDOWS
+        if (provider == TextToSpeechProvider.KittenTts)
+        {
+            if (KittenTtsRuntimeLocator.TryLocate(out var runtime))
+            {
+                AutomatonDebug.Log($"[TTS] Using Kitten TTS runtime at {runtime.HomeDirectory}");
+                return new KittenTextToSpeechService(runtime, kittenVoice);
+            }
+
+            AutomatonDebug.LogWarning("[TTS] Kitten TTS was selected but its local runtime was not found; using Windows Speech");
+        }
+
         AutomatonDebug.Log("[TTS] Using Windows Speech Synthesis");
         return new WindowsTextToSpeechService();
 #else

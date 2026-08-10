@@ -36,7 +36,8 @@ public sealed class HalfDuplexSpeaker
     /// </summary>
     private const int TailMs = 250;
 
-    private readonly ITextToSpeechService _tts;
+    private readonly object _ttsLock = new();
+    private ITextToSpeechService _tts;
     private readonly MicrophoneArbiter _arbiter;
 
     /// <summary>
@@ -62,13 +63,41 @@ public sealed class HalfDuplexSpeaker
         AutomatonDebug.Log("[HalfDuplex] Constructor - exit");
     }
 
-    public bool IsSpeaking => _tts.IsSpeaking;
+    public bool IsSpeaking
+    {
+        get
+        {
+            lock (_ttsLock)
+            {
+                return _tts.IsSpeaking;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Switches the synthesis engine without replacing this speaker. The Director
+    /// voice loop deliberately retains this object for its lifetime, so changing the
+    /// Settings selection must update the service behind it.
+    /// </summary>
+    public void ReplaceTextToSpeechService(ITextToSpeechService tts)
+    {
+        ArgumentNullException.ThrowIfNull(tts);
+
+        lock (_ttsLock)
+        {
+            _tts.Stop();
+            _tts = tts;
+        }
+    }
 
     /// <summary>Stops any speech in progress. The gating around it unwinds normally.</summary>
     public void Stop()
     {
         AutomatonDebug.Log("[HalfDuplex] Stop - entry");
-        _tts.Stop();
+        lock (_ttsLock)
+        {
+            _tts.Stop();
+        }
         AutomatonDebug.Log("[HalfDuplex] Stop - exit");
     }
 
@@ -105,6 +134,12 @@ public sealed class HalfDuplexSpeaker
     {
         AutomatonDebug.Log("[HalfDuplex] SpeakGatedAsync - entry");
 
+        ITextToSpeechService tts;
+        lock (_ttsLock)
+        {
+            tts = _tts;
+        }
+
         // Gating is only meaningful while something is actually capturing. With the
         // microphone off there is nothing to feed back, and suspending would leave
         // state to unwind for no benefit.
@@ -122,7 +157,7 @@ public sealed class HalfDuplexSpeaker
         {
             AutomatonDebug.Log("[HalfDuplex] Barge-in - stopping speech and handing the floor back");
             barged = true;
-            _tts.Stop();
+            tts.Stop();
         }
 
         if (shouldGate)
@@ -133,7 +168,7 @@ public sealed class HalfDuplexSpeaker
 
         try
         {
-            await _tts.SpeakAsync(text, cancellationToken).ConfigureAwait(false);
+            await tts.SpeakAsync(text, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

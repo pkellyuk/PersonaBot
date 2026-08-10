@@ -35,6 +35,7 @@ public partial class SettingsViewModel : ViewModelBase
                 ?? AvailableTtsProviders.First();
 
             SelectedTtsProvider = providerToSelect;
+            SelectedKittenTtsVoice = KittenTtsVoices.Normalize(_appSettings.KittenTtsVoice);
             TtsVolume = _appSettings.TtsVolume;
             TtsRate = _appSettings.TtsRate;
         });
@@ -45,12 +46,18 @@ public partial class SettingsViewModel : ViewModelBase
         if (value != null)
         {
             MarkSettingsChanged();
+            OnPropertyChanged(nameof(ShowKittenTtsSettings));
 
             // Create the appropriate TTS service
             TextToSpeechServiceFactory.SetProvider(value.Provider);
             TextToSpeechChanged?.Invoke(this, EventArgs.Empty);
             AutomatonDebug.Log($"[SettingsViewModel] TTS provider changed to: {value.Name}");
         }
+    }
+
+    partial void OnSelectedKittenTtsVoiceChanged(string value)
+    {
+        MarkSettingsChanged();
     }
     
     partial void OnTtsVolumeChanged(float value)

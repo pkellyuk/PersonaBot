@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -338,15 +339,18 @@ public sealed class DirectorVoiceLoop
         // DirectorConversationService serialises turns internally, so a second
         // utterance arriving mid-thought queues rather than interleaves.
         var directorUtterance = UtteranceTransform?.Invoke(utterance) ?? utterance;
-        _ = Task.Run(() => RunTurnAsync(utterance, directorUtterance, token), CancellationToken.None);
+        var finalizedAt = Stopwatch.GetTimestamp();
+        _ = Task.Run(() => RunTurnAsync(utterance, directorUtterance, finalizedAt, token), CancellationToken.None);
     }
 
     private async Task RunTurnAsync(
         string utterance,
         string directorUtterance,
+        long finalizedAt,
         CancellationToken cancellationToken)
     {
-        AutomatonDebug.Log("[DirectorVoiceLoop] RunTurnAsync - entry");
+        var turnTimer = Stopwatch.StartNew();
+        AutomatonDebug.Log($"[DirectorLatency] dispatch-after-transcript={Stopwatch.GetElapsedTime(finalizedAt).TotalMilliseconds:F0}ms");
 
         StatusChanged?.Invoke("Thinking…");
 
@@ -358,22 +362,32 @@ public sealed class DirectorVoiceLoop
             try
             {
                 using var humanTurn = _director.ReserveHumanTurn();
-                var accepted = await _director.ShouldAcceptVoiceUtteranceAsync(
-                    utterance,
-                    directorUtterance,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (!accepted)
+                if (_director.VoiceFilteringEnabled)
                 {
-                    AutomatonDebug.Log($"[DirectorVoiceLoop] Ignored transcript: {utterance}");
-                    Ignored?.Invoke(utterance);
-                    return;
+                    var filterTimer = Stopwatch.StartNew();
+                    var accepted = await _director.ShouldAcceptVoiceUtteranceAsync(
+                        utterance,
+                        directorUtterance,
+                        cancellationToken).ConfigureAwait(false);
+                    AutomatonDebug.Log($"[DirectorLatency] voice-filter={filterTimer.ElapsedMilliseconds}ms, accepted={accepted}");
+
+                    if (!accepted)
+                    {
+                        AutomatonDebug.Log($"[DirectorVoiceLoop] Ignored transcript: {utterance}");
+                        Ignored?.Invoke(utterance);
+                        return;
+                    }
+                }
+                else
+                {
+                    AutomatonDebug.Log("[DirectorLatency] voice-filter=bypassed");
                 }
 
                 // The reply is spoken by OnDirectorSaid, which the conversation raises for
                 // both mid-turn `say` calls and the closing reply. Deliberately not spoken
                 // from the return value as well - that would say it twice.
                 await _director.SendAsync(directorUtterance, cancellationToken).ConfigureAwait(false);
+                AutomatonDebug.Log($"[DirectorLatency] model-turn-complete={turnTimer.ElapsedMilliseconds}ms");
             }
             finally
             {
@@ -400,7 +414,7 @@ public sealed class DirectorVoiceLoop
             }
         }
 
-        AutomatonDebug.Log("[DirectorVoiceLoop] RunTurnAsync - exit");
+        AutomatonDebug.Log($"[DirectorLatency] voice-turn-exit={turnTimer.ElapsedMilliseconds}ms");
     }
 
     private void OnDirectorSaid(string text)
@@ -416,19 +430,25 @@ public sealed class DirectorVoiceLoop
             token = _cts?.Token ?? CancellationToken.None;
         }
 
+        var queuedAt = Stopwatch.GetTimestamp();
+        AutomatonDebug.Log("[DirectorLatency] tts-queued");
         // Sequential inside HalfDuplexSpeaker: a `say` followed by the closing reply
         // queues rather than overlapping.
-        _ = Task.Run(() => SpeakAsync(text, token), CancellationToken.None);
+        _ = Task.Run(() => SpeakAsync(text, token, queuedAt), CancellationToken.None);
     }
 
-    private async Task SpeakAsync(string text, CancellationToken cancellationToken)
+    private async Task SpeakAsync(string text, CancellationToken cancellationToken, long queuedAt = 0)
     {
+        var speechTimer = Stopwatch.StartNew();
+        var queueDelay = queuedAt == 0 ? 0 : Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds;
+        AutomatonDebug.Log($"[DirectorLatency] tts-start queueDelay={queueDelay:F0}ms, chars={text.Length}");
         StatusChanged?.Invoke("Speaking…");
 
         try
         {
             await _speaker.SpeakAsync(text, cancellationToken).ConfigureAwait(false);
             Said?.Invoke(text);
+            AutomatonDebug.Log($"[DirectorLatency] tts-complete={speechTimer.ElapsedMilliseconds}ms");
         }
         catch (Exception ex)
         {

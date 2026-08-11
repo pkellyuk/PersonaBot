@@ -175,7 +175,9 @@ public sealed class ConversationTurnProcessor
 
             var hasToolCalls = response.ToolCalls.Count > 0;
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ProcessAsync: RoundTrip={roundTrip}, hasToolCalls={hasToolCalls}, response.Text Length={response.Text?.Length ?? 0}");
-            if (!hasToolCalls && IsUngroundedToolResponse(context.Messages, response, toolSchemas, roundTrip))
+            if (hooks.EnforceToolUseGrounding &&
+                !hasToolCalls &&
+                IsUngroundedToolResponse(context.Messages, response, toolSchemas, roundTrip))
             {
                 AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ProcessAsync: Response flagged as ungrounded, nudging model");
                 if (_ungroundedToolResponseNudgeCount >= 2)
@@ -561,6 +563,7 @@ public sealed class ConversationTurnProcessor
 public sealed class ConversationTurnProcessorHooks
 {
     public int MaxToolRoundTripsPerUserMessage { get; set; } = 8000;
+    public bool EnforceToolUseGrounding { get; set; } = true;
     public Func<List<Message>, Dictionary<string, JsonSchema>, Action<string>?, CancellationToken, Task<AIResponse?>>? GenerateResponseAsync { get; set; }
     public Func<ToolContext, int, CancellationToken, Task>? BeforeRoundTripAsync { get; set; }
     public Func<string>? CreateAssistantMessageId { get; set; }

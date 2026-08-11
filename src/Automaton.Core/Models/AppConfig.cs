@@ -30,6 +30,34 @@ public class AppConfig
 
     [JsonPropertyName("mcpServers")]
     public List<McpServerConfig> McpServers { get; set; } = new();
+
+    [JsonPropertyName("director")]
+    public DirectorConfig Director { get; set; } = new();
+}
+
+public class DirectorConfig
+{
+    [JsonPropertyName("baseUrl")]
+    public string BaseUrl { get; set; } = "http://127.0.0.1:8082/v1";
+
+    [JsonPropertyName("model")]
+    public string Model { get; set; } = "Qwen3.5-2B-UD-Q4_K_XL.gguf";
+
+    [JsonPropertyName("temperature")]
+    public double Temperature { get; set; } = 0.2;
+
+    [JsonPropertyName("maxTokens")]
+    public int MaxTokens { get; set; } = 256;
+
+    [JsonPropertyName("contextLimitTokens")]
+    public int ContextLimitTokens { get; set; } = 8192;
+
+    /// <summary>
+    /// Optional LLM classification for always-listening/background audio. Explicit Director
+    /// voice mode defaults this off so a spoken turn requires only one model request.
+    /// </summary>
+    [JsonPropertyName("voiceFilterEnabled")]
+    public bool VoiceFilterEnabled { get; set; }
 }
 
 public class LlmConfig

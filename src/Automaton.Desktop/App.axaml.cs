@@ -368,9 +368,7 @@ public partial class App : Application
             new Automaton.AI.Director.DirectorConversationService(
                 provider.GetRequiredService<DirectorGoalService>(),
                 provider.GetRequiredService<VoiceDirectorService>(),
-                provider.GetRequiredService<IAIProvider>(),
                 provider.GetRequiredService<Automaton.AI.Interfaces.IProviderFactory>(),
-                provider.GetRequiredService<LlmConfig>(),
                 provider.GetRequiredService<AppConfig>(),
                 provider.GetRequiredService<ConversationCompressionSettings>()));
         services.AddSingleton<VoiceDirectorService>(provider =>

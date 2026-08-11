@@ -3,6 +3,7 @@ using Automaton.AI.Services;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 
@@ -19,18 +20,15 @@ public sealed record DirectorConversationScope(
 /// The Director itself: an ordinary agentic conversation whose only tools are the
 /// queue and the roster.
 ///
-/// It runs on the same machinery as every other chat - the same
-/// <see cref="ConversationTurnProcessor"/>, the same provider, the same persistence
-/// and compression - but with its own <see cref="DirectorToolRegistry"/> in place of
-/// the app's shared one. That substitution is the whole design: the Director cannot
-/// touch the project because the tools to do so are not in the registry it was built
-/// with, not because its prompt asks it not to.
-///
-/// The model is whatever the chat is configured with; the Director's session simply
-/// does not pin a provider or model, so the usual defaults apply.
+/// It runs on the same conversation machinery as every other chat, but has a dedicated
+/// low-latency local provider and its own <see cref="DirectorToolRegistry"/>. The Director
+/// cannot touch the project because the tools to do so are not in that registry, not
+/// because its prompt asks it not to.
 /// </summary>
 public sealed class DirectorConversationService
 {
+    private const string DirectorProviderKey = "director-local";
+
     /// <summary>
     /// The Director's own conversation. One long-running session - it is the same
     /// manager across restarts, and its memory of what it has already told you is the
@@ -45,6 +43,7 @@ public sealed class DirectorConversationService
     private readonly IProviderFactory _providerFactory;
     private readonly LlmConfig _llmConfig;
     private readonly AppConfig _appConfig;
+    private readonly DirectorConfig _directorConfig;
 
     private readonly SemaphoreSlim _turnGate = new(1, 1);
     private readonly object _notificationLock = new();
@@ -55,6 +54,7 @@ public sealed class DirectorConversationService
     private DirectorConversationScope? _currentScope;
 
     public DirectorConversationScope? CurrentScope => Volatile.Read(ref _currentScope);
+    public bool VoiceFilteringEnabled => _directorConfig.VoiceFilterEnabled;
 
     /// <summary>
     /// Marks the classification phase of a voice turn as human-priority work, so a
@@ -108,9 +108,7 @@ public sealed class DirectorConversationService
     public DirectorConversationService(
         DirectorGoalService goals,
         VoiceDirectorService director,
-        IAIProvider aiProvider,
         IProviderFactory providerFactory,
-        LlmConfig llmConfig,
         AppConfig appConfig,
         ConversationCompressionSettings compressionSettings,
         Func<string>? defaultWorkingDirectory = null)
@@ -120,18 +118,39 @@ public sealed class DirectorConversationService
         _goals = goals ?? throw new ArgumentNullException(nameof(goals));
         _director = director ?? throw new ArgumentNullException(nameof(director));
         _providerFactory = providerFactory ?? throw new ArgumentNullException(nameof(providerFactory));
-        _llmConfig = llmConfig ?? throw new ArgumentNullException(nameof(llmConfig));
-        _appConfig = appConfig ?? throw new ArgumentNullException(nameof(appConfig));
+        ArgumentNullException.ThrowIfNull(appConfig);
+        _directorConfig = appConfig.Director ?? new DirectorConfig();
 
-        if (aiProvider == null)
+        var providerConfig = new ProviderConfig
         {
-            throw new ArgumentNullException(nameof(aiProvider));
-        }
+            Type = "openai-compatible",
+            BaseUrl = _directorConfig.BaseUrl,
+            DefaultModel = _directorConfig.Model,
+            MaxContextTokens = _directorConfig.ContextLimitTokens,
+            Enabled = true
+        };
+        _llmConfig = new LlmConfig
+        {
+            Provider = DirectorProviderKey,
+            Model = _directorConfig.Model,
+            Temperature = _directorConfig.Temperature,
+            MaxTokens = _directorConfig.MaxTokens,
+            ContextLimitTokens = _directorConfig.ContextLimitTokens,
+            RecentMessagesToKeep = Math.Min(appConfig.Llm.RecentMessagesToKeep, 8),
+            SummaryMaxCharacters = Math.Min(appConfig.Llm.SummaryMaxCharacters, 2_000)
+        };
+        _appConfig = new AppConfig
+        {
+            DefaultProvider = DirectorProviderKey,
+            Llm = _llmConfig,
+            Providers = new Dictionary<string, ProviderConfig>
+            {
+                [DirectorProviderKey] = providerConfig
+            },
+            Director = _directorConfig
+        };
 
-        if (llmConfig == null)
-        {
-            throw new ArgumentNullException(nameof(llmConfig));
-        }
+        var aiProvider = _providerFactory.CreateProvider(DirectorProviderKey, providerConfig);
 
         _defaultWorkingDirectory = defaultWorkingDirectory ?? (() => Environment.CurrentDirectory);
 
@@ -144,19 +163,23 @@ public sealed class DirectorConversationService
 
         // A private turn processor over the private registry. Sharing the app's
         // ConversationTurnProcessor would hand the Director every tool in the app.
-        var processor = new ConversationTurnProcessor(aiProvider, registry, llmConfig, appConfig);
+        var processor = new ConversationTurnProcessor(aiProvider, registry, _llmConfig, _appConfig);
 
         _conversation = new RemoteConversationService(
             processor,
             compressionSettings,
             providerFactory,
-            appConfig,
-            llmConfig,
+            _appConfig,
+            _llmConfig,
             // The Director has a tiny, purpose-built tool set. If it cannot finish
             // within eight model/tool exchanges it is almost certainly looping.
-            maxToolRoundTripsPerUserMessage: 8);
+            maxToolRoundTripsPerUserMessage: 8,
+            // Chat-scoped voice prefixes include a workspace path and project metadata.
+            // The general chat grounding heuristic treats those words as a tool request,
+            // rejects ordinary conversation, and traps small models in a canned reply.
+            enforceToolUseGrounding: false);
 
-        AutomatonDebug.Log("DirectorConversationService: Constructor exit");
+        AutomatonDebug.Log($"DirectorConversationService: Constructor exit - provider={_directorConfig.BaseUrl}, model={_directorConfig.Model}, voiceFilter={_directorConfig.VoiceFilterEnabled}");
     }
 
     /// <summary>
@@ -378,7 +401,9 @@ public sealed class DirectorConversationService
         bool isHumanTurn,
         CancellationToken cancellationToken)
     {
-        AutomatonDebug.Log($"DirectorConversationService.SendAsync: Entry - length={userText?.Length ?? 0}");
+        var turnTimer = Stopwatch.StartNew();
+        long firstTokenMs = -1;
+        AutomatonDebug.Log($"[DirectorLatency] request-start length={userText?.Length ?? 0}, endpoint={_directorConfig.BaseUrl}");
 
         if (string.IsNullOrWhiteSpace(userText))
         {
@@ -403,6 +428,13 @@ public sealed class DirectorConversationService
                 displayName: "Director",
                 fallbackWorkingDirectory: _defaultWorkingDirectory(),
                 userMessage: userText.Trim(),
+                onTextDelta: delta =>
+                {
+                    if (!string.IsNullOrEmpty(delta) && Interlocked.CompareExchange(ref firstTokenMs, turnTimer.ElapsedMilliseconds, -1) == -1)
+                    {
+                        AutomatonDebug.Log($"[DirectorLatency] first-token={turnTimer.ElapsedMilliseconds}ms");
+                    }
+                },
                 // The Director's tools need no permission - there is nothing dangerous
                 // in the registry to guard.
                 askPermission: _ => Task.CompletedTask,
@@ -415,7 +447,7 @@ public sealed class DirectorConversationService
                 DirectorSaid?.Invoke(reply);
             }
 
-            AutomatonDebug.Log($"DirectorConversationService.SendAsync: Exit - replyLength={reply.Length}");
+            AutomatonDebug.Log($"[DirectorLatency] response-ready={turnTimer.ElapsedMilliseconds}ms, first-token={firstTokenMs}ms, replyLength={reply.Length}");
             return reply;
         }
         finally
@@ -625,8 +657,23 @@ public sealed class DirectorConversationService
         var persistence = new ConversationPersistenceService(DirectorStateId);
         var existing = await persistence.LoadStateAsync().ConfigureAwait(false);
 
+        if (existing != null && HasRejectedReplyContamination(existing.Messages))
+        {
+            var archiveId = persistence.ArchiveAndClearState("director-tool-grounding-migration");
+            AutomatonDebug.LogWarning($"DirectorConversationService: Archived contaminated Director history as {archiveId}");
+            existing = null;
+        }
+
         if (existing != null)
         {
+            if (!string.Equals(existing.SelectedProviderKey, DirectorProviderKey, StringComparison.Ordinal) ||
+                !string.Equals(existing.SelectedModelId, _directorConfig.Model, StringComparison.Ordinal))
+            {
+                existing.SelectedProviderKey = DirectorProviderKey;
+                existing.SelectedModelId = _directorConfig.Model;
+                await persistence.SaveStateAsync(existing).ConfigureAwait(false);
+            }
+
             _seeded = true;
             AutomatonDebug.Log($"DirectorConversationService: Reusing session {DirectorStateId} with {existing.Messages?.Count ?? 0} message(s)");
             return;
@@ -643,6 +690,8 @@ public sealed class DirectorConversationService
             Directory = directory,
             Worktree = directory,
             DisplayName = "Director",
+            SelectedProviderKey = DirectorProviderKey,
+            SelectedModelId = _directorConfig.Model,
 
             // Nothing in the Director's registry needs guarding, and a permission
             // prompt it cannot answer would stall the conversation.
@@ -661,6 +710,28 @@ public sealed class DirectorConversationService
 
         await persistence.SaveStateAsync(state).ConfigureAwait(false);
         _seeded = true;
+    }
+
+    private static bool HasRejectedReplyContamination(List<Message>? messages)
+    {
+        if (messages == null || messages.Count == 0)
+        {
+            return false;
+        }
+
+        var cannedReplyCount = messages.Count(message =>
+            string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(
+                message.Content?.Trim(),
+                "Nothing's running. What do you need me to do?",
+                StringComparison.OrdinalIgnoreCase));
+        var rejectionCount = messages.Count(message =>
+            string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase) &&
+            message.Content?.Contains(
+                "previous assistant response was rejected because the user request requires workspace/tool state",
+                StringComparison.OrdinalIgnoreCase) == true);
+
+        return cannedReplyCount >= 3 && rejectionCount >= 2;
     }
 
     /// <summary>

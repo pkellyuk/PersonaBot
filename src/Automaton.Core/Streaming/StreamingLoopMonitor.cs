@@ -32,33 +32,33 @@ namespace Automaton.Core.Streaming;
 public sealed class StreamingLoopMonitor
 {
     /// <summary>Consecutive words forming one shingle.</summary>
-    private const int ShingleSize = 8;
+    private const int ShingleSize = 12;
 
     /// <summary>
     /// Reasoning tokens that must accumulate before an abort is even considered.
     /// Short reasoning cannot carry a trustworthy repetition signal, and aborting
     /// early would be the most damaging kind of false positive.
     /// </summary>
-    private const int MinTokensBeforeAbort = 500;
+    private const int MinTokensBeforeAbort = 1_000;
 
     /// <summary>
     /// Fraction of shingle positions that must be repeats of an earlier shingle.
     /// </summary>
-    private const double RepeatRatioThreshold = 0.60;
+    private const double RepeatRatioThreshold = 0.75;
 
     /// <summary>
     /// A shingle must recur at least this many times before the ratio alone can
     /// abort. Restating something exactly once — a tool inventory listed twice, a
     /// command block quoted then repeated — scores around 50% with a max repeat of
-    /// 2, which is ordinary writing rather than a loop. A genuine spiral always
-    /// drives some shingle past two occurrences.
+    /// 2, which is ordinary writing rather than a loop. A genuine spiral drives
+    /// the same longer phrase through several occurrences.
     /// </summary>
-    private const int MinShingleRepeatForRatio = 3;
+    private const int MinShingleRepeatForRatio = 5;
 
     /// <summary>
     /// Recurrences of a single shingle that declare a loop on their own.
     /// </summary>
-    private const int MaxShingleRepeatThreshold = 8;
+    private const int MaxShingleRepeatThreshold = 16;
 
     /// <summary>
     /// Upper bound on tracked shingles. A runaway response would otherwise grow

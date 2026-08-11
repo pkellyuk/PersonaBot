@@ -65,19 +65,19 @@ public sealed class LoopDetector
     /// does not collide, short enough that a re-worded restatement of the same
     /// thought still shares shingles with its original.
     /// </summary>
-    private const int ShingleSize = 8;
+    private const int ShingleSize = 12;
 
     /// <summary>
     /// Minimum token count before internal-repetition analysis runs at all.
     /// Short messages cannot carry a meaningful repetition signal.
     /// </summary>
-    private const int MinTokensForInternalRepetition = 200;
+    private const int MinTokensForInternalRepetition = 500;
 
     /// <summary>
     /// Fraction of shingle positions that must be repeats of an earlier shingle
     /// before the text is considered internally repetitive.
     /// </summary>
-    private const double InternalRepetitionRatioThreshold = 0.60;
+    private const double InternalRepetitionRatioThreshold = 0.75;
 
     /// <summary>
     /// A shingle must recur at least this many times before the ratio alone can
@@ -86,17 +86,17 @@ public sealed class LoopDetector
     /// Without this, restating something exactly once — a tool inventory listed
     /// twice, a command block quoted and then repeated — scores around 50% with a
     /// max repeat of 2 and was reported as a loop. Saying a thing twice is normal
-    /// writing; a loop is the same content hammered over and over, which always
-    /// pushes some shingle past two occurrences.
+    /// writing; a loop is the same content hammered over and over, which pushes
+    /// the same longer phrase through several occurrences.
     /// </summary>
-    private const int MinShingleRepeatForRatio = 3;
+    private const int MinShingleRepeatForRatio = 4;
 
     /// <summary>
     /// Number of times a single shingle must recur to declare a loop on its own,
     /// regardless of the overall ratio. Catches a short phrase hammered many times
     /// inside an otherwise long and varied message.
     /// </summary>
-    private const int MaxShingleRepeatThreshold = 6;
+    private const int MaxShingleRepeatThreshold = 12;
 
     /// <summary>
     /// Minimum token count on *both* sides of a pair before cross-message
@@ -105,19 +105,19 @@ public sealed class LoopDetector
     /// date: date /t") share almost their whole vocabulary and score close to 1.0
     /// without either being a repeat of the other.
     /// </summary>
-    private const int MinTokensForSimilarity = 60;
+    private const int MinTokensForSimilarity = 150;
 
     /// <summary>
     /// Minimum token count before the loop-phrase check runs. The phrases are
     /// common in ordinary short narration and only indicate a loop when the model
     /// is producing substantial text alongside them.
     /// </summary>
-    private const int MinTokensForPhraseCheck = 60;
+    private const int MinTokensForPhraseCheck = 500;
 
     public LoopDetector(
-        int windowSize = 5,
-        double similarityThreshold = 0.85,
-        int minConsecutivePairs = 3,
+        int windowSize = 6,
+        double similarityThreshold = 0.92,
+        int minConsecutivePairs = 4,
         int maxNudges = 3)
     {
         _windowSize = windowSize;
@@ -196,8 +196,14 @@ public sealed class LoopDetector
             }
         }
 
-        // If multiple loop phrases appear in the latest message, that's a strong signal.
-        if (phraseMatches >= 2)
+        // Phrase matching is intentionally only a corroborating signal. These are
+        // ordinary planning phrases in healthy reasoning, so do not interrupt a
+        // response unless several of them occur in a long message and there is
+        // also measurable internal repetition.
+        var repetition = ComputeInternalRepetition(latestText);
+        if (phraseMatches >= 3
+            && repetition.RepeatRatio >= 0.50
+            && repetition.MaxShingleRepeat >= MinShingleRepeatForRatio)
         {
             _nudgeCount++;
             AutomatonDebug.Log($"LoopDetector.DetectAndNudge: Exit - loop detected via phrases (matches={phraseMatches})");
@@ -238,7 +244,6 @@ public sealed class LoopDetector
         // The model may repeat itself *within* one long message — the dominant
         // failure mode for thinking models, which restate the same paragraph over
         // and over inside a single reasoning block.
-        var repetition = ComputeInternalRepetition(latestText);
         if (repetition.IsRepetitive)
         {
             _nudgeCount++;

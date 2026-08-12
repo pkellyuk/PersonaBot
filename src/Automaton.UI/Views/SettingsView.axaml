@@ -205,6 +205,32 @@
                         CornerRadius="8"
                         Padding="15">
                     <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Director System Prompt"
+                                       FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <Button Grid.Column="1" Content="Reset Default"
+                                    Command="{Binding ResetDirectorSystemPromptCommand}"
+                                    Background="{StaticResource BgDialogBrush}"
+                                    Foreground="{StaticResource WhiteBrush}"
+                                    CornerRadius="6" Padding="12,8"/>
+                        </Grid>
+                        <TextBlock Text="Saved instructions are used when the Director conversation starts or is cleared."
+                                   Foreground="{StaticResource TextDimBrush}" FontSize="11" TextWrapping="Wrap"/>
+                        <TextBox Text="{Binding DirectorSystemPrompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True" TextWrapping="Wrap" MinHeight="220"
+                                 Background="{StaticResource BgPrimaryBrush}"
+                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                 BorderBrush="{StaticResource BgBorderBrush}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="12">
                         <TextBlock Text="Device &amp; Connection"
                                    FontSize="14"
                                    FontWeight="SemiBold"

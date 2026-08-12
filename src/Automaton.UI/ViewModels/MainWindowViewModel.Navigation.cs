@@ -670,14 +670,15 @@ public partial class MainWindowViewModel
 
             var goals = _serviceProvider.GetService<DirectorGoalService>();
             var director = _serviceProvider.GetService<VoiceDirectorService>();
+            var conversation = _serviceProvider.GetService<Automaton.AI.Director.DirectorConversationService>();
 
-            if (goals == null || director == null)
+            if (goals == null || director == null || conversation == null)
             {
                 AutomatonDebug.LogWarning("[MainWindowViewModel] InitializeDirector - director services unavailable");
                 return;
             }
 
-            var viewModel = new DirectorViewModel(goals, director, ToggleDirector);
+            var viewModel = new DirectorViewModel(goals, director, conversation, ToggleDirector);
             viewModel.OpenWorkerSessionRequested += stateId => OpenWorkerConversationAsync(stateId).FireAndForget();
             viewModel.IsDirectorActive = IsDirectorActive;
             viewModel.DirectorStatusText = DirectorStatusText;

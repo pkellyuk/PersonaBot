@@ -635,6 +635,35 @@ public class ConversationPersistenceService
     }
 
     /// <summary>
+    /// Permanently removes the current state and every archived state that originated
+    /// from it. Conversation messages are removed by the database foreign-key cascade.
+    /// Other conversation families are not affected.
+    /// </summary>
+    public int DeleteStateAndArchives()
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService.DeleteStateAndArchives: Entry - stateId={_stateId}");
+
+        if (string.IsNullOrWhiteSpace(_stateId))
+        {
+            return 0;
+        }
+
+        try
+        {
+            var deleted = ConfigDatabase.Instance.Execute(
+                "DELETE FROM ConversationState WHERE Id = @Id OR ArchivedFromId = @Id",
+                new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId));
+            AutomatonDebug.Log($"ConversationPersistenceService.DeleteStateAndArchives: Exit - deleted={deleted}");
+            return deleted;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationPersistenceService.DeleteStateAndArchives: Failed - {ex.Message}");
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Sticky-marks this conversation so it is hidden from <c>remember(source="chats")</c>
     /// results. Called when the Dream toggle is turned on for a chat — dream chats are
     /// operational artifacts (dream prompt injections, dream tool calls, mirror writes)

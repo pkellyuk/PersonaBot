@@ -43,6 +43,7 @@ public sealed class DirectorConversationService
     private readonly AppConfig _appConfig;
     private readonly DirectorConfig _directorConfig;
     private readonly IToolRegistry _sharedToolRegistry;
+    private readonly IConfigService _configService;
 
     private readonly SemaphoreSlim _turnGate = new(1, 1);
     private readonly object _notificationLock = new();
@@ -109,6 +110,7 @@ public sealed class DirectorConversationService
         VoiceDirectorService director,
         IProviderFactory providerFactory,
         AppConfig appConfig,
+        IConfigService configService,
         ConversationCompressionSettings compressionSettings,
         IToolRegistry sharedToolRegistry,
         Func<string>? defaultWorkingDirectory = null)
@@ -119,6 +121,7 @@ public sealed class DirectorConversationService
         _director = director ?? throw new ArgumentNullException(nameof(director));
         _providerFactory = providerFactory ?? throw new ArgumentNullException(nameof(providerFactory));
         _sharedToolRegistry = sharedToolRegistry ?? throw new ArgumentNullException(nameof(sharedToolRegistry));
+        _configService = configService ?? throw new ArgumentNullException(nameof(configService));
         ArgumentNullException.ThrowIfNull(appConfig);
         _directorConfig = appConfig.Director ?? new DirectorConfig();
 
@@ -372,6 +375,28 @@ public sealed class DirectorConversationService
                 isHumanTurn: true,
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>Deletes only the Director's current and previously archived conversations.</summary>
+    public async Task<int> ClearAllConversationsAsync(CancellationToken cancellationToken = default)
+    {
+        await _turnGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            lock (_notificationLock)
+            {
+                _pendingNotifications.Clear();
+            }
+
+            var deleted = new ConversationPersistenceService(DirectorStateId).DeleteStateAndArchives();
+            _seeded = false;
+            AutomatonDebug.Log($"DirectorConversationService.ClearAllConversationsAsync: deleted={deleted}");
+            return deleted;
+        }
+        finally
+        {
+            _turnGate.Release();
+        }
     }
 
     /// <summary>
@@ -661,6 +686,10 @@ public sealed class DirectorConversationService
 
         var persistence = new ConversationPersistenceService(DirectorStateId);
         var existing = await persistence.LoadStateAsync().ConfigureAwait(false);
+        var configuredPrompt = _configService.LoadOrCreateConfig().Director.SystemPrompt;
+        var effectiveSystemPrompt = string.IsNullOrWhiteSpace(configuredPrompt)
+            ? SystemPrompt
+            : configuredPrompt.Trim();
 
         if (existing != null && HasRepetitiveReplyContamination(existing.Messages))
         {
@@ -691,13 +720,13 @@ public sealed class DirectorConversationService
                 {
                     Id = Guid.NewGuid().ToString(),
                     Role = "system",
-                    Content = SystemPrompt
+                    Content = effectiveSystemPrompt
                 });
                 stateChanged = true;
             }
-            else if (!string.Equals(systemMessage.Content, SystemPrompt, StringComparison.Ordinal))
+            else if (!string.Equals(systemMessage.Content, effectiveSystemPrompt, StringComparison.Ordinal))
             {
-                systemMessage.Content = SystemPrompt;
+                systemMessage.Content = effectiveSystemPrompt;
                 stateChanged = true;
             }
 
@@ -736,7 +765,7 @@ public sealed class DirectorConversationService
                 {
                     Id = Guid.NewGuid().ToString(),
                     Role = "system",
-                    Content = SystemPrompt
+                    Content = effectiveSystemPrompt
                 }
             }
         };

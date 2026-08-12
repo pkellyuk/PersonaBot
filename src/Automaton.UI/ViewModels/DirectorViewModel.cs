@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Avalonia.Threading;
+using Automaton.AI.Director;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -133,6 +134,7 @@ public partial class DirectorViewModel : ViewModelBase
 
     private readonly DirectorGoalService _goals;
     private readonly VoiceDirectorService _director;
+    private readonly DirectorConversationService _conversation;
     private readonly Action? _toggleDirector;
 
     /// <summary>Asks the host to open a worker's underlying chat session.</summary>
@@ -150,6 +152,12 @@ public partial class DirectorViewModel : ViewModelBase
 
     [ObservableProperty]
     private bool _isLoading;
+
+    [ObservableProperty]
+    private bool _showClearConversationsConfirm;
+
+    [ObservableProperty]
+    private string _conversationSettingsStatus = string.Empty;
 
     public bool HasActive => Active.Count > 0;
     public bool HasFinished => Finished.Count > 0;
@@ -219,16 +227,21 @@ public partial class DirectorViewModel : ViewModelBase
     public ICommand StopGoalCommand { get; }
     public ICommand StartGoalCommand { get; }
     public ICommand OpenWorkerSessionCommand { get; }
+    public ICommand RequestClearConversationsCommand { get; }
+    public ICommand CancelClearConversationsCommand { get; }
+    public ICommand ConfirmClearConversationsCommand { get; }
 
     public DirectorViewModel(
         DirectorGoalService goals,
         VoiceDirectorService director,
+        DirectorConversationService conversation,
         Action? toggleDirector = null)
     {
         AutomatonDebug.Log("DirectorViewModel: Constructor entry");
 
         _goals = goals ?? throw new ArgumentNullException(nameof(goals));
         _director = director ?? throw new ArgumentNullException(nameof(director));
+        _conversation = conversation ?? throw new ArgumentNullException(nameof(conversation));
         _toggleDirector = toggleDirector;
 
         ToggleDirectorCommand = new RelayCommand(() => _toggleDirector?.Invoke());
@@ -236,6 +249,9 @@ public partial class DirectorViewModel : ViewModelBase
         StopGoalCommand = new RelayCommand<DirectorGoalItemViewModel?>(StopGoal);
         StartGoalCommand = new AsyncRelayCommand<DirectorGoalItemViewModel?>(StartGoalAsync);
         OpenWorkerSessionCommand = new RelayCommand<DirectorGoalItemViewModel?>(OpenWorkerSession);
+        RequestClearConversationsCommand = new RelayCommand(() => ShowClearConversationsConfirm = true);
+        CancelClearConversationsCommand = new RelayCommand(() => ShowClearConversationsConfirm = false);
+        ConfirmClearConversationsCommand = new AsyncRelayCommand(ClearAllConversationsAsync);
 
         // Live updates. Both fire from background threads, so everything they touch is
         // marshalled onto the UI thread.
@@ -243,6 +259,28 @@ public partial class DirectorViewModel : ViewModelBase
         _director.WorkerStatusChanged += OnWorkerStatusChanged;
 
         AutomatonDebug.Log("DirectorViewModel: Constructor exit");
+    }
+
+    private async Task ClearAllConversationsAsync()
+    {
+        try
+        {
+            var deleted = await _conversation.ClearAllConversationsAsync().ConfigureAwait(true);
+            Transcript.Clear();
+            OnPropertyChanged(nameof(HasTranscript));
+            ConversationSettingsStatus = deleted > 0
+                ? "All stored Director conversations cleared"
+                : "Director history was already empty";
+        }
+        catch (Exception ex)
+        {
+            ConversationSettingsStatus = "Could not clear Director conversations";
+            AutomatonDebug.LogError($"DirectorViewModel.ClearAllConversationsAsync: {ex.Message}");
+        }
+        finally
+        {
+            ShowClearConversationsConfirm = false;
+        }
     }
 
     public async Task LoadAsync()

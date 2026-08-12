@@ -53,6 +53,13 @@ public class DirectorConfig
     public int ContextLimitTokens { get; set; } = 8192;
 
     /// <summary>
+    /// Custom Director instructions. An empty value uses the application's maintained
+    /// default prompt so existing configurations automatically receive prompt updates.
+    /// </summary>
+    [JsonPropertyName("systemPrompt")]
+    public string SystemPrompt { get; set; } = string.Empty;
+
+    /// <summary>
     /// Optional LLM classification for always-listening/background audio. Explicit Director
     /// voice mode defaults this off so a spoken turn requires only one model request.
     /// </summary>

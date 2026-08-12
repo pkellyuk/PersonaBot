@@ -62,6 +62,25 @@ public partial class SettingsViewModel : ViewModelBase
         MarkUnsavedChanges();
     }
 
+    partial void OnDirectorSystemPromptChanged(string value)
+    {
+        var savedPrompt = string.IsNullOrWhiteSpace(_config.Director.SystemPrompt)
+            ? Automaton.AI.Director.DirectorConversationService.SystemPrompt
+            : _config.Director.SystemPrompt;
+
+        if (!string.Equals(savedPrompt, value, StringComparison.Ordinal))
+        {
+            MarkSettingsChanged();
+        }
+    }
+
+    [RelayCommand]
+    private void ResetDirectorSystemPrompt()
+    {
+        DirectorSystemPrompt = Automaton.AI.Director.DirectorConversationService.SystemPrompt;
+        MarkUnsavedChanges();
+    }
+
     private SettingsOperationResult LoadRoles()
     {
         return RunSettingsStep("[SETTINGS]->[ROLES]->[LOADING]", "Load role settings", () =>

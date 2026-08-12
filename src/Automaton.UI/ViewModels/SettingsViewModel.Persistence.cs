@@ -54,6 +54,12 @@ public partial class SettingsViewModel : ViewModelBase
                 _appSettings.DreamPromptTemplate = _settingsService.LoadDreamPromptTemplate()));
 
             _config.Theme = SelectedTheme;
+            _config.Director.SystemPrompt = string.Equals(
+                DirectorSystemPrompt?.Trim(),
+                Automaton.AI.Director.DirectorConversationService.SystemPrompt,
+                StringComparison.Ordinal)
+                ? string.Empty
+                : DirectorSystemPrompt?.Trim() ?? string.Empty;
 
             // Update providers from UI
             _config.Providers.Clear();

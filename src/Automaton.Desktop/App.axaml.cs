@@ -370,6 +370,7 @@ public partial class App : Application
                 provider.GetRequiredService<VoiceDirectorService>(),
                 provider.GetRequiredService<Automaton.AI.Interfaces.IProviderFactory>(),
                 provider.GetRequiredService<AppConfig>(),
+                provider.GetRequiredService<IConfigService>(),
                 provider.GetRequiredService<ConversationCompressionSettings>(),
                 provider.GetRequiredService<IToolRegistry>()));
         services.AddSingleton<VoiceDirectorService>(provider =>

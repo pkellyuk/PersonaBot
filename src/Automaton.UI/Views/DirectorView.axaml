@@ -156,11 +156,18 @@
                                 <TextBlock Text="Voice conversation" FontSize="15" FontWeight="SemiBold"
                                            Foreground="{StaticResource TextPrimaryBrush}"/>
                             </StackPanel>
-                            <Border Grid.Column="1" Background="{StaticResource BgTertiaryBrush}"
-                                    CornerRadius="10" Padding="9,4" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding ConversationStateText}" FontSize="11"
-                                           Foreground="{StaticResource TextSecondaryBrush}"/>
-                            </Border>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <Border Background="{StaticResource BgTertiaryBrush}"
+                                        CornerRadius="10" Padding="9,4">
+                                    <TextBlock Text="{Binding ConversationStateText}" FontSize="11"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </Border>
+                                <Button Content="Clear all"
+                                        Command="{Binding RequestClearConversationsCommand}"
+                                        Background="{StaticResource ErrorBrush}" Foreground="White"
+                                        Padding="9,5" CornerRadius="6"
+                                        ToolTip.Tip="Clear all stored Director conversations"/>
+                            </StackPanel>
                         </Grid>
                     </Border>
 
@@ -315,9 +322,13 @@
                             Background="{StaticResource BgTertiaryBrush}"
                             BorderBrush="{StaticResource BorderPrimaryBrush}"
                             BorderThickness="0,1,0,0">
-                        <TextBlock Text="The microphone belongs to the Director while listening; chat dictation resumes when stopped."
-                                   FontSize="10" TextWrapping="Wrap"
-                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="The microphone belongs to the Director while listening; chat dictation resumes when stopped."
+                                       FontSize="10" TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBlock Text="{Binding ConversationSettingsStatus}" FontSize="10"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
                     </Border>
                 </Grid>
             </Border>
@@ -474,6 +485,28 @@
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
+            </Border>
+        </Grid>
+
+        <Grid Grid.RowSpan="2" Background="#99000000" IsVisible="{Binding ShowClearConversationsConfirm}"
+              Panel.ZIndex="100">
+            <Border Width="430" Padding="22" CornerRadius="10"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{StaticResource BgSecondaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="1">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="Clear all Director conversations?" FontSize="18" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Text="This permanently removes the Director's complete stored conversation history, including its stored system message. Background goals, worker conversations, and other chats are not affected."
+                               TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button Content="Cancel" Command="{Binding CancelClearConversationsCommand}"
+                                Padding="14,7" CornerRadius="6"/>
+                        <Button Content="Clear all conversations" Command="{Binding ConfirmClearConversationsCommand}"
+                                Background="{StaticResource ErrorBrush}" Foreground="White"
+                                Padding="14,7" CornerRadius="6"/>
+                    </StackPanel>
+                </StackPanel>
             </Border>
         </Grid>
     </Grid>

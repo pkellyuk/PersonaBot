@@ -11,6 +11,7 @@ using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.UI.Models;
 using Automaton.UI.Services;
+using Automaton.AI.Director;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SyslogSeverity = Automaton.Core.Services.Syslog.Severity;
@@ -227,6 +228,9 @@ public partial class SettingsViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _dreamPromptTemplate = Services.DreamPromptTemplate.Default;
+
+    [ObservableProperty]
+    private string _directorSystemPrompt = DirectorConversationService.SystemPrompt;
 
     public string DreamPromptPlaceholderText =>
         "Injected when Dream mode is on. The LLM should use remember / get_conversation / " +
@@ -495,6 +499,9 @@ public partial class SettingsViewModel : ViewModelBase
             DreamPromptTemplate = string.IsNullOrWhiteSpace(_appSettings.DreamPromptTemplate)
                 ? Services.DreamPromptTemplate.Default
                 : _appSettings.DreamPromptTemplate;
+            DirectorSystemPrompt = string.IsNullOrWhiteSpace(_config.Director.SystemPrompt)
+                ? DirectorConversationService.SystemPrompt
+                : _config.Director.SystemPrompt;
         });
     }
 }

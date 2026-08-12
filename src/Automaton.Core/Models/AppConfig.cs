@@ -41,7 +41,7 @@ public class DirectorConfig
     public string BaseUrl { get; set; } = "http://127.0.0.1:8082/v1";
 
     [JsonPropertyName("model")]
-    public string Model { get; set; } = "Qwen3.5-2B-UD-Q4_K_XL.gguf";
+    public string Model { get; set; } = "Qwen3.5-4B-UD-Q4_K_XL.gguf";
 
     [JsonPropertyName("temperature")]
     public double Temperature { get; set; } = 0.2;

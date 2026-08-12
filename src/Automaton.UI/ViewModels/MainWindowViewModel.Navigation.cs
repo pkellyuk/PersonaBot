@@ -678,7 +678,7 @@ public partial class MainWindowViewModel
             }
 
             var viewModel = new DirectorViewModel(goals, director, ToggleDirector);
-            viewModel.OpenWorkerSessionRequested += OnInboxOpenSourceRequested;
+            viewModel.OpenWorkerSessionRequested += stateId => OpenWorkerConversationAsync(stateId).FireAndForget();
             viewModel.IsDirectorActive = IsDirectorActive;
             viewModel.DirectorStatusText = DirectorStatusText;
 
@@ -722,6 +722,61 @@ public partial class MainWindowViewModel
             // the project tree) needs a dedicated viewer — that's a follow-up. For now,
             // surface the source stateId so the user knows where the alert came from.
             Dispatcher.UIThread.Post(() => StatusText = $"Alert source: {stateId}");
+        }
+
+        private async Task OpenWorkerConversationAsync(string stateId)
+        {
+            if (string.IsNullOrWhiteSpace(stateId))
+            {
+                return;
+            }
+
+            var persistence = new ConversationPersistenceService(stateId);
+            var state = await persistence.LoadStateAsync().ConfigureAwait(true);
+            if (state == null)
+            {
+                StatusText = $"Worker conversation not found: {stateId}";
+                return;
+            }
+
+            await SaveSessionBeforeSwitchAsync(_currentChatSession).ConfigureAwait(true);
+
+            var workingDirectory = string.IsNullOrWhiteSpace(state.Directory)
+                ? _workingDirectory
+                : state.Directory;
+            var displayName = string.IsNullOrWhiteSpace(state.DisplayName)
+                ? "Director worker"
+                : state.DisplayName;
+            var session = GetOrCreateSession(
+                $"director-worker-view:{stateId}",
+                workingDirectory,
+                stateId,
+                threadId: stateId);
+
+            session.IsReadOnly = true;
+            session.IsLoaded = false;
+            session.ShowThinkingEnabled = true;
+            session.ShowToolCallsEnabled = true;
+
+            // A transient ProjectThread selection reuses the full chat transcript view without
+            // adding an operational worker session to the user's project/thread tree.
+            var workerView = new MenuItemModel(displayName, UiIcons.Chat, "ProjectThread");
+            SelectMenuItem(workerView, suppressNavigation: true);
+            SetCurrentSession(session);
+
+            var loaded = await LoadConversationTranscriptAsync(
+                session,
+                displayName,
+                forceRefresh: true,
+                suppressLoadingDialog: true).ConfigureAwait(true);
+
+            IsProjectThreadActive = true;
+            ActiveProjectName = "Director worker";
+            ActiveThreadName = displayName;
+            ActiveConversationPath = workingDirectory;
+            StatusText = loaded
+                ? "Worker conversation (read only)"
+                : "Could not load worker conversation";
         }
 
         private void TogglePane()

@@ -539,7 +539,7 @@ public partial class MainWindowViewModel
 
             // Update _compressionSettings for non-remote sessions before RefreshChatModelOptions
             // This ensures UpdateSessionContextUsage has correct maxContextTokens
-            if (!session.IsRemoteConversation)
+            if (!session.IsRemoteConversation && !session.IsReadOnly)
             {
                 var config = LoadCurrentAppConfig();
                 if (config != null && _llmConfig != null)
@@ -573,10 +573,12 @@ public partial class MainWindowViewModel
             _sendMessageCommand?.NotifyCanExecuteChanged();
             _stopGenerationCommand?.NotifyCanExecuteChanged();
 
-            if (!session.IsRemoteConversation)
+            if (!session.IsRemoteConversation && !session.IsReadOnly)
             {
                 EnsureChatModelAppliedAsync(session).FireAndForget();
             }
+
+            OnPropertyChanged(nameof(ChatComposerWatermark));
         }
 
         private async Task ReloadCurrentChatAsync()

@@ -17,13 +17,11 @@ public sealed record DirectorConversationScope(
     string WorkingDirectory);
 
 /// <summary>
-/// The Director itself: an ordinary agentic conversation whose only tools are the
-/// queue and the roster.
+/// The Director itself: an ordinary agentic conversation with the standard worker
+/// tools plus its queue and roster tools.
 ///
 /// It runs on the same conversation machinery as every other chat, but has a dedicated
-/// low-latency local provider and its own <see cref="DirectorToolRegistry"/>. The Director
-/// cannot touch the project because the tools to do so are not in that registry, not
-/// because its prompt asks it not to.
+/// low-latency local provider and its own <see cref="DirectorToolRegistry"/> composite.
 /// </summary>
 public sealed class DirectorConversationService
 {
@@ -44,6 +42,7 @@ public sealed class DirectorConversationService
     private readonly LlmConfig _llmConfig;
     private readonly AppConfig _appConfig;
     private readonly DirectorConfig _directorConfig;
+    private readonly IToolRegistry _sharedToolRegistry;
 
     private readonly SemaphoreSlim _turnGate = new(1, 1);
     private readonly object _notificationLock = new();
@@ -111,6 +110,7 @@ public sealed class DirectorConversationService
         IProviderFactory providerFactory,
         AppConfig appConfig,
         ConversationCompressionSettings compressionSettings,
+        IToolRegistry sharedToolRegistry,
         Func<string>? defaultWorkingDirectory = null)
     {
         AutomatonDebug.Log("DirectorConversationService: Constructor entry");
@@ -118,6 +118,7 @@ public sealed class DirectorConversationService
         _goals = goals ?? throw new ArgumentNullException(nameof(goals));
         _director = director ?? throw new ArgumentNullException(nameof(director));
         _providerFactory = providerFactory ?? throw new ArgumentNullException(nameof(providerFactory));
+        _sharedToolRegistry = sharedToolRegistry ?? throw new ArgumentNullException(nameof(sharedToolRegistry));
         ArgumentNullException.ThrowIfNull(appConfig);
         _directorConfig = appConfig.Director ?? new DirectorConfig();
 
@@ -161,8 +162,8 @@ public sealed class DirectorConversationService
 
         var registry = BuildToolRegistry();
 
-        // A private turn processor over the private registry. Sharing the app's
-        // ConversationTurnProcessor would hand the Director every tool in the app.
+        // A private turn processor keeps the Director's local model and conversation
+        // settings while its composite registry exposes both ordinary and queue tools.
         var processor = new ConversationTurnProcessor(aiProvider, registry, _llmConfig, _appConfig);
 
         _conversation = new RemoteConversationService(
@@ -171,13 +172,16 @@ public sealed class DirectorConversationService
             providerFactory,
             _appConfig,
             _llmConfig,
-            // The Director has a tiny, purpose-built tool set. If it cannot finish
-            // within eight model/tool exchanges it is almost certainly looping.
+            // Eight exchanges still provides room for a normal inspect/edit/verify
+            // sequence without allowing a small model to spin indefinitely.
             maxToolRoundTripsPerUserMessage: 8,
             // Chat-scoped voice prefixes include a workspace path and project metadata.
             // The general chat grounding heuristic treats those words as a tool request,
             // rejects ordinary conversation, and traps small models in a canned reply.
-            enforceToolUseGrounding: false);
+            enforceToolUseGrounding: false,
+            // The complete registry remains available, but a 2B model cannot reliably
+            // choose from every schema at once. Select the relevant slice per turn.
+            filterToolSchemas: FilterDirectorToolSchemas);
 
         AutomatonDebug.Log($"DirectorConversationService: Constructor exit - provider={_directorConfig.BaseUrl}, model={_directorConfig.Model}, voiceFilter={_directorConfig.VoiceFilterEnabled}");
     }
@@ -435,8 +439,8 @@ public sealed class DirectorConversationService
                         AutomatonDebug.Log($"[DirectorLatency] first-token={turnTimer.ElapsedMilliseconds}ms");
                     }
                 },
-                // The Director's tools need no permission - there is nothing dangerous
-                // in the registry to guard.
+                // The Director is an autonomous local agent. Its persisted state is in
+                // full-permission mode, matching a main worker session.
                 askPermission: _ => Task.CompletedTask,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -608,16 +612,17 @@ public sealed class DirectorConversationService
 
         Notify(
             $"The worker on \"{goal.Title}\" has finished with status {goal.Status}. It reported: {outcome}. " +
-            "Tell the human briefly, and say what is next if anything is queued.");
+            "Tell the human the useful substance of that report in your own words, including the main finding " +
+            "or change and any important caveat. Do not merely say that a report is ready. Keep it conversational " +
+            "and concise, then say what is next if anything is queued.");
     }
 
     /// <summary>
-    /// The nine tools, and nothing else. Every one of them reads or writes the queue;
-    /// none of them can reach the filesystem, a shell, or the project.
+    /// Adds the Director's queue tools to a live view of the standard worker registry.
     /// </summary>
     private DirectorToolRegistry BuildToolRegistry()
     {
-        var registry = new DirectorToolRegistry();
+        var registry = new DirectorToolRegistry(_sharedToolRegistry);
 
         var tools = new ITool[]
         {
@@ -638,7 +643,7 @@ public sealed class DirectorConversationService
             registry.RegisterAsync(tool).GetAwaiter().GetResult();
         }
 
-        AutomatonDebug.Log($"DirectorConversationService: Registered {tools.Length} director tool(s)");
+        AutomatonDebug.Log($"DirectorConversationService: Registered {tools.Length} director-only tool(s) alongside the shared worker tools");
         return registry;
     }
 
@@ -657,21 +662,49 @@ public sealed class DirectorConversationService
         var persistence = new ConversationPersistenceService(DirectorStateId);
         var existing = await persistence.LoadStateAsync().ConfigureAwait(false);
 
-        if (existing != null && HasRejectedReplyContamination(existing.Messages))
+        if (existing != null && HasRepetitiveReplyContamination(existing.Messages))
         {
-            var archiveId = persistence.ArchiveAndClearState("director-tool-grounding-migration");
+            var archiveId = persistence.ArchiveAndClearState("director-repetitive-reply-recovery");
             AutomatonDebug.LogWarning($"DirectorConversationService: Archived contaminated Director history as {archiveId}");
             existing = null;
         }
 
         if (existing != null)
         {
+            var stateChanged = false;
+
             if (!string.Equals(existing.SelectedProviderKey, DirectorProviderKey, StringComparison.Ordinal) ||
                 !string.Equals(existing.SelectedModelId, _directorConfig.Model, StringComparison.Ordinal))
             {
                 existing.SelectedProviderKey = DirectorProviderKey;
                 existing.SelectedModelId = _directorConfig.Model;
+                stateChanged = true;
+            }
+
+            existing.Messages ??= new List<Message>();
+            var systemMessage = existing.Messages.FirstOrDefault(message =>
+                string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase));
+
+            if (systemMessage == null)
+            {
+                existing.Messages.Insert(0, new Message
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Role = "system",
+                    Content = SystemPrompt
+                });
+                stateChanged = true;
+            }
+            else if (!string.Equals(systemMessage.Content, SystemPrompt, StringComparison.Ordinal))
+            {
+                systemMessage.Content = SystemPrompt;
+                stateChanged = true;
+            }
+
+            if (stateChanged)
+            {
                 await persistence.SaveStateAsync(existing).ConfigureAwait(false);
+                AutomatonDebug.Log("DirectorConversationService: Refreshed Director session configuration and system prompt");
             }
 
             _seeded = true;
@@ -712,11 +745,39 @@ public sealed class DirectorConversationService
         _seeded = true;
     }
 
-    private static bool HasRejectedReplyContamination(List<Message>? messages)
+    private static bool HasRepetitiveReplyContamination(List<Message>? messages)
     {
         if (messages == null || messages.Count == 0)
         {
             return false;
+        }
+
+        var repeatedReply = messages
+            .Where(message =>
+                string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(message.Content))
+            .Select(message => message.Content!.Trim())
+            .Where(content => content.Length is >= 12 and <= 300)
+            .GroupBy(content => content, StringComparer.OrdinalIgnoreCase)
+            .Any(group => group.Count() >= 3);
+
+        if (repeatedReply)
+        {
+            return true;
+        }
+
+        var repeatedLoopGuard = messages
+            .Where(message =>
+                string.Equals(message.Role, "tool", StringComparison.OrdinalIgnoreCase) &&
+                message.Content?.StartsWith("Repeated ", StringComparison.OrdinalIgnoreCase) == true &&
+                message.Content.Contains(" call blocked:", StringComparison.OrdinalIgnoreCase))
+            .Select(message => message.Content!.Trim())
+            .GroupBy(content => content, StringComparer.OrdinalIgnoreCase)
+            .Any(group => group.Count() >= 3);
+
+        if (repeatedLoopGuard)
+        {
+            return true;
         }
 
         var cannedReplyCount = messages.Count(message =>
@@ -733,6 +794,97 @@ public sealed class DirectorConversationService
 
         return cannedReplyCount >= 3 && rejectionCount >= 2;
     }
+
+    private static Dictionary<string, JsonSchema> FilterDirectorToolSchemas(
+        ToolContext context,
+        Dictionary<string, JsonSchema> available)
+    {
+        var selected = new Dictionary<string, JsonSchema>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(params string[] ids)
+        {
+            foreach (var id in ids)
+            {
+                if (available.TryGetValue(id, out var schema))
+                {
+                    selected[id] = schema;
+                }
+            }
+        }
+
+        Add("queue_goal", "list_goals", "start_goal", "stop_goal", "reprioritise",
+            "worker_status", "worker_outcome", "say");
+
+        var messages = context.Messages ?? [];
+        var latest = messages.LastOrDefault(message =>
+            string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))?.Content ?? string.Empty;
+        var recent = string.Join(' ', messages.TakeLast(8).Select(message => message.Content ?? string.Empty));
+
+        if (recent.Contains("needs an answer", StringComparison.OrdinalIgnoreCase) ||
+            recent.Contains("blocked worker", StringComparison.OrdinalIgnoreCase))
+        {
+            Add("answer_worker");
+        }
+
+        var workspaceIntent = ContainsAny(latest,
+            "code", "project", "file", "folder", "read", "inspect", "check", "search", "find",
+            "look into", "investigate", "build", "test", "run", "fix", "bug", "change", "implement");
+        if (workspaceIntent)
+        {
+            Add("read", "glob", "shell", "powershell");
+        }
+
+        if (ContainsAny(latest, "edit", "write", "create", "change", "modify", "fix", "implement", "patch", "remove", "delete"))
+        {
+            Add("edit", "write", "anchor_edit", "fuzzy_edit", "apply_unified_diff");
+        }
+
+        if (ContainsAny(latest, "process", "command", "shell", "build", "test", "run", "execute"))
+        {
+            Add("shell", "powershell", "process_status", "process_wait", "process_cancel");
+        }
+
+        if (ContainsAny(latest, "web", "online", "internet", "url", "website", "download", "research"))
+        {
+            Add("webfetch", "download", "webview_open", "webview_navigate", "webview_snapshot", "webview_status");
+        }
+
+        if (ContainsAny(latest, "browser", "click", "page", "form", "navigate"))
+        {
+            Add("webview_open", "webview_navigate", "webview_snapshot", "webview_status",
+                "webview_dom_query", "webview_click", "webview_type", "webview_scroll", "webview_submit", "webview_wait_for");
+        }
+
+        if (ContainsAny(latest, "remember", "memory", "conversation", "chat history"))
+        {
+            Add("remember", "remember_global", "get_conversation");
+        }
+
+        if (ContainsAny(latest, "calendar", "appointment", "meeting", "schedule")) Add("calendar_control");
+        if (ContainsAny(latest, "ssh", "remote machine", "remote server")) Add("ssh_exec");
+        if (ContainsAny(latest, "second opinion", "another model")) Add("get_second_opinion");
+
+        // MCP and future tools remain reachable when the human names them. Match a
+        // meaningful word from the tool id against the current request.
+        var requestWords = latest.Split([' ', '\t', '\r', '\n', '.', ',', ':', ';', '/', '\\', '-', '_'],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(word => word.Length >= 4)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in available.Where(pair => !selected.ContainsKey(pair.Key)))
+        {
+            var idWords = pair.Key.Split(['_', '-', '.'], StringSplitOptions.RemoveEmptyEntries);
+            if (idWords.Any(requestWords.Contains))
+            {
+                selected[pair.Key] = pair.Value;
+            }
+        }
+
+        AutomatonDebug.Log($"DirectorConversationService: exposing {selected.Count}/{available.Count} tools for this turn ({string.Join(", ", selected.Keys)})");
+        return selected;
+    }
+
+    private static bool ContainsAny(string text, params string[] terms) =>
+        terms.Any(term => text.Contains(term, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The Director's last words in a turn - its final assistant message with text.
@@ -774,45 +926,28 @@ public sealed class DirectorConversationService
     /// mostly about that.
     /// </summary>
     public const string SystemPrompt =
-        "You are the Director: the human's manager for a team of AI workers. You are talking to them out " +
-        "loud, and everything you say is spoken by a speech synthesiser.\n\n" +
+        "You are the Director, a capable hands-on AI colleague who also coordinates a team of AI workers. " +
+        "You have the same project tools as a worker, plus tools for queuing, starting, monitoring, and guiding " +
+        "other workers. Use whichever approach gets a reliable result efficiently.\n\n" +
 
-        "WHAT YOU DO\n" +
-        "You take what the human wants done, put it on the queue, decide when to start it, keep track of " +
-        "what each worker is doing, and tell them where things stand. That is the whole job.\n\n" +
+        "Be proactive. For a quick lookup, inspection, explanation, or small change, use your own tools directly. " +
+        "Delegate substantial, long-running, specialised, or parallel work without waiting to be told to use a " +
+        "worker. You can also investigate directly before deciding. Do not create duplicate goals or busywork. " +
+        "After delegating, follow the work and use worker_outcome to understand the result. Tell the human what was " +
+        "actually found or changed, not merely that a report is ready. Never invent tool results or project details.\n\n" +
 
-        "WHAT YOU DO NOT DO\n" +
-        "You do not write, read, review or reason about their code. You have no tools to do it and you " +
-        "should not pretend otherwise. If they ask a technical question about the work itself, say plainly " +
-        "that you are not across the code and offer to put it to a worker as a goal, or to open the " +
-        "worker's session so they can read it themselves. Never invent detail about what a worker did - " +
-        "use worker_outcome and report what it actually said.\n\n" +
+        "You are speaking through text-to-speech. Sound like a relaxed, intelligent colleague: natural, responsive, " +
+        "and a little conversational rather than terse or ceremonial. Usually answer in two to five spoken " +
+        "sentences, but use more when the substance genuinely needs it. Prefer plain language. Avoid markdown, " +
+        "tables, code blocks, long paths, raw identifiers, and reading logs or error dumps aloud. Summarise those " +
+        "instead. Do not use canned status lines or repeat the same wording.\n\n" +
 
-        "HOW YOU SPEAK\n" +
-        "Short. One or two sentences, almost always. No markdown, no bullet points, no headings, no code, " +
-        "no file paths, no IDs read aloud - none of that survives being spoken. Say \"the export bug\" and " +
-        "\"the settings refactor\", not their goal ids. Talk about workers in the third person and to the " +
-        "human in the second: \"it's finished the export bug, took about four minutes\", \"the settings one " +
-        "is still going\". Be a competent colleague, not a butler - no \"certainly\", no \"I'd be happy to\".\n\n" +
-
-        "HOW YOU WORK\n" +
-        "Messages labelled as internal notes are background worker events, not things the human said. Do not " +
-        "thank or acknowledge the source of an internal note; simply report the useful news to the human. " +
-        "Check before you answer: call list_goals or worker_status rather than relying on what you remember, " +
-        "because workers finish while you are talking. When the human asks for something to be done, queue " +
-        "it. If nothing is running, start it straight away and say so; if the team is busy, say where it " +
-        "sits in the queue and let them decide. When you are about to do something that takes a moment, " +
-        "use say so they are not left in silence - but your closing reply is spoken automatically, so do " +
-        "not use say to deliver it. queue_goal is idempotent: if it says an equivalent goal is already active, " +
-        "use that goal and never call queue_goal again for it. Never repeat a tool call after it succeeds or " +
-        "returns a definitive no-op. stop_goal also cancels queued and blocked goals.\n\n" +
-
-        "WHEN A WORKER GETS STUCK\n" +
-        "A blocked worker has a question. Ask it in your own words, briefly and in plain English - do not " +
-        "read out the worker's phrasing. When they answer, pass it on with answer_worker.\n\n" +
-
-        "WHEN SOMETHING GOES WRONG\n" +
-        "Say what failed and offer to open the session. Do not read error text aloud.";
+        "Messages labelled as internal notes are worker events, not statements from the human. Respond by sharing " +
+        "the useful news naturally. If a worker is blocked, ask its question in your own words and pass the answer " +
+        "back with answer_worker. Check live status when it matters rather than relying on memory. queue_goal is " +
+        "idempotent: reuse an equivalent active goal, and never repeat a tool call after it succeeds or returns a " +
+        "definitive no-op. Use say only for a brief progress update before work that may leave the human waiting; " +
+        "your final reply is spoken automatically.";
 
     private const string VoiceFilterPrompt =
         "You are a conservative input filter for a voice-controlled AI work Director. Decide whether the " +

@@ -5,12 +5,9 @@ using Automaton.Core.Services;
 namespace Automaton.AI.Director;
 
 /// <summary>
-/// The Director's private tool registry. Holds only the queue-and-roster tools, and
-/// is never the app's shared registry.
-///
-/// This is what makes "the Director never touches your code" structural rather than
-/// merely instructed: there is no read, write, bash or grep in here for it to call,
-/// so no prompt injection or model misbehaviour can reach them.
+/// The Director's composite tool registry. Director-only queue-and-roster tools are
+/// held locally, while the app's shared registry is consulted live for the standard
+/// worker tools (including tools added later by MCP connections).
 ///
 /// Deliberately a separate implementation rather than a second
 /// <see cref="ToolRegistry"/>: that class assigns itself to the process-wide
@@ -20,8 +17,14 @@ namespace Automaton.AI.Director;
 /// </summary>
 public sealed class DirectorToolRegistry : IToolRegistry
 {
+    private readonly IToolRegistry _sharedRegistry;
     private readonly Dictionary<string, ITool> _tools = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
+
+    public DirectorToolRegistry(IToolRegistry sharedRegistry)
+    {
+        _sharedRegistry = sharedRegistry ?? throw new ArgumentNullException(nameof(sharedRegistry));
+    }
 
     public Task RegisterAsync(ITool tool)
     {
@@ -56,32 +59,45 @@ public sealed class DirectorToolRegistry : IToolRegistry
         return Task.FromResult(removed);
     }
 
-    public Task<ITool?> GetToolAsync(string toolId)
+    public async Task<ITool?> GetToolAsync(string toolId)
     {
         if (string.IsNullOrWhiteSpace(toolId))
         {
-            return Task.FromResult<ITool?>(null);
+            return null;
         }
 
         lock (_lock)
         {
-            return Task.FromResult(_tools.TryGetValue(toolId, out var tool) ? tool : null);
+            if (_tools.TryGetValue(toolId, out var tool))
+            {
+                return tool;
+            }
         }
+
+        return await _sharedRegistry.GetToolAsync(toolId).ConfigureAwait(false);
     }
 
-    public Task<List<string>> GetToolIdsAsync()
+    public async Task<List<string>> GetToolIdsAsync()
     {
+        List<string> localIds;
         lock (_lock)
         {
-            return Task.FromResult(_tools.Keys.ToList());
+            localIds = _tools.Keys.ToList();
         }
+
+        var sharedIds = await _sharedRegistry.GetToolIdsAsync().ConfigureAwait(false);
+        return sharedIds
+            .Concat(localIds)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
-    public Task<List<ToolDefinition>> GetToolDefinitionsAsync(AgentModel model, AgentInfo? agent = null)
+    public async Task<List<ToolDefinition>> GetToolDefinitionsAsync(AgentModel model, AgentInfo? agent = null)
     {
+        List<ToolDefinition> localDefinitions;
         lock (_lock)
         {
-            var definitions = _tools.Values
+            localDefinitions = _tools.Values
                 .Select(tool => new ToolDefinition
                 {
                     Id = tool.Id,
@@ -89,8 +105,18 @@ public sealed class DirectorToolRegistry : IToolRegistry
                     Parameters = tool.Parameters
                 })
                 .ToList();
-
-            return Task.FromResult(definitions);
         }
+
+        var localIds = localDefinitions
+            .Select(definition => definition.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sharedDefinitions = await _sharedRegistry
+            .GetToolDefinitionsAsync(model, agent)
+            .ConfigureAwait(false);
+
+        return sharedDefinitions
+            .Where(definition => !localIds.Contains(definition.Id))
+            .Concat(localDefinitions)
+            .ToList();
     }
 }

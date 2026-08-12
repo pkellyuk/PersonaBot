@@ -88,10 +88,10 @@ public partial class MainWindowViewModel
         AutomatonDebug.Log($"[ChatFlow] Enter {nameof(SendMessageAsync)}");
         AutomatonDebug.Log("[TTS] SendMessageAsync called!");
         var session = _currentChatSession;
-        if (string.IsNullOrWhiteSpace(InputText) || session == null)
+        if (string.IsNullOrWhiteSpace(InputText) || session == null || session.IsReadOnly)
         {
-            AutomatonDebug.Log("[TTS] SendMessageAsync early return due to empty input or missing session");
-            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (empty input / no session)");
+            AutomatonDebug.Log("[TTS] SendMessageAsync early return due to empty input, missing session, or read-only session");
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (empty input / no session / read-only)");
             return;
         }
 

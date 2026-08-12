@@ -248,9 +248,10 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public bool HasProjects => ProjectsViewModel?.Projects.Count > 0;
 
-    public bool CanUseRolesForCurrentChat => _currentChatSession != null;
-    public bool CanShowUiControlsForCurrentChat => _currentChatSession != null;
+    public bool CanUseRolesForCurrentChat => _currentChatSession is { IsReadOnly: false };
+    public bool CanShowUiControlsForCurrentChat => _currentChatSession is { IsReadOnly: false };
     public bool CanSelectChatModel => _currentChatSession != null
+        && !_currentChatSession.IsReadOnly
         && !IsProcessing
         && AvailableChatModels.Count > 0;
 
@@ -621,12 +622,14 @@ public partial class MainWindowViewModel : ViewModelBase
 
     // Normal chat input can queue while its LLM is busy. A Director turn owns the
     // shared composer until its serialized private reply completes.
-    public bool CanSend => IsConnected && !IsChatDirectorTypedTurnRunning;
+    public bool CanSend => IsConnected &&
+        _currentChatSession is { IsReadOnly: false } &&
+        !IsChatDirectorTypedTurnRunning;
 
     // Input is always enabled (even when LLM is busy)
-    public bool IsInputEnabled => IsConnected;
+    public bool IsInputEnabled => IsConnected && _currentChatSession is { IsReadOnly: false };
 
-    public bool CanStopGeneration => IsConnected;
+    public bool CanStopGeneration => IsConnected && _currentChatSession is { IsReadOnly: false };
 
     public double CurrentSessionScrollOffsetY => _currentChatSession?.ScrollOffsetY ?? 0;
 

@@ -77,6 +77,11 @@ public sealed class ConversationTurnProcessor
         AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Entry - messageCount={context.Messages?.Count ?? 0}");
         hooks ??= new ConversationTurnProcessorHooks();
         var toolSchemas = await GetToolSchemasAsync().ConfigureAwait(false);
+        if (hooks.FilterToolSchemas != null)
+        {
+            toolSchemas = hooks.FilterToolSchemas(context, toolSchemas) ?? toolSchemas;
+            AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Filtered tool schemas to {toolSchemas.Count}");
+        }
         _loopDetector.Reset(); // Fresh turn — reset nudge counter.
         _ungroundedToolResponseNudgeCount = 0;
         _toolOrderingRecoveryCount = 0;
@@ -564,6 +569,7 @@ public sealed class ConversationTurnProcessorHooks
 {
     public int MaxToolRoundTripsPerUserMessage { get; set; } = 8000;
     public bool EnforceToolUseGrounding { get; set; } = true;
+    public Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? FilterToolSchemas { get; set; }
     public Func<List<Message>, Dictionary<string, JsonSchema>, Action<string>?, CancellationToken, Task<AIResponse?>>? GenerateResponseAsync { get; set; }
     public Func<ToolContext, int, CancellationToken, Task>? BeforeRoundTripAsync { get; set; }
     public Func<string>? CreateAssistantMessageId { get; set; }

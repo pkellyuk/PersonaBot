@@ -44,6 +44,12 @@ public class ChatSessionState
 
     public bool IsProcessing { get; set; }
 
+    /// <summary>
+    /// Transcript-only sessions, such as Director workers opened from the roster, must not
+    /// accept input or apply chat-model settings back to the underlying worker state.
+    /// </summary>
+    public bool IsReadOnly { get; set; }
+
     public string StatusText { get; set; } = "Ready";
 
     public string ContextUsage { get; set; } = "Context: 0 tokens";

@@ -16,6 +16,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
     private readonly LlmConfig _llmConfig;
     private readonly int _maxToolRoundTripsPerUserMessage;
     private readonly bool _enforceToolUseGrounding;
+    private readonly Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? _filterToolSchemas;
 
     /// <summary>
     /// Optional callback for tool permission requests.
@@ -43,7 +44,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
         AppConfig appConfig,
         LlmConfig llmConfig,
         int maxToolRoundTripsPerUserMessage = 64,
-        bool enforceToolUseGrounding = true)
+        bool enforceToolUseGrounding = true,
+        Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas = null)
     {
         AutomatonDebug.Log("RemoteConversationService: Constructor entry");
         _conversationTurnProcessor = conversationTurnProcessor;
@@ -53,6 +55,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         _llmConfig = llmConfig;
         _maxToolRoundTripsPerUserMessage = Math.Max(1, maxToolRoundTripsPerUserMessage);
         _enforceToolUseGrounding = enforceToolUseGrounding;
+        _filterToolSchemas = filterToolSchemas;
         AutomatonDebug.Log("RemoteConversationService: Constructor exit");
     }
 
@@ -197,6 +200,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 {
                     MaxToolRoundTripsPerUserMessage = _maxToolRoundTripsPerUserMessage,
                     EnforceToolUseGrounding = _enforceToolUseGrounding,
+                    FilterToolSchemas = _filterToolSchemas,
                     BeforeRoundTripAsync = (_, _, _) =>
                     {
                         streamingState = null;

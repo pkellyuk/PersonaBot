@@ -416,7 +416,7 @@
                                                         </Button>
                                                         <Button Command="{Binding $parent[ItemsControl].DataContext.OpenWorkerSessionCommand}"
                                                                 CommandParameter="{Binding}" Background="{StaticResource BgTertiaryBrush}"
-                                                                Padding="8,5" CornerRadius="4" ToolTip.Tip="Show the worker session ID"
+                                                                Padding="8,5" CornerRadius="4" ToolTip.Tip="Open worker conversation"
                                                                 IsVisible="{Binding HasWorkerSession}">
                                                             <PathIcon Data="{x:Static shared:UiIcons.OpenLink}" Width="12" Height="12"
                                                                       Foreground="{StaticResource TextSecondaryBrush}"/>
@@ -460,7 +460,7 @@
                                                             Command="{Binding $parent[ItemsControl].DataContext.OpenWorkerSessionCommand}"
                                                             CommandParameter="{Binding}" Background="{StaticResource BgTertiaryBrush}"
                                                             Padding="8,5" CornerRadius="4" VerticalAlignment="Top"
-                                                            ToolTip.Tip="Show the worker session ID"
+                                                            ToolTip.Tip="Open worker conversation"
                                                             IsVisible="{Binding HasWorkerSession}">
                                                         <PathIcon Data="{x:Static shared:UiIcons.OpenLink}" Width="12" Height="12"
                                                                   Foreground="{StaticResource TextSecondaryBrush}"/>

@@ -69,9 +69,11 @@ public partial class MainWindowViewModel
 
     public bool HasChatDirectorLiveTranscription => !string.IsNullOrWhiteSpace(ChatDirectorLiveTranscription);
 
-    public string ChatComposerWatermark => IsChatDirectorComposerMode
-        ? "Message this chat's Director (kept out of the main chat model)..."
-        : "Type your message...";
+    public string ChatComposerWatermark => _currentChatSession?.IsReadOnly == true
+        ? "Worker conversation — read only"
+        : IsChatDirectorComposerMode
+            ? "Message this chat's Director (kept out of the main chat model)..."
+            : "Type your message...";
 
     public string ChatComposerSendLabel => IsChatDirectorComposerMode
         ? IsChatDirectorTypedTurnRunning ? "Director…" : "Send to Director"

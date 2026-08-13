@@ -20,4 +20,14 @@ public interface IAudioTranscriber
     /// means it worked and heard nothing.
     /// </summary>
     Task<string?> TranscribeWavAsync(byte[] wavData, string fileName = "audio.wav");
+
+    /// <summary>
+    /// Whether transcription would actually work right now.
+    ///
+    /// Existing is not the same as working: the Whisper implementation is an HTTP
+    /// client, and constructing one says nothing about whether whisper-server is
+    /// running. A device that answers "yes" to hosting a Director and then cannot hear
+    /// anything is worse than one that never offered.
+    /// </summary>
+    Task<bool> IsAvailableAsync();
 }

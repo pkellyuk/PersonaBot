@@ -1534,6 +1534,16 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
     /// <summary>
     /// Verifies the server is reachable and responding. Returns null on failure.
     /// </summary>
+    /// <summary>
+    /// Whether whisper-server is reachable. See <see cref="IAudioTranscriber"/>.
+    /// </summary>
+    public async Task<bool> IsAvailableAsync()
+    {
+        var result = await PingAsync();
+        AutomatonDebug.Log($"[WhisperHttp] IsAvailable - {(result != null ? "reachable" : "unreachable")}");
+        return result != null;
+    }
+
     public async Task<string?> PingAsync()
     {
         AutomatonDebug.Log("[WhisperHttp] Ping - entry");

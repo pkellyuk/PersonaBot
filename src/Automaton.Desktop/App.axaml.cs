@@ -465,16 +465,33 @@ public partial class App : Application
             // Resolved lazily, per utterance: the text-to-speech service is rebuilt
             // when Settings are saved, and the recogniser is whatever the arbiter
             // currently holds. Capturing either one here would pin a stale instance.
-            Func<Automaton.UI.Services.ISpeechRenderer?> renderer = () =>
-                serviceProvider.GetRequiredService<MainWindowViewModel>().SpeechRenderer;
-            Func<Automaton.UI.Services.IAudioTranscriber?> transcriber = () =>
-                Automaton.UI.Services.MicrophoneArbiter.Instance.Transcriber;
+            //
+            // Both fall back to building their own, because both are otherwise created
+            // on first *local* use: a machine nobody has dictated into since launch has
+            // no recogniser, and would tell a phone it cannot hear when it can. The
+            // fallbacks are transcription- and rendering-only; neither opens the
+            // microphone or the speakers.
+            Automaton.UI.Services.IAudioTranscriber? fallbackTranscriber = null;
+            Automaton.UI.Services.ISpeechRenderer? fallbackRenderer = null;
 
-            // Serving a Director needs an ear or a voice, not just the plumbing. Off
-            // Windows both speech factories return stubs, so this machine would accept
-            // a recording and be unable to do anything with it - better never to appear
-            // in the client's picker at all.
-            Func<bool> serviceable = () => transcriber() != null || renderer() != null;
+            Func<Automaton.UI.Services.ISpeechRenderer?> renderer = () =>
+                serviceProvider.GetRequiredService<MainWindowViewModel>().SpeechRenderer
+                ?? (fallbackRenderer ??= Automaton.UI.Services.TextToSpeechServiceFactory.Create(
+                        Automaton.UI.Services.TextToSpeechServiceFactory.CurrentProvider)
+                    as Automaton.UI.Services.ISpeechRenderer);
+
+            Func<Automaton.UI.Services.IAudioTranscriber?> transcriber = () =>
+                Automaton.UI.Services.MicrophoneArbiter.Instance.Transcriber
+                ?? (fallbackTranscriber ??= Automaton.UI.Services.VoiceRecognitionServiceFactory.Create()
+                    as Automaton.UI.Services.IAudioTranscriber);
+
+            // Serving a Director needs an ear or a voice that actually answers, not
+            // just the objects that represent them - a Whisper client with no
+            // whisper-server behind it is not an ear. Probed for real, cached, and read
+            // synchronously here because describing the topology cannot wait on a
+            // network round trip.
+            var serviceability = new Automaton.UI.Services.DirectorServiceability(transcriber, renderer);
+            Func<bool> serviceable = () => serviceability.CanServe;
 
             var masterServer = serviceProvider.GetRequiredService<MasterServerService>();
             masterServer.DirectorServiceable = serviceable;

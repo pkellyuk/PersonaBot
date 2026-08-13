@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Automaton.Core.Services;
 using Automaton.UI.Models;
@@ -84,6 +84,23 @@ public sealed class MicrophoneArbiter
             lock (_lock)
             {
                 return _service as ICaptureGating;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The active service's in-memory transcription support, or null when the
+    /// configured provider cannot transcribe a clip handed to it. Used to serve a
+    /// remote client's dictation; it never touches the capture device, so it needs no
+    /// lease and does not disturb whoever holds one.
+    /// </summary>
+    public IAudioTranscriber? Transcriber
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _service as IAudioTranscriber;
             }
         }
     }

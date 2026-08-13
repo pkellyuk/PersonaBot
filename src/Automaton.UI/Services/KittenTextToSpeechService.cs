@@ -104,7 +104,7 @@ internal static class KittenTtsRuntimeLocator
 /// playback. A persistent bridge keeps the ONNX model warm between utterances.
 /// Windows Speech is retained as an utterance-level fallback.
 /// </summary>
-internal sealed class KittenTextToSpeechService : ITextToSpeechService, IDisposable
+internal sealed class KittenTextToSpeechService : ITextToSpeechService, ISpeechRenderer, IDisposable
 {
     private readonly KittenTtsRuntime _runtime;
     private readonly string _voice;
@@ -234,6 +234,70 @@ internal sealed class KittenTextToSpeechService : ITextToSpeechService, IDisposa
         // Kitten accepts plain text only. Preserve existing SSML behaviour through
         // the built-in engine instead of reading markup aloud.
         return _fallback.SpeakSsmlAsync(ssml, cancellationToken);
+    }
+
+    /// <summary>
+    /// Renders to bytes for a remote listener. See <see cref="ISpeechRenderer"/>.
+    ///
+    /// Synthesis already writes a WAV file and then plays it, so this is that same path
+    /// without the playback - the local speakers stay silent, which is the point when
+    /// the listener is elsewhere.
+    /// </summary>
+    public async Task<RenderedSpeech?> RenderAsync(string text, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[TTS:Kitten] RenderAsync - entry, chars={text?.Length ?? -1}");
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            AutomatonDebug.LogWarning("[TTS:Kitten] RenderAsync - exit, text is empty");
+            return null;
+        }
+
+        var outputPath = Path.Combine(Path.GetTempPath(), "Automaton", "tts", $"kitten-remote-{Guid.NewGuid():N}.wav");
+
+        // The same gate as SpeakAsync: one bridge, one utterance at a time. Rendering
+        // for a phone while speaking to the room would interleave two requests on it.
+        await _speakGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ThrowIfDisposed();
+            Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+
+            await GenerateAsync(text, outputPath, _rate, cancellationToken).ConfigureAwait(false);
+
+            var wav = await File.ReadAllBytesAsync(outputPath, cancellationToken).ConfigureAwait(false);
+            if (!WavAudio.TryReadFormat(wav, out var format) || format == null)
+            {
+                AutomatonDebug.LogError("[TTS:Kitten] RenderAsync - exit, output was not a readable WAV");
+                return null;
+            }
+
+            AutomatonDebug.Log($"[TTS:Kitten] RenderAsync - exit, wavBytes={wav.Length}, {format.SampleRate}Hz");
+            return new RenderedSpeech
+            {
+                Wav = wav,
+                SampleRate = format.SampleRate,
+                Channels = format.Channels,
+                BitsPerSample = format.BitsPerSample
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            AutomatonDebug.Log("[TTS:Kitten] RenderAsync - cancelled");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            // Fall back to the Windows engine, which renders too. Losing the voice is
+            // better than losing the reply.
+            AutomatonDebug.LogWarning($"[TTS:Kitten] RenderAsync - synthesis failed, falling back: {ex.Message}");
+            return await _fallback.RenderAsync(text, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            TryDelete(outputPath);
+            _speakGate.Release();
+        }
     }
 
     public void Stop()

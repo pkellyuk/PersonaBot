@@ -3,9 +3,11 @@
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- Dictation. Requested at runtime as well; capture arrives in a later increment. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <application
-      android:name=".AvaloniaApplication"
-      android:label="Android Helper"
+      android:label="Automaton Director"
       android:theme="@style/Theme.AppCompat.Light.NoActionBar"
+      android:usesCleartextTraffic="false"
       android:allowBackup="true" />
 </manifest>

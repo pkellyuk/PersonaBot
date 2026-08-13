@@ -15,15 +15,28 @@
     <EnableAotInRelease>false</EnableAotInRelease>
   </PropertyGroup>
 
+  <!--
+    The connection protocol is linked in as source rather than referenced through
+    Automaton.Core. A ProjectReference would drag SQLite, Spectre.Console and
+    System.Drawing.Common into a phone app that needs none of them; hand-copying the
+    protocol would let the two definitions drift. These files close over each other
+    and the BCL only.
+
+    AutomatonDebug is the exception: the real one writes to syslog, so this project
+    supplies its own in Protocol/AutomatonDebug.cs (same namespace) that logs to logcat.
+  -->
   <ItemGroup>
-    <AvaloniaXaml Include="App.xaml" />
+    <Compile Include="..\src\Automaton.Core\Models\ConnectionTransport.cs" Link="Protocol\ConnectionTransport.cs" />
+    <Compile Include="..\src\Automaton.Core\Models\ConnectedDeviceInfo.cs" Link="Protocol\ConnectedDeviceInfo.cs" />
+    <Compile Include="..\src\Automaton.Core\Services\ConnectionMessageSerializer.cs" Link="Protocol\ConnectionMessageSerializer.cs" />
+    <Compile Include="..\src\Automaton.Core\Services\ConnectionBinaryFrame.cs" Link="Protocol\ConnectionBinaryFrame.cs" />
+    <Compile Include="..\src\Automaton.Core\Services\ConnectionAuthService.cs" Link="Protocol\ConnectionAuthService.cs" />
+    <Compile Include="..\src\Automaton.Core\Services\Crc32.cs" Link="Protocol\Crc32.cs" />
+    <Compile Include="..\src\Automaton.Core\Services\WavAudio.cs" Link="Protocol\WavAudio.cs" />
+    <Compile Include="..\src\Automaton.Core\Services\Assertions.cs" Link="Protocol\Assertions.cs" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="12.0.2" />
-    <PackageReference Include="Avalonia.Android" Version="12.0.2" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.0.2" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.0.2" />
     <PackageReference Include="Xamarin.AndroidX.AppCompat" Version="1.7.1.3" />
   </ItemGroup>
 

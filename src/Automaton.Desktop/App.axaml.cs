@@ -33,6 +33,9 @@ public partial class App : Application
 {
     private IServiceProvider? _serviceProvider;
     private static bool _exceptionHandlersRegistered;
+
+    /// <summary>Remote Director hosts, kept alive for the process lifetime. See StartRemoteDirectorHosts.</summary>
+    private static readonly List<Automaton.UI.Services.RemoteDirectorHost> _remoteDirectorHosts = new();
     private static List<Avalonia.Styling.Style>? _activeFontStyles;
 
     public override void Initialize()
@@ -417,7 +420,82 @@ public partial class App : Application
 
     private static void StartConnectionServices(IServiceProvider serviceProvider)
     {
+        // Before the connection starts, not after: the slave advertises the "director"
+        // capability in its register_hello, and the host is what sets that flag. Start
+        // them the other way round and the first registration goes out without it, so a
+        // phone's picker does not list this machine until it happens to reconnect.
+        StartRemoteDirectorHosts(serviceProvider);
         _ = serviceProvider.GetRequiredService<IConnectionRuntimeCoordinator>().ApplyCurrentConfigAsync();
+    }
+
+    /// <summary>
+    /// Lets a remote client (the Android helper) drive this machine's Director.
+    ///
+    /// Two hosts, because a client reaches this device by a different route depending
+    /// on how it is configured: over its own listener when this machine is the master,
+    /// or back through the master's routing when it is a slave. The host above the
+    /// transport is identical in both cases, and only the route the client actually
+    /// takes ever delivers anything.
+    ///
+    /// Held in static fields for the process lifetime: nothing else references them,
+    /// and a collected host is a phone that goes quiet for no visible reason.
+    /// </summary>
+    private static void StartRemoteDirectorHosts(IServiceProvider serviceProvider)
+    {
+        AutomatonDebug.Log("App.StartRemoteDirectorHosts: Entry");
+
+        if (serviceProvider == null)
+        {
+            AutomatonDebug.LogError("App.StartRemoteDirectorHosts: serviceProvider is null");
+            return;
+        }
+
+        if (_remoteDirectorHosts.Count > 0)
+        {
+            AutomatonDebug.Log("App.StartRemoteDirectorHosts: Exiting - already started");
+            return;
+        }
+
+        try
+        {
+            var director = serviceProvider.GetRequiredService<Automaton.AI.Director.DirectorConversationService>();
+            var voiceDirector = serviceProvider.GetRequiredService<VoiceDirectorService>();
+            var identity = serviceProvider.GetRequiredService<DeviceIdentityService>();
+
+            // Resolved lazily, per utterance: the text-to-speech service is rebuilt
+            // when Settings are saved, and the recogniser is whatever the arbiter
+            // currently holds. Capturing either one here would pin a stale instance.
+            Func<Automaton.UI.Services.ISpeechRenderer?> renderer = () =>
+                serviceProvider.GetRequiredService<MainWindowViewModel>().SpeechRenderer;
+            Func<Automaton.UI.Services.IAudioTranscriber?> transcriber = () =>
+                Automaton.UI.Services.MicrophoneArbiter.Instance.Transcriber;
+
+            _remoteDirectorHosts.Add(new Automaton.UI.Services.RemoteDirectorHost(
+                new MasterDirectorTransport(
+                    serviceProvider.GetRequiredService<MasterServerService>(),
+                    identity),
+                director,
+                voiceDirector,
+                renderer,
+                transcriber));
+
+            _remoteDirectorHosts.Add(new Automaton.UI.Services.RemoteDirectorHost(
+                new SlaveDirectorTransport(
+                    serviceProvider.GetRequiredService<SlaveConnectionService>(),
+                    identity),
+                director,
+                voiceDirector,
+                renderer,
+                transcriber));
+
+            AutomatonDebug.Log($"App.StartRemoteDirectorHosts: Exiting - {_remoteDirectorHosts.Count} host(s) listening");
+        }
+        catch (Exception ex)
+        {
+            // A missing Director must not stop the app starting; the phone simply gets
+            // told there is no Director here.
+            AutomatonDebug.LogError($"App.StartRemoteDirectorHosts: failed: {ex.Message}");
+        }
     }
 
     private void DisableAvaloniaDataAnnotationValidation()

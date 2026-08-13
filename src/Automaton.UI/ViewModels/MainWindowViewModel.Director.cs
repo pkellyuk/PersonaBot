@@ -26,6 +26,14 @@ public partial class MainWindowViewModel
 
     private DirectorVoiceLoop? _directorVoiceLoop;
     private DirectorConversationService? _directorConversationService;
+
+    /// <summary>
+    /// The live text-to-speech service's ability to render to bytes, or null when the
+    /// configured engine cannot. Exposed for <see cref="RemoteDirectorHost"/>, which
+    /// answers a remote client with audio and must use the voice the user chose in
+    /// Settings rather than building a second engine of its own.
+    /// </summary>
+    public ISpeechRenderer? SpeechRenderer => _textToSpeechService as ISpeechRenderer;
     private bool _isDirectorActive;
     private bool _isDirectorMicrophoneMuted;
     private TtsModeType _ttsModeBeforeDirector = TtsModeType.Off;

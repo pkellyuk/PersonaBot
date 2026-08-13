@@ -27,6 +27,12 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
     public event EventHandler<ConnectionEnvelope>? EnvelopeReceived;
 
     /// <summary>
+    /// A binary frame that is not a screen frame - the envelope header plus its payload.
+    /// Director audio arrives here.
+    /// </summary>
+    public event EventHandler<BinaryFrameReceivedEventArgs>? BinaryFrameReceived;
+
+    /// <summary>
     /// Creates a slave connection service. On platforms that have screen-capture
     /// support (desktop), pass a <see cref="ScreenViewService"/>; on platforms
     /// that don't (Android), pass null and screen-view messages will be routed
@@ -59,6 +65,16 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
         AutomatonDebug.Log($"SlaveConnectionService: Constructor exit - capabilities=[{string.Join(",", _capabilities)}]");
     }
+
+    /// <summary>
+    /// True once something on this device is hosting a Director for remote clients.
+    ///
+    /// Read at registration rather than captured in the constructor, so a reconnect
+    /// picks up the current answer. Without this a slave never advertises the
+    /// capability, and a phone's device picker cannot offer the very machine that has
+    /// the speech stack and the model on it.
+    /// </summary>
+    public bool HostsDirector { get; set; }
 
     public void Start()
     {
@@ -188,14 +204,20 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
     private async Task RegisterAsync(ClientWebSocket client, DeviceIdentity identity, ConnectionConfig config, CancellationToken cancellationToken)
     {
+        var capabilities = HostsDirector
+            ? [.. _capabilities, DirectorProtocol.Capability]
+            : _capabilities;
+
         var hello = new RegisterHelloBody
         {
             DeviceName = identity.DeviceName,
             Platform = identity.Platform.ToString().ToLowerInvariant(),
             Role = "slave",
             AppVersion = Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "1.0.0",
-            Capabilities = _capabilities
+            Capabilities = capabilities
         };
+
+        AutomatonDebug.Log($"SlaveConnectionService.RegisterAsync: capabilities=[{string.Join(",", capabilities)}]");
 
         await SendAsync(client, ConnectionMessageSerializer.Serialize(ConnectionMessageTypes.RegisterHello, identity.DeviceId, hello), cancellationToken);
 
@@ -249,15 +271,30 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
             if (result.IsBinary)
             {
-                if (result.BinaryData != null && result.BinaryData.Length > 0)
+                if (result.BinaryData == null || result.BinaryData.Length == 0)
                 {
-                    ScreenFrameReceived?.Invoke(this, new ScreenFrameReceivedEventArgs
-                    {
-                        JpegData = result.BinaryData,
-                        SourceDeviceId = result.SourceDeviceId ?? string.Empty,
-                        TimestampUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                    });
+                    continue;
                 }
+
+                // A binary frame is not automatically a screen frame: the envelope type
+                // says what the payload is. Director audio arrives the same way.
+                if (result.Envelope != null && result.Envelope.Type != ConnectionMessageTypes.ScreenViewFrame)
+                {
+                    AutomatonDebug.Log($"[SlaveConnectionService] Binary frame type={result.Envelope.Type}, bytes={result.BinaryData.Length}");
+                    BinaryFrameReceived?.Invoke(this, new BinaryFrameReceivedEventArgs
+                    {
+                        Envelope = result.Envelope,
+                        Payload = result.BinaryData
+                    });
+                    continue;
+                }
+
+                ScreenFrameReceived?.Invoke(this, new ScreenFrameReceivedEventArgs
+                {
+                    JpegData = result.BinaryData,
+                    SourceDeviceId = result.SourceDeviceId ?? string.Empty,
+                    TimestampUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                });
 
                 continue;
             }
@@ -507,18 +544,13 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
                 var data = stream.ToArray();
                 AutomatonDebug.Log($"[WebSocket RECEIVE] Binary message, bytes={data.Length}");
-                var jsonLength = FindJsonLength(data);
-                if (jsonLength > 0 && jsonLength < data.Length)
+                if (ConnectionBinaryFrame.TrySplit(data, out var envelope, out var payload))
                 {
-                    var json = Encoding.UTF8.GetString(data, 0, jsonLength);
-                    var envelope = ConnectionMessageSerializer.DeserializeEnvelope(json);
-                    var jpegData = new byte[data.Length - jsonLength];
-                    Buffer.BlockCopy(data, jsonLength, jpegData, 0, jpegData.Length);
-                    AutomatonDebug.Log($"[WebSocket RECEIVE] Binary parsed - JSON={jsonLength} bytes, JPEG={jpegData.Length} bytes");
+                    AutomatonDebug.Log($"[WebSocket RECEIVE] Binary parsed - type={envelope?.Type}, payload={payload.Length} bytes");
                     return new ReceiveResult
                     {
                         Envelope = envelope,
-                        BinaryData = jpegData,
+                        BinaryData = payload,
                         IsBinary = true,
                         SourceDeviceId = envelope?.SourceDeviceId
                     };
@@ -562,58 +594,6 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         }
     }
 
-    private static int FindJsonLength(byte[] data)
-    {
-        var jsonEnd = -1;
-        var braceCount = 0;
-        var inString = false;
-        var escaped = false;
-
-        for (var i = 0; i < data.Length; i++)
-        {
-            var b = data[i];
-            if (b == '\\' && !escaped)
-            {
-                escaped = true;
-                continue;
-            }
-
-            if (b == '"' && !escaped)
-            {
-                inString = !inString;
-                escaped = false;
-                continue;
-            }
-
-            if (inString)
-            {
-                escaped = false;
-                continue;
-            }
-
-            if (b == '{')
-            {
-                braceCount++;
-                if (jsonEnd == -1)
-                {
-                    jsonEnd = i;
-                }
-            }
-            else if (b == '}')
-            {
-                braceCount--;
-                if (braceCount == 0)
-                {
-                    return i + 1;
-                }
-            }
-
-            escaped = false;
-        }
-
-        return jsonEnd > 0 ? jsonEnd : 0;
-    }
-
     public async Task SendMessageToDeviceAsync(string deviceId, string json)
     {
         if (_client?.State == WebSocketState.Open)
@@ -628,6 +608,30 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         {
             await SendAsync(_client, json, _cts?.Token ?? CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// Sends an already-built binary frame (envelope header followed by payload) up to
+    /// the master, which routes it on by the envelope's target.
+    /// </summary>
+    public async Task SendBinaryFrameAsync(byte[] frame)
+    {
+        AutomatonDebug.Log($"SlaveConnectionService.SendBinaryFrameAsync: Entry - bytes={frame?.Length ?? -1}");
+
+        if (frame == null || frame.Length == 0)
+        {
+            AutomatonDebug.LogWarning("SlaveConnectionService.SendBinaryFrameAsync: Exiting - frame is null or empty");
+            return;
+        }
+
+        if (_client?.State != WebSocketState.Open)
+        {
+            AutomatonDebug.LogWarning($"SlaveConnectionService.SendBinaryFrameAsync: Exiting - socket state is {_client?.State}");
+            return;
+        }
+
+        await SendBinaryAsync(_client, frame, _cts?.Token ?? CancellationToken.None);
+        AutomatonDebug.Log("SlaveConnectionService.SendBinaryFrameAsync: Exiting");
     }
 
     private void HandleScreenViewRequest(ConnectionEnvelope envelope)
@@ -715,10 +719,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 frameBody,
                 targetDeviceId: _activeScreenViewerDeviceId);
 
-            var frameBytes = Encoding.UTF8.GetBytes(frameJson);
-            var combined = new byte[frameBytes.Length + e.JpegData.Length];
-            Buffer.BlockCopy(frameBytes, 0, combined, 0, frameBytes.Length);
-            Buffer.BlockCopy(e.JpegData, 0, combined, frameBytes.Length, e.JpegData.Length);
+            var combined = ConnectionBinaryFrame.Combine(frameJson, e.JpegData);
 
             _ = SendBinaryAsync(_client, combined, _cts?.Token ?? CancellationToken.None)
                 .ContinueWith(t =>

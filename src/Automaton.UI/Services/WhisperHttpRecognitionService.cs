@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -92,7 +92,7 @@ public class WhisperOptions
 ///
 /// To use, start whisper-server first (see start-whisper.cmd).
 /// </summary>
-public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureGating, IDisposable
+public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureGating, IAudioTranscriber, IDisposable
 {
     private readonly WhisperOptions _options;
     private readonly string _serverUrl;
@@ -1441,11 +1441,41 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
         try
         {
             byte[] wavData = await File.ReadAllBytesAsync(wavFilePath);
+            var text = await TranscribeWavAsync(wavData, Path.GetFileName(wavFilePath));
 
+            AutomatonDebug.Log("[WhisperHttp] TranscribeFile - exit");
+            return text;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[WhisperHttp] TranscribeFile - error: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Transcribes a WAV that is already in memory.
+    ///
+    /// The path a remote client's dictation takes: no capture device is involved, so
+    /// this never touches the microphone arbiter, the VAD, or the state of the live
+    /// recogniser. It can safely run while someone at this machine is dictating.
+    /// </summary>
+    public async Task<string?> TranscribeWavAsync(byte[] wavData, string fileName = "audio.wav")
+    {
+        AutomatonDebug.Log($"[WhisperHttp] TranscribeWav - entry: bytes={wavData?.Length ?? -1}");
+
+        if (wavData == null || wavData.Length == 0)
+        {
+            AutomatonDebug.LogWarning("[WhisperHttp] TranscribeWav - exit, no audio supplied");
+            return null;
+        }
+
+        try
+        {
             using var content = new MultipartFormDataContent();
             using var fileContent = new ByteArrayContent(wavData);
             fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            content.Add(fileContent, "file", Path.GetFileName(wavFilePath));
+            content.Add(fileContent, "file", string.IsNullOrWhiteSpace(fileName) ? "audio.wav" : fileName);
             AddInferenceFields(content);
 
             var response = await _httpClient.PostAsync($"{_serverUrl}/inference", content);
@@ -1453,7 +1483,7 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
 
             if (!response.IsSuccessStatusCode)
             {
-                AutomatonDebug.LogError($"[WhisperHttp] TranscribeFile - failed {response.StatusCode}: {rawResponse}");
+                AutomatonDebug.LogError($"[WhisperHttp] TranscribeWav - failed {response.StatusCode}: {rawResponse}");
                 return null;
             }
 
@@ -1463,12 +1493,12 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
             };
             var result = System.Text.Json.JsonSerializer.Deserialize<WhisperResponse>(rawResponse, options);
 
-            AutomatonDebug.Log("[WhisperHttp] TranscribeFile - exit");
+            AutomatonDebug.Log($"[WhisperHttp] TranscribeWav - exit, chars={result?.Text?.Trim().Length ?? 0}");
             return result?.Text?.Trim();
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogError($"[WhisperHttp] TranscribeFile - error: {ex.Message}");
+            AutomatonDebug.LogError($"[WhisperHttp] TranscribeWav - error: {ex.Message}");
             return null;
         }
     }

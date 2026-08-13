@@ -1,7 +1,9 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Automaton.Core.Models;
 using Automaton.Core.Services;
 
 #if WINDOWS
@@ -253,7 +255,7 @@ public interface ITextToSpeechService
 }
 
 #if WINDOWS
-public class WindowsTextToSpeechService : ITextToSpeechService
+public class WindowsTextToSpeechService : ITextToSpeechService, ISpeechRenderer
 {
     private System.Speech.Synthesis.SpeechSynthesizer? _synthesizer;
     private bool _isEnabled = true;
@@ -465,6 +467,70 @@ public class WindowsTextToSpeechService : ITextToSpeechService
         {
             AutomatonDebug.LogError($"[TTS] Error stopping: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Renders to bytes for a remote listener. See <see cref="ISpeechRenderer"/>.
+    /// </summary>
+    public Task<RenderedSpeech?> RenderAsync(string text, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[TTS] RenderAsync - entry, chars={text?.Length ?? -1}");
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            AutomatonDebug.LogWarning("[TTS] RenderAsync - exit, text is empty");
+            return Task.FromResult<RenderedSpeech?>(null);
+        }
+
+        return Task.Run<RenderedSpeech?>(() =>
+        {
+            try
+            {
+                // A synthesizer of its own, deliberately: the shared one is bound to the
+                // default audio device, and repointing it at a stream would silence the
+                // desk speakers mid-sentence for whoever is sitting here.
+                using var stream = new MemoryStream();
+                using var synthesizer = new System.Speech.Synthesis.SpeechSynthesizer();
+
+                var format = new System.Speech.AudioFormat.SpeechAudioFormatInfo(
+                    DirectorAudioFormats.SampleRate,
+                    System.Speech.AudioFormat.AudioBitsPerSample.Sixteen,
+                    System.Speech.AudioFormat.AudioChannel.Mono);
+
+                // SetOutputToAudioStream writes headerless PCM in exactly the format
+                // asked for, which is why the WAV container is added afterwards;
+                // SetOutputToWaveStream would produce a header but in the voice's own
+                // format, leaving the receiver to guess.
+                synthesizer.SetOutputToAudioStream(stream, format);
+                synthesizer.Rate = _synthesizer?.Rate ?? 0;
+                synthesizer.Volume = _synthesizer?.Volume ?? 100;
+                synthesizer.Speak(text);
+                synthesizer.SetOutputToNull();
+
+                var pcm = stream.ToArray();
+                if (pcm.Length == 0)
+                {
+                    AutomatonDebug.LogWarning("[TTS] RenderAsync - exit, engine produced no audio");
+                    return null;
+                }
+
+                var wav = WavAudio.WriteWav(pcm, DirectorAudioFormats.SampleRate, 1, 16);
+                AutomatonDebug.Log($"[TTS] RenderAsync - exit, wavBytes={wav.Length}");
+
+                return new RenderedSpeech
+                {
+                    Wav = wav,
+                    SampleRate = DirectorAudioFormats.SampleRate,
+                    Channels = 1,
+                    BitsPerSample = 16
+                };
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[TTS] RenderAsync - failed: {ex.Message}");
+                return null;
+            }
+        }, cancellationToken);
     }
 }
 #endif

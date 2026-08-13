@@ -33,6 +33,13 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
     private string? _activeScreenViewDeviceId;
 
     public event EventHandler<ScreenFrameReceivedEventArgs>? ScreenFrameReceived;
+
+    /// <summary>
+    /// A director message addressed to this device. The payload is non-null only for
+    /// binary frames. Subscribed by the Director host; when nothing is subscribed the
+    /// sender is told so rather than being left waiting.
+    /// </summary>
+    public event Action<ConnectionEnvelope, byte[]?>? DirectorMessageReceived;
     private IHost? _host;
     private X509Certificate2? _serverCertificate;
 
@@ -250,6 +257,15 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
 
                 if (result.IsBinary)
                 {
+                    // The envelope type says what the payload is. Screen frames are no
+                    // longer the only binary traffic - director audio arrives this way
+                    // too, and is either for us or for another device.
+                    if (DirectorProtocol.IsDirectorMessage(result.Envelope?.Type))
+                    {
+                        await RouteDirectorBinaryAsync(result.Envelope!, result.BinaryData!, cancellationToken);
+                        continue;
+                    }
+
                     await HandleScreenViewFrameBinaryAsync(result.BinaryData!, result.SourceDeviceId, cancellationToken);
                     continue;
                 }
@@ -304,6 +320,10 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                     or ConnectionMessageTypes.ToolInvokeResponse)
                 {
                     await RouteEnvelopeAsync(envelope, cancellationToken);
+                }
+                else if (DirectorProtocol.IsDirectorMessage(envelope.Type))
+                {
+                    await RouteDirectorEnvelopeAsync(envelope, cancellationToken);
                 }
                 else if (envelope.Type == ConnectionMessageTypes.ScreenViewRequest)
                 {
@@ -467,12 +487,161 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         }
     }
 
+    /// <summary>
+    /// Routes a director message: to the local host when it is for us, to the named
+    /// device when it is not. Unlike the session traffic above, an unaddressed director
+    /// message is never broadcast - it belongs to exactly one conversation.
+    /// </summary>
+    private async Task RouteDirectorEnvelopeAsync(ConnectionEnvelope envelope, CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"MasterServerService.RouteDirectorEnvelopeAsync: Entry - type={envelope?.Type}, target={envelope?.TargetDeviceId ?? "(master)"}");
+
+        if (envelope == null)
+        {
+            AutomatonDebug.LogError("MasterServerService.RouteDirectorEnvelopeAsync: envelope is null");
+            return;
+        }
+
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId) ||
+            string.Equals(envelope.TargetDeviceId, masterIdentity.DeviceId, StringComparison.Ordinal))
+        {
+            var handler = DirectorMessageReceived;
+            if (handler == null)
+            {
+                AutomatonDebug.LogWarning($"MasterServerService.RouteDirectorEnvelopeAsync: no Director host on this device, dropping {envelope.Type}");
+                await SendDirectorUnavailableAsync(envelope, cancellationToken);
+                return;
+            }
+
+            handler.Invoke(envelope, null);
+            AutomatonDebug.Log("MasterServerService.RouteDirectorEnvelopeAsync: Exiting - handled locally");
+            return;
+        }
+
+        if (!_connections.TryGetValue(envelope.TargetDeviceId, out var target))
+        {
+            AutomatonDebug.LogWarning($"MasterServerService.RouteDirectorEnvelopeAsync: target {envelope.TargetDeviceId} is not connected");
+            await SendDirectorUnavailableAsync(envelope, cancellationToken);
+            return;
+        }
+
+        await SendAsync(target, System.Text.Json.JsonSerializer.Serialize(envelope), cancellationToken);
+        AutomatonDebug.Log("MasterServerService.RouteDirectorEnvelopeAsync: Exiting - forwarded");
+    }
+
+    private async Task RouteDirectorBinaryAsync(ConnectionEnvelope envelope, byte[] payload, CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"MasterServerService.RouteDirectorBinaryAsync: Entry - type={envelope?.Type}, target={envelope?.TargetDeviceId ?? "(master)"}, payloadBytes={payload?.Length ?? -1}");
+
+        if (envelope == null)
+        {
+            AutomatonDebug.LogError("MasterServerService.RouteDirectorBinaryAsync: envelope is null");
+            return;
+        }
+
+        if (payload == null || payload.Length == 0)
+        {
+            AutomatonDebug.LogWarning("MasterServerService.RouteDirectorBinaryAsync: Exiting - empty payload");
+            return;
+        }
+
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId) ||
+            string.Equals(envelope.TargetDeviceId, masterIdentity.DeviceId, StringComparison.Ordinal))
+        {
+            var handler = DirectorMessageReceived;
+            if (handler == null)
+            {
+                AutomatonDebug.LogWarning($"MasterServerService.RouteDirectorBinaryAsync: no Director host on this device, dropping {envelope.Type}");
+                await SendDirectorUnavailableAsync(envelope, cancellationToken);
+                return;
+            }
+
+            handler.Invoke(envelope, payload);
+            AutomatonDebug.Log("MasterServerService.RouteDirectorBinaryAsync: Exiting - handled locally");
+            return;
+        }
+
+        if (!_connections.TryGetValue(envelope.TargetDeviceId, out var target))
+        {
+            AutomatonDebug.LogWarning($"MasterServerService.RouteDirectorBinaryAsync: target {envelope.TargetDeviceId} is not connected");
+            await SendDirectorUnavailableAsync(envelope, cancellationToken);
+            return;
+        }
+
+        await SendBinaryAsync(target, ConnectionBinaryFrame.Combine(System.Text.Json.JsonSerializer.Serialize(envelope), payload), cancellationToken);
+        AutomatonDebug.Log("MasterServerService.RouteDirectorBinaryAsync: Exiting - forwarded");
+    }
+
+    /// <summary>
+    /// Tells the sender their message went nowhere. Silence would look identical to a
+    /// Director that is simply thinking, and the client would wait forever.
+    /// </summary>
+    private async Task SendDirectorUnavailableAsync(ConnectionEnvelope envelope, CancellationToken cancellationToken)
+    {
+        if (envelope == null || string.IsNullOrWhiteSpace(envelope.SourceDeviceId))
+        {
+            return;
+        }
+
+        if (!_connections.TryGetValue(envelope.SourceDeviceId, out var source))
+        {
+            return;
+        }
+
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        var message = string.IsNullOrWhiteSpace(envelope.TargetDeviceId)
+            ? "This device is not running a Director."
+            : "That device is not connected.";
+
+        await SendAsync(
+            source,
+            ConnectionMessageSerializer.Serialize(
+                ConnectionMessageTypes.DirectorAttached,
+                masterIdentity.DeviceId,
+                new DirectorAttachedBody { Accepted = false, Message = message },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id),
+            cancellationToken);
+    }
+
     public async Task SendMessageToDeviceAsync(string deviceId, string json)
     {
         if (_connections.TryGetValue(deviceId, out var target))
         {
             await SendAsync(target, json, CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// Sends a prebuilt binary frame to one connected device. Public so the Director
+    /// host can answer a client with audio.
+    /// </summary>
+    public async Task SendBinaryToDeviceAsync(string deviceId, byte[] frame)
+    {
+        AutomatonDebug.Log($"MasterServerService.SendBinaryToDeviceAsync: Entry - deviceId={deviceId}, bytes={frame?.Length ?? -1}");
+
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            AutomatonDebug.LogError("MasterServerService.SendBinaryToDeviceAsync: deviceId is null or empty");
+            return;
+        }
+
+        if (frame == null || frame.Length == 0)
+        {
+            AutomatonDebug.LogError("MasterServerService.SendBinaryToDeviceAsync: frame is null or empty");
+            return;
+        }
+
+        if (!_connections.TryGetValue(deviceId, out var target))
+        {
+            AutomatonDebug.LogWarning($"MasterServerService.SendBinaryToDeviceAsync: Exiting - {deviceId} is not connected");
+            return;
+        }
+
+        await SendBinaryAsync(target, frame, CancellationToken.None);
+        AutomatonDebug.Log("MasterServerService.SendBinaryToDeviceAsync: Exiting");
     }
 
     public async Task BroadcastToPeersAsync(string json)
@@ -556,8 +725,15 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         }
     }
 
-    private static ConnectedDeviceInfo CreateDeviceInfo(DeviceIdentity identity, string role, string status)
+    private ConnectedDeviceInfo CreateDeviceInfo(DeviceIdentity identity, string role, string status)
     {
+        // "director" is advertised only while something is actually hosting one, so a
+        // remote client's device picker cannot offer a machine that would drop its
+        // messages on the floor.
+        var capabilities = DirectorMessageReceived != null
+            ? new[] { "topology", DirectorProtocol.Capability }
+            : ["topology"];
+
         return new ConnectedDeviceInfo
         {
             DeviceId = identity.DeviceId,
@@ -565,7 +741,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
             Platform = identity.Platform.ToString().ToLowerInvariant(),
             Role = role,
             Status = status,
-            Capabilities = ["topology"]
+            Capabilities = capabilities
         };
     }
 
@@ -801,12 +977,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
             frameBody,
             targetDeviceId: targetDeviceId);
 
-        var frameBytes = Encoding.UTF8.GetBytes(frameJson);
-        var combined = new byte[frameBytes.Length + e.JpegData.Length];
-        Buffer.BlockCopy(frameBytes, 0, combined, 0, frameBytes.Length);
-        Buffer.BlockCopy(e.JpegData, 0, combined, frameBytes.Length, e.JpegData.Length);
-
-        _ = SendBinaryAsync(target, combined, CancellationToken.None);
+        _ = SendBinaryAsync(target, ConnectionBinaryFrame.Combine(frameJson, e.JpegData), CancellationToken.None);
     }
 
     private sealed class AuthenticatedSocket

@@ -12,6 +12,7 @@
     <AssemblyName>AndroidHelper</AssemblyName>
 
     <Nullable>enable</Nullable>
-    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <!-- The linked Automaton.Core protocol sources are written against Core's implicit usings. -->
+    <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 </Project>

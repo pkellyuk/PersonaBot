@@ -332,6 +332,24 @@ public sealed class CliMasterServerService : IAsyncDisposable
                         _ = SendAsync(targetConnection, System.Text.Json.JsonSerializer.Serialize(envelope), CancellationToken.None);
                     }
                 }
+                else if (DirectorProtocol.IsDirectorMessage(envelope.Type))
+                {
+                    // The CLI hosts no Director of its own - it has no speech stack - but
+                    // it is a hub, so a phone connected here must still be able to drive
+                    // the Director on another connected device. Binary director frames
+                    // already forward through ForwardBinaryEnvelopeAsync above.
+                    if (!string.IsNullOrWhiteSpace(envelope.TargetDeviceId) &&
+                        _connections.TryGetValue(envelope.TargetDeviceId, out var directorTarget))
+                    {
+                        _ = SendAsync(directorTarget, System.Text.Json.JsonSerializer.Serialize(envelope), CancellationToken.None);
+                    }
+                    else
+                    {
+                        AutomatonDebug.LogWarning(
+                            $"[CliMasterServerService] Director message '{envelope.Type}' has no reachable target " +
+                            $"('{envelope.TargetDeviceId ?? "this device"}'); dropping.");
+                    }
+                }
             }
         }
         catch (WebSocketException ex) when (ex.WebSocketErrorCode == WebSocketError.ConnectionClosedPrematurely)

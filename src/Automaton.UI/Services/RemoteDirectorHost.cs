@@ -1,0 +1,467 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Automaton.AI.Director;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+
+namespace Automaton.UI.Services;
+
+/// <summary>
+/// Serves this device's Director to a remote client that has no speech stack of its own.
+///
+/// A sibling of <see cref="DirectorVoiceLoop"/> with a socket where the microphone and
+/// the speaker were. The Director, its goal queue and its workers are the same ones the
+/// desktop uses - a phone is another ear and mouth on the same Director, not a second
+/// one.
+///
+/// Two paths, kept apart on purpose:
+///
+///  · <b>Dictation.</b> director_utterance is transcribed and handed straight back as
+///    director_transcript. The Director is never involved, so a press of the button has
+///    no side effects and cannot half-start a turn.
+///  · <b>Sending.</b> director_text is the only thing that creates a turn. What the
+///    client sends is what the human read on screen and chose to send.
+/// </summary>
+public sealed class RemoteDirectorHost : IDisposable
+{
+    private readonly IDirectorRemoteTransport _transport;
+    private readonly DirectorConversationService _director;
+    private readonly VoiceDirectorService _voiceDirector;
+    private readonly Func<ISpeechRenderer?> _speechRenderer;
+    private readonly Func<IAudioTranscriber?> _transcriber;
+
+    private readonly object _stateLock = new();
+
+    /// <summary>Serialises turns, mirroring DirectorVoiceLoop: a second send queues rather than interleaves.</summary>
+    private readonly SemaphoreSlim _turnGate = new(1, 1);
+
+    private string? _attachedDeviceId;
+    private bool _subscribedToDirector;
+
+    /// <summary>Raised when a client attaches or detaches, so a view can show it.</summary>
+    public event Action<string?>? AttachedClientChanged;
+
+    public RemoteDirectorHost(
+        IDirectorRemoteTransport transport,
+        DirectorConversationService director,
+        VoiceDirectorService voiceDirector,
+        Func<ISpeechRenderer?> speechRenderer,
+        Func<IAudioTranscriber?> transcriber)
+    {
+        AutomatonDebug.Log("RemoteDirectorHost: Constructor entry");
+
+        _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+        _director = director ?? throw new ArgumentNullException(nameof(director));
+        _voiceDirector = voiceDirector ?? throw new ArgumentNullException(nameof(voiceDirector));
+        _speechRenderer = speechRenderer ?? throw new ArgumentNullException(nameof(speechRenderer));
+        _transcriber = transcriber ?? throw new ArgumentNullException(nameof(transcriber));
+
+        _transport.DirectorMessageReceived += OnDirectorMessageReceived;
+
+        AutomatonDebug.Log("RemoteDirectorHost: Constructor exit");
+    }
+
+    /// <summary>The device currently driving this Director remotely, or null.</summary>
+    public string? AttachedDeviceId
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _attachedDeviceId;
+            }
+        }
+    }
+
+    private void OnDirectorMessageReceived(ConnectionEnvelope envelope, byte[]? payload)
+    {
+        if (envelope == null)
+        {
+            AutomatonDebug.LogWarning("RemoteDirectorHost.OnDirectorMessageReceived: envelope is null");
+            return;
+        }
+
+        AutomatonDebug.Log($"RemoteDirectorHost.OnDirectorMessageReceived: type={envelope.Type}, from={envelope.SourceDeviceId}");
+
+        // The socket's receive loop must not wait on Whisper or a model call.
+        _ = Task.Run(() => HandleAsync(envelope, payload));
+    }
+
+    private async Task HandleAsync(ConnectionEnvelope envelope, byte[]? payload)
+    {
+        try
+        {
+            switch (envelope.Type)
+            {
+                case ConnectionMessageTypes.DirectorAttach:
+                    await HandleAttachAsync(envelope);
+                    break;
+
+                case ConnectionMessageTypes.DirectorDetach:
+                    HandleDetach(envelope);
+                    break;
+
+                case ConnectionMessageTypes.DirectorUtterance:
+                    await HandleUtteranceAsync(envelope, payload);
+                    break;
+
+                case ConnectionMessageTypes.DirectorText:
+                    await HandleTextAsync(envelope);
+                    break;
+
+                default:
+                    AutomatonDebug.LogWarning($"RemoteDirectorHost.HandleAsync: nothing handles {envelope.Type} on this side");
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"RemoteDirectorHost.HandleAsync: {envelope.Type} failed: {ex.Message}");
+        }
+    }
+
+    private async Task HandleAttachAsync(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log($"RemoteDirectorHost.HandleAttachAsync: Entry - device={envelope.SourceDeviceId}");
+
+        if (string.IsNullOrWhiteSpace(envelope.SourceDeviceId))
+        {
+            AutomatonDebug.LogError("RemoteDirectorHost.HandleAttachAsync: source device id is empty");
+            return;
+        }
+
+        string? displaced;
+        lock (_stateLock)
+        {
+            displaced = _attachedDeviceId;
+            _attachedDeviceId = envelope.SourceDeviceId;
+        }
+
+        // One client at a time. A second one takes over rather than being refused: the
+        // human is holding the newer device, and the older one may simply be a phone
+        // left on a desk with the app still open.
+        if (!string.IsNullOrWhiteSpace(displaced) &&
+            !string.Equals(displaced, envelope.SourceDeviceId, StringComparison.Ordinal))
+        {
+            AutomatonDebug.Log($"RemoteDirectorHost.HandleAttachAsync: displacing {displaced}");
+            await SafeSendAsync(
+                ConnectionMessageTypes.DirectorAttached,
+                new DirectorAttachedBody
+                {
+                    Accepted = false,
+                    Message = "Another device took over the Director."
+                },
+                displaced);
+        }
+
+        SubscribeToDirector();
+
+        // The Director volunteers news while someone is listening, exactly as it does
+        // for the local voice loop.
+        _director.NotificationsEnabled = true;
+
+        var renderer = _speechRenderer();
+        var transcriber = _transcriber();
+
+        await SafeSendAsync(
+            ConnectionMessageTypes.DirectorAttached,
+            new DirectorAttachedBody
+            {
+                Accepted = true,
+                Message = renderer == null
+                    ? "Attached. This device cannot render speech, so replies arrive as text only."
+                    : "Attached.",
+                DirectorActive = true,
+                CanSpeak = renderer != null,
+                CanTranscribe = transcriber != null
+            },
+            envelope.SourceDeviceId);
+
+        AttachedClientChanged?.Invoke(envelope.SourceDeviceId);
+        AutomatonDebug.Log("RemoteDirectorHost.HandleAttachAsync: Exiting - attached");
+    }
+
+    private void HandleDetach(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log($"RemoteDirectorHost.HandleDetach: Entry - device={envelope.SourceDeviceId}");
+
+        lock (_stateLock)
+        {
+            if (!string.Equals(_attachedDeviceId, envelope.SourceDeviceId, StringComparison.Ordinal))
+            {
+                AutomatonDebug.Log("RemoteDirectorHost.HandleDetach: Exiting - not the attached device");
+                return;
+            }
+
+            _attachedDeviceId = null;
+        }
+
+        UnsubscribeFromDirector();
+        _director.NotificationsEnabled = false;
+
+        AttachedClientChanged?.Invoke(null);
+        AutomatonDebug.Log("RemoteDirectorHost.HandleDetach: Exiting - detached");
+    }
+
+    /// <summary>
+    /// Transcribes a clip and hands the words straight back. Deliberately does not
+    /// touch the Director: dictation is not sending.
+    /// </summary>
+    private async Task HandleUtteranceAsync(ConnectionEnvelope envelope, byte[]? payload)
+    {
+        AutomatonDebug.Log($"RemoteDirectorHost.HandleUtteranceAsync: Entry - device={envelope.SourceDeviceId}, bytes={payload?.Length ?? -1}");
+
+        if (payload == null || payload.Length == 0)
+        {
+            AutomatonDebug.LogWarning("RemoteDirectorHost.HandleUtteranceAsync: no audio in the frame");
+            await SendTranscriptAsync(envelope, string.Empty, "The clip arrived empty.");
+            return;
+        }
+
+        var transcriber = _transcriber();
+        if (transcriber == null)
+        {
+            AutomatonDebug.LogError("RemoteDirectorHost.HandleUtteranceAsync: no transcription service on this device");
+            await SendTranscriptAsync(envelope, string.Empty, "This device has no speech recognition running.");
+            return;
+        }
+
+        var started = DateTime.UtcNow;
+        var text = await transcriber.TranscribeWavAsync(payload, "director-utterance.wav");
+        var elapsedMs = (DateTime.UtcNow - started).TotalMilliseconds;
+        AutomatonDebug.Log($"[DirectorLatency] remote-transcribe={elapsedMs:F0}ms, chars={text?.Length ?? 0}");
+
+        if (text == null)
+        {
+            await SendTranscriptAsync(envelope, string.Empty, "Transcription failed. Is whisper-server running?");
+            return;
+        }
+
+        await SendTranscriptAsync(envelope, text, null);
+        AutomatonDebug.Log("RemoteDirectorHost.HandleUtteranceAsync: Exiting");
+    }
+
+    private async Task SendTranscriptAsync(ConnectionEnvelope envelope, string text, string? error)
+    {
+        // replyTo carries the utterance's id so the client can drop the words into the
+        // slot that press reserved, whatever order the replies come back in.
+        await SafeSendAsync(
+            ConnectionMessageTypes.DirectorTranscript,
+            new DirectorTranscriptBody { Text = text ?? string.Empty, Error = error },
+            envelope.SourceDeviceId,
+            envelope.Id);
+    }
+
+    /// <summary>
+    /// The composed message. This is the only path that starts a Director turn.
+    /// </summary>
+    private async Task HandleTextAsync(ConnectionEnvelope envelope)
+    {
+        AutomatonDebug.Log($"RemoteDirectorHost.HandleTextAsync: Entry - device={envelope.SourceDeviceId}");
+
+        var body = ConnectionMessageSerializer.DeserializeBody<DirectorTextBody>(envelope);
+        var text = body?.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            AutomatonDebug.LogWarning("RemoteDirectorHost.HandleTextAsync: Exiting - empty message");
+            return;
+        }
+
+        // Attaching normally happens first, but a client that reconnected mid-session
+        // and sends straight away should be answered, not ignored.
+        lock (_stateLock)
+        {
+            _attachedDeviceId = envelope.SourceDeviceId;
+        }
+
+        SubscribeToDirector();
+
+        var turnTimer = System.Diagnostics.Stopwatch.StartNew();
+        await _turnGate.WaitAsync();
+        try
+        {
+            await SafeSendAsync(
+                ConnectionMessageTypes.DirectorEvent,
+                new DirectorEventBody { Kind = DirectorEventKinds.Status, Text = "Thinking…" },
+                envelope.SourceDeviceId);
+
+            using var humanTurn = _director.ReserveHumanTurn();
+
+            // No voice filtering. That exists to reject background speech an always-open
+            // microphone picked up; this text was dictated, read on screen, possibly
+            // edited, and then deliberately sent.
+            await _director.SendAsync(text);
+            AutomatonDebug.Log($"[DirectorLatency] remote-turn-complete={turnTimer.ElapsedMilliseconds}ms");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"RemoteDirectorHost.HandleTextAsync: turn failed: {ex.Message}");
+
+            // Say something rather than going silent: from the client's side an
+            // unanswered turn is indistinguishable from a dropped connection.
+            await SpeakToClientAsync("Sorry, something went wrong at my end.");
+        }
+        finally
+        {
+            _turnGate.Release();
+            await SafeSendAsync(
+                ConnectionMessageTypes.DirectorEvent,
+                new DirectorEventBody { Kind = DirectorEventKinds.Status, Text = string.Empty },
+                envelope.SourceDeviceId);
+        }
+
+        AutomatonDebug.Log("RemoteDirectorHost.HandleTextAsync: Exiting");
+    }
+
+    private void SubscribeToDirector()
+    {
+        lock (_stateLock)
+        {
+            if (_subscribedToDirector)
+            {
+                return;
+            }
+
+            _subscribedToDirector = true;
+        }
+
+        AutomatonDebug.Log("RemoteDirectorHost.SubscribeToDirector: subscribing");
+        _director.DirectorSaid += OnDirectorSaid;
+        _voiceDirector.WorkerStatusChanged += OnWorkerStatusChanged;
+    }
+
+    private void UnsubscribeFromDirector()
+    {
+        lock (_stateLock)
+        {
+            if (!_subscribedToDirector)
+            {
+                return;
+            }
+
+            _subscribedToDirector = false;
+        }
+
+        AutomatonDebug.Log("RemoteDirectorHost.UnsubscribeFromDirector: unsubscribing");
+        _director.DirectorSaid -= OnDirectorSaid;
+        _voiceDirector.WorkerStatusChanged -= OnWorkerStatusChanged;
+    }
+
+    /// <summary>
+    /// Everything the Director says goes to the attached client, both mid-turn `say`
+    /// calls and the closing reply - the same event the local voice loop speaks from.
+    /// </summary>
+    private void OnDirectorSaid(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        _ = Task.Run(() => SpeakToClientAsync(text));
+    }
+
+    private void OnWorkerStatusChanged(string goalId, string status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return;
+        }
+
+        _ = SafeSendAsync(
+            ConnectionMessageTypes.DirectorEvent,
+            new DirectorEventBody { Kind = DirectorEventKinds.Worker, Text = status },
+            AttachedDeviceId);
+    }
+
+    private async Task SpeakToClientAsync(string text)
+    {
+        var target = AttachedDeviceId;
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            AutomatonDebug.Log("RemoteDirectorHost.SpeakToClientAsync: nobody attached, nothing to send");
+            return;
+        }
+
+        AutomatonDebug.Log($"RemoteDirectorHost.SpeakToClientAsync: Entry - chars={text.Length}");
+
+        var renderer = _speechRenderer();
+        RenderedSpeech? rendered = null;
+
+        if (renderer == null)
+        {
+            AutomatonDebug.LogWarning("RemoteDirectorHost.SpeakToClientAsync: no speech renderer, sending text only");
+        }
+        else
+        {
+            try
+            {
+                var renderTimer = System.Diagnostics.Stopwatch.StartNew();
+                rendered = await renderer.RenderAsync(text);
+                AutomatonDebug.Log($"[DirectorLatency] remote-render={renderTimer.ElapsedMilliseconds}ms, wavBytes={rendered?.Wav.Length ?? 0}");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"RemoteDirectorHost.SpeakToClientAsync: render failed: {ex.Message}");
+            }
+        }
+
+        // The text rides along either way, so a client that cannot play the audio - or
+        // never received any - still shows what was said.
+        var body = new DirectorSayBody
+        {
+            Text = text,
+            HasAudio = rendered != null,
+            SampleRate = rendered?.SampleRate ?? DirectorAudioFormats.SampleRate,
+            Channels = rendered?.Channels ?? DirectorAudioFormats.Channels,
+            Bits = rendered?.BitsPerSample ?? DirectorAudioFormats.BitsPerSample
+        };
+
+        try
+        {
+            if (rendered == null)
+            {
+                await _transport.SendAsync(ConnectionMessageTypes.DirectorSay, body, target);
+            }
+            else
+            {
+                await _transport.SendBinaryAsync(ConnectionMessageTypes.DirectorSay, body, rendered.Wav, target);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"RemoteDirectorHost.SpeakToClientAsync: send failed: {ex.Message}");
+        }
+
+        AutomatonDebug.Log("RemoteDirectorHost.SpeakToClientAsync: Exiting");
+    }
+
+    private async Task SafeSendAsync(string type, object body, string? targetDeviceId, string? replyTo = null)
+    {
+        if (string.IsNullOrWhiteSpace(targetDeviceId))
+        {
+            AutomatonDebug.Log($"RemoteDirectorHost.SafeSendAsync: no target for {type}, skipping");
+            return;
+        }
+
+        try
+        {
+            await _transport.SendAsync(type, body, targetDeviceId, replyTo);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"RemoteDirectorHost.SafeSendAsync: {type} to {targetDeviceId} failed: {ex.Message}");
+        }
+    }
+
+    public void Dispose()
+    {
+        AutomatonDebug.Log("RemoteDirectorHost.Dispose: Entry");
+
+        _transport.DirectorMessageReceived -= OnDirectorMessageReceived;
+        UnsubscribeFromDirector();
+
+        AutomatonDebug.Log("RemoteDirectorHost.Dispose: Exit");
+    }
+}

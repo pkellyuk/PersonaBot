@@ -34,7 +34,16 @@ public sealed class DirectorServiceability
 
     private bool _canServe;
     private DateTime _lastProbeUtc = DateTime.MinValue;
-    private bool _probeRunning;
+
+    /// <summary>
+    /// The probe in flight, if any. Held as a task rather than a flag so a caller that
+    /// needs the answer can await the one already running. Returning the stale value
+    /// instead made "wait for the first probe before connecting" wait for nothing - the
+    /// constructor's probe was always in flight by then, so registration went out with
+    /// the initial false and the device advertised no Director for the life of the
+    /// connection.
+    /// </summary>
+    private Task<bool>? _probeTask;
 
     public DirectorServiceability(Func<IAudioTranscriber?> transcriber, Func<ISpeechRenderer?> renderer)
     {
@@ -64,7 +73,7 @@ public sealed class DirectorServiceability
             lock (_lock)
             {
                 current = _canServe;
-                stale = DateTime.UtcNow - _lastProbeUtc > CacheDuration && !_probeRunning;
+                stale = DateTime.UtcNow - _lastProbeUtc > CacheDuration && _probeTask == null;
             }
 
             if (stale)
@@ -76,19 +85,22 @@ public sealed class DirectorServiceability
         }
     }
 
-    /// <summary>Probes for real. Speech in or speech out is enough to be worth offering.</summary>
-    public async Task<bool> RefreshAsync()
+    /// <summary>
+    /// Probes for real. Speech in or speech out is enough to be worth offering.
+    /// A probe already running is awaited rather than skipped, so a caller that needs
+    /// the answer gets an answer.
+    /// </summary>
+    public Task<bool> RefreshAsync()
     {
         lock (_lock)
         {
-            if (_probeRunning)
-            {
-                return _canServe;
-            }
-
-            _probeRunning = true;
+            _probeTask ??= ProbeAsync();
+            return _probeTask;
         }
+    }
 
+    private async Task<bool> ProbeAsync()
+    {
         var canServe = false;
 
         try
@@ -116,7 +128,7 @@ public sealed class DirectorServiceability
             {
                 _canServe = canServe;
                 _lastProbeUtc = DateTime.UtcNow;
-                _probeRunning = false;
+                _probeTask = null;
             }
         }
 

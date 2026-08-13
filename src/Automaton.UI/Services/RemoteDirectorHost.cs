@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Automaton.AI.Director;
@@ -32,6 +32,12 @@ public sealed class RemoteDirectorHost : IDisposable
     private readonly Func<IAudioTranscriber?> _transcriber;
 
     private readonly object _stateLock = new();
+
+    /// <summary>
+    /// How long a remote turn may run before the client is told it is not coming.
+    /// Generous, because a local model on a busy machine can be slow, but finite.
+    /// </summary>
+    private static readonly TimeSpan TurnTimeout = TimeSpan.FromMinutes(3);
 
     /// <summary>Serialises turns, mirroring DirectorVoiceLoop: a second send queues rather than interleaves.</summary>
     private readonly SemaphoreSlim _turnGate = new(1, 1);
@@ -288,11 +294,24 @@ public sealed class RemoteDirectorHost : IDisposable
 
             using var humanTurn = _director.ReserveHumanTurn();
 
-            // No voice filtering. That exists to reject background speech an always-open
-            // microphone picked up; this text was dictated, read on screen, possibly
-            // edited, and then deliberately sent.
-            await _director.SendAsync(text);
+            // Bounded, because a turn that never returns is the one failure the client
+            // cannot recover from on its own: with the model endpoint unreachable the
+            // call does not throw, it simply never completes, and the phone sits on
+            // "Thinking…" for as long as it is left open. The Director's own turns are
+            // short by construction - it has nine tools and no code access, and the
+            // long-running work belongs to workers - so a turn still running after
+            // this has not merely been slow.
+            using var deadline = new CancellationTokenSource(TurnTimeout);
+            await _director.SendAsync(text, deadline.Token);
             AutomatonDebug.Log($"[DirectorLatency] remote-turn-complete={turnTimer.ElapsedMilliseconds}ms");
+        }
+        catch (OperationCanceledException)
+        {
+            AutomatonDebug.LogError($"RemoteDirectorHost.HandleTextAsync: turn timed out after {turnTimer.ElapsedMilliseconds}ms");
+
+            // Named precisely, because "something went wrong" would send the user
+            // hunting through the phone and the network for a fault that is neither.
+            await SpeakToClientAsync("The Director isn't answering. Its model may be offline.");
         }
         catch (Exception ex)
         {

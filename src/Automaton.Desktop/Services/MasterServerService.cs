@@ -40,6 +40,17 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
     /// sender is told so rather than being left waiting.
     /// </summary>
     public event Action<ConnectionEnvelope, byte[]?>? DirectorMessageReceived;
+
+    /// <summary>
+    /// Asked, each time the topology is described, whether this device can actually
+    /// serve a Director - not merely whether something is listening for the messages.
+    ///
+    /// A headless Linux install has neither speech recognition nor a synthesiser (both
+    /// factories return stubs off Windows), so it can route director traffic but not
+    /// answer it. Advertising the capability there would put a machine in the client's
+    /// picker that accepts a recording and can do nothing with it.
+    /// </summary>
+    public Func<bool>? DirectorServiceable { get; set; }
     private IHost? _host;
     private X509Certificate2? _serverCertificate;
 
@@ -727,10 +738,11 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
 
     private ConnectedDeviceInfo CreateDeviceInfo(DeviceIdentity identity, string role, string status)
     {
-        // "director" is advertised only while something is actually hosting one, so a
-        // remote client's device picker cannot offer a machine that would drop its
-        // messages on the floor.
-        var capabilities = DirectorMessageReceived != null
+        // "director" is advertised only while something is hosting one *and* this
+        // machine can actually serve it, so a remote client's picker cannot offer a
+        // device that would drop its messages or accept a recording it cannot hear.
+        var canServeDirector = DirectorMessageReceived != null && (DirectorServiceable?.Invoke() ?? true);
+        var capabilities = canServeDirector
             ? new[] { "topology", DirectorProtocol.Capability }
             : ["topology"];
 

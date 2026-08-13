@@ -470,19 +470,25 @@ public partial class App : Application
             Func<Automaton.UI.Services.IAudioTranscriber?> transcriber = () =>
                 Automaton.UI.Services.MicrophoneArbiter.Instance.Transcriber;
 
+            // Serving a Director needs an ear or a voice, not just the plumbing. Off
+            // Windows both speech factories return stubs, so this machine would accept
+            // a recording and be unable to do anything with it - better never to appear
+            // in the client's picker at all.
+            Func<bool> serviceable = () => transcriber() != null || renderer() != null;
+
+            var masterServer = serviceProvider.GetRequiredService<MasterServerService>();
+            masterServer.DirectorServiceable = serviceable;
             _remoteDirectorHosts.Add(new Automaton.UI.Services.RemoteDirectorHost(
-                new MasterDirectorTransport(
-                    serviceProvider.GetRequiredService<MasterServerService>(),
-                    identity),
+                new MasterDirectorTransport(masterServer, identity),
                 director,
                 voiceDirector,
                 renderer,
                 transcriber));
 
+            var slaveConnection = serviceProvider.GetRequiredService<SlaveConnectionService>();
+            slaveConnection.DirectorServiceable = serviceable;
             _remoteDirectorHosts.Add(new Automaton.UI.Services.RemoteDirectorHost(
-                new SlaveDirectorTransport(
-                    serviceProvider.GetRequiredService<SlaveConnectionService>(),
-                    identity),
+                new SlaveDirectorTransport(slaveConnection, identity),
                 director,
                 voiceDirector,
                 renderer,

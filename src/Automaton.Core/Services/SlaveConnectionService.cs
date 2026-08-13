@@ -76,6 +76,15 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
     /// </summary>
     public bool HostsDirector { get; set; }
 
+    /// <summary>
+    /// Asked at registration whether this device can actually serve a Director, not
+    /// merely whether something is listening. Off Windows the speech factories return
+    /// stubs, so a device can host the plumbing and still be unable to hear or speak;
+    /// advertising the capability there would offer a client a machine that cannot do
+    /// the job. Null means "yes" for anything that sets HostsDirector without a probe.
+    /// </summary>
+    public Func<bool>? DirectorServiceable { get; set; }
+
     public void Start()
     {
         AutomatonDebug.Log("SlaveConnectionService.Start: Entry");
@@ -204,7 +213,8 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
     private async Task RegisterAsync(ClientWebSocket client, DeviceIdentity identity, ConnectionConfig config, CancellationToken cancellationToken)
     {
-        var capabilities = HostsDirector
+        var canServeDirector = HostsDirector && (DirectorServiceable?.Invoke() ?? true);
+        var capabilities = canServeDirector
             ? [.. _capabilities, DirectorProtocol.Capability]
             : _capabilities;
 

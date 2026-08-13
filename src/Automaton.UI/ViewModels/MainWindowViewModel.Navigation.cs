@@ -678,7 +678,22 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            var viewModel = new DirectorViewModel(goals, director, conversation, ToggleDirector);
+            var loop = EnsureDirectorVoiceLoop();
+            var viewModel = new DirectorViewModel(
+                goals,
+                director,
+                conversation,
+                ToggleDirector,
+                text =>
+                {
+                    if (loop != null
+                        && !string.Equals(loop.RecognitionBuffer, text, StringComparison.Ordinal))
+                    {
+                        loop.SetRecognitionBuffer(text);
+                    }
+                },
+                () => loop?.SendRecognitionBuffer(),
+                () => loop?.ClearRecognitionBuffer());
             viewModel.OpenWorkerSessionRequested += stateId => OpenWorkerConversationAsync(stateId).FireAndForget();
             viewModel.IsDirectorActive = IsDirectorActive;
             viewModel.DirectorStatusText = DirectorStatusText;
@@ -687,9 +702,11 @@ public partial class MainWindowViewModel
 
             // The loop may already be running - starting the Director does not require
             // this view to have been opened first.
-            var loop = EnsureDirectorVoiceLoop();
             if (loop != null)
             {
+                viewModel.VoiceMessageBuffer = loop.RecognitionBuffer;
+                loop.RecognitionBufferChanged += text =>
+                    Dispatcher.UIThread.Post(() => viewModel.VoiceMessageBuffer = text);
                 loop.Heard += text => viewModel.AppendTranscript("You", text);
                 loop.Ignored += _ => viewModel.AppendTranscript("Filter", "Text ignored");
                 loop.Said += text => viewModel.AppendTranscript("Director", text);

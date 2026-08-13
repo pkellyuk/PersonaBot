@@ -111,6 +111,44 @@ public sealed class DirectorVoiceLoop
         }
     }
 
+    /// <summary>The transient dictated message currently waiting to be sent.</summary>
+    public string RecognitionBuffer
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _heard.ToString();
+            }
+        }
+    }
+
+    /// <summary>Replaces the transient dictated message, for small edits in the UI.</summary>
+    public void SetRecognitionBuffer(string? text)
+    {
+        string buffer;
+        lock (_lock)
+        {
+            _heard.Clear();
+            _heard.Append(text ?? string.Empty);
+            buffer = _heard.ToString();
+        }
+
+        RecognitionBufferChanged?.Invoke(buffer);
+    }
+
+    /// <summary>Discards the transient dictated message without creating a turn.</summary>
+    public void ClearRecognitionBuffer()
+    {
+        SetRecognitionBuffer(string.Empty);
+    }
+
+    /// <summary>Sends the transient dictated message through the normal voice-turn flow.</summary>
+    public void SendRecognitionBuffer()
+    {
+        DispatchRecognitionBuffer();
+    }
+
     /// <summary>
     /// Takes the microphone and starts listening. Idempotent.
     ///
@@ -307,6 +345,11 @@ public sealed class DirectorVoiceLoop
     /// The speaker has stopped and everything is transcribed - that is a complete turn.
     /// </summary>
     private void OnSpeechEnded(object? sender, EventArgs e)
+    {
+        DispatchRecognitionBuffer();
+    }
+
+    private void DispatchRecognitionBuffer()
     {
         string utterance;
         CancellationToken token;

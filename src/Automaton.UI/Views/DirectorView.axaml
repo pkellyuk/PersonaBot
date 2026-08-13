@@ -145,7 +145,7 @@
                     Background="{StaticResource BgSecondaryBrush}"
                     BorderBrush="{StaticResource AccentPrimaryBrush}"
                     BorderThickness="1" CornerRadius="8">
-                <Grid RowDefinitions="Auto,Auto,*,Auto">
+                <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
                     <Border Grid.Row="0" Padding="16,13"
                             BorderBrush="{StaticResource BorderPrimaryBrush}"
                             BorderThickness="0,0,0,1">
@@ -268,7 +268,29 @@
                         </Grid>
                     </Border>
 
-                    <Grid Grid.Row="2">
+                    <Border Grid.Row="2" Margin="14,10,14,0" Padding="10"
+                            Background="{StaticResource BgCardBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                            BorderThickness="1" CornerRadius="7">
+                        <StackPanel Spacing="7">
+                            <TextBlock Text="CURRENT DICTATED MESSAGE" FontSize="9" FontWeight="Bold"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding VoiceMessageBuffer, Mode=TwoWay}"
+                                     PlaceholderText="Dictated speech will appear here…"
+                                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="7">
+                                <Button Content="Clear" Command="{Binding ClearVoiceMessageBufferCommand}"
+                                        IsEnabled="{Binding HasVoiceMessageBuffer}" Padding="10,5"
+                                        ToolTip.Tip="Discard the current dictated message"/>
+                                <Button Content="Send" Command="{Binding SendVoiceMessageBufferCommand}"
+                                        IsEnabled="{Binding HasVoiceMessageBuffer}"
+                                        Background="{StaticResource AccentPrimaryBrush}" Foreground="White"
+                                        Padding="12,5" ToolTip.Tip="Send the current dictated message to the Director"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Grid Grid.Row="3">
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
                                     Margin="24" Spacing="8" IsVisible="{Binding !HasTranscript}">
                             <PathIcon Data="{x:Static shared:UiIcons.Microphone}" Width="30" Height="30"
@@ -318,7 +340,7 @@
                         </ScrollViewer>
                     </Grid>
 
-                    <Border Grid.Row="3" Padding="14,10"
+                    <Border Grid.Row="4" Padding="14,10"
                             Background="{StaticResource BgTertiaryBrush}"
                             BorderBrush="{StaticResource BorderPrimaryBrush}"
                             BorderThickness="0,1,0,0">

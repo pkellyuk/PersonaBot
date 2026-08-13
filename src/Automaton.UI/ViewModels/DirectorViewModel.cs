@@ -136,6 +136,9 @@ public partial class DirectorViewModel : ViewModelBase
     private readonly VoiceDirectorService _director;
     private readonly DirectorConversationService _conversation;
     private readonly Action? _toggleDirector;
+    private readonly Action<string>? _setVoiceMessageBuffer;
+    private readonly Action? _sendVoiceMessageBuffer;
+    private readonly Action? _clearVoiceMessageBuffer;
 
     /// <summary>Asks the host to open a worker's underlying chat session.</summary>
     public event Action<string>? OpenWorkerSessionRequested;
@@ -159,9 +162,13 @@ public partial class DirectorViewModel : ViewModelBase
     [ObservableProperty]
     private string _conversationSettingsStatus = string.Empty;
 
+    [ObservableProperty]
+    private string _voiceMessageBuffer = string.Empty;
+
     public bool HasActive => Active.Count > 0;
     public bool HasFinished => Finished.Count > 0;
     public bool HasTranscript => Transcript.Count > 0;
+    public bool HasVoiceMessageBuffer => !string.IsNullOrWhiteSpace(VoiceMessageBuffer);
 
     public int RunningCount => Active.Count(item => item.IsRunning);
     public int BlockedCount => Active.Count(item => item.IsBlocked);
@@ -230,12 +237,17 @@ public partial class DirectorViewModel : ViewModelBase
     public ICommand RequestClearConversationsCommand { get; }
     public ICommand CancelClearConversationsCommand { get; }
     public ICommand ConfirmClearConversationsCommand { get; }
+    public ICommand SendVoiceMessageBufferCommand { get; }
+    public ICommand ClearVoiceMessageBufferCommand { get; }
 
     public DirectorViewModel(
         DirectorGoalService goals,
         VoiceDirectorService director,
         DirectorConversationService conversation,
-        Action? toggleDirector = null)
+        Action? toggleDirector = null,
+        Action<string>? setVoiceMessageBuffer = null,
+        Action? sendVoiceMessageBuffer = null,
+        Action? clearVoiceMessageBuffer = null)
     {
         AutomatonDebug.Log("DirectorViewModel: Constructor entry");
 
@@ -243,6 +255,9 @@ public partial class DirectorViewModel : ViewModelBase
         _director = director ?? throw new ArgumentNullException(nameof(director));
         _conversation = conversation ?? throw new ArgumentNullException(nameof(conversation));
         _toggleDirector = toggleDirector;
+        _setVoiceMessageBuffer = setVoiceMessageBuffer;
+        _sendVoiceMessageBuffer = sendVoiceMessageBuffer;
+        _clearVoiceMessageBuffer = clearVoiceMessageBuffer;
 
         ToggleDirectorCommand = new RelayCommand(() => _toggleDirector?.Invoke());
         RefreshCommand = new AsyncRelayCommand(LoadAsync);
@@ -252,6 +267,8 @@ public partial class DirectorViewModel : ViewModelBase
         RequestClearConversationsCommand = new RelayCommand(() => ShowClearConversationsConfirm = true);
         CancelClearConversationsCommand = new RelayCommand(() => ShowClearConversationsConfirm = false);
         ConfirmClearConversationsCommand = new AsyncRelayCommand(ClearAllConversationsAsync);
+        SendVoiceMessageBufferCommand = new RelayCommand(() => _sendVoiceMessageBuffer?.Invoke());
+        ClearVoiceMessageBufferCommand = new RelayCommand(() => _clearVoiceMessageBuffer?.Invoke());
 
         // Live updates. Both fire from background threads, so everything they touch is
         // marshalled onto the UI thread.
@@ -259,6 +276,12 @@ public partial class DirectorViewModel : ViewModelBase
         _director.WorkerStatusChanged += OnWorkerStatusChanged;
 
         AutomatonDebug.Log("DirectorViewModel: Constructor exit");
+    }
+
+    partial void OnVoiceMessageBufferChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasVoiceMessageBuffer));
+        _setVoiceMessageBuffer?.Invoke(value);
     }
 
     private async Task ClearAllConversationsAsync()

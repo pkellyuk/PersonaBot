@@ -1031,14 +1031,20 @@
                                     <TextBlock Grid.Column="1" Text="LOCAL BUFFER" FontSize="8" FontWeight="Bold"
                                                Foreground="{StaticResource AccentPrimaryBrush}"/>
                                 </Grid>
-                                <TextBlock Text="Listening for your next Director turn…"
-                                           FontSize="10" FontStyle="Italic"
-                                           Foreground="{StaticResource TextTertiaryBrush}"
-                                           IsVisible="{Binding !HasChatDirectorLiveTranscription}"/>
-                                <TextBlock Text="{Binding ChatDirectorLiveTranscription}"
-                                           FontSize="12" TextWrapping="Wrap"
-                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                           IsVisible="{Binding HasChatDirectorLiveTranscription}"/>
+                                <TextBox Text="{Binding ChatDirectorLiveTranscription, Mode=TwoWay}"
+                                         PlaceholderText="Listening for your next Director turn…"
+                                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                                    <Button Content="Clear"
+                                            Command="{Binding ClearChatDirectorVoiceMessageBufferCommand}"
+                                            IsEnabled="{Binding HasChatDirectorLiveTranscription}"
+                                            Padding="9,4" ToolTip.Tip="Discard the current dictated message"/>
+                                    <Button Content="Send"
+                                            Command="{Binding SendChatDirectorVoiceMessageBufferCommand}"
+                                            IsEnabled="{Binding HasChatDirectorLiveTranscription}"
+                                            Background="{StaticResource AccentPrimaryBrush}" Foreground="White"
+                                            Padding="10,4" ToolTip.Tip="Send the current dictated message to the Director"/>
+                                </StackPanel>
                                 <TextBlock Text="Finalized speech is copied into this chat as a local Director record; it is not sent to the chat model."
                                            FontSize="8" TextWrapping="Wrap"
                                            Foreground="{StaticResource TextTertiaryBrush}"/>

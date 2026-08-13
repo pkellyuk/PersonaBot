@@ -167,6 +167,18 @@ public partial class MainWindowViewModel
         _directorVoiceLoop?.ToggleMute();
     }
 
+    [RelayCommand]
+    private void SendChatDirectorVoiceMessageBuffer()
+    {
+        _directorVoiceLoop?.SendRecognitionBuffer();
+    }
+
+    [RelayCommand]
+    private void ClearChatDirectorVoiceMessageBuffer()
+    {
+        _directorVoiceLoop?.ClearRecognitionBuffer();
+    }
+
     private void AppendChatDirectorConversationRecord(string? sessionKey, string speaker, string text)
     {
         if (string.IsNullOrWhiteSpace(sessionKey)
@@ -395,6 +407,11 @@ public partial class MainWindowViewModel
     partial void OnChatDirectorLiveTranscriptionChanged(string value)
     {
         OnPropertyChanged(nameof(HasChatDirectorLiveTranscription));
+        if (_directorVoiceLoop != null
+            && !string.Equals(_directorVoiceLoop.RecognitionBuffer, value, StringComparison.Ordinal))
+        {
+            _directorVoiceLoop.SetRecognitionBuffer(value);
+        }
     }
 
     partial void OnIsChatDirectorComposerModeChanged(bool value)

@@ -19,4 +19,8 @@
     <ProjectReference Include="..\Automaton.Core\Automaton.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Automaton.DirectorCheck" />
+  </ItemGroup>
+
 </Project>

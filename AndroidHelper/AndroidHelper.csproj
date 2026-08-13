@@ -1,0 +1,30 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="Project.props" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <HasRuntimeOutput>true</HasRuntimeOutput>
+    <AndroidApplication>true</AndroidApplication>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <DebugType>embedded</DebugType>
+    <Debuggable>true</Debuggable>
+    <TieredCompilation>true</TieredCompilation>
+    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <EnableAotInRelease>false</EnableAotInRelease>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AvaloniaXaml Include="App.xaml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.0.2" />
+    <PackageReference Include="Avalonia.Android" Version="12.0.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.0.2" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.0.2" />
+    <PackageReference Include="Xamarin.AndroidX.AppCompat" Version="1.7.1.3" />
+  </ItemGroup>
+
+</Project>

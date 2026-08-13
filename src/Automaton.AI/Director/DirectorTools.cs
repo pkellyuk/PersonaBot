@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
@@ -516,6 +517,245 @@ public sealed class WorkerStatusTool : DirectorToolBase
         }
 
         return string.Join("\n", lines);
+    }
+}
+
+/// <summary>Provides a concise operational snapshot of one worker.</summary>
+public sealed class MonitorWorkerTool : DirectorToolBase
+{
+    private readonly DirectorGoalService _goals;
+
+    public MonitorWorkerTool(DirectorGoalService goals)
+    {
+        _goals = goals ?? throw new ArgumentNullException(nameof(goals));
+    }
+
+    public override string Id => "monitor_worker";
+
+    public override string Description =>
+        "Monitor one worker in detail: current activity, recent visible progress and tool activity, " +
+        "last activity, errors, and completion state. Never returns private reasoning.";
+
+    public override JsonSchema Parameters => new()
+    {
+        Type = "object",
+        Properties = new Dictionary<string, JsonSchemaProperty>
+        {
+            ["goalId"] = new() { Type = "string", Description = "Goal whose worker should be monitored." }
+        },
+        Required = new List<string> { "goalId" }
+    };
+
+    protected override async Task<string> RunAsync(JsonElement args, ToolContext context)
+    {
+        var goalId = GetString(args, "goalId");
+        if (string.IsNullOrWhiteSpace(goalId))
+        {
+            return "Error: goalId is required.";
+        }
+
+        var goal = await _goals.GetAsync(goalId).ConfigureAwait(false);
+        if (goal == null)
+        {
+            return $"No goal with id {goalId}.";
+        }
+
+        ConversationState? workerState = null;
+        if (!string.IsNullOrWhiteSpace(goal.WorkerStateId))
+        {
+            workerState = await new ConversationPersistenceService(goal.WorkerStateId)
+                .LoadStateAsync()
+                .ConfigureAwait(false);
+        }
+
+        return WorkerMonitorSummaryBuilder.Build(goal, workerState, DateTimeOffset.UtcNow);
+    }
+}
+
+/// <summary>
+/// Builds the monitor response from persisted operational data. Reasoning parts and
+/// inline thinking spans are deliberately excluded from every reported field.
+/// </summary>
+internal static partial class WorkerMonitorSummaryBuilder
+{
+    private const int MaxRecentReports = 3;
+    private const int MaxRecentTools = 4;
+    private const int MaxErrors = 3;
+    private const int MaxLineLength = 180;
+
+    [GeneratedRegex(@"<think\b[^>]*>.*?</think\s*>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex CompleteThinkSpanRegex();
+
+    [GeneratedRegex(@"<think\b[^>]*>.*$", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex UnterminatedThinkSpanRegex();
+
+    [GeneratedRegex(@"</?think\b[^>]*>", RegexOptions.IgnoreCase)]
+    private static partial Regex ThinkTagRegex();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhitespaceRegex();
+
+    internal static string Build(DirectorGoal goal, ConversationState? state, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(goal);
+
+        var messages = state?.Messages ?? [];
+        var reports = messages
+            .Where(message => string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+            .Select(message => VisibleText(message.Content))
+            .Where(text => !string.IsNullOrWhiteSpace(text))
+            .TakeLast(MaxRecentReports)
+            .ToList();
+
+        var toolParts = messages
+            .SelectMany(message => message.Parts ?? [])
+            .Where(part => string.Equals(part.Type, "tool", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        // A call normally appears once as pending on the assistant message and once
+        // as completed/error on the tool message. Keep the latest record per call.
+        var tools = toolParts
+            .Select((part, index) => new
+            {
+                Part = part,
+                Key = !string.IsNullOrWhiteSpace(part.CallId)
+                    ? $"call:{part.CallId}"
+                    : !string.IsNullOrWhiteSpace(part.Id)
+                        ? $"part:{part.Id}"
+                        : $"index:{index}"
+            })
+            .GroupBy(item => item.Key, StringComparer.Ordinal)
+            .Select(group => group.Last().Part)
+            .TakeLast(MaxRecentTools)
+            .Select(DescribeTool)
+            .ToList();
+
+        var errors = toolParts
+            .Where(part => string.Equals(part.State?.Status, "error", StringComparison.OrdinalIgnoreCase))
+            .Select(part => VisibleText(part.State?.Error))
+            .Where(error => !string.IsNullOrWhiteSpace(error))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .TakeLast(MaxErrors)
+            .ToList();
+
+        if (goal.Status == DirectorGoalStatus.Failed && !string.IsNullOrWhiteSpace(goal.Outcome))
+        {
+            var failure = VisibleText(goal.Outcome);
+            if (!string.IsNullOrWhiteSpace(failure) && !errors.Contains(failure, StringComparer.OrdinalIgnoreCase))
+            {
+                errors.Add(failure);
+            }
+        }
+
+        var lastActivity = FindLastActivity(state, toolParts, goal);
+        var activity = string.IsNullOrWhiteSpace(goal.LastStatus) ? "No current activity reported" : VisibleText(goal.LastStatus);
+        var completion = goal.IsTerminal
+            ? $"{goal.Status} at {FormatTimestamp(goal.FinishedAt == null ? null : new DateTimeOffset(DateTime.SpecifyKind(goal.FinishedAt.Value, DateTimeKind.Utc)), now)}"
+            : goal.Status == DirectorGoalStatus.Blocked
+                ? $"Blocked — {VisibleText(goal.BlockedQuestion)}"
+                : goal.Status == DirectorGoalStatus.Queued
+                    ? "Not started"
+                    : "In progress";
+
+        var lines = new List<string>
+        {
+            $"Worker: [{goal.Id}] {VisibleText(goal.Title)}",
+            $"Status/activity: {goal.Status} — {activity}",
+            $"Recent progress: {(reports.Count == 0 ? "none reported" : string.Join(" | ", reports))}",
+            $"Recent tool activity: {(tools.Count == 0 ? "none recorded" : string.Join(" | ", tools))}",
+            $"Last activity: {FormatTimestamp(lastActivity, now)}",
+            $"Errors: {(errors.Count == 0 ? "none" : string.Join(" | ", errors))}",
+            $"Completion: {completion}"
+        };
+
+        if (goal.IsTerminal && !string.IsNullOrWhiteSpace(goal.Outcome))
+        {
+            lines.Add($"Outcome: {VisibleText(goal.Outcome)}");
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    private static string DescribeTool(MessagePart part)
+    {
+        var name = string.IsNullOrWhiteSpace(part.Tool) ? "unknown tool" : VisibleText(part.Tool);
+        var status = string.IsNullOrWhiteSpace(part.State?.Status) ? "recorded" : VisibleText(part.State.Status);
+        var title = VisibleText(part.State?.Title);
+        return string.IsNullOrWhiteSpace(title) ? $"{name} ({status})" : $"{name} ({status}: {title})";
+    }
+
+    private static DateTimeOffset? FindLastActivity(
+        ConversationState? state,
+        IEnumerable<MessagePart> toolParts,
+        DirectorGoal goal)
+    {
+        var candidates = new List<DateTimeOffset>();
+        if (state is { LastSavedAt: var lastSavedAt } && lastSavedAt != default)
+        {
+            candidates.Add(lastSavedAt);
+        }
+
+        foreach (var part in toolParts)
+        {
+            var milliseconds = part.State?.Time?.End ?? part.State?.Time?.Start;
+            if (milliseconds is > 0)
+            {
+                try
+                {
+                    candidates.Add(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds.Value));
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    // Ignore malformed optional timing metadata.
+                }
+            }
+        }
+
+        if (goal.FinishedAt != null)
+        {
+            candidates.Add(new DateTimeOffset(DateTime.SpecifyKind(goal.FinishedAt.Value, DateTimeKind.Utc)));
+        }
+        else if (goal.StartedAt != null)
+        {
+            candidates.Add(new DateTimeOffset(DateTime.SpecifyKind(goal.StartedAt.Value, DateTimeKind.Utc)));
+        }
+
+        return candidates.Count == 0 ? null : candidates.Max();
+    }
+
+    private static string FormatTimestamp(DateTimeOffset? timestamp, DateTimeOffset now)
+    {
+        if (timestamp == null)
+        {
+            return "unknown";
+        }
+
+        var age = now - timestamp.Value;
+        var relative = age.TotalSeconds < 0
+            ? "just now"
+            : age.TotalMinutes < 1
+                ? $"{Math.Max(0, (int)age.TotalSeconds)}s ago"
+                : age.TotalHours < 1
+                    ? $"{(int)age.TotalMinutes}m ago"
+                    : age.TotalDays < 1
+                        ? $"{(int)age.TotalHours}h ago"
+                        : $"{(int)age.TotalDays}d ago";
+
+        return $"{timestamp.Value:O} ({relative})";
+    }
+
+    private static string VisibleText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var visible = CompleteThinkSpanRegex().Replace(value, " ");
+        visible = UnterminatedThinkSpanRegex().Replace(visible, " ");
+        visible = ThinkTagRegex().Replace(visible, " ");
+        visible = WhitespaceRegex().Replace(visible, " ").Trim();
+        return visible.Length <= MaxLineLength ? visible : visible[..(MaxLineLength - 1)] + "…";
     }
 }
 

@@ -657,6 +657,7 @@ public sealed class DirectorConversationService
             new StopGoalTool(_director, _goals),
             new ReprioritiseGoalTool(_goals),
             new WorkerStatusTool(_goals, _director),
+            new MonitorWorkerTool(_goals),
             new WorkerOutcomeTool(_goals),
             new AnswerWorkerTool(_goals),
             new SayTool(text => DirectorSaid?.Invoke(text))
@@ -842,7 +843,7 @@ public sealed class DirectorConversationService
         }
 
         Add("queue_goal", "list_goals", "start_goal", "stop_goal", "reprioritise",
-            "worker_status", "worker_outcome", "say");
+            "worker_status", "monitor_worker", "worker_outcome", "say");
 
         var messages = context.Messages ?? [];
         var latest = messages.LastOrDefault(message =>
@@ -962,7 +963,7 @@ public sealed class DirectorConversationService
         "Be proactive. For a quick lookup, inspection, explanation, or small change, use your own tools directly. " +
         "Delegate substantial, long-running, specialised, or parallel work without waiting to be told to use a " +
         "worker. You can also investigate directly before deciding. Do not create duplicate goals or busywork. " +
-        "After delegating, follow the work and use worker_outcome to understand the result. Tell the human what was " +
+        "After delegating, follow live work with monitor_worker and use worker_outcome to understand the final result. Tell the human what was " +
         "actually found or changed, not merely that a report is ready. Never invent tool results or project details.\n\n" +
 
         "You are speaking through text-to-speech. Sound like a relaxed, intelligent colleague: natural, responsive, " +

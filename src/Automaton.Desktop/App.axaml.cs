@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
@@ -36,6 +36,9 @@ public partial class App : Application
 
     /// <summary>Remote Director hosts, kept alive for the process lifetime. See StartRemoteDirectorHosts.</summary>
     private static readonly List<Automaton.UI.Services.RemoteDirectorHost> _remoteDirectorHosts = new();
+
+    /// <summary>Cached "can this machine serve a Director" probe, shared by both hosts.</summary>
+    private static Automaton.UI.Services.DirectorServiceability? _serviceability;
     private static List<Avalonia.Styling.Style>? _activeFontStyles;
 
     public override void Initialize()
@@ -424,8 +427,22 @@ public partial class App : Application
         // capability in its register_hello, and the host is what sets that flag. Start
         // them the other way round and the first registration goes out without it, so a
         // phone's picker does not list this machine until it happens to reconnect.
-        StartRemoteDirectorHosts(serviceProvider);
-        _ = serviceProvider.GetRequiredService<IConnectionRuntimeCoordinator>().ApplyCurrentConfigAsync();
+        var serviceability = StartRemoteDirectorHosts(serviceProvider);
+        var coordinator = serviceProvider.GetRequiredService<IConnectionRuntimeCoordinator>();
+
+        if (serviceability == null)
+        {
+            _ = coordinator.ApplyCurrentConfigAsync();
+            return;
+        }
+
+        // And wait for the first probe to answer. Registration happens once per
+        // connection and the capability list is fixed at that moment, so connecting
+        // while "can this machine serve a Director" is still unanswered advertises the
+        // wrong answer for the life of the connection. One local ping is worth that.
+        _ = serviceability.RefreshAsync().ContinueWith(
+            _ => coordinator.ApplyCurrentConfigAsync(),
+            TaskScheduler.Default);
     }
 
     /// <summary>
@@ -440,20 +457,20 @@ public partial class App : Application
     /// Held in static fields for the process lifetime: nothing else references them,
     /// and a collected host is a phone that goes quiet for no visible reason.
     /// </summary>
-    private static void StartRemoteDirectorHosts(IServiceProvider serviceProvider)
+    private static Automaton.UI.Services.DirectorServiceability? StartRemoteDirectorHosts(IServiceProvider serviceProvider)
     {
         AutomatonDebug.Log("App.StartRemoteDirectorHosts: Entry");
 
         if (serviceProvider == null)
         {
             AutomatonDebug.LogError("App.StartRemoteDirectorHosts: serviceProvider is null");
-            return;
+            return null;
         }
 
         if (_remoteDirectorHosts.Count > 0)
         {
             AutomatonDebug.Log("App.StartRemoteDirectorHosts: Exiting - already started");
-            return;
+            return _serviceability;
         }
 
         try
@@ -511,13 +528,16 @@ public partial class App : Application
                 renderer,
                 transcriber));
 
+            _serviceability = serviceability;
             AutomatonDebug.Log($"App.StartRemoteDirectorHosts: Exiting - {_remoteDirectorHosts.Count} host(s) listening");
+            return serviceability;
         }
         catch (Exception ex)
         {
             // A missing Director must not stop the app starting; the phone simply gets
             // told there is no Director here.
             AutomatonDebug.LogError($"App.StartRemoteDirectorHosts: failed: {ex.Message}");
+            return null;
         }
     }
 

@@ -1,13 +1,30 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" android:installLocation="auto">
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-  <!-- Dictation. Requested at runtime as well; capture arrives in a later increment. -->
+  <!-- Dictation. Requested at runtime as well. -->
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+  <!--
+    The link is held open by a foreground service so that it survives the screen going
+    off and the app being backgrounded. "connectedDevice" is the type that matches what
+    this is - a persistent session with a paired machine - and unlike "dataSync" it is not
+    capped to a few hours a day. CHANGE_NETWORK_STATE is the companion permission Android
+    14 requires before it will grant that type.
+  -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+  <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+
+  <!-- Only to show the service's own notification. The service runs either way. -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
   <application
       android:label="Automaton Director"
-      android:theme="@style/Theme.AppCompat.Light.NoActionBar"
+      android:icon="@mipmap/appicon"
+      android:roundIcon="@mipmap/appicon"
+      android:theme="@style/Theme.Automaton.Neon"
       android:usesCleartextTraffic="false"
       android:allowBackup="true" />
 </manifest>

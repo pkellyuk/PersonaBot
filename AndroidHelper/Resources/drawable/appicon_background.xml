@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The back layer of the adaptive launcher icon. Adaptive layers are drawn on a 108dp
+  canvas of which only the middle 72dp is guaranteed to survive the launcher's mask, so
+  this layer is a flat fill: anything shaped here would be cropped differently on every
+  phone.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#170C33"
+        android:pathData="M0,0 H108 V108 H0 Z" />
+
+    <path
+        android:fillColor="#221046"
+        android:pathData="M0,0 H108 V54 H0 Z" />
+
+</vector>

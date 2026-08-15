@@ -370,3 +370,7 @@ FodyWeavers.xsd
 /src/Automaton.UI/obj_codex
 .claude/settings.local.json
 .claude/worktrees/
+
+# uiautomator dumps and screengrabs left behind by driving a device over adb
+/avd_ui*.xml
+/avd_screen*.png

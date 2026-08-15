@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The front layer of the adaptive launcher icon: the lit rim and a three-bar voice.
+  Everything is inside the middle 72dp of the 108dp canvas, so no launcher mask can cut
+  a bar in half.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- A wide, faint ring standing in for the halo the bitmap icon paints. -->
+    <path
+        android:pathData="M54,30 A24,24 0 1 1 53.99,30 Z"
+        android:strokeColor="#55FF2D95"
+        android:strokeWidth="12" />
+
+    <path
+        android:pathData="M54,30 A24,24 0 1 1 53.99,30 Z"
+        android:strokeColor="#FF2D95"
+        android:strokeWidth="5" />
+
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M39,47 A3,3 0 0 1 45,47 L45,61 A3,3 0 0 1 39,61 Z" />
+
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M51,41 A3,3 0 0 1 57,41 L57,67 A3,3 0 0 1 51,67 Z" />
+
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M63,45 A3,3 0 0 1 69,45 L69,63 A3,3 0 0 1 63,63 Z" />
+
+</vector>

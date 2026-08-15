@@ -1,5 +1,6 @@
 using System;
 using Android.Content;
+using Android.Net;
 using Automaton.Core.Services;
 
 namespace AndroidHelper;
@@ -20,6 +21,7 @@ public static class DirectorApp
     private static DirectorSlaveClient? _client;
     private static DirectorSession? _session;
     private static DirectorAudio? _audio;
+    private static NetworkWatcher? _networkWatcher;
 
     public static DirectorSettings Settings(Context context)
     {
@@ -53,16 +55,146 @@ public static class DirectorApp
 
         var settings = Settings(context);
 
+        DirectorSlaveClient client;
         lock (Lock)
         {
-            if (_client != null)
+            if (_client == null)
             {
-                return _client;
+                AutomatonDebug.LogInfo("DirectorApp.Client: creating client");
+                _client = new DirectorSlaveClient(settings);
             }
 
-            AutomatonDebug.LogInfo("DirectorApp.Client: creating client");
-            _client = new DirectorSlaveClient(settings);
-            return _client;
+            client = _client;
+        }
+
+        // Registered against the process, not the client, so it survives every
+        // ResetConnection and keeps nudging whichever client is current.
+        WatchNetwork(context);
+        return client;
+    }
+
+    /// <summary>
+    /// Starts listening for the network coming back, once per process.
+    ///
+    /// The retry loop alone recovers eventually, but "eventually" is up to half a minute
+    /// of backoff after a phone wakes up. Being told the moment a network is usable turns
+    /// that into an immediate reconnect.
+    /// </summary>
+    private static void WatchNetwork(Context context)
+    {
+        lock (Lock)
+        {
+            if (_networkWatcher != null)
+            {
+                return;
+            }
+
+            AutomatonDebug.LogInfo("DirectorApp.WatchNetwork: registering the network callback");
+            _networkWatcher = NetworkWatcher.Register(context.ApplicationContext ?? context);
+        }
+    }
+
+    /// <summary>
+    /// Asks the connection to try again now. Safe to call when it is already connected,
+    /// when it has never started, and from any thread.
+    /// </summary>
+    public static void Nudge(string reason)
+    {
+        AutomatonDebug.LogInfo($"DirectorApp.Nudge: Entry - reason={reason}");
+
+        DirectorSlaveClient? client;
+        lock (Lock)
+        {
+            client = _client;
+        }
+
+        if (client == null)
+        {
+            AutomatonDebug.LogInfo("DirectorApp.Nudge: Exit - no client yet");
+            return;
+        }
+
+        client.Nudge(reason);
+        AutomatonDebug.LogInfo("DirectorApp.Nudge: Exit");
+    }
+
+    /// <summary>
+    /// Tells the connection that a network is available again.
+    ///
+    /// A <c>ConnectivityManager</c> callback rather than a broadcast: the old
+    /// CONNECTIVITY_ACTION broadcast is not delivered to apps targeting Android 8 or
+    /// later, so a receiver here would simply never fire.
+    /// </summary>
+    private sealed class NetworkWatcher : ConnectivityManager.NetworkCallback
+    {
+        private readonly ConnectivityManager _manager;
+
+        private NetworkWatcher(ConnectivityManager manager)
+        {
+            _manager = manager;
+        }
+
+        public static NetworkWatcher? Register(Context context)
+        {
+            AutomatonDebug.LogInfo("DirectorApp.NetworkWatcher.Register: Entry");
+
+            if (context == null)
+            {
+                AutomatonDebug.LogError("DirectorApp.NetworkWatcher.Register: context is null");
+                return null;
+            }
+
+            try
+            {
+                if (context.GetSystemService(Context.ConnectivityService) is not ConnectivityManager manager)
+                {
+                    AutomatonDebug.LogError("DirectorApp.NetworkWatcher.Register: Exit - no connectivity manager");
+                    return null;
+                }
+
+                var watcher = new NetworkWatcher(manager);
+                var request = new NetworkRequest.Builder()!
+                    .AddCapability(NetCapability.Internet)!
+                    .Build()!;
+
+                manager.RegisterNetworkCallback(request, watcher);
+
+                AutomatonDebug.LogInfo("DirectorApp.NetworkWatcher.Register: Exit - registered");
+                return watcher;
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"DirectorApp.NetworkWatcher.Register: {ex.Message}");
+                return null;
+            }
+        }
+
+        public override void OnAvailable(Network network)
+        {
+            base.OnAvailable(network);
+            AutomatonDebug.LogInfo("DirectorApp.NetworkWatcher.OnAvailable: a network came up");
+            Nudge("a network became available");
+        }
+
+        public override void OnCapabilitiesChanged(Network network, NetworkCapabilities networkCapabilities)
+        {
+            base.OnCapabilitiesChanged(network, networkCapabilities);
+
+            // Wi-Fi that has associated but not yet validated fires Available before it
+            // can carry anything. Validation is the point at which a connect can succeed.
+            if (networkCapabilities?.HasCapability(NetCapability.Validated) != true)
+            {
+                return;
+            }
+
+            AutomatonDebug.Log("DirectorApp.NetworkWatcher.OnCapabilitiesChanged: a network validated");
+            Nudge("a network was validated");
+        }
+
+        public override void OnLost(Network network)
+        {
+            base.OnLost(network);
+            AutomatonDebug.LogInfo("DirectorApp.NetworkWatcher.OnLost: a network went away");
         }
     }
 
@@ -80,7 +212,7 @@ public static class DirectorApp
 
         var client = Client(context);
         var settings = Settings(context);
-        var audio = Audio();
+        var audio = Audio(context);
 
         lock (Lock)
         {
@@ -96,8 +228,14 @@ public static class DirectorApp
     }
 
     /// <summary>The microphone and speaker. One instance: the device has one of each.</summary>
-    public static DirectorAudio Audio()
+    public static DirectorAudio Audio(Context context)
     {
+        if (context == null)
+        {
+            AutomatonDebug.LogError("DirectorApp.Audio: context is null");
+            throw new ArgumentNullException(nameof(context));
+        }
+
         lock (Lock)
         {
             if (_audio != null)
@@ -106,7 +244,7 @@ public static class DirectorApp
             }
 
             AutomatonDebug.LogInfo("DirectorApp.Audio: creating audio");
-            _audio = new DirectorAudio();
+            _audio = new DirectorAudio(context.ApplicationContext ?? context);
             return _audio;
         }
     }

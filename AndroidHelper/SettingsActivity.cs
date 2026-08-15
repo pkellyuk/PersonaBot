@@ -1,5 +1,7 @@
 using System;
 using Android.App;
+using Android.Content;
+using Android.Graphics;
 using Android.OS;
 using Android.Text;
 using Android.Views;
@@ -9,7 +11,7 @@ using Automaton.Core.Services;
 namespace AndroidHelper;
 
 /// <summary>
-/// Master address, port, shared key and this device's name.
+/// Master address, port, shared key, this device's name, and how the app behaves.
 ///
 /// The shared key must match the master's exactly or authentication fails - that is the
 /// single most likely reason this app will not connect, so the field is plain text
@@ -17,7 +19,8 @@ namespace AndroidHelper;
 /// </summary>
 [Activity(
     Label = "Director Settings",
-    Theme = "@style/Theme.AppCompat.Light.NoActionBar",
+    Theme = "@style/Theme.Automaton.Neon",
+    Icon = "@mipmap/appicon",
     Exported = false)]
 public class SettingsActivity : Activity
 {
@@ -28,6 +31,8 @@ public class SettingsActivity : Activity
     private EditText? _portField;
     private EditText? _keyField;
     private EditText? _nameField;
+    private EditText? _autoSendPauseField;
+    private CheckBox? _autoSendField;
     private CheckBox? _verboseField;
     private TextView? _deviceIdText;
 
@@ -52,79 +57,155 @@ public class SettingsActivity : Activity
             throw new InvalidOperationException("Settings must be loaded before the layout is built.");
         }
 
-        var padding = (int)(PaddingDip * Resources!.DisplayMetrics!.Density);
+        var padding = NeonTheme.Dip(this, PaddingDip);
 
         var root = new LinearLayout(this)
         {
             Orientation = Orientation.Vertical,
             LayoutParameters = new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MatchParent,
-                ViewGroup.LayoutParams.MatchParent)
+                ViewGroup.LayoutParams.WrapContent)
         };
         root.SetPadding(padding, padding, padding, padding);
 
+        root.AddView(NeonTheme.Heading(this, "Setup", NeonTheme.Magenta, 20f));
+        root.AddView(Spacer(padding / 2));
+        root.AddView(NeonTheme.Rule(this, NeonTheme.Magenta));
+
+        root.AddView(Section("Link", NeonTheme.Cyan, padding));
+
         root.AddView(Label("Master address", padding));
-        _serverField = Field(_settings.Server, InputTypes.TextVariationUri);
+        _serverField = Field(_settings.Server, InputTypes.TextVariationUri, NeonTheme.Cyan);
         root.AddView(_serverField);
 
         root.AddView(Label("Master port", padding));
-        _portField = Field(_settings.Port > 0 ? _settings.Port.ToString() : string.Empty, InputTypes.ClassNumber);
+        _portField = Field(_settings.Port > 0 ? _settings.Port.ToString() : string.Empty, InputTypes.ClassNumber, NeonTheme.Cyan);
         root.AddView(_portField);
 
         root.AddView(Label("Shared key", padding));
-        _keyField = Field(_settings.SharedKey, InputTypes.TextVariationVisiblePassword);
+        _keyField = Field(_settings.SharedKey, InputTypes.TextVariationVisiblePassword, NeonTheme.Cyan);
         root.AddView(_keyField);
 
         root.AddView(Label("This device's name", padding));
-        _nameField = Field(_settings.DeviceName, InputTypes.TextVariationPersonName);
+        _nameField = Field(_settings.DeviceName, InputTypes.TextVariationPersonName, NeonTheme.Cyan);
         root.AddView(_nameField);
 
-        _verboseField = new CheckBox(this)
-        {
-            Text = "Verbose protocol logging",
-            Checked = _settings.VerboseLogging
-        };
-        _verboseField.SetPadding(0, padding, 0, 0);
+        root.AddView(Section("Auto-send", NeonTheme.Lime, padding));
+
+        _autoSendField = Check("Send when I stop talking", _settings.AutoSendEnabled, padding);
+        root.AddView(_autoSendField);
+
+        root.AddView(Note(
+            "With this on, the composed message is sent by itself once nothing has been "
+            + "typed or dictated for the pause below. Recording, and waiting for a "
+            + "transcript, both hold the countdown off.",
+            padding));
+
+        root.AddView(Label($"Pause before sending, in seconds ({FormatSeconds(DirectorSettings.AutoSendPauseMinimumMs)}–{FormatSeconds(DirectorSettings.AutoSendPauseMaximumMs)})", padding));
+        _autoSendPauseField = Field(FormatSeconds(_settings.AutoSendPauseMs), InputTypes.NumberFlagDecimal, NeonTheme.Lime);
+        _autoSendPauseField.InputType = InputTypes.ClassNumber | InputTypes.NumberFlagDecimal;
+        root.AddView(_autoSendPauseField);
+
+        root.AddView(Section("Diagnostics", NeonTheme.Violet, padding));
+
+        _verboseField = Check("Verbose protocol logging", _settings.VerboseLogging, padding);
         root.AddView(_verboseField);
 
-        var saveButton = new Button(this) { Text = "Save and reconnect" };
+        var saveButton = NeonTheme.StylePill(this, new Button(this) { Text = "Save and reconnect" }, NeonTheme.Magenta, 14f);
+        saveButton.LayoutParameters = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent);
         saveButton.Click += OnSaveClicked;
-        saveButton.SetPadding(0, padding, 0, 0);
+        root.AddView(Spacer(padding));
         root.AddView(saveButton);
 
         _deviceIdText = new TextView(this)
         {
-            Text = $"Device id: {_settings.DeviceId}",
-            TextSize = 12
+            Text = $"Device id  {_settings.DeviceId}",
+            TextSize = 10f
         };
+        _deviceIdText.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+        _deviceIdText.SetTextColor(NeonTheme.Dim);
         _deviceIdText.SetPadding(0, padding, 0, 0);
         root.AddView(_deviceIdText);
 
         var scroll = new ScrollView(this);
+        scroll.Background = NeonTheme.PageBackground();
         scroll.AddView(root);
+
+        // Same edge-to-edge treatment as the Director screen: without it the heading is
+        // drawn under the status bar and the last field under the gesture handle. The
+        // inner column already carries the design padding, so this one starts from zero.
+        scroll.SetOnApplyWindowInsetsListener(new SystemBarPadding(0));
 
         AutomatonDebug.LogInfo("SettingsActivity.BuildLayout: Exit");
         return scroll;
     }
 
+    private View Section(string title, Color accent, int padding)
+    {
+        var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        column.SetPadding(0, padding + padding / 2, 0, 0);
+        column.AddView(NeonTheme.Heading(this, title, accent, 13f));
+        return column;
+    }
+
+    private View Spacer(int height)
+    {
+        return new View(this)
+        {
+            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, height)
+        };
+    }
+
     private TextView Label(string text, int padding)
     {
-        var label = new TextView(this)
-        {
-            Text = text,
-            TextSize = 13
-        };
-        label.SetPadding(0, padding / 2, 0, 0);
+        var label = NeonTheme.Label(this, text);
+        label.SetPadding(0, padding * 3 / 4, 0, padding / 4);
         return label;
     }
 
-    private EditText Field(string value, InputTypes inputType)
+    private TextView Note(string text, int padding)
     {
-        return new EditText(this)
+        var note = new TextView(this)
+        {
+            Text = text,
+            TextSize = 11f
+        };
+        note.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+        note.SetTextColor(NeonTheme.Dim);
+        note.SetPadding(0, padding / 3, 0, 0);
+        return note;
+    }
+
+    private CheckBox Check(string text, bool value, int padding)
+    {
+        var box = new CheckBox(this)
+        {
+            Text = text,
+            Checked = value,
+            TextSize = 13f
+        };
+        box.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+        box.SetTextColor(NeonTheme.Ink);
+        box.SetPadding(box.PaddingLeft, padding / 2, 0, 0);
+        return box;
+    }
+
+    private EditText Field(string value, InputTypes inputType, Color accent)
+    {
+        var field = new EditText(this)
         {
             Text = value ?? string.Empty,
             InputType = InputTypes.ClassText | inputType
         };
+        field.SetSingleLine(true);
+        return NeonTheme.StyleField(this, field, accent);
+    }
+
+    private static string FormatSeconds(int milliseconds)
+    {
+        return $"{milliseconds / 1000.0:0.#}";
     }
 
     private void OnSaveClicked(object? sender, EventArgs e)
@@ -160,17 +241,69 @@ public class SettingsActivity : Activity
             return;
         }
 
+        if (!TryReadAutoSendPause(out var pauseMs))
+        {
+            return;
+        }
+
         _settings.Server = server;
         _settings.Port = port;
         _settings.SharedKey = sharedKey;
         _settings.DeviceName = _nameField.Text?.Trim() ?? string.Empty;
+        _settings.AutoSendEnabled = _autoSendField?.Checked ?? false;
+        _settings.AutoSendPauseMs = pauseMs;
         _settings.VerboseLogging = _verboseField?.Checked ?? false;
 
         // The live socket authenticated with the old values, so it has to go.
         DirectorApp.ResetConnection();
+        DirectorConnectionService.Ensure(this);
 
-        AutomatonDebug.LogInfo($"SettingsActivity.OnSaveClicked: Exit - saved {server}:{port}");
+        AutomatonDebug.LogInfo($"SettingsActivity.OnSaveClicked: Exit - saved {server}:{port}, autoSend={_settings.AutoSendEnabled} at {pauseMs}ms");
         Toast.MakeText(this, "Saved. Reconnecting…", ToastLength.Short)?.Show();
         Finish();
+    }
+
+    /// <summary>
+    /// Reads the pause field, in seconds, and reports it in milliseconds.
+    ///
+    /// Refuses rather than clamps: silently turning a typed 0.2 into 1 second leaves the
+    /// user believing they set something they did not.
+    /// </summary>
+    private bool TryReadAutoSendPause(out int milliseconds)
+    {
+        milliseconds = DirectorSettings.AutoSendPauseDefaultMs;
+
+        var raw = _autoSendPauseField?.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            AutomatonDebug.LogInfo("SettingsActivity.TryReadAutoSendPause: empty, using the default");
+            return true;
+        }
+
+        // Both cultures, because the box is filled in using the phone's own formatting -
+        // "2,5" on a French phone - and a user may equally type the other one. Refusing a
+        // number the app itself wrote into the field would be indefensible.
+        if (!double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var seconds)
+            && !double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds))
+        {
+            Toast.MakeText(this, "The auto-send pause must be a number of seconds.", ToastLength.Short)?.Show();
+            AutomatonDebug.LogWarning($"SettingsActivity.TryReadAutoSendPause: '{raw}' is not a number");
+            return false;
+        }
+
+        var asMilliseconds = (int)Math.Round(seconds * 1000.0);
+        if (asMilliseconds < DirectorSettings.AutoSendPauseMinimumMs || asMilliseconds > DirectorSettings.AutoSendPauseMaximumMs)
+        {
+            Toast.MakeText(
+                this,
+                $"The auto-send pause must be between {FormatSeconds(DirectorSettings.AutoSendPauseMinimumMs)} and {FormatSeconds(DirectorSettings.AutoSendPauseMaximumMs)} seconds.",
+                ToastLength.Long)?.Show();
+            AutomatonDebug.LogWarning($"SettingsActivity.TryReadAutoSendPause: {asMilliseconds}ms is out of range");
+            return false;
+        }
+
+        milliseconds = asMilliseconds;
+        AutomatonDebug.LogInfo($"SettingsActivity.TryReadAutoSendPause: {milliseconds}ms");
+        return true;
     }
 }

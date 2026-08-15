@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The app theme.
+
+  It has to be a dark parent rather than the Light one the app started with: the screens
+  paint themselves, but the framework still draws the window background, the text
+  selection handles, the spinner's dropdown and the soft keyboard's suggestion strip from
+  the theme. On a light parent those all came out white on a black app.
+-->
+<resources>
+
+    <style name="Theme.Automaton.Neon" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/neon_void</item>
+        <item name="android:colorBackground">@color/neon_void</item>
+        <item name="android:statusBarColor">@color/neon_void</item>
+        <item name="android:navigationBarColor">@color/neon_void</item>
+
+        <item name="android:textColor">@color/neon_ink</item>
+        <item name="android:textColorPrimary">@color/neon_ink</item>
+        <item name="android:textColorSecondary">@color/neon_dim</item>
+        <item name="android:textColorHint">@color/neon_dim</item>
+
+        <item name="colorPrimary">@color/neon_magenta</item>
+        <item name="colorPrimaryDark">@color/neon_void</item>
+        <item name="colorAccent">@color/neon_cyan</item>
+        <item name="colorControlNormal">@color/neon_dim</item>
+        <item name="colorControlActivated">@color/neon_cyan</item>
+        <!--
+          Must be translucent. This colour is not only the touch ripple: it is also what
+          the framework paints over any focusable view whose background is not stateful,
+          as the default focus highlight. An opaque value here washed the whole screen
+          magenta the moment the root view took focus from the composer.
+        -->
+        <item name="colorControlHighlight">#33FF2D95</item>
+    </style>
+
+</resources>

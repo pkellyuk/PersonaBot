@@ -42,9 +42,28 @@ public sealed class DirectorSlaveClient : IDisposable
     private const int ReconnectDelaySecondsMax = 30;
     private const int ReceiveBufferBytes = 8192;
 
+    /// <summary>
+    /// How often the socket proves it is still there, and how long an unanswered proof
+    /// is tolerated.
+    ///
+    /// This is the whole reason a sleeping phone recovers. A TCP connection that died
+    /// while the radio was off does not report anything - reads simply never complete -
+    /// so without a keepalive that can fail, the receive loop waits on a dead socket
+    /// forever and the retry loop below never gets a turn.
+    /// </summary>
+    private static readonly TimeSpan KeepAlivePing = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan KeepAliveTimeout = TimeSpan.FromSeconds(20);
+
     private readonly DirectorSettings _settings;
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+
+    /// <summary>
+    /// Released by <see cref="Nudge"/> to cut a backoff short. Waiting on this rather
+    /// than on a plain delay is what turns "the network came back" into an immediate
+    /// reconnect instead of a wait of up to <see cref="ReconnectDelaySecondsMax"/>.
+    /// </summary>
+    private readonly SemaphoreSlim _retryGate = new(0, 1);
 
     private ClientWebSocket? _client;
     private CancellationTokenSource? _cts;
@@ -124,6 +143,56 @@ public sealed class DirectorSlaveClient : IDisposable
         }
 
         AutomatonDebug.LogInfo("DirectorSlaveClient.Start: Exit - started");
+    }
+
+    /// <summary>
+    /// Asks for a reconnection attempt right now.
+    ///
+    /// Called when something changed that makes a retry worth trying immediately -
+    /// the network came back, the screen came on, the user opened the app. When the
+    /// socket is already up this does nothing: a healthy connection must not be torn
+    /// down by a screen unlock.
+    /// </summary>
+    public void Nudge(string reason)
+    {
+        AutomatonDebug.LogInfo($"DirectorSlaveClient.Nudge: Entry - reason={reason}");
+
+        if (IsConnected)
+        {
+            AutomatonDebug.LogInfo("DirectorSlaveClient.Nudge: Exit - already connected");
+            return;
+        }
+
+        // A connect or a receive that is hung on a socket the radio has already thrown
+        // away will not end by itself. Abort turns that into an exception the retry loop
+        // handles like any other failure.
+        var socket = _client;
+        if (socket != null && socket.State != WebSocketState.Open)
+        {
+            try
+            {
+                socket.Abort();
+                AutomatonDebug.LogInfo($"DirectorSlaveClient.Nudge: aborted a socket in state {socket.State}");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"DirectorSlaveClient.Nudge: abort failed: {ex.Message}");
+            }
+        }
+
+        try
+        {
+            if (_retryGate.CurrentCount == 0)
+            {
+                _retryGate.Release();
+            }
+        }
+        catch (SemaphoreFullException)
+        {
+            // Two nudges racing. One retry is all that was being asked for anyway.
+        }
+
+        AutomatonDebug.LogInfo("DirectorSlaveClient.Nudge: Exit");
     }
 
     /// <summary>Closes the socket and stops retrying. Idempotent.</summary>
@@ -308,9 +377,14 @@ public sealed class DirectorSlaveClient : IDisposable
                 if (!_settings.IsComplete)
                 {
                     RaiseStatus(DirectorConnectionState.Idle, "Set the master address, port and shared key.");
-                    await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                    await WaitBeforeRetryAsync(TimeSpan.FromSeconds(5), cancellationToken);
                     continue;
                 }
+
+                // A nudge that arrived while the last attempt was still running has done
+                // its job by getting us here; leaving it set would skip the next backoff
+                // for no reason.
+                DrainNudge();
 
                 var uri = new Uri($"wss://{_settings.Server}:{_settings.Port}/ws");
                 RaiseStatus(DirectorConnectionState.Connecting, $"Connecting to {_settings.Server}:{_settings.Port}…");
@@ -360,20 +434,49 @@ public sealed class DirectorSlaveClient : IDisposable
                 break;
             }
 
+            bool nudged;
             try
             {
                 AutomatonDebug.LogInfo($"DirectorSlaveClient.RunAsync: retrying in {retryDelaySeconds}s");
-                await Task.Delay(TimeSpan.FromSeconds(retryDelaySeconds), cancellationToken);
+                nudged = await WaitBeforeRetryAsync(TimeSpan.FromSeconds(retryDelaySeconds), cancellationToken);
             }
             catch (OperationCanceledException)
             {
                 break;
             }
 
-            retryDelaySeconds = Math.Min(retryDelaySeconds * 2, ReconnectDelaySecondsMax);
+            // Something told us conditions changed, so the accumulated backoff no longer
+            // describes anything: start again from the short delay.
+            retryDelaySeconds = nudged
+                ? ReconnectDelaySecondsInitial
+                : Math.Min(retryDelaySeconds * 2, ReconnectDelaySecondsMax);
         }
 
         AutomatonDebug.LogInfo("DirectorSlaveClient.RunAsync: Exit");
+    }
+
+    /// <summary>
+    /// Sleeps between attempts, but wakes early if <see cref="Nudge"/> is called.
+    /// Returns true when it was woken rather than timed out.
+    /// </summary>
+    private async Task<bool> WaitBeforeRetryAsync(TimeSpan delay, CancellationToken cancellationToken)
+    {
+        var nudged = await _retryGate.WaitAsync(delay, cancellationToken);
+        if (nudged)
+        {
+            AutomatonDebug.LogInfo("DirectorSlaveClient.WaitBeforeRetryAsync: woken early by a nudge");
+        }
+
+        return nudged;
+    }
+
+    /// <summary>Throws away a pending nudge without waiting on it.</summary>
+    private void DrainNudge()
+    {
+        if (_retryGate.CurrentCount > 0)
+        {
+            _retryGate.Wait(0);
+        }
     }
 
     private ClientWebSocket CreateSocket()
@@ -390,7 +493,13 @@ public sealed class DirectorSlaveClient : IDisposable
 
         // The phone's radio sleeps and NAT tables expire. WebSocket-level keepalives
         // are cheaper than discovering a dead socket only when the user speaks.
-        client.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
+        //
+        // The timeout matters more than the interval: an interval on its own only sends
+        // pings, and nothing ever checks that a pong came back. With a timeout set, a
+        // connection that died while the phone was asleep aborts within about half a
+        // minute of waking, and the loop in RunAsync reconnects it.
+        client.Options.KeepAliveInterval = KeepAlivePing;
+        client.Options.KeepAliveTimeout = KeepAliveTimeout;
 
         AutomatonDebug.LogInfo("DirectorSlaveClient.CreateSocket: Exit");
         return client;

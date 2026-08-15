@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The few palette entries the platform needs before any of our code runs: the window
+  background, the system bars, and the tint the framework puts on its own widgets. The
+  rest of the palette lives in NeonTheme.cs, which is what every view is built from.
+-->
+<resources>
+    <color name="neon_void">#07050F</color>
+    <color name="neon_panel">#150F2E</color>
+    <color name="neon_magenta">#FF2D95</color>
+    <color name="neon_cyan">#00E5FF</color>
+    <color name="neon_ink">#ECE8FF</color>
+    <color name="neon_dim">#877FB4</color>
+</resources>

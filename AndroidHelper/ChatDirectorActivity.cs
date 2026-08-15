@@ -18,15 +18,16 @@ namespace AndroidHelper;
 /// The Director screen: the same interaction as the Windows Director's composer.
 ///
 /// Hold the button to dictate; the words are appended to an editable box. Correct them
-/// by hand, dictate more, type if you prefer. Nothing reaches the Director until Send.
-/// Clear throws the box away.
+/// by hand, dictate more, type if you prefer. Nothing reaches the Director until Send -
+/// unless auto-send is armed, in which case a long enough pause presses Send for you.
 ///
 /// The target picker at the top decides which device answers - the master is not
 /// assumed to be the one running the Director.
 /// </summary>
 [Activity(
     Label = "Automaton Director",
-    Theme = "@style/Theme.AppCompat.Light.NoActionBar",
+    Theme = "@style/Theme.Automaton.Neon",
+    Icon = "@mipmap/appicon",
     MainLauncher = true,
     Exported = true,
     LaunchMode = LaunchMode.SingleTop,
@@ -34,47 +35,86 @@ namespace AndroidHelper;
     WindowSoftInputMode = SoftInput.AdjustResize)]
 public class ChatDirectorActivity : Activity
 {
-    private const int PaddingDip = 12;
+    private const int PaddingDip = 14;
     private const int RecordAudioRequestCode = 4001;
+    private const int PostNotificationsRequestCode = 4002;
     private const int TranscriptLimit = 200;
+
+    /// <summary>
+    /// How often the auto-send countdown redraws. Fine enough that the number on screen
+    /// looks live, coarse enough that it is not a tenth of a frame's work every frame.
+    /// </summary>
+    private const int AutoSendTickMs = 100;
 
     private DirectorSlaveClient? _client;
     private DirectorSession? _session;
     private DirectorAudio? _audio;
 
     private TextView? _statusText;
+    private View? _statusLamp;
     private Spinner? _targetSpinner;
     private ArrayAdapter<string>? _targetAdapter;
     private List<ConnectedDeviceInfo> _targets = new();
     private bool _suppressTargetCallback;
 
+    private View? _root;
+
+    /// <summary>
+    /// The band of context at the top - who we are, whether we are connected, and which
+    /// device answers. Folded away while the keyboard is up, where the screen has room
+    /// for the conversation and the controls but not for all three.
+    /// </summary>
+    private readonly List<View> _contextViews = new();
+
     private EditText? _composer;
     private Button? _sendButton;
     private Button? _clearButton;
-    private Button? _talkButton;
+    private Button? _autoSendButton;
+    private TextView? _autoSendStatus;
+    private NeonTalkButton? _talkButton;
     private TextView? _dictationHint;
 
     private ListView? _transcriptList;
-    private ArrayAdapter<string>? _transcriptAdapter;
-    private readonly List<string> _transcript = new();
+    private TranscriptAdapter? _transcriptAdapter;
+    private int _transcriptCount;
 
     private bool _isRecording;
     private DateTime _recordingStartedUtc;
+
+    private KeyboardWatcher? _keyboardWatcher;
+
+    private readonly Handler _handler = new(Looper.MainLooper!);
+    private RunnableAction? _autoSendTick;
+
+    /// <summary>
+    /// When the composed message goes by itself, on the monotonic clock. Zero means no
+    /// countdown is running. Monotonic on purpose - a wall clock that jumps when the
+    /// network time arrives would send early or never.
+    /// </summary>
+    private long _autoSendDeadline;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnCreate: Entry");
         base.OnCreate(savedInstanceState);
 
+        _autoSendTick = new RunnableAction(OnAutoSendTick);
+
         SetContentView(BuildLayout());
 
-        _audio = DirectorApp.Audio();
+        if (_root != null)
+        {
+            _keyboardWatcher = KeyboardWatcher.Attach(_root, SetTypingMode);
+        }
+
+        _audio = DirectorApp.Audio(this);
         _client = DirectorApp.Client(this);
         _session = DirectorApp.Session(this);
 
         Subscribe();
         RenderTargets(_session.DirectorDevices);
         RenderStatus(DirectorConnectionState.Idle, "Starting…");
+        RenderAutoSendButton();
 
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnCreate: Exit");
     }
@@ -96,6 +136,8 @@ public class ChatDirectorActivity : Activity
             RenderTargets(_session.DirectorDevices);
         }
 
+        RenderAutoSendButton();
+
         var settings = DirectorApp.Settings(this);
         if (!settings.IsComplete)
         {
@@ -104,8 +146,34 @@ public class ChatDirectorActivity : Activity
             return;
         }
 
+        AskForNotificationPermission();
+
+        // The service is what keeps the socket alive once this screen is gone; starting
+        // it here rather than in the service's own code keeps the "am I configured yet"
+        // decision in one place.
+        DirectorConnectionService.Ensure(this);
+
         _client!.Start();
+
+        // Coming back to the app is the strongest hint there is that the user wants a
+        // working connection now, so a backoff in progress is cut short.
+        _client.Nudge("the Director screen came to the front");
+
+        TouchAutoSend();
+
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnResume: Exit - client started");
+    }
+
+    protected override void OnPause()
+    {
+        AutomatonDebug.LogInfo("ChatDirectorActivity.OnPause: Entry");
+
+        // A countdown that fires while the app is off screen would send a message the
+        // user walked away from mid-sentence.
+        CancelAutoSend();
+        base.OnPause();
+
+        AutomatonDebug.LogInfo("ChatDirectorActivity.OnPause: Exit");
     }
 
     protected override void OnDestroy()
@@ -114,7 +182,12 @@ public class ChatDirectorActivity : Activity
 
         // The connection belongs to the process, not to this activity, so it is left
         // running: a rotation must not cost a reconnect and a re-attach.
+        CancelAutoSend();
         Unsubscribe();
+
+        _keyboardWatcher?.Detach();
+        _keyboardWatcher = null;
+
         base.OnDestroy();
 
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnDestroy: Exit");
@@ -135,10 +208,20 @@ public class ChatDirectorActivity : Activity
         _session.DirectorSaid += OnDirectorSaid;
         _session.DirectorEvent += OnDirectorEvent;
         _session.AttachResult += OnAttachResult;
+
+        if (_audio != null)
+        {
+            _audio.PlaybackProblem += OnPlaybackProblem;
+        }
     }
 
     private void Unsubscribe()
     {
+        if (_audio != null)
+        {
+            _audio.PlaybackProblem -= OnPlaybackProblem;
+        }
+
         if (_session == null)
         {
             return;
@@ -158,7 +241,7 @@ public class ChatDirectorActivity : Activity
     {
         AutomatonDebug.LogInfo("ChatDirectorActivity.BuildLayout: Entry");
 
-        var padding = (int)(PaddingDip * Resources!.DisplayMetrics!.Density);
+        var padding = NeonTheme.Dip(this, PaddingDip);
 
         var root = new LinearLayout(this)
         {
@@ -167,92 +250,161 @@ public class ChatDirectorActivity : Activity
                 ViewGroup.LayoutParams.MatchParent,
                 ViewGroup.LayoutParams.MatchParent)
         };
+        root.Background = NeonTheme.PageBackground();
         root.SetPadding(padding, padding, padding, padding);
 
-        // Row: target picker and settings.
-        var topRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        // From Android 15 an app targeting SDK 35 or later is laid out edge to edge
+        // whether it asks to be or not, so the window runs behind the status bar and the
+        // gesture handle. Without this the heading sits under the clock. The insets are
+        // added to the design padding rather than replacing it.
+        root.SetOnApplyWindowInsetsListener(new SystemBarPadding(padding));
 
-        _targetAdapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem, new List<string>());
+        // Somewhere for the focus to go when the composer gives it up. Without this the
+        // EditText keeps focus after the keyboard is hidden and the next tap brings it
+        // straight back.
+        root.Focusable = true;
+        root.FocusableInTouchMode = true;
+        root.Clickable = true;
+
+        // A focusable view with a non-stateful background gets the framework's default
+        // focus highlight drawn over the whole of it. On a full-screen root that is a
+        // sheet of colour over the entire app, so it is turned off here as well as being
+        // made translucent in the theme.
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+        {
+            root.DefaultFocusHighlightEnabled = false;
+        }
+
+        root.Click += (_, _) => DismissKeyboard();
+        _root = root;
+
+        // Remembered in order so typing mode can fold exactly this band away.
+        _contextViews.Clear();
+        _contextViews.Add(BuildHeader(padding));
+        _contextViews.Add(NeonTheme.Rule(this, NeonTheme.Magenta));
+        _contextViews.Add(BuildStatusStrip(padding));
+        _contextViews.Add(BuildTargetRow(padding));
+
+        foreach (var view in _contextViews)
+        {
+            root.AddView(view);
+        }
+
+        // The conversation takes whatever is left, and shrinks rather than pushing the
+        // controls off the bottom when the keyboard opens.
+        root.AddView(BuildTranscript(padding));
+
+        root.AddView(NeonTheme.Rule(this, NeonTheme.Cyan));
+        root.AddView(BuildComposer(padding));
+        root.AddView(BuildAutoSendRow(padding));
+        root.AddView(BuildControlRow(padding));
+
+        AutomatonDebug.LogInfo("ChatDirectorActivity.BuildLayout: Exit");
+        return root;
+    }
+
+    private View BuildHeader(int padding)
+    {
+        var row = new LinearLayout(this)
+        {
+            Orientation = Orientation.Horizontal
+        };
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.SetPadding(0, 0, 0, padding / 2);
+
+        var titles = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical,
+            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
+        };
+
+        var title = NeonTheme.Heading(this, "Automaton", NeonTheme.Magenta, 20f);
+        titles.AddView(title);
+
+        var subtitle = NeonTheme.Heading(this, "Director", NeonTheme.Cyan, 12f);
+        titles.AddView(subtitle);
+
+        row.AddView(titles);
+
+        var settingsButton = NeonTheme.StylePill(this, new Button(this) { Text = "Setup" }, NeonTheme.Violet, 12f);
+        settingsButton.Click += (_, _) => StartActivity(new Intent(this, typeof(SettingsActivity)));
+        row.AddView(settingsButton);
+
+        return row;
+    }
+
+    private View BuildStatusStrip(int padding)
+    {
+        var strip = new LinearLayout(this)
+        {
+            Orientation = Orientation.Horizontal
+        };
+        strip.SetGravity(GravityFlags.CenterVertical);
+        strip.Background = NeonTheme.PanelBox(this, NeonTheme.Dim, 8f);
+        strip.SetPadding(padding / 2, padding / 2, padding / 2, padding / 2);
+
+        var lampSize = NeonTheme.Dip(this, 10f);
+        _statusLamp = new View(this)
+        {
+            LayoutParameters = new LinearLayout.LayoutParams(lampSize, lampSize)
+        };
+        strip.AddView(_statusLamp);
+
+        _statusText = new TextView(this)
+        {
+            TextSize = 12f,
+            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
+        };
+        _statusText.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+        _statusText.SetPadding(padding / 2, 0, 0, 0);
+        strip.AddView(_statusText);
+
+        var wrapper = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        wrapper.SetPadding(0, padding / 2, 0, 0);
+        wrapper.AddView(strip);
+        return wrapper;
+    }
+
+    private View BuildTargetRow(int padding)
+    {
+        var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        column.SetPadding(0, padding / 2, 0, 0);
+
+        column.AddView(NeonTheme.Label(this, "Talking to"));
+
+        _targetAdapter = new NeonSpinnerAdapter(this);
         _targetAdapter.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
+
         _targetSpinner = new Spinner(this)
         {
             Adapter = _targetAdapter,
-            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
+            LayoutParameters = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MatchParent,
+                ViewGroup.LayoutParams.WrapContent)
         };
+        _targetSpinner.Background = NeonTheme.PanelBox(this, NeonTheme.Cyan, 8f);
+        _targetSpinner.SetPadding(padding / 2, padding / 3, padding / 2, padding / 3);
         _targetSpinner.ItemSelected += OnTargetSelected;
-        topRow.AddView(_targetSpinner);
+        column.AddView(_targetSpinner);
 
-        var settingsButton = new Button(this) { Text = "Settings" };
-        settingsButton.Click += (_, _) => StartActivity(new Intent(this, typeof(SettingsActivity)));
-        topRow.AddView(settingsButton);
+        return column;
+    }
 
-        root.AddView(topRow);
-
-        _statusText = new TextView(this) { TextSize = 13 };
-        _statusText.SetPadding(0, padding / 2, 0, padding / 2);
-        root.AddView(_statusText);
-
-        // The composed message. Editable by hand on purpose: dictation is rarely
-        // perfect, and fixing one word should not mean saying the whole thing again.
-        _composer = new EditText(this)
+    private View BuildTranscript(int padding)
+    {
+        var column = new LinearLayout(this)
         {
-            Hint = "Dictate or type, then press Send",
-            Gravity = GravityFlags.Top | GravityFlags.Start,
+            Orientation = Orientation.Vertical,
             LayoutParameters = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MatchParent,
-                (int)(110 * Resources.DisplayMetrics.Density))
+                0,
+                1f)
         };
-        _composer.SetSingleLine(false);
-        _composer.InputType = Android.Text.InputTypes.ClassText
-            | Android.Text.InputTypes.TextFlagMultiLine
-            | Android.Text.InputTypes.TextFlagCapSentences;
-        root.AddView(_composer);
+        column.SetPadding(0, padding, 0, padding / 2);
 
-        _dictationHint = new TextView(this) { TextSize = 12, Text = string.Empty };
-        _dictationHint.SetPadding(0, padding / 4, 0, 0);
-        root.AddView(_dictationHint);
+        column.AddView(NeonTheme.Label(this, "Conversation"));
 
-        var buttonRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        buttonRow.SetPadding(0, padding / 2, 0, 0);
-
-        _clearButton = new Button(this)
-        {
-            Text = "Clear",
-            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
-        };
-        _clearButton.Click += OnClearClicked;
-        buttonRow.AddView(_clearButton);
-
-        _sendButton = new Button(this)
-        {
-            Text = "Send",
-            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
-        };
-        _sendButton.Click += OnSendClicked;
-        buttonRow.AddView(_sendButton);
-
-        root.AddView(buttonRow);
-
-        _talkButton = new Button(this)
-        {
-            Text = "HOLD TO TALK",
-            TextSize = 18,
-            LayoutParameters = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MatchParent,
-                (int)(72 * Resources.DisplayMetrics.Density))
-        };
-        _talkButton.Touch += OnTalkButtonTouch;
-        root.AddView(_talkButton);
-
-        var transcriptHeader = new TextView(this) { Text = "Conversation", TextSize = 14 };
-        transcriptHeader.SetTypeface(null, TypefaceStyle.Bold);
-        transcriptHeader.SetPadding(0, padding, 0, padding / 4);
-        root.AddView(transcriptHeader);
-
-        // Built from an empty list and only ever changed through Add/Clear: an
-        // ArrayAdapter copies the collection it is handed into its own Java-side list,
-        // so appending to the C# list behind its back updates nothing on screen.
-        _transcriptAdapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleListItem1, new List<string>());
+        _transcriptAdapter = new TranscriptAdapter(this);
         _transcriptList = new ListView(this)
         {
             Adapter = _transcriptAdapter,
@@ -261,10 +413,146 @@ public class ChatDirectorActivity : Activity
                 0,
                 1f)
         };
-        root.AddView(_transcriptList);
 
-        AutomatonDebug.LogInfo("ChatDirectorActivity.BuildLayout: Exit");
-        return root;
+        // The stock divider is a light hairline, which on this background reads as a
+        // scratch across the screen. Rows carry their own spacing instead.
+        _transcriptList.DividerHeight = 0;
+        _transcriptList.Divider = null;
+        _transcriptList.Selector = new Android.Graphics.Drawables.ColorDrawable(Color.Transparent);
+        _transcriptList.CacheColorHint = Color.Transparent;
+        _transcriptList.SetPadding(0, NeonTheme.Dip(this, 4f), 0, 0);
+        _transcriptList.TranscriptMode = TranscriptMode.Normal;
+
+        // Reaching for the conversation means you have finished typing. Not handled, so
+        // the list still scrolls normally.
+        _transcriptList.Touch += (_, e) =>
+        {
+            if (e.Event?.Action == MotionEventActions.Down)
+            {
+                DismissKeyboard();
+            }
+
+            e.Handled = false;
+        };
+        column.AddView(_transcriptList);
+
+        return column;
+    }
+
+    private View BuildComposer(int padding)
+    {
+        var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        column.SetPadding(0, padding / 2, 0, 0);
+
+        // The composed message. Editable by hand on purpose: dictation is rarely
+        // perfect, and fixing one word should not mean saying the whole thing again.
+        _composer = new EditText(this)
+        {
+            Hint = "Dictate or type…",
+            Gravity = GravityFlags.Top | GravityFlags.Start,
+            LayoutParameters = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MatchParent,
+                ViewGroup.LayoutParams.WrapContent)
+        };
+        _composer.SetSingleLine(false);
+        _composer.InputType = Android.Text.InputTypes.ClassText
+            | Android.Text.InputTypes.TextFlagMultiLine
+            | Android.Text.InputTypes.TextFlagCapSentences;
+
+        // Grows with what is in it, between two and five lines. A fixed box wastes a
+        // third of a small phone's screen while empty and still cannot show a long
+        // dictated paragraph; the conversation above gets the space instead.
+        _composer.SetMinLines(2);
+        _composer.SetMaxLines(5);
+
+        // A multi-line field normally offers a return key and no way out, which left the
+        // keyboard covering half the screen with nothing to dismiss it.
+        //
+        // The raw input type is set without the multi-line flag so the IME offers Done
+        // instead of a newline; the box still wraps and still shows several lines,
+        // because that comes from the line counts above rather than from the input type.
+        // Text set in code - a dictated phrase with line breaks in it - is unaffected.
+        _composer.ImeOptions = Android.Views.InputMethods.ImeAction.Done;
+        _composer.SetRawInputType(Android.Text.InputTypes.ClassText
+            | Android.Text.InputTypes.TextFlagCapSentences);
+        _composer.SetHorizontallyScrolling(false);
+        _composer.EditorAction += OnComposerEditorAction;
+
+        // Typing mode is driven by KeyboardWatcher rather than from here: whether the
+        // keyboard is actually on screen is the thing that matters, and focus is only
+        // loosely related to it.
+        NeonTheme.StyleField(this, _composer, NeonTheme.Magenta);
+
+        // Every edit - typed or dictated - restarts the silence the auto-send is waiting
+        // for. This is the only place the countdown is armed from.
+        _composer.TextChanged += (_, _) => TouchAutoSend();
+        column.AddView(_composer);
+
+        _dictationHint = new TextView(this)
+        {
+            TextSize = 11f,
+            Text = string.Empty
+        };
+        _dictationHint.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+        _dictationHint.SetTextColor(NeonTheme.Amber);
+        _dictationHint.SetPadding(NeonTheme.Dip(this, 2f), padding / 3, 0, 0);
+        column.AddView(_dictationHint);
+
+        return column;
+    }
+
+    private View BuildAutoSendRow(int padding)
+    {
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.SetPadding(0, padding / 2, 0, 0);
+
+        _autoSendButton = NeonTheme.StylePill(this, new Button(this) { Text = "Auto" }, NeonTheme.Amber, 11f);
+        _autoSendButton.Click += OnAutoSendToggled;
+        _autoSendButton.LongClick += (_, _) => StartActivity(new Intent(this, typeof(SettingsActivity)));
+        row.AddView(_autoSendButton);
+
+        _autoSendStatus = new TextView(this)
+        {
+            TextSize = 11f,
+            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
+        };
+        _autoSendStatus.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+        _autoSendStatus.SetTextColor(NeonTheme.Dim);
+        _autoSendStatus.SetPadding(padding / 2, 0, 0, 0);
+        row.AddView(_autoSendStatus);
+
+        return row;
+    }
+
+    private View BuildControlRow(int padding)
+    {
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.SetPadding(0, padding / 2, 0, 0);
+
+        _clearButton = NeonTheme.StylePill(this, new Button(this) { Text = "Clear" }, NeonTheme.Violet, 12f);
+        _clearButton.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+        _clearButton.Click += OnClearClicked;
+        row.AddView(_clearButton);
+
+        // Sized by the button itself rather than pinned here, so it can give ground when
+        // the keyboard opens instead of pushing the row off the bottom of the screen.
+        _talkButton = new NeonTalkButton(this)
+        {
+            LayoutParameters = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WrapContent,
+                ViewGroup.LayoutParams.WrapContent)
+        };
+        _talkButton.Touch += OnTalkButtonTouch;
+        row.AddView(_talkButton);
+
+        _sendButton = NeonTheme.StylePill(this, new Button(this) { Text = "Send" }, NeonTheme.Cyan, 12f);
+        _sendButton.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+        _sendButton.Click += OnSendClicked;
+        row.AddView(_sendButton);
+
+        return row;
     }
 
     private void OnTalkButtonTouch(object? sender, View.TouchEventArgs e)
@@ -317,6 +605,9 @@ public class ChatDirectorActivity : Activity
             return;
         }
 
+        // Reaching for the microphone is the end of typing, whatever else happens next.
+        DismissKeyboard();
+
         // The reply is not worth hearing over your own next sentence.
         _audio.StopPlayback();
 
@@ -332,8 +623,12 @@ public class ChatDirectorActivity : Activity
 
         if (_talkButton != null)
         {
-            _talkButton.Text = "● RECORDING — RELEASE TO ADD";
+            _talkButton.Recording = true;
+            _talkButton.Ripple();
         }
+
+        // Talking is the clearest possible statement that the message is not finished.
+        CancelAutoSend();
 
         AutomatonDebug.LogInfo("ChatDirectorActivity.BeginRecording: Exit - recording");
     }
@@ -353,7 +648,7 @@ public class ChatDirectorActivity : Activity
 
         if (_talkButton != null)
         {
-            _talkButton.Text = "HOLD TO TALK";
+            _talkButton.Recording = false;
         }
 
         _ = FinishRecordingAsync(cancelled, durationMs);
@@ -370,12 +665,17 @@ public class ChatDirectorActivity : Activity
             if (cancelled)
             {
                 AutomatonDebug.LogInfo("ChatDirectorActivity.FinishRecordingAsync: cancelled, discarding");
+                RunOnUiThread(TouchAutoSend);
                 return;
             }
 
             if (wav == null)
             {
-                RunOnUiThread(() => SetDictationHint("That was too short to hear."));
+                RunOnUiThread(() =>
+                {
+                    SetDictationHint("That was too short to hear.");
+                    TouchAutoSend();
+                });
                 return;
             }
 
@@ -385,20 +685,51 @@ public class ChatDirectorActivity : Activity
         catch (Exception ex)
         {
             AutomatonDebug.LogError($"ChatDirectorActivity.FinishRecordingAsync: {ex.Message}");
-            RunOnUiThread(() => SetDictationHint("Could not send that recording."));
+            RunOnUiThread(() =>
+            {
+                SetDictationHint("Could not send that recording.");
+                TouchAutoSend();
+            });
         }
+    }
+
+    /// <summary>
+    /// Asked for so the foreground service's notification is visible. The service runs
+    /// whether or not this is granted, so a refusal costs the user only the indicator.
+    /// </summary>
+    private void AskForNotificationPermission()
+    {
+        if (Build.VERSION.SdkInt < BuildVersionCodes.Tiramisu)
+        {
+            return;
+        }
+
+        if (CheckSelfPermission(Manifest.Permission.PostNotifications) == Permission.Granted)
+        {
+            return;
+        }
+
+        AutomatonDebug.LogInfo("ChatDirectorActivity.AskForNotificationPermission: requesting");
+        RequestPermissions([Manifest.Permission.PostNotifications], PostNotificationsRequestCode);
     }
 
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
     {
         base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
 
+        var granted = grantResults.Length > 0 && grantResults[0] == Permission.Granted;
+
+        if (requestCode == PostNotificationsRequestCode)
+        {
+            AutomatonDebug.LogInfo($"ChatDirectorActivity.OnRequestPermissionsResult: notifications granted={granted}");
+            return;
+        }
+
         if (requestCode != RecordAudioRequestCode)
         {
             return;
         }
 
-        var granted = grantResults.Length > 0 && grantResults[0] == Permission.Granted;
         AutomatonDebug.LogInfo($"ChatDirectorActivity.OnRequestPermissionsResult: microphone granted={granted}");
 
         SetDictationHint(granted
@@ -409,29 +740,43 @@ public class ChatDirectorActivity : Activity
     private void OnSendClicked(object? sender, EventArgs e)
     {
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnSendClicked: Entry");
+        Send("the Send button");
+        AutomatonDebug.LogInfo("ChatDirectorActivity.OnSendClicked: Exit");
+    }
+
+    /// <summary>
+    /// Sends whatever is composed. The one path out of this screen, whether the press
+    /// came from a finger or from the auto-send timer.
+    /// </summary>
+    private void Send(string trigger)
+    {
+        AutomatonDebug.LogInfo($"ChatDirectorActivity.Send: Entry - trigger={trigger}");
+
+        CancelAutoSend();
 
         var text = _composer?.Text?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(text))
         {
-            AutomatonDebug.LogWarning("ChatDirectorActivity.OnSendClicked: Exit - nothing composed");
+            AutomatonDebug.LogWarning("ChatDirectorActivity.Send: Exit - nothing composed");
             return;
         }
 
         if (_session?.IsAttached != true)
         {
             Toast.MakeText(this, "Not connected to a Director.", ToastLength.Short)?.Show();
-            AutomatonDebug.LogWarning("ChatDirectorActivity.OnSendClicked: Exit - not attached");
+            AutomatonDebug.LogWarning("ChatDirectorActivity.Send: Exit - not attached");
             return;
         }
 
         // Cleared immediately: the message is gone from here either way, and leaving it
         // behind invites sending the same thing twice.
         _composer!.Text = string.Empty;
-        AppendTranscript("You", text);
+        DismissKeyboard();
+        AppendTranscript("You", text, NeonTheme.Magenta);
 
         _ = _session.SendAsync(text);
 
-        AutomatonDebug.LogInfo("ChatDirectorActivity.OnSendClicked: Exit");
+        AutomatonDebug.LogInfo($"ChatDirectorActivity.Send: Exit - sent {text.Length} chars");
     }
 
     private void OnClearClicked(object? sender, EventArgs e)
@@ -439,13 +784,156 @@ public class ChatDirectorActivity : Activity
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnClearClicked: Entry");
 
         // Local only. Nothing was ever sent, so there is nothing to tell the host.
+        CancelAutoSend();
+
         if (_composer != null)
         {
             _composer.Text = string.Empty;
         }
 
+        DismissKeyboard();
         SetDictationHint(string.Empty);
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnClearClicked: Exit");
+    }
+
+    private void OnAutoSendToggled(object? sender, EventArgs e)
+    {
+        var settings = DirectorApp.Settings(this);
+        settings.AutoSendEnabled = !settings.AutoSendEnabled;
+
+        AutomatonDebug.LogInfo($"ChatDirectorActivity.OnAutoSendToggled: now {settings.AutoSendEnabled}");
+
+        RenderAutoSendButton();
+        TouchAutoSend();
+
+        Toast.MakeText(
+            this,
+            settings.AutoSendEnabled
+                ? $"Auto-send on. A pause of {FormatSeconds(settings.AutoSendPauseMs)} sends the message."
+                : "Auto-send off.",
+            ToastLength.Short)?.Show();
+    }
+
+    /// <summary>
+    /// Restarts the silence the auto-send is waiting for.
+    ///
+    /// Called from everything that means "the user is not finished": a keystroke, a
+    /// dictated phrase landing, a recording starting. Every one of the reasons not to
+    /// arm the timer is checked here rather than at the call sites, so there is one
+    /// description of when a message is allowed to send itself.
+    /// </summary>
+    private void TouchAutoSend()
+    {
+        CancelAutoSend();
+
+        var settings = DirectorApp.Settings(this);
+        if (!settings.AutoSendEnabled)
+        {
+            RenderAutoSendButton();
+            return;
+        }
+
+        if (_isRecording)
+        {
+            SetAutoSendStatus("Listening…");
+            return;
+        }
+
+        // Words still on their way back would land in the box after it had been sent, so
+        // the next message would open with the tail of this one.
+        if (_session?.PendingDictationCount > 0)
+        {
+            SetAutoSendStatus("Waiting for the transcript…");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_composer?.Text))
+        {
+            SetAutoSendStatus($"Armed · pause {FormatSeconds(settings.AutoSendPauseMs)}");
+            return;
+        }
+
+        if (_session?.IsAttached != true)
+        {
+            SetAutoSendStatus("Not attached — will not send.");
+            return;
+        }
+
+        _autoSendDeadline = SystemClock.ElapsedRealtime() + settings.AutoSendPauseMs;
+        _handler.PostDelayed(_autoSendTick!, AutoSendTickMs);
+
+        AutomatonDebug.Log($"ChatDirectorActivity.TouchAutoSend: armed for {settings.AutoSendPauseMs}ms");
+    }
+
+    private void CancelAutoSend()
+    {
+        if (_autoSendDeadline == 0)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log("ChatDirectorActivity.CancelAutoSend: countdown cleared");
+        _autoSendDeadline = 0;
+
+        if (_autoSendTick != null)
+        {
+            _handler.RemoveCallbacks(_autoSendTick);
+        }
+    }
+
+    private void OnAutoSendTick()
+    {
+        if (_autoSendDeadline == 0)
+        {
+            return;
+        }
+
+        var remaining = _autoSendDeadline - SystemClock.ElapsedRealtime();
+        if (remaining <= 0)
+        {
+            AutomatonDebug.LogInfo("ChatDirectorActivity.OnAutoSendTick: the pause elapsed, sending");
+            _autoSendDeadline = 0;
+            Send("the auto-send pause");
+            TouchAutoSend();
+            return;
+        }
+
+        SetAutoSendStatus($"Sending in {FormatSeconds((int)remaining)}…");
+        _handler.PostDelayed(_autoSendTick!, AutoSendTickMs);
+    }
+
+    private void RenderAutoSendButton()
+    {
+        if (_autoSendButton == null)
+        {
+            return;
+        }
+
+        var settings = DirectorApp.Settings(this);
+        var accent = settings.AutoSendEnabled ? NeonTheme.Lime : NeonTheme.Dim;
+
+        _autoSendButton.Text = settings.AutoSendEnabled ? "Auto ▸ on" : "Auto ▸ off";
+        _autoSendButton.Background = NeonTheme.PillButton(this, accent);
+        _autoSendButton.SetTextColor(accent);
+
+        SetAutoSendStatus(settings.AutoSendEnabled
+            ? $"Armed · pause {FormatSeconds(settings.AutoSendPauseMs)}"
+            : "Hold to talk, then press Send.");
+    }
+
+    private void SetAutoSendStatus(string text)
+    {
+        if (_autoSendStatus == null)
+        {
+            return;
+        }
+
+        _autoSendStatus.Text = text ?? string.Empty;
+    }
+
+    private static string FormatSeconds(int milliseconds)
+    {
+        return $"{milliseconds / 1000.0:0.0}s";
     }
 
     private void OnTargetSelected(object? sender, AdapterView.ItemSelectedEventArgs e)
@@ -466,7 +954,7 @@ public class ChatDirectorActivity : Activity
         // The composed message survives on purpose - realising a command belongs on the
         // other machine should not cost you the sentence you just dictated.
         _session.TargetDeviceId = chosen.DeviceId;
-        AppendTranscript("—", $"Talking to {chosen.DeviceName}");
+        AppendTranscript("Link", $"Talking to {chosen.DeviceName}", NeonTheme.Dim);
     }
 
     private void OnConnectionChanged(DirectorConnectionState state, string message)
@@ -494,12 +982,20 @@ public class ChatDirectorActivity : Activity
             _composer.SetSelection(_composer.Text!.Length);
 
             SetDictationHint(string.Empty);
+
+            // The edit above already restarted the countdown through TextChanged; this
+            // makes the intent explicit rather than relying on that side effect.
+            TouchAutoSend();
         });
     }
 
     private void OnDictationFailed(string reason)
     {
-        RunOnUiThread(() => SetDictationHint(reason));
+        RunOnUiThread(() =>
+        {
+            SetDictationHint(reason);
+            TouchAutoSend();
+        });
     }
 
     private void OnDictationPendingChanged(int pending)
@@ -508,16 +1004,20 @@ public class ChatDirectorActivity : Activity
         {
             if (pending <= 0)
             {
+                // The last transcript landed, so the pause the auto-send is waiting for
+                // starts now rather than from whenever the box was last touched.
+                TouchAutoSend();
                 return;
             }
 
             SetDictationHint(pending == 1 ? "Transcribing…" : $"Transcribing {pending} recordings…");
+            TouchAutoSend();
         });
     }
 
     private void OnDirectorSaid(string text)
     {
-        RunOnUiThread(() => AppendTranscript("Director", text));
+        RunOnUiThread(() => AppendTranscript("Director", text, NeonTheme.Cyan));
     }
 
     private void OnDirectorEvent(string kind, string text)
@@ -535,7 +1035,16 @@ public class ChatDirectorActivity : Activity
                 return;
             }
 
-            AppendTranscript("Worker", text);
+            AppendTranscript("Worker", text, NeonTheme.Violet);
+        });
+    }
+
+    private void OnPlaybackProblem(string reason)
+    {
+        RunOnUiThread(() =>
+        {
+            AutomatonDebug.LogWarning($"ChatDirectorActivity.OnPlaybackProblem: {reason}");
+            SetDictationHint(reason);
         });
     }
 
@@ -544,12 +1053,14 @@ public class ChatDirectorActivity : Activity
         RunOnUiThread(() =>
         {
             AutomatonDebug.LogInfo($"ChatDirectorActivity.OnAttachResult: accepted={accepted}");
-            AppendTranscript("—", message);
+            AppendTranscript("Link", message, accepted ? NeonTheme.Lime : NeonTheme.Alarm);
 
             if (!accepted)
             {
                 Toast.MakeText(this, message, ToastLength.Long)?.Show();
             }
+
+            TouchAutoSend();
         });
     }
 
@@ -562,21 +1073,36 @@ public class ChatDirectorActivity : Activity
 
         var label = state switch
         {
-            DirectorConnectionState.Connected => "Connected",
-            DirectorConnectionState.Connecting => "Connecting…",
-            DirectorConnectionState.Authenticating => "Authenticating…",
-            DirectorConnectionState.Retrying => "Reconnecting…",
-            DirectorConnectionState.Error => "Not connected",
+            DirectorConnectionState.Connected => "Online",
+            DirectorConnectionState.Connecting => "Connecting",
+            DirectorConnectionState.Authenticating => "Authenticating",
+            DirectorConnectionState.Retrying => "Reconnecting",
+            DirectorConnectionState.Error => "Offline",
             _ => "Idle"
         };
 
-        _statusText.Text = $"{label} · {message}";
-        _statusText.SetTextColor(state switch
+        var colour = state switch
         {
-            DirectorConnectionState.Connected => Color.ParseColor("#1B7F3B"),
-            DirectorConnectionState.Error => Color.ParseColor("#B00020"),
-            _ => Color.ParseColor("#555555")
-        });
+            DirectorConnectionState.Connected => NeonTheme.Lime,
+            DirectorConnectionState.Error => NeonTheme.Alarm,
+            DirectorConnectionState.Retrying => NeonTheme.Amber,
+            DirectorConnectionState.Connecting => NeonTheme.Amber,
+            DirectorConnectionState.Authenticating => NeonTheme.Amber,
+            _ => NeonTheme.Dim
+        };
+
+        _statusText.Text = $"{label.ToUpperInvariant()} · {message}";
+        _statusText.SetTextColor(colour);
+
+        if (_statusLamp == null)
+        {
+            return;
+        }
+
+        var lamp = new Android.Graphics.Drawables.GradientDrawable();
+        lamp.SetShape(Android.Graphics.Drawables.ShapeType.Oval);
+        lamp.SetColor(colour);
+        _statusLamp.Background = lamp;
     }
 
     private void RenderTargets(IReadOnlyList<ConnectedDeviceInfo>? devices)
@@ -628,6 +1154,95 @@ public class ChatDirectorActivity : Activity
         }
     }
 
+    /// <summary>
+    /// Rearranges the screen for typing.
+    ///
+    /// The soft keyboard takes a little over half of a phone, and the window is set to
+    /// resize rather than pan, so everything that is not needed while typing has to give
+    /// way or the bottom of the layout is simply cut off. What survives is the
+    /// conversation, the box being typed into, and Clear and Send. The round button goes
+    /// because a finger on the keys is not about to hold it, and the header band goes
+    /// because it is context rather than control.
+    ///
+    /// Hidden as Gone rather than Invisible: Invisible would keep reserving the space,
+    /// which is the entire problem.
+    /// </summary>
+    private void SetTypingMode(bool typing)
+    {
+        AutomatonDebug.Log($"ChatDirectorActivity.SetTypingMode: typing={typing}");
+
+        var wanted = typing ? ViewStates.Gone : ViewStates.Visible;
+
+        if (_talkButton != null && _talkButton.Visibility != wanted)
+        {
+            _talkButton.Visibility = wanted;
+        }
+
+        foreach (var view in _contextViews)
+        {
+            if (view.Visibility != wanted)
+            {
+                view.Visibility = wanted;
+            }
+        }
+    }
+
+    private void OnComposerEditorAction(object? sender, TextView.EditorActionEventArgs e)
+    {
+        if (e?.ActionId != Android.Views.InputMethods.ImeAction.Done)
+        {
+            if (e != null)
+            {
+                e.Handled = false;
+            }
+
+            return;
+        }
+
+        AutomatonDebug.LogInfo("ChatDirectorActivity.OnComposerEditorAction: Done pressed");
+        DismissKeyboard();
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// Puts the soft keyboard away and takes the focus off the composer.
+    ///
+    /// Both halves are needed: hiding the keyboard while the composer still holds focus
+    /// means the very next tap anywhere near it brings the keyboard straight back.
+    /// </summary>
+    private void DismissKeyboard()
+    {
+        AutomatonDebug.Log("ChatDirectorActivity.DismissKeyboard: Entry");
+
+        var focused = CurrentFocus ?? _composer;
+        if (focused?.WindowToken == null)
+        {
+            AutomatonDebug.Log("ChatDirectorActivity.DismissKeyboard: Exit - nothing focused");
+            return;
+        }
+
+        try
+        {
+            if (GetSystemService(InputMethodService) is Android.Views.InputMethods.InputMethodManager manager)
+            {
+                manager.HideSoftInputFromWindow(focused.WindowToken, Android.Views.InputMethods.HideSoftInputFlags.None);
+            }
+            else
+            {
+                AutomatonDebug.LogError("ChatDirectorActivity.DismissKeyboard: no input method manager");
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ChatDirectorActivity.DismissKeyboard: {ex.Message}");
+        }
+
+        _composer?.ClearFocus();
+        _root?.RequestFocus();
+
+        AutomatonDebug.Log("ChatDirectorActivity.DismissKeyboard: Exit");
+    }
+
     private void SetDictationHint(string text)
     {
         if (_dictationHint == null)
@@ -638,37 +1253,107 @@ public class ChatDirectorActivity : Activity
         _dictationHint.Text = text ?? string.Empty;
     }
 
-    private void AppendTranscript(string who, string text)
+    private void AppendTranscript(string who, string text, Color accent)
     {
         if (_transcriptAdapter == null || string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
-        _transcript.Add($"{who}: {text}");
-
-        if (_transcript.Count <= TranscriptLimit)
+        _transcriptAdapter.Add(new TranscriptEntry
         {
-            _transcriptAdapter.Add(_transcript[^1]);
-        }
-        else
-        {
-            // A phone left running for a day should not grow an unbounded list. Trimming
-            // is rare enough that rebuilding the adapter's contents is cheaper than
-            // keeping a second removal path correct.
-            while (_transcript.Count > TranscriptLimit)
-            {
-                _transcript.RemoveAt(0);
-            }
+            Who = who,
+            Text = text,
+            Accent = accent
+        });
 
-            _transcriptAdapter.Clear();
-            foreach (var line in _transcript)
-            {
-                _transcriptAdapter.Add(line);
-            }
+        _transcriptCount++;
+
+        // A phone left running for a day should not grow an unbounded list.
+        if (_transcriptCount > TranscriptLimit)
+        {
+            _transcriptAdapter.TrimTo(TranscriptLimit);
+            _transcriptCount = TranscriptLimit;
         }
 
         _transcriptAdapter.NotifyDataSetChanged();
-        _transcriptList?.SmoothScrollToPosition(_transcript.Count - 1);
+        _transcriptList?.SmoothScrollToPosition(_transcriptCount - 1);
+    }
+
+    /// <summary>
+    /// A handler callback that can be removed again.
+    ///
+    /// <c>Handler.PostDelayed(Action, long)</c> wraps the delegate in a fresh Java object
+    /// each call, so the matching <c>RemoveCallbacks</c> has nothing to match and the
+    /// countdown could never be cancelled. Holding one runnable and posting that fixes it.
+    /// </summary>
+    private sealed class RunnableAction : Java.Lang.Object, Java.Lang.IRunnable
+    {
+        private readonly Action _action;
+
+        public RunnableAction(Action action)
+        {
+            _action = action ?? throw new ArgumentNullException(nameof(action));
+        }
+
+        public void Run()
+        {
+            _action();
+        }
+    }
+
+    /// <summary>
+    /// The device picker, in the app's colours.
+    ///
+    /// The stock spinner rows take their colour from the framework's own layouts, which
+    /// on this theme come out as dark text on a dark sheet.
+    /// </summary>
+    private sealed class NeonSpinnerAdapter : ArrayAdapter<string>
+    {
+        private readonly Context _context;
+
+        public NeonSpinnerAdapter(Context context)
+            : base(context, Android.Resource.Layout.SimpleSpinnerItem, new List<string>())
+        {
+            _context = context ?? throw new ArgumentNullException(nameof(context));
+        }
+
+        public override View GetView(int position, View? convertView, ViewGroup parent)
+        {
+            var view = base.GetView(position, convertView, parent);
+            Paint(view, NeonTheme.Ink, dropDown: false);
+            return view;
+        }
+
+        public override View GetDropDownView(int position, View? convertView, ViewGroup? parent)
+        {
+            var view = base.GetDropDownView(position, convertView, parent);
+            Paint(view, NeonTheme.Cyan, dropDown: true);
+            return view;
+        }
+
+        private void Paint(View? view, Color colour, bool dropDown)
+        {
+            if (view is not TextView text)
+            {
+                return;
+            }
+
+            text.SetTextColor(colour);
+            text.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+            text.TextSize = 14f;
+
+            if (!dropDown)
+            {
+                return;
+            }
+
+            text.SetBackgroundColor(NeonTheme.Panel);
+            text.SetPadding(
+                NeonTheme.Dip(_context, 14f),
+                NeonTheme.Dip(_context, 12f),
+                NeonTheme.Dip(_context, 14f),
+                NeonTheme.Dip(_context, 12f));
+        }
     }
 }

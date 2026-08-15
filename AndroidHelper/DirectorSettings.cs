@@ -23,6 +23,20 @@ public sealed class DirectorSettings
     private const string KeyDeviceId = "device_id";
     private const string KeyTargetDeviceId = "target_device_id";
     private const string KeyVerboseLogging = "verbose_logging";
+    private const string KeyAutoSendEnabled = "auto_send_enabled";
+    private const string KeyAutoSendPauseMs = "auto_send_pause_ms";
+
+    /// <summary>How long a silence has to last before the composed message goes by itself.</summary>
+    public const int AutoSendPauseDefaultMs = 2500;
+
+    /// <summary>
+    /// Below this the timer fires between two dictated phrases and sends half a sentence;
+    /// there is no useful value under a second.
+    /// </summary>
+    public const int AutoSendPauseMinimumMs = 1000;
+
+    /// <summary>Above this it is not an auto-send, it is a forgotten message.</summary>
+    public const int AutoSendPauseMaximumMs = 60000;
 
     private readonly ISharedPreferences _preferences;
 
@@ -57,7 +71,7 @@ public sealed class DirectorSettings
         {
             var editor = _preferences.Edit();
             editor?.PutInt(KeyPort, value);
-            editor?.Apply();
+            Commit(editor);
         }
     }
 
@@ -94,6 +108,46 @@ public sealed class DirectorSettings
         set => Put(KeyTargetDeviceId, value ?? string.Empty);
     }
 
+    /// <summary>
+    /// Whether a pause in the composing sends the message by itself.
+    ///
+    /// Off by default. Sending is the one irreversible thing this app does, and a timer
+    /// that does it without being asked is not something to opt a new install into.
+    /// </summary>
+    public bool AutoSendEnabled
+    {
+        get => _preferences.GetBoolean(KeyAutoSendEnabled, false);
+        set
+        {
+            var editor = _preferences.Edit();
+            editor?.PutBoolean(KeyAutoSendEnabled, value);
+            Commit(editor);
+            AutomatonDebug.LogInfo($"DirectorSettings.AutoSendEnabled: set to {value}");
+        }
+    }
+
+    /// <summary>
+    /// The silence that counts as "finished talking", in milliseconds. Always returned
+    /// inside the supported range, so a value written by an older build - or by hand -
+    /// cannot produce a timer that fires instantly or never.
+    /// </summary>
+    public int AutoSendPauseMs
+    {
+        get
+        {
+            var stored = _preferences.GetInt(KeyAutoSendPauseMs, AutoSendPauseDefaultMs);
+            return Math.Clamp(stored, AutoSendPauseMinimumMs, AutoSendPauseMaximumMs);
+        }
+        set
+        {
+            var clamped = Math.Clamp(value, AutoSendPauseMinimumMs, AutoSendPauseMaximumMs);
+            var editor = _preferences.Edit();
+            editor?.PutInt(KeyAutoSendPauseMs, clamped);
+            Commit(editor);
+            AutomatonDebug.LogInfo($"DirectorSettings.AutoSendPauseMs: set to {clamped} (asked for {value})");
+        }
+    }
+
     public bool VerboseLogging
     {
         get => _preferences.GetBoolean(KeyVerboseLogging, false);
@@ -101,7 +155,7 @@ public sealed class DirectorSettings
         {
             var editor = _preferences.Edit();
             editor?.PutBoolean(KeyVerboseLogging, value);
-            editor?.Apply();
+            Commit(editor);
             AutomatonDebug.VerboseEnabled = value;
         }
     }
@@ -138,6 +192,29 @@ public sealed class DirectorSettings
         }
 
         editor.PutString(key, value);
-        editor.Apply();
+        Commit(editor);
+    }
+
+    /// <summary>
+    /// Writes the edit out before returning.
+    ///
+    /// Deliberately not <c>Apply</c>. Apply queues the write to a background thread, and
+    /// a process killed before that thread runs loses the change - which is exactly what
+    /// happens to a phone app that is swiped away or reclaimed moments after a toggle was
+    /// pressed. These are a handful of values written when a human presses something, so
+    /// the synchronous cost is irrelevant and the guarantee is worth having.
+    /// </summary>
+    private static void Commit(ISharedPreferencesEditor? editor)
+    {
+        if (editor == null)
+        {
+            AutomatonDebug.LogError("DirectorSettings.Commit: editor is null");
+            return;
+        }
+
+        if (!editor.Commit())
+        {
+            AutomatonDebug.LogError("DirectorSettings.Commit: the write was refused");
+        }
     }
 }

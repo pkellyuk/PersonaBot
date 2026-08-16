@@ -886,7 +886,7 @@ public class Application
                     chatConsole.AddErrorMessage($"Error executing tool: {ex.Message}");
                     UpdateContextUsageIndicator(chatConsole, context);
                 },
-                OnMaxRoundTripsReached = () => chatConsole.AddSystemMessage("Stopped after reaching the tool round-trip limit.")
+                OnTurnIncomplete = reason => chatConsole.AddSystemMessage(reason)
             },
             context.CancellationToken);
     }

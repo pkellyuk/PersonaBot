@@ -43,7 +43,10 @@ public sealed class RemoteConversationService : IRemoteConversationService
         Automaton.AI.Interfaces.IProviderFactory providerFactory,
         AppConfig appConfig,
         LlmConfig llmConfig,
-        int maxToolRoundTripsPerUserMessage = 64,
+        // Matches every other agent loop in the app (ChatFlow, Queue, AutomatonPrompt,
+        // CLI). The old default of 64 silently ended long autonomous tasks mid-way —
+        // the Director still passes its own deliberately small budget.
+        int maxToolRoundTripsPerUserMessage = 8000,
         bool enforceToolUseGrounding = true,
         Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas = null)
     {
@@ -230,6 +233,13 @@ public sealed class RemoteConversationService : IRemoteConversationService
                             ToolName = toolCall.Tool,
                             ErrorMessage = ex.Message
                         }),
+                    OnTurnIncomplete = reason =>
+                        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                        {
+                            Kind = "turn_incomplete",
+                            ErrorMessage = reason
+                        }),
+
                     OnStreamingLoopAborted = (_, diagnosis) =>
                         // The partial message is kept and already finalized, so
                         // unlike a rejection there is no placeholder to clean up.
@@ -501,25 +511,42 @@ public sealed class RemoteConversationService : IRemoteConversationService
             TriggerTokens = triggerTokens
         });
 
-        var result = await CompressionSupport.CompressAsync(
-            context,
-            modelSelection.CompressionSettings,
-            force: false,
-            buildFallbackSummary: (messages, settings, estTokens, trigTokens) =>
-                BuildFallbackSummary(messages, settings, estTokens, trigTokens) ?? string.Empty,
-            buildSummaryAsync: async (messages, settings, estTokens, trigTokens, token) =>
-                await GenerateSummaryAsync(messages, settings, estTokens, trigTokens, modelSelection, token),
-            cancellationToken).ConfigureAwait(false);
-
-        if (result.Applied)
+        // `compaction_started` is what raises the client's "Compacting Context"
+        // overlay, and `compaction_completed` is the only thing that dismisses it.
+        // Compression can legitimately decline to do anything (nothing compressible
+        // left, empty summary) or throw, so the completion event must be emitted on
+        // every exit path — otherwise the overlay spins forever, and with the goal
+        // scheduler injecting a fresh prompt every second it is re-raised on every
+        // turn and the chat looks permanently stuck in compaction.
+        var triggerTokensAtCompletion = triggerTokens;
+        try
         {
-            AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: Compression applied, new token count ~{result.EstimatedTokens}");
+            var result = await CompressionSupport.CompressAsync(
+                context,
+                modelSelection.CompressionSettings,
+                force: false,
+                buildFallbackSummary: (messages, settings, estTokens, trigTokens) =>
+                    BuildFallbackSummary(messages, settings, estTokens, trigTokens) ?? string.Empty,
+                buildSummaryAsync: async (messages, settings, estTokens, trigTokens, token) =>
+                    await GenerateSummaryAsync(messages, settings, estTokens, trigTokens, modelSelection, token),
+                cancellationToken).ConfigureAwait(false);
+
+            triggerTokensAtCompletion = result.TriggerTokens;
+            AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: applied={result.Applied}");
+        }
+        finally
+        {
+            // Re-estimate rather than trusting the result: CompressionOperationResult
+            // reports the *pre*-compression estimate, so using it here made the
+            // dialog's "tokens after" row echo the "tokens before" row.
+            var finalTokens = CompressionSupport.EstimateTokens(context.Messages);
+            AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: completing with finalTokens={finalTokens}");
             onStreamEvent?.Invoke(new RemoteConversationStreamEvent
             {
                 Kind = "compaction_completed",
                 EstimatedTokens = estimatedTokens,
-                FinalTokens = result.EstimatedTokens,
-                TriggerTokens = result.TriggerTokens,
+                FinalTokens = finalTokens,
+                TriggerTokens = triggerTokensAtCompletion,
                 LimitTokens = modelSelection.CompressionSettings.ContextLimitTokens
             });
         }

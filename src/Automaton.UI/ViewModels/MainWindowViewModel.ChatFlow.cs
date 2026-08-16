@@ -331,7 +331,13 @@ public partial class MainWindowViewModel
                 BeginCompactionNotificationDialog();
                 var compaction = await CompactContextToFitIfNeededAsync(toolContext, cancellationToken: token);
                 if (!compaction.Applied)
+                {
+                    // Nothing was compacted, so no completion dialog will follow —
+                    // close the spinner instead of leaving it up for the rest of
+                    // the turn (every other caller of Begin… does the same).
+                    Avalonia.Threading.Dispatcher.UIThread.Post(CloseCompactionNotification);
                     return;
+                }
 
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
@@ -466,12 +472,12 @@ public partial class MainWindowViewModel
                 });
             },
 
-            OnMaxRoundTripsReached = () =>
+            OnTurnIncomplete = reason =>
             {
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
-                    AutomatonDebug.Log($"[UIUPDATE] Appending max round trips message");
-                    session.Messages.Add(ChatMessage.SystemMessage("Stopped after reaching the tool round-trip limit."));
+                    AutomatonDebug.Log($"[UIUPDATE] Appending incomplete-turn message: {reason}");
+                    session.Messages.Add(ChatMessage.SystemMessage(reason));
                     if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                         OnRequestScrollToBottom();
                 });

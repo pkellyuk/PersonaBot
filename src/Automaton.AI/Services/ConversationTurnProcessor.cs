@@ -133,6 +133,7 @@ public sealed class ConversationTurnProcessor
             if (response == null)
             {
                 AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: Response is null, breaking");
+                hooks.OnTurnIncomplete?.Invoke("The provider returned no response, so the turn stopped early.");
                 break;
             }
 
@@ -270,7 +271,9 @@ public sealed class ConversationTurnProcessor
 
             if (roundTrip == hooks.MaxToolRoundTripsPerUserMessage - 1)
             {
-                hooks.OnMaxRoundTripsReached?.Invoke();
+                hooks.OnTurnIncomplete?.Invoke(
+                    $"Stopped after reaching the tool round-trip limit ({hooks.MaxToolRoundTripsPerUserMessage}) for this message. " +
+                    "The task is unfinished — send \"continue\" to carry on.");
             }
 
             hooks.AfterAssistantResponse?.Invoke(response);
@@ -589,5 +592,12 @@ public sealed class ConversationTurnProcessorHooks
     public Action<ToolCallRequest, Exception>? OnToolCallFailed { get; set; }
     public Func<ToolResult, ToolResult>? TransformToolResultForContext { get; set; }
     public Func<Exception, string>? CreateToolErrorContent { get; set; }
-    public Action? OnMaxRoundTripsReached { get; set; }
+
+    /// <summary>
+    /// Raised when the turn ends without the model actually finishing — the
+    /// round-trip budget ran out, or the provider handed back nothing. Both
+    /// paths otherwise fall out of the loop in silence, which is what makes a
+    /// long task look like it "just stopped for no reason".
+    /// </summary>
+    public Action<string>? OnTurnIncomplete { get; set; }
 }

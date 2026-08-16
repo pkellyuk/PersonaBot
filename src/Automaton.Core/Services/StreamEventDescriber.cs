@@ -31,6 +31,7 @@ public static class StreamEventDescriber
             "tool_call_failed" => $"{tool} failed",
             "assistant_response_rejected" => "Response rejected",
             "streaming_loop_aborted" => "Stopped a looping response",
+            "turn_incomplete" => "Turn ended early",
             "compaction_started" => "Compacting context…",
             "compaction_completed" => "Context compacted",
             _ => Working

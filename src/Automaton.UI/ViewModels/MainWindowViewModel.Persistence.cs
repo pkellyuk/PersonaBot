@@ -243,6 +243,13 @@ public partial class MainWindowViewModel
                 }
                 break;
 
+            case "turn_incomplete":
+                session.Messages.Add(ChatMessage.SystemMessage(
+                    string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                        ? "The turn ended before the task was finished."
+                        : streamEvent.ErrorMessage));
+                break;
+
             case "streaming_loop_aborted":
                 // The partial message stays — it shows what the model was stuck
                 // on. This just explains why it stops mid-thought.

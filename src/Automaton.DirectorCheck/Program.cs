@@ -1,6 +1,7 @@
 using Automaton.AI.Director;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
+using Automaton.Core.Services;
 using System.Text.Json;
 
 namespace Automaton.DirectorCheck;
@@ -18,10 +19,12 @@ internal static class Program
         CheckFailedWorker(failures);
         await CheckDirectorToolAccessAsync(failures);
         CheckDirectorToolAccessConfig(failures);
+        CheckWorkerActivityTracker(failures);
+        CheckProactivePrompt(failures);
 
         if (failures.Count == 0)
         {
-            Console.WriteLine("PASS: Director monitoring and tool-access checks passed.");
+            Console.WriteLine("PASS: Director monitoring, proactivity, and tool-access checks passed.");
             return 0;
         }
 
@@ -132,14 +135,15 @@ internal static class Program
 
         var restricted = new DirectorToolRegistry(shared);
         await restricted.RegisterAsync(new StubTool("queue_goal"));
-        ExpectSet(await restricted.GetToolIdsAsync(), ["queue_goal"], "restricted ids", failures);
+        await restricted.RegisterAsync(new StubTool("say"));
+        ExpectSet(await restricted.GetToolIdsAsync(), ["queue_goal", "say"], "restricted ids", failures);
         if (await restricted.GetToolAsync("shell") != null)
         {
             failures.Add("restricted lookup: shared shell tool was visible");
         }
         ExpectSet(
             (await restricted.GetToolDefinitionsAsync(new AgentModel())).Select(definition => definition.Id),
-            ["queue_goal"],
+            ["queue_goal", "say"],
             "restricted definitions",
             failures);
 
@@ -154,6 +158,44 @@ internal static class Program
             (await full.GetToolDefinitionsAsync(new AgentModel())).Select(definition => definition.Id),
             ["queue_goal", "shell"],
             "full definitions",
+            failures);
+    }
+
+    private static void CheckWorkerActivityTracker(List<string> failures)
+    {
+        var now = new DateTimeOffset(2026, 8, 16, 12, 0, 0, TimeSpan.Zero);
+        var tracker = new WorkerActivityTracker(() => now);
+
+        now = now.AddMinutes(2);
+        if (!tracker.TryClaimInactive(TimeSpan.FromMinutes(2), out _))
+        {
+            failures.Add("inactivity tracker did not flag a worker at the threshold");
+        }
+
+        if (tracker.TryClaimInactive(TimeSpan.FromMinutes(2), out _))
+        {
+            failures.Add("inactivity tracker repeated an alert without new activity");
+        }
+
+        tracker.RecordActivity();
+        now = now.AddMinutes(2);
+        if (!tracker.TryClaimInactive(TimeSpan.FromMinutes(2), out _))
+        {
+            failures.Add("inactivity tracker did not rearm after worker activity");
+        }
+    }
+
+    private static void CheckProactivePrompt(List<string> failures)
+    {
+        ExpectContains(
+            DirectorConversationService.SystemPrompt,
+            "Treat inactivity notices as a reason to call monitor_worker",
+            "proactive inactivity prompt",
+            failures);
+        ExpectContains(
+            DirectorConversationService.SystemPrompt,
+            "follow up instead of silently waiting",
+            "proactive follow-up prompt",
             failures);
     }
 

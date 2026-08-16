@@ -812,10 +812,12 @@ public sealed class WorkerOutcomeTool : DirectorToolBase
 public sealed class AnswerWorkerTool : DirectorToolBase
 {
     private readonly DirectorGoalService _goals;
+    private readonly VoiceDirectorService _director;
 
-    public AnswerWorkerTool(DirectorGoalService goals)
+    public AnswerWorkerTool(DirectorGoalService goals, VoiceDirectorService director)
     {
         _goals = goals ?? throw new ArgumentNullException(nameof(goals));
+        _director = director ?? throw new ArgumentNullException(nameof(director));
     }
 
     public override string Id => "answer_worker";
@@ -860,7 +862,10 @@ public sealed class AnswerWorkerTool : DirectorToolBase
         }
 
         await _goals.RecordAnswerAsync(goalId, answer).ConfigureAwait(false);
-        return $"Answer recorded for \"{goal.Title}\". It is back in the queue and will pick that up when it restarts.";
+        var restarted = await _director.StartGoalAsync(goalId).ConfigureAwait(false);
+        return restarted != null
+            ? $"Answer recorded for \"{goal.Title}\" and its worker restarted."
+            : $"Answer recorded for \"{goal.Title}\". It is queued and will restart when a worker slot is free.";
     }
 }
 

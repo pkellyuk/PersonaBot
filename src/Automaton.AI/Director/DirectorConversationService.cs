@@ -163,6 +163,7 @@ public sealed class DirectorConversationService
         // from background threads and are ignored unless notifications are on.
         _director.WorkerBlocked += OnWorkerBlocked;
         _director.WorkerFinished += OnWorkerFinished;
+        _director.WorkerInactive += OnWorkerInactive;
 
         var registry = BuildToolRegistry();
 
@@ -644,6 +645,20 @@ public sealed class DirectorConversationService
             "and concise, then say what is next if anything is queued.");
     }
 
+    private void OnWorkerInactive(DirectorGoal goal, TimeSpan inactiveFor)
+    {
+        if (goal == null)
+        {
+            return;
+        }
+
+        Notify(
+            $"The worker on \"{goal.Title}\" has produced no visible stream or tool activity for " +
+            $"{Math.Max(1, (int)inactiveFor.TotalMinutes)} minute(s). This is an attention event, not proof of failure. " +
+            $"Use monitor_worker with goal id {goal.Id} now. Report the evidence honestly and decide whether to keep " +
+            "waiting or ask the human about stopping/retrying; do not silently ignore the inactive worker.");
+    }
+
     /// <summary>
     /// Builds the Director's worker-orchestration registry. Shared execution tools are
     /// included only through the explicit top-level compatibility opt-in; this does
@@ -665,7 +680,7 @@ public sealed class DirectorConversationService
             new WorkerStatusTool(_goals, _director),
             new MonitorWorkerTool(_goals),
             new WorkerOutcomeTool(_goals),
-            new AnswerWorkerTool(_goals),
+            new AnswerWorkerTool(_goals, _director),
             new SayTool(text => DirectorSaid?.Invoke(text))
         };
 
@@ -962,7 +977,8 @@ public sealed class DirectorConversationService
         "yourself. Turn the human's request into a clear worker goal, queue and start it, then remain available to " +
         "the human while the worker runs. Reuse an equivalent active goal instead of creating duplicate work.\n\n" +
 
-        "Monitor live worker progress when useful, guide priorities with the worker-management tools, relay questions " +
+        "Actively monitor live worker progress. Treat inactivity notices as a reason to call monitor_worker, assess " +
+        "the evidence, and follow up instead of silently waiting. Guide priorities with the worker-management tools, relay questions " +
         "from blocked workers in your own words, and pass the human's answer back with answer_worker. When work " +
         "finishes, read worker_outcome and report the useful result, not merely that a report exists. Never invent " +
         "progress or results.\n\n" +

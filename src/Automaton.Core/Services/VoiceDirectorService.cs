@@ -34,6 +34,7 @@ public sealed class VoiceDirectorService
 
     /// <summary>Cancellation for each running goal, keyed by goal id. Also the single-flight set.</summary>
     private readonly Dictionary<string, CancellationTokenSource> _running = new(StringComparer.OrdinalIgnoreCase);
+    private int _stopAllRequested;
 
     /// <summary>
     /// How many goals may run at once. Two is enough to keep things moving without
@@ -68,6 +69,15 @@ public sealed class VoiceDirectorService
     /// Fired from a background thread.
     /// </summary>
     public event Action<DirectorGoal>? WorkerFinished;
+
+    /// <summary>
+    /// Raised once when a running worker produces no stream or tool activity for the
+    /// configured interval. A later activity report rearms the notification.
+    /// </summary>
+    public event Action<DirectorGoal, TimeSpan>? WorkerInactive;
+
+    /// <summary>How long a silent running worker may go before the Director checks it.</summary>
+    public TimeSpan WorkerInactivityThreshold { get; set; } = TimeSpan.FromMinutes(2);
 
     public VoiceDirectorService(DirectorGoalService goals, IRemoteConversationService? conversations)
     {
@@ -265,6 +275,7 @@ public sealed class VoiceDirectorService
     public void StopAll()
     {
         AutomatonDebug.Log("VoiceDirectorService.StopAll: Entry");
+        Interlocked.Exchange(ref _stopAllRequested, 1);
 
         List<string> ids;
         lock (_lock)
@@ -291,8 +302,10 @@ public sealed class VoiceDirectorService
         // Coalesce repeated statuses: text deltas fire per token, and the roster only
         // ever shows the latest line.
         string? lastStatus = null;
+        var activity = new WorkerActivityTracker(() => DateTimeOffset.UtcNow);
         void Report(string status)
         {
+            activity.RecordActivity();
             if (status == lastStatus)
             {
                 return;
@@ -301,6 +314,9 @@ public sealed class VoiceDirectorService
             lastStatus = status;
             ReportStatus(goal.Id, status);
         }
+
+        using var inactivityCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+        var inactivityTask = WatchForInactivityAsync(goal.Id, activity, inactivityCts.Token);
 
         try
         {
@@ -386,7 +402,69 @@ public sealed class VoiceDirectorService
         }
         finally
         {
+            inactivityCts.Cancel();
+            try
+            {
+                await inactivityTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Normal worker completion stops its watchdog.
+            }
+
             ReleaseSlot(goal.Id);
+            if (Volatile.Read(ref _stopAllRequested) == 0)
+            {
+                try
+                {
+                    await FillAvailableSlotsAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"VoiceDirectorService: could not advance the queue - {ex.Message}");
+                }
+            }
+        }
+    }
+
+    private async Task WatchForInactivityAsync(
+        string goalId,
+        WorkerActivityTracker activity,
+        CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var threshold = WorkerInactivityThreshold <= TimeSpan.Zero
+                ? TimeSpan.FromMinutes(2)
+                : WorkerInactivityThreshold;
+            var pollInterval = threshold < TimeSpan.FromSeconds(30)
+                ? threshold
+                : TimeSpan.FromSeconds(30);
+
+            await Task.Delay(pollInterval, cancellationToken).ConfigureAwait(false);
+            if (!activity.TryClaimInactive(threshold, out var inactiveFor))
+            {
+                continue;
+            }
+
+            var current = await _goals.GetAsync(goalId).ConfigureAwait(false);
+            if (current?.Status == DirectorGoalStatus.Running)
+            {
+                WorkerInactive?.Invoke(current, inactiveFor);
+            }
+        }
+    }
+
+    /// <summary>Fills newly free slots from the queue without waiting for another human turn.</summary>
+    private async Task FillAvailableSlotsAsync()
+    {
+        while (HasFreeSlot)
+        {
+            var started = await DispatchNextAsync().ConfigureAwait(false);
+            if (started == null)
+            {
+                return;
+            }
         }
     }
 
@@ -559,5 +637,44 @@ public sealed class VoiceDirectorService
         }
 
         return null;
+    }
+}
+
+/// <summary>Thread-safe inactivity edge detector used by worker watchdogs.</summary>
+internal sealed class WorkerActivityTracker
+{
+    private readonly Func<DateTimeOffset> _now;
+    private readonly object _lock = new();
+    private DateTimeOffset _lastActivity;
+    private bool _alerted;
+
+    public WorkerActivityTracker(Func<DateTimeOffset> now)
+    {
+        _now = now ?? throw new ArgumentNullException(nameof(now));
+        _lastActivity = _now();
+    }
+
+    public void RecordActivity()
+    {
+        lock (_lock)
+        {
+            _lastActivity = _now();
+            _alerted = false;
+        }
+    }
+
+    public bool TryClaimInactive(TimeSpan threshold, out TimeSpan inactiveFor)
+    {
+        lock (_lock)
+        {
+            inactiveFor = _now() - _lastActivity;
+            if (_alerted || inactiveFor < threshold)
+            {
+                return false;
+            }
+
+            _alerted = true;
+            return true;
+        }
     }
 }

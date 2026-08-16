@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Automaton.UI" />
+    <InternalsVisibleTo Include="Automaton.DirectorCheck" />
   </ItemGroup>
 
 

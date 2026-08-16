@@ -16,8 +16,20 @@ public sealed partial class DirectorGame
     private const int StatusHeight = 30;
     private const int TargetRowHeight = 34;
     private const int ComposerHeight = 104;
-    private const int ControlRowHeight = 46;
+
+    /// <summary>Tall enough for the talk button plus its halo and the status line beneath.</summary>
+    private const int ControlRowHeight = 150;
+
     private const int ButtonHeight = 30;
+
+    /// <summary>Radius of the hold-to-talk button when there is room for it.</summary>
+    private const float TalkButtonRadius = 52f;
+
+    /// <summary>Space kept clear around the talk button so its halo is not clipped.</summary>
+    private const float HaloMargin = 22f;
+
+    /// <summary>How long the press ring takes to run outward, in milliseconds.</summary>
+    private const double RippleDurationMs = 520;
 
     /// <summary>Gap between the speaker label and the timestamp beside it.</summary>
     private const int GutterGap = 12;
@@ -389,38 +401,139 @@ public sealed partial class DirectorGame
         renderer.FillRectangle(new Rectangle((int)position.X + 1, (int)position.Y, 2, (int)lineHeight), Theme.Cyan);
     }
 
+    /// <summary>
+    /// The round controls: Clear and Send flanking a large hold-to-talk button, as on the
+    /// phone. Laid out from the centre outward so the talk button stays put when the
+    /// window is resized - it is the one the hand goes to without looking.
+    /// </summary>
     private void DrawControlRow(TextRenderer renderer, Rectangle bounds)
     {
         renderer.FillRectangle(bounds, Theme.Panel);
         renderer.FillRectangle(new Rectangle(bounds.X, bounds.Y, bounds.Width, 1), Theme.Divider);
 
-        var buttonY = bounds.Y + (bounds.Height - ButtonHeight) / 2;
-        var x = Padding;
+        var centreY = bounds.Y + bounds.Height / 2f;
+        var centreX = bounds.X + bounds.Width / 2f;
 
-        var talkLabel = _isRecording ? "● Recording" : $"Hold {PushToTalkKey} · Talk";
-        _talkButtonBounds = DrawButton(renderer, ref x, buttonY, talkLabel, _isRecording ? Theme.Alarm : Theme.Cyan, _isRecording);
+        // The talk button shrinks with a short window rather than overflowing the strip.
+        var talkRadius = MathF.Min(TalkButtonRadius, bounds.Height / 2f - HaloMargin);
 
-        _sendButtonBounds = DrawButton(renderer, ref x, buttonY, "Send", _attached ? Theme.Lime : Theme.Divider, false);
-        _clearButtonBounds = DrawButton(renderer, ref x, buttonY, "Clear", Theme.TextDim, false);
+        // Sized to their captions rather than to a fraction of the talk button, so the
+        // words stay inside the rims whatever font the machine actually had installed.
+        var sideRadius = MathF.Max(
+            NeonCircleButton.RadiusForCaption(renderer, "CLEAR"),
+            NeonCircleButton.RadiusForCaption(renderer, "SEND"));
 
-        var autoAccent = _settings.AutoSendEnabled ? Theme.Lime : Theme.TextDim;
-        _autoSendButtonBounds = DrawButton(
+        sideRadius = MathF.Min(sideRadius, talkRadius * 0.8f);
+
+        // Clear of the talk button's halo, which reaches to 1.34 of its radius. A gap
+        // matched exactly to that put the side rims on the glow's edge and made the three
+        // buttons read as one joined shape.
+        var gap = talkRadius * 0.46f;
+
+        _talkButton = new NeonCircleButton(new Vector2(centreX, centreY), talkRadius);
+        _clearButton = new NeonCircleButton(new Vector2(centreX - talkRadius - gap - sideRadius, centreY), sideRadius);
+        _sendButton = new NeonCircleButton(new Vector2(centreX + talkRadius + gap + sideRadius, centreY), sideRadius);
+
+        DrawTalkButton(renderer);
+
+        _clearButton.Draw(
             renderer,
-            ref x,
-            buttonY,
-            _settings.AutoSendEnabled ? "Auto ▸ on" : "Auto ▸ off",
-            autoAccent,
-            false);
+            Theme.TextDim,
+            Theme.Violet,
+            "CLEAR",
+            subCaption: null,
+            glow: 0.18f,
+            pressed: _clearButtonHeld,
+            enabled: !_composer.IsEmpty);
 
+        // Send is lit only when there is somewhere to send to and something to send, so
+        // the button itself answers "why did nothing happen".
+        var canSend = _attached && !_composer.IsEmpty;
+        _sendButton.Draw(
+            renderer,
+            canSend ? Theme.Lime : Theme.TextDim,
+            Theme.Cyan,
+            "SEND",
+            subCaption: null,
+            glow: canSend ? 0.45f : 0.15f,
+            pressed: _sendButtonHeld,
+            enabled: canSend);
+
+        DrawControlStatus(renderer, bounds, centreX, talkRadius);
+    }
+
+    private void DrawTalkButton(TextRenderer renderer)
+    {
+        var accent = _isRecording ? Theme.Cyan : Theme.Magenta;
+        var counter = _isRecording ? Theme.Magenta : Theme.Violet;
+
+        // Breathing while recording, steady otherwise - the same tell the phone gives.
+        var glow = _isRecording
+            ? 0.25f + 0.75f * (0.5f + 0.5f * MathF.Sin((float)(_elapsedMs / 760.0 * Math.PI)))
+            : 0.35f;
+
+        var ripple = _rippleStartMs < 0
+            ? -1f
+            : (float)((_elapsedMs - _rippleStartMs) / RippleDurationMs);
+
+        _talkButton.Draw(
+            renderer,
+            accent,
+            counter,
+            _isRecording ? "REC" : "HOLD",
+            _isRecording ? "RELEASE" : "TO TALK",
+            glow,
+            ripple,
+            pressed: _isRecording);
+    }
+
+    /// <summary>
+    /// The auto-send line under the cluster, and the auto-send toggle beside it. The
+    /// toggle stays rectangular: it is a setting, not an action, and making it a third
+    /// circle would give it the weight of one.
+    /// </summary>
+    private void DrawControlStatus(TextRenderer renderer, Rectangle bounds, float centreX, float talkRadius)
+    {
         var statusLine = string.IsNullOrEmpty(_autoSendLine)
-            ? (_settings.AutoSendEnabled ? $"Armed · pause {DirectorAutoSend.FormatSeconds(_settings.AutoSendPauseMs)}" : "Hold to talk, then press Send.")
+            ? (_settings.AutoSendEnabled
+                ? $"Armed · pause {DirectorAutoSend.FormatSeconds(_settings.AutoSendPauseMs)}"
+                : $"Hold {PushToTalkKey} or the button to talk. Enter sends.")
             : _autoSendLine;
 
-        renderer.DrawText(
+        renderer.DrawTextCentred(
             renderer.Body,
             statusLine,
-            new Vector2(x + 8, bounds.Y + (bounds.Height - renderer.Body.LineHeight) / 2f),
-            Theme.TextDim);
+            centreX,
+            bounds.Bottom - renderer.Body.LineHeight - 6,
+            _isRecording ? Theme.Cyan : Theme.TextDim);
+
+        var autoLabel = _settings.AutoSendEnabled ? "Auto ▸ on" : "Auto ▸ off";
+        var autoAccent = _settings.AutoSendEnabled ? Theme.Lime : Theme.TextDim;
+        var autoWidth = (int)renderer.Body.MeasureWidth(autoLabel) + 26;
+
+        _autoSendButtonBounds = new Rectangle(
+            bounds.Right - Padding - autoWidth,
+            bounds.Y + (bounds.Height - ButtonHeight) / 2,
+            autoWidth,
+            ButtonHeight);
+
+        renderer.FillRectangle(_autoSendButtonBounds, Theme.PanelRaised);
+        renderer.DrawRectangleOutline(_autoSendButtonBounds, autoAccent);
+        renderer.DrawText(
+            renderer.Body,
+            autoLabel,
+            new Vector2(_autoSendButtonBounds.X + 13, _autoSendButtonBounds.Y + (ButtonHeight - renderer.Body.LineHeight) / 2f),
+            autoAccent);
+
+        // The dictation hint sits opposite the toggle, so neither crowds the cluster.
+        if (!string.IsNullOrEmpty(_dictationHint))
+        {
+            renderer.DrawText(
+                renderer.Body,
+                _dictationHint,
+                new Vector2(bounds.X + Padding, bounds.Y + (bounds.Height - renderer.Body.LineHeight) / 2f),
+                _pendingDictations > 0 ? Theme.Amber : Theme.TextDim);
+        }
     }
 
     private Rectangle DrawButton(TextRenderer renderer, ref int x, int y, string label, Color accent, bool filled)

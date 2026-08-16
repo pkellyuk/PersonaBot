@@ -1,5 +1,6 @@
 using Automaton.Core.Services;
 using Automaton.Core.Voice;
+using Automaton.WindowsDirector.Rendering;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
 
@@ -27,13 +28,25 @@ public sealed partial class DirectorGame
 
     private float _transcriptContentHeight;
     private Rectangle _transcriptBounds;
-    private Rectangle _talkButtonBounds;
-    private Rectangle _sendButtonBounds;
-    private Rectangle _clearButtonBounds;
     private Rectangle _autoSendButtonBounds;
     private Rectangle _targetButtonBounds;
 
+    /// <summary>
+    /// The round controls, positioned by the draw pass.
+    ///
+    /// Layout lives with drawing rather than being computed twice, so the circle the user
+    /// sees and the circle that is hit-tested cannot drift apart.
+    /// </summary>
+    private NeonCircleButton _talkButton;
+    private NeonCircleButton _clearButton;
+    private NeonCircleButton _sendButton;
+
     private bool _talkButtonHeld;
+    private bool _clearButtonHeld;
+    private bool _sendButtonHeld;
+
+    /// <summary>When the press ring started, or negative when none is running.</summary>
+    private double _rippleStartMs = -1;
 
     private void UpdateInput()
     {
@@ -155,15 +168,17 @@ public sealed partial class DirectorGame
     {
         var position = new Point(mouse.X, mouse.Y);
 
+        var pressedNow = mouse.LeftButton == ButtonState.Pressed &&
+                         _previousMouse.LeftButton == ButtonState.Released;
+        var releasedNow = mouse.LeftButton == ButtonState.Released;
+
         // The talk button is a hold, like the key, so press and release are separate.
-        if (mouse.LeftButton == ButtonState.Pressed &&
-            _previousMouse.LeftButton == ButtonState.Released &&
-            _talkButtonBounds.Contains(position))
+        if (pressedNow && _talkButton.Contains(position))
         {
             _talkButtonHeld = true;
             BeginRecording(fromWake: false);
         }
-        else if (mouse.LeftButton == ButtonState.Released && _talkButtonHeld)
+        else if (releasedNow && _talkButtonHeld)
         {
             _talkButtonHeld = false;
 
@@ -173,15 +188,36 @@ public sealed partial class DirectorGame
             }
         }
 
-        if (WasClicked(mouse, _sendButtonBounds))
+        // Clear and Send act on release rather than on press, so a press that lands on the
+        // wrong circle can be taken back by moving off it before letting go - which for
+        // Send is the difference between a stray click and a message the Director acts on.
+        if (pressedNow && _clearButton.Contains(position))
         {
-            Send("the send button");
+            _clearButtonHeld = true;
+        }
+        else if (releasedNow && _clearButtonHeld)
+        {
+            _clearButtonHeld = false;
+
+            if (_clearButton.Contains(position))
+            {
+                _composer.Clear();
+                TouchAutoSend();
+            }
         }
 
-        if (WasClicked(mouse, _clearButtonBounds))
+        if (pressedNow && _sendButton.Contains(position))
         {
-            _composer.Clear();
-            TouchAutoSend();
+            _sendButtonHeld = true;
+        }
+        else if (releasedNow && _sendButtonHeld)
+        {
+            _sendButtonHeld = false;
+
+            if (_sendButton.Contains(position))
+            {
+                Send("the send button");
+            }
         }
 
         if (WasClicked(mouse, _autoSendButtonBounds))
@@ -398,6 +434,11 @@ public sealed partial class DirectorGame
         _isRecording = true;
         _recordingFromWake = fromWake;
         _dictationHint = fromWake ? "Listening…" : "Listening — release to send.";
+
+        // Started here rather than on the click, so the ring only runs for a press that was
+        // actually accepted. A ripple on a refused press says the wrong thing.
+        _rippleStartMs = _elapsedMs;
+
         TouchAutoSend();
 
         AutomatonDebug.LogInfo("DirectorGame.BeginRecording: Exit - recording");

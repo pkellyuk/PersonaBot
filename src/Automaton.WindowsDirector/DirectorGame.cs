@@ -175,6 +175,13 @@ public sealed partial class DirectorGame : Game
         UpdateInput();
         UpdateAutoSend();
 
+        // Retiring the ripple keeps the draw pass from computing a fraction above one
+        // forever, and makes "is a ripple running" a single comparison.
+        if (_rippleStartMs >= 0 && _elapsedMs - _rippleStartMs > RippleDurationMs)
+        {
+            _rippleStartMs = -1;
+        }
+
         base.Update(gameTime);
     }
 

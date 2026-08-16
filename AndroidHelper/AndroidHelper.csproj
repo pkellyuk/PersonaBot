@@ -34,6 +34,7 @@
     <Compile Include="..\src\Automaton.Core\Services\Crc32.cs" Link="Protocol\Crc32.cs" />
     <Compile Include="..\src\Automaton.Core\Services\WavAudio.cs" Link="Protocol\WavAudio.cs" />
     <Compile Include="..\src\Automaton.Core\Services\Assertions.cs" Link="Protocol\Assertions.cs" />
+    <Compile Include="..\src\Automaton.Core\Voice\VoiceActivation.cs" Link="Voice\VoiceActivation.cs" />
   </ItemGroup>
 
   <ItemGroup>

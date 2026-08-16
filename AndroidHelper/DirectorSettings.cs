@@ -25,6 +25,7 @@ public sealed class DirectorSettings
     private const string KeyVerboseLogging = "verbose_logging";
     private const string KeyAutoSendEnabled = "auto_send_enabled";
     private const string KeyAutoSendPauseMs = "auto_send_pause_ms";
+    private const string KeyWakeWordEnabled = "wake_word_enabled";
 
     /// <summary>How long a silence has to last before the composed message goes by itself.</summary>
     public const int AutoSendPauseDefaultMs = 2500;
@@ -123,6 +124,22 @@ public sealed class DirectorSettings
             editor?.PutBoolean(KeyAutoSendEnabled, value);
             Commit(editor);
             AutomatonDebug.LogInfo($"DirectorSettings.AutoSendEnabled: set to {value}");
+        }
+    }
+
+    /// <summary>
+    /// Whether the foreground Director screen listens for the local wake phrase.
+    /// Off by default because it keeps the microphone active while the screen is open.
+    /// </summary>
+    public bool WakeWordEnabled
+    {
+        get => _preferences.GetBoolean(KeyWakeWordEnabled, false);
+        set
+        {
+            var editor = _preferences.Edit();
+            editor?.PutBoolean(KeyWakeWordEnabled, value);
+            Commit(editor);
+            AutomatonDebug.LogInfo($"DirectorSettings.WakeWordEnabled: set to {value}");
         }
     }
 

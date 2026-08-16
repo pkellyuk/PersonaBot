@@ -33,6 +33,7 @@ public class SettingsActivity : Activity
     private EditText? _nameField;
     private EditText? _autoSendPauseField;
     private CheckBox? _autoSendField;
+    private CheckBox? _wakeWordField;
     private CheckBox? _verboseField;
     private TextView? _deviceIdText;
 
@@ -105,6 +106,17 @@ public class SettingsActivity : Activity
         _autoSendPauseField = Field(FormatSeconds(_settings.AutoSendPauseMs), InputTypes.NumberFlagDecimal, NeonTheme.Lime);
         _autoSendPauseField.InputType = InputTypes.ClassNumber | InputTypes.NumberFlagDecimal;
         root.AddView(_autoSendPauseField);
+
+        root.AddView(Section("Wake word", NeonTheme.Cyan, padding));
+
+        _wakeWordField = Check("Listen for “Hello Tal”", _settings.WakeWordEnabled, padding);
+        root.AddView(_wakeWordField);
+
+        root.AddView(Note(
+            "While the Director screen is open, on-device recognition listens for “Hello Tal”. " +
+            "After the wake phrase, speak the request; a short pause transcribes and sends it. " +
+            "Requires Android 12 or later and an installed offline speech language pack.",
+            padding));
 
         root.AddView(Section("Diagnostics", NeonTheme.Violet, padding));
 
@@ -252,13 +264,14 @@ public class SettingsActivity : Activity
         _settings.DeviceName = _nameField.Text?.Trim() ?? string.Empty;
         _settings.AutoSendEnabled = _autoSendField?.Checked ?? false;
         _settings.AutoSendPauseMs = pauseMs;
+        _settings.WakeWordEnabled = _wakeWordField?.Checked ?? false;
         _settings.VerboseLogging = _verboseField?.Checked ?? false;
 
         // The live socket authenticated with the old values, so it has to go.
         DirectorApp.ResetConnection();
         DirectorConnectionService.Ensure(this);
 
-        AutomatonDebug.LogInfo($"SettingsActivity.OnSaveClicked: Exit - saved {server}:{port}, autoSend={_settings.AutoSendEnabled} at {pauseMs}ms");
+        AutomatonDebug.LogInfo($"SettingsActivity.OnSaveClicked: Exit - saved {server}:{port}, autoSend={_settings.AutoSendEnabled} at {pauseMs}ms, wakeWord={_settings.WakeWordEnabled}");
         Toast.MakeText(this, "Saved. Reconnecting…", ToastLength.Short)?.Show();
         Finish();
     }

@@ -7,6 +7,7 @@ using Android.Media;
 using Android.OS;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Voice;
 
 namespace AndroidHelper;
 
@@ -116,7 +117,9 @@ public sealed class DirectorAudio : IDisposable
     /// Opens the microphone and starts accumulating. Returns false when the device
     /// refused - almost always a missing RECORD_AUDIO permission.
     /// </summary>
-    public bool StartCapture()
+    public bool StartCapture(
+        VoiceUtteranceEndpointOptions? endpointOptions = null,
+        Action<VoiceUtteranceEndReason>? automaticEndpoint = null)
     {
         AutomatonDebug.LogInfo("DirectorAudio.StartCapture: Entry");
 
@@ -172,7 +175,13 @@ public sealed class DirectorAudio : IDisposable
             }
 
             recorder.StartRecording();
-            _captureTask = Task.Run(() => CaptureLoop(recorder, buffer, bufferBytes, cts.Token));
+            _captureTask = Task.Run(() => CaptureLoop(
+                recorder,
+                buffer,
+                bufferBytes,
+                cts.Token,
+                endpointOptions,
+                automaticEndpoint));
 
             AutomatonDebug.LogInfo($"DirectorAudio.StartCapture: Exit - capturing, bufferBytes={bufferBytes}");
             return true;
@@ -184,12 +193,20 @@ public sealed class DirectorAudio : IDisposable
         }
     }
 
-    private void CaptureLoop(AudioRecord recorder, MemoryStream buffer, int bufferBytes, CancellationToken cancellationToken)
+    private void CaptureLoop(
+        AudioRecord recorder,
+        MemoryStream buffer,
+        int bufferBytes,
+        CancellationToken cancellationToken,
+        VoiceUtteranceEndpointOptions? endpointOptions,
+        Action<VoiceUtteranceEndReason>? automaticEndpoint)
     {
         AutomatonDebug.LogInfo("DirectorAudio.CaptureLoop: Entry");
 
         var maximumBytes = MillisecondsToBytes(MaximumClipMs);
         var chunk = new byte[bufferBytes];
+        var endpointDetector = endpointOptions == null ? null : new VoiceUtteranceEndpointDetector(endpointOptions);
+        VoiceUtteranceEndReason? endReason = null;
 
         try
         {
@@ -218,6 +235,13 @@ public sealed class DirectorAudio : IDisposable
                         break;
                     }
                 }
+
+                endReason = endpointDetector?.ObservePcm16(chunk, read, DirectorAudioFormats.SampleRate);
+                if (endReason != null)
+                {
+                    AutomatonDebug.LogInfo($"DirectorAudio.CaptureLoop: automatic endpoint {endReason}");
+                    break;
+                }
             }
         }
         catch (Exception ex)
@@ -226,6 +250,10 @@ public sealed class DirectorAudio : IDisposable
         }
 
         AutomatonDebug.LogInfo($"DirectorAudio.CaptureLoop: Exit - capturedBytes={buffer.Length}");
+        if (endReason != null && !cancellationToken.IsCancellationRequested)
+        {
+            automaticEndpoint?.Invoke(endReason.Value);
+        }
     }
 
     /// <summary>

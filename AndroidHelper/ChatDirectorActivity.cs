@@ -11,6 +11,7 @@ using Android.Views;
 using Android.Widget;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Voice;
 
 namespace AndroidHelper;
 
@@ -49,6 +50,7 @@ public class ChatDirectorActivity : Activity
     private DirectorSlaveClient? _client;
     private DirectorSession? _session;
     private DirectorAudio? _audio;
+    private IVoiceActivationService? _wakeActivation;
 
     private TextView? _statusText;
     private View? _statusLamp;
@@ -79,6 +81,11 @@ public class ChatDirectorActivity : Activity
     private int _transcriptCount;
 
     private bool _isRecording;
+    private bool _isResumed;
+    private bool _wakeTriggeredCapture;
+    private bool _sendWakeTranscript;
+    private bool _recordAudioPermissionRequested;
+    private int _wakeResumeGeneration;
     private DateTime _recordingStartedUtc;
 
     private KeyboardWatcher? _keyboardWatcher;
@@ -108,10 +115,12 @@ public class ChatDirectorActivity : Activity
         }
 
         _audio = DirectorApp.Audio(this);
+        _wakeActivation = new AndroidWakeWordActivation(this);
         _client = DirectorApp.Client(this);
         _session = DirectorApp.Session(this);
 
         Subscribe();
+        SubscribeWakeActivation();
         RenderTargets(_session.DirectorDevices);
         RenderStatus(DirectorConnectionState.Idle, "Starting…");
         RenderAutoSendButton();
@@ -123,6 +132,7 @@ public class ChatDirectorActivity : Activity
     {
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnResume: Entry");
         base.OnResume();
+        _isResumed = true;
 
         // Settings may have replaced the connection while we were away.
         var current = DirectorApp.Client(this);
@@ -160,6 +170,7 @@ public class ChatDirectorActivity : Activity
         _client.Nudge("the Director screen came to the front");
 
         TouchAutoSend();
+        StartWakeActivationIfEligible(requestPermission: true);
 
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnResume: Exit - client started");
     }
@@ -167,6 +178,15 @@ public class ChatDirectorActivity : Activity
     protected override void OnPause()
     {
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnPause: Entry");
+        _isResumed = false;
+        Interlocked.Increment(ref _wakeResumeGeneration);
+        _wakeTriggeredCapture = false;
+        _sendWakeTranscript = false;
+        _wakeActivation?.Stop();
+        if (_isRecording)
+        {
+            EndRecording(cancelled: true);
+        }
 
         // A countdown that fires while the app is off screen would send a message the
         // user walked away from mid-sentence.
@@ -184,6 +204,9 @@ public class ChatDirectorActivity : Activity
         // running: a rotation must not cost a reconnect and a re-attach.
         CancelAutoSend();
         Unsubscribe();
+        UnsubscribeWakeActivation();
+        _wakeActivation?.Dispose();
+        _wakeActivation = null;
 
         _keyboardWatcher?.Detach();
         _keyboardWatcher = null;
@@ -235,6 +258,28 @@ public class ChatDirectorActivity : Activity
         _session.DirectorSaid -= OnDirectorSaid;
         _session.DirectorEvent -= OnDirectorEvent;
         _session.AttachResult -= OnAttachResult;
+    }
+
+    private void SubscribeWakeActivation()
+    {
+        if (_wakeActivation == null)
+        {
+            return;
+        }
+
+        _wakeActivation.StateChanged += OnWakeActivationStateChanged;
+        _wakeActivation.Activated += OnWakePhraseDetected;
+    }
+
+    private void UnsubscribeWakeActivation()
+    {
+        if (_wakeActivation == null)
+        {
+            return;
+        }
+
+        _wakeActivation.StateChanged -= OnWakeActivationStateChanged;
+        _wakeActivation.Activated -= OnWakePhraseDetected;
     }
 
     private View BuildLayout()
@@ -581,7 +626,7 @@ public class ChatDirectorActivity : Activity
         }
     }
 
-    private void BeginRecording()
+    private void BeginRecording(bool automaticEndpoint = false)
     {
         AutomatonDebug.LogInfo("ChatDirectorActivity.BeginRecording: Entry");
 
@@ -590,6 +635,8 @@ public class ChatDirectorActivity : Activity
             AutomatonDebug.LogWarning("ChatDirectorActivity.BeginRecording: Exit - already recording or no audio");
             return;
         }
+
+        _wakeActivation?.Stop();
 
         if (CheckSelfPermission(Manifest.Permission.RecordAudio) != Permission.Granted)
         {
@@ -611,10 +658,15 @@ public class ChatDirectorActivity : Activity
         // The reply is not worth hearing over your own next sentence.
         _audio.StopPlayback();
 
-        if (!_audio.StartCapture())
+        var endpointOptions = automaticEndpoint ? new VoiceUtteranceEndpointOptions() : null;
+        Action<VoiceUtteranceEndReason>? endpoint = automaticEndpoint ? OnAutomaticCaptureEndpoint : null;
+        if (!_audio.StartCapture(endpointOptions, endpoint))
         {
             Toast.MakeText(this, "Could not open the microphone.", ToastLength.Short)?.Show();
             AutomatonDebug.LogError("ChatDirectorActivity.BeginRecording: Exit - capture refused");
+            _wakeTriggeredCapture = false;
+            _sendWakeTranscript = false;
+            StartWakeActivationIfEligible();
             return;
         }
 
@@ -631,6 +683,26 @@ public class ChatDirectorActivity : Activity
         CancelAutoSend();
 
         AutomatonDebug.LogInfo("ChatDirectorActivity.BeginRecording: Exit - recording");
+    }
+
+    private void OnAutomaticCaptureEndpoint(VoiceUtteranceEndReason reason)
+    {
+        RunOnUiThread(() =>
+        {
+            if (!_isRecording || !_wakeTriggeredCapture)
+            {
+                return;
+            }
+
+            var noSpeech = reason == VoiceUtteranceEndReason.NoSpeech;
+            if (noSpeech)
+            {
+                _sendWakeTranscript = false;
+                SetDictationHint("No request heard. Say “Hello Tal” to try again.");
+            }
+
+            EndRecording(cancelled: noSpeech);
+        });
     }
 
     private void EndRecording(bool cancelled)
@@ -665,7 +737,13 @@ public class ChatDirectorActivity : Activity
             if (cancelled)
             {
                 AutomatonDebug.LogInfo("ChatDirectorActivity.FinishRecordingAsync: cancelled, discarding");
-                RunOnUiThread(TouchAutoSend);
+                RunOnUiThread(() =>
+                {
+                    _wakeTriggeredCapture = false;
+                    _sendWakeTranscript = false;
+                    TouchAutoSend();
+                    StartWakeActivationIfEligible();
+                });
                 return;
             }
 
@@ -674,7 +752,10 @@ public class ChatDirectorActivity : Activity
                 RunOnUiThread(() =>
                 {
                     SetDictationHint("That was too short to hear.");
+                    _wakeTriggeredCapture = false;
+                    _sendWakeTranscript = false;
                     TouchAutoSend();
+                    StartWakeActivationIfEligible();
                 });
                 return;
             }
@@ -688,7 +769,10 @@ public class ChatDirectorActivity : Activity
             RunOnUiThread(() =>
             {
                 SetDictationHint("Could not send that recording.");
+                _wakeTriggeredCapture = false;
+                _sendWakeTranscript = false;
                 TouchAutoSend();
+                StartWakeActivationIfEligible();
             });
         }
     }
@@ -732,9 +816,16 @@ public class ChatDirectorActivity : Activity
 
         AutomatonDebug.LogInfo($"ChatDirectorActivity.OnRequestPermissionsResult: microphone granted={granted}");
 
+        _recordAudioPermissionRequested = false;
+
         SetDictationHint(granted
             ? "Microphone ready. Hold the button to talk."
             : "Dictation needs microphone permission.");
+
+        if (granted)
+        {
+            StartWakeActivationIfEligible();
+        }
     }
 
     private void OnSendClicked(object? sender, EventArgs e)
@@ -986,6 +1077,15 @@ public class ChatDirectorActivity : Activity
             // The edit above already restarted the countdown through TextChanged; this
             // makes the intent explicit rather than relying on that side effect.
             TouchAutoSend();
+
+            if (_sendWakeTranscript)
+            {
+                _sendWakeTranscript = false;
+                _wakeTriggeredCapture = false;
+                Send("the Hello Tal wake phrase");
+            }
+
+            StartWakeActivationIfEligible();
         });
     }
 
@@ -993,8 +1093,11 @@ public class ChatDirectorActivity : Activity
     {
         RunOnUiThread(() =>
         {
+            _wakeTriggeredCapture = false;
+            _sendWakeTranscript = false;
             SetDictationHint(reason);
             TouchAutoSend();
+            StartWakeActivationIfEligible();
         });
     }
 
@@ -1007,6 +1110,7 @@ public class ChatDirectorActivity : Activity
                 // The last transcript landed, so the pause the auto-send is waiting for
                 // starts now rather than from whenever the box was last touched.
                 TouchAutoSend();
+                StartWakeActivationIfEligible();
                 return;
             }
 
@@ -1017,7 +1121,114 @@ public class ChatDirectorActivity : Activity
 
     private void OnDirectorSaid(string text)
     {
-        RunOnUiThread(() => AppendTranscript("Director", text, NeonTheme.Cyan));
+        RunOnUiThread(() =>
+        {
+            _wakeActivation?.Stop();
+            AppendTranscript("Director", text, NeonTheme.Cyan);
+            _ = ResumeWakeAfterPlaybackAsync();
+        });
+    }
+
+    private async System.Threading.Tasks.Task ResumeWakeAfterPlaybackAsync()
+    {
+        var generation = Interlocked.Increment(ref _wakeResumeGeneration);
+        await System.Threading.Tasks.Task.Delay(150);
+        while (_audio?.IsPlaying == true && generation == Volatile.Read(ref _wakeResumeGeneration))
+        {
+            await System.Threading.Tasks.Task.Delay(100);
+        }
+
+        if (generation == Volatile.Read(ref _wakeResumeGeneration))
+        {
+            RunOnUiThread(() => StartWakeActivationIfEligible());
+        }
+    }
+
+    private void StartWakeActivationIfEligible(bool requestPermission = false)
+    {
+        if (!_isResumed || _wakeActivation == null || !DirectorApp.Settings(this).WakeWordEnabled)
+        {
+            _wakeActivation?.Stop();
+            return;
+        }
+
+        if (CheckSelfPermission(Manifest.Permission.RecordAudio) != Permission.Granted)
+        {
+            if (requestPermission && !_recordAudioPermissionRequested)
+            {
+                _recordAudioPermissionRequested = true;
+                RequestPermissions([Manifest.Permission.RecordAudio], RecordAudioRequestCode);
+            }
+            return;
+        }
+
+        if (_isRecording || _audio?.IsPlaying == true || _session?.PendingDictationCount > 0 || _session?.IsAttached != true)
+        {
+            return;
+        }
+
+        _wakeActivation.Start();
+    }
+
+    private void OnWakePhraseDetected(WakePhraseDetection detection)
+    {
+        RunOnUiThread(() =>
+        {
+            if (!_isResumed || _isRecording || _session?.IsAttached != true)
+            {
+                StartWakeActivationIfEligible();
+                return;
+            }
+
+            AutomatonDebug.LogInfo($"ChatDirectorActivity.OnWakePhraseDetected: transcript={detection.Transcript}");
+            _wakeTriggeredCapture = true;
+            _sendWakeTranscript = true;
+            SetDictationHint("Hello Tal heard — listening for your request…");
+            _talkButton?.Ripple();
+            var generation = Interlocked.Increment(ref _wakeResumeGeneration);
+            _ = BeginWakeCaptureAfterRecognizerReleaseAsync(generation);
+        });
+    }
+
+    private async System.Threading.Tasks.Task BeginWakeCaptureAfterRecognizerReleaseAsync(int generation)
+    {
+        // Android's recognizer and AudioRecord cannot reliably own the microphone at
+        // the same instant. Give cancellation a brief handoff window before capture.
+        await System.Threading.Tasks.Task.Delay(250);
+        RunOnUiThread(() =>
+        {
+            if (generation != Volatile.Read(ref _wakeResumeGeneration) ||
+                !_isResumed ||
+                !_wakeTriggeredCapture ||
+                _isRecording ||
+                _session?.IsAttached != true)
+            {
+                _wakeTriggeredCapture = false;
+                _sendWakeTranscript = false;
+                StartWakeActivationIfEligible();
+                return;
+            }
+
+            BeginRecording(automaticEndpoint: true);
+        });
+    }
+
+    private void OnWakeActivationStateChanged(VoiceActivationState state, string? detail)
+    {
+        RunOnUiThread(() =>
+        {
+            AutomatonDebug.Log($"ChatDirectorActivity.OnWakeActivationStateChanged: {state} - {detail}");
+            if (state is VoiceActivationState.Unavailable or VoiceActivationState.Error)
+            {
+                SetDictationHint(detail ?? "Wake-word listening is unavailable.");
+            }
+            else if (state == VoiceActivationState.ListeningForWakePhrase &&
+                     !_isRecording &&
+                     _session?.PendingDictationCount == 0)
+            {
+                SetDictationHint($"Wake word armed · say “{VoiceActivationDefaults.WakePhrase}”");
+            }
+        });
     }
 
     private void OnDirectorEvent(string kind, string text)
@@ -1058,6 +1269,11 @@ public class ChatDirectorActivity : Activity
             if (!accepted)
             {
                 Toast.MakeText(this, message, ToastLength.Long)?.Show();
+                _wakeActivation?.Stop();
+            }
+            else
+            {
+                StartWakeActivationIfEligible();
             }
 
             TouchAutoSend();

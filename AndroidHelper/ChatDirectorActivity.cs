@@ -11,6 +11,7 @@ using Android.Views;
 using Android.Widget;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Director;
 using Automaton.Core.Voice;
 
 namespace AndroidHelper;

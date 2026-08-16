@@ -7,6 +7,7 @@ using Android.Media;
 using Android.OS;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Director;
 using Automaton.Core.Voice;
 
 namespace AndroidHelper;
@@ -22,7 +23,7 @@ namespace AndroidHelper;
 /// Audio leaves as 16 kHz mono 16-bit WAV, which is what whisper-server wants, so
 /// nothing resamples anywhere along the link.
 /// </summary>
-public sealed class DirectorAudio : IDisposable
+public sealed class DirectorAudio : IDirectorAudioPlayer, IDisposable
 {
     /// <summary>Anything shorter than this is a mis-tap, not speech.</summary>
     private const int MinimumClipMs = 250;

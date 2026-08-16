@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 
-namespace AndroidHelper;
+namespace Automaton.Core.Director;
 
 /// <summary>
 /// Connection state, as the UI wants to show it.
@@ -23,7 +23,7 @@ public enum DirectorConnectionState
 }
 
 /// <summary>
-/// The phone's slave connection to an Automaton master.
+/// A Director client's slave connection to an Automaton master.
 ///
 /// A deliberately narrow version of Core's <c>SlaveConnectionService</c>: same wire
 /// protocol, same handshake, same framing, but none of the session/tree/screen-view
@@ -32,11 +32,15 @@ public enum DirectorConnectionState
 ///
 /// It knows nothing about the Director. Director message handling sits above this, so
 /// this class stays the transport and only the transport.
+///
+/// Platform-neutral by construction: the BCL, the protocol types, and
+/// <see cref="IDirectorClientSettings"/>. The Android Helper links this file as source
+/// and a desktop client references it - one definition of the wire behaviour, not two.
 /// </summary>
-public sealed class DirectorSlaveClient : IDisposable
+public sealed class DirectorSlaveClient : IDirectorTransport, IDisposable
 {
     /// <summary>What this device tells the master it can do. It drives a Director; it does not host one.</summary>
-    private static readonly string[] Capabilities = ["director_client"];
+    private static readonly string[] Capabilities = [DirectorProtocol.ClientCapability];
 
     private const int ReconnectDelaySecondsInitial = 2;
     private const int ReconnectDelaySecondsMax = 30;
@@ -54,7 +58,7 @@ public sealed class DirectorSlaveClient : IDisposable
     private static readonly TimeSpan KeepAlivePing = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan KeepAliveTimeout = TimeSpan.FromSeconds(20);
 
-    private readonly DirectorSettings _settings;
+    private readonly IDirectorClientSettings _settings;
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
@@ -83,7 +87,7 @@ public sealed class DirectorSlaveClient : IDisposable
     /// <summary>Every binary frame: the envelope header and its payload.</summary>
     public event Action<ConnectionEnvelope, byte[]>? BinaryReceived;
 
-    public DirectorSlaveClient(DirectorSettings settings)
+    public DirectorSlaveClient(IDirectorClientSettings settings)
     {
         AutomatonDebug.LogInfo("DirectorSlaveClient: Constructor entry");
 
@@ -486,13 +490,14 @@ public sealed class DirectorSlaveClient : IDisposable
         var client = new ClientWebSocket();
 
         // The master's certificate is self-signed, exactly as it is for every other
-        // slave, so validation is disabled here too. Whether this callback is honoured
-        // by the Android HTTP stack is the thing increment 1 has to prove; if it is
-        // not, the handshake fails here with a TLS error rather than misbehaving later.
+        // slave, so validation is disabled here too. Where a platform's HTTP stack
+        // declines to honour this callback the handshake fails here with a TLS error
+        // rather than misbehaving later; Android honours it.
         client.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
 
-        // The phone's radio sleeps and NAT tables expire. WebSocket-level keepalives
-        // are cheaper than discovering a dead socket only when the user speaks.
+        // A phone's radio sleeps and NAT tables expire; a desktop suspends. Either way
+        // WebSocket-level keepalives are cheaper than discovering a dead socket only
+        // when the user speaks.
         //
         // The timeout matters more than the interval: an interval on its own only sends
         // pings, and nothing ever checks that a pong came back. With a timeout set, a
@@ -518,7 +523,7 @@ public sealed class DirectorSlaveClient : IDisposable
         var hello = new RegisterHelloBody
         {
             DeviceName = _settings.DeviceName,
-            Platform = "android",
+            Platform = _settings.Platform,
             Role = "slave",
             AppVersion = typeof(DirectorSlaveClient).Assembly.GetName().Version?.ToString() ?? "1.0.0",
             Capabilities = Capabilities

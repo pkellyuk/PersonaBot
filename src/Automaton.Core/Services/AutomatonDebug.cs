@@ -161,6 +161,21 @@ public static class AutomatonDebug
     }
 
     /// <summary>
+    /// Logs a message at INFO level, spelled the way the shared Director client sources
+    /// spell it.
+    ///
+    /// Those files are compiled both here and into the Android Helper, which supplies
+    /// its own same-namespace logcat <c>AutomatonDebug</c> where <c>Log</c> is verbose-
+    /// gated chatter and <c>LogInfo</c> is always written. Here nothing is gated, so
+    /// this is <see cref="Log(string)"/> - but the name has to exist for those files to
+    /// compile against the real logger.
+    /// </summary>
+    public static void LogInfo(string strMessage)
+    {
+        Log(DEBUG_INFO, strMessage);
+    }
+
+    /// <summary>
     /// Logs a message at the specified level.
     /// </summary>
     public static void Log(int logLevel, string strMessage)

@@ -5,13 +5,13 @@ using System.Threading.Tasks;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 
-namespace AndroidHelper;
+namespace Automaton.Core.Director;
 
 /// <summary>
-/// The Director conversation, as the phone sees it.
+/// The Director conversation, as a client sees it.
 ///
 /// Sits above <see cref="DirectorSlaveClient"/> (which is only a socket) and below the
-/// activity (which is only views). It owns the two things that make this app work:
+/// views. It owns the two things that make a Director client work:
 ///
 ///  · <b>Which device answers.</b> Every message is addressed to the chosen device;
 ///    the master routes it. Nothing here assumes the master is the Director.
@@ -19,14 +19,18 @@ namespace AndroidHelper;
 ///    that slot's transcript arrives, and slots are flushed in press order. Two quick
 ///    presses transcribing at different speeds still assemble in the order spoken.
 ///
-/// The composed message itself lives in the activity's text box, not here. Nothing is
-/// ever sent until the human presses Send.
+/// The composed message itself lives in the client's text box, not here. Nothing is
+/// ever sent until the human asks for it.
+///
+/// Platform-neutral by construction, like the transport below it: the BCL, the protocol
+/// types, and the two seams <see cref="IDirectorClientSettings"/> and
+/// <see cref="IDirectorAudioPlayer"/>.
 /// </summary>
 public sealed class DirectorSession : IDisposable
 {
-    private readonly DirectorSlaveClient _client;
-    private readonly DirectorSettings _settings;
-    private readonly DirectorAudio _audio;
+    private readonly IDirectorTransport _client;
+    private readonly IDirectorClientSettings _settings;
+    private readonly IDirectorAudioPlayer _audio;
 
     private readonly object _stateLock = new();
     private readonly List<PendingDictation> _pending = new();
@@ -39,7 +43,7 @@ public sealed class DirectorSession : IDisposable
     /// <summary>Connection state for the status line.</summary>
     public event Action<DirectorConnectionState, string>? ConnectionChanged;
 
-    /// <summary>The devices that can host a Director, master first. Never includes this phone.</summary>
+    /// <summary>The devices that can host a Director, master first. Never includes this client.</summary>
     public event Action<IReadOnlyList<ConnectedDeviceInfo>>? DirectorDevicesChanged;
 
     /// <summary>Recognised words, ready to be appended to the composed message.</summary>
@@ -60,7 +64,7 @@ public sealed class DirectorSession : IDisposable
     /// <summary>The host accepted or refused us, with its reason.</summary>
     public event Action<bool, string>? AttachResult;
 
-    public DirectorSession(DirectorSlaveClient client, DirectorSettings settings, DirectorAudio audio)
+    public DirectorSession(IDirectorTransport client, IDirectorClientSettings settings, IDirectorAudioPlayer audio)
     {
         AutomatonDebug.LogInfo("DirectorSession: Constructor entry");
 
@@ -103,7 +107,7 @@ public sealed class DirectorSession : IDisposable
             }
 
             // Detach from the old one before attaching to the new: two hosts both
-            // believing they own this phone would both speak to it.
+            // believing they own this client would both speak to it.
             _ = SwitchTargetAsync(previous);
         }
     }
@@ -208,7 +212,7 @@ public sealed class DirectorSession : IDisposable
         return sent != null;
     }
 
-    /// <summary>Announces this phone to the chosen device.</summary>
+    /// <summary>Announces this client to the chosen device.</summary>
     public async Task AttachAsync()
     {
         AutomatonDebug.LogInfo($"DirectorSession.AttachAsync: Entry - target={ResolveTarget() ?? "(master)"}");
@@ -370,7 +374,7 @@ public sealed class DirectorSession : IDisposable
     }
 
     /// <summary>
-    /// Only devices that say they can host a Director, and never this phone. A
+    /// Only devices that say they can host a Director, and never this client. A
     /// capability rather than a role: a headless box with no speech stack should not be
     /// offered even though it is a perfectly good Automaton device.
     /// </summary>

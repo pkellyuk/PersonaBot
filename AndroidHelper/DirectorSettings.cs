@@ -1,6 +1,7 @@
 using System;
 using Android.Content;
 using Automaton.Core.Services;
+using Automaton.Core.Director;
 using Automaton.Core.Voice;
 
 namespace AndroidHelper;
@@ -14,7 +15,7 @@ namespace AndroidHelper;
 /// - the master rejects a duplicate identity, and a new id on every launch would look
 /// like a new device each time.
 /// </summary>
-public sealed class DirectorSettings
+public sealed class DirectorSettings : IDirectorClientSettings
 {
     private const string PreferencesName = "automaton_director";
     private const string KeyServer = "server";
@@ -29,17 +30,20 @@ public sealed class DirectorSettings
     private const string KeyWakeWordEnabled = "wake_word_enabled";
     private const string KeyWakePhrase = "wake_phrase";
 
+    // The auto-send bounds are the shared ones. Named here as well because the settings
+    // screen reads them, but defined once, in the class that enforces them.
+
     /// <summary>How long a silence has to last before the composed message goes by itself.</summary>
-    public const int AutoSendPauseDefaultMs = 2500;
+    public const int AutoSendPauseDefaultMs = DirectorAutoSend.PauseDefaultMs;
 
     /// <summary>
     /// Below this the timer fires between two dictated phrases and sends half a sentence;
     /// there is no useful value under a second.
     /// </summary>
-    public const int AutoSendPauseMinimumMs = 1000;
+    public const int AutoSendPauseMinimumMs = DirectorAutoSend.PauseMinimumMs;
 
     /// <summary>Above this it is not an auto-send, it is a forgotten message.</summary>
-    public const int AutoSendPauseMaximumMs = 60000;
+    public const int AutoSendPauseMaximumMs = DirectorAutoSend.PauseMaximumMs;
 
     private readonly ISharedPreferences _preferences;
 
@@ -103,6 +107,9 @@ public sealed class DirectorSettings
 
     /// <summary>Stable per-install identity. Created once; never reassigned.</summary>
     public string DeviceId => _preferences.GetString(KeyDeviceId, string.Empty) ?? string.Empty;
+
+    /// <summary>What this client reports itself to be running on.</summary>
+    public string Platform => "android";
 
     /// <summary>The device whose Director we are talking to. Empty means "the master".</summary>
     public string TargetDeviceId

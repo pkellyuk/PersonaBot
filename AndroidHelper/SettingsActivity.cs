@@ -8,6 +8,7 @@ using Android.Views;
 using Android.Widget;
 using Automaton.Core.Services;
 using Automaton.Core.Voice;
+using Automaton.Core.Director;
 
 namespace AndroidHelper;
 

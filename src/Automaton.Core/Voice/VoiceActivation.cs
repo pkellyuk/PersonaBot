@@ -5,6 +5,16 @@ namespace Automaton.Core.Voice;
 public static class VoiceActivationDefaults
 {
     public const string WakePhrase = "Hello Tal";
+
+    /// <summary>
+    /// Produces the phrase recognizers and matchers share: words are lower-noise,
+    /// punctuation-free, and separated by one space. Empty input restores the default.
+    /// </summary>
+    public static string NormalizeWakePhrase(string? value)
+    {
+        var normalized = WakePhraseMatcher.NormalizePhrase(value);
+        return string.IsNullOrWhiteSpace(normalized) ? WakePhrase : normalized;
+    }
 }
 
 public enum VoiceActivationState
@@ -28,14 +38,18 @@ public interface IVoiceActivationService : IDisposable
 {
     bool IsRunning { get; }
     VoiceActivationState State { get; }
+    string WakePhrase { get; }
     event Action<VoiceActivationState, string?>? StateChanged;
     event Action<WakePhraseDetection>? Activated;
+    void ConfigureWakePhrase(string wakePhrase);
     void Start();
     void Stop();
 }
 
 public static class WakePhraseMatcher
 {
+    public static string NormalizePhrase(string? value) => string.Join(' ', Tokenize(value));
+
     public static bool TryMatch(string? transcript, string wakePhrase, out WakePhraseDetection? detection)
     {
         detection = null;
@@ -79,7 +93,7 @@ public static class WakePhraseMatcher
         {
             if (char.IsLetterOrDigit(character) || character == '\'')
             {
-                current.Append(char.ToLowerInvariant(character));
+                current.Append(character);
                 continue;
             }
 

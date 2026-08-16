@@ -115,7 +115,7 @@ public class ChatDirectorActivity : Activity
         }
 
         _audio = DirectorApp.Audio(this);
-        _wakeActivation = new AndroidWakeWordActivation(this);
+        _wakeActivation = new AndroidWakeWordActivation(this, DirectorApp.Settings(this).WakePhrase);
         _client = DirectorApp.Client(this);
         _session = DirectorApp.Session(this);
 
@@ -1146,11 +1146,14 @@ public class ChatDirectorActivity : Activity
 
     private void StartWakeActivationIfEligible(bool requestPermission = false)
     {
-        if (!_isResumed || _wakeActivation == null || !DirectorApp.Settings(this).WakeWordEnabled)
+        var settings = DirectorApp.Settings(this);
+        if (!_isResumed || _wakeActivation == null || !settings.WakeWordEnabled)
         {
             _wakeActivation?.Stop();
             return;
         }
+
+        _wakeActivation.ConfigureWakePhrase(settings.WakePhrase);
 
         if (CheckSelfPermission(Manifest.Permission.RecordAudio) != Permission.Granted)
         {
@@ -1226,7 +1229,7 @@ public class ChatDirectorActivity : Activity
                      !_isRecording &&
                      _session?.PendingDictationCount == 0)
             {
-                SetDictationHint($"Wake word armed · say “{VoiceActivationDefaults.WakePhrase}”");
+                SetDictationHint($"Wake word armed · say “{_wakeActivation?.WakePhrase ?? VoiceActivationDefaults.WakePhrase}”");
             }
         });
     }

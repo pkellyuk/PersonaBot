@@ -7,6 +7,7 @@ using Android.Text;
 using Android.Views;
 using Android.Widget;
 using Automaton.Core.Services;
+using Automaton.Core.Voice;
 
 namespace AndroidHelper;
 
@@ -34,6 +35,7 @@ public class SettingsActivity : Activity
     private EditText? _autoSendPauseField;
     private CheckBox? _autoSendField;
     private CheckBox? _wakeWordField;
+    private EditText? _wakePhraseField;
     private CheckBox? _verboseField;
     private TextView? _deviceIdText;
 
@@ -109,13 +111,17 @@ public class SettingsActivity : Activity
 
         root.AddView(Section("Wake word", NeonTheme.Cyan, padding));
 
-        _wakeWordField = Check("Listen for “Hello Tal”", _settings.WakeWordEnabled, padding);
+        _wakeWordField = Check("Listen for the wake phrase", _settings.WakeWordEnabled, padding);
         root.AddView(_wakeWordField);
 
+        root.AddView(Label("Wake phrase", padding));
+        _wakePhraseField = Field(_settings.WakePhrase, InputTypes.TextVariationNormal, NeonTheme.Cyan);
+        root.AddView(_wakePhraseField);
+
         root.AddView(Note(
-            "While the Director screen is open, on-device recognition listens for “Hello Tal”. " +
+            $"While the Director screen is open, on-device recognition listens for the configured phrase (default “{VoiceActivationDefaults.WakePhrase}”). " +
             "After the wake phrase, speak the request; a short pause transcribes and sends it. " +
-            "Requires Android 12 or later and an installed offline speech language pack.",
+            "Changes take effect when you return to the Director screen. Requires Android 12 or later and an installed offline speech language pack.",
             padding));
 
         root.AddView(Section("Diagnostics", NeonTheme.Violet, padding));
@@ -265,13 +271,14 @@ public class SettingsActivity : Activity
         _settings.AutoSendEnabled = _autoSendField?.Checked ?? false;
         _settings.AutoSendPauseMs = pauseMs;
         _settings.WakeWordEnabled = _wakeWordField?.Checked ?? false;
+        _settings.WakePhrase = _wakePhraseField?.Text ?? string.Empty;
         _settings.VerboseLogging = _verboseField?.Checked ?? false;
 
         // The live socket authenticated with the old values, so it has to go.
         DirectorApp.ResetConnection();
         DirectorConnectionService.Ensure(this);
 
-        AutomatonDebug.LogInfo($"SettingsActivity.OnSaveClicked: Exit - saved {server}:{port}, autoSend={_settings.AutoSendEnabled} at {pauseMs}ms, wakeWord={_settings.WakeWordEnabled}");
+        AutomatonDebug.LogInfo($"SettingsActivity.OnSaveClicked: Exit - saved {server}:{port}, autoSend={_settings.AutoSendEnabled} at {pauseMs}ms, wakeWord={_settings.WakeWordEnabled}, wakePhrase='{_settings.WakePhrase}'");
         Toast.MakeText(this, "Saved. Reconnecting…", ToastLength.Short)?.Show();
         Finish();
     }

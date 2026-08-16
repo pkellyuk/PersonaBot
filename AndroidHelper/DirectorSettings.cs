@@ -1,6 +1,7 @@
 using System;
 using Android.Content;
 using Automaton.Core.Services;
+using Automaton.Core.Voice;
 
 namespace AndroidHelper;
 
@@ -26,6 +27,7 @@ public sealed class DirectorSettings
     private const string KeyAutoSendEnabled = "auto_send_enabled";
     private const string KeyAutoSendPauseMs = "auto_send_pause_ms";
     private const string KeyWakeWordEnabled = "wake_word_enabled";
+    private const string KeyWakePhrase = "wake_phrase";
 
     /// <summary>How long a silence has to last before the composed message goes by itself.</summary>
     public const int AutoSendPauseDefaultMs = 2500;
@@ -140,6 +142,20 @@ public sealed class DirectorSettings
             editor?.PutBoolean(KeyWakeWordEnabled, value);
             Commit(editor);
             AutomatonDebug.LogInfo($"DirectorSettings.WakeWordEnabled: set to {value}");
+        }
+    }
+
+    /// <summary>The normalized local phrase that arms request capture.</summary>
+    public string WakePhrase
+    {
+        get => VoiceActivationDefaults.NormalizeWakePhrase(_preferences.GetString(KeyWakePhrase, null));
+        set
+        {
+            var normalized = VoiceActivationDefaults.NormalizeWakePhrase(value);
+            var editor = _preferences.Edit();
+            editor?.PutString(KeyWakePhrase, normalized);
+            Commit(editor);
+            AutomatonDebug.LogInfo($"DirectorSettings.WakePhrase: set to '{normalized}'");
         }
     }
 

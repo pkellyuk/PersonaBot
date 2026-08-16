@@ -8,6 +8,20 @@ ExpectMatch("Hello Tal check the latest worker", "check the latest worker");
 ExpectNoMatch("hello pal");
 ExpectNoMatch("Tal says hello");
 
+if (VoiceActivationDefaults.NormalizeWakePhrase(null) != "Hello Tal" ||
+    VoiceActivationDefaults.NormalizeWakePhrase("   ") != "Hello Tal")
+{
+    failures.Add("configuration: empty wake phrase did not restore the exact default");
+}
+
+var customPhrase = VoiceActivationDefaults.NormalizeWakePhrase("  Hey,   Automaton!  ");
+if (customPhrase != "Hey Automaton" ||
+    !WakePhraseMatcher.TryMatch("Okay, HEY AUTOMATON begin", customPhrase, out var customMatch) ||
+    customMatch?.Remainder != "begin")
+{
+    failures.Add("configuration: normalized custom wake phrase did not match");
+}
+
 var options = new VoiceUtteranceEndpointOptions
 {
     SpeechRmsThreshold = 500,

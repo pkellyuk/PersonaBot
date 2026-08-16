@@ -22,18 +22,38 @@ public sealed class AndroidWakeWordActivation : Java.Lang.Object, IVoiceActivati
     private bool _disposed;
     private bool _running;
     private bool _recognitionActive;
+    private string _wakePhrase;
 
-    public AndroidWakeWordActivation(Context context)
+    public AndroidWakeWordActivation(Context context, string? wakePhrase = null)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
+        _wakePhrase = VoiceActivationDefaults.NormalizeWakePhrase(wakePhrase);
         _restart = new RunnableAction(StartRecognitionCycle);
     }
 
     public bool IsRunning => _running;
     public VoiceActivationState State { get; private set; } = VoiceActivationState.Stopped;
+    public string WakePhrase => _wakePhrase;
 
     public event Action<VoiceActivationState, string?>? StateChanged;
     public event Action<WakePhraseDetection>? Activated;
+
+    public void ConfigureWakePhrase(string wakePhrase)
+    {
+        var normalized = VoiceActivationDefaults.NormalizeWakePhrase(wakePhrase);
+        if (string.Equals(_wakePhrase, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var rearm = _running;
+        Stop();
+        _wakePhrase = normalized;
+        if (rearm)
+        {
+            Start();
+        }
+    }
 
     public void Start()
     {
@@ -101,7 +121,7 @@ public sealed class AndroidWakeWordActivation : Java.Lang.Object, IVoiceActivati
 
             _recognitionActive = true;
             _recognizer.StartListening(intent);
-            SetState(VoiceActivationState.ListeningForWakePhrase, $"Say “{VoiceActivationDefaults.WakePhrase}”");
+            SetState(VoiceActivationState.ListeningForWakePhrase, $"Say “{_wakePhrase}”");
         }
         catch (Exception ex)
         {
@@ -122,7 +142,7 @@ public sealed class AndroidWakeWordActivation : Java.Lang.Object, IVoiceActivati
 
         foreach (var candidate in candidates)
         {
-            if (!WakePhraseMatcher.TryMatch(candidate, VoiceActivationDefaults.WakePhrase, out var detection) || detection == null)
+            if (!WakePhraseMatcher.TryMatch(candidate, _wakePhrase, out var detection) || detection == null)
             {
                 continue;
             }

@@ -888,15 +888,18 @@ public partial class MainWindowViewModel
                         break;
                     }
 
+                    // Both of these end the turn without success, but they must still
+                    // fall through to the queue drain below — returning here left any
+                    // queued message stuck behind a turn that is already over.
                     if (attemptOutcome == RemoteSendOutcome.RemoteFailure)
                     {
                         AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Remote failure reported on attempt {attempt}, session={session.Key}");
-                        return;
+                        break;
                     }
 
                     if (!await WaitForRetryAsync(session, state, attempt, retryDelay))
                     {
-                        return;
+                        break;
                     }
                 }
             }
@@ -1151,6 +1154,19 @@ public partial class MainWindowViewModel
                     Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
                         RemoveRejectedStreamingAssistantUiMessage(session, state.BufferedAssistantText, ref state.StreamingMessage);
+                        ScrollIfActive(session);
+                    });
+                    return;
+
+                case "turn_incomplete":
+                    // The loop ended without the model finishing. Say so, rather
+                    // than letting the chat go quiet and look like a dropped turn.
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        session.Messages.Add(ChatMessage.SystemMessage(
+                            string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                                ? "The turn ended before the task was finished."
+                                : streamEvent.ErrorMessage));
                         ScrollIfActive(session);
                     });
                     return;

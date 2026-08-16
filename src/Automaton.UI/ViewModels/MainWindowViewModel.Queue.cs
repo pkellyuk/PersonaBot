@@ -103,8 +103,7 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            CancellationTokenSource? cancellation = null;
-            var shouldCancelCurrentResponse = false;
+            bool shouldCancelCurrentResponse;
 
             lock (_queueLock)
             {
@@ -118,21 +117,23 @@ public partial class MainWindowViewModel
                 session.QueuedInputs.RemoveAt(index);
                 session.QueuedInputs.Insert(0, item);
 
-                // If LLM is busy, cancel the current response
-                shouldCancelCurrentResponse = session.IsProcessing && session.GenerationCancellation != null;
-                if (shouldCancelCurrentResponse)
-                {
-                    cancellation = session.GenerationCancellation;
-                }
+                shouldCancelCurrentResponse = session.IsProcessing;
             }
 
             if (shouldCancelCurrentResponse)
             {
-                cancellation?.Cancel();
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
                     session.Messages.Add(ChatMessage.SystemMessage("Queued message moved to front. Stopping current LLM response."));
                 });
+
+                // Go through StopGeneration rather than cancelling the CTS directly.
+                // A bare Cancel() with UserCancellationRequested still false is what
+                // the send loop treats as a timeout/disconnect, so it retried the very
+                // message we were trying to interrupt and the queue never drained; on
+                // a remote conversation it also has to send conversation_stop, or the
+                // host device just keeps generating.
+                Avalonia.Threading.Dispatcher.UIThread.Post(StopGeneration);
             }
 
             UpdateQueueUi();

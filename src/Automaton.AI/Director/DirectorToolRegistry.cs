@@ -5,9 +5,9 @@ using Automaton.Core.Services;
 namespace Automaton.AI.Director;
 
 /// <summary>
-/// The Director's composite tool registry. Director-only queue-and-roster tools are
-/// held locally, while the app's shared registry is consulted live for the standard
-/// worker tools (including tools added later by MCP connections).
+/// The Director's tool registry. Director-only queue-and-roster tools are held
+/// locally. The app's shared registry is consulted only when full tool access is
+/// explicitly enabled, preserving the historical behaviour as an opt-in.
 ///
 /// Deliberately a separate implementation rather than a second
 /// <see cref="ToolRegistry"/>: that class assigns itself to the process-wide
@@ -18,12 +18,14 @@ namespace Automaton.AI.Director;
 public sealed class DirectorToolRegistry : IToolRegistry
 {
     private readonly IToolRegistry _sharedRegistry;
+    private readonly bool _includeSharedTools;
     private readonly Dictionary<string, ITool> _tools = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
 
-    public DirectorToolRegistry(IToolRegistry sharedRegistry)
+    public DirectorToolRegistry(IToolRegistry sharedRegistry, bool includeSharedTools = false)
     {
         _sharedRegistry = sharedRegistry ?? throw new ArgumentNullException(nameof(sharedRegistry));
+        _includeSharedTools = includeSharedTools;
     }
 
     public Task RegisterAsync(ITool tool)
@@ -74,7 +76,9 @@ public sealed class DirectorToolRegistry : IToolRegistry
             }
         }
 
-        return await _sharedRegistry.GetToolAsync(toolId).ConfigureAwait(false);
+        return _includeSharedTools
+            ? await _sharedRegistry.GetToolAsync(toolId).ConfigureAwait(false)
+            : null;
     }
 
     public async Task<List<string>> GetToolIdsAsync()
@@ -83,6 +87,11 @@ public sealed class DirectorToolRegistry : IToolRegistry
         lock (_lock)
         {
             localIds = _tools.Keys.ToList();
+        }
+
+        if (!_includeSharedTools)
+        {
+            return localIds;
         }
 
         var sharedIds = await _sharedRegistry.GetToolIdsAsync().ConfigureAwait(false);
@@ -105,6 +114,11 @@ public sealed class DirectorToolRegistry : IToolRegistry
                     Parameters = tool.Parameters
                 })
                 .ToList();
+        }
+
+        if (!_includeSharedTools)
+        {
+            return localDefinitions;
         }
 
         var localIds = localDefinitions

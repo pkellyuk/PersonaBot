@@ -4,6 +4,14 @@ namespace Automaton.Core.Models;
 
 public class AppConfig
 {
+    /// <summary>
+    /// Explicit compatibility opt-in for the Director to see the application's shared
+    /// execution tools. False keeps the Director responsive by limiting it to its
+    /// worker-orchestration tools; workers themselves are unaffected.
+    /// </summary>
+    [JsonPropertyName("enableDirectorFullToolAccess")]
+    public bool EnableDirectorFullToolAccess { get; set; }
+
     [JsonPropertyName("defaultProvider")]
     public string DefaultProvider { get; set; } = "local-openai";
 

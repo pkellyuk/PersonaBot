@@ -941,6 +941,7 @@ internal sealed class SettingsDialog
     {
         return new AppConfig
         {
+            EnableDirectorFullToolAccess = config.EnableDirectorFullToolAccess,
             Theme = config.Theme,
             DefaultProvider = config.DefaultProvider,
             Llm = config.Llm,

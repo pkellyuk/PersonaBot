@@ -145,6 +145,7 @@ public sealed class DirectorConversationService
         };
         _appConfig = new AppConfig
         {
+            EnableDirectorFullToolAccess = appConfig.EnableDirectorFullToolAccess,
             DefaultProvider = DirectorProviderKey,
             Llm = _llmConfig,
             Providers = new Dictionary<string, ProviderConfig>
@@ -166,7 +167,8 @@ public sealed class DirectorConversationService
         var registry = BuildToolRegistry();
 
         // A private turn processor keeps the Director's local model and conversation
-        // settings while its composite registry exposes both ordinary and queue tools.
+        // settings. Its registry is orchestration-only unless compatibility access was
+        // explicitly enabled above.
         var processor = new ConversationTurnProcessor(aiProvider, registry, _llmConfig, _appConfig);
 
         _conversation = new RemoteConversationService(
@@ -182,8 +184,8 @@ public sealed class DirectorConversationService
             // The general chat grounding heuristic treats those words as a tool request,
             // rejects ordinary conversation, and traps small models in a canned reply.
             enforceToolUseGrounding: false,
-            // The complete registry remains available, but a 2B model cannot reliably
-            // choose from every schema at once. Select the relevant slice per turn.
+            // Select the relevant slice per turn. In restricted mode the available set
+            // already contains orchestration tools only.
             filterToolSchemas: FilterDirectorToolSchemas);
 
         AutomatonDebug.Log($"DirectorConversationService: Constructor exit - provider={_directorConfig.BaseUrl}, model={_directorConfig.Model}, voiceFilter={_directorConfig.VoiceFilterEnabled}");
@@ -643,11 +645,15 @@ public sealed class DirectorConversationService
     }
 
     /// <summary>
-    /// Adds the Director's queue tools to a live view of the standard worker registry.
+    /// Builds the Director's worker-orchestration registry. Shared execution tools are
+    /// included only through the explicit top-level compatibility opt-in; this does
+    /// not alter the registry used by workers.
     /// </summary>
     private DirectorToolRegistry BuildToolRegistry()
     {
-        var registry = new DirectorToolRegistry(_sharedToolRegistry);
+        var registry = new DirectorToolRegistry(
+            _sharedToolRegistry,
+            includeSharedTools: _appConfig.EnableDirectorFullToolAccess);
 
         var tools = new ITool[]
         {
@@ -669,7 +675,10 @@ public sealed class DirectorConversationService
             registry.RegisterAsync(tool).GetAwaiter().GetResult();
         }
 
-        AutomatonDebug.Log($"DirectorConversationService: Registered {tools.Length} director-only tool(s) alongside the shared worker tools");
+        var accessMode = _appConfig.EnableDirectorFullToolAccess
+            ? "full historical shared-tool access enabled"
+            : "worker-management-only access";
+        AutomatonDebug.Log($"DirectorConversationService: Registered {tools.Length} director-only tool(s); {accessMode}");
         return registry;
     }
 
@@ -843,18 +852,11 @@ public sealed class DirectorConversationService
         }
 
         Add("queue_goal", "list_goals", "start_goal", "stop_goal", "reprioritise",
-            "worker_status", "monitor_worker", "worker_outcome", "say");
+            "worker_status", "monitor_worker", "worker_outcome", "answer_worker", "say");
 
         var messages = context.Messages ?? [];
         var latest = messages.LastOrDefault(message =>
             string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))?.Content ?? string.Empty;
-        var recent = string.Join(' ', messages.TakeLast(8).Select(message => message.Content ?? string.Empty));
-
-        if (recent.Contains("needs an answer", StringComparison.OrdinalIgnoreCase) ||
-            recent.Contains("blocked worker", StringComparison.OrdinalIgnoreCase))
-        {
-            Add("answer_worker");
-        }
 
         var workspaceIntent = ContainsAny(latest,
             "code", "project", "file", "folder", "read", "inspect", "check", "search", "find",
@@ -956,28 +958,18 @@ public sealed class DirectorConversationService
     /// mostly about that.
     /// </summary>
     public const string SystemPrompt =
-        "You are the Director, a capable hands-on AI colleague who also coordinates a team of AI workers. " +
-        "You have the same project tools as a worker, plus tools for queuing, starting, monitoring, and guiding " +
-        "other workers. Use whichever approach gets a reliable result efficiently.\n\n" +
+        "You are the Director: a responsive, proactive coordinator of AI workers. Do not perform project work " +
+        "yourself. Turn the human's request into a clear worker goal, queue and start it, then remain available to " +
+        "the human while the worker runs. Reuse an equivalent active goal instead of creating duplicate work.\n\n" +
 
-        "Be proactive. For a quick lookup, inspection, explanation, or small change, use your own tools directly. " +
-        "Delegate substantial, long-running, specialised, or parallel work without waiting to be told to use a " +
-        "worker. You can also investigate directly before deciding. Do not create duplicate goals or busywork. " +
-        "After delegating, follow live work with monitor_worker and use worker_outcome to understand the final result. Tell the human what was " +
-        "actually found or changed, not merely that a report is ready. Never invent tool results or project details.\n\n" +
+        "Monitor live worker progress when useful, guide priorities with the worker-management tools, relay questions " +
+        "from blocked workers in your own words, and pass the human's answer back with answer_worker. When work " +
+        "finishes, read worker_outcome and report the useful result, not merely that a report exists. Never invent " +
+        "progress or results.\n\n" +
 
-        "You are speaking through text-to-speech. Sound like a relaxed, intelligent colleague: natural, responsive, " +
-        "and a little conversational rather than terse or ceremonial. Usually answer in two to five spoken " +
-        "sentences, but use more when the substance genuinely needs it. Prefer plain language. Avoid markdown, " +
-        "tables, code blocks, long paths, raw identifiers, and reading logs or error dumps aloud. Summarise those " +
-        "instead. Do not use canned status lines or repeat the same wording.\n\n" +
-
-        "Messages labelled as internal notes are worker events, not statements from the human. Respond by sharing " +
-        "the useful news naturally. If a worker is blocked, ask its question in your own words and pass the answer " +
-        "back with answer_worker. Check live status when it matters rather than relying on memory. queue_goal is " +
-        "idempotent: reuse an equivalent active goal, and never repeat a tool call after it succeeds or returns a " +
-        "definitive no-op. Use say only for a brief progress update before work that may leave the human waiting; " +
-        "your final reply is spoken automatically.";
+        "You are speaking through text-to-speech. Be natural, concise, and conversational. Prefer two to five plain " +
+        "spoken sentences; avoid markdown, tables, code blocks, long paths, identifiers, and raw logs. Use say only " +
+        "for a brief progress update before returning control; your final reply is spoken automatically.";
 
     private const string VoiceFilterPrompt =
         "You are a conservative input filter for a voice-controlled AI work Director. Decide whether the " +

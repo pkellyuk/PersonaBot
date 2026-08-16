@@ -10,7 +10,10 @@
     <Project Path="src/Automaton.Desktop/Automaton.Desktop.csproj" />
     <Project Path="src/Automaton.Tools/Automaton.Tools.csproj" />
     <Project Path="src/Automaton.UI/Automaton.UI.csproj" />
+    <Project Path="src/Automaton.DirectorClientCheck/Automaton.DirectorClientCheck.csproj" />
     <Project Path="src/Automaton.VoiceActivationCheck/Automaton.VoiceActivationCheck.csproj" />
+    <Project Path="src/Automaton.WindowsDirector/Automaton.WindowsDirector.csproj" />
+    <Project Path="src/Automaton.WindowsDirectorCheck/Automaton.WindowsDirectorCheck.csproj" />
     <Project Path="src/ManagedWget/ManagedWget.csproj" />
   </Folder>
 </Solution>

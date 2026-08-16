@@ -42,4 +42,7 @@ public static class UiIcons
     public static Geometry Back { get; } = Geometry.Parse("M20,11 H7.83 L13.42,5.41 L12,4 L4,12 L12,20 L13.41,18.59 L7.83,13 H20 V11 Z");
     public static Geometry Calendar { get; } = Geometry.Parse("M19,4 H18 V2 H16 V4 H8 V2 H6 V4 H5 A2,2 0 0 0 3,6 V20 A2,2 0 0 0 5,22 H19 A2,2 0 0 0 21,20 V6 A2,2 0 0 0 19,4 M19,20 H5 V10 H19 V20 M19,8 H5 V6 H19 V8 M12,13 A1,1 0 0 1 13,14 A1,1 0 0 1 12,15 A1,1 0 0 1 11,14 A1,1 0 0 1 12,13 M7,13 A1,1 0 0 1 8,14 A1,1 0 0 1 7,15 A1,1 0 0 1 6,14 A1,1 0 0 1 7,13 M17,13 A1,1 0 0 1 18,14 A1,1 0 0 1 17,15 A1,1 0 0 1 16,14 A1,1 0 0 1 17,13 M12,17 A1,1 0 0 1 13,18 A1,1 0 0 1 12,19 A1,1 0 0 1 11,18 A1,1 0 0 1 12,17 M7,17 A1,1 0 0 1 8,18 A1,1 0 0 1 7,19 A1,1 0 0 1 6,18 A1,1 0 0 1 7,17 M17,17 A1,1 0 0 1 18,18 A1,1 0 0 1 17,19 A1,1 0 0 1 16,18 A1,1 0 0 1 17,17 Z");
     public static Geometry Inbox { get; } = Geometry.Parse("M19,3 H5 A2,2 0 0 0 3,5 V19 A2,2 0 0 0 5,21 H19 A2,2 0 0 0 21,19 V5 A2,2 0 0 0 19,3 M19,5 V13 H16 L14,16 H10 L8,13 H5 V5 H19 Z");
+
+    /// <summary>Stacked layers: a set of models to choose between, one of them loaded.</summary>
+    public static Geometry Models { get; } = Geometry.Parse("M12,2 L22,7 L12,12 L2,7 Z M12,4.24 L5.87,7 L12,9.76 L18.13,7 Z M2,12 L4.24,10.88 L12,14.76 L19.76,10.88 L22,12 L12,17 Z M2,17 L4.24,15.88 L12,19.76 L19.76,15.88 L22,17 L12,22 Z");
 }

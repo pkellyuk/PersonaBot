@@ -101,6 +101,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly MenuItemModel _inboxMenuItem;
     private readonly MenuItemModel _directorMenuItem;
     private readonly MenuItemModel _calendarMenuItem;
+    private readonly MenuItemModel _modelsMenuItem;
     private readonly MenuItemModel _projectsMenuItem;
     private readonly MenuItemModel _devicesMenuItem;
     private readonly string? _localDeviceId;
@@ -481,6 +482,12 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private DirectorViewModel? _directorViewModel;
 
+    // Model Studio ViewModel (workspace-level: local GGUF models and the Hugging Face
+    // downloader). Created on first navigation rather than at startup, because building it
+    // scans the whole model root from disk and most sessions never open it.
+    [ObservableProperty]
+    private ModelStudioViewModel? _modelStudioViewModel;
+
     // Files ViewModel (workspace-level)
     [ObservableProperty]
     private FilesViewModel? _filesViewModel;
@@ -788,6 +795,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _inboxMenuItem = new MenuItemModel("Inbox", UiIcons.Inbox, "Inbox");
         _directorMenuItem = new MenuItemModel("Director", UiIcons.Microphone, "Director");
         _calendarMenuItem = new MenuItemModel("Calendar", UiIcons.Calendar, "Calendar");
+        _modelsMenuItem = new MenuItemModel("Models", UiIcons.Models, "Models");
         _projectsMenuItem = new MenuItemModel("Projects", UiIcons.Projects, "Projects")
         {
             IsExpanded = true
@@ -802,6 +810,7 @@ public partial class MainWindowViewModel : ViewModelBase
             _directorMenuItem,
             _inboxMenuItem,
             _calendarMenuItem,
+            _modelsMenuItem,
             _projectsMenuItem,
             _devicesMenuItem,
             new MenuItemModel("Settings", UiIcons.Settings, "Settings")

@@ -11,6 +11,7 @@
     <Project Path="src/Automaton.Tools/Automaton.Tools.csproj" />
     <Project Path="src/Automaton.UI/Automaton.UI.csproj" />
     <Project Path="src/Automaton.DirectorClientCheck/Automaton.DirectorClientCheck.csproj" />
+    <Project Path="src/Automaton.ModelStudioCheck/Automaton.ModelStudioCheck.csproj" />
     <Project Path="src/Automaton.VoiceActivationCheck/Automaton.VoiceActivationCheck.csproj" />
     <Project Path="src/Automaton.WindowsDirector/Automaton.WindowsDirector.csproj" />
     <Project Path="src/Automaton.WindowsDirectorCheck/Automaton.WindowsDirectorCheck.csproj" />

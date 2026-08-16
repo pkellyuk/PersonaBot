@@ -607,6 +607,10 @@ public partial class MainWindowViewModel
                     DirectorViewModel?.LoadAsync().FireAndForget();
                     StatusText = "Director";
                     break;
+                case "Models":
+                    InitializeModelStudio();
+                    StatusText = "Models";
+                    break;
                 case "FilesProject":
                     if (item.Project != null)
                     {
@@ -726,6 +730,28 @@ public partial class MainWindowViewModel
             InboxViewModel.UnreadCountChanged += OnInboxUnreadCountChanged;
             InboxViewModel.OpenSourceRequested += OnInboxOpenSourceRequested;
             InboxViewModel.LoadAsync().FireAndForget();
+        }
+
+        /// <summary>
+        /// Builds the Models section on first navigation.
+        ///
+        /// Deferred rather than built at startup because the constructor reads the shared
+        /// config and scans the model root recursively, which on a drive holding tens of
+        /// gigabytes of GGUF files is real work to do for a section the user may never open.
+        /// </summary>
+        private void InitializeModelStudio()
+        {
+            if (ModelStudioViewModel != null)
+            {
+                return;
+            }
+
+            AutomatonDebug.LogInfo("MainWindowViewModel.InitializeModelStudio: creating the Models section");
+            ModelStudioViewModel = new ModelStudioViewModel();
+
+            // The scan walks the whole model root, so it runs off the UI thread and the
+            // section appears immediately showing "Scanning...".
+            ModelStudioViewModel.Launch.LoadModelsAsync().FireAndForget();
         }
 
         private void OnInboxUnreadCountChanged(int count)

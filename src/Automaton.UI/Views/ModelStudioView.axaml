@@ -1,0 +1,350 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ms="using:Automaton.Core.ModelStudio"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="700"
+             x:Class="Automaton.UI.Views.ModelStudioView"
+             x:DataType="vm:ModelStudioViewModel">
+
+    <Grid RowDefinitions="Auto,Auto,*">
+
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,15">
+            <StackPanel Orientation="Horizontal" Spacing="15">
+                <PathIcon Data="{x:Static shared:UiIcons.Models}"
+                          Width="24" Height="24"
+                          Foreground="{StaticResource AccentPrimaryBrush}"/>
+                <TextBlock Text="Models"
+                           FontSize="20" FontWeight="Bold"
+                           VerticalAlignment="Center"
+                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                <TextBlock Text="{Binding ConfigPath}"
+                           VerticalAlignment="Center"
+                           FontSize="11"
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{StaticResource TextDimBrush}"
+                           ToolTip.Tip="{Binding ConfigPath}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Warning shown only when the shared config sits somewhere a build can delete -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding IsConfigInBuildOutput}"
+                Background="{StaticResource BgTertiaryBrush}"
+                BorderBrush="{StaticResource WarningBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,8">
+            <TextBlock Text="{Binding ConfigWarning}"
+                       TextWrapping="Wrap"
+                       FontSize="12"
+                       Foreground="{StaticResource WarningBrush}"/>
+        </Border>
+
+        <TabControl Grid.Row="2" SelectedIndex="{Binding SelectedTabIndex}" Padding="0">
+
+            <!-- ==================================================== LAUNCH -->
+            <TabItem Header="Launch">
+                <Grid Margin="16" RowDefinitions="*,Auto" DataContext="{Binding Launch}">
+
+                    <Grid Grid.Row="0" ColumnDefinitions="1.1*,8,1*">
+
+                        <!-- Model list -->
+                        <Grid Grid.Column="0" RowDefinitions="Auto,Auto,*,Auto">
+                            <TextBlock Grid.Row="0" Text="Local models"
+                                       FontWeight="SemiBold" Margin="0,0,0,6"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                            <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,8">
+                                <TextBox Grid.Column="0"
+                                         Text="{Binding ModelRoot}"
+                                         Watermark="Model root folder"/>
+                                <Button Grid.Column="1" Content="Browse" Margin="6,0,0,0"
+                                        Command="{Binding BrowseModelRootCommand}"/>
+                                <Button Grid.Column="2" Content="Rescan" Margin="6,0,0,0"
+                                        Command="{Binding LoadModelsCommand}"/>
+                            </Grid>
+
+                            <Border Grid.Row="2"
+                                    Background="{StaticResource BgPrimaryBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1" CornerRadius="4">
+                                <ListBox ItemsSource="{Binding Models}"
+                                         SelectedItem="{Binding SelectedModel}"
+                                         Background="Transparent">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="ms:ModelEntry">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,2">
+                                                <StackPanel Grid.Column="0" Spacing="1">
+                                                    <TextBlock Text="{Binding Display}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                    <TextBlock Text="{Binding Provider}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextDimBrush}"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="{Binding FilesCount}"
+                                                           VerticalAlignment="Center" Margin="8,0"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding SizeDisplay}"
+                                                           VerticalAlignment="Center"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Border>
+
+                            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                                <Button Content="Start server" Command="{Binding StartServerCommand}"/>
+                                <Button Content="Stop server" Command="{Binding StopServerCommand}"/>
+                                <Button Content="Open folder" Command="{Binding OpenModelFolderCommand}"/>
+                                <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <GridSplitter Grid.Column="1" Background="Transparent"/>
+
+                        <!-- Settings for the selected model -->
+                        <ScrollViewer Grid.Column="2">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Selected model"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <Border Background="{StaticResource BgPrimaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1" CornerRadius="4" Padding="8">
+                                    <TextBlock Text="{Binding DetailText}"
+                                               FontFamily="Consolas" FontSize="11"
+                                               TextWrapping="NoWrap"
+                                               Foreground="{StaticResource TextDimBrush}"/>
+                                </Border>
+
+                                <TextBlock Text="Launch settings" FontWeight="SemiBold" Margin="0,10,0,0"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="These are remembered per model."
+                                           FontSize="11" Foreground="{StaticResource TextDimBrush}"/>
+
+                                <TextBlock Text="llama-server" FontSize="11" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding LlamaServer}"/>
+                                    <Button Grid.Column="1" Content="..." Margin="6,0,0,0"
+                                            Command="{Binding BrowseLlamaServerCommand}"/>
+                                </Grid>
+
+                                <TextBlock Text="CUDA bin" FontSize="11" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding CudaBin}"/>
+                                    <Button Grid.Column="1" Content="..." Margin="6,0,0,0"
+                                            Command="{Binding BrowseCudaBinCommand}"/>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="Host" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding Host}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="2">
+                                        <TextBlock Text="Port" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding Port}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="Context" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding Context}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="2">
+                                        <TextBlock Text="Flash attention" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding FlashAttention}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="cache-type-k" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding CacheTypeK}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="2">
+                                        <TextBlock Text="cache-type-v" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding CacheTypeV}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="Threads" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding Threads}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="2">
+                                        <TextBlock Text="Threads (batch)" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding ThreadsBatch}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="mmproj (blank auto-discovers beside the model)"
+                                           FontSize="11" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding MmprojPath}"/>
+                                    <Button Grid.Column="1" Content="..." Margin="6,0,0,0"
+                                            Command="{Binding BrowseMmprojCommand}"/>
+                                </Grid>
+
+                                <TextBlock Text="Extra arguments" FontSize="11" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <TextBox Text="{Binding ExtraArgs}"
+                                         AcceptsReturn="True" MinHeight="70"
+                                         TextWrapping="Wrap"
+                                         FontFamily="Consolas" FontSize="11"/>
+
+                                <CheckBox Content="Pass the model path positionally, not behind -m"
+                                          IsChecked="{Binding ModelPositional}" Margin="0,4,0,0"/>
+
+                                <Button Content="Save settings" Margin="0,6,0,0"
+                                        Command="{Binding SaveSettingsCommand}"/>
+
+                                <!-- Voice services: what Automaton's own Director consumes -->
+                                <TextBlock Text="Voice services" FontWeight="SemiBold" Margin="0,14,0,0"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="Whisper and the Director model, started together."
+                                           FontSize="11" Foreground="{StaticResource TextDimBrush}"/>
+
+                                <StackPanel Spacing="2" Margin="0,4,0,0">
+                                    <TextBlock Text="Director context" FontSize="11"
+                                               Foreground="{StaticResource TextDimBrush}"/>
+                                    <TextBox Text="{Binding DirectorContext}"/>
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                                    <Button Content="Start voice" Command="{Binding StartVoiceServicesCommand}"/>
+                                    <Button Content="Stop voice" Command="{Binding StopVoiceServicesCommand}"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding VoiceStatusText}" FontSize="11"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- Server output -->
+                    <Grid Grid.Row="1" RowDefinitions="Auto,160" Margin="0,10,0,0">
+                        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+                            <TextBlock Grid.Column="0" Text="Server output" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <Button Grid.Column="2" Content="Clear" Command="{Binding ClearLogCommand}"/>
+                        </Grid>
+                        <TextBox Grid.Row="1" Margin="0,6,0,0"
+                                 Text="{Binding LogText}"
+                                 IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                                 FontFamily="Consolas" FontSize="11"/>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- ================================================== DOWNLOAD -->
+            <TabItem Header="Download">
+                <Grid Margin="16" RowDefinitions="Auto,*" DataContext="{Binding Download}">
+
+                    <StackPanel Grid.Row="0" Spacing="6" Margin="0,0,0,12">
+                        <TextBlock Text="Hugging Face repo" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBox Grid.Column="0"
+                                     Text="{Binding RepoUrl}"
+                                     Watermark="https://huggingface.co/org/name   or   org/name"/>
+                            <Button Grid.Column="1" Content="Fetch files" Margin="6,0,0,0"
+                                    Command="{Binding FetchCommand}"/>
+                        </Grid>
+
+                        <TextBlock Text="Download folder" FontWeight="SemiBold" Margin="0,6,0,0"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBox Grid.Column="0" Text="{Binding DownloadDir}"/>
+                            <Button Grid.Column="1" Content="Browse" Margin="6,0,0,0"
+                                    Command="{Binding BrowseDownloadDirCommand}"/>
+                        </Grid>
+                    </StackPanel>
+
+                    <Grid Grid.Row="1" ColumnDefinitions="1*,8,1.2*">
+
+                        <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto">
+                            <TextBlock Grid.Row="0" Text="GGUF quantizations"
+                                       FontWeight="SemiBold" Margin="0,0,0,6"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                            <Border Grid.Row="1"
+                                    Background="{StaticResource BgPrimaryBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1" CornerRadius="4">
+                                <ListBox ItemsSource="{Binding Quants}"
+                                         SelectedItem="{Binding SelectedQuant}"
+                                         Background="Transparent">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="ms:GgufGroup">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,2">
+                                                <TextBlock Grid.Column="0" Text="{Binding Label}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Parts}"
+                                                           Margin="8,0" FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding SizeDisplay}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Border>
+
+                            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                                <Button Content="Download" Command="{Binding DownloadSelectedCommand}"/>
+                                <Button Content="Cancel" Command="{Binding CancelDownloadCommand}"
+                                        IsEnabled="{Binding CanCancel}"/>
+                                <Button Content="Open folder" Command="{Binding OpenDownloadFolderCommand}"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <GridSplitter Grid.Column="1" Background="Transparent"/>
+
+                        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,Auto,Auto,*">
+                            <TextBlock Grid.Row="0" Text="Progress" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <ProgressBar Grid.Row="1" Margin="0,8,0,6"
+                                         Minimum="0" Maximum="100"
+                                         Value="{Binding ProgressValue}"/>
+                            <TextBlock Grid.Row="2" Text="{Binding StatusText}" Margin="0,0,0,10"
+                                       Foreground="{StaticResource TextDimBrush}"/>
+                            <TextBlock Grid.Row="3" Text="Log" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBox Grid.Row="4" Margin="0,6,0,0"
+                                     Text="{Binding LogText}"
+                                     IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                                     FontFamily="Consolas" FontSize="11"/>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>

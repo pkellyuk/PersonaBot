@@ -343,9 +343,10 @@ public sealed partial class DirectorGame
 
         if (_composer.IsEmpty)
         {
-            var hint = _isRecording
-                ? "Listening…"
-                : $"Type, or hold {PushToTalkKey} to talk. Enter sends, Shift+Enter is a new line.";
+            // Always the same static hint. It used to switch to "Listening…" while
+            // recording, which said the same thing as the status line under the buttons
+            // and the auto-send line beside it - three copies of one message.
+            var hint = $"Type, or hold {PushToTalkKey} to talk. Enter sends, Shift+Enter is a new line.";
 
             renderer.DrawText(renderer.Body, hint, new Vector2(inner.X, inner.Y), Theme.Divider);
             DrawCaret(renderer, new Vector2(inner.X, inner.Y), lineHeight);
@@ -353,16 +354,6 @@ public sealed partial class DirectorGame
         else
         {
             DrawComposerText(renderer, inner, lineHeight);
-        }
-
-        // The dictation hint sits at the bottom of the composer, where the eye already is.
-        if (!string.IsNullOrEmpty(_dictationHint))
-        {
-            renderer.DrawText(
-                renderer.Body,
-                _dictationHint,
-                new Vector2(inner.X, bounds.Bottom - lineHeight - 6),
-                _pendingDictations > 0 ? Theme.Amber : Theme.TextDim);
         }
     }
 
@@ -494,18 +485,30 @@ public sealed partial class DirectorGame
     /// </summary>
     private void DrawControlStatus(TextRenderer renderer, Rectangle bounds, float centreX, float talkRadius)
     {
-        var statusLine = string.IsNullOrEmpty(_autoSendLine)
-            ? (_settings.AutoSendEnabled
-                ? $"Armed · pause {DirectorAutoSend.FormatSeconds(_settings.AutoSendPauseMs)}"
-                : $"Hold {PushToTalkKey} or the button to talk. Enter sends.")
-            : _autoSendLine;
+        // One line, one owner. Capture and transcription state wins while it is happening,
+        // because the auto-send line is describing the same moment from a less useful
+        // angle - it says "Listening…" during a recording, which is exactly what the
+        // dictation hint already says, only with less in it.
+        var statusLine = _dictationHint;
+        var statusColor = _pendingDictations > 0 ? Theme.Amber : Theme.Cyan;
+
+        if (string.IsNullOrEmpty(statusLine))
+        {
+            statusLine = string.IsNullOrEmpty(_autoSendLine)
+                ? (_settings.AutoSendEnabled
+                    ? $"Armed · pause {DirectorAutoSend.FormatSeconds(_settings.AutoSendPauseMs)}"
+                    : $"Hold {PushToTalkKey} or the button to talk. Enter sends.")
+                : _autoSendLine;
+
+            statusColor = Theme.TextDim;
+        }
 
         renderer.DrawTextCentred(
             renderer.Body,
             statusLine,
             centreX,
             bounds.Bottom - renderer.Body.LineHeight - 6,
-            _isRecording ? Theme.Cyan : Theme.TextDim);
+            statusColor);
 
         var autoLabel = _settings.AutoSendEnabled ? "Auto ▸ on" : "Auto ▸ off";
         var autoAccent = _settings.AutoSendEnabled ? Theme.Lime : Theme.TextDim;
@@ -525,15 +528,6 @@ public sealed partial class DirectorGame
             new Vector2(_autoSendButtonBounds.X + 13, _autoSendButtonBounds.Y + (ButtonHeight - renderer.Body.LineHeight) / 2f),
             autoAccent);
 
-        // The dictation hint sits opposite the toggle, so neither crowds the cluster.
-        if (!string.IsNullOrEmpty(_dictationHint))
-        {
-            renderer.DrawText(
-                renderer.Body,
-                _dictationHint,
-                new Vector2(bounds.X + Padding, bounds.Y + (bounds.Height - renderer.Body.LineHeight) / 2f),
-                _pendingDictations > 0 ? Theme.Amber : Theme.TextDim);
-        }
     }
 
     private Rectangle DrawButton(TextRenderer renderer, ref int x, int y, string label, Color accent, bool filled)

@@ -497,6 +497,254 @@ public sealed class ConversationSearchService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Searches chat history and returns every matching message as its own hit instead of
+    /// collapsing to one row per conversation the way <see cref="Search"/> does. The desktop
+    /// search dialog groups these hits under a conversation header, so it needs the individual
+    /// messages rather than a single best snippet.
+    /// Matched terms in <see cref="ConversationMessageHit.MarkedSnippet"/> are wrapped in
+    /// <see cref="HighlightStart"/>/<see cref="HighlightEnd"/> so callers can render them.
+    /// </summary>
+    public List<ConversationMessageHit> SearchMessages(string query, int maxHits = 500, string? projectId = null)
+    {
+        AutomatonDebug.Log($"ConversationSearchService.SearchMessages: Entry - query='{query}', maxHits={maxHits}, projectId='{projectId ?? "null"}'");
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            AutomatonDebug.Log("ConversationSearchService.SearchMessages: Exit - blank query");
+            return [];
+        }
+
+        if (maxHits <= 0)
+        {
+            AutomatonDebug.Log($"ConversationSearchService.SearchMessages: Exit - non-positive maxHits={maxHits}");
+            return [];
+        }
+
+        lock (_lock)
+        {
+            var db = ConfigDatabase.Instance;
+            var hits = new List<ConversationMessageHit>();
+
+            try
+            {
+                var ftsQuery = FormatFtsQuery(query, out var needsOrFallback);
+                hits = QueryMessageHits(db, ftsQuery, maxHits, projectId);
+                AutomatonDebug.Log($"ConversationSearchService.SearchMessages: FTS pass returned {hits.Count} hit(s) for ftsQuery='{ftsQuery}'");
+
+                if (hits.Count == 0 && needsOrFallback)
+                {
+                    var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    var orQuery = BuildOrFallbackQuery(tokens);
+                    hits = QueryMessageHits(db, orQuery, maxHits, projectId);
+                    AutomatonDebug.Log($"ConversationSearchService.SearchMessages: OR fallback returned {hits.Count} hit(s) for orQuery='{orQuery}'");
+                }
+
+                if (hits.Count == 0)
+                {
+                    hits = QueryLiteralMessageHits(db, query, maxHits, projectId);
+                    AutomatonDebug.Log($"ConversationSearchService.SearchMessages: Literal fallback returned {hits.Count} hit(s)");
+                }
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR,
+                    $"[ConversationSearchService] SearchMessages failed for '{query}': {ex.Message}");
+            }
+
+            AutomatonDebug.Log($"ConversationSearchService.SearchMessages: Exiting - {hits.Count} hit(s)");
+            return hits;
+        }
+    }
+
+    /// <summary>
+    /// Marker wrapped around each matched term inside a hit snippet. Control characters are
+    /// used so they cannot collide with real conversation text the way '[' or '&lt;b&gt;' would.
+    /// </summary>
+    public static readonly string HighlightStart = ((char)1).ToString();
+
+    /// <summary>
+    /// Closing counterpart to <see cref="HighlightStart"/>.
+    /// </summary>
+    public static readonly string HighlightEnd = ((char)2).ToString();
+
+    private static List<ConversationMessageHit> QueryMessageHits(ConfigDatabase db, string ftsQuery, int maxHits, string? projectId)
+    {
+        var hits = new List<ConversationMessageHit>();
+
+        var sql = $@"
+            SELECT
+                ConversationId,
+                ProjectId,
+                Role,
+                Timestamp,
+                bm25(ConversationSearch) as Rank,
+                snippet(ConversationSearch, 5, '{HighlightStart}', '{HighlightEnd}', '...', 24) as Snippet
+            FROM ConversationSearch
+            WHERE ConversationSearch MATCH @Query";
+
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            sql += " AND ProjectId = @ProjectId";
+        }
+
+        sql += " ORDER BY Rank LIMIT @Limit";
+
+        var parameters = new List<SqliteParameter>
+        {
+            new("@Query", ftsQuery),
+            new("@Limit", maxHits)
+        };
+
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            parameters.Add(new SqliteParameter("@ProjectId", projectId));
+        }
+
+        var rows = db.Query(sql, parameters.ToArray());
+        foreach (var row in rows)
+        {
+            var hit = BuildMessageHit(row);
+            if (hit != null)
+            {
+                hits.Add(hit);
+            }
+        }
+
+        return hits;
+    }
+
+    private static List<ConversationMessageHit> QueryLiteralMessageHits(ConfigDatabase db, string query, int maxHits, string? projectId)
+    {
+        var hits = new List<ConversationMessageHit>();
+
+        // Only a window around the match is read back. Indexed messages run to 100k characters
+        // and this arm can return hundreds of rows, so selecting whole message bodies here
+        // would pull tens of megabytes just to throw nearly all of it away.
+        var sql = @"
+            SELECT
+                ConversationId,
+                ProjectId,
+                Role,
+                Timestamp,
+                0 as Rank,
+                instr(lower(Content), lower(@Query)) as MatchPos,
+                length(Content) as TotalLength,
+                substr(Content, MAX(1, instr(lower(Content), lower(@Query)) - 60), length(@Query) + 160) as Snippet
+            FROM ConversationSearch
+            WHERE instr(lower(Content), lower(@Query)) > 0";
+
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            sql += " AND ProjectId = @ProjectId";
+        }
+
+        sql += " ORDER BY Timestamp DESC LIMIT @Limit";
+
+        var parameters = new List<SqliteParameter>
+        {
+            new("@Query", query),
+            new("@Limit", maxHits)
+        };
+
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            parameters.Add(new SqliteParameter("@ProjectId", projectId));
+        }
+
+        var rows = db.Query(sql, parameters.ToArray());
+        foreach (var row in rows)
+        {
+            var hit = BuildMessageHit(row);
+            if (hit == null)
+            {
+                continue;
+            }
+
+            // The literal arm has no snippet() to mark matches, so mark the window SQL
+            // returned to keep the shape identical to the FTS arm.
+            var matchPos = ConvertToDouble(row["MatchPos"]);
+            var totalLength = ConvertToDouble(row["TotalLength"]);
+
+            hit.MarkedSnippet = BuildMarkedLiteralSnippet(
+                hit.MarkedSnippet,
+                query,
+                truncatedAtStart: matchPos > 61,
+                truncatedAtEnd: matchPos + query.Length + 100 < totalLength);
+
+            hits.Add(hit);
+        }
+
+        return hits;
+    }
+
+    private static ConversationMessageHit? BuildMessageHit(Dictionary<string, object?> row)
+    {
+        if (row == null)
+        {
+            return null;
+        }
+
+        var conversationId = row["ConversationId"] as string ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(conversationId))
+        {
+            return null;
+        }
+
+        return new ConversationMessageHit
+        {
+            ConversationId = conversationId,
+            ProjectId = row["ProjectId"] as string,
+            Role = row["Role"] as string ?? string.Empty,
+            Timestamp = row["Timestamp"] as string ?? string.Empty,
+            Rank = ConvertToDouble(row["Rank"]),
+            MarkedSnippet = row["Snippet"] as string ?? string.Empty
+        };
+    }
+
+    /// <summary>
+    /// Wraps the matched term inside an already-windowed snippet, and re-adds the ellipses the
+    /// window lost. Kept verbatim otherwise — no whitespace collapsing — because callers strip
+    /// the markers and edge ellipses to recover an exact substring of the message, which is how
+    /// the search dialog finds the matched message inside a loaded transcript.
+    /// </summary>
+    private static string BuildMarkedLiteralSnippet(string window, string query, bool truncatedAtStart, bool truncatedAtEnd)
+    {
+        if (string.IsNullOrEmpty(window))
+        {
+            return string.Empty;
+        }
+
+        if (string.IsNullOrEmpty(query))
+        {
+            return window;
+        }
+
+        var index = window.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+        if (index < 0)
+        {
+            return window;
+        }
+
+        var marked = window[..index]
+            + HighlightStart
+            + window[index..(index + query.Length)]
+            + HighlightEnd
+            + window[(index + query.Length)..];
+
+        if (truncatedAtStart)
+        {
+            marked = "..." + marked;
+        }
+
+        if (truncatedAtEnd)
+        {
+            marked += "...";
+        }
+
+        return marked;
+    }
+
     private void AddSearchResults(ConfigDatabase db, string query, int maxResults, string? projectId, List<ConversationSearchResult> accumulator, bool dream)
     {
         var tableName = dream ? "DreamConversationSearch" : "ConversationSearch";
@@ -970,6 +1218,40 @@ public class ConversationSearchResult
     /// "chat" or "dream" — which pool this result came from.
     /// </summary>
     public string Source { get; set; } = "chat";
+}
+
+/// <summary>
+/// A single matching message from <see cref="ConversationSearchService.SearchMessages"/>.
+/// Unlike <see cref="ConversationSearchResult"/> these are not collapsed per conversation,
+/// so one conversation can produce many hits.
+/// </summary>
+public class ConversationMessageHit
+{
+    /// <summary>
+    /// The indexed conversation key, which is the conversation's SessionId.
+    /// </summary>
+    public string ConversationId { get; set; } = string.Empty;
+
+    public string? ProjectId { get; set; }
+
+    public string Role { get; set; } = string.Empty;
+
+    /// <summary>
+    /// When the message was indexed, not when it was sent — the FTS table stores the
+    /// indexing time for every row of a conversation.
+    /// </summary>
+    public string Timestamp { get; set; } = string.Empty;
+
+    /// <summary>
+    /// BM25 rank; lower sorts first. Zero for literal-substring fallback hits.
+    /// </summary>
+    public double Rank { get; set; }
+
+    /// <summary>
+    /// Snippet with matched terms wrapped in <see cref="ConversationSearchService.HighlightStart"/>
+    /// and <see cref="ConversationSearchService.HighlightEnd"/>.
+    /// </summary>
+    public string MarkedSnippet { get; set; } = string.Empty;
 }
 
 /// <summary>

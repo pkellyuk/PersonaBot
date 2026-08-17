@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _androidNavScrollTimer;
     private double _androidNavScrollDelta;
     private MenuItemModel? _contextMenuTargetItem;
+    private ConversationSearchDialog? _conversationSearchDialog;
 
     /// <summary>
     /// Static self-reference for XAML bindings
@@ -64,6 +65,96 @@ public partial class MainWindow : Window
         {
             NavigationTree.AddHandler(InputElement.PointerPressedEvent, OnNavigationTreePointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         }
+
+        // Tunnelling so the shortcut still fires while the chat input box has focus, which is
+        // where the caret usually is.
+        AddHandler(InputElement.KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+    }
+
+    /// <summary>
+    /// Window-level shortcuts. Ctrl+Shift+F opens the conversation search dialog.
+    /// </summary>
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e == null)
+        {
+            return;
+        }
+
+        if (e.Key != Key.F)
+        {
+            return;
+        }
+
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) || !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log("MainWindow.OnWindowKeyDown: Ctrl+Shift+F pressed, opening conversation search");
+        e.Handled = true;
+        OpenConversationSearch();
+    }
+
+    /// <summary>
+    /// Shows the conversation search dialog, reusing the existing window if it is already open.
+    /// Non-modal so history can be read alongside the live chat.
+    /// </summary>
+    private void OpenConversationSearch()
+    {
+        AutomatonDebug.Log("MainWindow.OpenConversationSearch: Entry");
+
+        try
+        {
+            if (_conversationSearchDialog != null && _conversationSearchDialog.IsVisible)
+            {
+                _conversationSearchDialog.Activate();
+                _conversationSearchDialog.Focus();
+                AutomatonDebug.Log("MainWindow.OpenConversationSearch: Exiting - focused existing dialog");
+                return;
+            }
+
+            var selection = GetFocusedSelectionText();
+
+            _conversationSearchDialog = new ConversationSearchDialog();
+            _conversationSearchDialog.Closed += (_, _) => _conversationSearchDialog = null;
+            _conversationSearchDialog.Show(this);
+            _conversationSearchDialog.PrimeQuery(selection);
+
+            AutomatonDebug.Log($"MainWindow.OpenConversationSearch: Exiting - opened dialog, primedWith='{selection ?? "null"}'");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindow.OpenConversationSearch] Failed to open conversation search: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Returns the selected text of the focused text box so the shortcut can search whatever
+    /// the user had highlighted. Returns null when nothing useful is selected.
+    /// </summary>
+    private string? GetFocusedSelectionText()
+    {
+        if (FocusManager?.GetFocusedElement() is not TextBox textBox)
+        {
+            return null;
+        }
+
+        var text = textBox.SelectedText;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        text = text.Trim();
+
+        // A whole paragraph pasted in as a query would just fail to match anything useful.
+        if (text.Length > 120)
+        {
+            return null;
+        }
+
+        return text;
     }
 
     private void OnContextMenuOpening(object? sender, CancelEventArgs e)

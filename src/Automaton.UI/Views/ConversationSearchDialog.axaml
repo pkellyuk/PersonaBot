@@ -1,0 +1,267 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Automaton.UI.ViewModels"
+        xmlns:controls="using:Automaton.UI.Controls"
+        x:Class="Automaton.UI.Views.ConversationSearchDialog"
+        x:DataType="vm:ConversationSearchViewModel"
+        Title="Search Conversations"
+        Width="1180" Height="760"
+        MinWidth="760" MinHeight="460"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgPrimaryBrush}">
+
+    <Window.Styles>
+        <!-- Transcript message cards, coloured by role like the main chat view. -->
+        <Style Selector="Border.msg">
+            <Setter Property="Background" Value="{StaticResource BgCardBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderPrimaryBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Border.msg.user">
+            <Setter Property="Background" Value="{StaticResource UserMessageBackgroundBrush}"/>
+        </Style>
+        <Style Selector="Border.msg.assistant">
+            <Setter Property="Background" Value="{StaticResource AssistantMessageBackgroundBrush}"/>
+        </Style>
+        <Style Selector="Border.msg.tool">
+            <Setter Property="Background" Value="{StaticResource ToolMessageBackgroundBrush}"/>
+        </Style>
+        <Style Selector="Border.msg.system">
+            <Setter Property="Background" Value="{StaticResource SystemMessageBackgroundBrush}"/>
+        </Style>
+        <!-- The message the selected hit came from. Listed last so it wins on border. -->
+        <Style Selector="Border.msg.matched">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBrush}"/>
+            <Setter Property="BorderThickness" Value="2"/>
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,*">
+
+        <!-- Search bar -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="16,14">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBox x:Name="QueryTextBox"
+                         Grid.Column="0"
+                         Text="{Binding Query, Mode=TwoWay}"
+                         Watermark="Search all past conversations..."
+                         FontSize="14"
+                         Padding="12,9"
+                         CornerRadius="6"
+                         BorderThickness="1"
+                         BorderBrush="{StaticResource BorderPrimaryBrush}"
+                         Background="{StaticResource BgInputBrush}"
+                         Foreground="{StaticResource TextPrimaryBrush}"
+                         KeyDown="OnQueryKeyDown"/>
+
+                <Button Grid.Column="1"
+                        Content="Search"
+                        Margin="10,0,0,0"
+                        Padding="20,9"
+                        CornerRadius="6"
+                        FontWeight="SemiBold"
+                        Background="{StaticResource AccentPrimaryBrush}"
+                        Foreground="{StaticResource WhiteBrush}"
+                        Command="{Binding SearchCommand}"/>
+            </Grid>
+        </Border>
+
+        <!-- Status line -->
+        <Border Grid.Row="1"
+                Background="{StaticResource BgTertiaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="16,7">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding StatusText}"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{StaticResource TextTertiaryBrush}"/>
+
+                <TextBlock Grid.Column="1"
+                           Text="Searching..."
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{StaticResource TextAccentBrush}"
+                           IsVisible="{Binding IsSearching}"/>
+            </Grid>
+        </Border>
+
+        <!-- Results: hits on the left, full conversation on the right -->
+        <Grid Grid.Row="2" ColumnDefinitions="2*,Auto,3*">
+
+            <!-- Left: grouped hit list -->
+            <TreeView x:Name="HitsTree"
+                      Grid.Column="0"
+                      ItemsSource="{Binding Groups}"
+                      SelectedItem="{Binding SelectedNode, Mode=TwoWay}"
+                      Background="{StaticResource BgPrimaryBrush}"
+                      BorderThickness="0"
+                      Padding="6,8">
+                <TreeView.Styles>
+                    <!-- Groups open by default; clicking the expander still overrides this. -->
+                    <Style Selector="TreeViewItem">
+                        <Setter Property="IsExpanded" Value="True"/>
+                    </Style>
+                </TreeView.Styles>
+
+                <TreeView.DataTemplates>
+                    <TreeDataTemplate DataType="vm:ConversationHitGroupViewModel" ItemsSource="{Binding Hits}">
+                        <StackPanel Margin="0,4,0,4" Spacing="1">
+                            <TextBlock Text="{Binding Title}"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       TextWrapping="Wrap"
+                                       MaxLines="2"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="{Binding HitCountLabel}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextAccentBrush}"/>
+                                <TextBlock Text="{Binding Subtitle}"
+                                           FontSize="11"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </TreeDataTemplate>
+
+                    <DataTemplate DataType="vm:ConversationHitViewModel">
+                        <StackPanel Margin="0,3,0,3" Spacing="1">
+                            <TextBlock Text="{Binding RoleLabel}"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextDimBrush}"/>
+                            <controls:HighlightedTextBlock MarkedText="{Binding MarkedSnippet}"
+                                                           FontSize="12"
+                                                           TextWrapping="Wrap"
+                                                           MaxLines="3"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           MaxRenderedLength="1200"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </TreeView.DataTemplates>
+            </TreeView>
+
+            <GridSplitter Grid.Column="1"
+                          Width="4"
+                          ResizeDirection="Columns"
+                          Background="{StaticResource BorderPrimaryBrush}"/>
+
+            <!-- Right: the selected conversation -->
+            <Grid Grid.Column="2" RowDefinitions="Auto,*">
+
+                <Border Grid.Row="0"
+                        Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1,0,0,1"
+                        Padding="16,10"
+                        IsVisible="{Binding HasTranscript}">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Text="{Binding TranscriptTitle}"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding TranscriptSubtitle}"
+                                       FontSize="11"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource TextDimBrush}"/>
+                        </StackPanel>
+
+                        <Button Grid.Column="1"
+                                Content="Copy transcript"
+                                Padding="12,6"
+                                CornerRadius="6"
+                                FontSize="12"
+                                VerticalAlignment="Center"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                Command="{Binding CopyTranscriptCommand}"/>
+                    </Grid>
+                </Border>
+
+                <Border Grid.Row="1"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1,0,0,0">
+                    <Panel>
+                        <!-- Placeholder shown until a match is selected -->
+                        <TextBlock Text="{Binding TranscriptPlaceholder}"
+                                   FontSize="13"
+                                   Margin="32"
+                                   TextWrapping="Wrap"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   TextAlignment="Center"
+                                   Foreground="{StaticResource TextDimBrush}"
+                                   IsVisible="{Binding !HasTranscript}"/>
+
+                        <ScrollViewer x:Name="TranscriptScroll"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      VerticalScrollBarVisibility="Auto"
+                                      IsVisible="{Binding HasTranscript}">
+                            <ItemsControl x:Name="TranscriptItems"
+                                          ItemsSource="{Binding TranscriptMessages}"
+                                          Margin="14">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="vm:TranscriptMessageViewModel">
+                                        <Border Margin="0,0,0,10"
+                                                Padding="12,10"
+                                                CornerRadius="8"
+                                                Classes="msg"
+                                                Classes.user="{Binding IsUser}"
+                                                Classes.assistant="{Binding IsAssistant}"
+                                                Classes.tool="{Binding IsTool}"
+                                                Classes.system="{Binding IsSystem}"
+                                                Classes.matched="{Binding IsMatch}">
+                                            <Grid RowDefinitions="Auto,Auto">
+                                                <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,6">
+                                                    <TextBlock Grid.Column="0"
+                                                               Text="{Binding RoleLabel}"
+                                                               FontSize="11"
+                                                               FontWeight="Bold"
+                                                               Foreground="{StaticResource TextAccentBrush}"/>
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="match"
+                                                               FontSize="10"
+                                                               Margin="8,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               Foreground="{StaticResource AccentPrimaryBrush}"
+                                                               IsVisible="{Binding IsMatch}"/>
+                                                    <Button Grid.Column="2"
+                                                            Content="Copy"
+                                                            FontSize="10"
+                                                            Padding="8,3"
+                                                            CornerRadius="4"
+                                                            Background="{StaticResource BgTertiaryBrush}"
+                                                            Foreground="{StaticResource TextTertiaryBrush}"
+                                                            Command="{Binding $parent[Window].DataContext.CopyMessageCommand}"
+                                                            CommandParameter="{Binding}"/>
+                                                </Grid>
+
+                                                <controls:HighlightedTextBlock Grid.Row="1"
+                                                                               SourceText="{Binding Content}"
+                                                                               HighlightTerms="{Binding $parent[Window].DataContext.HighlightTerms}"
+                                                                               FontSize="12.5"
+                                                                               TextWrapping="Wrap"
+                                                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Panel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

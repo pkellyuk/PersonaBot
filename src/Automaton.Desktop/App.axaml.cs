@@ -408,6 +408,10 @@ public partial class App : Application
         services.AddSingleton<ScreenViewCoordinator>();
         services.AddSingleton<IScreenViewCoordinator>(sp => sp.GetRequiredService<ScreenViewCoordinator>());
         services.AddSingleton<IConnectionRuntimeCoordinator, DesktopConnectionRuntimeCoordinator>();
+        // Desktop-only: spawning and killing host processes is what this head can do and
+        // the Android head cannot. Resolved as optional elsewhere, so the UI that depends
+        // on it simply stays hidden there. See XPSEP.md.
+        services.AddSingleton<Automaton.UI.Services.IHeadlessHostSupervisor, HeadlessHostSupervisor>();
         services.AddSingleton<Automaton.UI.Services.ScreenViewDisplayService>();
 
         services.AddSingleton<MainWindowViewModel>(provider => 

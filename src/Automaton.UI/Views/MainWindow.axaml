@@ -169,6 +169,14 @@
                                             <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"/>
                                         </MenuItem.Icon>
                                     </MenuItem>
+                                    <!-- Only shown for hosts this app spawned; anything else cannot be killed from here. -->
+                                    <MenuItem Header="Kill"
+                                              x:Name="KillDeviceMenuItem"
+                                              Click="OnKillDeviceMenuItemClick">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.Delete}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
                                 </ContextMenu>
                             </TreeView.ContextMenu>
                             <TreeView.Styles>

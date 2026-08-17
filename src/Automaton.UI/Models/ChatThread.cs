@@ -30,6 +30,15 @@ public partial class ChatThread : ObservableObject
     private bool _isDreamEnabled;
 
     /// <summary>
+    /// Runs this thread's turns in a separate headless host process rather than in this
+    /// app. Deliberately a flag and not a device id: the host is disposable and its id
+    /// changes every time one is spawned, so the durable fact is "this thread wants a
+    /// host", and which host it currently has is runtime state. See XPSEP.md.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isHeadless;
+
+    /// <summary>
     /// Creates a new chat thread with a default name based on timestamp
     /// </summary>
     public static ChatThread CreateNew(string stateFilePath)

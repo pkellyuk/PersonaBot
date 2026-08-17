@@ -221,6 +221,15 @@ public partial class MainWindow : Window
                 viewScreenItem.IsEnabled = true;
                 viewScreenItem.CommandParameter = selectedItem;
             }
+
+            var killDeviceItem = NavigationTree.ContextMenu.Find<MenuItem>("KillDeviceMenuItem");
+            if (killDeviceItem != null)
+            {
+                // Kill is only honest for a host we own the process id of. For a phone or
+                // another machine there is nothing here that could kill it.
+                killDeviceItem.IsVisible = _attachedViewModel?.IsSupervisedHost(selectedItem.Device?.DeviceId) == true;
+                killDeviceItem.CommandParameter = selectedItem;
+            }
         }
     }
 
@@ -424,6 +433,25 @@ public partial class MainWindow : Window
         {
             await _attachedViewModel.RequestScreenViewAsync(device);
         }
+    }
+
+    private void OnKillDeviceMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        var selectedItem = (sender as MenuItem)?.CommandParameter as MenuItemModel
+            ?? _contextMenuTargetItem
+            ?? _attachedViewModel?.SelectedMenuItem;
+
+        var deviceId = selectedItem?.Device?.DeviceId;
+        AutomatonDebug.Log($"[MainWindow] OnKillDeviceMenuItemClick: deviceId={deviceId ?? "(null)"}");
+
+        if (_attachedViewModel == null || string.IsNullOrWhiteSpace(deviceId))
+        {
+            AutomatonDebug.LogWarning("[MainWindow] OnKillDeviceMenuItemClick: no view model or device");
+            return;
+        }
+
+        var killed = _attachedViewModel.KillHeadlessDevice(deviceId);
+        AutomatonDebug.LogWarning($"[MainWindow] OnKillDeviceMenuItemClick: killed={killed} deviceId={deviceId}");
     }
 
     private async void OnDeviceDetailsViewScreenClick(object? sender, RoutedEventArgs e)

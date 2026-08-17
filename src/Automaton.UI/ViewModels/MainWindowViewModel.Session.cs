@@ -315,6 +315,11 @@ public partial class MainWindowViewModel
 
             var sessionKey = GetProjectSessionKey(project, thread);
             var session = GetOrCreateSession(sessionKey, project.FolderPath, thread.StateFilePath, project, thread.Id);
+
+            // Bind before the transcript loads: loading routes through GetConversationRoute
+            // too, so the host has to be chosen first or the first load goes to this device.
+            await EnsureHeadlessHostAsync(session, thread);
+
             var loadingNotificationShown = await BeginConversationLoadingNotificationIfLargeAsync(session, thread.Name);
 
             try

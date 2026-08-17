@@ -57,6 +57,15 @@ public partial class ProjectsViewModel : ViewModelBase
     public virtual bool CanAddThread => true;
 
     /// <summary>
+    /// Whether this head can run threads in a separate host process. Set by the owner
+    /// rather than assumed, because only a head that can spawn processes supplies a
+    /// supervisor - the Android app does not, and hides the affordance instead of
+    /// offering something that would fail. See XPSEP.md.
+    /// </summary>
+    [ObservableProperty]
+    private bool _canAddHeadlessThread;
+
+    /// <summary>
     /// Gets the projects to display in the view.
     /// When a specific project is selected (e.g., from sidebar), only that project is shown.
     /// When no project is selected, all projects are shown.
@@ -686,6 +695,39 @@ public partial class ProjectsViewModel : ViewModelBase
         {
             ThreadSelected?.Invoke(this, new ProjectThreadSelectionEventArgs(project, SelectedThread));
         }
+    }
+
+    /// <summary>
+    /// Add a thread whose turns run in a separate headless host process. Identical to a
+    /// normal thread apart from the flag; the host itself is spawned when the thread is
+    /// opened, not here, so a thread that is never opened never costs a process.
+    /// </summary>
+    [RelayCommand]
+    private async Task SelectProjectAndAddHeadlessThreadAsync(Project? project)
+    {
+        AutomatonDebug.Log("[ProjectsViewModel] SelectProjectAndAddHeadlessThreadAsync: Entry");
+
+        if (project == null)
+        {
+            AutomatonDebug.LogWarning("[ProjectsViewModel] SelectProjectAndAddHeadlessThreadAsync: Exit - project is null");
+            return;
+        }
+
+        SelectedProject = project;
+        await AddThreadAsync();
+
+        if (SelectedThread == null)
+        {
+            AutomatonDebug.LogWarning("[ProjectsViewModel] SelectProjectAndAddHeadlessThreadAsync: Exit - thread was not created");
+            return;
+        }
+
+        SelectedThread.IsHeadless = true;
+        SelectedThread.Name = $"Headless {DateTime.Now:MMM dd, HH:mm}";
+        await SaveProjectsAsync();
+
+        AutomatonDebug.Log($"[ProjectsViewModel] SelectProjectAndAddHeadlessThreadAsync: Exit - created {SelectedThread.Name}");
+        ThreadSelected?.Invoke(this, new ProjectThreadSelectionEventArgs(project, SelectedThread));
     }
 
     /// <summary>

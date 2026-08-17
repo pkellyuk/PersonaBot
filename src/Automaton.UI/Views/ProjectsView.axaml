@@ -102,23 +102,45 @@
                                 </Expander.Header>
 
                                 <StackPanel Spacing="8" Margin="20,12,0,0">
-                                    <Button Command="{Binding $parent[UserControl].DataContext.SelectProjectAndAddThreadCommand}"
-                                            CommandParameter="{Binding}"
-                                            IsVisible="{Binding $parent[UserControl].DataContext.CanAddThread}"
-                                            Background="{StaticResource BgTertiaryBrush}"
-                                            Padding="12,8"
-                                            CornerRadius="4"
-                                            HorizontalAlignment="Left">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <PathIcon Data="{x:Static shared:UiIcons.Add}"
-                                                      Width="12"
-                                                      Height="12"
-                                                      Foreground="{StaticResource TextSecondaryBrush}"/>
-                                            <TextBlock Text="New Thread"
-                                                       FontSize="12"
-                                                       Foreground="{StaticResource TextSecondaryBrush}"/>
-                                        </StackPanel>
-                                    </Button>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Command="{Binding $parent[UserControl].DataContext.SelectProjectAndAddThreadCommand}"
+                                                CommandParameter="{Binding}"
+                                                IsVisible="{Binding $parent[UserControl].DataContext.CanAddThread}"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                Padding="12,8"
+                                                CornerRadius="4"
+                                                HorizontalAlignment="Left">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <PathIcon Data="{x:Static shared:UiIcons.Add}"
+                                                          Width="12"
+                                                          Height="12"
+                                                          Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                <TextBlock Text="New Thread"
+                                                           FontSize="12"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- Hidden unless the head supplies a host supervisor. -->
+                                        <Button Command="{Binding $parent[UserControl].DataContext.SelectProjectAndAddHeadlessThreadCommand}"
+                                                CommandParameter="{Binding}"
+                                                IsVisible="{Binding $parent[UserControl].DataContext.CanAddHeadlessThread}"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                Padding="12,8"
+                                                CornerRadius="4"
+                                                ToolTip.Tip="Runs this thread in a separate process that can be killed outright"
+                                                HorizontalAlignment="Left">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <PathIcon Data="{x:Static shared:UiIcons.Add}"
+                                                          Width="12"
+                                                          Height="12"
+                                                          Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                <TextBlock Text="New Headless Thread"
+                                                           FontSize="12"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
 
                                     <ItemsControl ItemsSource="{Binding Threads}">
                                         <ItemsControl.ItemTemplate>

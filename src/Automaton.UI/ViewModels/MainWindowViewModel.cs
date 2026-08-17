@@ -825,6 +825,10 @@ public partial class MainWindowViewModel : ViewModelBase
             _workingDirectory,
             serviceProvider?.GetService<IExternalStorageAccessService>());
         ProjectsViewModel.ThreadSelected += OnProjectThreadSelected;
+        // Only a head that can spawn processes registers a supervisor, so this is how the
+        // headless affordance stays absent on Android rather than failing when pressed.
+        ProjectsViewModel.CanAddHeadlessThread =
+            serviceProvider?.GetService<Services.IHeadlessHostSupervisor>() != null;
         HookProjectsViewModel(ProjectsViewModel);
         ProjectsViewModel.InitializeAsync().FireAndForget();
         RemoteProjectsViewModel = new RemoteProjectsViewModel(CreateRemoteProjectThreadFromProjectAsync, OpenRemoteProjectThreadFromProjectAsync);

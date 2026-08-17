@@ -38,7 +38,15 @@
       Not referenced in code - the supervisor finds the host executable at runtime - but
       building the desktop must build the host, or spawning fails on a clean checkout.
     -->
-    <ProjectReference Include="..\Automaton.Headless\Automaton.Headless.csproj" ReferenceOutputAssembly="false" />
+    <!--
+      ExcludeAssets/Private stop the host's apphost and configs being copied here without
+      its managed assembly: that partial copy launches and dies instantly in the CLR with
+      0x8000809A, and the supervisor would find it before the real build output.
+    -->
+    <ProjectReference Include="..\Automaton.Headless\Automaton.Headless.csproj"
+                      ReferenceOutputAssembly="false"
+                      ExcludeAssets="all"
+                      Private="false" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3912.50" Condition="'$(TargetFramework)' == 'net10.0-windows'" />
     <PackageReference Include="Avalonia.Controls.WebView" Version="12.0.1" Condition="'$(TargetFramework)' == 'net10.0'" />
   </ItemGroup>

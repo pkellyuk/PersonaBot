@@ -285,11 +285,23 @@ public sealed class HeadlessHostSupervisor : IHeadlessHostSupervisor, IDisposabl
 
         foreach (var candidate in candidates)
         {
-            if (File.Exists(candidate))
+            if (!File.Exists(candidate))
             {
-                AutomatonDebug.Log($"HeadlessHostSupervisor.ResolveHostExecutablePath: Exit - found {candidate}");
-                return candidate;
+                continue;
             }
+
+            // The apphost alone is not a runnable host. A partial copy - exe and configs
+            // without the managed assembly - starts and dies immediately inside the CLR,
+            // which surfaces only as an obscure exit code, so reject it here instead.
+            var managedAssembly = Path.ChangeExtension(candidate, ".dll");
+            if (!File.Exists(managedAssembly))
+            {
+                AutomatonDebug.LogWarning($"HeadlessHostSupervisor.ResolveHostExecutablePath: skipping {candidate} - {Path.GetFileName(managedAssembly)} is missing beside it");
+                continue;
+            }
+
+            AutomatonDebug.Log($"HeadlessHostSupervisor.ResolveHostExecutablePath: Exit - found {candidate}");
+            return candidate;
         }
 
         AutomatonDebug.LogError($"HeadlessHostSupervisor.ResolveHostExecutablePath: Exit - not found, looked in: {string.Join("; ", candidates)}");

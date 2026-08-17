@@ -420,6 +420,11 @@ public partial class MainWindowViewModel
         {
             try
             {
+                // Bind the host here rather than only in SwitchToProjectThreadAsync: the
+                // menu-selection branch below returns without calling it, so a newly
+                // created headless thread would otherwise never get a host.
+                await EnsureHeadlessHostForThreadAsync(e.Project, e.Thread);
+
                 var threadMenuItem = FindProjectThreadMenuItem(e.Project, e.Thread);
                 if (threadMenuItem != null && !ReferenceEquals(SelectedMenuItem, threadMenuItem))
                 {

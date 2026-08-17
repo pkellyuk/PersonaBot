@@ -50,6 +50,7 @@ public partial class MainWindowViewModel
             // The thread was created on a head that can spawn hosts and is now being
             // opened on one that cannot. Running it locally is the useful fallback.
             AutomatonDebug.LogWarning("[HEADLESS] EnsureHeadlessHostAsync: Exit - no supervisor on this head, running locally");
+            AddSystemMessage("This thread is marked headless, but this app cannot spawn host processes. It will run locally.");
             return;
         }
 
@@ -83,6 +84,7 @@ public partial class MainWindowViewModel
         };
 
         UpdateSessionStatus(session, $"Headless host ready: {handle.DeviceName}", false);
+        AddSystemMessage($"This thread runs on headless host '{handle.DeviceName}' (pid {handle.ProcessId}). Right-click it in the device tree to kill it.");
         AutomatonDebug.Log($"[HEADLESS] EnsureHeadlessHostAsync: Exit - bound to {handle.DeviceId} (pid {handle.ProcessId})");
     }
 
@@ -112,6 +114,31 @@ public partial class MainWindowViewModel
         }
 
         return topology.Devices.Any(device => string.Equals(device.DeviceId, deviceId, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Ensures a headless thread has its host, given only the project and thread.
+    ///
+    /// Selecting a thread does not always reach SwitchToProjectThreadAsync - a freshly
+    /// created thread can take the menu-selection branch instead - so binding is driven
+    /// from the selection event as well, and made idempotent rather than relying on one
+    /// particular navigation path being taken.
+    /// </summary>
+    private async Task EnsureHeadlessHostForThreadAsync(Project project, ChatThread thread)
+    {
+        AutomatonDebug.Log($"[HEADLESS] EnsureHeadlessHostForThreadAsync: Entry - thread={thread?.Name}, isHeadless={thread?.IsHeadless}");
+
+        if (project == null || thread == null || !thread.IsHeadless)
+        {
+            AutomatonDebug.Log("[HEADLESS] EnsureHeadlessHostForThreadAsync: Exit - nothing to bind");
+            return;
+        }
+
+        var sessionKey = GetProjectSessionKey(project, thread);
+        var session = GetOrCreateSession(sessionKey, project.FolderPath, thread.StateFilePath, project, thread.Id);
+        await EnsureHeadlessHostAsync(session, thread);
+
+        AutomatonDebug.Log("[HEADLESS] EnsureHeadlessHostForThreadAsync: Exit");
     }
 
     /// <summary>

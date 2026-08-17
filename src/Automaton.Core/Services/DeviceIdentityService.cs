@@ -9,6 +9,18 @@ public sealed class DeviceIdentityService
 {
     private const string DeviceIdentityKey = "device_identity";
 
+    /// <summary>
+    /// Environment variable that gives this process its own device id instead of the
+    /// machine-wide stored one. Set by <c>ChatHostSupervisor</c> when it spawns a chat
+    /// host, so that two Automaton processes on one machine are distinct nodes in the
+    /// device tree. Without it they share an id, the loopback shortcut in
+    /// RemoteSessionService matches, and the work runs in-process after all. See XPSEP.md.
+    /// </summary>
+    public const string DeviceIdOverrideVariable = "AUTOMATON_DEVICE_ID";
+
+    /// <summary>Optional friendly name to accompany <see cref="DeviceIdOverrideVariable"/>.</summary>
+    public const string DeviceNameOverrideVariable = "AUTOMATON_DEVICE_NAME";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -16,9 +28,63 @@ public sealed class DeviceIdentityService
         Converters = { new JsonStringEnumConverter() }
     };
 
+    /// <summary>
+    /// True when this process was launched with a device id override, and so must not
+    /// write its identity back to the shared config database.
+    /// </summary>
+    public static bool HasIdentityOverride =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DeviceIdOverrideVariable));
+
+    /// <summary>
+    /// Builds the per-process identity from the environment, or returns null when this
+    /// process should use the machine-wide stored identity. Never touches the database:
+    /// an override is deliberately ephemeral and belongs to this process only.
+    /// </summary>
+    public static DeviceIdentity? TryGetOverrideIdentity()
+    {
+        AutomatonDebug.Log("DeviceIdentityService.TryGetOverrideIdentity: Entry");
+
+        var deviceId = Environment.GetEnvironmentVariable(DeviceIdOverrideVariable);
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            AutomatonDebug.Log("DeviceIdentityService.TryGetOverrideIdentity: Exit - no override set");
+            return null;
+        }
+
+        deviceId = deviceId.Trim();
+
+        var platform = DetectCurrentPlatform();
+        var deviceName = Environment.GetEnvironmentVariable(DeviceNameOverrideVariable);
+        if (string.IsNullOrWhiteSpace(deviceName))
+        {
+            var suffix = deviceId.Length <= 8 ? deviceId : deviceId[..8];
+            deviceName = $"Chat Host ({suffix})";
+        }
+
+        var identity = new DeviceIdentity
+        {
+            DeviceId = deviceId,
+            DeviceName = deviceName.Trim(),
+            Platform = platform
+        };
+
+        AutomatonDebug.Log($"DeviceIdentityService.TryGetOverrideIdentity: Exit - DeviceId={identity.DeviceId}, DeviceName={identity.DeviceName}, Platform={platform}");
+        return identity;
+    }
+
     public DeviceIdentity LoadOrCreate()
     {
         AutomatonDebug.Log("DeviceIdentityService.LoadOrCreate: Entry");
+
+        // Checked before the database so a host process never depends on, or races
+        // with, the shared identity row.
+        var overrideIdentity = TryGetOverrideIdentity();
+        if (overrideIdentity != null)
+        {
+            AutomatonDebug.Log($"DeviceIdentityService.LoadOrCreate: Exit - using per-process override DeviceId={overrideIdentity.DeviceId}");
+            return overrideIdentity;
+        }
+
         try
         {
             var db = ConfigDatabase.Instance;
@@ -61,6 +127,22 @@ public sealed class DeviceIdentityService
     public void Save(DeviceIdentity identity)
     {
         AutomatonDebug.Log($"DeviceIdentityService.Save: Entry - DeviceId={identity?.DeviceId}");
+
+        if (identity == null)
+        {
+            AutomatonDebug.LogWarning("DeviceIdentityService.Save: Exit - identity is null, nothing to save");
+            return;
+        }
+
+        // A process running under an override borrows an identity for its lifetime; it
+        // does not own the machine's. Persisting here would overwrite the real device's
+        // id with a host's, and the desktop would come back as a different node.
+        if (HasIdentityOverride)
+        {
+            AutomatonDebug.LogWarning($"DeviceIdentityService.Save: Exit - identity override active, refusing to persist DeviceId={identity.DeviceId}");
+            return;
+        }
+
         var db = ConfigDatabase.Instance;
         db.Execute(@"
             INSERT OR REPLACE INTO Config (Key, Value, UpdatedAt)

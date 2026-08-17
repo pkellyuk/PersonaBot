@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Automaton.Headless</RootNamespace>
+    <AssemblyName>Automaton.Headless</AssemblyName>
+  </PropertyGroup>
+
+  <!--
+    Deliberately lean. No Avalonia, no Terminal.Gui, no PuppeteerSharp: this process
+    exists to execute conversations, not to draw anything. See XPSEP.md.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.7" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.7" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.7" />
+    <PackageReference Include="Polly" Version="8.6.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Automaton.Core\Automaton.Core.csproj" />
+    <ProjectReference Include="..\Automaton.AI\Automaton.AI.csproj" />
+    <ProjectReference Include="..\Automaton.Tools\Automaton.Tools.csproj" />
+  </ItemGroup>
+
+</Project>

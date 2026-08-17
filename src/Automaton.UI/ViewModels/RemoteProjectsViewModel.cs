@@ -10,14 +10,17 @@ public partial class RemoteProjectsViewModel : ViewModelBase
 {
     private readonly ResettableObservableCollection<Project> _displayedProjects = [];
     private readonly Func<Project, Task<ChatThread?>> _createThreadAsync;
+    private readonly Func<Project, Task<ChatThread?>>? _createHeadlessThreadAsync;
     private readonly Func<Project, ChatThread, Task> _openThreadAsync;
 
     public RemoteProjectsViewModel(
         Func<Project, Task<ChatThread?>> createThreadAsync,
-        Func<Project, ChatThread, Task> openThreadAsync)
+        Func<Project, ChatThread, Task> openThreadAsync,
+        Func<Project, Task<ChatThread?>>? createHeadlessThreadAsync = null)
     {
         _createThreadAsync = createThreadAsync;
         _openThreadAsync = openThreadAsync;
+        _createHeadlessThreadAsync = createHeadlessThreadAsync;
         DisplayedProjects = new ReadOnlyObservableCollection<Project>(_displayedProjects);
     }
 
@@ -45,6 +48,14 @@ public partial class RemoteProjectsViewModel : ViewModelBase
     public bool CanRemoveProject => false;
     public bool CanRemoveThread => false;
     public bool CanAddThread => true;
+
+    /// <summary>
+    /// Offered whenever a create-headless callback was supplied. Deliberately optimistic:
+    /// nothing in the topology says whether a given device can spawn hosts, and asking it is
+    /// the only reliable answer, so a device that cannot simply reports the error and the
+    /// thread runs on the device itself.
+    /// </summary>
+    public bool CanAddHeadlessThread => _createHeadlessThreadAsync != null;
 
     public event EventHandler<ProjectThreadSelectionEventArgs>? ThreadSelected;
 
@@ -88,6 +99,28 @@ public partial class RemoteProjectsViewModel : ViewModelBase
 
         SelectedProject = project;
         var createdThread = await _createThreadAsync(project);
+        if (createdThread == null)
+        {
+            return;
+        }
+
+        project.Threads.Add(createdThread);
+        project.ActiveThread = createdThread;
+        project.LastModifiedAt = DateTime.UtcNow;
+        SelectedThread = createdThread;
+        ThreadSelected?.Invoke(this, new ProjectThreadSelectionEventArgs(project, createdThread));
+    }
+
+    [RelayCommand]
+    private async Task SelectProjectAndAddHeadlessThreadAsync(Project? project)
+    {
+        if (project == null || _createHeadlessThreadAsync == null)
+        {
+            return;
+        }
+
+        SelectedProject = project;
+        var createdThread = await _createHeadlessThreadAsync(project);
         if (createdThread == null)
         {
             return;

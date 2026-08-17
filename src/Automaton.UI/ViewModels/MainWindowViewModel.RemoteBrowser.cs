@@ -62,7 +62,12 @@ public partial class MainWindowViewModel
             return;
         }
 
-        await OpenRemoteProjectThreadForDeviceAsync(selectedItem.Device, thread.Id, thread.Name);
+        // A headless remote thread opens against a host on the owning device rather than the
+        // device itself. Both keep conversation state in that machine's store keyed by the
+        // same thread id, so the host sees exactly the same conversation.
+        var target = await ResolveRemoteThreadTargetAsync(selectedItem.Device, thread.Id, thread.IsHeadless);
+
+        await OpenRemoteProjectThreadForDeviceAsync(target, thread.Id, thread.Name);
     }
 
 

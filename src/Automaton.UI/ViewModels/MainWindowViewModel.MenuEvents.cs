@@ -171,6 +171,28 @@ public partial class MainWindowViewModel
         };
     }
 
+    /// <summary>
+    /// Creates a thread in a remote project that will run in a host on that same device. The
+    /// thread is created there exactly as a normal one is; the only difference is the flag,
+    /// which makes the open path spawn a host and route at it instead of at the device.
+    /// </summary>
+    private async Task<ChatThread?> CreateRemoteHeadlessProjectThreadFromProjectAsync(Project project)
+    {
+        AutomatonDebug.Log("[HEADLESS] CreateRemoteHeadlessProjectThreadFromProjectAsync: Entry");
+
+        var thread = await CreateRemoteProjectThreadFromProjectAsync(project);
+        if (thread == null)
+        {
+            AutomatonDebug.LogWarning("[HEADLESS] CreateRemoteHeadlessProjectThreadFromProjectAsync: Exit - thread was not created");
+            return null;
+        }
+
+        thread.IsHeadless = true;
+
+        AutomatonDebug.Log($"[HEADLESS] CreateRemoteHeadlessProjectThreadFromProjectAsync: Exit - {thread.Id}");
+        return thread;
+    }
+
     private static Dictionary<string, bool> CaptureExpandedStates(IEnumerable<MenuItemModel> menuItems)
     {
         var expandedStates = new Dictionary<string, bool>(StringComparer.Ordinal);

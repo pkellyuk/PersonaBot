@@ -1,4 +1,4 @@
-namespace Automaton.UI.Services;
+namespace Automaton.Core.Interfaces;
 
 /// <summary>
 /// A headless host this app spawned, and therefore may kill.

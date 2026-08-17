@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Automaton.Core.Services;
+using Automaton.Core.Interfaces;
 using Automaton.UI.Services;
 
 namespace Automaton.Desktop.Services;

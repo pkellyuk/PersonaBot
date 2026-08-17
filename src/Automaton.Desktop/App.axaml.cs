@@ -411,7 +411,11 @@ public partial class App : Application
         // Desktop-only: spawning and killing host processes is what this head can do and
         // the Android head cannot. Resolved as optional elsewhere, so the UI that depends
         // on it simply stays hidden there. See XPSEP.md.
-        services.AddSingleton<Automaton.UI.Services.IHeadlessHostSupervisor, HeadlessHostSupervisor>();
+        services.AddSingleton<Automaton.Core.Interfaces.IHeadlessHostSupervisor, HeadlessHostSupervisor>();
+        // Registered only here, alongside the supervisor. It is what lets another device
+        // ask this one for a host, over the tool-invoke RPC the tree already has - which is
+        // how a headless thread works inside a remote project. See XPSEP.md.
+        services.AddSingleton<ITool, Automaton.Tools.Tools.HeadlessHostTool>();
         services.AddSingleton<Automaton.UI.Services.ScreenViewDisplayService>();
 
         services.AddSingleton<MainWindowViewModel>(provider => 

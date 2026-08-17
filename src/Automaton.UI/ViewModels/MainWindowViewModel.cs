@@ -828,10 +828,17 @@ public partial class MainWindowViewModel : ViewModelBase
         // Only a head that can spawn processes registers a supervisor, so this is how the
         // headless affordance stays absent on Android rather than failing when pressed.
         ProjectsViewModel.CanAddHeadlessThread =
-            serviceProvider?.GetService<Services.IHeadlessHostSupervisor>() != null;
+            serviceProvider?.GetService<Core.Interfaces.IHeadlessHostSupervisor>() != null;
         HookProjectsViewModel(ProjectsViewModel);
         ProjectsViewModel.InitializeAsync().FireAndForget();
-        RemoteProjectsViewModel = new RemoteProjectsViewModel(CreateRemoteProjectThreadFromProjectAsync, OpenRemoteProjectThreadFromProjectAsync);
+        // The headless callback is supplied only when this head can spawn hosts at all; the
+        // remote device is then asked whether it can, since nothing advertises that.
+        RemoteProjectsViewModel = new RemoteProjectsViewModel(
+            CreateRemoteProjectThreadFromProjectAsync,
+            OpenRemoteProjectThreadFromProjectAsync,
+            serviceProvider?.GetService<Core.Interfaces.IHeadlessHostSupervisor>() != null
+                ? CreateRemoteHeadlessProjectThreadFromProjectAsync
+                : null);
         RemoteProjectsViewModel.ThreadSelected += OnRemoteProjectThreadSelected;
 
         SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);

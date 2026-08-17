@@ -411,7 +411,10 @@ public partial class MainWindowViewModel
 
         try
         {
-            var argsJson = JsonSerializer.Serialize(new { action = "kill", deviceId });
+            // hostDeviceId, not deviceId: BaseTool treats a deviceId argument as a routing
+            // target, so naming the host there would send the kill to the host itself
+            // instead of to the device that owns its process.
+            var argsJson = JsonSerializer.Serialize(new { action = "kill", hostDeviceId = deviceId });
             var response = await remoteSessionService.InvokeRemoteToolAsync(
                 ownerDeviceId,
                 "headless_host",

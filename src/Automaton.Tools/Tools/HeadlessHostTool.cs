@@ -8,7 +8,15 @@ namespace Automaton.Tools.Tools;
 public class HeadlessHostToolParameters
 {
     public string? Action { get; set; }
-    public string? DeviceId { get; set; }
+
+    /// <summary>
+    /// The host to kill. Deliberately not called <c>deviceId</c>: BaseTool reserves that
+    /// name for routing an <see cref="IRemoteInvokable"/> tool to another device, so a kill
+    /// naming its host there would be re-routed at the host instead of reaching the device
+    /// that owns the process.
+    /// </summary>
+    public string? HostDeviceId { get; set; }
+
     public string? Name { get; set; }
 }
 
@@ -24,7 +32,7 @@ public class HeadlessHostToolParameters
 /// Only registered by heads that can actually spawn processes, so a device without a
 /// supervisor answers with a plain error rather than appearing to support it.
 /// </summary>
-public class HeadlessHostTool : BaseTool<HeadlessHostToolParameters>
+public class HeadlessHostTool : BaseTool<HeadlessHostToolParameters>, IRemoteInvokable
 {
     private readonly IHeadlessHostSupervisor _supervisor;
 
@@ -42,7 +50,7 @@ public class HeadlessHostTool : BaseTool<HeadlessHostToolParameters>
             new Dictionary<string, JsonSchemaProperty>
             {
                 ["action"] = new() { Type = "string", Description = "One of: spawn, kill, list." },
-                ["deviceId"] = new() { Type = "string", Description = "Host to kill. Required for the kill action." },
+                ["hostDeviceId"] = new() { Type = "string", Description = "Host to kill. Required for the kill action." },
                 ["name"] = new() { Type = "string", Description = "Name of the device asking for the host; the host is named after it." }
             },
             new List<string> { "action" });
@@ -128,25 +136,25 @@ public class HeadlessHostTool : BaseTool<HeadlessHostToolParameters>
 
     private ToolResult Kill(HeadlessHostToolParameters parameters)
     {
-        AutomatonDebug.Log($"HeadlessHostTool.Kill: Entry - deviceId={parameters.DeviceId}");
+        AutomatonDebug.Log($"HeadlessHostTool.Kill: Entry - deviceId={parameters.HostDeviceId}");
 
-        if (string.IsNullOrWhiteSpace(parameters.DeviceId))
+        if (string.IsNullOrWhiteSpace(parameters.HostDeviceId))
         {
             throw new InvalidOperationException("A deviceId is required to kill a host.");
         }
 
-        var killed = _supervisor.Kill(parameters.DeviceId.Trim());
+        var killed = _supervisor.Kill(parameters.HostDeviceId.Trim());
 
         AutomatonDebug.Log($"HeadlessHostTool.Kill: Exit - killed={killed}");
         return new ToolResult
         {
             Title = killed ? "Killed headless host" : "Not a host on this device",
             Output = killed
-                ? $"Killed headless host {parameters.DeviceId}."
-                : $"{parameters.DeviceId} is not a headless host spawned by this device, so there is nothing here to kill.",
+                ? $"Killed headless host {parameters.HostDeviceId}."
+                : $"{parameters.HostDeviceId} is not a headless host spawned by this device, so there is nothing here to kill.",
             Metadata = new Dictionary<string, object>
             {
-                ["deviceId"] = parameters.DeviceId,
+                ["deviceId"] = parameters.HostDeviceId,
                 ["killed"] = killed
             }
         };

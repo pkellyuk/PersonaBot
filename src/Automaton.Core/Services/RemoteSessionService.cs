@@ -1121,6 +1121,12 @@ public sealed class RemoteSessionService
                 Stream = "tool_call_failed",
                 Chunk = JsonSerializer.Serialize(streamEvent)
             },
+            "role_response" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "role_response",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
             "assistant_response_rejected" => new SessionEventBody
             {
                 Kind = "output",
@@ -2629,6 +2635,7 @@ public sealed class RemoteSessionService
             or "tool_call_started"
             or "tool_call_completed"
             or "tool_call_failed"
+            or "role_response"
             or "assistant_response_rejected"
             or "streaming_loop_aborted";
     }

@@ -13,6 +13,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
     private readonly ConversationCompressionSettings _compressionSettings;
     private readonly Automaton.AI.Interfaces.IProviderFactory _providerFactory;
     private readonly AppConfig _appConfig;
+    private readonly IConfigService? _configService;
     private readonly LlmConfig _llmConfig;
     private readonly int _maxToolRoundTripsPerUserMessage;
     private readonly bool _enforceToolUseGrounding;
@@ -48,13 +49,15 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // the Director still passes its own deliberately small budget.
         int maxToolRoundTripsPerUserMessage = 8000,
         bool enforceToolUseGrounding = true,
-        Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas = null)
+        Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas = null,
+        IConfigService? configService = null)
     {
         AutomatonDebug.Log("RemoteConversationService: Constructor entry");
         _conversationTurnProcessor = conversationTurnProcessor;
         _compressionSettings = compressionSettings;
         _providerFactory = providerFactory;
         _appConfig = appConfig;
+        _configService = configService;
         _llmConfig = llmConfig;
         _maxToolRoundTripsPerUserMessage = Math.Max(1, maxToolRoundTripsPerUserMessage);
         _enforceToolUseGrounding = enforceToolUseGrounding;
@@ -474,8 +477,13 @@ public sealed class RemoteConversationService : IRemoteConversationService
             return;
         }
 
+        // SettingsViewModel reloads config from storage before saving, so its AppConfig
+        // instance is not necessarily the singleton captured by this long-lived host.
+        // Read the current config at the point roles run so a newly enabled or edited
+        // after_each_turn role takes effect immediately, without restarting Automaton.
+        var currentConfig = _configService?.LoadOrCreateConfig() ?? _appConfig;
         var roleResponses = await RoleExecutionService.RunRolesAsync(
-            _appConfig,
+            currentConfig,
             modelSelection.Provider,
             modelSelection.ModelId,
             _llmConfig?.MaxTokens,
@@ -508,6 +516,12 @@ public sealed class RemoteConversationService : IRemoteConversationService
             });
 
             AutomatonDebug.Log($"[Roles] {nameof(RunConfiguredRolesAsync)}: appended reply from role '{roleResponse.RoleKey}' ({content.Length} chars)");
+            onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+            {
+                Kind = "role_response",
+                RoleName = roleResponse.RoleName,
+                RoleText = roleResponse.Text
+            });
         }
 
         // Let the main model act on the feedback. This turn deliberately does not run

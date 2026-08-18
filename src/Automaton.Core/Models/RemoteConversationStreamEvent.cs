@@ -20,6 +20,12 @@ public sealed class RemoteConversationStreamEvent
     [JsonPropertyName("errorMessage")]
     public string? ErrorMessage { get; set; }
 
+    [JsonPropertyName("roleName")]
+    public string? RoleName { get; set; }
+
+    [JsonPropertyName("roleText")]
+    public string? RoleText { get; set; }
+
     [JsonPropertyName("estimatedTokens")]
     public int? EstimatedTokens { get; set; }
 

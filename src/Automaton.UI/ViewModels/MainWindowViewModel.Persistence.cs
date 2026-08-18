@@ -250,6 +250,18 @@ public partial class MainWindowViewModel
                         : streamEvent.ErrorMessage));
                 break;
 
+            case "role_response":
+                if (_currentLocalStreamingMessage != null)
+                {
+                    _currentLocalStreamingMessage.IsStreaming = false;
+                    _currentLocalStreamingMessage = null;
+                    _currentLocalStreamingMessageId = null;
+                }
+                session.Messages.Add(ChatMessage.RoleAssistantMessage(
+                    string.IsNullOrWhiteSpace(streamEvent.RoleName) ? "Role" : streamEvent.RoleName,
+                    streamEvent.RoleText ?? string.Empty));
+                break;
+
             case "streaming_loop_aborted":
                 // The partial message stays — it shows what the model was stuck
                 // on. This just explains why it stops mid-thought.

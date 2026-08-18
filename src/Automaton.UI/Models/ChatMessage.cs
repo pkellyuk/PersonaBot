@@ -109,6 +109,9 @@ public partial class ChatMessage : ObservableObject
     [ObservableProperty]
     private ChatMessageKind _kind = ChatMessageKind.Assistant;
 
+    [ObservableProperty]
+    private bool _isRoleResponse;
+
     /// <summary>
     /// Parsed message parts (text and code blocks)
     /// </summary>
@@ -492,6 +495,13 @@ public partial class ChatMessage : ObservableObject
 
     public void RefreshThemeColors()
     {
+        if (IsRoleResponse)
+        {
+            BackgroundColor = ThemeColors.ToHexString(ThemeColors.Warning);
+            ForegroundColor = "#1F2937";
+            return;
+        }
+
         switch (Kind)
         {
             case ChatMessageKind.User:
@@ -550,6 +560,7 @@ public partial class ChatMessage : ObservableObject
             Role = roleName,
             Content = content,
             Kind = ChatMessageKind.Assistant,
+            IsRoleResponse = true,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
         };
         message.RefreshThemeColors();

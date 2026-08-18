@@ -29,6 +29,9 @@ public static class StreamEventDescriber
             "tool_call_started" => $"Running {tool}…",
             "tool_call_completed" => $"Finished {tool}",
             "tool_call_failed" => $"{tool} failed",
+            "role_response" => string.IsNullOrWhiteSpace(streamEvent.RoleName)
+                ? "Role feedback received"
+                : $"{streamEvent.RoleName} responded",
             "assistant_response_rejected" => "Response rejected",
             "streaming_loop_aborted" => "Stopped a looping response",
             "turn_incomplete" => "Turn ended early",

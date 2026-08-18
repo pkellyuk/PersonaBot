@@ -1185,6 +1185,29 @@ public partial class MainWindowViewModel
                     });
                     return;
 
+                case "role_response":
+                    // Close the main assistant bubble before displaying the reviewer.
+                    // Any continuation deltas that follow will then start a fresh bubble.
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        if (state.StreamingMessage != null)
+                        {
+                            state.StreamingMessage.IsStreaming = false;
+                            state.StreamingMessage = null;
+                        }
+
+                        lock (state.BufferedAssistantText)
+                        {
+                            state.BufferedAssistantText.Clear();
+                        }
+
+                        session.Messages.Add(ChatMessage.RoleAssistantMessage(
+                            string.IsNullOrWhiteSpace(streamEvent.RoleName) ? "Role" : streamEvent.RoleName,
+                            streamEvent.RoleText ?? string.Empty));
+                        ScrollIfActive(session);
+                    });
+                    return;
+
                 case "streaming_loop_aborted":
                     // Unlike a rejection the partial message is kept, so nothing
                     // is removed here — only the explanation is appended.

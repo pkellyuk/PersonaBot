@@ -1,0 +1,385 @@
+using System.Diagnostics;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.AI.Interfaces;
+
+namespace Automaton.AI.Services;
+
+/// <summary>
+/// Snapshot of the git working tree, used to decide whether a role configured with
+/// <see cref="AgentInvocationMode.WhenPendingChangesExist"/> should run, and to give
+/// every role something concrete to review.
+/// </summary>
+public sealed record GitWorkingTreeSnapshot(
+    bool IsRepository,
+    string RepositoryRoot,
+    string StatusSummary,
+    string StagedDiff,
+    string UnstagedDiff)
+{
+    public bool HasPendingChanges =>
+        !string.IsNullOrWhiteSpace(StatusSummary) ||
+        !string.IsNullOrWhiteSpace(StagedDiff) ||
+        !string.IsNullOrWhiteSpace(UnstagedDiff);
+}
+
+/// <summary>Everything a role needs to know about the turn that just finished.</summary>
+public sealed record RoleExecutionContext(
+    string LatestUserMessage,
+    string LatestAssistantMessage,
+    GitWorkingTreeSnapshot GitSnapshot);
+
+/// <summary>One role's reply to the turn that just finished.</summary>
+public sealed record RoleResponse(string RoleKey, string RoleName, string Text);
+
+/// <summary>
+/// Runs the roles configured in <see cref="AppConfig.Agents"/> against a finished
+/// conversation turn.
+///
+/// This lives outside the UI because normal chats no longer run in the UI process:
+/// SendMessageAsync hands every chat to the conversation host, so the host is the
+/// only place that observes a turn completing. The in-process Auto/Dream loop calls
+/// in here too, so both paths share one implementation.
+/// </summary>
+public static class RoleExecutionService
+{
+    /// <summary>
+    /// Prompt used to resume the main conversation once roles have had their say.
+    /// The turn this prompt drives must not itself trigger roles, or every role
+    /// response would spawn another round of them.
+    /// </summary>
+    public const string ContinuationPrompt =
+        "Review the role feedback that was just added above and continue the task without waiting for further user input. " +
+        "If the role asked for changes, address them. If no further action is needed, respond briefly.";
+
+    /// <summary>Cap on role output so a chatty role cannot swamp the conversation.</summary>
+    private const int MaxRoleResponseTokens = 1400;
+
+    /// <summary>Renders a role reply the way it is stored in the conversation.</summary>
+    public static string FormatRoleContent(string? roleName, string? text)
+    {
+        AutomatonDebug.Log($"[Roles] Enter {nameof(FormatRoleContent)} - roleName={roleName}, textLength={text?.Length ?? 0}");
+
+        var safeName = string.IsNullOrWhiteSpace(roleName) ? "role" : roleName.Trim();
+        var result = $"[Role: {safeName}]\n{text?.Trim() ?? string.Empty}";
+
+        AutomatonDebug.Log($"[Roles] Exit {nameof(FormatRoleContent)} - contentLength={result.Length}");
+        return result;
+    }
+
+    /// <summary>
+    /// Returns the roles that are eligible to run at all. Callers use this to skip the
+    /// (process-spawning) git snapshot when there is nothing that could run.
+    /// </summary>
+    public static List<KeyValuePair<string, AgentConfig>> GetCandidateRoles(AppConfig? config)
+    {
+        AutomatonDebug.Log($"[Roles] Enter {nameof(GetCandidateRoles)} - configNull={config == null}");
+
+        if (config == null || config.Agents == null || config.Agents.Count == 0)
+        {
+            AutomatonDebug.Log($"[Roles] Exit {nameof(GetCandidateRoles)} - no agents configured");
+            return new List<KeyValuePair<string, AgentConfig>>();
+        }
+
+        var candidates = config.Agents
+            .Where(kvp => kvp.Value != null)
+            .Where(kvp => !kvp.Value.Disable)
+            .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Value.SystemPrompt))
+            .Where(kvp => !string.Equals(kvp.Value.InvokeWhen, AgentInvocationMode.Manual, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var summary = string.Join(", ", candidates.Select(kvp => $"{kvp.Key}:{kvp.Value.InvokeWhen}"));
+        AutomatonDebug.Log($"[Roles] Exit {nameof(GetCandidateRoles)} - totalAgents={config.Agents.Count}, candidates={candidates.Count} [{summary}]");
+        return candidates;
+    }
+
+    /// <summary>
+    /// Runs every eligible role against the finished turn and returns their replies in
+    /// configuration order. Never throws: a role that fails is reported through
+    /// <paramref name="onRoleFailed"/> and the remaining roles still run.
+    /// </summary>
+    public static async Task<List<RoleResponse>> RunRolesAsync(
+        AppConfig? config,
+        IAIProvider? provider,
+        string? model,
+        int? maxTokens,
+        IReadOnlyList<Message>? conversationMessages,
+        string? workingDirectory,
+        string? projectPath,
+        string? latestUserMessage,
+        bool isAutomationTurn,
+        Action<string, string>? onRoleFailed,
+        CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[Roles] Enter {nameof(RunRolesAsync)} - providerNull={provider == null}, model={model}, isAutomationTurn={isAutomationTurn}, workingDirectory={workingDirectory}, messageCount={conversationMessages?.Count ?? 0}");
+        var responses = new List<RoleResponse>();
+
+        if (provider == null)
+        {
+            AutomatonDebug.LogWarning($"[Roles] Exit {nameof(RunRolesAsync)} - no AI provider available");
+            return responses;
+        }
+
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            AutomatonDebug.LogWarning($"[Roles] Exit {nameof(RunRolesAsync)} - no model resolved");
+            return responses;
+        }
+
+        var candidates = GetCandidateRoles(config);
+        if (candidates.Count == 0)
+        {
+            AutomatonDebug.Log($"[Roles] Exit {nameof(RunRolesAsync)} - no candidate roles");
+            return responses;
+        }
+
+        var context = await BuildContextAsync(
+            conversationMessages,
+            workingDirectory,
+            latestUserMessage,
+            cancellationToken).ConfigureAwait(false);
+
+        var rolesToRun = candidates
+            .Where(kvp => ShouldRunRoleForContext(kvp.Value, context))
+            .ToList();
+
+        AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: {rolesToRun.Count} of {candidates.Count} candidate roles match this turn (isRepository={context.GitSnapshot.IsRepository}, hasPendingChanges={context.GitSnapshot.HasPendingChanges})");
+
+        if (rolesToRun.Count == 0)
+        {
+            AutomatonDebug.Log($"[Roles] Exit {nameof(RunRolesAsync)} - no roles matched this turn");
+            return responses;
+        }
+
+        var roleTokenBudget = maxTokens.HasValue
+            ? Math.Min(maxTokens.Value, MaxRoleResponseTokens)
+            : MaxRoleResponseTokens;
+
+        foreach (var role in rolesToRun)
+        {
+            var roleName = string.IsNullOrWhiteSpace(role.Value.Name) ? role.Key : role.Value.Name!;
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                AutomatonDebug.LogWarning($"[Roles] {nameof(RunRolesAsync)}: cancelled before running role '{role.Key}'");
+                break;
+            }
+
+            try
+            {
+                AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: invoking role '{role.Key}' ({roleName}) invokeWhen={role.Value.InvokeWhen}, temperature={role.Value.Temperature ?? 0.2}, maxTokens={roleTokenBudget}");
+
+                var messages = BuildRoleMessages(role.Key, role.Value, context, workingDirectory, projectPath, isAutomationTurn);
+                var response = await provider.GenerateResponseAsync(
+                    messages,
+                    new Dictionary<string, JsonSchema>(),
+                    model: model!,
+                    temperature: role.Value.Temperature ?? 0.2,
+                    maxTokens: roleTokenBudget,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                var text = response?.Text?.Trim();
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' returned no text, skipping");
+                    continue;
+                }
+
+                AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' produced {text.Length} chars");
+                responses.Add(new RoleResponse(role.Key, roleName, text));
+            }
+            catch (OperationCanceledException)
+            {
+                AutomatonDebug.LogWarning($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' cancelled");
+                break;
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' failed - {ex.GetType().Name}: {ex.Message}");
+                onRoleFailed?.Invoke(role.Key, ex.Message);
+            }
+        }
+
+        AutomatonDebug.Log($"[Roles] Exit {nameof(RunRolesAsync)} - responses={responses.Count}");
+        return responses;
+    }
+
+    /// <summary>Gathers the latest assistant reply and the git state the roles review.</summary>
+    public static async Task<RoleExecutionContext> BuildContextAsync(
+        IReadOnlyList<Message>? conversationMessages,
+        string? workingDirectory,
+        string? latestUserMessage,
+        CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[Roles] Enter {nameof(BuildContextAsync)} - messageCount={conversationMessages?.Count ?? 0}, workingDirectory={workingDirectory}");
+
+        var latestAssistantMessage = conversationMessages == null
+            ? string.Empty
+            : conversationMessages
+                .LastOrDefault(message => message != null
+                    && string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+                ?.Content ?? string.Empty;
+
+        var snapshot = await CaptureGitWorkingTreeSnapshotAsync(workingDirectory, cancellationToken).ConfigureAwait(false);
+
+        AutomatonDebug.Log($"[Roles] Exit {nameof(BuildContextAsync)} - latestAssistantLength={latestAssistantMessage.Length}, isRepository={snapshot.IsRepository}, hasPendingChanges={snapshot.HasPendingChanges}");
+        return new RoleExecutionContext(latestUserMessage ?? string.Empty, latestAssistantMessage, snapshot);
+    }
+
+    public static bool ShouldRunRoleForContext(AgentConfig? roleConfig, RoleExecutionContext? context)
+    {
+        if (roleConfig == null || context == null)
+        {
+            AutomatonDebug.LogWarning($"[Roles] {nameof(ShouldRunRoleForContext)}: null role config or context, not running");
+            return false;
+        }
+
+        // Stored config is free-form text, so match it the way the settings UI does.
+        if (string.Equals(roleConfig.InvokeWhen, AgentInvocationMode.AfterEachTurn, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.Equals(roleConfig.InvokeWhen, AgentInvocationMode.WhenPendingChangesExist, StringComparison.OrdinalIgnoreCase))
+        {
+            return context.GitSnapshot.HasPendingChanges;
+        }
+
+        return false;
+    }
+
+    private static List<Message> BuildRoleMessages(
+        string roleKey,
+        AgentConfig roleConfig,
+        RoleExecutionContext context,
+        string? workingDirectory,
+        string? projectPath,
+        bool isAutomationTurn)
+    {
+        AutomatonDebug.Log($"[Roles] Enter {nameof(BuildRoleMessages)} - roleKey={roleKey}");
+
+        var roleName = string.IsNullOrWhiteSpace(roleConfig.Name) ? roleKey : roleConfig.Name!;
+        var gitSection = context.GitSnapshot.IsRepository
+            ? $"Git repository: {context.GitSnapshot.RepositoryRoot}\n\nStatus:\n{TruncateForRoleContext(context.GitSnapshot.StatusSummary, 4000)}\n\nStaged diff:\n{TruncateForRoleContext(context.GitSnapshot.StagedDiff, 10000)}\n\nUnstaged diff:\n{TruncateForRoleContext(context.GitSnapshot.UnstagedDiff, 10000)}"
+            : "Git repository: not detected from the current working directory.";
+
+        var projectLine = string.IsNullOrWhiteSpace(projectPath)
+            ? string.Empty
+            : $"Project path: {projectPath}\n";
+
+        var messages = new List<Message>
+        {
+            new()
+            {
+                Id = Guid.NewGuid().ToString(),
+                Role = "system",
+                Content = roleConfig.SystemPrompt!.Trim()
+            },
+            new()
+            {
+                Id = Guid.NewGuid().ToString(),
+                Role = "user",
+                Content =
+                    $"You are being invoked as the '{roleName}' role inside Automaton.\n" +
+                    $"Turn type: {(isAutomationTurn ? "automation" : "interactive user turn")}\n" +
+                    $"Working directory: {workingDirectory ?? string.Empty}\n" +
+                    projectLine +
+                    $"\nLatest user message:\n{TruncateForRoleContext(context.LatestUserMessage, 6000)}\n" +
+                    $"\nLatest assistant response:\n{TruncateForRoleContext(context.LatestAssistantMessage, 6000)}\n" +
+                    $"\nWorkspace state:\n{gitSection}\n" +
+                    "\nRespond according to your system prompt. Be concise and concrete."
+            }
+        };
+
+        AutomatonDebug.Log($"[Roles] Exit {nameof(BuildRoleMessages)} - roleKey={roleKey}, promptLength={messages[1].Content.Length}");
+        return messages;
+    }
+
+    private static async Task<GitWorkingTreeSnapshot> CaptureGitWorkingTreeSnapshotAsync(string? workingDirectory, CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[Roles] Enter {nameof(CaptureGitWorkingTreeSnapshotAsync)} - workingDirectory={workingDirectory}");
+
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            AutomatonDebug.LogWarning($"[Roles] Exit {nameof(CaptureGitWorkingTreeSnapshotAsync)} - working directory is empty or does not exist");
+            return new GitWorkingTreeSnapshot(false, string.Empty, string.Empty, string.Empty, string.Empty);
+        }
+
+        // git writes its "fatal: not a git repository" to stderr and exits non-zero, so
+        // the exit code — not merely the presence of output — decides whether this is a
+        // repository. Treating stderr as a repo root made every directory look like a
+        // dirty repository and fired "when pending changes exist" roles everywhere.
+        var repoRootResult = await RunProcessForOutputAsync("git", "rev-parse --show-toplevel", workingDirectory, cancellationToken).ConfigureAwait(false);
+        if (!repoRootResult.Success || string.IsNullOrWhiteSpace(repoRootResult.Output))
+        {
+            AutomatonDebug.Log($"[Roles] Exit {nameof(CaptureGitWorkingTreeSnapshotAsync)} - not a git repository (gitSucceeded={repoRootResult.Success})");
+            return new GitWorkingTreeSnapshot(false, string.Empty, string.Empty, string.Empty, string.Empty);
+        }
+
+        var repoRoot = repoRootResult.Output.Trim();
+        var status = (await RunProcessForOutputAsync("git", "status --short", workingDirectory, cancellationToken).ConfigureAwait(false)).Output.Trim();
+        var stagedDiff = (await RunProcessForOutputAsync("git", "diff --cached --unified=1 --no-ext-diff", workingDirectory, cancellationToken).ConfigureAwait(false)).Output;
+        var unstagedDiff = (await RunProcessForOutputAsync("git", "diff --unified=1 --no-ext-diff", workingDirectory, cancellationToken).ConfigureAwait(false)).Output;
+
+        AutomatonDebug.Log($"[Roles] Exit {nameof(CaptureGitWorkingTreeSnapshotAsync)} - repoRoot={repoRoot}, statusLength={status.Length}, stagedLength={stagedDiff.Length}, unstagedLength={unstagedDiff.Length}");
+        return new GitWorkingTreeSnapshot(
+            true,
+            repoRoot,
+            status,
+            stagedDiff.Trim(),
+            unstagedDiff.Trim());
+    }
+
+    private static async Task<(bool Success, string Output)> RunProcessForOutputAsync(string fileName, string arguments, string workingDirectory, CancellationToken cancellationToken)
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                WorkingDirectory = workingDirectory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+        };
+
+        try
+        {
+            process.Start();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+
+            if (process.ExitCode != 0)
+            {
+                AutomatonDebug.LogWarning($"[Roles] {nameof(RunProcessForOutputAsync)}: '{fileName} {arguments}' exited {process.ExitCode} - {stderr.Trim()}");
+                return (false, stderr);
+            }
+
+            return (true, stdout);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[Roles] {nameof(RunProcessForOutputAsync)}: '{fileName} {arguments}' failed - {ex.GetType().Name}: {ex.Message}");
+            return (false, string.Empty);
+        }
+    }
+
+    private static string TruncateForRoleContext(string? text, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return "(none)";
+        }
+
+        return text.Length <= maxLength
+            ? text
+            : $"{text[..maxLength]}\n\n... [truncated]";
+    }
+}

@@ -30,8 +30,21 @@ public partial class MainWindowViewModel
 
 
 
+    /// <summary>
+    /// Resumes an in-process (Auto/Dream) turn once its roles have replied. Host-run
+    /// chats do the equivalent inside RemoteConversationService, so this is only
+    /// reached from the local generation path.
+    /// </summary>
     private async Task ContinueFromRoleFeedbackAsync(ChatSessionState session)
     {
+        AutomatonDebug.Log($"[Roles] Enter {nameof(ContinueFromRoleFeedbackAsync)} - sessionNull={session == null}");
+
+        if (session == null)
+        {
+            AutomatonDebug.LogWarning($"[Roles] Exit {nameof(ContinueFromRoleFeedbackAsync)} - session was null");
+            return;
+        }
+
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             session.Messages.Add(ChatMessage.SystemMessage("Role feedback received. Continuing automatically."));
@@ -41,15 +54,15 @@ public partial class MainWindowViewModel
             }
         });
 
-        const string prompt =
-        "Review the role feedback that was just added above and continue the task without waiting for further user input. " +
-        "If the role asked for changes, address them. If no further action is needed, respond briefly.";
-
+        // The continuation turn must not run roles again, or every role response
+        // would trigger another round of them.
         await ProcessQueuedMessageAsync(
         session,
-        prompt,
+        RoleExecutionService.ContinuationPrompt,
         showUserMessage: false,
         runConfiguredRolesAfterCompletion: false).ConfigureAwait(false);
+
+        AutomatonDebug.Log($"[Roles] Exit {nameof(ContinueFromRoleFeedbackAsync)}");
     }
 
 }

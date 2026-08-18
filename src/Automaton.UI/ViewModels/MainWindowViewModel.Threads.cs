@@ -1171,6 +1171,20 @@ public partial class MainWindowViewModel
                     });
                     return;
 
+                case "role_failed":
+                    // A role (or the turn that continues from its feedback) failed.
+                    // The rest of the turn is intact, so this is reported and nothing
+                    // else is disturbed.
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        session.Messages.Add(ChatMessage.SystemMessage(
+                            string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                                ? "A configured role failed to run."
+                                : streamEvent.ErrorMessage));
+                        ScrollIfActive(session);
+                    });
+                    return;
+
                 case "streaming_loop_aborted":
                     // Unlike a rejection the partial message is kept, so nothing
                     // is removed here — only the explanation is appended.
@@ -1895,6 +1909,19 @@ public partial class MainWindowViewModel
 
                 if (string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
                 {
+                    // Role replies are stored as assistant messages so the model sees
+                    // them, but they must not be merged into the preceding assistant
+                    // bubble — they are a different speaker and get their own label.
+                    if (TryParseRoleTranscriptMessage(message.Content, out var parsedRoleName, out var parsedRoleBody))
+                    {
+                        var roleMsg = ChatMessage.RoleAssistantMessage(parsedRoleName, parsedRoleBody);
+                        roleMsg.MessageIndex = messageIndex;
+                        roleMsg.MessageIndexTotal = totalMessageCount;
+                        messages.Add(roleMsg);
+                        currentAssistantMessage = null;
+                        continue;
+                    }
+
                     var createdAssistantMessage = false;
                     if (currentAssistantMessage == null)
                     {
@@ -1946,6 +1973,38 @@ public partial class MainWindowViewModel
             }
 
             return messages;
+        }
+
+        /// <summary>
+        /// Recognises the "[Role: Name]" prefix that <see cref="RoleExecutionService.FormatRoleContent"/>
+        /// writes, so a role reply loaded from a transcript renders the same way it did
+        /// when it was first generated.
+        /// </summary>
+        private static bool TryParseRoleTranscriptMessage(string? content, out string roleName, out string body)
+        {
+            roleName = string.Empty;
+            body = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                return false;
+            }
+
+            const string prefix = "[Role: ";
+            if (!content.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var closingIndex = content.IndexOf(']', prefix.Length);
+            if (closingIndex <= prefix.Length)
+            {
+                return false;
+            }
+
+            roleName = content[prefix.Length..closingIndex];
+            body = content[(closingIndex + 1)..].TrimStart('\r', '\n');
+            return true;
         }
 
         private static ChatMessage GetOrCreateAssistantUiMessage(List<ChatMessage> messages)

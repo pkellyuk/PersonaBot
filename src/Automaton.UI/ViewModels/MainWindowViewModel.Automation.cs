@@ -271,16 +271,6 @@ public partial class MainWindowViewModel
             return estimatedTokens > triggerTokens;
         }
 
-        private async Task<RoleExecutionContext> BuildRoleExecutionContextAsync(ChatSessionState session, string latestUserMessage)
-        {
-            var latestAssistantMessage = session.Context.Messages
-                .LastOrDefault(message => string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
-                ?.Content ?? string.Empty;
-
-            var gitSnapshot = await CaptureGitWorkingTreeSnapshotAsync(session.Context.Directory, session.Context.CancellationToken).ConfigureAwait(false);
-            return new RoleExecutionContext(latestUserMessage, latestAssistantMessage, gitSnapshot);
-        }
-
         private void RefreshSystemPromptIfSafe(ChatSessionState session)
         {
             var systemMessage = session.Context.Messages.FirstOrDefault(message =>

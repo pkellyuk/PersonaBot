@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -30,24 +30,6 @@ namespace Automaton.UI.ViewModels;
 public partial class MainWindowViewModel : ViewModelBase
 {
     private static readonly JsonSerializerOptions ToolActivityJsonOptions = new() { WriteIndented = true };
-
-    private sealed record GitWorkingTreeSnapshot(
-        bool IsRepository,
-        string RepositoryRoot,
-        string StatusSummary,
-        string StagedDiff,
-        string UnstagedDiff)
-    {
-        public bool HasPendingChanges =>
-            !string.IsNullOrWhiteSpace(StatusSummary) ||
-            !string.IsNullOrWhiteSpace(StagedDiff) ||
-            !string.IsNullOrWhiteSpace(UnstagedDiff);
-    }
-
-    private sealed record RoleExecutionContext(
-        string LatestUserMessage,
-        string LatestAssistantMessage,
-        GitWorkingTreeSnapshot GitSnapshot);
 
     private sealed class RemoteThreadTreeItem
     {
@@ -1246,193 +1228,77 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
 
+    /// <summary>
+    /// Runs the configured roles for an in-process turn — that is, the Auto/Dream loop,
+    /// which still generates locally. Normal chats are executed by the conversation host
+    /// and get their roles pass from RemoteConversationService instead; both call into
+    /// <see cref="RoleExecutionService"/> so the behaviour stays identical.
+    /// </summary>
     private async Task<int> RunConfiguredRolesAsync(ChatSessionState session, string latestUserMessage, bool isAutomationTurn)
     {
-        if (!session.UseRolesEnabled || _aiProvider == null || _llmConfig == null || session.Context == null)
+        AutomatonDebug.Log($"[Roles] Enter {nameof(RunConfiguredRolesAsync)} - sessionNull={session == null}, isAutomationTurn={isAutomationTurn}");
+
+        if (session == null)
         {
+            AutomatonDebug.LogWarning($"[Roles] Exit {nameof(RunConfiguredRolesAsync)} - session was null");
+            return 0;
+        }
+
+        if (!session.UseRolesEnabled)
+        {
+            AutomatonDebug.Log($"[Roles] Exit {nameof(RunConfiguredRolesAsync)} - roles are disabled for this chat");
+            return 0;
+        }
+
+        if (_aiProvider == null || _llmConfig == null || session.Context == null)
+        {
+            AutomatonDebug.LogWarning($"[Roles] Exit {nameof(RunConfiguredRolesAsync)} - hasProvider={_aiProvider != null}, hasLlmConfig={_llmConfig != null}, hasContext={session.Context != null}");
             return 0;
         }
 
         var config = LoadCurrentAppConfig();
-        if (config == null || config.Agents.Count == 0)
-        {
-            return 0;
-        }
-
-        var roleContext = await BuildRoleExecutionContextAsync(session, latestUserMessage).ConfigureAwait(false);
-        var rolesToRun = config.Agents
-            .Where(kvp => !kvp.Value.Disable)
-            .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Value.SystemPrompt))
-            .Where(kvp => ShouldRunRoleForContext(kvp.Value, roleContext))
-            .ToList();
-        var generatedResponses = 0;
-
-        foreach (var role in rolesToRun)
-        {
-            try
+        var roleResponses = await RoleExecutionService.RunRolesAsync(
+            config,
+            _aiProvider,
+            _llmConfig.Model,
+            _llmConfig.MaxTokens,
+            session.Context.Messages,
+            session.Context.Directory,
+            session.Context.ProjectPath,
+            latestUserMessage,
+            isAutomationTurn,
+            onRoleFailed: (roleKey, error) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
-                var messages = BuildRoleMessages(role.Key, role.Value, roleContext, session, isAutomationTurn);
-                var response = await _aiProvider.GenerateResponseAsync(
-                    messages,
-                    new Dictionary<string, JsonSchema>(),
-                    model: _llmConfig.Model,
-                    temperature: role.Value.Temperature ?? 0.2,
-                    maxTokens: Math.Min(_llmConfig.MaxTokens ?? 4096, 1400),
-                    cancellationToken: session.Context.CancellationToken).ConfigureAwait(false);
-
-                var text = response.Text?.Trim();
-                if (string.IsNullOrWhiteSpace(text))
+                session.Messages.Add(ChatMessage.SystemMessage($"Role '{roleKey}' failed: {error}"));
+                if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                 {
-                    continue;
+                    OnRequestScrollToBottom();
                 }
+            }),
+            session.Context.CancellationToken).ConfigureAwait(false);
 
-                generatedResponses++;
-
-                var roleName = string.IsNullOrWhiteSpace(role.Value.Name) ? role.Key : role.Value.Name!;
-                var content = $"[Role: {roleName}]\n{text}";
-                session.Context.Messages.Add(new Message
-                {
-                    Id = Guid.NewGuid().ToString(),
-                    Role = "assistant",
-                    Content = content
-                });
-
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                {
-                    session.Messages.Add(ChatMessage.RoleAssistantMessage(roleName, text));
-                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-                    {
-                        OnRequestScrollToBottom();
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                {
-                    session.Messages.Add(ChatMessage.SystemMessage($"Role '{role.Key}' failed: {ex.Message}"));
-                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
-                    {
-                        OnRequestScrollToBottom();
-                    }
-                });
-            }
-        }
-
-        return generatedResponses;
-    }
-
-    private static bool ShouldRunRoleForContext(AgentConfig roleConfig, RoleExecutionContext context)
-    {
-        return roleConfig.InvokeWhen switch
+        foreach (var roleResponse in roleResponses)
         {
-            AgentInvocationMode.AfterEachTurn => true,
-            AgentInvocationMode.WhenPendingChangesExist => context.GitSnapshot.HasPendingChanges,
-            _ => false
-        };
-    }
-
-
-    private static List<Message> BuildRoleMessages(
-        string roleKey,
-        AgentConfig roleConfig,
-        RoleExecutionContext context,
-        ChatSessionState session,
-        bool isAutomationTurn)
-    {
-        var roleName = string.IsNullOrWhiteSpace(roleConfig.Name) ? roleKey : roleConfig.Name!;
-        var gitSection = context.GitSnapshot.IsRepository
-            ? $"Git repository: {context.GitSnapshot.RepositoryRoot}\n\nStatus:\n{TruncateForRoleContext(context.GitSnapshot.StatusSummary, 4000)}\n\nStaged diff:\n{TruncateForRoleContext(context.GitSnapshot.StagedDiff, 10000)}\n\nUnstaged diff:\n{TruncateForRoleContext(context.GitSnapshot.UnstagedDiff, 10000)}"
-            : "Git repository: not detected from the current working directory.";
-
-        return new List<Message>
-        {
-            new()
+            session.Context.Messages.Add(new Message
             {
                 Id = Guid.NewGuid().ToString(),
-                Role = "system",
-                Content = roleConfig.SystemPrompt!.Trim()
-            },
-            new()
+                Role = "assistant",
+                Content = RoleExecutionService.FormatRoleContent(roleResponse.RoleName, roleResponse.Text)
+            });
+
+            var displayedResponse = roleResponse;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
-                Id = Guid.NewGuid().ToString(),
-                Role = "user",
-                Content =
-                    $"You are being invoked as the '{roleName}' role inside Automaton.\n" +
-                    $"Turn type: {(isAutomationTurn ? "automation" : "interactive user turn")}\n" +
-                    $"Working directory: {session.Context.Directory}\n" +
-                    $"{(string.IsNullOrWhiteSpace(session.Context.ProjectPath) ? string.Empty : $"Project path: {session.Context.ProjectPath}\n")}" +
-                    $"\nLatest user message:\n{TruncateForRoleContext(context.LatestUserMessage, 6000)}\n" +
-                    $"\nLatest assistant response:\n{TruncateForRoleContext(context.LatestAssistantMessage, 6000)}\n" +
-                    $"\nWorkspace state:\n{gitSection}\n" +
-                    "\nRespond according to your system prompt. Be concise and concrete."
-            }
-        };
-    }
-
-    private static async Task<GitWorkingTreeSnapshot> CaptureGitWorkingTreeSnapshotAsync(string workingDirectory, CancellationToken cancellationToken)
-    {
-        var repoRoot = (await RunProcessForOutputAsync("git", "rev-parse --show-toplevel", workingDirectory, cancellationToken).ConfigureAwait(false)).Trim();
-        if (string.IsNullOrWhiteSpace(repoRoot))
-        {
-            return new GitWorkingTreeSnapshot(false, string.Empty, string.Empty, string.Empty, string.Empty);
+                session.Messages.Add(ChatMessage.RoleAssistantMessage(displayedResponse.RoleName, displayedResponse.Text));
+                if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                {
+                    OnRequestScrollToBottom();
+                }
+            });
         }
 
-        var status = (await RunProcessForOutputAsync("git", "status --short", workingDirectory, cancellationToken).ConfigureAwait(false)).Trim();
-        var stagedDiff = await RunProcessForOutputAsync("git", "diff --cached --unified=1 --no-ext-diff", workingDirectory, cancellationToken).ConfigureAwait(false);
-        var unstagedDiff = await RunProcessForOutputAsync("git", "diff --unified=1 --no-ext-diff", workingDirectory, cancellationToken).ConfigureAwait(false);
-
-        return new GitWorkingTreeSnapshot(
-            true,
-            repoRoot,
-            status,
-            stagedDiff.Trim(),
-            unstagedDiff.Trim());
-    }
-
-    private static async Task<string> RunProcessForOutputAsync(string fileName, string arguments, string workingDirectory, CancellationToken cancellationToken)
-    {
-        using var process = new Process
-        {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = fileName,
-                Arguments = arguments,
-                WorkingDirectory = workingDirectory,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            }
-        };
-
-        try
-        {
-            process.Start();
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            var stdout = await stdoutTask.ConfigureAwait(false);
-            var stderr = await stderrTask.ConfigureAwait(false);
-
-            return process.ExitCode == 0 ? stdout : stderr;
-        }
-        catch
-        {
-            return string.Empty;
-        }
-    }
-
-    private static string TruncateForRoleContext(string? text, int maxLength)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return "(none)";
-        }
-
-        return text.Length <= maxLength
-            ? text
-            : $"{text[..maxLength]}\n\n... [truncated]";
+        AutomatonDebug.Log($"[Roles] Exit {nameof(RunConfiguredRolesAsync)} - responses={roleResponses.Count}");
+        return roleResponses.Count;
     }
 
     private async Task<QuestionResponse> RequestQuestionAsync(QuestionRequest request)

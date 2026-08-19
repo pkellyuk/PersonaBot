@@ -193,6 +193,27 @@ void CheckExtraArgsSplitting()
     Expect(multiline.SequenceEqual(["-ngl", "99", "--jinja", "-fit", "off"]),
         $"args: multiline splitting gave [{string.Join(" | ", multiline)}]");
 
+    // A JSON value keeps its inner quotes: the token is already open at the brace, so
+    // those quotes are content rather than grouping.
+    var json = LlamaCommandBuilder.SplitArgs("--chat-template-kwargs {\"reasoning_effort\":\"xhigh\"}");
+    Expect(json.SequenceEqual(["--chat-template-kwargs", "{\"reasoning_effort\":\"xhigh\"}"]),
+        $"args: json splitting gave [{string.Join(" | ", json)}]");
+
+    // The same value wrapped the way llama-server's usage text suggests.
+    var singleQuoted = LlamaCommandBuilder.SplitArgs("--chat-template-kwargs QQ{\"a\":\"b c\"}QQ".Replace("QQ", "" + (char)39));
+    Expect(singleQuoted.SequenceEqual(["--chat-template-kwargs", "{\"a\":\"b c\"}"]),
+        $"args: single-quoted splitting gave [{string.Join(" | ", singleQuoted)}]");
+
+    // An apostrophe inside a path is content, not a quote.
+    var apostrophe = LlamaCommandBuilder.SplitArgs("--chat-template C:\\AlexQQs models\\t.jinja".Replace("QQ", "" + (char)39));
+    Expect(apostrophe.SequenceEqual(["--chat-template", "C:\\AlexQQs".Replace("QQ", "" + (char)39), "models\\t.jinja"]),
+        $"args: apostrophe splitting gave [{string.Join(" | ", apostrophe)}]");
+
+    // A quote right after "=" still groups, so --opt="a b" survives as one token.
+    var equals = LlamaCommandBuilder.SplitArgs("--chat-template=\"C:\\my models\\t.jinja\"");
+    Expect(equals.SequenceEqual(["--chat-template=C:\\my models\\t.jinja"]),
+        $"args: equals-quoted splitting gave [{string.Join(" | ", equals)}]");
+
     Expect(LlamaCommandBuilder.SplitArgs("").Count == 0, "args: empty input produced tokens");
     Expect(LlamaCommandBuilder.SplitArgs(null).Count == 0, "args: null input produced tokens");
 }

@@ -105,15 +105,24 @@ public sealed class LlamaCommandBuilder
     }
 
     /// <summary>
-    /// Splits the extra-args text into tokens, honouring double-quoted spans so a path
-    /// with spaces survives as one argument. Newlines count as whitespace, because the
-    /// text box is multi-line and the stored value contains carriage returns.
+    /// Splits the extra-args text into tokens, honouring quoted spans so a path with
+    /// spaces survives as one argument. Newlines count as whitespace, because the text
+    /// box is multi-line and the stored value contains carriage returns.
     ///
-    /// Surrounding quotes are dropped; each token is re-quoted by the process launcher
-    /// as needed, so quoting here as well would pass literal quotes to the server.
+    /// A quote - single or double - only groups when it opens a token, or when it
+    /// follows an "=" sign. Anywhere else it is an ordinary character. That is what
+    /// lets a JSON value survive intact: in --chat-template-kwargs {"a":"b"} the token
+    /// is already open at the brace, so the inner quotes reach llama-server as typed.
+    /// Wrapping the whole value in single quotes - '{"a":"b"}' - works as well, and is
+    /// the form llama-server's own usage text suggests.
+    ///
+    /// The grouping quotes themselves are dropped; each token is re-quoted by the
+    /// process launcher as needed, so keeping them would pass literal quotes on.
     /// </summary>
     public static List<string> SplitArgs(string? input)
     {
+        const char SingleQuote = (char)39;
+
         var result = new List<string>();
         if (string.IsNullOrEmpty(input))
         {
@@ -121,22 +130,41 @@ public sealed class LlamaCommandBuilder
         }
 
         var current = new StringBuilder();
-        var inQuotes = false;
+        char? quoteChar = null;
         var hasToken = false;
+        char? previous = null;
 
         foreach (var character in input)
         {
-            if (character == '"')
+            if (quoteChar != null)
             {
-                inQuotes = !inQuotes;
+                if (character == quoteChar)
+                {
+                    quoteChar = null;
+                    previous = character;
+                    continue;
+                }
+
+                current.Append(character);
+                previous = character;
+                continue;
+            }
+
+            // Only a quote that starts a token, or one straight after "=", is a grouping
+            // quote. Every other quote is content - the ones inside a JSON object, or an
+            // apostrophe in a folder name.
+            if ((character == '"' || character == SingleQuote) && (!hasToken || previous == '='))
+            {
+                quoteChar = character;
 
                 // An empty quoted string is still an argument, so the token is marked as
                 // started even though nothing was appended.
                 hasToken = true;
+                previous = character;
                 continue;
             }
 
-            if (!inQuotes && char.IsWhiteSpace(character))
+            if (char.IsWhiteSpace(character))
             {
                 if (hasToken)
                 {
@@ -145,11 +173,13 @@ public sealed class LlamaCommandBuilder
                     hasToken = false;
                 }
 
+                previous = null;
                 continue;
             }
 
             current.Append(character);
             hasToken = true;
+            previous = character;
         }
 
         if (hasToken)
@@ -211,6 +241,19 @@ public sealed class LlamaCommandBuilder
 
     private static string Quote(string value)
     {
+        if (value == null)
+        {
+            return string.Empty;
+        }
+
+        // A value carrying its own double quotes - a JSON argument, say - is wrapped in
+        // single quotes instead, so the rendered line stays readable and could be pasted
+        // into a shell unchanged.
+        if (value.Contains('"'))
+        {
+            return $"'{value}'";
+        }
+
         return value.Contains(' ') ? $"\"{value}\"" : value;
     }
 }

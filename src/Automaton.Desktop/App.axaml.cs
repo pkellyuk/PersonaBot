@@ -109,10 +109,59 @@ public partial class App : Application
                 {
                     Console.WriteLine($"[App] Error stopping MCP servers on exit: {ex.Message}");
                 }
+
+                StopSpawnedModelServers();
             };
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// Stops the llama-server and whisper-server processes Automaton started itself —
+    /// the main model server, Whisper, and the Director model — so none of them outlive
+    /// the app holding a port and its VRAM.
+    ///
+    /// Deliberately scoped to the processes <see cref="Automaton.Core.ModelStudio.LlamaServerLauncher"/>
+    /// launched, never a sweep over every process of that name: a server the user started
+    /// themselves outside Automaton must survive Automaton closing. The launchers already
+    /// enforce that scoping; this only completes the chain by disposing their owner, which
+    /// nothing did before, so every spawned server was orphaned on exit.
+    ///
+    /// The Models section is built lazily on first navigation, so a session that never
+    /// opened it has nothing to stop and this is a no-op.
+    /// </summary>
+    private void StopSpawnedModelServers()
+    {
+        AutomatonDebug.Log("App.StopSpawnedModelServers: Entry");
+
+        try
+        {
+            var mainViewModel = _serviceProvider?.GetService<MainWindowViewModel>();
+            if (mainViewModel == null)
+            {
+                AutomatonDebug.Log("App.StopSpawnedModelServers: Exiting - no MainWindowViewModel");
+                return;
+            }
+
+            var modelStudio = mainViewModel.ModelStudioViewModel;
+            if (modelStudio == null)
+            {
+                AutomatonDebug.Log("App.StopSpawnedModelServers: Exiting - Models section was never opened, so nothing was spawned");
+                return;
+            }
+
+            AutomatonDebug.Log("App.StopSpawnedModelServers: Disposing the Models section to stop its launched servers");
+            modelStudio.Dispose();
+            AutomatonDebug.Log("App.StopSpawnedModelServers: Exiting - spawned model servers stopped");
+        }
+        catch (Exception ex)
+        {
+            // Shutdown must continue regardless; a failure here is worth recording but
+            // must never block the app from closing.
+            AutomatonDebug.LogError($"App.StopSpawnedModelServers: {ex.GetType().Name}: {ex.Message}");
+            Console.WriteLine($"[App] Error stopping spawned model servers on exit: {ex.Message}");
+        }
     }
 
     private void ApplyConfiguredTheme(AppConfig appConfig)

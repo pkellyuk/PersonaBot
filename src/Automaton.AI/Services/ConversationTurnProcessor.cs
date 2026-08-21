@@ -17,6 +17,7 @@ public sealed class ConversationTurnProcessor
     private int _toolOrderingRecoveryCount;
     private int _transientRetryCount;
     private int _truncationRecoveryCount;
+    private int _contextOverflowRecoveryCount;
     private int _streamingLoopAbortCount;
 
     private const int MaxToolOrderingRecoveries = 2;
@@ -26,6 +27,11 @@ public sealed class ConversationTurnProcessor
     // generation, and a model that burns its whole budget twice running will
     // keep doing so until the budget itself is raised.
     private const int MaxTruncationRecoveries = 2;
+
+    // Each context-overflow recovery runs a full summarization pass, so this is
+    // capped tightly. Two failures mean the pinned recent tail alone overflows
+    // the window, which compaction cannot fix.
+    private const int MaxContextOverflowRecoveries = 2;
 
     /// <summary>
     /// How many times a single user turn may have its stream aborted for looping
@@ -93,6 +99,7 @@ public sealed class ConversationTurnProcessor
         _toolOrderingRecoveryCount = 0;
         _transientRetryCount = 0;
         _truncationRecoveryCount = 0;
+        _contextOverflowRecoveryCount = 0;
         _streamingLoopAbortCount = 0;
 
         for (var roundTrip = 0; roundTrip < hooks.MaxToolRoundTripsPerUserMessage; roundTrip++)
@@ -412,6 +419,54 @@ public sealed class ConversationTurnProcessor
                 AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Transient provider error (attempt {_transientRetryCount}/{MaxTransientRetries}, no text streamed yet), retrying in {delay.TotalSeconds:0.#}s. Error: {ex.GetType().Name}: {ex.Message}");
                 await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
+            // The assembled prompt did not fit the provider's context window, so
+            // the request was rejected before generating anything. This is not a
+            // transient fault and retrying the same payload would fail forever —
+            // but compacting the conversation makes it genuinely smaller, so the
+            // resend can succeed.
+            //
+            // It happens even when the configured limits look correct, because
+            // the local estimator only measures messages: the serialized tool
+            // schemas go out with every request and are never counted, so the
+            // real prompt is always larger than the figure compaction decides on.
+            catch (Exception ex) when (IsContextOverflowError(ex))
+            {
+                TryParseContextOverflow(ex, out var promptTokens, out var contextSize);
+                var estimatedBefore = CompressionSupport.EstimateTokens(context.Messages);
+                var uncounted = promptTokens > 0 ? promptTokens - estimatedBefore : 0;
+
+                AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Provider rejected the request for exceeding its context window (promptTokens={promptTokens}, contextSize={contextSize}, localEstimate={estimatedBefore}, unaccounted={uncounted} — chiefly the serialized tool schemas, which the estimator does not measure).");
+                hooks.OnContextOverflow?.Invoke(promptTokens, contextSize);
+
+                if (hooks.ForceCompactAsync == null)
+                {
+                    AutomatonDebug.LogError("ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: No ForceCompactAsync hook supplied, so the conversation cannot be shrunk; rethrowing the context-overflow error.");
+                    throw;
+                }
+
+                if (_contextOverflowRecoveryCount >= MaxContextOverflowRecoveries)
+                {
+                    AutomatonDebug.LogError($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Exhausted context-overflow recoveries ({_contextOverflowRecoveryCount}/{MaxContextOverflowRecoveries}); the conversation still does not fit. Rethrowing.");
+                    throw;
+                }
+
+                _contextOverflowRecoveryCount++;
+                AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Compacting and resending (attempt {_contextOverflowRecoveryCount}/{MaxContextOverflowRecoveries}).");
+
+                var compacted = await hooks.ForceCompactAsync(context, cancellationToken).ConfigureAwait(false);
+                var estimatedAfter = CompressionSupport.EstimateTokens(context.Messages);
+
+                // Resending an identical payload would fail identically. If
+                // compaction could not remove anything — everything left is the
+                // pinned recent tail — then looping is pointless.
+                if (!compacted || estimatedAfter >= estimatedBefore)
+                {
+                    AutomatonDebug.LogError($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Compaction freed nothing (compacted={compacted}, before={estimatedBefore}, after={estimatedAfter}); the payload would be unchanged, so rethrowing rather than looping.");
+                    throw;
+                }
+
+                AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Compaction freed {estimatedBefore - estimatedAfter} estimated tokens ({estimatedBefore} -> {estimatedAfter}); resending.");
+            }
             catch (Exception ex) when (IsRecoverableToolOrderingError(ex))
             {
                 if (_toolOrderingRecoveryCount >= MaxToolOrderingRecoveries)
@@ -476,6 +531,78 @@ public sealed class ConversationTurnProcessor
                "not a mistake in your reasoning. Continue from where you left off and commit to an action now: keep " +
                "deliberation short, and emit your tool call or your answer early in the response rather than after " +
                "further extended analysis.";
+    }
+
+    /// <summary>
+    /// Detects a provider rejecting a request because the assembled prompt does
+    /// not fit its context window, and recovers the two numbers the server
+    /// reports with it.
+    ///
+    /// llama.cpp returns HTTP 400 with a body like:
+    /// <code>
+    /// {"error":{"code":400,"message":"request (129195 tokens) exceeds the available
+    ///  context size (128000 tokens), try increasing it",
+    ///  "type":"exceed_context_size_error","n_prompt_tokens":129195,"n_ctx":128000}}
+    /// </code>
+    /// The provider surfaces that body verbatim inside the HttpRequestException
+    /// message, so both the type discriminator and the counts are recoverable.
+    /// The counts are worth having: they are the only measurement of the real
+    /// prompt size, and the local estimator cannot see the serialized tool
+    /// schemas at all, so it always reads low by that amount.
+    /// </summary>
+    private static bool IsContextOverflowError(Exception ex)
+    {
+        return TryParseContextOverflow(ex, out _, out _);
+    }
+
+    private static bool TryParseContextOverflow(Exception ex, out int promptTokens, out int contextSize)
+    {
+        promptTokens = 0;
+        contextSize = 0;
+
+        if (ex == null)
+        {
+            return false;
+        }
+
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            var message = current.Message;
+            if (string.IsNullOrEmpty(message))
+            {
+                continue;
+            }
+
+            var matchesType = message.Contains("exceed_context_size_error", StringComparison.OrdinalIgnoreCase);
+            var matchesText = message.Contains("exceeds the available context size", StringComparison.OrdinalIgnoreCase);
+            if (!matchesType && !matchesText)
+            {
+                continue;
+            }
+
+            // Best effort — the flag matters, the numbers are for reporting only.
+            promptTokens = ExtractJsonInteger(message, "n_prompt_tokens");
+            contextSize = ExtractJsonInteger(message, "n_ctx");
+            return true;
+        }
+
+        return false;
+    }
+
+    private static int ExtractJsonInteger(string message, string propertyName)
+    {
+        if (string.IsNullOrEmpty(message) || string.IsNullOrEmpty(propertyName))
+        {
+            return 0;
+        }
+
+        var match = Regex.Match(message, "\"" + Regex.Escape(propertyName) + "\"\\s*:\\s*(\\d+)");
+        if (!match.Success)
+        {
+            return 0;
+        }
+
+        return int.TryParse(match.Groups[1].Value, out var value) ? value : 0;
     }
 
     private static bool IsRecoverableToolOrderingError(Exception ex)
@@ -696,4 +823,24 @@ public sealed class ConversationTurnProcessorHooks
     /// long task look like it "just stopped for no reason".
     /// </summary>
     public Action<string>? OnTurnIncomplete { get; set; }
+
+    /// <summary>
+    /// Compacts the conversation unconditionally and reports whether anything
+    /// was actually removed. Called when the provider rejects a request for
+    /// exceeding its context window, so the turn can shrink and resend rather
+    /// than failing outright.
+    ///
+    /// Compaction lives with the caller because building the summary needs the
+    /// AI provider and a surface to report progress on, neither of which this
+    /// class owns. When the hook is not supplied, context-overflow errors are
+    /// surfaced to the caller unchanged.
+    /// </summary>
+    public Func<ToolContext, CancellationToken, Task<bool>>? ForceCompactAsync { get; set; }
+
+    /// <summary>
+    /// Raised when a request was rejected for overflowing the provider's context
+    /// window. Arguments are the provider-reported prompt token count and the
+    /// provider's context size, so the UI can explain the shortfall concretely.
+    /// </summary>
+    public Action<int, int>? OnContextOverflow { get; set; }
 }

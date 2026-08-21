@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
@@ -239,6 +239,24 @@ public sealed class RemoteConversationService : IRemoteConversationService
                             Kind = "turn_incomplete",
                             ErrorMessage = reason
                         }),
+
+                    OnContextOverflow = (promptTokens, contextSize) =>
+                        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                        {
+                            Kind = "context_overflow",
+                            ErrorMessage = $"The request was {promptTokens} tokens but the model's context window is {contextSize}. Compacting the conversation and resending."
+                        }),
+
+                    // Forced, because the provider has already proved the payload
+                    // is too big — the local estimate that gates normal compaction
+                    // is exactly what was wrong.
+                    ForceCompactAsync = async (toolContext, token) =>
+                        await CompressConversationIfNeededAsync(
+                            toolContext,
+                            modelSelection,
+                            onStreamEvent,
+                            token,
+                            force: true).ConfigureAwait(false),
 
                     OnStreamingLoopAborted = (_, diagnosis) =>
                         // The partial message is kept and already finalized, so
@@ -634,21 +652,28 @@ public sealed class RemoteConversationService : IRemoteConversationService
         AutomatonDebug.Log("RemoteConversationService.ClearConversation: Exiting - cleared");
     }
 
-    private async Task CompressConversationIfNeededAsync(
+    /// <param name="force">
+    /// Compacts regardless of the local estimate. Set when the provider itself
+    /// has rejected the payload for exceeding its context window: the estimate
+    /// cannot see the serialized tool schemas, so it can sit under the trigger
+    /// while the real request is over the limit.
+    /// </param>
+    private async Task<bool> CompressConversationIfNeededAsync(
         ToolContext context,
         ResolvedConversationModelSelection modelSelection,
         Action<RemoteConversationStreamEvent>? onStreamEvent,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool force = false)
     {
         var estimatedTokens = CompressionSupport.EstimateTokens(context.Messages);
         var triggerTokens = modelSelection.CompressionSettings.GetCompressionTriggerTokens();
 
-        AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: estimated={estimatedTokens}, trigger={triggerTokens}");
+        AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: estimated={estimatedTokens}, trigger={triggerTokens}, force={force}");
 
-        if (estimatedTokens <= triggerTokens)
+        if (!force && estimatedTokens <= triggerTokens)
         {
             AutomatonDebug.Log("[CONTEXT] Not compacting as triggertokens: " + triggerTokens+ "  < estimatedTokens: " + estimatedTokens);
-            return;
+            return false;
         }
 
         AutomatonDebug.Log("[CONTEXT] RemoteConversationService.CompressConversationIfNeededAsync: Compression needed, invoking compressor");
@@ -667,12 +692,13 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // scheduler injecting a fresh prompt every second it is re-raised on every
         // turn and the chat looks permanently stuck in compaction.
         var triggerTokensAtCompletion = triggerTokens;
+        var applied = false;
         try
         {
             var result = await CompressionSupport.CompressAsync(
                 context,
                 modelSelection.CompressionSettings,
-                force: false,
+                force: force,
                 buildFallbackSummary: (messages, settings, estTokens, trigTokens) =>
                     BuildFallbackSummary(messages, settings, estTokens, trigTokens) ?? string.Empty,
                 buildSummaryAsync: async (messages, settings, estTokens, trigTokens, token) =>
@@ -680,6 +706,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 cancellationToken).ConfigureAwait(false);
 
             triggerTokensAtCompletion = result.TriggerTokens;
+            applied = result.Applied;
             AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: applied={result.Applied}");
         }
         finally
@@ -698,6 +725,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 LimitTokens = modelSelection.CompressionSettings.ContextLimitTokens
             });
         }
+
+        return applied;
     }
 
     private async Task<string?> GenerateSummaryAsync(

@@ -481,6 +481,33 @@ public partial class MainWindowViewModel
                     if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                         OnRequestScrollToBottom();
                 });
+            },
+
+            OnContextOverflow = (promptTokens, contextSize) =>
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    var reason = $"The request was {promptTokens} tokens but the model's context window is {contextSize}. Compacting the conversation and resending.";
+                    AutomatonDebug.Log($"[UIUPDATE] Appending context-overflow message: {reason}");
+                    session.Messages.Add(ChatMessage.SystemMessage(reason));
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        OnRequestScrollToBottom();
+                });
+            },
+
+            // The provider rejected the payload as too large, so compaction must
+            // run regardless of what the local estimate thinks — force: true.
+            // ShouldRunCompaction is deliberately bypassed: its whole basis is the
+            // estimate that just proved to be wrong.
+            ForceCompactAsync = async (toolContext, token) =>
+            {
+                AutomatonDebug.Log($"[ChatFlow] ForceCompactAsync: compacting after provider context overflow");
+                var compaction = await CompactContextToFitIfNeededAsync(toolContext, force: true, cancellationToken: token);
+
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => UpdateSessionContextUsage(session));
+
+                AutomatonDebug.Log($"[ChatFlow] ForceCompactAsync: applied={compaction.Applied}, {compaction.StartingTokens} -> {compaction.FinalTokens} tokens over {compaction.Passes} pass(es)");
+                return compaction.Applied;
             }
         };
 

@@ -886,7 +886,19 @@ public class Application
                     chatConsole.AddErrorMessage($"Error executing tool: {ex.Message}");
                     UpdateContextUsageIndicator(chatConsole, context);
                 },
-                OnTurnIncomplete = reason => chatConsole.AddSystemMessage(reason)
+                OnTurnIncomplete = reason => chatConsole.AddSystemMessage(reason),
+                OnContextOverflow = (promptTokens, contextSize) =>
+                {
+                    chatConsole.AddSystemMessage(
+                        $"The request was {promptTokens} tokens but the model's context window is {contextSize}. " +
+                        "Compacting the conversation and resending.");
+                },
+                ForceCompactAsync = async (turnContext, token) =>
+                {
+                    var result = await ForceCompactConversationAsync(chatConsole, turnContext, aiProvider)
+                        .ConfigureAwait(false);
+                    return result.Applied;
+                }
             },
             context.CancellationToken);
     }

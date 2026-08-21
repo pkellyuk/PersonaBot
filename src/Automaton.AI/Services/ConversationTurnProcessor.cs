@@ -16,10 +16,16 @@ public sealed class ConversationTurnProcessor
     private int _ungroundedToolResponseNudgeCount;
     private int _toolOrderingRecoveryCount;
     private int _transientRetryCount;
+    private int _truncationRecoveryCount;
     private int _streamingLoopAbortCount;
 
     private const int MaxToolOrderingRecoveries = 2;
     private const int MaxTransientRetries = 10;
+
+    // Truncation retries are capped low: each one costs a full max_tokens
+    // generation, and a model that burns its whole budget twice running will
+    // keep doing so until the budget itself is raised.
+    private const int MaxTruncationRecoveries = 2;
 
     /// <summary>
     /// How many times a single user turn may have its stream aborted for looping
@@ -86,6 +92,7 @@ public sealed class ConversationTurnProcessor
         _ungroundedToolResponseNudgeCount = 0;
         _toolOrderingRecoveryCount = 0;
         _transientRetryCount = 0;
+        _truncationRecoveryCount = 0;
         _streamingLoopAbortCount = 0;
 
         for (var roundTrip = 0; roundTrip < hooks.MaxToolRoundTripsPerUserMessage; roundTrip++)
@@ -177,6 +184,21 @@ public sealed class ConversationTurnProcessor
                 });
 
                 continue;
+            }
+
+            // The model hit its output token limit rather than choosing to stop.
+            // Automatic recovery has already been tried and exhausted inside
+            // GenerateResponseWithRecoveryAsync by the time a truncated response
+            // reaches here, so say so out loud: this is the failure that used to
+            // present as the assistant silently stopping mid-conversation.
+            // Control flow is deliberately unchanged — a truncated response that
+            // still carries tool calls is processed normally below.
+            if (response.Truncated)
+            {
+                AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} response truncated at the token limit (maxTokens={_llmConfig.MaxTokens}), textChars={response.Text?.Length ?? 0}, reasoningChars={response.Reasoning?.Length ?? 0}, toolCalls={response.ToolCalls.Count}");
+                hooks.OnTurnIncomplete?.Invoke(
+                    $"The model reached its output token limit ({_llmConfig.MaxTokens} tokens) before finishing this response. " +
+                    "The reply above is cut short — send \"continue\" to carry on, or raise the max tokens setting if this keeps happening.");
             }
 
             var hasToolCalls = response.ToolCalls.Count > 0;
@@ -346,7 +368,37 @@ public sealed class ConversationTurnProcessor
                         textDeltaCallback: trackingDelta);
                 }, cancellationToken).ConfigureAwait(false);
 
-                AutomatonDebug.Log("ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Exit - model call succeeded");
+                // The model ran out of output budget mid-generation. If it produced
+                // nothing usable — no visible text, no complete tool call — then
+                // returning this response would end the turn silently and look to
+                // the user like the assistant simply stopped. Nudge it to continue
+                // more concisely and retry.
+                //
+                // A truncated response that DID carry usable output is returned as
+                // is: the visible text has already been streamed to the UI, so a
+                // retry would append a second attempt on top of it.
+                if (ShouldRetryTruncatedResponse(response, streamedAnyText))
+                {
+                    if (_truncationRecoveryCount >= MaxTruncationRecoveries)
+                    {
+                        AutomatonDebug.LogError($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Exhausted truncation recovery attempts ({_truncationRecoveryCount}/{MaxTruncationRecoveries}); returning the empty truncated response. The model is spending its entire max_tokens budget without producing output — raise llm.maxTokens or lower the model's reasoning effort.");
+                        return response;
+                    }
+
+                    _truncationRecoveryCount++;
+                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Response truncated at the token limit with no usable output (attempt {_truncationRecoveryCount}/{MaxTruncationRecoveries}, reasoningChars={response.Reasoning?.Length ?? 0}), nudging the model to continue concisely and retrying.");
+
+                    context.Messages.Add(new Message
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        Role = "user",
+                        Content = BuildTruncationRecoveryNudge()
+                    });
+
+                    continue;
+                }
+
+                AutomatonDebug.Log($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Exit - model call succeeded, finishReason={response?.FinishReason}, truncated={response?.Truncated}, toolCalls={response?.ToolCalls?.Count ?? 0}");
                 return response;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -380,6 +432,50 @@ public sealed class ConversationTurnProcessor
                 });
             }
         }
+    }
+
+    /// <summary>
+    /// Decides whether a truncated response is worth retrying.
+    ///
+    /// Only a truncated response that produced <em>nothing usable</em> qualifies.
+    /// This is the reasoning-heavy failure mode: the model spends its whole
+    /// max_tokens budget inside its thinking block, gets cut off mid-thought, and
+    /// returns empty visible text with no completed tool call — which the agent
+    /// loop would otherwise read as a finished turn.
+    /// </summary>
+    private static bool ShouldRetryTruncatedResponse(AIResponse? response, bool streamedAnyText)
+    {
+        if (response == null)
+        {
+            return false;
+        }
+
+        if (!response.Truncated)
+        {
+            return false;
+        }
+
+        // Text already on screen cannot be un-streamed; a retry would double it up.
+        if (streamedAnyText)
+        {
+            return false;
+        }
+
+        if (response.ToolCalls != null && response.ToolCalls.Count > 0)
+        {
+            return false;
+        }
+
+        return string.IsNullOrWhiteSpace(response.Text);
+    }
+
+    private static string BuildTruncationRecoveryNudge()
+    {
+        return "[SYSTEM] Your previous turn was cut off because it reached the output token limit before producing " +
+               "any answer or tool call — the entire budget was spent on internal reasoning. This is a length limit, " +
+               "not a mistake in your reasoning. Continue from where you left off and commit to an action now: keep " +
+               "deliberation short, and emit your tool call or your answer early in the response rather than after " +
+               "further extended analysis.";
     }
 
     private static bool IsRecoverableToolOrderingError(Exception ex)

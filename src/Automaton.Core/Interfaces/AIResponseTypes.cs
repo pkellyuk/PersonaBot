@@ -46,6 +46,20 @@ public class AIResponse
     /// <see cref="LoopAborted"/> is true.
     /// </summary>
     public string? LoopAbortDiagnosis { get; set; }
+
+    /// <summary>
+    /// Set when the provider reported <c>finish_reason: "length"</c> — the model
+    /// ran out of output budget (<c>max_tokens</c>) mid-generation rather than
+    /// choosing to stop. The response is partial in exactly the same sense as
+    /// <see cref="LoopAborted"/>: whatever had arrived is kept, but any tool call
+    /// whose streamed JSON arguments did not finish parsing is dropped.
+    ///
+    /// Without this flag a truncated turn is indistinguishable from a deliberate
+    /// one — a reasoning-heavy model that spends its whole budget thinking yields
+    /// empty visible text and no tool calls, so the agent loop concludes the
+    /// assistant is finished and silently hands control back to the user.
+    /// </summary>
+    public bool Truncated { get; set; }
 }
 
 /// <summary>

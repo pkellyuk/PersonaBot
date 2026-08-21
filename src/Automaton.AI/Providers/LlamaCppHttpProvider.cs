@@ -635,7 +635,7 @@ public class LlamaCppHttpProvider : IAIProvider
             throw new InvalidOperationException("AI response text is null after streaming.");
         }
         
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.ReadStreamingResponseAsync] Stream completed with {aiResponse.Text.Length} text chars and {aiResponse.ToolCalls.Count} tool calls");
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.ReadStreamingResponseAsync] Stream completed with {aiResponse.Text.Length} text chars and {aiResponse.ToolCalls.Count} tool calls, finishReason={aiResponse.FinishReason}, truncated={aiResponse.Truncated}, loopAborted={aiResponse.LoopAborted}");
         return aiResponse;
     }
 
@@ -701,20 +701,96 @@ public class LlamaCppHttpProvider : IAIProvider
         StringBuilder reasoningBuilder,
         Dictionary<int, StreamingToolCallBuilder> toolCalls)
     {
+        if (aiResponse == null)
+        {
+            throw new ArgumentNullException(nameof(aiResponse));
+        }
+
+        if (contentBuilder == null)
+        {
+            throw new ArgumentNullException(nameof(contentBuilder));
+        }
+
+        if (reasoningBuilder == null)
+        {
+            throw new ArgumentNullException(nameof(reasoningBuilder));
+        }
+
+        if (toolCalls == null)
+        {
+            throw new ArgumentNullException(nameof(toolCalls));
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.FinalizeStreamingResponse] Entry - finishReason={aiResponse.FinishReason ?? "(none)"}, contentChars={contentBuilder.Length}, reasoningChars={reasoningBuilder.Length}, partialToolCalls={toolCalls.Count}");
+
         var (visibleText, inlineReasoning) = SplitInlineThinking(contentBuilder.ToString());
         aiResponse.Text = visibleText;
         aiResponse.Reasoning = reasoningBuilder.Length == 0 ? inlineReasoning : reasoningBuilder.ToString();
 
+        // `length` means the model hit its max_tokens budget mid-generation — it
+        // did not choose to stop. Flag it so the agent loop can tell this apart
+        // from a finished turn instead of treating an empty response as "done".
+        aiResponse.Truncated = string.Equals(aiResponse.FinishReason, "length", StringComparison.OrdinalIgnoreCase);
+
+        var droppedToolCalls = 0;
         foreach (var toolCall in toolCalls.OrderBy(kvp => kvp.Key)
                                           .Select(kvp => kvp.Value.ToToolCallRequest())
                                           .Where(call => call != null))
         {
+            // A call cut off mid-arguments carries unparseable JSON and a call id
+            // that can never be answered, which breaks call/result pairing on the
+            // next request. Only discard the ones that genuinely failed to close —
+            // a truncated turn can still contain earlier, complete calls.
+            if (aiResponse.Truncated && !HasCompleteArguments(toolCall!))
+            {
+                droppedToolCalls++;
+                AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.FinalizeStreamingResponse] Discarding tool call '{toolCall!.Tool}' (id={toolCall.Id}): arguments truncated by the token limit and do not parse as JSON.");
+                continue;
+            }
+
             aiResponse.ToolCalls.Add(toolCall!);
+        }
+
+        if (aiResponse.Truncated)
+        {
+            AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.FinalizeStreamingResponse] Response TRUNCATED at the max_tokens limit (finish_reason=length). Kept {aiResponse.Text?.Length ?? 0} visible text chars and {aiResponse.Reasoning?.Length ?? 0} reasoning chars; kept {aiResponse.ToolCalls.Count} tool call(s), discarded {droppedToolCalls} incomplete. Raise llm.maxTokens if this recurs.");
         }
 
         if (string.IsNullOrEmpty(aiResponse.FinishReason))
         {
             aiResponse.FinishReason = "stop";
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.FinalizeStreamingResponse] Exiting - finishReason={aiResponse.FinishReason}, truncated={aiResponse.Truncated}, toolCalls={aiResponse.ToolCalls.Count}");
+    }
+
+    /// <summary>
+    /// Reports whether a streamed tool call's accumulated arguments form complete,
+    /// parseable JSON. Used to tell a call that finished before the token limit
+    /// from one that was sliced through the middle of its argument object.
+    /// </summary>
+    private static bool HasCompleteArguments(ToolCallRequest toolCall)
+    {
+        if (toolCall == null)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(toolCall.Arguments))
+        {
+            // ToToolCallRequest normalizes "no arguments streamed" to "{}", so an
+            // empty string here means nothing usable arrived at all.
+            return false;
+        }
+
+        try
+        {
+            using var _ = JsonDocument.Parse(toolCall.Arguments);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 
@@ -788,6 +864,15 @@ public class LlamaCppHttpProvider : IAIProvider
         }
 
         aiResponse.Reasoning ??= firstChoice?.Message?.ReasoningContent ?? firstChoice?.Message?.Reasoning;
+
+        // Same max_tokens truncation check as the streaming path. Non-streaming
+        // responses arrive whole, so tool call arguments are never half-written
+        // here — only the flag is needed, not the argument salvage.
+        aiResponse.Truncated = string.Equals(aiResponse.FinishReason, "length", StringComparison.OrdinalIgnoreCase);
+        if (aiResponse.Truncated)
+        {
+            AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.CreateAiResponse] Response TRUNCATED at the max_tokens limit (finish_reason=length), textChars={aiResponse.Text?.Length ?? 0}, reasoningChars={aiResponse.Reasoning?.Length ?? 0}. Raise llm.maxTokens if this recurs.");
+        }
 
         ExtractToolCalls(responseObj, aiResponse);
         ExtractUsage(responseObj, aiResponse);

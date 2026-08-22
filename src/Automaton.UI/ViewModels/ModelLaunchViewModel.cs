@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Automaton.Core.ModelStudio;
@@ -40,9 +41,16 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     private readonly StringBuilder _log = new();
     private bool _disposed;
 
-    public ObservableCollection<ModelEntry> Models { get; } = [];
+    /// <summary>
+    /// True while a role tick is being reflected onto the other rows. Clearing the losing
+    /// row raises its own change notification, and without this the handler would recurse
+    /// straight back into itself.
+    /// </summary>
+    private bool _applyingRoles;
 
-    [ObservableProperty] private ModelEntry? selectedModel;
+    public ObservableCollection<ModelListItem> Models { get; } = [];
+
+    [ObservableProperty] private ModelListItem? selectedModel;
     [ObservableProperty] private string detailText = "Select a model to see its details.";
     [ObservableProperty] private string logText = string.Empty;
     [ObservableProperty] private string statusText = "Idle";
@@ -65,6 +73,17 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool modelPositional;
     [ObservableProperty] private string directorContext = string.Empty;
 
+    /// <summary>
+    /// whisper-server's executable. The Director model deliberately has no field of its
+    /// own: it is llama-server like the main model server, so it reuses
+    /// <see cref="LlamaServer"/> rather than being pointed at the same binary twice.
+    /// </summary>
+    [ObservableProperty] private string whisperServer = string.Empty;
+
+    /// <summary>Whisper's ggml transcription model, and the Silero VAD model beside it.</summary>
+    [ObservableProperty] private string whisperModel = string.Empty;
+    [ObservableProperty] private string whisperVadModel = string.Empty;
+
     public ModelLaunchViewModel(ModelStudioConfigService configService, ModelStudioConfig config)
     {
         AutomatonDebug.LogInfo("ModelLaunchViewModel: Constructor entry");
@@ -74,8 +93,30 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         _config.ModelLaunchConfigs ??= [];
         _commandBuilder = new LlamaCommandBuilder(_scanner);
 
-        // Backing fields, not properties: assigning the properties here would fire the
-        // change handlers and write the config back before it has even been shown.
+        ShowConfig();
+
+        _defaultLaunchConfig = CaptureLaunchConfig();
+
+        _launcher.OutputReceived += line => PostLog(line);
+        _launcher.Exited += OnServerExited;
+        _whisperLauncher.OutputReceived += line => PostLog($"[Whisper] {line}");
+        _whisperLauncher.Exited += code => OnVoiceExited("Whisper", code);
+        _directorLauncher.OutputReceived += line => PostLog($"[Director] {line}");
+        _directorLauncher.Exited += code => OnVoiceExited("Director", code);
+
+        // Deliberately no scan here. See LoadModelsAsync.
+        AutomatonDebug.LogInfo("ModelLaunchViewModel: Constructor exit");
+    }
+
+    /// <summary>
+    /// Puts the config's values into the fields.
+    ///
+    /// Backing fields, not properties: these run during construction and again when the
+    /// config file is switched, and assigning the properties would fire the change
+    /// handlers, writing the config back before it has even been shown.
+    /// </summary>
+    private void ShowConfig()
+    {
         modelRoot = _config.ModelRoot;
         llamaServer = _config.LlamaServer;
         cudaBin = _config.CudaBin;
@@ -91,18 +132,24 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         extraArgs = _config.ExtraArgs;
         modelPositional = _config.ModelPositional;
         directorContext = _config.DirectorContext.ToString();
+        whisperServer = _config.WhisperServer;
+        whisperModel = _config.WhisperModel;
+        whisperVadModel = _config.WhisperVadModel;
 
-        _defaultLaunchConfig = CaptureLaunchConfig();
+        OnPropertyChanged(string.Empty);
+    }
 
-        _launcher.OutputReceived += line => PostLog(line);
-        _launcher.Exited += OnServerExited;
-        _whisperLauncher.OutputReceived += line => PostLog($"[Whisper] {line}");
-        _whisperLauncher.Exited += code => OnVoiceExited("Whisper", code);
-        _directorLauncher.OutputReceived += line => PostLog($"[Director] {line}");
-        _directorLauncher.Exited += code => OnVoiceExited("Director", code);
+    /// <summary>
+    /// Re-reads a config whose contents were replaced under us - the config file was
+    /// switched for another one. Nothing here is torn down, so servers started from this
+    /// tab keep running; only what is displayed changes.
+    /// </summary>
+    public Task ReloadConfigAsync()
+    {
+        AutomatonDebug.LogInfo("ModelLaunchViewModel.ReloadConfigAsync: Entry");
 
-        // Deliberately no scan here. See LoadModelsAsync.
-        AutomatonDebug.LogInfo("ModelLaunchViewModel: Constructor exit");
+        ShowConfig();
+        return LoadModelsAsync();
     }
 
     /// <summary>
@@ -150,7 +197,7 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     /// fields. Without this, editing model A then selecting model B silently discards A's
     /// edits.
     /// </summary>
-    partial void OnSelectedModelChanging(ModelEntry? oldValue, ModelEntry? newValue)
+    partial void OnSelectedModelChanging(ModelListItem? oldValue, ModelListItem? newValue)
     {
         if (oldValue == null)
         {
@@ -160,7 +207,12 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         _config.ModelLaunchConfigs[oldValue.Key] = CaptureLaunchConfig();
     }
 
-    partial void OnSelectedModelChanged(ModelEntry? value)
+    /// <summary>
+    /// Selection only decides whose launch settings are on show. Which model is served is
+    /// the Infer tick, so nothing here writes <c>last_model_key</c> - clicking through the
+    /// list to read a model's details must not quietly reassign a role.
+    /// </summary>
+    partial void OnSelectedModelChanged(ModelListItem? value)
     {
         if (value == null)
         {
@@ -172,10 +224,9 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
             ? saved
             : _defaultLaunchConfig);
 
-        _config.LastModelKey = value.Key;
         _configService.Save(_config);
 
-        DetailText = DescribeModel(value);
+        DetailText = DescribeModel(value.Entry);
     }
 
     private string DescribeModel(ModelEntry model)
@@ -211,6 +262,102 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         return builder.ToString().TrimEnd();
     }
 
+    // ---------------------------------------------------------------------- roles
+
+    /// <summary>
+    /// A row's Voice or Infer tick changed. Both roles are single-holder, so the tick that
+    /// won clears the others and is written straight to the config: a role chosen in the
+    /// list and then lost on restart would be worse than no tick at all.
+    /// </summary>
+    private void OnModelItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_applyingRoles || sender is not ModelListItem item)
+        {
+            return;
+        }
+
+        switch (e.PropertyName)
+        {
+            case nameof(ModelListItem.IsVoice):
+                ApplyVoiceRole(item);
+                break;
+
+            case nameof(ModelListItem.IsInference):
+                ApplyInferenceRole(item);
+                break;
+        }
+    }
+
+    private void ApplyVoiceRole(ModelListItem item)
+    {
+        _applyingRoles = true;
+        try
+        {
+            if (item.IsVoice)
+            {
+                ClearRole(item, voice: true);
+                _config.DirectorModel = item.PrimaryPath;
+                Log($"Voice model: {item.Display}. Restart the voice services to pick it up.");
+            }
+            else
+            {
+                _config.DirectorModel = string.Empty;
+                Log("No voice model is set. The Director cannot start without one.");
+            }
+        }
+        finally
+        {
+            _applyingRoles = false;
+        }
+
+        _configService.Save(_config);
+    }
+
+    private void ApplyInferenceRole(ModelListItem item)
+    {
+        _applyingRoles = true;
+        try
+        {
+            if (item.IsInference)
+            {
+                ClearRole(item, voice: false);
+                _config.LastModelKey = item.Key;
+                Log($"Inference model: {item.Display}.");
+            }
+            else
+            {
+                _config.LastModelKey = string.Empty;
+            }
+        }
+        finally
+        {
+            _applyingRoles = false;
+        }
+
+        _configService.Save(_config);
+    }
+
+    /// <summary>Drops the given role from every row but <paramref name="keep"/>.</summary>
+    private void ClearRole(ModelListItem keep, bool voice)
+    {
+        foreach (var other in Models)
+        {
+            if (ReferenceEquals(other, keep))
+            {
+                continue;
+            }
+
+            if (voice)
+            {
+                other.IsVoice = false;
+            }
+            else
+            {
+                other.IsInference = false;
+            }
+        }
+    }
+
     // ------------------------------------------------------------------- commands
 
     /// <summary>The Rescan button, and the Download tab after a model lands under the root.</summary>
@@ -219,10 +366,38 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
 
     private void ApplyScannedModels(List<ModelEntry> models, string root)
     {
-        Models.Clear();
-        foreach (var model in models)
+        foreach (var existing in Models)
         {
-            Models.Add(model);
+            existing.PropertyChanged -= OnModelItemPropertyChanged;
+        }
+
+        Models.Clear();
+
+        // Roles come from the config rather than from the row, so a rescan - or a fresh
+        // start - shows the same two ticks the last session left behind.
+        var directorModel = _config.DirectorModel ?? string.Empty;
+        var inferenceKey = _config.LastModelKey ?? string.Empty;
+
+        _applyingRoles = true;
+        try
+        {
+            foreach (var model in models)
+            {
+                var item = new ModelListItem(model)
+                {
+                    IsVoice = !string.IsNullOrEmpty(directorModel)
+                              && string.Equals(model.PrimaryPath, directorModel, StringComparison.OrdinalIgnoreCase),
+                    IsInference = !string.IsNullOrEmpty(inferenceKey)
+                                  && string.Equals(model.Key, inferenceKey, StringComparison.Ordinal)
+                };
+
+                item.PropertyChanged += OnModelItemPropertyChanged;
+                Models.Add(item);
+            }
+        }
+        finally
+        {
+            _applyingRoles = false;
         }
 
         if (Models.Count == 0)
@@ -276,6 +451,67 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private async Task BrowseWhisperServer()
+    {
+        var file = await StoragePickers.PickFileAsync("Choose whisper-server", "Executable", ".exe", WhisperServer);
+        if (file == null)
+        {
+            return;
+        }
+
+        WhisperServer = file;
+        SaveSettings();
+    }
+
+    /// <summary>
+    /// Both Whisper models start from wherever the last one points, which for a stock
+    /// whisper.cpp checkout is the same models folder.
+    /// </summary>
+    [RelayCommand]
+    private async Task BrowseWhisperModel()
+    {
+        var file = await StoragePickers.PickFileAsync(
+            "Choose the Whisper model", "GGML model", ".bin", WhisperModelStartFolder());
+        if (file == null)
+        {
+            return;
+        }
+
+        WhisperModel = file;
+        SaveSettings();
+    }
+
+    [RelayCommand]
+    private async Task BrowseWhisperVadModel()
+    {
+        var file = await StoragePickers.PickFileAsync(
+            "Choose the Whisper VAD model", "GGML model", ".bin", WhisperModelStartFolder());
+        if (file == null)
+        {
+            return;
+        }
+
+        WhisperVadModel = file;
+        SaveSettings();
+    }
+
+    private string? WhisperModelStartFolder()
+    {
+        foreach (var candidate in new[] { WhisperModel, WhisperVadModel })
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        // Nothing set yet: whisper.cpp keeps its models one level up from the built
+        // server, so the picker opens somewhere useful rather than at the user's home.
+        var exeDirectory = Path.GetDirectoryName(WhisperServer.Trim());
+        return string.IsNullOrEmpty(exeDirectory) ? null : exeDirectory;
+    }
+
+    [RelayCommand]
     private async Task BrowseCudaBin()
     {
         var folder = await StoragePickers.PickFolderAsync("Choose the CUDA bin folder", CudaBin);
@@ -307,10 +543,20 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     {
         AutomatonDebug.LogInfo("ModelLaunchViewModel.StartServer: Entry");
 
-        if (SelectedModel == null)
+        // The Infer tick decides what is served; the selection is only a fallback for a
+        // list where nothing has been ticked yet.
+        var target = Models.FirstOrDefault(model => model.IsInference) ?? SelectedModel;
+        if (target == null)
         {
-            Log("Select a model to launch.");
+            Log("Tick Infer next to a model, or select one, to launch it.");
             return;
+        }
+
+        // Launch settings are per model and live in the fields on the right, so the model
+        // being launched has to be the one those fields describe.
+        if (!ReferenceEquals(target, SelectedModel))
+        {
+            SelectedModel = target;
         }
 
         var exe = LlamaServer.Trim();
@@ -320,7 +566,7 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var modelPath = SelectedModel.PrimaryPath;
+        var modelPath = target.PrimaryPath;
         if (string.IsNullOrEmpty(modelPath) || !File.Exists(modelPath))
         {
             Log("The model file was not found. Reload the model list.");
@@ -331,7 +577,7 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         // would fail on it several seconds later with a less obvious message.
         if (!string.IsNullOrWhiteSpace(MmprojPath))
         {
-            var mmproj = _scanner.ResolveMmproj(SelectedModel.Dir, MmprojPath);
+            var mmproj = _scanner.ResolveMmproj(target.Dir, MmprojPath);
             if (!File.Exists(mmproj))
             {
                 Log("The mmproj file was not found. Correct the path, or clear it to auto-discover one.");
@@ -340,7 +586,11 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         }
 
         SaveSettings();
-        _config.LastModelKey = SelectedModel.Key;
+
+        // Launching a model is a way of choosing it, so the tick follows the launch
+        // rather than having to be set separately first.
+        target.IsInference = true;
+        _config.LastModelKey = target.Key;
         _configService.Save(_config);
 
         if (_launcher.IsRunning)
@@ -349,7 +599,7 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         }
 
         var args = _commandBuilder.BuildArguments(_config, modelPath);
-        Log($"Launching {SelectedModel.Display}");
+        Log($"Launching {target.Display}");
         Log(LlamaCommandBuilder.Render(exe, args));
 
         try
@@ -462,6 +712,10 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         _config.DirectorContext = ParsePositiveInt(DirectorContext, 65536);
         DirectorContext = _config.DirectorContext.ToString();
 
+        _config.WhisperServer = WhisperServer.Trim();
+        _config.WhisperModel = WhisperModel.Trim();
+        _config.WhisperVadModel = WhisperVadModel.Trim();
+
         _configService.Save(_config);
     }
 
@@ -475,13 +729,16 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
             return true;
         }
 
-        var exe = _config.WhisperServer;
-        var model = _config.WhisperModel;
-        var vadModel = _config.WhisperVadModel;
+        var exe = WhisperServer.Trim();
+        var model = WhisperModel.Trim();
+        var vadModel = WhisperVadModel.Trim();
 
-        if (!File.Exists(exe) || !File.Exists(model) || !File.Exists(vadModel))
+        // Named one at a time: "one of these three is missing" leaves the user checking
+        // paths that were fine.
+        if (!IsWhisperPathUsable(exe, "whisper-server executable")
+            || !IsWhisperPathUsable(model, "Whisper model")
+            || !IsWhisperPathUsable(vadModel, "Whisper VAD model"))
         {
-            Log("Whisper's executable, model or VAD model was not found. Check the whisper_* paths in config.json.");
             return false;
         }
 
@@ -531,6 +788,23 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         }
     }
 
+    private bool IsWhisperPathUsable(string path, string description)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            Log($"No {description} is set. Choose one under Voice services.");
+            return false;
+        }
+
+        if (!File.Exists(path))
+        {
+            Log($"The {description} was not found at '{path}'. Choose it again under Voice services.");
+            return false;
+        }
+
+        return true;
+    }
+
     private bool StartDirector()
     {
         if (_directorLauncher.IsRunning)
@@ -544,7 +818,9 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
 
         if (!File.Exists(exe) || !File.Exists(model))
         {
-            Log("llama-server or the Director model was not found. Check llama_server and director_model in config.json.");
+            Log(string.IsNullOrWhiteSpace(model)
+                ? "No voice model is set. Tick Voice next to a model in the list."
+                : "llama-server or the voice model was not found. The Director runs on the llama-server path above, and on the model ticked Voice.");
             return false;
         }
 

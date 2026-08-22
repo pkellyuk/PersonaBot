@@ -62,6 +62,16 @@ public sealed partial class ModelDownloadViewModel : ObservableObject, IDisposab
     public bool CanCancel => _downloadCts != null;
 
     /// <summary>
+    /// Re-reads a config whose contents were replaced under us - the config file was
+    /// switched for another one. A download in flight is left alone; it is writing to a
+    /// folder that was chosen before the switch and finishing there is the right outcome.
+    /// </summary>
+    public void ReloadConfig()
+    {
+        DownloadDir = _config.DownloadDir;
+    }
+
+    /// <summary>
     /// Persists the download folder as soon as it changes, typed or browsed. The config
     /// instance is shared with the Launch tab, so this keeps one file in step.
     /// </summary>

@@ -740,7 +740,7 @@ public partial class MainWindowViewModel
         /// <summary>
         /// Builds the Models section on first navigation.
         ///
-        /// Deferred rather than built at startup because the constructor reads the shared
+        /// Deferred rather than built at startup because the constructor reads the model
         /// config and scans the model root recursively, which on a drive holding tens of
         /// gigabytes of GGUF files is real work to do for a section the user may never open.
         /// </summary>
@@ -752,7 +752,12 @@ public partial class MainWindowViewModel
             }
 
             AutomatonDebug.LogInfo("MainWindowViewModel.InitializeModelStudio: creating the Models section");
-            ModelStudioViewModel = new ModelStudioViewModel();
+
+            // A null path means the default location; the settings service is handed over
+            // so the section can remember a location the user picks.
+            ModelStudioViewModel = new ModelStudioViewModel(
+                _settingsService?.LoadSettings().ModelConfigPath,
+                _settingsService);
 
             // The scan walks the whole model root, so it runs off the UI thread and the
             // section appears immediately showing "Scanning...".

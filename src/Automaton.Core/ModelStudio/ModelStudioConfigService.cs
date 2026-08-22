@@ -5,27 +5,29 @@ using Automaton.Core.Services;
 namespace Automaton.Core.ModelStudio;
 
 /// <summary>
-/// Loads and saves the shared <c>config.json</c>.
+/// Loads and saves the model config: model root, per-model launch settings, and the
+/// whisper/director paths Automaton's voice stack depends on.
 ///
-/// <b>Where it lives is deliberate.</b> The Python launcher, the WinUI Model Studio and
-/// Automaton all read one file, so settings made in any of them are seen by the others -
-/// including the per-model launch configs and the whisper/director paths Automaton's own
-/// voice stack depends on. That file currently sits beside the WinUI build output, which
-/// is where those tools put it.
-///
-/// The consequence is worth stating plainly: <b>a clean or rebuild of the WinUI project
-/// deletes it.</b> That is why the path is a constructor argument with the shared location
-/// as its default rather than a constant compiled in - the location can be moved without a
-/// code change once the tools agree on somewhere better.
+/// The file is Automaton's own, kept under the user's roaming profile, and the location
+/// is a setting rather than a constant so it can be pointed at a shared or synced folder.
+/// Earlier versions preferred a file belonging to the external launcher this section grew
+/// out of, which lived in that tool's build output on one particular machine; anything
+/// found there is not sought out any more, but the file format is unchanged, so pointing
+/// this at such a file still reads it.
 /// </summary>
 public sealed class ModelStudioConfigService
 {
+    /// <summary>The file name used inside whichever folder holds the config.</summary>
+    public const string ConfigFileName = "config.json";
+
     /// <summary>
-    /// The file the existing tools use today. A build output directory, and therefore
-    /// destructible - see the class remarks.
+    /// Where earlier builds fell back to when the external tool's file was absent. Copied
+    /// forward once if the current default has not been written yet, so upgrading does not
+    /// silently start from an empty config.
     /// </summary>
-    public const string SharedConfigPath =
-        @"E:\AI\ModelSelector\winui\ModelStudio\bin\Release\net9.0-windows10.0.19041.0\win-x64\config.json";
+    private static string LegacyPerUserPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "Automaton", "ModelStudio", ConfigFileName);
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -49,7 +51,31 @@ public sealed class ModelStudioConfigService
     }
 
     /// <summary>The file actually in use. Shown in the UI, because it is not obvious.</summary>
-    public string ConfigPath { get; }
+    public string ConfigPath { get; private set; }
+
+    /// <summary>
+    /// Automaton's own location for the file, used when no path has been chosen.
+    /// </summary>
+    public static string DefaultConfigPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "Automaton", "Models", ConfigFileName);
+
+    /// <summary>
+    /// Points this service at another file from now on. The caller decides what happens to
+    /// the settings already in memory - loading the new file, or saving them into it - so
+    /// that both "open the config over there" and "keep my settings, put them there" are
+    /// expressible.
+    /// </summary>
+    public void UseConfigPath(string configPath)
+    {
+        if (string.IsNullOrWhiteSpace(configPath))
+        {
+            throw new ArgumentException("A config path is required.", nameof(configPath));
+        }
+
+        ConfigPath = Path.GetFullPath(configPath);
+        AutomatonDebug.LogInfo($"ModelStudioConfigService.UseConfigPath: now using {ConfigPath}");
+    }
 
     /// <summary>
     /// True when the config lives in a build output directory and can be destroyed by a
@@ -154,36 +180,38 @@ public sealed class ModelStudioConfigService
     }
 
     /// <summary>
-    /// Explicit path wins; otherwise the shared file, provided its drive and folder are
-    /// reachable. A machine without that folder - another PC, or after the directory was
-    /// removed entirely - falls back to a per-user location so the feature still works,
-    /// and says so loudly rather than silently writing somewhere unexpected.
+    /// A path chosen by the user wins. Otherwise the default location, into which an
+    /// earlier build's per-user file is copied once if this is the first run to use it -
+    /// a rename of the folder must not read as "all your settings are gone".
     /// </summary>
     private static string ResolvePath(string? configPath)
     {
         if (!string.IsNullOrWhiteSpace(configPath))
         {
-            return configPath;
+            return Path.GetFullPath(configPath);
         }
+
+        var defaultPath = DefaultConfigPath;
 
         try
         {
-            var sharedFolder = Path.GetDirectoryName(SharedConfigPath);
-            if (!string.IsNullOrWhiteSpace(sharedFolder) && Directory.Exists(sharedFolder))
+            var legacyPath = LegacyPerUserPath;
+            if (!File.Exists(defaultPath) && File.Exists(legacyPath))
             {
-                return SharedConfigPath;
-            }
+                Directory.CreateDirectory(Path.GetDirectoryName(defaultPath)!);
 
-            AutomatonDebug.LogWarning(
-                $"ModelStudioConfigService: the shared config folder '{sharedFolder}' is not present. " +
-                "Falling back to a per-user file; settings will NOT be shared with the Python or WinUI tools.");
+                // Copied rather than moved: if this build is rolled back, the old one
+                // still finds its file where it left it.
+                File.Copy(legacyPath, defaultPath);
+                AutomatonDebug.LogInfo(
+                    $"ModelStudioConfigService: brought the previous config forward from '{legacyPath}'.");
+            }
         }
         catch (Exception ex)
         {
             AutomatonDebug.LogError($"ModelStudioConfigService.ResolvePath: {ex.GetType().Name}: {ex.Message}");
         }
 
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        return Path.Combine(appData, "Automaton", "ModelStudio", "config.json");
+        return defaultPath;
     }
 }

@@ -154,4 +154,44 @@ public sealed class ModelStudioConfig
     /// <summary>Keys this type does not model, so they round-trip untouched.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
+
+    /// <summary>
+    /// Takes on another config's values in place.
+    ///
+    /// Used when the config file is switched for a different one: the view models hold
+    /// this instance, and replacing their reference would mean tearing them down - which
+    /// for the Launch tab means killing the servers it started.
+    /// </summary>
+    public void CopyFrom(ModelStudioConfig other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        ModelRoot = other.ModelRoot;
+        LlamaServer = other.LlamaServer;
+        CudaBin = other.CudaBin;
+        Host = other.Host;
+        Port = other.Port;
+        Context = other.Context;
+        FlashAttention = other.FlashAttention;
+        CacheTypeK = other.CacheTypeK;
+        CacheTypeV = other.CacheTypeV;
+        Threads = other.Threads;
+        ThreadsBatch = other.ThreadsBatch;
+        ExtraArgs = other.ExtraArgs;
+        MmprojPath = other.MmprojPath;
+        LastModelKey = other.LastModelKey;
+        WindowGeometry = other.WindowGeometry;
+        WindowIsMaximized = other.WindowIsMaximized;
+        DownloadDir = other.DownloadDir;
+        ModelPositional = other.ModelPositional;
+        ModelLaunchConfigs = other.ModelLaunchConfigs ?? [];
+        WhisperServer = other.WhisperServer;
+        WhisperModel = other.WhisperModel;
+        WhisperVadModel = other.WhisperVadModel;
+        WhisperPort = other.WhisperPort;
+        DirectorModel = other.DirectorModel;
+        DirectorPort = other.DirectorPort;
+        DirectorContext = other.DirectorContext;
+        Extra = other.Extra;
+    }
 }

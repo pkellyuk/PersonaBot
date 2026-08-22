@@ -31,6 +31,14 @@
                            TextTrimming="CharacterEllipsis"
                            Foreground="{StaticResource TextDimBrush}"
                            ToolTip.Tip="{Binding ConfigPath}"/>
+                <Button Content="Change..."
+                        VerticalAlignment="Center" FontSize="11"
+                        Command="{Binding ChangeConfigLocationCommand}"
+                        ToolTip.Tip="Keep the model config in another folder, or open one already there"/>
+                <Button Content="Use default"
+                        VerticalAlignment="Center" FontSize="11"
+                        Command="{Binding UseDefaultConfigLocationCommand}"
+                        ToolTip.Tip="Go back to Automaton's own per-user config file"/>
             </StackPanel>
         </Border>
 
@@ -79,8 +87,8 @@
                                          SelectedItem="{Binding SelectedModel}"
                                          Background="Transparent">
                                     <ListBox.ItemTemplate>
-                                        <DataTemplate x:DataType="ms:ModelEntry">
-                                            <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,2">
+                                        <DataTemplate x:DataType="vm:ModelListItem">
+                                            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="0,2">
                                                 <StackPanel Grid.Column="0" Spacing="1">
                                                     <TextBlock Text="{Binding Display}"
                                                                TextTrimming="CharacterEllipsis"
@@ -97,6 +105,18 @@
                                                            VerticalAlignment="Center"
                                                            FontSize="11"
                                                            Foreground="{StaticResource TextDimBrush}"/>
+
+                                                <!-- The two roles a model can hold. One holder each. -->
+                                                <CheckBox Grid.Column="3" Content="Infer"
+                                                          IsChecked="{Binding IsInference, Mode=TwoWay}"
+                                                          VerticalAlignment="Center" Margin="10,0,0,0"
+                                                          FontSize="11"
+                                                          ToolTip.Tip="Serve this model on the main llama-server"/>
+                                                <CheckBox Grid.Column="4" Content="Voice"
+                                                          IsChecked="{Binding IsVoice, Mode=TwoWay}"
+                                                          VerticalAlignment="Center" Margin="4,0,0,0"
+                                                          FontSize="11"
+                                                          ToolTip.Tip="Use this model for the Director's voice loop"/>
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
@@ -227,8 +247,33 @@
                                 <!-- Voice services: what Automaton's own Director consumes -->
                                 <TextBlock Text="Voice services" FontWeight="SemiBold" Margin="0,14,0,0"
                                            Foreground="{StaticResource TextPrimaryBrush}"/>
-                                <TextBlock Text="Whisper and the Director model, started together."
-                                           FontSize="11" Foreground="{StaticResource TextDimBrush}"/>
+                                <TextBlock Text="Whisper and the Director model, started together. The Director runs the model ticked Voice in the list, on the llama-server above."
+                                           FontSize="11" TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+
+                                <TextBlock Text="whisper-server executable" FontSize="11" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding WhisperServer}"/>
+                                    <Button Grid.Column="1" Content="..." Margin="6,0,0,0"
+                                            Command="{Binding BrowseWhisperServerCommand}"/>
+                                </Grid>
+
+                                <TextBlock Text="Whisper model (ggml .bin)" FontSize="11" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding WhisperModel}"/>
+                                    <Button Grid.Column="1" Content="..." Margin="6,0,0,0"
+                                            Command="{Binding BrowseWhisperModelCommand}"/>
+                                </Grid>
+
+                                <TextBlock Text="Whisper VAD model (Silero ggml .bin)" FontSize="11" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding WhisperVadModel}"/>
+                                    <Button Grid.Column="1" Content="..." Margin="6,0,0,0"
+                                            Command="{Binding BrowseWhisperVadModelCommand}"/>
+                                </Grid>
 
                                 <StackPanel Spacing="2" Margin="0,4,0,0">
                                     <TextBlock Text="Director context" FontSize="11"

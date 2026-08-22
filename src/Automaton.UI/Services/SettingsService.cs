@@ -18,6 +18,13 @@ public class AppSettings
     [JsonPropertyName("speechToTextProvider")]
     public SpeechToTextProvider? SpeechToTextProvider { get; set; }
 
+    /// <summary>
+    /// Where the Models section keeps its config file. Null means Automaton's own
+    /// per-user location, which is what all but a machine sharing the file will use.
+    /// </summary>
+    [JsonPropertyName("modelConfigPath")]
+    public string? ModelConfigPath { get; set; }
+
     // Whisper (local whisper-server) settings
     [JsonPropertyName("whisperServerUrl")]
     public string? WhisperServerUrl { get; set; }

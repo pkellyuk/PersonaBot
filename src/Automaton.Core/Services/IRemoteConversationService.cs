@@ -24,6 +24,7 @@ public interface IRemoteConversationService
         Func<QuestionRequest, Task<QuestionResponse>>? askQuestion = null,
         string? calendarTaskId = null,
         RawStreamRecorder? rawStreamRecorder = null,
+        IReadOnlyList<ChatAttachment>? attachments = null,
         CancellationToken cancellationToken = default);
 
     void ClearConversation(string stateId);

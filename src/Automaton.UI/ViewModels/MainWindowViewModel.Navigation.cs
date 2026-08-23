@@ -195,6 +195,7 @@ public partial class MainWindowViewModel
             _voiceRecognitionService = AcquireComposerMicrophone();
 
             InitializeTextToSpeechService(settings);
+            InitializeChatFont(settings);
         }
 
         /// <summary>

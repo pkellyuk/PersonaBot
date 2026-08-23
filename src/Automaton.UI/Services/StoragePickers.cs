@@ -88,6 +88,54 @@ public static class StoragePickers
     }
 
     /// <summary>
+    /// Returns every file the user chose, or an empty list when they cancelled.
+    ///
+    /// Unfiltered on purpose: chat attachments are not restricted to a format list -
+    /// anything we cannot decode is still useful to the agent as a file on disk.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> PickFilesAsync(string title, string? startAt = null)
+    {
+        AutomatonDebug.LogInfo($"StoragePickers.PickFilesAsync: Entry - title='{title}'");
+
+        var provider = GetStorageProvider();
+        if (provider == null)
+        {
+            AutomatonDebug.LogError("StoragePickers.PickFilesAsync: Exit - no storage provider");
+            return [];
+        }
+
+        try
+        {
+            var results = await provider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = title,
+                AllowMultiple = true,
+                SuggestedStartLocation = await TryGetStartFolderAsync(provider, startAt),
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("All files") { Patterns = ["*"] },
+                    new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.webp"] },
+                    new FilePickerFileType("Documents") { Patterns = ["*.pdf", "*.doc", "*.docx", "*.xls", "*.xlsx", "*.ppt", "*.pptx", "*.txt", "*.md", "*.csv"] }
+                ]
+            });
+
+            var paths = results
+                .Select(file => file.TryGetLocalPath())
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .Select(path => path!)
+                .ToList();
+
+            AutomatonDebug.LogInfo($"StoragePickers.PickFilesAsync: Exit - {paths.Count} file(s)");
+            return paths;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"StoragePickers.PickFilesAsync: {ex.GetType().Name}: {ex.Message}");
+            return [];
+        }
+    }
+
+    /// <summary>
     /// Opens the picker where the setting already points, so changing a path does not
     /// start from the user's home folder every time.
     /// </summary>

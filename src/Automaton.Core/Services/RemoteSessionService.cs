@@ -1166,7 +1166,8 @@ public sealed class RemoteSessionService
             return new RemoteCommandResult { Success = false, Output = "Conversation state id is required." };
         }
 
-        if (string.IsNullOrWhiteSpace(input.UserMessage))
+        // Attachments alone are a valid turn: a pasted screenshot with no typed text.
+        if (string.IsNullOrWhiteSpace(input.UserMessage) && (input.Attachments == null || input.Attachments.Count == 0))
         {
             return new RemoteCommandResult { Success = false, Output = "Conversation message is required." };
         }
@@ -1204,7 +1205,7 @@ public sealed class RemoteSessionService
                 resolvedStateId,
                 input.DisplayName ?? input.StateId ?? "Conversation",
                 fallbackWorkingDirectory,
-                input.UserMessage,
+                input.UserMessage ?? string.Empty,
                 onTextDelta: onTextDelta,
                 onStreamEvent: streamEvent =>
                 {
@@ -1213,6 +1214,7 @@ public sealed class RemoteSessionService
                 },
                 askPermission: askPermission,
                 rawStreamRecorder: rawStreamRecorder,
+                attachments: input.Attachments,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             return new RemoteCommandResult
@@ -1653,12 +1655,31 @@ public sealed class RemoteSessionService
         return input.Kind switch
         {
             SessionInputBody.KindConversationGet => $"conversation:get {input.DisplayName ?? input.StateId}",
-            SessionInputBody.KindConversationSend => input.UserMessage?.Trim() ?? string.Empty,
-            SessionInputBody.KindConversationSendStreaming => input.UserMessage?.Trim() ?? string.Empty,
+            SessionInputBody.KindConversationSend => DescribeUserMessage(input),
+            SessionInputBody.KindConversationSendStreaming => DescribeUserMessage(input),
             SessionInputBody.KindConversationConfigure => $"conversation:configure {input.DisplayName ?? input.StateId}",
             SessionInputBody.KindConversationClear => $"conversation:clear {input.DisplayName ?? input.StateId}",
             _ => input.Text?.Trim() ?? string.Empty
         };
+    }
+
+    /// <summary>
+    /// Session-log text for an outgoing user message. An attachment-only turn has no
+    /// text of its own, and logging it as an empty line loses the fact that anything
+    /// was sent at all.
+    /// </summary>
+    private static string DescribeUserMessage(SessionInputBody input)
+    {
+        var text = input.UserMessage?.Trim() ?? string.Empty;
+        var count = input.Attachments?.Count ?? 0;
+        if (count == 0)
+        {
+            return text;
+        }
+
+        var names = string.Join(", ", input.Attachments!.Select(attachment => attachment.FileName));
+        var suffix = $"[{count} attachment{(count == 1 ? "" : "s")}: {names}]";
+        return string.IsNullOrEmpty(text) ? suffix : $"{text} {suffix}";
     }
 
     public void HandleInboundEnvelope(ConnectionEnvelope envelope)

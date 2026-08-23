@@ -137,7 +137,7 @@ public class LlamaCppHttpProvider : IAIProvider
             var toolCallStr = msg.ToolCalls != null && msg.ToolCalls.Count > 0
                 ? $", toolCalls={msg.ToolCalls.Count} [{string.Join(", ", msg.ToolCalls.Select(t => $"{t.Function?.Name}({t.Id})"))}]"
                 : "";
-            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] BuildChatRequestPayload: OpenAI msg[{i}] role={msg.Role}, contentLen={msg.Content?.Length ?? 0}{toolCallStr}");
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] BuildChatRequestPayload: OpenAI msg[{i}] role={msg.Role}, contentLen={msg.ContentAsText?.Length ?? 0}{toolCallStr}");
         }
 
         var openAiTools = tools.Select(kvp => new
@@ -854,9 +854,9 @@ public class LlamaCppHttpProvider : IAIProvider
         };
 
         var firstChoice = responseObj.Choices?.FirstOrDefault();
-        if (firstChoice?.Message?.Content != null)
+        if (firstChoice?.Message?.ContentAsText != null)
         {
-            var (visibleText, inlineReasoning) = SplitInlineThinking(firstChoice.Message.Content);
+            var (visibleText, inlineReasoning) = SplitInlineThinking(firstChoice.Message.ContentAsText);
             aiResponse.Text = visibleText;
             aiResponse.Reasoning = firstChoice.Message.ReasoningContent
                                    ?? firstChoice.Message.Reasoning
@@ -1126,9 +1126,51 @@ public class LlamaCppHttpProvider : IAIProvider
         result.Add(new OpenAIMessage
         {
             Role = role,
-            Content = simpleContent,
+            Content = BuildContent(msg, role, simpleContent),
             ReasoningContent = simpleReasoning
         });
+    }
+
+    /// <summary>
+    /// Returns the plain string unless the message carries images, in which case it
+    /// returns the multi-part array form the OpenAI schema requires for them.
+    ///
+    /// Only user messages are considered: an image on any other role is not something
+    /// the chat schema accepts, and sending one is a 400 rather than a degraded answer.
+    /// </summary>
+    private static object? BuildContent(Message msg, string role, string? text)
+    {
+        if (role != "user")
+        {
+            return text;
+        }
+
+        var images = msg.Attachments
+            .Where(attachment => attachment.IsImage && !string.IsNullOrEmpty(attachment.Base64Data))
+            .ToList();
+        if (images.Count == 0)
+        {
+            return text;
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] BuildContent: user message carries {images.Count} image attachment(s)");
+
+        var parts = new List<object>();
+        if (!string.IsNullOrEmpty(text))
+        {
+            parts.Add(new { type = "text", text });
+        }
+
+        foreach (var image in images)
+        {
+            parts.Add(new
+            {
+                type = "image_url",
+                image_url = new { url = image.ToDataUri() }
+            });
+        }
+
+        return parts;
     }
 
     private static void ConvertAssistantMessageWithToolCalls(
@@ -1368,8 +1410,16 @@ public class LlamaCppHttpProvider : IAIProvider
         [JsonPropertyName("role")]
         public string Role { get; set; } = string.Empty;
 
+        /// <summary>
+        /// Either a plain string or a list of content parts.
+        ///
+        /// The OpenAI chat schema allows both, and image attachments force the second
+        /// form: an image can only be expressed as an <c>image_url</c> part. Responses
+        /// always come back as a string, so read this through <see cref="ContentAsText"/>
+        /// rather than casting.
+        /// </summary>
         [JsonPropertyName("content")]
-        public string? Content { get; set; }
+        public object? Content { get; set; }
 
         [JsonPropertyName("reasoning")]
         public string? Reasoning { get; set; }
@@ -1382,6 +1432,38 @@ public class LlamaCppHttpProvider : IAIProvider
 
         [JsonPropertyName("tool_call_id")]
         public string? ToolCallId { get; set; }
+
+        /// <summary>
+        /// Flattens <see cref="Content"/> to text, whichever shape it is in.
+        ///
+        /// Deserialized responses arrive as a <see cref="JsonElement"/>, not a string,
+        /// so a plain cast silently yields null and the model's reply vanishes.
+        /// </summary>
+        public string? ContentAsText => ContentToText(Content);
+
+        private static string? ContentToText(object? content)
+        {
+            switch (content)
+            {
+                case null:
+                    return null;
+                case string text:
+                    return text;
+                case JsonElement { ValueKind: JsonValueKind.String } element:
+                    return element.GetString();
+                case JsonElement { ValueKind: JsonValueKind.Array } element:
+                    // A multi-part content array: keep the text parts, drop images.
+                    var parts = element.EnumerateArray()
+                        .Where(part => part.TryGetProperty("type", out var type) && type.GetString() == "text")
+                        .Select(part => part.TryGetProperty("text", out var text) ? text.GetString() : null)
+                        .Where(text => !string.IsNullOrEmpty(text));
+                    return string.Join("\n", parts);
+                case IEnumerable<object> list:
+                    return string.Join("\n", list.Select(item => item?.ToString()).Where(s => !string.IsNullOrEmpty(s)));
+                default:
+                    return content.ToString();
+            }
+        }
     }
 
     private class OpenAIToolCall

@@ -60,6 +60,14 @@ public sealed class SessionInputBody
     [JsonPropertyName("systemPrompt")]
     public string? SystemPrompt { get; set; }
 
+    /// <summary>
+    /// Files attached to <see cref="UserMessage"/>. Payloads travel inline; staged ones
+    /// are written to disk by the receiving device, which is the only machine whose
+    /// paths the agent's file tools can actually open.
+    /// </summary>
+    [JsonPropertyName("attachments")]
+    public List<ChatAttachment>? Attachments { get; set; }
+
     [JsonPropertyName("useRolesEnabled")]
     public bool? UseRolesEnabled { get; set; }
 

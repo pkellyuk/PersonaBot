@@ -88,7 +88,9 @@ public partial class MainWindowViewModel
         AutomatonDebug.Log($"[ChatFlow] Enter {nameof(SendMessageAsync)}");
         AutomatonDebug.Log("[TTS] SendMessageAsync called!");
         var session = _currentChatSession;
-        if (string.IsNullOrWhiteSpace(InputText) || session == null || session.IsReadOnly)
+        // An attachment with no typed text is a real turn - "look at this" with a pasted
+        // screenshot - so empty input only blocks the send when nothing is staged either.
+        if ((string.IsNullOrWhiteSpace(InputText) && !HasPendingAttachments) || session == null || session.IsReadOnly)
         {
             AutomatonDebug.Log("[TTS] SendMessageAsync early return due to empty input, missing session, or read-only session");
             AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (empty input / no session / read-only)");
@@ -750,6 +752,9 @@ public partial class MainWindowViewModel
     private void ClearInput()
     {
         InputText = string.Empty;
+        // Clear empties the composer, and staged attachments are part of it - leaving
+        // them behind means the next message silently carries files the user discarded.
+        ClearAttachments();
         AutomatonDebug.Log("[MainWindowViewModel] Input cleared");
     }
 

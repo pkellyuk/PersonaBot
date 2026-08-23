@@ -93,15 +93,18 @@ public sealed class RemoteConversationService : IRemoteConversationService
         Func<QuestionRequest, Task<QuestionResponse>>? askQuestion = null,
         string? calendarTaskId = null,
         RawStreamRecorder? rawStreamRecorder = null,
+        IReadOnlyList<ChatAttachment>? attachments = null,
         CancellationToken cancellationToken = default)
     {
-        AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Entry - stateId={stateId}, messageLength={userMessage?.Length ?? 0}, streaming={onTextDelta != null}");
+        AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Entry - stateId={stateId}, messageLength={userMessage?.Length ?? 0}, attachments={attachments?.Count ?? 0}, streaming={onTextDelta != null}");
         if (string.IsNullOrWhiteSpace(stateId))
         {
             throw new InvalidOperationException("Conversation state id is required.");
         }
 
-        if (string.IsNullOrWhiteSpace(userMessage))
+        // An attachment on its own is a legitimate turn - "look at this" with a pasted
+        // screenshot and no typed text is the common case for image input.
+        if (string.IsNullOrWhiteSpace(userMessage) && (attachments == null || attachments.Count == 0))
         {
             throw new InvalidOperationException("Message is empty.");
         }
@@ -127,11 +130,20 @@ public sealed class RemoteConversationService : IRemoteConversationService
         var modelSelection = ResolveModelSelection(state);
         state.CompressionSettings = modelSelection.CompressionSettings;
 
+        // Staged attachments are written to disk here rather than on the sending device:
+        // the path handed to the model has to exist on the machine whose file tools will
+        // open it, and for a remote chat that is this one.
+        var messageText = AttachmentMaterializer.Materialize(
+            attachments,
+            (userMessage ?? string.Empty).Trim(),
+            state.Directory ?? fallbackWorkingDirectory ?? string.Empty);
+
         state.Messages.Add(new Message
         {
             Id = Guid.NewGuid().ToString(),
             Role = "user",
-            Content = userMessage.Trim()
+            Content = messageText,
+            Attachments = attachments?.ToList() ?? []
         });
 
         // Capture the registered callbacks at this point in time.

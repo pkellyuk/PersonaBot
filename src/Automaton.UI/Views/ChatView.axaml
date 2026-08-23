@@ -5,9 +5,100 @@
              xmlns:local="using:Automaton.UI.Views"
              xmlns:c="using:Automaton.UI.Converters"
              xmlns:controls="using:Automaton.UI.Controls"
+             xmlns:models="using:Automaton.UI.Models"
              x:Name="ChatRoot"
              x:Class="Automaton.UI.Views.ChatView"
              x:DataType="vm:MainWindowViewModel">
+
+    <UserControl.Styles>
+        <!-- An attachment that failed to prepare keeps its chip but reads as a problem. -->
+        <Style Selector="Border.attachmentChip.failed">
+            <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <UserControl.Resources>
+        <!--
+            One chip per attachment. Images show a thumbnail so the user can tell two
+            screenshots apart at a glance; everything else gets a document glyph and its
+            file type. A chip that failed preparation keeps its place and shows why.
+        -->
+        <DataTemplate x:Key="AttachmentChipContent" x:DataType="models:ChatAttachmentViewModel">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Border Width="32" Height="32"
+                        CornerRadius="4"
+                        ClipToBounds="True"
+                        Background="{StaticResource BgSecondaryBrush}"
+                        IsVisible="{Binding HasThumbnail}">
+                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                </Border>
+                <PathIcon Data="{x:Static shared:UiIcons.Document}"
+                          Width="18" Height="18"
+                          VerticalAlignment="Center"
+                          Foreground="{StaticResource TextSecondaryBrush}"
+                          IsVisible="{Binding !HasThumbnail}"/>
+                <StackPanel VerticalAlignment="Center" MaxWidth="180">
+                    <TextBlock Text="{Binding FileName}"
+                               FontSize="12"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Text="{Binding Detail}"
+                               FontSize="10"
+                               Opacity="0.7"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- Composer chip: the shared content plus an X that unstages it. -->
+        <DataTemplate x:Key="ComposerAttachmentChip" x:DataType="models:ChatAttachmentViewModel">
+            <Border Classes="attachmentChip"
+                    Classes.failed="{Binding HasError}"
+                    Background="{StaticResource BgTertiaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8,6"
+                    Margin="0,0,8,8">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <ContentControl Grid.Column="0"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource AttachmentChipContent}"/>
+                    <Button Grid.Column="1"
+                            Command="{Binding #ChatRoot.DataContext.RemoveAttachmentCommand}"
+                            CommandParameter="{Binding}"
+                            Background="{StaticResource TransparentBrush}"
+                            BorderThickness="0"
+                            Padding="2"
+                            MinWidth="20"
+                            MinHeight="20"
+                            VerticalAlignment="Center"
+                            ToolTip.Tip="Remove this attachment">
+                        <PathIcon Data="{x:Static shared:UiIcons.Close}"
+                                  Width="10"
+                                  Height="10"
+                                  Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Button>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <!-- Sent-message chip: same content, no remove button - it has already gone. -->
+        <DataTemplate x:Key="MessageAttachmentChip" x:DataType="models:ChatAttachmentViewModel">
+            <Border Classes="attachmentChip"
+                    Classes.failed="{Binding HasError}"
+                    Background="{StaticResource BgTertiaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8,6"
+                    Margin="0,6,6,0">
+                <ContentControl Content="{Binding}"
+                                ContentTemplate="{StaticResource AttachmentChipContent}"/>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
 
     <Grid x:Name="RootGrid" RowDefinitions="Auto,*,Auto,Auto,Auto">
         <!-- Session Header (compact) -->
@@ -250,13 +341,13 @@
                                               ColumnSpacing="8">
                                             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Role}" 
-                                                           FontSize="11" 
+                                                           FontSize="{Binding #ChatRoot.DataContext.ChatMetaFontSize}" 
                                                            Foreground="{Binding ForegroundColor}"
                                                            Opacity="0.72"
                                                            FontWeight="Bold"
                                                            VerticalAlignment="Center"/>
                                                 <TextBlock Text="{Binding MessageIndexDisplay}"
-                                                           FontSize="11"
+                                                           FontSize="{Binding #ChatRoot.DataContext.ChatMetaFontSize}"
                                                            Foreground="{Binding ForegroundColor}"
                                                            Opacity="0.6"
                                                            VerticalAlignment="Center"
@@ -316,6 +407,15 @@
                                                           Foreground="{Binding ForegroundColor}"/>
                                             </Button>
                                         </Grid>
+                                        <ItemsControl ItemsSource="{Binding Attachments}"
+                                                      IsVisible="{Binding HasAttachments}"
+                                                      ItemTemplate="{StaticResource MessageAttachmentChip}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                        </ItemsControl>
                                         <ItemsControl ItemsSource="{Binding MessageParts}"
                                                       Margin="0,4,0,0">
                                             <ItemsControl.ItemTemplate>
@@ -323,6 +423,7 @@
                                                     <StackPanel>
                                                         <!-- Regular text stays in one selectable surface so drag-selection flows through URLs -->
                                                         <controls:SelectableText Text="{Binding DisplayText}"
+                                                                                 FontSize="{Binding #ChatRoot.DataContext.ChatBodyFontSize}"
                                                                                  TextWrapping="Wrap"
                                                                                  Foreground="{Binding ForegroundColor}">
                                                             <controls:SelectableText.IsVisible>
@@ -345,7 +446,7 @@
                                                             <Grid>
                                                                 <TextBox Text="{Binding Text}"
                                                                          FontFamily="Consolas, Courier New, monospace"
-                                                                         FontSize="12"
+                                                                         FontSize="{Binding #ChatRoot.DataContext.ChatCodeFontSize}"
                                                                          Foreground="{StaticResource TextPrimaryBrush}"
                                                                          Background="{StaticResource TransparentBrush}"
                                                                          IsReadOnly="True"
@@ -395,20 +496,20 @@
                                                                                   Height="12"
                                                                                   Foreground="{StaticResource TextAccentBrush}"/>
                                                                         <TextBlock Text="&lt;think&gt;"
-                                                                                   FontSize="10"
+                                                                                   FontSize="{Binding #ChatRoot.DataContext.ChatLabelFontSize}"
                                                                                    FontWeight="SemiBold"
                                                                                    Foreground="{StaticResource TextAccentBrush}"/>
                                                                     </StackPanel>
                                                                 </Button>
                                                                 <StackPanel IsVisible="{Binding IsExpanded}">
                                                                     <controls:SelectableText Text="{Binding Text}"
-                                                                                             FontSize="12"
+                                                                                             FontSize="{Binding #ChatRoot.DataContext.ChatCodeFontSize}"
                                                                                              Foreground="{StaticResource TextTertiaryBrush}"
                                                                                              TextWrapping="Wrap"
                                                                                              FontStyle="Italic"
                                                                                              Margin="0,4,0,0"/>
                                                                     <TextBlock Text="&lt;/think&gt;"
-                                                                               FontSize="10"
+                                                                               FontSize="{Binding #ChatRoot.DataContext.ChatLabelFontSize}"
                                                                                FontWeight="SemiBold"
                                                                                Foreground="{StaticResource TextAccentBrush}"
                                                                                Margin="0,4,0,0"
@@ -443,7 +544,7 @@
                                                                                       Height="12"
                                                                                       Foreground="{StaticResource TextAccentBrush}"/>
                                                                             <TextBlock Text="&lt;toolcall&gt;"
-                                                                                       FontSize="10"
+                                                                                       FontSize="{Binding #ChatRoot.DataContext.ChatLabelFontSize}"
                                                                                        FontWeight="SemiBold"
                                                                                        Foreground="{StaticResource TextAccentBrush}"/>
                                                                         </StackPanel>
@@ -466,12 +567,12 @@
                                                                 </Grid>
                                                                 <StackPanel IsVisible="{Binding IsExpanded}">
                                                                     <controls:SelectableText Text="{Binding Text}"
-                                                                                             FontSize="12"
+                                                                                             FontSize="{Binding #ChatRoot.DataContext.ChatCodeFontSize}"
                                                                                              Foreground="{StaticResource ToolMessageForegroundBrush}"
                                                                                              TextWrapping="Wrap"
                                                                                              Margin="0,4,0,0"/>
                                                                     <TextBlock Text="&lt;/toolcall&gt;"
-                                                                               FontSize="10"
+                                                                               FontSize="{Binding #ChatRoot.DataContext.ChatLabelFontSize}"
                                                                                FontWeight="SemiBold"
                                                                                Foreground="{StaticResource TextAccentBrush}"
                                                                                Margin="0,4,0,0"
@@ -641,8 +742,21 @@
         <Border Grid.Row="3" Background="{StaticResource BgSecondaryBrush}" Padding="10" BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,1,0,0">
             <Grid>
                 <Grid IsVisible="{Binding #ChatRoot.UseCompactComposer, Converter={StaticResource InverseBoolConverter}}"
+                      RowDefinitions="Auto,Auto"
                       ColumnDefinitions="Auto,*,Auto,Auto">
-                    <ToggleButton Grid.Column="0"
+                    <ItemsControl Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="4"
+                                  ItemsSource="{Binding PendingAttachments}"
+                                  IsVisible="{Binding HasPendingAttachments}"
+                                  ItemTemplate="{StaticResource ComposerAttachmentChip}"
+                                  Margin="0,0,0,8">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+
+                    <ToggleButton Grid.Row="1" Grid.Column="0"
                                   IsChecked="{Binding IsChatDirectorComposerMode}"
                                   Content="Director"
                                   MinWidth="86"
@@ -650,6 +764,7 @@
                                   VerticalContentAlignment="Center"
                                   ToolTip.Tip="Switch this composer between the main chat model and this chat's Director"/>
                     <TextBox Name="InputTextBox"
+                             Grid.Row="1"
                              Grid.Column="1"
                              Text="{Binding InputText}"
                              Watermark="{Binding ChatComposerWatermark}"
@@ -663,7 +778,19 @@
                              KeyDown="OnInputKeyDown"
                              Margin="0,0,10,0"/>
 
-                    <StackPanel Grid.Column="2" Orientation="Vertical" Spacing="4" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Vertical" Spacing="4" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <!-- Attach Button -->
+                        <Button Command="{Binding AttachFilesCommand}"
+                                Background="{StaticResource TransparentBrush}"
+                                BorderThickness="0"
+                                Padding="8"
+                                HorizontalAlignment="Center"
+                                ToolTip.Tip="Attach files (or paste and drop them on the box)">
+                            <PathIcon Data="{x:Static shared:UiIcons.Attach}"
+                                      Width="18"
+                                      Height="18"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
                         <!-- Mic Button -->
                         <Border Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
                                 CornerRadius="8"
@@ -701,7 +828,8 @@
                         </Border>
                     </StackPanel>
 
-                    <Border Grid.Column="3"
+                    <Border Grid.Row="1"
+                            Grid.Column="3"
                             Background="{StaticResource BgTertiaryBrush}"
                             BorderBrush="{StaticResource BorderAccentBrush}"
                             BorderThickness="1"
@@ -752,6 +880,16 @@
 
                 <StackPanel IsVisible="{Binding #ChatRoot.UseCompactComposer}"
                             Spacing="10">
+                    <ItemsControl ItemsSource="{Binding PendingAttachments}"
+                                  IsVisible="{Binding HasPendingAttachments}"
+                                  ItemTemplate="{StaticResource ComposerAttachmentChip}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                         <ToggleButton Grid.Column="0"
                                       IsChecked="{Binding IsChatDirectorComposerMode}"
@@ -773,13 +911,25 @@
                                  KeyDown="OnInputKeyDown"/>
                     </Grid>
 
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
                         <CheckBox Grid.Column="0"
                                   Content="ml"
                                   IsChecked="{Binding IsMultiline}"
                                   VerticalAlignment="Center"
                                   Foreground="{StaticResource TextSecondaryBrush}"/>
-                        <Border Grid.Column="1"
+                        <Button Grid.Column="1"
+                                Command="{Binding AttachFilesCommand}"
+                                Background="{StaticResource TransparentBrush}"
+                                BorderThickness="0"
+                                Padding="8"
+                                VerticalAlignment="Center"
+                                ToolTip.Tip="Attach files (or paste and drop them on the box)">
+                            <PathIcon Data="{x:Static shared:UiIcons.Attach}"
+                                      Width="16"
+                                      Height="16"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
+                        <Border Grid.Column="2"
                                 Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
                                 CornerRadius="8"
                                 Padding="4"
@@ -796,19 +946,19 @@
                                           Foreground="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceIconColorConverter}}"/>
                             </Button>
                         </Border>
-                        <Button Grid.Column="2"
+                        <Button Grid.Column="3"
                                 Content="Clear"
                                 Command="{Binding ClearInputCommand}"
                                 MinWidth="60"
                                 VerticalAlignment="Center"
-                                ToolTip.Tip="Clear input text"/>
-                        <Button Grid.Column="3"
+                                ToolTip.Tip="Clear input text and attachments"/>
+                        <Button Grid.Column="4"
                                 Content="Stop"
                                 Command="{Binding StopGenerationCommand}"
                                 IsEnabled="{Binding CanStopGeneration}"
                                 MinWidth="72"
                                 VerticalAlignment="Center"/>
-                        <Button Grid.Column="4"
+                        <Button Grid.Column="5"
                                 Content="{Binding ChatComposerSendLabel}"
                                 PointerPressed="OnSendButtonPointerPressed"
                                 Click="OnSendButtonClick"

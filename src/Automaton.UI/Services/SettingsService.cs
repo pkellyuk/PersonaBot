@@ -134,6 +134,13 @@ public class AppSettings
     [JsonPropertyName("fontSize")]
     public double FontSize { get; set; } = 10;
 
+    /// <summary>
+    /// Zoom applied to the conversation text only, on top of <see cref="FontSize"/>.
+    /// Driven by Ctrl+wheel over the transcript; 1.0 is the unzoomed size.
+    /// </summary>
+    [JsonPropertyName("chatFontScale")]
+    public double ChatFontScale { get; set; } = 1.0;
+
     // Syslog settings
     [JsonPropertyName("syslogEnabled")]
     public bool SyslogEnabled { get; set; } = false;

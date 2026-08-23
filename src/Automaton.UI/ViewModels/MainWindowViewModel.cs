@@ -826,6 +826,7 @@ public partial class MainWindowViewModel : ViewModelBase
         SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
         _compressionSettings = BuildCompressionSettings(_llmConfig);
         _sendMessageCommand = new AsyncRelayCommand(SendMessageAsync, () => CanSend);
+        InitializeAttachments();
         _stopGenerationCommand = new RelayCommand(StopGeneration, () => CanStopGeneration);
         _cancelQueuedInputCommand = new RelayCommand<string>(CancelQueuedInput);
         _makeQueuedInputImmediateCommand = new RelayCommand<string>(MakeQueuedInputImmediate);

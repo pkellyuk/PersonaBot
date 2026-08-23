@@ -120,6 +120,15 @@ public partial class ChatMessage : ObservableObject
 
     public ObservableCollection<ToolActivityEntry> ToolEntries => _toolEntries;
 
+    /// <summary>
+    /// Files the user attached to this message, rendered as chips under the text.
+    /// Populated only for outgoing user messages; a reloaded transcript shows the
+    /// attachment descriptions the model saw instead, because that is what was persisted.
+    /// </summary>
+    public List<ChatAttachmentViewModel> Attachments { get; } = new();
+
+    public bool HasAttachments => Attachments.Count > 0;
+
     public bool HasToolEntries => _toolEntries.Count > 0;
     public bool HasLinks => _links.Count > 0;
 
@@ -527,7 +536,7 @@ public partial class ChatMessage : ObservableObject
         }
     }
 
-    public static ChatMessage UserMessage(string content)
+    public static ChatMessage UserMessage(string content, IReadOnlyList<ChatAttachmentViewModel>? attachments = null)
     {
         var message = new ChatMessage
         {
@@ -536,6 +545,12 @@ public partial class ChatMessage : ObservableObject
             Kind = ChatMessageKind.User,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right
         };
+
+        if (attachments is { Count: > 0 })
+        {
+            message.Attachments.AddRange(attachments);
+        }
+
         message.RefreshThemeColors();
         return message;
     }

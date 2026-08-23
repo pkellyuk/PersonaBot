@@ -203,6 +203,17 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // The Director takes text only. Say so rather than sending the message and
+        // leaving the files sitting in the composer with no explanation.
+        if (HasPendingAttachments)
+        {
+            AppendChatDirectorConversationRecord(
+                session.Key,
+                "Director",
+                "The Director does not accept attachments. Switch the composer back to the chat model to send them.");
+            return;
+        }
+
         if (IsDirectorActive && _directorVoiceScope != DirectorVoiceScope.Chat)
         {
             AppendChatDirectorConversationRecord(

@@ -7,7 +7,9 @@ using Avalonia.Interactivity;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
+using Automaton.Core.Services;
 using Automaton.UI.Models;
 using Automaton.UI.ViewModels;
 using Automaton.UI.Views;
@@ -38,6 +40,18 @@ public partial class ChatView : UserControl
     public ChatView()
     {
         InitializeComponent();
+
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, OnChatDragOver);
+        AddHandler(DragDrop.DropEvent, OnChatDrop);
+
+        // Tunnel, so Ctrl+wheel is consumed before the ScrollViewer scrolls. See
+        // OnConversationPointerWheelChanged.
+        AddHandler(
+            InputElement.PointerWheelChangedEvent,
+            OnConversationPointerWheelChanged,
+            RoutingStrategies.Tunnel);
+
         AttachedToVisualTree += OnAttachedToVisualTree;
         DetachedFromVisualTree += OnDetachedFromVisualTree;
         DataContextChanged += OnDataContextChanged;
@@ -165,6 +179,29 @@ public partial class ChatView : UserControl
             isAtTop,
             !isAtBottom && hasContentToScroll,
             !isAtTop && hasContentToScroll);
+    }
+
+    /// <summary>
+    /// Ctrl+wheel zooms the transcript text instead of scrolling it.
+    ///
+    /// Registered on the TUNNELLING pass, which is the whole point: ScrollViewer scrolls
+    /// from a class handler on the bubbling pass, and a class handler runs before any
+    /// instance handler on the same element. Handling this on the way down is the only
+    /// way to consume the event before the scroll happens - on the way up the transcript
+    /// has already moved and marking it handled achieves nothing.
+    /// </summary>
+    private void OnConversationPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            return;
+        }
+
+        // Sign, not magnitude. A high-resolution wheel or precision touchpad reports
+        // fractions of a notch, and feeding those straight into the scale gives steps
+        // too small to see - which reads as the zoom being broken in one direction.
+        ViewModel?.AdjustChatFontScale(Math.Sign(e.Delta.Y));
+        e.Handled = true;
     }
 
     private void OnScrollDownButtonClick(object? sender, RoutedEventArgs e)
@@ -384,6 +421,16 @@ public partial class ChatView : UserControl
         var viewModel = ViewModel;
         if (viewModel == null) return;
 
+        if (e.Key == Key.V && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            // Taken over from the TextBox entirely. Deciding whether the clipboard holds
+            // an image needs an await, and by the time that completes the built-in paste
+            // has already run - so the only way to intercept it is to never let it start.
+            e.Handled = true;
+            _ = PasteIntoComposerAsync(textBox, viewModel);
+            return;
+        }
+
         if (e.Key == Key.Enter)
         {
             if (e.KeyModifiers == KeyModifiers.Control || !viewModel.IsMultiline)
@@ -401,6 +448,137 @@ public partial class ChatView : UserControl
         {
             viewModel.NavigateInputHistory(1);
             e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// Full replacement for the composer's paste.
+    ///
+    /// Image first, then files, then text - an image copied from a browser or a snipping
+    /// tool usually also puts an HTML or text flavour on the clipboard, and pasting that
+    /// markup instead of the picture is never what was meant.
+    /// </summary>
+    private async System.Threading.Tasks.Task PasteIntoComposerAsync(TextBox textBox, MainWindowViewModel viewModel)
+    {
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard == null)
+        {
+            AutomatonDebug.LogWarning("ChatView.PasteIntoComposerAsync: no clipboard available");
+            return;
+        }
+
+        try
+        {
+            using var transfer = await clipboard.TryGetDataAsync();
+            if (transfer == null)
+            {
+                return;
+            }
+
+            if (transfer.Contains(DataFormat.Bitmap))
+            {
+                var bitmap = await transfer.TryGetBitmapAsync();
+                if (bitmap != null)
+                {
+                    using (bitmap)
+                    {
+                        using var stream = new System.IO.MemoryStream();
+                        bitmap.Save(stream);
+                        var name = $"pasted-{DateTime.Now:yyyyMMdd-HHmmss}.png";
+                        await viewModel.AddAttachmentFromBytesAsync(name, stream.ToArray());
+                    }
+                    return;
+                }
+            }
+
+            if (transfer.Contains(DataFormat.File))
+            {
+                var files = await transfer.TryGetFilesAsync();
+                var paths = ToLocalPaths(files);
+                if (paths.Count > 0)
+                {
+                    await viewModel.AddAttachmentsFromPathsAsync(paths);
+                    return;
+                }
+            }
+
+            var text = await transfer.TryGetTextAsync();
+            if (!string.IsNullOrEmpty(text))
+            {
+                InsertIntoTextBox(textBox, text);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ChatView.PasteIntoComposerAsync: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Replaces the selection, or inserts at the caret when there is none - what the
+    /// TextBox's own paste would have done, since we suppressed it.
+    /// </summary>
+    private static void InsertIntoTextBox(TextBox textBox, string text)
+    {
+        var current = textBox.Text ?? string.Empty;
+        var start = Math.Clamp(Math.Min(textBox.SelectionStart, textBox.SelectionEnd), 0, current.Length);
+        var end = Math.Clamp(Math.Max(textBox.SelectionStart, textBox.SelectionEnd), 0, current.Length);
+
+        textBox.Text = current[..start] + text + current[end..];
+        textBox.CaretIndex = start + text.Length;
+        textBox.SelectionStart = textBox.CaretIndex;
+        textBox.SelectionEnd = textBox.CaretIndex;
+    }
+
+    private static List<string> ToLocalPaths(IEnumerable<Avalonia.Platform.Storage.IStorageItem?>? items)
+    {
+        if (items == null)
+        {
+            return [];
+        }
+
+        return items
+            .Where(item => item != null)
+            .Select(item => item!.TryGetLocalPath())
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => path!)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Files dropped anywhere on the chat view are staged as attachments. The whole view
+    /// is the target rather than the text box alone: the box is a small strip at the
+    /// bottom, and aiming for it is fussy enough that dropping just fails silently.
+    /// </summary>
+    private void OnChatDragOver(object? sender, DragEventArgs e)
+    {
+        var accepted = e.DataTransfer.Contains(DataFormat.File);
+        e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void OnChatDrop(object? sender, DragEventArgs e)
+    {
+        e.Handled = true;
+
+        var viewModel = ViewModel;
+        if (viewModel == null || !e.DataTransfer.Contains(DataFormat.File))
+        {
+            return;
+        }
+
+        try
+        {
+            var paths = ToLocalPaths(e.DataTransfer.TryGetFiles());
+            AutomatonDebug.LogInfo($"ChatView.OnChatDrop: {paths.Count} file(s) dropped");
+            if (paths.Count > 0)
+            {
+                await viewModel.AddAttachmentsFromPathsAsync(paths);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ChatView.OnChatDrop: {ex.GetType().Name}: {ex.Message}");
         }
     }
 

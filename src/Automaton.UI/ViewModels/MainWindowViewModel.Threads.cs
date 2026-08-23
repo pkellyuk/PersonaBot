@@ -853,7 +853,7 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            if (!TryAcceptOutgoingUserMessage(session, queuedUserMessage, out var userMessage))
+            if (!TryAcceptOutgoingUserMessage(session, queuedUserMessage, out var userMessage, out var attachments))
             {
                 AutomatonDebug.Log("[SendProtocolConversationMessageAsync] Exit early: input not accepted (queued/empty/processing)");
                 return;
@@ -867,7 +867,7 @@ public partial class MainWindowViewModel
             try
             {
                 var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
-                var inputBody = BuildSendStreamingInputBody(session, userMessage);
+                var inputBody = BuildSendStreamingInputBody(session, userMessage, attachments);
                 var retryDelay = TimeSpan.FromSeconds(2);
                 var attempt = 0;
 
@@ -941,9 +941,14 @@ public partial class MainWindowViewModel
             RemoteFailure
         }
 
-        private bool TryAcceptOutgoingUserMessage(ChatSessionState session, string? queuedUserMessage, out string userMessage)
+        private bool TryAcceptOutgoingUserMessage(
+            ChatSessionState session,
+            string? queuedUserMessage,
+            out string userMessage,
+            out List<ChatAttachmentViewModel> attachments)
         {
             userMessage = string.Empty;
+            attachments = [];
 
             if (session == null)
             {
@@ -952,7 +957,10 @@ public partial class MainWindowViewModel
 
             var isQueuedMessage = queuedUserMessage != null;
             var candidate = (queuedUserMessage ?? InputText).Trim();
-            if (string.IsNullOrWhiteSpace(candidate))
+
+            // Attachments alone make a valid turn, so an empty composer only aborts when
+            // nothing is staged either.
+            if (string.IsNullOrWhiteSpace(candidate) && !HasPendingAttachments)
             {
                 return false;
             }
@@ -969,10 +977,14 @@ public partial class MainWindowViewModel
                 {
                     QueueUserInput(session, candidate);
                 }
+
+                // Staged files stay in the composer so they travel with the queued text
+                // when it drains. Clearing them here would drop them silently.
                 return false;
             }
 
-            session.Messages.Add(ChatMessage.UserMessage(candidate));
+            attachments = TakePendingAttachments();
+            session.Messages.Add(ChatMessage.UserMessage(candidate, attachments));
             ScrollIfActive(session);
             userMessage = candidate;
             return true;
@@ -1029,10 +1041,16 @@ public partial class MainWindowViewModel
             return cts;
         }
 
-        private SessionInputBody BuildSendStreamingInputBody(ChatSessionState session, string userMessage)
+        private SessionInputBody BuildSendStreamingInputBody(
+            ChatSessionState session,
+            string userMessage,
+            IReadOnlyList<ChatAttachmentViewModel> attachments)
         {
             return new SessionInputBody
             {
+                Attachments = attachments.Count > 0
+                    ? attachments.Select(a => a.Attachment).ToList()
+                    : null,
                 Kind = SessionInputBody.KindConversationSendStreaming,
                 StateId = GetConversationStateId(session),
                 DisplayName = GetConversationDisplayName(session),

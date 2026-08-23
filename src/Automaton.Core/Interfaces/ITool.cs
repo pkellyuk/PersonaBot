@@ -221,6 +221,14 @@ public class Message
 
     [JsonPropertyName("parts")]
     public List<MessagePart> Parts { get; set; } = new();
+
+    /// <summary>
+    /// Files the user attached to this message. Images become inline image content
+    /// parts at provider time; text and staged attachments are folded into
+    /// <see cref="Content"/> before the message is ever sent.
+    /// </summary>
+    [JsonPropertyName("attachments")]
+    public List<Models.ChatAttachment> Attachments { get; set; } = new();
 }
 
 /// <summary>

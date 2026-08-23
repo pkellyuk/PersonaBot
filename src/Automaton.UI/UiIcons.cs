@@ -45,4 +45,10 @@ public static class UiIcons
 
     /// <summary>Stacked layers: a set of models to choose between, one of them loaded.</summary>
     public static Geometry Models { get; } = Geometry.Parse("M12,2 L22,7 L12,12 L2,7 Z M12,4.24 L5.87,7 L12,9.76 L18.13,7 Z M2,12 L4.24,10.88 L12,14.76 L19.76,10.88 L22,12 L12,17 Z M2,17 L4.24,15.88 L12,19.76 L19.76,15.88 L22,17 L12,22 Z");
+
+    /// <summary>Paperclip: attach a file to the message being composed.</summary>
+    public static Geometry Attach { get; } = Geometry.Parse("M16.5,6 V17.5 A4.5,4.5 0 0 1 12,22 A4.5,4.5 0 0 1 7.5,17.5 V5 A3,3 0 0 1 10.5,2 A3,3 0 0 1 13.5,5 V15.5 A1.5,1.5 0 0 1 12,17 A1.5,1.5 0 0 1 10.5,15.5 V6 H12 V15.5 A0.5,0.5 0 0 0 12.5,16 A0.5,0.5 0 0 0 13,15.5 V5 A1.75,1.75 0 0 0 11.25,3.25 A1.75,1.75 0 0 0 9.5,5 V17.5 A3,3 0 0 0 12.5,20.5 A3,3 0 0 0 15.5,17.5 V6 H16.5 Z");
+
+    /// <summary>A page with a folded corner: a generic, non-image file attachment.</summary>
+    public static Geometry Document { get; } = Geometry.Parse("M14,2 H6 A2,2 0 0 0 4,4 V20 A2,2 0 0 0 6,22 H18 A2,2 0 0 0 20,20 V8 L14,2 M18,20 H6 V4 H13 V9 H18 V20 Z");
 }

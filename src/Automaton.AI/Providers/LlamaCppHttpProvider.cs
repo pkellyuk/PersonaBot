@@ -249,8 +249,30 @@ public class LlamaCppHttpProvider : IAIProvider
             // hang forever, so surface it for the caller to act on. The status code is
             // attached so upstream retry logic can tell this apart from a connection drop.
             AutomatonDebug.LogError($"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Non-transient HTTP status {(int)statusCode}, surfacing error after {attempt} attempt(s)");
+
+            // 413 nearly always means a reverse proxy in front of the model rejected the
+            // body, not the model itself - and its stock response is an HTML error page,
+            // which is useless in a chat bubble. Say what actually needs changing.
+            if (statusCode == System.Net.HttpStatusCode.RequestEntityTooLarge)
+            {
+                throw new HttpRequestException(
+                    $"The endpoint at {completionsUrl} rejected the request as too large " +
+                    $"({FormatBytes(json.Length)} sent). This is usually a reverse proxy limit rather than the model: " +
+                    "nginx defaults 'client_max_body_size' to 1m. Either raise it on the server " +
+                    "(e.g. 'client_max_body_size 25m;') or send fewer/smaller attachments.",
+                    null,
+                    statusCode);
+            }
+
             throw new HttpRequestException($"HTTP {statusCode} from {completionsUrl}: {errorContent}", null, statusCode);
         }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes >= 1024L * 1024) return $"{bytes / (1024.0 * 1024):F1} MB";
+        if (bytes >= 1024) return $"{bytes / 1024.0:F0} KB";
+        return $"{bytes} B";
     }
 
     private HttpRequestException HandleHttpException(HttpRequestException ex)

@@ -52,6 +52,14 @@ public partial class ChatView : UserControl
             OnConversationPointerWheelChanged,
             RoutingStrategies.Tunnel);
 
+        // Tunnel for the same reason: TextBox implements Ctrl+V as a class handler, which
+        // runs before any instance handler on that TextBox and marks the event handled -
+        // so a bubbling handler is never invoked at all. See OnComposerPreviewKeyDown.
+        AddHandler(
+            InputElement.KeyDownEvent,
+            OnComposerPreviewKeyDown,
+            RoutingStrategies.Tunnel);
+
         AttachedToVisualTree += OnAttachedToVisualTree;
         DetachedFromVisualTree += OnDetachedFromVisualTree;
         DataContextChanged += OnDataContextChanged;
@@ -421,16 +429,6 @@ public partial class ChatView : UserControl
         var viewModel = ViewModel;
         if (viewModel == null) return;
 
-        if (e.Key == Key.V && e.KeyModifiers.HasFlag(KeyModifiers.Control))
-        {
-            // Taken over from the TextBox entirely. Deciding whether the clipboard holds
-            // an image needs an await, and by the time that completes the built-in paste
-            // has already run - so the only way to intercept it is to never let it start.
-            e.Handled = true;
-            _ = PasteIntoComposerAsync(textBox, viewModel);
-            return;
-        }
-
         if (e.Key == Key.Enter)
         {
             if (e.KeyModifiers == KeyModifiers.Control || !viewModel.IsMultiline)
@@ -449,6 +447,41 @@ public partial class ChatView : UserControl
             viewModel.NavigateInputHistory(1);
             e.Handled = true;
         }
+    }
+
+    /// <summary>
+    /// Intercepts Ctrl+V in the composer on the way down the tree, before TextBox's own
+    /// paste can consume it.
+    ///
+    /// Restricted to the two composer text boxes on purpose: Ctrl+V anywhere else in the
+    /// chat view (a code block, the Director transcript) should still paste normally.
+    /// </summary>
+    private void OnComposerPreviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.V || !e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            return;
+        }
+
+        if (e.Source is not TextBox textBox ||
+            (!ReferenceEquals(textBox, InputTextBox) && !ReferenceEquals(textBox, CompactInputTextBox)))
+        {
+            return;
+        }
+
+        var viewModel = ViewModel;
+        if (viewModel == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.LogInfo("[ChatView] Ctrl+V intercepted on the composer");
+
+        // Handled here, then finished asynchronously. Working out whether the clipboard
+        // holds an image needs an await, and the built-in paste would have already run by
+        // the time that completed - so it must never be allowed to start.
+        e.Handled = true;
+        _ = PasteIntoComposerAsync(textBox, viewModel);
     }
 
     /// <summary>
@@ -472,8 +505,12 @@ public partial class ChatView : UserControl
             using var transfer = await clipboard.TryGetDataAsync();
             if (transfer == null)
             {
+                AutomatonDebug.LogWarning("ChatView.PasteIntoComposerAsync: clipboard returned no data");
                 return;
             }
+
+            AutomatonDebug.LogInfo(
+                $"ChatView.PasteIntoComposerAsync: formats=[{string.Join(", ", transfer.Formats)}]");
 
             if (transfer.Contains(DataFormat.Bitmap))
             {

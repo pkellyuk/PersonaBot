@@ -28,6 +28,31 @@ public static class AttachmentPreparer
     /// <summary>JPEG quality used when re-encoding a photo.</summary>
     private const int JpegQuality = 85;
 
+    /// <summary>
+    /// Encoded size an image is squeezed under before being sent.
+    ///
+    /// Chosen against nginx's default <c>client_max_body_size</c> of 1 MB, which sits in
+    /// front of a lot of self-hosted inference endpoints and rejects the whole request
+    /// with a 413. Base64 adds a third on top, and the conversation history shares the
+    /// same body, so the budget has to leave real headroom - and it has to hold for two
+    /// or three attachments at once, not just one.
+    /// </summary>
+    private const int MaxEncodedImageBytes = 260 * 1024;
+
+    /// <summary>
+    /// Fallback encodings, tried in order once the preferred one busts the budget.
+    /// Quality drops before size does: a slightly soft 1280px screenshot stays readable,
+    /// whereas one downscaled to 640px does not.
+    /// </summary>
+    private static readonly (int Edge, int Quality)[] BudgetSteps =
+    [
+        (1536, 75),
+        (1280, 70),
+        (1024, 65),
+        (800, 55),
+        (640, 45)
+    ];
+
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"
@@ -189,35 +214,41 @@ public static class AttachmentPreparer
         try
         {
             using var image = Image.Load(bytes);
-            var longestEdge = Math.Max(image.Width, image.Height);
-            if (longestEdge > MaxImageEdge)
-            {
-                var scale = (double)MaxImageEdge / longestEdge;
-                var width = Math.Max(1, (int)Math.Round(image.Width * scale));
-                var height = Math.Max(1, (int)Math.Round(image.Height * scale));
-                image.Mutate(x => x.Resize(width, height));
-                AutomatonDebug.LogInfo($"AttachmentPreparer: '{fileName}' downscaled to {width}x{height}");
-            }
+            ResizeToFit(image, MaxImageEdge);
 
             var wantsPng = string.Equals(Path.GetExtension(fileName), ".png", StringComparison.OrdinalIgnoreCase);
-            using var output = new MemoryStream();
-            if (wantsPng)
+            var encoded = Encode(image, wantsPng, JpegQuality);
+            var isPng = wantsPng;
+
+            // A 1536px PNG screenshot is routinely over a megabyte, and base64 makes it
+            // worse. Squeeze it down rather than let the endpoint reject the whole turn.
+            if (encoded.Length > MaxEncodedImageBytes)
             {
-                image.Save(output, new PngEncoder());
-            }
-            else
-            {
-                image.Save(output, new JpegEncoder { Quality = JpegQuality });
+                foreach (var (edge, quality) in BudgetSteps)
+                {
+                    using var candidate = image.Clone(_ => { });
+                    ResizeToFit(candidate, edge);
+                    var attempt = Encode(candidate, usePng: false, quality);
+
+                    AutomatonDebug.LogInfo(
+                        $"AttachmentPreparer: '{fileName}' over budget, trying {edge}px q{quality} -> {FormatSize(attempt.LongLength)}");
+
+                    encoded = attempt;
+                    isPng = false;
+                    if (attempt.Length <= MaxEncodedImageBytes)
+                    {
+                        break;
+                    }
+                }
             }
 
-            var encoded = output.ToArray();
             AutomatonDebug.LogInfo(
-                $"AttachmentPreparer: '{fileName}' encoded {FormatSize(originalSize)} -> {FormatSize(encoded.LongLength)}");
+                $"AttachmentPreparer: '{fileName}' encoded {FormatSize(originalSize)} -> {FormatSize(encoded.LongLength)} ({(isPng ? "png" : "jpeg")})");
 
             return new ChatAttachment
             {
                 FileName = fileName,
-                MediaType = wantsPng ? "image/png" : "image/jpeg",
+                MediaType = isPng ? "image/png" : "image/jpeg",
                 Kind = ChatAttachmentKind.Image,
                 ByteSize = originalSize,
                 Base64Data = Convert.ToBase64String(encoded)
@@ -228,6 +259,35 @@ public static class AttachmentPreparer
             AutomatonDebug.LogError($"AttachmentPreparer.PrepareImage: {ex.GetType().Name}: {ex.Message}");
             return Failed(fileName, $"Could not decode the image: {ex.Message}", originalSize);
         }
+    }
+
+    /// <summary>Scales down so the longest edge is at most <paramref name="maxEdge"/>. Never scales up.</summary>
+    private static void ResizeToFit(Image image, int maxEdge)
+    {
+        var longestEdge = Math.Max(image.Width, image.Height);
+        if (longestEdge <= maxEdge)
+        {
+            return;
+        }
+
+        var scale = (double)maxEdge / longestEdge;
+        var width = Math.Max(1, (int)Math.Round(image.Width * scale));
+        var height = Math.Max(1, (int)Math.Round(image.Height * scale));
+        image.Mutate(x => x.Resize(width, height));
+    }
+
+    private static byte[] Encode(Image image, bool usePng, int quality)
+    {
+        using var output = new MemoryStream();
+        if (usePng)
+        {
+            image.Save(output, new PngEncoder());
+        }
+        else
+        {
+            image.Save(output, new JpegEncoder { Quality = quality });
+        }
+        return output.ToArray();
     }
 
     /// <summary>

@@ -126,6 +126,27 @@ public partial class MainWindowViewModel
                 return $"{request.Permission} access requested for {uri}";
             }
 
+            // Desktop control gets its own wording. This dialog is the only thing
+            // standing between the model and the real mouse and keyboard, so it has to
+            // say that plainly rather than leaving the generic phrasing to imply that
+            // some file or host is being read.
+            if (string.Equals(request.Permission, "computer_use", StringComparison.Ordinal))
+            {
+                var reason = request.Metadata.TryGetValue("reason", out var why) && why is not null
+                    ? why.ToString()
+                    : "no reason given";
+
+                var chord = request.Metadata.TryGetValue("killChord", out var kill) && kill is not null
+                    ? kill.ToString()
+                    : "the kill chord";
+
+                return
+                    $"The assistant is asking to take control of your mouse and keyboard.\n\n" +
+                    $"Reason: {reason}\n\n" +
+                    $"While it has control it can click, type and drag anywhere on your desktop. " +
+                    $"Press {chord} at any time to revoke it immediately.";
+            }
+
             return $"{request.Permission} access has been requested.";
         }
 

@@ -1,0 +1,901 @@
+using System.Runtime.Versioning;
+using Automaton.Core.Abstracts;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Services;
+using Automaton.Core.Services.ComputerUse;
+using Automaton.Tools.Models;
+
+namespace Automaton.Tools.Tools;
+
+/// <summary>
+/// Shared plumbing for the computer-use tools: turning a rendered view into a tool
+/// result, and the bits of vocabulary the model is allowed to use.
+/// </summary>
+[SupportedOSPlatform("windows")]
+internal static class ComputerUseToolSupport
+{
+    /// <summary>
+    /// Packages a rendered view. The image goes on as an attachment, which the agent
+    /// loop turns into a synthetic user message — a tool result cannot carry an image
+    /// itself. See <see cref="ToolImageMessages"/>.
+    /// </summary>
+    public static ToolResult BuildViewResult(GridView view, ComputerUseSession session, string title, string? preamble)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        ArgumentNullException.ThrowIfNull(session);
+
+        var lines = new List<string>();
+
+        if (!string.IsNullOrWhiteSpace(preamble))
+        {
+            lines.Add(preamble);
+        }
+
+        lines.Add(GridOverlayRenderer.BuildLegend(view, session.DesktopBounds));
+
+        var repetition = DescribeRepetition(view, session);
+        if (!string.IsNullOrEmpty(repetition))
+        {
+            lines.Add(repetition);
+        }
+
+        lines.Add(DescribeState(session));
+
+        return new ToolResult
+        {
+            Title = title,
+            Output = string.Join(Environment.NewLine, lines),
+            Metadata = new Dictionary<string, object>
+            {
+                ["region"] = view.Region.ToString(),
+                ["rows"] = view.Rows,
+                ["columns"] = view.Columns,
+                ["labels"] = view.Labels.Count,
+                ["magnification"] = Math.Round(view.Magnification, 3),
+                ["screenPitchX"] = Math.Round(view.ScreenPitchX, 1),
+                ["screenPitchY"] = Math.Round(view.ScreenPitchY, 1),
+                ["zoomDepth"] = session.ZoomDepth
+            },
+            Attachments =
+            {
+                new ToolAttachment
+                {
+                    Filename = $"cu-view-{DateTime.UtcNow:HHmmss}-{view.Region.Width}x{view.Region.Height}.jpg",
+                    Content = Convert.ToBase64String(view.ImageBytes),
+                    ContentType = view.MediaType
+                }
+            }
+        };
+    }
+
+    /// <summary>
+    /// Tells the model when it is going round in circles, and lists where it has
+    /// already looked.
+    ///
+    /// Old screenshots get pruned out of the conversation, and with them goes the
+    /// model's memory of where it has been. Left to itself it produced a perfect
+    /// limit cycle — zoom to a spot, find nothing, zoom out, zoom to the same spot,
+    /// with word-for-word identical reasoning, eleven round trips running. This is
+    /// the memory the pruning takes away, restored as a few lines of text.
+    /// </summary>
+    public static string DescribeRepetition(GridView view, ComputerUseSession session)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        ArgumentNullException.ThrowIfNull(session);
+
+        var times = session.TimesVisited(view.Region);
+        if (times < 2)
+        {
+            return string.Empty;
+        }
+
+        var desktop = session.DesktopBounds;
+        var elsewhere = session.DistinctVisitedRegions()
+            .Where(r => r.X != view.Region.X || r.Y != view.Region.Y || r.Width != view.Region.Width || r.Height != view.Region.Height)
+            .TakeLast(5)
+            .Select(r => GridOverlayRenderer.DescribePosition(r, desktop))
+            .ToList();
+
+        var alreadyTried = elsewhere.Count == 0
+            ? string.Empty
+            : $" You have also already examined: {string.Join("; ", elsewhere)}.";
+
+        return
+            $"REPEAT: you have now looked at this exact region {times} times and have not found what you are looking for here.{alreadyTried} " +
+            "Stop returning to it. Your assumption about where the target is, is wrong — go back to a whole-screen or named-area view " +
+            "(region=\"bottom-strip\", \"bottom-left\", \"centre\" and so on) and search a genuinely different part of the screen.";
+    }
+
+    /// <summary>
+    /// One line telling the model where it is: how deep the zoom is, how precise the
+    /// current view is, and whether the view can still be trusted.
+    /// </summary>
+    public static string DescribeState(ComputerUseSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        var view = session.CurrentView;
+        if (view is null)
+        {
+            return "No view yet. Call cu_grid to see the screen.";
+        }
+
+        var precision = $"zoom depth {session.ZoomDepth}, labels {view.ScreenPitchX:0} x {view.ScreenPitchY:0} screen pixels apart";
+
+        if (session.ViewIsStale)
+        {
+            return $"{precision}. The screen has changed since this view was captured — call cu_grid again before clicking, because the labels may no longer be over the same things.";
+        }
+
+        // Either axis, not both. A wide region like the taskbar strip reaches a fine
+        // vertical pitch long before a fine horizontal one, and requiring both to be
+        // fine meant the advice arrived a zoom step too late — by which point the
+        // model had already dived inside the icon it was aiming at.
+        var finest = Math.Min(view.ScreenPitchX, view.ScreenPitchY);
+
+        // A typical button or icon is around 40 screen pixels. Once the markers are
+        // closer together than that, the nearest one is already somewhere inside the
+        // target, and a click anywhere inside a button works exactly as well as a
+        // click at its centre. Left without this, the model kept zooming in search of
+        // a marker dead-centre on the icon, went straight past the useful depth, and
+        // ended up "inside the logo's top-left pane" — its own words — with the thing
+        // it wanted now filling the entire view.
+        if (finest < 60)
+        {
+            return
+                $"{precision}. The markers are now closer together than a typical button or icon (~40px), " +
+                "so if you can see your target at all, the nearest marker is already inside it — report or click that label now rather than zooming again. " +
+                "You do not need a marker at the exact centre; anywhere inside the target works. " +
+                "If the target sits BETWEEN two markers with none actually on it, do not zoom around either one — that recentres on a corner and leaves the target off to the side again. " +
+                "Call cu_grid with region=\"<labelA>:<labelB>\" instead, which re-grids just the rectangle spanning those two markers and lays fresh ones across the target. " +
+                "If the target is NOT visible here, you are in the wrong part of the screen: zoom out and re-aim rather than zooming further in.";
+        }
+
+        return $"{precision}. If no marker is clearly on top of the target, call cu_grid with around=<nearest label> to zoom in; otherwise cu_click it.";
+    }
+
+    /// <summary>
+    /// Result for an action that changed the screen. Deliberately does not return a
+    /// fresh view: the model asks for one when it needs it, and a screenshot after
+    /// every keystroke would exhaust the context window.
+    /// </summary>
+    public static ToolResult BuildActionResult(string title, string what, ComputerUseSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        return new ToolResult
+        {
+            Title = title,
+            Output = $"{what}{Environment.NewLine}The screen has probably changed. Call cu_grid to see the result before acting again.",
+            Metadata = new Dictionary<string, object>
+            {
+                ["zoomDepth"] = session.ZoomDepth
+            }
+        };
+    }
+
+    public static MouseButton ParseButton(string? button)
+    {
+        if (string.IsNullOrWhiteSpace(button))
+        {
+            return MouseButton.Left;
+        }
+
+        return button.Trim().ToLowerInvariant() switch
+        {
+            "left" => MouseButton.Left,
+            "right" => MouseButton.Right,
+            "middle" => MouseButton.Middle,
+            _ => throw new ArgumentException($"Unknown mouse button '{button}'. Use left, right or middle.", nameof(button))
+        };
+    }
+}
+
+/// <summary>
+/// Takes control of the desktop.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseBeginTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["reason"] = Property("string", "What you intend to do with the desktop, in one line. Shown to the operator when they are asked to approve.")
+            },
+            new List<string> { "reason" });
+    }
+
+    public override string Id => "cu_begin";
+
+    public override string Description =>
+        "Take control of the desktop mouse and keyboard. Requires operator approval. " +
+        "You never work out pixel coordinates: call cu_grid to see the screen with a labelled green grid drawn over it, " +
+        "name the label nearest your target to zoom in, and repeat until a marker sits on the target, then cu_click that label.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override async Task<ToolResult> ExecuteInternalAsync(ComputerUseBeginParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseBeginTool.ExecuteInternalAsync: Entry - reason='{parameters?.Reason ?? "null"}'");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(context);
+
+        if (string.IsNullOrWhiteSpace(parameters.Reason))
+        {
+            throw new ArgumentException("reason is required — the operator is shown it when approving desktop control.");
+        }
+
+        await RequestPermissionAsync(context, parameters.Reason).ConfigureAwait(false);
+
+        var monitors = _session.Begin(parameters.Reason);
+
+        var lines = new List<string>
+        {
+            $"Desktop control granted. {monitors.Count} monitor(s):"
+        };
+
+        foreach (var monitor in monitors)
+        {
+            lines.Add($"  monitor:{monitor.Index} {monitor.Bounds.Width}x{monitor.Bounds.Height} at ({monitor.Bounds.X},{monitor.Bounds.Y}){(monitor.IsPrimary ? " (primary)" : string.Empty)}");
+        }
+
+        lines.Add($"The operator can revoke control at any time with {ComputerUseSession.KillChordDescription}, and it lapses after {_session.IdleTimeout.TotalMinutes:0.#} minutes of inactivity.");
+        lines.Add("Call cu_grid to see the screen.");
+
+        AutomatonDebug.Log($"ComputerUseBeginTool.ExecuteInternalAsync: Exit - control granted over {monitors.Count} monitor(s)");
+
+        return new ToolResult
+        {
+            Title = "Desktop control granted",
+            Output = string.Join(Environment.NewLine, lines),
+            Metadata = new Dictionary<string, object>
+            {
+                ["monitors"] = monitors.Count
+            }
+        };
+    }
+
+    /// <summary>
+    /// Asks the operator before anything touches their mouse. Refuses outright when
+    /// there is nobody to ask — an unattended host silently taking over the desktop
+    /// is the one outcome this must never produce.
+    /// </summary>
+    private static async Task RequestPermissionAsync(ToolContext context, string reason)
+    {
+        if (context.AskPermissionCallback is null)
+        {
+            throw new InvalidOperationException(
+                "Desktop control needs the operator's approval and this session has no way to ask for it. Computer use is unavailable here.");
+        }
+
+        var request = new PermissionRequest
+        {
+            Permission = "computer_use",
+            Patterns = new List<string> { "desktop" },
+            Metadata = new Dictionary<string, object>
+            {
+                ["reason"] = reason,
+                ["killChord"] = ComputerUseSession.KillChordDescription
+            }
+        };
+
+        await context.AskPermissionCallback(request).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// Releases desktop control.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseEndTool : BaseTool<ComputerUseEndParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseEndTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+        Parameters = CreateSchema(new Dictionary<string, JsonSchemaProperty>());
+    }
+
+    public override string Id => "cu_end";
+
+    public override string Description => "Release desktop control. Call this as soon as the task is done so the operator has their machine back.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseEndParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseEndTool.ExecuteInternalAsync: Entry - wasActive={_session.IsActive}");
+
+        var wasActive = _session.IsActive;
+        _session.End("released by the model");
+
+        AutomatonDebug.Log("ComputerUseEndTool.ExecuteInternalAsync: Exit - control released");
+
+        return Task.FromResult(new ToolResult
+        {
+            Title = "Desktop control released",
+            Output = wasActive ? "Desktop control released." : "Desktop control was not active.",
+            Metadata = new Dictionary<string, object>
+            {
+                ["wasActive"] = wasActive
+            }
+        });
+    }
+}
+
+/// <summary>
+/// Lists the attached displays.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseScreensTool : BaseTool<ComputerUseScreensParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseScreensTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+        Parameters = CreateSchema(new Dictionary<string, JsonSchemaProperty>());
+    }
+
+    public override string Id => "cu_screens";
+
+    public override string Description => "List the monitors, their sizes and which is primary, so you can grid one of them by name.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseScreensParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log("ComputerUseScreensTool.ExecuteInternalAsync: Entry");
+
+        _session.EnsureUsable();
+
+        var lines = new List<string> { $"Virtual desktop: {_session.DesktopBounds}" };
+
+        foreach (var monitor in _session.Monitors)
+        {
+            lines.Add($"monitor:{monitor.Index} {monitor.DeviceName} bounds={monitor.Bounds} workArea={monitor.WorkArea}{(monitor.IsPrimary ? " primary" : string.Empty)}");
+        }
+
+        AutomatonDebug.Log($"ComputerUseScreensTool.ExecuteInternalAsync: Exit - {_session.Monitors.Count} monitor(s)");
+
+        return Task.FromResult(new ToolResult
+        {
+            Title = "Monitors",
+            Output = string.Join(Environment.NewLine, lines),
+            Metadata = new Dictionary<string, object>
+            {
+                ["monitors"] = _session.Monitors.Count
+            }
+        });
+    }
+}
+
+/// <summary>
+/// The workhorse: capture a region, draw the labelled grid, hand back the image.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseGridTool : BaseTool<ComputerUseGridParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseGridTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["around"] = Property("string", "A label from the current view to zoom into, e.g. \"C4\". Crops one cell centred on that marker and re-labels it, magnifying by roughly the column count. This is how you close in on a target."),
+                ["region"] = Property("string", "What to look at when not zooming. A named area of the desktop — \"bottom-strip\" (the taskbar band, full width), \"top-strip\", \"left-strip\", \"right-strip\", or one of the nine thirds \"top-left\", \"top\", \"top-right\", \"left\", \"centre\", \"right\", \"bottom-left\", \"bottom\", \"bottom-right\". Also \"screen\" for the whole desktop, \"monitor:2\" for one display, or two labels of the current view like \"B2:C4\". Use a named area when you know roughly where something is but cannot read it at full-screen scale — it is far faster than stepping there one cell at a time."),
+                ["rows"] = Property("integer", "Cell rows, 1-12. Default 3. Produces rows+1 labelled rows."),
+                ["columns"] = Property("integer", "Cell columns, 1-12. Default 4. Produces columns+1 labelled columns, and sets the magnification per zoom step.")
+            });
+    }
+
+    public override string Id => "cu_grid";
+
+    public override string Description =>
+        "Screenshot the desktop with a green grid drawn over it, labelled at every intersection (rows are letters, columns are numbers, so \"C4\"). " +
+        "Each intersection is a point you can click by name. Use around=<label> to zoom into the marker nearest your target and get a fresh, magnified grid. " +
+        "Repeat until a marker is visibly on top of the target, then call cu_click with that label. Never guess pixel coordinates.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseGridParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseGridTool.ExecuteInternalAsync: Entry - around='{parameters?.Around ?? "null"}', region='{parameters?.Region ?? "null"}', rows={parameters?.Rows}, columns={parameters?.Columns}");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        _session.EnsureUsable();
+
+        var rows = parameters.Rows ?? GridOverlayRenderer.DefaultRows;
+        var columns = parameters.Columns ?? GridOverlayRenderer.DefaultColumns;
+
+        ScreenRect region;
+        var pushZoom = false;
+        string? preamble = null;
+
+        if (!string.IsNullOrWhiteSpace(parameters.Around))
+        {
+            var label = _session.ResolveLabel(parameters.Around);
+            region = _session.CellAround(label);
+            pushZoom = true;
+            preamble = $"Zoomed into {label.Label}.";
+        }
+        else if (!string.IsNullOrWhiteSpace(parameters.Region))
+        {
+            region = _session.ParseRegion(parameters.Region);
+            pushZoom = true;
+        }
+        else
+        {
+            region = _session.CurrentView?.Region ?? _session.DesktopBounds;
+            preamble = _session.CurrentView is null ? null : "Re-captured the current view.";
+        }
+
+        var view = _session.Grid(region, rows, columns, pushZoom);
+        var result = ComputerUseToolSupport.BuildViewResult(view, _session, "Desktop grid", preamble);
+
+        AutomatonDebug.Log($"ComputerUseGridTool.ExecuteInternalAsync: Exit - region={view.Region}, depth={_session.ZoomDepth}, {view.ImageBytes.Length} image bytes");
+        return Task.FromResult(result);
+    }
+}
+
+/// <summary>
+/// Steps back out one zoom level.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseZoomOutTool : BaseTool<ComputerUseZoomOutParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseZoomOutTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+        Parameters = CreateSchema(new Dictionary<string, JsonSchemaProperty>());
+    }
+
+    public override string Id => "cu_zoom_out";
+
+    public override string Description => "Go back one zoom level and re-capture it. Use when the zoom went towards the wrong thing and you need to see more context again.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseZoomOutParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseZoomOutTool.ExecuteInternalAsync: Entry - depth={_session.ZoomDepth}");
+
+        _session.EnsureUsable();
+
+        var view = _session.ZoomOut();
+
+        if (view is null)
+        {
+            AutomatonDebug.Log("ComputerUseZoomOutTool.ExecuteInternalAsync: Exit - already at the top");
+
+            return Task.FromResult(new ToolResult
+            {
+                Title = "Already at the top",
+                Output = "This is already the outermost view. Use cu_grid with region=\"screen\" to re-capture the whole desktop."
+            });
+        }
+
+        var result = ComputerUseToolSupport.BuildViewResult(view, _session, "Zoomed out", "Zoomed back out one level.");
+
+        AutomatonDebug.Log($"ComputerUseZoomOutTool.ExecuteInternalAsync: Exit - region={view.Region}, depth={_session.ZoomDepth}");
+        return Task.FromResult(result);
+    }
+}
+
+/// <summary>
+/// An unannotated view, for when the labels are covering the thing being identified.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseScreenshotTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["region"] = Property("string", "\"screen\", \"monitor:N\", or two labels of the current view like \"B2:C4\". Defaults to the current view's region.")
+            });
+    }
+
+    public override string Id => "cu_screenshot";
+
+    public override string Description => "Screenshot without the grid drawn on it. Use when the grid labels are covering the thing you are trying to identify. You cannot click from this view — call cu_grid to get labels back.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseScreenshotParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseScreenshotTool.ExecuteInternalAsync: Entry - region='{parameters?.Region ?? "null"}'");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        _session.EnsureUsable();
+
+        ScreenRect? region = string.IsNullOrWhiteSpace(parameters.Region)
+            ? null
+            : _session.ParseRegion(parameters.Region);
+
+        var (bytes, mediaType, captured) = _session.Screenshot(region);
+
+        // A screenshot deliberately does not become the current view: it has no
+        // labels of its own. Saying so matters, because the labels still in play
+        // belong to a different — possibly much smaller — region, and a model that
+        // assumed otherwise would name a label meaning a point in this picture and
+        // click somewhere else entirely.
+        var labelled = _session.CurrentView;
+        var caveat = labelled is null
+            ? "There are no labels in play at all — call cu_grid before naming any label."
+            : $"This image has NO labels. The labels you can still name belong to the previous cu_grid view, which covered {GridOverlayRenderer.DescribePosition(labelled.Region, _session.DesktopBounds)} — not this image. Call cu_grid to get labels for what you are looking at now.";
+
+        AutomatonDebug.Log($"ComputerUseScreenshotTool.ExecuteInternalAsync: Exit - region={captured}, {bytes.Length} bytes, labels still belong to {labelled?.Region.ToString() ?? "nothing"}");
+
+        return Task.FromResult(new ToolResult
+        {
+            Title = "Screenshot",
+            Output = $"Unannotated view of {GridOverlayRenderer.DescribePosition(captured, _session.DesktopBounds)}.{Environment.NewLine}{caveat}",
+            Metadata = new Dictionary<string, object>
+            {
+                ["region"] = captured.ToString()
+            },
+            Attachments =
+            {
+                new ToolAttachment
+                {
+                    Filename = $"cu-shot-{DateTime.UtcNow:HHmmss}.jpg",
+                    Content = Convert.ToBase64String(bytes),
+                    ContentType = mediaType
+                }
+            }
+        });
+    }
+}
+
+/// <summary>
+/// Clicks a labelled intersection.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseClickTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["label"] = Property("string", "The grid label to click, e.g. \"C4\". Must be a label from the most recent cu_grid view."),
+                ["button"] = Property("string", "Which button.", new List<string> { "left", "right", "middle" }),
+                ["count"] = Property("integer", "1 for a single click, 2 for a double click. Default 1.")
+            },
+            new List<string> { "label" });
+    }
+
+    public override string Id => "cu_click";
+
+    public override string Description => "Click the point marked by a grid label. Only call this when a marker is visibly on top of your target — if it is not, zoom in first with cu_grid around=<label>.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseClickParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseClickTool.ExecuteInternalAsync: Entry - label='{parameters?.Label ?? "null"}', button='{parameters?.Button ?? "null"}', count={parameters?.Count}");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        _session.EnsureUsable();
+
+        var label = _session.ResolveLabel(parameters.Label);
+        var button = ComputerUseToolSupport.ParseButton(parameters.Button);
+        var count = parameters.Count ?? 1;
+
+        var wasStale = _session.ViewIsStale;
+
+        _session.Click(label, button, count);
+
+        var what = $"Clicked {label.Label} at ({label.Point.X},{label.Point.Y}) with the {button.ToString().ToLowerInvariant()} button{(count > 1 ? $" x{count}" : string.Empty)}.";
+
+        if (wasStale)
+        {
+            what += " Note: the view was already stale when this ran, so the label may not have been over what you last saw there.";
+        }
+
+        AutomatonDebug.Log($"ComputerUseClickTool.ExecuteInternalAsync: Exit - {what}");
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Click", what, _session));
+    }
+}
+
+/// <summary>
+/// Moves the pointer without pressing, to reveal hovers and menus.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseMoveTool : BaseTool<ComputerUseMoveParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseMoveTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["label"] = Property("string", "The grid label to move the pointer to.")
+            },
+            new List<string> { "label" });
+    }
+
+    public override string Id => "cu_move";
+
+    public override string Description => "Move the pointer to a labelled point without clicking, to reveal a tooltip, a hover state, or a menu that opens on hover.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseMoveParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseMoveTool.ExecuteInternalAsync: Entry - label='{parameters?.Label ?? "null"}'");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        _session.EnsureUsable();
+
+        var label = _session.ResolveLabel(parameters.Label);
+        _session.MoveTo(label);
+
+        var what = $"Pointer moved to {label.Label} at ({label.Point.X},{label.Point.Y}).";
+
+        AutomatonDebug.Log($"ComputerUseMoveTool.ExecuteInternalAsync: Exit - {what}");
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Move", what, _session));
+    }
+}
+
+/// <summary>
+/// Drags between two labelled points.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseDragTool : BaseTool<ComputerUseDragParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseDragTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["from"] = Property("string", "Label to press at."),
+                ["to"] = Property("string", "Label to release at. Both must be labels of the same current view."),
+                ["button"] = Property("string", "Which button to hold.", new List<string> { "left", "right", "middle" })
+            },
+            new List<string> { "from", "to" });
+    }
+
+    public override string Id => "cu_drag";
+
+    public override string Description => "Press at one labelled point, move, and release at another. Both labels must come from the same cu_grid view, so zoom out far enough that both ends are visible before dragging.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseDragParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseDragTool.ExecuteInternalAsync: Entry - from='{parameters?.From ?? "null"}', to='{parameters?.To ?? "null"}'");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        _session.EnsureUsable();
+
+        var from = _session.ResolveLabel(parameters.From);
+        var to = _session.ResolveLabel(parameters.To);
+        var button = ComputerUseToolSupport.ParseButton(parameters.Button);
+
+        _session.Drag(from, to, button);
+
+        var what = $"Dragged from {from.Label} ({from.Point.X},{from.Point.Y}) to {to.Label} ({to.Point.X},{to.Point.Y}) with the {button.ToString().ToLowerInvariant()} button.";
+
+        AutomatonDebug.Log($"ComputerUseDragTool.ExecuteInternalAsync: Exit - {what}");
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Drag", what, _session));
+    }
+}
+
+/// <summary>
+/// Scrolls the wheel at a labelled point.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseScrollTool : BaseTool<ComputerUseScrollParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseScrollTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["direction"] = Property("string", "Which way to scroll.", new List<string> { "up", "down", "left", "right" }),
+                ["label"] = Property("string", "Label to scroll over — the wheel acts on whatever is under the pointer. Defaults to the centre of the current view."),
+                ["amount"] = Property("integer", "Wheel notches, 1-20. Default 3.")
+            },
+            new List<string> { "direction" });
+    }
+
+    public override string Id => "cu_scroll";
+
+    public override string Description => "Scroll the mouse wheel over a labelled point. The wheel acts on whatever is under the pointer, so pick a label inside the pane you want to scroll.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseScrollParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseScrollTool.ExecuteInternalAsync: Entry - direction='{parameters?.Direction ?? "null"}', label='{parameters?.Label ?? "null"}', amount={parameters?.Amount}");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        _session.EnsureUsable();
+
+        if (string.IsNullOrWhiteSpace(parameters.Direction))
+        {
+            throw new ArgumentException("direction is required: up, down, left or right.");
+        }
+
+        var amount = parameters.Amount ?? 3;
+        if (amount < 1 || amount > 20)
+        {
+            throw new ArgumentOutOfRangeException(nameof(parameters.Amount), amount, "amount must be between 1 and 20 notches.");
+        }
+
+        var direction = parameters.Direction.Trim().ToLowerInvariant();
+
+        var (notches, horizontal) = direction switch
+        {
+            "up" => (amount, false),
+            "down" => (-amount, false),
+            "right" => (amount, true),
+            "left" => (-amount, true),
+            _ => throw new ArgumentException($"Unknown scroll direction '{parameters.Direction}'. Use up, down, left or right.")
+        };
+
+        var label = ResolveScrollLabel(parameters.Label);
+        _session.Scroll(label, notches, horizontal);
+
+        var what = $"Scrolled {direction} {amount} notch(es) over {label.Label} at ({label.Point.X},{label.Point.Y}).";
+
+        AutomatonDebug.Log($"ComputerUseScrollTool.ExecuteInternalAsync: Exit - {what}");
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Scroll", what, _session));
+    }
+
+    /// <summary>
+    /// Defaults to the middle of the current view, which is the sensible place to put
+    /// the pointer when the model just wants to scroll the thing it is looking at.
+    /// </summary>
+    private GridLabel ResolveScrollLabel(string? label)
+    {
+        if (!string.IsNullOrWhiteSpace(label))
+        {
+            return _session.ResolveLabel(label);
+        }
+
+        var view = _session.CurrentView;
+        if (view is null)
+        {
+            throw new InvalidOperationException("There is no current view. Call cu_grid first, or name a label to scroll over.");
+        }
+
+        var centre = GridLabelNaming.Build(view.Rows / 2, view.Columns / 2);
+        return _session.ResolveLabel(centre);
+    }
+}
+
+/// <summary>
+/// Types literal text.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseTypeTool : BaseTool<ComputerUseTypeParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseTypeTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["text"] = Property("string", "Text to type into whatever currently has keyboard focus. A newline presses Enter.")
+            },
+            new List<string> { "text" });
+    }
+
+    public override string Id => "cu_type";
+
+    public override string Description => "Type text into whatever has keyboard focus. Click the field first — this does not focus anything itself.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseTypeParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseTypeTool.ExecuteInternalAsync: Entry - {parameters?.Text?.Length ?? 0} character(s)");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        if (parameters.Text is null)
+        {
+            throw new ArgumentException("text is required.");
+        }
+
+        _session.EnsureUsable();
+        _session.TypeText(parameters.Text);
+
+        var what = $"Typed {parameters.Text.Length} character(s).";
+
+        AutomatonDebug.Log($"ComputerUseTypeTool.ExecuteInternalAsync: Exit - {what}");
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Type", what, _session));
+    }
+}
+
+/// <summary>
+/// Presses a key combination.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseKeyTool : BaseTool<ComputerUseKeyParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseKeyTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["keys"] = Property("string", "Combination like \"ctrl+c\", \"alt+f4\", \"win\", \"enter\", \"tab\", \"esc\". Modifiers are held while the last key is pressed.")
+            },
+            new List<string> { "keys" });
+    }
+
+    public override string Id => "cu_key";
+
+    public override string Description => "Press a key or key combination — enter, tab, esc, arrows, function keys, or a chord like ctrl+shift+n. Often faster and more reliable than hunting for a menu item to click.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseKeyParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseKeyTool.ExecuteInternalAsync: Entry - keys='{parameters?.Keys ?? "null"}'");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        if (string.IsNullOrWhiteSpace(parameters.Keys))
+        {
+            throw new ArgumentException("keys is required.");
+        }
+
+        _session.EnsureUsable();
+        _session.PressKeys(parameters.Keys);
+
+        var what = $"Pressed {parameters.Keys}.";
+
+        AutomatonDebug.Log($"ComputerUseKeyTool.ExecuteInternalAsync: Exit - {what}");
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Key press", what, _session));
+    }
+}

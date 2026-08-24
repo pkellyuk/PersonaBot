@@ -1461,6 +1461,15 @@ public class LlamaCppHttpProvider : IAIProvider
         /// Deserialized responses arrive as a <see cref="JsonElement"/>, not a string,
         /// so a plain cast silently yields null and the model's reply vanishes.
         /// </summary>
+        /// <remarks>
+        /// <see cref="JsonIgnoreAttribute"/> is load-bearing, not tidiness. This type is
+        /// serialized directly into the request body, and a public computed property is
+        /// serialized along with everything else — so without this the payload carried a
+        /// second copy of every message's content under a field the server does not
+        /// know. On an image message that meant the whole base64 blob twice, since
+        /// stringifying the content-part list expands the data URI in full.
+        /// </remarks>
+        [JsonIgnore]
         public string? ContentAsText => ContentToText(Content);
 
         private static string? ContentToText(object? content)

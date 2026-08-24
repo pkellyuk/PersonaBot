@@ -280,6 +280,10 @@ public sealed class ConversationTurnProcessor
                     var result = await tool.ExecuteAsync(toolCall.Arguments, context).ConfigureAwait(false);
                     var transformedResult = hooks.TransformToolResultForContext?.Invoke(result) ?? result;
                     context.Messages.Add(ConversationMessageFactory.CreateToolMessage(toolCall, transformedResult));
+                    // Images come off the raw result: both ToolResultContextSanitizer
+                    // and the UI's own transform clone the result without attachments,
+                    // since until now nothing carried them into the conversation.
+                    AppendToolImages(context, hooks, toolCall, result);
                     hooks.OnToolCallCompleted?.Invoke(toolCall, result);
                     AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Tool completed - tool={toolCall.Tool}");
                 }
@@ -783,6 +787,52 @@ public sealed class ConversationTurnProcessor
                "If no tool is needed, answer briefly without claiming external action.";
     }
 
+    /// <summary>
+    /// Follows a tool result with a synthetic user message carrying any images it
+    /// produced, then prunes older ones.
+    ///
+    /// The image cannot ride on the tool result itself — see
+    /// <see cref="ToolImageMessages"/>. Pruning happens here rather than at send
+    /// time so the conversation that gets persisted is the same one the model saw.
+    /// </summary>
+    private static void AppendToolImages(
+        ToolContext context,
+        ConversationTurnProcessorHooks hooks,
+        ToolCallRequest toolCall,
+        ToolResult result)
+    {
+        if (context is null)
+        {
+            throw new ArgumentNullException(nameof(context));
+        }
+
+        if (toolCall is null)
+        {
+            throw new ArgumentNullException(nameof(toolCall));
+        }
+
+        if (!ToolImageMessages.CarriesImages(result))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"ConversationTurnProcessor.AppendToolImages: Entry - tool={toolCall.Tool}, callId={toolCall.Id}");
+
+        var imageMessage = ToolImageMessages.Create(toolCall.Tool, toolCall.Id, result);
+        if (imageMessage is null)
+        {
+            AutomatonDebug.LogWarning($"ConversationTurnProcessor.AppendToolImages: Exit - tool={toolCall.Tool} reported images but none could be converted");
+            return;
+        }
+
+        context.Messages.Add(imageMessage);
+        hooks.OnToolImageMessage?.Invoke(toolCall, imageMessage);
+
+        var pruned = ToolImageMessages.Prune(context.Messages, hooks.RetainedToolImages);
+
+        AutomatonDebug.Log($"ConversationTurnProcessor.AppendToolImages: Exit - tool={toolCall.Tool}, added {imageMessage.Attachments.Count} image(s), pruned {pruned} older message(s)");
+    }
+
     private static string BuildPendingToolIntentNudge()
     {
         return "[SYSTEM] The previous assistant message promised to inspect, read, find, run, or modify workspace state, " +
@@ -814,6 +864,21 @@ public sealed class ConversationTurnProcessorHooks
     public Action<ToolCallRequest, ToolResult>? OnToolCallCompleted { get; set; }
     public Action<ToolCallRequest, Exception>? OnToolCallFailed { get; set; }
     public Func<ToolResult, ToolResult>? TransformToolResultForContext { get; set; }
+
+    /// <summary>
+    /// Raised when a tool returned images and they were appended to the conversation
+    /// as a synthetic user message. Lets the UI show the image inline — for a grid
+    /// descent that is the whole point, since the operator wants to watch the model
+    /// zoom in rather than infer it from tool arguments.
+    /// </summary>
+    public Action<ToolCallRequest, Message>? OnToolImageMessage { get; set; }
+
+    /// <summary>
+    /// How many tool-produced images stay in the conversation. Screenshots are large
+    /// and a descent produces one per step, so old views are stubbed out rather than
+    /// left to consume the context window.
+    /// </summary>
+    public int RetainedToolImages { get; set; } = ToolImageMessages.DefaultRetainedImages;
     public Func<Exception, string>? CreateToolErrorContent { get; set; }
 
     /// <summary>

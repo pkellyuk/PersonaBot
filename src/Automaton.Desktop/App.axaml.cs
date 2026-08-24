@@ -14,6 +14,7 @@ using Automaton.AI.Interfaces;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Tools.DependencyInjection;
 using Automaton.Tools.Services;
 using Automaton.UI;
 using Automaton.UI.Services;
@@ -365,6 +366,13 @@ public partial class App : Application
         services.AddSingleton<ITool, DreamWriteTool>();
         services.AddSingleton<ITool, DreamReadTool>();
         services.AddSingleton<ITool, DreamListTool>();
+        // Desktop computer use: grid-labelled screenshots plus mouse and keyboard
+        // injection. Registered here rather than in the shared toolset because these
+        // drive the operator's real machine and the desktop is the head that can
+        // actually ask them for permission first. Windows-only; the registrar refuses
+        // and logs on anything else. See XCU.md.
+        services.AddComputerUseTools();
+
         // UI-specific tools
         services.AddSingleton<ITool, SyslogShellTool>();
         // (SyslogTool.cs is the older version, SyslogShellTool.cs is the current implementation)

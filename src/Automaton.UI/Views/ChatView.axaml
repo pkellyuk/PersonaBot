@@ -98,6 +98,35 @@
                                 ContentTemplate="{StaticResource AttachmentChipContent}"/>
             </Border>
         </DataTemplate>
+
+        <!--
+            Full-size rendering for tool-produced images. Height is capped so a long
+            sequence of computer-use grid views still scrolls, but each one stays
+            large enough to read its intersection labels.
+        -->
+        <DataTemplate x:Key="MessageInlineImage" x:DataType="models:ChatAttachmentViewModel">
+            <Border Background="{StaticResource BgTertiaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    ClipToBounds="True"
+                    Padding="4"
+                    Margin="0,6,0,0"
+                    HorizontalAlignment="Left">
+                <StackPanel Spacing="4">
+                    <Image Source="{Binding Thumbnail}"
+                           MaxWidth="560"
+                           MaxHeight="420"
+                           Stretch="Uniform"
+                           StretchDirection="DownOnly"
+                           IsVisible="{Binding HasThumbnail}"/>
+                    <TextBlock Text="{Binding Detail}"
+                               FontSize="10"
+                               Opacity="0.7"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </UserControl.Resources>
 
     <Grid x:Name="RootGrid" RowDefinitions="Auto,*,Auto,Auto,Auto">
@@ -407,8 +436,21 @@
                                                           Foreground="{Binding ForegroundColor}"/>
                                             </Button>
                                         </Grid>
+                                        <!--
+                                            Tool-produced imagery renders large: a computer-use
+                                            grid view is only useful if its labels are readable.
+                                        -->
                                         <ItemsControl ItemsSource="{Binding Attachments}"
-                                                      IsVisible="{Binding HasAttachments}"
+                                                      IsVisible="{Binding HasInlineImages}"
+                                                      ItemTemplate="{StaticResource MessageInlineImage}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Vertical"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                        </ItemsControl>
+                                        <ItemsControl ItemsSource="{Binding Attachments}"
+                                                      IsVisible="{Binding HasAttachmentChips}"
                                                       ItemTemplate="{StaticResource MessageAttachmentChip}">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>

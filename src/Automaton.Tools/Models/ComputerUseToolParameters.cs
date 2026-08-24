@@ -1,0 +1,113 @@
+using System.Text.Json.Serialization;
+
+namespace Automaton.Tools.Models;
+
+/// <summary>
+/// Parameters for the computer-use tools.
+///
+/// Nothing here takes a coordinate. Every position is a grid label from the current
+/// view, which is the whole point of the design: the model compares what it sees
+/// against labelled markers instead of estimating pixels it cannot measure.
+/// </summary>
+public class ComputerUseBeginParameters
+{
+    [JsonPropertyName("reason")]
+    public string? Reason { get; set; }
+}
+
+public class ComputerUseEndParameters
+{
+}
+
+public class ComputerUseScreensParameters
+{
+}
+
+public class ComputerUseGridParameters
+{
+    /// <summary>
+    /// What to look at: "screen", "monitor:N", or two labels of the current view like
+    /// "B2:C4". Ignored when <see cref="Around"/> is given.
+    /// </summary>
+    [JsonPropertyName("region")]
+    public string? Region { get; set; }
+
+    /// <summary>
+    /// A label of the current view to zoom into. Crops one cell centred on it, so the
+    /// magnification per step equals the column count.
+    /// </summary>
+    [JsonPropertyName("around")]
+    public string? Around { get; set; }
+
+    [JsonPropertyName("rows")]
+    public int? Rows { get; set; }
+
+    [JsonPropertyName("columns")]
+    public int? Columns { get; set; }
+}
+
+public class ComputerUseZoomOutParameters
+{
+}
+
+public class ComputerUseScreenshotParameters
+{
+    [JsonPropertyName("region")]
+    public string? Region { get; set; }
+}
+
+public class ComputerUseClickParameters
+{
+    [JsonPropertyName("label")]
+    public string? Label { get; set; }
+
+    [JsonPropertyName("button")]
+    public string? Button { get; set; }
+
+    [JsonPropertyName("count")]
+    public int? Count { get; set; }
+}
+
+public class ComputerUseMoveParameters
+{
+    [JsonPropertyName("label")]
+    public string? Label { get; set; }
+}
+
+public class ComputerUseDragParameters
+{
+    [JsonPropertyName("from")]
+    public string? From { get; set; }
+
+    [JsonPropertyName("to")]
+    public string? To { get; set; }
+
+    [JsonPropertyName("button")]
+    public string? Button { get; set; }
+}
+
+public class ComputerUseScrollParameters
+{
+    /// <summary>Where to scroll. Defaults to the centre of the current view.</summary>
+    [JsonPropertyName("label")]
+    public string? Label { get; set; }
+
+    [JsonPropertyName("direction")]
+    public string? Direction { get; set; }
+
+    /// <summary>Wheel notches. One notch is what a physical wheel click sends.</summary>
+    [JsonPropertyName("amount")]
+    public int? Amount { get; set; }
+}
+
+public class ComputerUseTypeParameters
+{
+    [JsonPropertyName("text")]
+    public string? Text { get; set; }
+}
+
+public class ComputerUseKeyParameters
+{
+    [JsonPropertyName("keys")]
+    public string? Keys { get; set; }
+}

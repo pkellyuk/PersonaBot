@@ -129,6 +129,19 @@ public partial class ChatMessage : ObservableObject
 
     public bool HasAttachments => Attachments.Count > 0;
 
+    /// <summary>
+    /// Renders the attachments as full-width images instead of 32px chips.
+    ///
+    /// Set for tool-produced imagery — a computer-use grid view is only useful if
+    /// the operator can actually read the labels on it, which a chip thumbnail does
+    /// not allow.
+    /// </summary>
+    public bool ShowsInlineImages { get; private set; }
+
+    public bool HasInlineImages => ShowsInlineImages && Attachments.Count > 0;
+
+    public bool HasAttachmentChips => !ShowsInlineImages && Attachments.Count > 0;
+
     public bool HasToolEntries => _toolEntries.Count > 0;
     public bool HasLinks => _links.Count > 0;
 
@@ -635,6 +648,38 @@ public partial class ChatMessage : ObservableObject
             Kind = ChatMessageKind.Tool,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
         };
+        message.RefreshThemeColors();
+        return message;
+    }
+
+    /// <summary>
+    /// An image a tool produced, shown inline.
+    ///
+    /// Local-only in the same sense as <see cref="LocalRecord"/>: the model receives
+    /// the image through its own synthetic user message in the conversation context,
+    /// so adding this to the UI collection must not add anything to that context.
+    /// </summary>
+    public static ChatMessage ToolImageMessage(string toolName, IReadOnlyList<ChatAttachmentViewModel>? attachments)
+    {
+        if (string.IsNullOrWhiteSpace(toolName))
+        {
+            throw new ArgumentException("Tool name is required.", nameof(toolName));
+        }
+
+        var message = new ChatMessage
+        {
+            Role = UiText.ToolRole,
+            Content = toolName,
+            Kind = ChatMessageKind.Tool,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+            ShowsInlineImages = true
+        };
+
+        if (attachments is { Count: > 0 })
+        {
+            message.Attachments.AddRange(attachments);
+        }
+
         message.RefreshThemeColors();
         return message;
     }

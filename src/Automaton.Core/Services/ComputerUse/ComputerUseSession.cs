@@ -152,6 +152,7 @@ public sealed class ComputerUseSession : IDisposable
         Monitors = _capture.GetMonitors();
 
         StartWatchdog();
+        ComputerUseViewFeed.PublishSessionStarted(reason);
 
         AutomatonDebug.Log($"ComputerUseSession.Begin: Exit - control granted over {Monitors.Count} monitor(s), desktop={DesktopBounds}, kill chord={KillChordDescription}, idle timeout={IdleTimeout.TotalMinutes:0.#} min");
         return Monitors;
@@ -174,6 +175,7 @@ public sealed class ComputerUseSession : IDisposable
         ViewIsStale = false;
 
         StopWatchdog();
+        ComputerUseViewFeed.PublishSessionEnded(EndedReason);
 
         AutomatonDebug.Log($"ComputerUseSession.End: Exit - control released ({EndedReason})");
     }
@@ -216,6 +218,8 @@ public sealed class ComputerUseSession : IDisposable
         {
             _visited.Add(clamped);
         }
+
+        PublishView(view, pushZoom ? "grid" : "re-grid");
 
         AutomatonDebug.Log($"ComputerUseSession.Grid: Exit - region={clamped}, depth={ZoomDepth}, pitch={view.ScreenPitchX:0.#}x{view.ScreenPitchY:0.#}px, {view.Labels.Count} labels, visitedBefore={TimesVisited(clamped) - 1}");
         return view;
@@ -275,6 +279,8 @@ public sealed class ComputerUseSession : IDisposable
         // where they cover nothing interesting.
         var view = _renderer.Render(bitmap, clamped, 1, 1);
         Touch();
+
+        PublishView(view, "screenshot");
 
         AutomatonDebug.Log($"ComputerUseSession.Screenshot: Exit - region={clamped}, {view.ImageBytes.Length} bytes");
         return (view.ImageBytes, view.MediaType, clamped);
@@ -608,6 +614,35 @@ public sealed class ComputerUseSession : IDisposable
     private void Touch()
     {
         LastActivityUtc = DateTimeOffset.UtcNow;
+    }
+
+    /// <summary>
+    /// Hands a rendered view to anything watching the descent.
+    ///
+    /// Fire-and-forget by design: the descent must not slow down, fail, or behave
+    /// differently because a window is or is not open.
+    /// </summary>
+    private void PublishView(GridView view, string kind)
+    {
+        if (view is null)
+        {
+            return;
+        }
+
+        ComputerUseViewFeed.PublishView(new ComputerUseViewEventArgs
+        {
+            Kind = kind,
+            ImageBytes = view.ImageBytes,
+            MediaType = view.MediaType,
+            Region = view.Region,
+            Rows = view.Rows,
+            Columns = view.Columns,
+            Magnification = view.Magnification,
+            ScreenPitchX = view.ScreenPitchX,
+            ScreenPitchY = view.ScreenPitchY,
+            ZoomDepth = ZoomDepth,
+            Where = GridOverlayRenderer.DescribePosition(view.Region, DesktopBounds)
+        });
     }
 
     private void StartWatchdog()

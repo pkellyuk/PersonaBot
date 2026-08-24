@@ -1,0 +1,147 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Automaton.UI.ViewModels"
+        x:Class="Automaton.UI.Views.ComputerUseViewerWindow"
+        x:DataType="vm:ComputerUseViewerViewModel"
+        Title="Computer Use — what the model sees"
+        Width="1180"
+        Height="760"
+        MinWidth="720"
+        MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDialogBrush}">
+
+    <Grid RowDefinitions="Auto,*,Auto" Margin="12">
+
+        <!-- Status strip: what the session is doing, and how to stop it. -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12,8"
+                Margin="0,0,0,10">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <Border Grid.Column="0"
+                        Width="10" Height="10"
+                        CornerRadius="5"
+                        VerticalAlignment="Center"
+                        Margin="0,0,10,0"
+                        Background="{StaticResource AccentPrimaryBrush}"
+                        IsVisible="{Binding IsSessionActive}"/>
+                <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Text="{Binding StatusText}"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Text="{Binding KillChordText}"
+                               FontSize="11"
+                               Opacity="0.75"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <CheckBox Content="Follow latest"
+                              IsChecked="{Binding FollowLatest}"
+                              Foreground="{StaticResource TextSecondaryBrush}"
+                              ToolTip.Tip="Jump to each new view as the model receives it"/>
+                    <Button Content="Clear"
+                            Command="{Binding ClearCommand}"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Steps on the left, the selected view large on the right. -->
+        <Grid Grid.Row="1" ColumnDefinitions="300,*">
+
+            <Border Grid.Column="0"
+                    Background="{StaticResource BgSecondaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="4"
+                    Margin="0,0,10,0">
+                <Grid RowDefinitions="*,Auto">
+                    <ListBox Grid.Row="0"
+                             ItemsSource="{Binding Steps}"
+                             SelectedItem="{Binding SelectedStep}"
+                             Background="Transparent">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ComputerUseStepViewModel">
+                                <StackPanel Spacing="1" Margin="2,4">
+                                    <TextBlock Text="{Binding Headline}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="{Binding Detail}"
+                                               FontSize="10"
+                                               Opacity="0.8"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    <TextBlock Text="{Binding Position}"
+                                               FontSize="10"
+                                               Opacity="0.6"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Grid.Row="0"
+                               Text="No views yet. They appear here as the assistant looks at the screen."
+                               FontSize="12"
+                               Margin="12"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center"
+                               HorizontalAlignment="Center"
+                               Opacity="0.6"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               IsVisible="{Binding !HasSteps}"/>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="1"
+                    Background="{StaticResource BgSecondaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Auto">
+                    <Image Source="{Binding SelectedStep.Image}"
+                           Stretch="Uniform"
+                           StretchDirection="DownOnly"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"/>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- Exact numbers for the selected view, for checking a click against a label. -->
+        <Border Grid.Row="2"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12,8"
+                Margin="0,10,0,0"
+                IsVisible="{Binding SelectedStep, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <StackPanel Orientation="Horizontal" Spacing="18">
+                <TextBlock Text="{Binding SelectedStep.RegionText, StringFormat='region {0}'}"
+                           FontSize="11"
+                           FontFamily="Consolas"
+                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                <TextBlock Text="{Binding SelectedStep.Detail}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                <TextBlock Text="{Binding SelectedStep.SizeText}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                <TextBlock Text="{Binding SelectedStep.TimeText}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextSecondaryBrush}"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

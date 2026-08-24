@@ -98,6 +98,13 @@ public partial class App : Application
             
             desktop.MainWindow = mainWindow;
 
+            // The computer-use viewer opens itself the moment the model takes control,
+            // so the operator sees what is happening on their machine without having to
+            // know a window exists. Resolved lazily so it always owns the live main
+            // window rather than a captured one.
+            Automaton.UI.Views.ComputerUseViewerWindow.AutoOpenOnSessionStart(
+                () => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow);
+
             desktop.Exit += (_, _) =>
             {
                 try

@@ -82,6 +82,18 @@ internal static class ComputerUseToolSupport
             return $"{precision}. The screen has changed since this view was captured — call cu_grid again before clicking, because the labels may no longer be over the same things.";
         }
 
+        // Below about 40 screen pixels the markers are already finer than any
+        // clickable thing in a normal desktop UI. If the target still is not visible
+        // at that point, the problem is that the descent is in the wrong place, and
+        // zooming further only wastes round trips — which is exactly the loop the
+        // first live run got stuck in.
+        if (view.ScreenPitchX < 40 && view.ScreenPitchY < 40)
+        {
+            return
+                $"{precision}. This is already finer than any normal button or icon. " +
+                "If your target is not visible in this view, you are in the wrong part of the screen: zoom out and re-aim rather than zooming further in.";
+        }
+
         return $"{precision}. If no marker is clearly on top of the target, call cu_grid with around=<nearest label> to zoom in; otherwise cu_click it.";
     }
 

@@ -33,7 +33,13 @@ public sealed class ComputerUseSession : IDisposable
 
     public const string KillChordDescription = "Ctrl+Alt+Shift+F12";
 
-    private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// Generous because of what actually drives this: a local vision model on a 4K
+    /// screenshot takes one to two minutes per round trip, so a five-minute idle
+    /// window expired mid-descent and revoked control from a model that was working
+    /// normally. This measures abandonment, not thinking time.
+    /// </summary>
+    private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromMinutes(20);
     private static readonly TimeSpan WatchdogInterval = TimeSpan.FromMilliseconds(100);
 
     private readonly DesktopCaptureService _capture;

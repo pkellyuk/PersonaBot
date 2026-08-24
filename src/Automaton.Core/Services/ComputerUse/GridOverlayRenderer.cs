@@ -18,8 +18,16 @@ namespace Automaton.Core.Services.ComputerUse;
 [SupportedOSPlatform("windows")]
 public sealed class GridOverlayRenderer
 {
-    /// <summary>Long edge of the rendered image, in pixels.</summary>
-    public const int DefaultTargetLongEdge = 1280;
+    /// <summary>
+    /// Long edge of the rendered image, in pixels.
+    ///
+    /// 1536 rather than 1280 because of what the first view has to do on a 4K
+    /// display: at 1280 the whole desktop renders at 1/3 scale, which puts a 40px
+    /// taskbar icon at 13px — below the effective patch size of the vision model, so
+    /// it cannot be identified at all. 1536 does not fix that on its own (see
+    /// <see cref="DescribeResolvableDetail"/>), but it is the cheapest part of the fix.
+    /// </summary>
+    public const int DefaultTargetLongEdge = 1536;
 
     public const int DefaultRows = 3;
     public const int DefaultColumns = 4;
@@ -187,7 +195,39 @@ public sealed class GridOverlayRenderer
             $"{where}Grid {view.Rows}x{view.Columns} cells, {view.Labels.Count} labelled intersections from {first} (top-left) to {last} (bottom-right). " +
             $"Rows are letters top to bottom, columns are numbers left to right. " +
             $"Magnification {view.Magnification:0.##}x; adjacent labels are {view.ScreenPitchX:0} x {view.ScreenPitchY:0} screen pixels apart. " +
+            $"{DescribeResolvableDetail(view)}" +
             $"Pick the label whose marker sits nearest the target, then zoom to it if the marker is not clearly on top of it.";
+    }
+
+    /// <summary>
+    /// Warns when the view is too shrunken to identify small things in.
+    ///
+    /// This is the failure that sank the first live descent. On a 4K desktop the
+    /// whole-screen view is drawn at about a third scale, which renders a taskbar
+    /// icon at ~13 image pixels — too few for the model to actually read. It did not
+    /// know that, so instead of zooming to look properly it answered from prior
+    /// knowledge, put the Windows 11 centred Start button at the far left where
+    /// Windows 10 keeps it, and then spent a dozen round trips zooming into empty
+    /// taskbar.
+    ///
+    /// Telling it the floor turns "I think I see it" into "I cannot see this yet".
+    /// </summary>
+    public static string DescribeResolvableDetail(GridView view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+
+        if (view.Magnification >= 0.9)
+        {
+            return string.Empty;
+        }
+
+        // Below roughly 24 rendered pixels an icon is a smudge. Converted back to
+        // screen pixels, that is the smallest thing worth trusting in this view.
+        var floor = (int)Math.Ceiling(24 / view.Magnification);
+
+        return
+            $"CAUTION: this view is shrunk to {view.Magnification:0.##}x, so anything smaller than about {floor} screen pixels — icons, small buttons, individual toolbar items — is NOT identifiable here and you must not guess at it from memory of how such an application usually looks. " +
+            $"Zoom into the area you believe it is in and identify it there. ";
     }
 
     /// <summary>

@@ -874,15 +874,49 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Points the Director at <paramref name="port"/> and saves that, so the endpoint
-    /// survives a restart and a Director built later in this session reads the new value.
+    /// The value of an <c>--api-key</c> in the inference server's extra arguments, or an
+    /// empty string when it was started without one.
+    ///
+    /// A server started with a key rejects every request that does not carry it, so this
+    /// has to travel with the port when the Director is pointed at that server.
+    /// </summary>
+    private static string ReadApiKey(string? extraArgs)
+    {
+        if (string.IsNullOrWhiteSpace(extraArgs))
+        {
+            return string.Empty;
+        }
+
+        var tokens = LlamaCommandBuilder.SplitArgs(extraArgs);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+
+            if (token.StartsWith("--api-key=", StringComparison.OrdinalIgnoreCase))
+            {
+                return token["--api-key=".Length..];
+            }
+
+            if (string.Equals(token, "--api-key", StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Count)
+            {
+                return tokens[i + 1];
+            }
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Points the Director at <paramref name="port"/>, with the key that port demands, and
+    /// saves that - so the endpoint survives a restart and a Director built later in this
+    /// session reads the new value.
     ///
     /// A Director conversation already built keeps the endpoint it was constructed with,
     /// which is why the change is logged rather than applied silently.
     /// </summary>
-    private void PointDirectorAtPort(int port)
+    private void PointDirectorAtPort(int port, string apiKey)
     {
-        AutomatonDebug.LogInfo($"ModelLaunchViewModel.PointDirectorAtPort: Entry - port={port}");
+        AutomatonDebug.LogInfo($"ModelLaunchViewModel.PointDirectorAtPort: Entry - port={port}, apiKey={(string.IsNullOrEmpty(apiKey) ? "none" : "set")}");
 
         if (port <= 0)
         {
@@ -898,24 +932,30 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
 
         var director = _appConfig.Director ??= new DirectorConfig();
         var baseUrl = $"http://127.0.0.1:{port}/v1";
-        if (string.Equals(director.BaseUrl, baseUrl, StringComparison.OrdinalIgnoreCase))
+        var key = apiKey ?? string.Empty;
+
+        if (string.Equals(director.BaseUrl, baseUrl, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(director.ApiKey ?? string.Empty, key, StringComparison.Ordinal))
         {
             AutomatonDebug.LogInfo($"ModelLaunchViewModel.PointDirectorAtPort: Exiting - already {baseUrl}");
             return;
         }
 
-        var previous = director.BaseUrl;
+        var previousUrl = director.BaseUrl;
+        var previousKey = director.ApiKey ?? string.Empty;
         director.BaseUrl = baseUrl;
+        director.ApiKey = key;
 
         try
         {
             _appConfigService.SaveConfig(_appConfig);
-            Log($"The Director now talks to {baseUrl} (was {previous}). A Director conversation already open keeps the old endpoint until the app is restarted.");
-            AutomatonDebug.LogInfo($"ModelLaunchViewModel.PointDirectorAtPort: Exit - baseUrl={baseUrl}, previous={previous}");
+            Log($"The Director now talks to {baseUrl} (was {previousUrl}){(string.IsNullOrEmpty(key) ? " with no API key" : " with the server's API key")}. A Director conversation already open keeps the old endpoint until the app is restarted.");
+            AutomatonDebug.LogInfo($"ModelLaunchViewModel.PointDirectorAtPort: Exit - baseUrl={baseUrl}, previous={previousUrl}");
         }
         catch (Exception ex)
         {
-            director.BaseUrl = previous;
+            director.BaseUrl = previousUrl;
+            director.ApiKey = previousKey;
             AutomatonDebug.LogError($"ModelLaunchViewModel.PointDirectorAtPort: {ex.GetType().Name}: {ex.Message}");
             Log($"The Director endpoint could not be saved: {ex.Message}");
         }
@@ -951,7 +991,10 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        PointDirectorAtPort(_config.Port);
+        // The shared server may hold an --api-key and, unlike the Director's own server,
+        // has thinking left on. The key travels with the port here; the thinking is turned
+        // off per request by the Director's own request parameters.
+        PointDirectorAtPort(_config.Port, ReadApiKey(_config.ExtraArgs));
         Log($"The Director shares the inference server on port {_config.Port}; no second copy of the model is loaded.");
 
         AutomatonDebug.LogInfo($"ModelLaunchViewModel.ShareInferenceServerWithDirector: Exit - sharing port {_config.Port}");
@@ -1032,8 +1075,9 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
             if (ready)
             {
                 // Undoes a previous share: the Director has its own server again, so the
-                // endpoint has to come back off the inference port.
-                PointDirectorAtPort(_config.DirectorPort);
+                // endpoint comes back off the inference port - and its key with it, since
+                // the Director's server is started without --api-key.
+                PointDirectorAtPort(_config.DirectorPort, string.Empty);
             }
 
             AutomatonDebug.LogInfo($"ModelLaunchViewModel.StartDirector: Exit - ready={ready}, port={_config.DirectorPort}");

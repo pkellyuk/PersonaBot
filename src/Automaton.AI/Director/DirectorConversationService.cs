@@ -129,8 +129,16 @@ public sealed class DirectorConversationService
         {
             Type = "openai-compatible",
             BaseUrl = _directorConfig.BaseUrl,
+
+            // Empty for its own server, which is started without --api-key; set when the
+            // Director shares a server that was started with one.
+            ApiKey = string.IsNullOrWhiteSpace(_directorConfig.ApiKey) ? null : _directorConfig.ApiKey,
             DefaultModel = _directorConfig.Model,
             MaxContextTokens = _directorConfig.ContextLimitTokens,
+
+            // Thinking off per request. Its own server has the equivalent flags, but a
+            // shared chat server does not, and a thinking Director never gets to speaking.
+            RequestParameters = _directorConfig.RequestParameters ?? DirectorConfig.DefaultRequestParameters(),
             Enabled = true
         };
         _llmConfig = new LlmConfig
@@ -189,7 +197,11 @@ public sealed class DirectorConversationService
             // already contains orchestration tools only.
             filterToolSchemas: FilterDirectorToolSchemas);
 
-        AutomatonDebug.Log($"DirectorConversationService: Constructor exit - provider={_directorConfig.BaseUrl}, model={_directorConfig.Model}, voiceFilter={_directorConfig.VoiceFilterEnabled}");
+        AutomatonDebug.Log(
+            $"DirectorConversationService: Constructor exit - provider={_directorConfig.BaseUrl}, model={_directorConfig.Model}, " +
+            $"apiKey={(string.IsNullOrWhiteSpace(_directorConfig.ApiKey) ? "none" : "set")}, " +
+            $"requestParameters=[{string.Join(", ", providerConfig.RequestParameters.Select(parameter => $"{parameter.Key}={parameter.Value}"))}], " +
+            $"voiceFilter={_directorConfig.VoiceFilterEnabled}");
     }
 
     /// <summary>

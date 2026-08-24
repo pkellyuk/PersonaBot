@@ -1,4 +1,5 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Automaton.Core.Models;
 
@@ -47,6 +48,38 @@ public class DirectorConfig
 {
     [JsonPropertyName("baseUrl")]
     public string BaseUrl { get; set; } = "http://127.0.0.1:8082/v1";
+
+    /// <summary>
+    /// Sent as the bearer token to <see cref="BaseUrl"/>. Empty for the Director's own
+    /// llama-server, which is started without <c>--api-key</c>; filled in when the Director
+    /// is pointed at a server that was started with one.
+    /// </summary>
+    [JsonPropertyName("apiKey")]
+    public string ApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Extra fields merged into every Director chat request.
+    ///
+    /// The defaults turn thinking off per request, which is what its own llama-server does
+    /// with command-line flags, and what a server started for ordinary chat does not: the
+    /// Director speaks its replies aloud, where a reasoning trace is neither useful nor
+    /// short. llama-server reads <c>reasoning_effort: "none"</c> as "no thinking, and
+    /// discard the reasoning_effort the server was started with", so sharing a chat server
+    /// does not leave the Director thinking.
+    /// </summary>
+    [JsonPropertyName("requestParameters")]
+    public Dictionary<string, JsonElement> RequestParameters { get; set; } = DefaultRequestParameters();
+
+    /// <summary>
+    /// The thinking-off request fields, built fresh so no two configs share one instance.
+    /// </summary>
+    public static Dictionary<string, JsonElement> DefaultRequestParameters() => new()
+    {
+        ["reasoning_effort"] = JsonSerializer.SerializeToElement("none"),
+        ["chat_template_kwargs"] = JsonSerializer.SerializeToElement(
+            new Dictionary<string, bool> { ["enable_thinking"] = false }),
+        ["reasoning_budget_tokens"] = JsonSerializer.SerializeToElement(0)
+    };
 
     [JsonPropertyName("model")]
     public string Model { get; set; } = "Qwen3.5-4B-UD-Q4_K_XL.gguf";

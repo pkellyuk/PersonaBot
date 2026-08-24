@@ -756,9 +756,15 @@ public partial class MainWindowViewModel
 
             // A null path means the default location; the settings service is handed over
             // so the section can remember a location the user picks.
+            //
+            // The application config goes with it so the Launch tab can move the Director's
+            // endpoint when the voice model turns out to be the inference model - the same
+            // weights are served once, not twice.
             ModelStudioViewModel = new ModelStudioViewModel(
                 _settingsService?.LoadSettings().ModelConfigPath,
-                _settingsService);
+                _settingsService,
+                _serviceProvider?.GetService<AppConfig>(),
+                _serviceProvider?.GetService<IConfigService>());
 
             // The scan walks the whole model root, so it runs off the UI thread and the
             // section appears immediately showing "Scanning...".

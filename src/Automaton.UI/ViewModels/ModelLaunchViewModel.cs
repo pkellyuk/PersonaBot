@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Automaton.Core.ModelStudio;
+using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.UI.Services;
 using Avalonia.Threading;
@@ -28,6 +29,14 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
 {
     private readonly ModelStudioConfigService _configService;
     private readonly ModelStudioConfig _config;
+
+    /// <summary>
+    /// The application's config, holding the Director's endpoint. Null when the Launch tab
+    /// is built outside the running app, in which case the endpoint is left alone and the
+    /// reason is logged rather than silently skipped.
+    /// </summary>
+    private readonly AppConfig? _appConfig;
+    private readonly IConfigService? _appConfigService;
     private readonly ModelScanner _scanner = new();
     private readonly LlamaCommandBuilder _commandBuilder;
 
@@ -84,12 +93,21 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string whisperModel = string.Empty;
     [ObservableProperty] private string whisperVadModel = string.Empty;
 
-    public ModelLaunchViewModel(ModelStudioConfigService configService, ModelStudioConfig config)
+    public ModelLaunchViewModel(
+        ModelStudioConfigService configService,
+        ModelStudioConfig config,
+        AppConfig? appConfig = null,
+        IConfigService? appConfigService = null)
     {
         AutomatonDebug.LogInfo("ModelLaunchViewModel: Constructor entry");
 
         _configService = configService ?? throw new ArgumentNullException(nameof(configService));
         _config = config ?? throw new ArgumentNullException(nameof(config));
+
+        // Both or neither: pointing the Director somewhere without being able to save it
+        // would last only until the next start, which is worse than not moving it.
+        _appConfig = appConfigService == null ? null : appConfig;
+        _appConfigService = appConfig == null ? null : appConfigService;
         _config.ModelLaunchConfigs ??= [];
         _commandBuilder = new LlamaCommandBuilder(_scanner);
 
@@ -297,7 +315,9 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
             {
                 ClearRole(item, voice: true);
                 _config.DirectorModel = item.PrimaryPath;
-                Log($"Voice model: {item.Display}. Restart the voice services to pick it up.");
+                Log(item.IsInference
+                    ? $"Voice model: {item.Display}. This is also the Infer model, so the Director will share the inference server on port {_config.Port} rather than load a second copy. Restart the voice services to pick it up."
+                    : $"Voice model: {item.Display}. Restart the voice services to pick it up.");
             }
             else
             {
@@ -322,7 +342,9 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
             {
                 ClearRole(item, voice: false);
                 _config.LastModelKey = item.Key;
-                Log($"Inference model: {item.Display}.");
+                Log(item.IsVoice
+                    ? $"Inference model: {item.Display}. This is also the Voice model, so the Director will share this server on port {_config.Port} rather than load a second copy. Restart the voice services to pick it up."
+                    : $"Inference model: {item.Display}.");
             }
             else
             {
@@ -659,10 +681,14 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         SaveSettings();
 
         var whisperReady = StartWhisper();
+        var shared = VoiceSharesInferenceModel();
         var directorReady = StartDirector();
+        var directorPort = shared ? _config.Port : _config.DirectorPort;
 
         VoiceStatusText = whisperReady && directorReady
-            ? $"Whisper {_config.WhisperPort} and Director {_config.DirectorPort} ready"
+            ? shared
+                ? $"Whisper {_config.WhisperPort}; Director shares the inference server on {directorPort}"
+                : $"Whisper {_config.WhisperPort} and Director {directorPort} ready"
             : "Voice startup incomplete — see the log";
 
         AutomatonDebug.LogInfo($"ModelLaunchViewModel.StartVoiceServices: Exit - whisper={whisperReady}, director={directorReady}");
@@ -805,8 +831,144 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    /// <summary>
+    /// True when the model ticked Voice is the very same file as the model ticked Infer.
+    ///
+    /// Compared by path rather than by row, because the Voice role is stored as a path and
+    /// the Infer role as a key, and a rescan replaces every row object.
+    /// </summary>
+    private bool VoiceSharesInferenceModel()
+    {
+        var directorModel = (_config.DirectorModel ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(directorModel))
+        {
+            return false;
+        }
+
+        var inference = Models.FirstOrDefault(model => model.IsInference);
+        if (inference == null)
+        {
+            return false;
+        }
+
+        var inferenceModel = (inference.PrimaryPath ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(inferenceModel))
+        {
+            return false;
+        }
+
+        try
+        {
+            return string.Equals(
+                Path.GetFullPath(inferenceModel),
+                Path.GetFullPath(directorModel),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            // A path the file system rejects cannot be the same file as anything, so the
+            // two roles are treated as distinct rather than the start being abandoned.
+            AutomatonDebug.LogWarning($"ModelLaunchViewModel.VoiceSharesInferenceModel: {ex.GetType().Name}: {ex.Message}");
+            return string.Equals(inferenceModel, directorModel, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
+    /// Points the Director at <paramref name="port"/> and saves that, so the endpoint
+    /// survives a restart and a Director built later in this session reads the new value.
+    ///
+    /// A Director conversation already built keeps the endpoint it was constructed with,
+    /// which is why the change is logged rather than applied silently.
+    /// </summary>
+    private void PointDirectorAtPort(int port)
+    {
+        AutomatonDebug.LogInfo($"ModelLaunchViewModel.PointDirectorAtPort: Entry - port={port}");
+
+        if (port <= 0)
+        {
+            AutomatonDebug.LogWarning($"ModelLaunchViewModel.PointDirectorAtPort: Exiting - port {port} is not usable");
+            return;
+        }
+
+        if (_appConfig == null || _appConfigService == null)
+        {
+            AutomatonDebug.LogInfo("ModelLaunchViewModel.PointDirectorAtPort: Exiting - no application config was supplied");
+            return;
+        }
+
+        var director = _appConfig.Director ??= new DirectorConfig();
+        var baseUrl = $"http://127.0.0.1:{port}/v1";
+        if (string.Equals(director.BaseUrl, baseUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            AutomatonDebug.LogInfo($"ModelLaunchViewModel.PointDirectorAtPort: Exiting - already {baseUrl}");
+            return;
+        }
+
+        var previous = director.BaseUrl;
+        director.BaseUrl = baseUrl;
+
+        try
+        {
+            _appConfigService.SaveConfig(_appConfig);
+            Log($"The Director now talks to {baseUrl} (was {previous}). A Director conversation already open keeps the old endpoint until the app is restarted.");
+            AutomatonDebug.LogInfo($"ModelLaunchViewModel.PointDirectorAtPort: Exit - baseUrl={baseUrl}, previous={previous}");
+        }
+        catch (Exception ex)
+        {
+            director.BaseUrl = previous;
+            AutomatonDebug.LogError($"ModelLaunchViewModel.PointDirectorAtPort: {ex.GetType().Name}: {ex.Message}");
+            Log($"The Director endpoint could not be saved: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Serves the Director from the inference server instead of loading the same weights a
+    /// second time. Called only when the two roles hold the same file.
+    /// </summary>
+    private bool ShareInferenceServerWithDirector()
+    {
+        AutomatonDebug.LogInfo("ModelLaunchViewModel.ShareInferenceServerWithDirector: Entry");
+
+        // A Director server left over from a previous, unshared choice is a second copy of
+        // the same weights in VRAM, so it goes.
+        if (_directorLauncher.IsRunning)
+        {
+            Log("Voice and Infer are the same model, so the separate Director server is being stopped.");
+            _directorLauncher.Stop();
+        }
+
+        if (!_launcher.IsRunning && !LlamaServerLauncher.IsPortInUse(_config.Port))
+        {
+            Log("Voice and Infer are the same model, so the inference server is being started to serve both.");
+            StartServer();
+        }
+
+        var serving = _launcher.IsRunning || LlamaServerLauncher.IsPortInUse(_config.Port);
+        if (!serving)
+        {
+            Log($"The Director has no server: Voice and Infer are the same model, but nothing is serving port {_config.Port}. Start the model server first.");
+            AutomatonDebug.LogWarning("ModelLaunchViewModel.ShareInferenceServerWithDirector: Exit - nothing serving the inference port");
+            return false;
+        }
+
+        PointDirectorAtPort(_config.Port);
+        Log($"The Director shares the inference server on port {_config.Port}; no second copy of the model is loaded.");
+
+        AutomatonDebug.LogInfo($"ModelLaunchViewModel.ShareInferenceServerWithDirector: Exit - sharing port {_config.Port}");
+        return true;
+    }
+
     private bool StartDirector()
     {
+        AutomatonDebug.LogInfo("ModelLaunchViewModel.StartDirector: Entry");
+
+        // The whole point: one model file, one loaded copy. The Director is served by the
+        // inference server rather than by a second llama-server holding the same weights.
+        if (VoiceSharesInferenceModel())
+        {
+            return ShareInferenceServerWithDirector();
+        }
+
         if (_directorLauncher.IsRunning)
         {
             Log("The Director model is already running from here.");
@@ -866,7 +1028,16 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
                 Log($"The Director model was not started: port {_config.DirectorPort} is already serving, or another instance owns it.");
             }
 
-            return started || LlamaServerLauncher.IsPortInUse(_config.DirectorPort);
+            var ready = started || LlamaServerLauncher.IsPortInUse(_config.DirectorPort);
+            if (ready)
+            {
+                // Undoes a previous share: the Director has its own server again, so the
+                // endpoint has to come back off the inference port.
+                PointDirectorAtPort(_config.DirectorPort);
+            }
+
+            AutomatonDebug.LogInfo($"ModelLaunchViewModel.StartDirector: Exit - ready={ready}, port={_config.DirectorPort}");
+            return ready;
         }
         catch (Exception ex)
         {

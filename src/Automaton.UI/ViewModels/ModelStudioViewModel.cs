@@ -1,4 +1,5 @@
 using Automaton.Core.ModelStudio;
+using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.UI.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -30,7 +31,17 @@ public sealed partial class ModelStudioViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int selectedTabIndex;
 
-    public ModelStudioViewModel(string? configPath = null, SettingsService? settingsService = null)
+    /// <param name="appConfig">
+    /// The application's own config, so the Launch tab can point the Director at whichever
+    /// server actually holds its model. Null outside the running app, where there is no
+    /// Director to point anywhere.
+    /// </param>
+    /// <param name="appConfigService">Where a change to <paramref name="appConfig"/> is persisted.</param>
+    public ModelStudioViewModel(
+        string? configPath = null,
+        SettingsService? settingsService = null,
+        AppConfig? appConfig = null,
+        IConfigService? appConfigService = null)
     {
         AutomatonDebug.LogInfo("ModelStudioViewModel: Constructor entry");
 
@@ -38,7 +49,7 @@ public sealed partial class ModelStudioViewModel : ObservableObject, IDisposable
         _configService = new ModelStudioConfigService(configPath);
         _config = _configService.Load();
 
-        Launch = new ModelLaunchViewModel(_configService, _config);
+        Launch = new ModelLaunchViewModel(_configService, _config, appConfig, appConfigService);
         Download = new ModelDownloadViewModel(_configService, _config, Launch);
 
         AutomatonDebug.LogInfo($"ModelStudioViewModel: Constructor exit - config {_configService.ConfigPath}");

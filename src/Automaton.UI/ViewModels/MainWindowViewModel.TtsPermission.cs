@@ -33,10 +33,25 @@ public partial class MainWindowViewModel
     private async Task RequestPermissionAsync(PermissionRequest request)
     {
         AutomatonDebug.Log($"[MainWindowViewModel] RequestPermissionAsync entered: permission={request.Permission}, fullMode={_fullPermissionMode}");
-        if (_fullPermissionMode)
+
+        // Desktop control is never auto-approved, full permission mode included.
+        //
+        // Full mode exists to stop a prompt appearing for every file edit and shell
+        // command, where the cost of a wrong answer is bounded and visible in the
+        // transcript. Taking the physical mouse and keyboard is a different kind of
+        // act: it happens on the operator's screen, in whatever application happens to
+        // be in front, and silently. That always gets asked for.
+        var alwaysAsk = string.Equals(request.Permission, "computer_use", StringComparison.Ordinal);
+
+        if (_fullPermissionMode && !alwaysAsk)
         {
             AutomatonDebug.Log($"[MainWindowViewModel] Auto-allowing permission due to FULL mode: {request.Permission}");
             return;
+        }
+
+        if (_fullPermissionMode && alwaysAsk)
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] FULL mode is on but {request.Permission} is exempt - prompting anyway");
         }
 
         var title = $"Permission Request: {request.Permission}";

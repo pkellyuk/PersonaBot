@@ -50,7 +50,26 @@ public sealed class GridOverlayRenderer
     /// </summary>
     public const int MaxAxisDivisions = 12;
 
-    private const long JpegQuality = 92L;
+    /// <summary>
+    /// Byte cap for one encoded view.
+    ///
+    /// Chosen from the other end of the wire. Base64 inflates by 4/3, two views are
+    /// retained at a time, and nginx defaults <c>client_max_body_size</c> to 1MB — so
+    /// two views at the old fixed quality 92 came to 771KB of base64 on a busy
+    /// desktop and, with tool schemas and history on top, the request was rejected
+    /// outright. 180KB each keeps the pair near 480KB with room for the conversation.
+    /// </summary>
+    public const int MaxEncodedBytes = 180 * 1024;
+
+    /// <summary>
+    /// Quality ladder, tried in order until the view fits <see cref="MaxEncodedBytes"/>.
+    ///
+    /// A fixed quality cannot work: how well a screenshot compresses depends entirely
+    /// on what is on screen, so any single setting is either wasteful on an empty
+    /// desktop or over budget on a busy one. Stepping down until it fits is the only
+    /// thing that holds regardless of content.
+    /// </summary>
+    private static readonly long[] JpegQualityLadder = { 92L, 85L, 80L, 72L, 65L, 55L };
 
     private static readonly Color GridLineColor = Color.FromArgb(150, 0, 255, 102);
     private static readonly Color ChipFillColor = Color.FromArgb(205, 0, 58, 24);
@@ -189,12 +208,33 @@ public sealed class GridOverlayRenderer
             return stream.ToArray();
         }
 
-        using var parameters = new EncoderParameters(1);
-        using var qualityParameter = new EncoderParameter(Encoder.Quality, JpegQuality);
-        parameters.Param[0] = qualityParameter;
+        byte[]? encoded = null;
 
-        canvas.Save(stream, jpegCodec, parameters);
-        return stream.ToArray();
+        foreach (var quality in JpegQualityLadder)
+        {
+            stream.SetLength(0);
+
+            using var parameters = new EncoderParameters(1);
+            using var qualityParameter = new EncoderParameter(Encoder.Quality, quality);
+            parameters.Param[0] = qualityParameter;
+
+            canvas.Save(stream, jpegCodec, parameters);
+            encoded = stream.ToArray();
+
+            if (encoded.Length <= MaxEncodedBytes)
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] Encode: quality {quality} gives {encoded.Length / 1024}KB, within the {MaxEncodedBytes / 1024}KB budget");
+                return encoded;
+            }
+
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] Encode: quality {quality} gives {encoded.Length / 1024}KB, over the {MaxEncodedBytes / 1024}KB budget, stepping down");
+        }
+
+        // Even the bottom of the ladder can be over budget for a very large or very
+        // detailed view. Send it rather than fail: an oversized request is a clear
+        // error the caller can act on, where no image at all is a silent blind spot.
+        AutomatonDebug.LogWarning($"[GridOverlayRenderer] Encode: {encoded!.Length / 1024}KB at the lowest quality still exceeds the {MaxEncodedBytes / 1024}KB budget; sending anyway. If requests are being rejected as too large, lower the pixel budget.");
+        return encoded;
     }
 
     /// <summary>

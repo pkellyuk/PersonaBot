@@ -452,6 +452,31 @@ public partial class MainWindowViewModel
                 });
             },
 
+            OnToolImageMessage = (toolCall, imageMessage) =>
+            {
+                // The model gets this image through imageMessage, which the turn
+                // processor has already added to the context. This branch only
+                // mirrors it into the visible transcript so the operator can watch a
+                // grid descent happen rather than infer it from tool arguments.
+                var views = imageMessage.Attachments
+                    .Select(attachment => new ChatAttachmentViewModel(attachment))
+                    .ToList();
+
+                if (views.Count == 0)
+                {
+                    return;
+                }
+
+                AutomatonDebug.Log($"[UIUPDATE] Showing {views.Count} image(s) returned by tool {toolCall.Tool}");
+
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    session.Messages.Add(ChatMessage.ToolImageMessage(toolCall.Tool, views));
+                    if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
+                        OnRequestScrollToBottom();
+                });
+            },
+
             CreateToolErrorContent = ex => $"Error: {ex.Message}",
 
             OnToolCallFailed = (_, ex) =>

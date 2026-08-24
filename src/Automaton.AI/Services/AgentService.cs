@@ -230,6 +230,17 @@ public class AgentService
                 });
 
                 context.Messages.Add(toolMessage);
+
+                // Images cannot ride on a tool result, so they follow as a synthetic
+                // user message. See ToolImageMessages. Read from the raw result:
+                // the sanitizer clones without attachments.
+                var imageMessage = ToolImageMessages.Create(toolCall.Tool, toolCall.Id, result);
+                if (imageMessage != null)
+                {
+                    context.Messages.Add(imageMessage);
+                    var pruned = ToolImageMessages.Prune(context.Messages);
+                    AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[AgentService.RunAsync] Tool {toolCall.Tool} returned {imageMessage.Attachments.Count} image(s); appended as a user message, pruned {pruned} older one(s)");
+                }
             }
 
             // Check if goal is achieved or we should stop

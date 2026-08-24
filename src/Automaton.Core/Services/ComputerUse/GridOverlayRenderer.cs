@@ -172,18 +172,75 @@ public sealed class GridOverlayRenderer
     /// The pitch is the useful number: it tells the model how precise the current
     /// view is, so it knows whether one more zoom is needed to land on a 24 px icon.
     /// </summary>
-    public static string BuildLegend(GridView view)
+    public static string BuildLegend(GridView view, ScreenRect? desktop = null)
     {
         ArgumentNullException.ThrowIfNull(view);
 
         var first = GridLabelNaming.Build(0, 0);
         var last = GridLabelNaming.Build(view.Rows, view.Columns);
 
+        var where = desktop.HasValue
+            ? $"This view covers {DescribePosition(view.Region, desktop.Value)}. "
+            : string.Empty;
+
         return
-            $"Grid {view.Rows}x{view.Columns} cells, {view.Labels.Count} labelled intersections from {first} (top-left) to {last} (bottom-right). " +
+            $"{where}Grid {view.Rows}x{view.Columns} cells, {view.Labels.Count} labelled intersections from {first} (top-left) to {last} (bottom-right). " +
             $"Rows are letters top to bottom, columns are numbers left to right. " +
             $"Magnification {view.Magnification:0.##}x; adjacent labels are {view.ScreenPitchX:0} x {view.ScreenPitchY:0} screen pixels apart. " +
             $"Pick the label whose marker sits nearest the target, then zoom to it if the marker is not clearly on top of it.";
+    }
+
+    /// <summary>
+    /// Describes where a region sits on the desktop in words.
+    ///
+    /// A deep zoom hands the model a picture with no landmarks in it, and it has no
+    /// way to tell a crop of the taskbar from a crop of a window three quarters up
+    /// the screen. Saying "the bottom-left corner of the desktop" costs a few tokens
+    /// and lets it notice when a zoom went somewhere it did not intend.
+    /// </summary>
+    public static string DescribePosition(ScreenRect region, ScreenRect desktop)
+    {
+        if (desktop.IsEmpty)
+        {
+            return $"{region.Width}x{region.Height} pixels at ({region.X},{region.Y})";
+        }
+
+        if (region.Width >= desktop.Width && region.Height >= desktop.Height)
+        {
+            return "the whole desktop";
+        }
+
+        var centreX = region.X + region.Width / 2.0;
+        var centreY = region.Y + region.Height / 2.0;
+
+        var horizontal = Fraction(centreX - desktop.X, desktop.Width) switch
+        {
+            0 => "left",
+            1 => "centre",
+            _ => "right"
+        };
+
+        var vertical = Fraction(centreY - desktop.Y, desktop.Height) switch
+        {
+            0 => "top",
+            1 => "middle",
+            _ => "bottom"
+        };
+
+        var share = 100.0 * region.Width * region.Height / ((double)desktop.Width * desktop.Height);
+
+        return $"the {vertical}-{horizontal} of the desktop — {region.Width}x{region.Height} screen pixels at ({region.X},{region.Y}), {share:0.##}% of the screen area";
+    }
+
+    private static int Fraction(double offset, int total)
+    {
+        if (total <= 0)
+        {
+            return 1;
+        }
+
+        var third = offset / total * 3.0;
+        return Math.Clamp((int)third, 0, 2);
     }
 
     private static void BuildLabels(GridView view, double scale)

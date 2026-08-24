@@ -31,7 +31,7 @@ internal static class ComputerUseToolSupport
             lines.Add(preamble);
         }
 
-        lines.Add(GridOverlayRenderer.BuildLegend(view));
+        lines.Add(GridOverlayRenderer.BuildLegend(view, session.DesktopBounds));
         lines.Add(DescribeState(session));
 
         return new ToolResult
@@ -466,12 +466,22 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
 
         var (bytes, mediaType, captured) = _session.Screenshot(region);
 
-        AutomatonDebug.Log($"ComputerUseScreenshotTool.ExecuteInternalAsync: Exit - region={captured}, {bytes.Length} bytes");
+        // A screenshot deliberately does not become the current view: it has no
+        // labels of its own. Saying so matters, because the labels still in play
+        // belong to a different — possibly much smaller — region, and a model that
+        // assumed otherwise would name a label meaning a point in this picture and
+        // click somewhere else entirely.
+        var labelled = _session.CurrentView;
+        var caveat = labelled is null
+            ? "There are no labels in play at all — call cu_grid before naming any label."
+            : $"This image has NO labels. The labels you can still name belong to the previous cu_grid view, which covered {GridOverlayRenderer.DescribePosition(labelled.Region, _session.DesktopBounds)} — not this image. Call cu_grid to get labels for what you are looking at now.";
+
+        AutomatonDebug.Log($"ComputerUseScreenshotTool.ExecuteInternalAsync: Exit - region={captured}, {bytes.Length} bytes, labels still belong to {labelled?.Region.ToString() ?? "nothing"}");
 
         return Task.FromResult(new ToolResult
         {
             Title = "Screenshot",
-            Output = $"Unannotated view of {captured}. Call cu_grid to get clickable labels back.",
+            Output = $"Unannotated view of {GridOverlayRenderer.DescribePosition(captured, _session.DesktopBounds)}.{Environment.NewLine}{caveat}",
             Metadata = new Dictionary<string, object>
             {
                 ["region"] = captured.ToString()

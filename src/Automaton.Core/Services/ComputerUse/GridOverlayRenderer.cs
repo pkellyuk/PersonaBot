@@ -19,15 +19,27 @@ namespace Automaton.Core.Services.ComputerUse;
 public sealed class GridOverlayRenderer
 {
     /// <summary>
-    /// Long edge of the rendered image, in pixels.
+    /// Pixel budget for a rendered view — 1536x864, the size a 16:9 region used to be
+    /// given.
     ///
-    /// 1536 rather than 1280 because of what the first view has to do on a 4K
-    /// display: at 1280 the whole desktop renders at 1/3 scale, which puts a 40px
-    /// taskbar icon at 13px — below the effective patch size of the vision model, so
-    /// it cannot be identified at all. 1536 does not fix that on its own (see
-    /// <see cref="DescribeResolvableDetail"/>), but it is the cheapest part of the fix.
+    /// A budget on total pixels rather than on the long edge, because a cap on the
+    /// long edge punishes wide regions for their shape. A full-width taskbar strip is
+    /// nearly all long edge, so under a long-edge cap it was squeezed to 0.4x and a
+    /// 40px icon rendered at 16px — unreadable, which defeated the whole point of
+    /// having a "look at the taskbar" region. Under a pixel budget the same strip
+    /// gets 1.2x, exactly like every other named area, because area is what actually
+    /// costs vision tokens.
+    ///
+    /// A 16:9 region renders identically under both rules, so this changes nothing
+    /// for the ordinary case.
     /// </summary>
-    public const int DefaultTargetLongEdge = 1536;
+    public const int DefaultTargetPixels = 1536 * 864;
+
+    /// <summary>
+    /// Hard cap on either dimension. Stops an extreme aspect ratio turning into an
+    /// image thousands of pixels along one edge and a sliver along the other.
+    /// </summary>
+    public const int MaxImageEdge = 4608;
 
     public const int DefaultRows = 3;
     public const int DefaultColumns = 4;
@@ -56,16 +68,16 @@ public sealed class GridOverlayRenderer
     /// <param name="region">The screen rect the bitmap covers.</param>
     /// <param name="rows">Cell rows; produces rows+1 labelled intersection rows.</param>
     /// <param name="columns">Cell columns; produces columns+1 labelled intersection columns.</param>
-    /// <param name="targetLongEdge">Long edge of the output image in pixels.</param>
+    /// <param name="targetPixels">Pixel budget for the output image; area, not edge length.</param>
     public GridView Render(
         Bitmap source,
         ScreenRect region,
         int rows = DefaultRows,
         int columns = DefaultColumns,
-        int targetLongEdge = DefaultTargetLongEdge,
+        int targetPixels = DefaultTargetPixels,
         GridImageEncoding encoding = GridImageEncoding.Jpeg)
     {
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] Render: Entry - region={region}, rows={rows}, columns={columns}, targetLongEdge={targetLongEdge}");
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] Render: Entry - region={region}, rows={rows}, columns={columns}, targetPixels={targetPixels}");
 
         ArgumentNullException.ThrowIfNull(source);
 
@@ -84,9 +96,9 @@ public sealed class GridOverlayRenderer
             throw new ArgumentOutOfRangeException(nameof(columns), columns, $"Columns must be between 1 and {MaxAxisDivisions}.");
         }
 
-        if (targetLongEdge < 128 || targetLongEdge > 4096)
+        if (targetPixels < 64 * 64 || targetPixels > 4096 * 4096)
         {
-            throw new ArgumentOutOfRangeException(nameof(targetLongEdge), targetLongEdge, "Target long edge must be between 128 and 4096 pixels.");
+            throw new ArgumentOutOfRangeException(nameof(targetPixels), targetPixels, "Target pixel budget must be between 64x64 and 4096x4096.");
         }
 
         if (source.Width != region.Width || source.Height != region.Height)
@@ -96,7 +108,18 @@ public sealed class GridOverlayRenderer
                 nameof(source));
         }
 
-        var scale = (double)targetLongEdge / Math.Max(region.Width, region.Height);
+        // Area-preserving: every region gets the same number of output pixels, and so
+        // the same magnification, whatever its shape.
+        var scale = Math.Sqrt(targetPixels / ((double)region.Width * region.Height));
+
+        // ...unless the shape is extreme enough that the budget would produce a very
+        // long, very thin image. Then the edge cap wins and the scale comes down.
+        var longestEdge = Math.Max(region.Width, region.Height) * scale;
+        if (longestEdge > MaxImageEdge)
+        {
+            scale *= MaxImageEdge / longestEdge;
+        }
+
         var imageWidth = Math.Max(1, (int)Math.Round(region.Width * scale));
         var imageHeight = Math.Max(1, (int)Math.Round(region.Height * scale));
 

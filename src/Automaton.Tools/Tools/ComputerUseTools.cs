@@ -32,6 +32,13 @@ internal static class ComputerUseToolSupport
         }
 
         lines.Add(GridOverlayRenderer.BuildLegend(view, session.DesktopBounds));
+
+        var repetition = DescribeRepetition(view, session);
+        if (!string.IsNullOrEmpty(repetition))
+        {
+            lines.Add(repetition);
+        }
+
         lines.Add(DescribeState(session));
 
         return new ToolResult
@@ -59,6 +66,44 @@ internal static class ComputerUseToolSupport
                 }
             }
         };
+    }
+
+    /// <summary>
+    /// Tells the model when it is going round in circles, and lists where it has
+    /// already looked.
+    ///
+    /// Old screenshots get pruned out of the conversation, and with them goes the
+    /// model's memory of where it has been. Left to itself it produced a perfect
+    /// limit cycle — zoom to a spot, find nothing, zoom out, zoom to the same spot,
+    /// with word-for-word identical reasoning, eleven round trips running. This is
+    /// the memory the pruning takes away, restored as a few lines of text.
+    /// </summary>
+    public static string DescribeRepetition(GridView view, ComputerUseSession session)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        ArgumentNullException.ThrowIfNull(session);
+
+        var times = session.TimesVisited(view.Region);
+        if (times < 2)
+        {
+            return string.Empty;
+        }
+
+        var desktop = session.DesktopBounds;
+        var elsewhere = session.DistinctVisitedRegions()
+            .Where(r => r.X != view.Region.X || r.Y != view.Region.Y || r.Width != view.Region.Width || r.Height != view.Region.Height)
+            .TakeLast(5)
+            .Select(r => GridOverlayRenderer.DescribePosition(r, desktop))
+            .ToList();
+
+        var alreadyTried = elsewhere.Count == 0
+            ? string.Empty
+            : $" You have also already examined: {string.Join("; ", elsewhere)}.";
+
+        return
+            $"REPEAT: you have now looked at this exact region {times} times and have not found what you are looking for here.{alreadyTried} " +
+            "Stop returning to it. Your assumption about where the target is, is wrong — go back to a whole-screen or named-area view " +
+            "(region=\"bottom-strip\", \"bottom-left\", \"centre\" and so on) and search a genuinely different part of the screen.";
     }
 
     /// <summary>
@@ -337,7 +382,7 @@ public class ComputerUseGridTool : BaseTool<ComputerUseGridParameters>
             new Dictionary<string, JsonSchemaProperty>
             {
                 ["around"] = Property("string", "A label from the current view to zoom into, e.g. \"C4\". Crops one cell centred on that marker and re-labels it, magnifying by roughly the column count. This is how you close in on a target."),
-                ["region"] = Property("string", "What to look at when not zooming: \"screen\" for the whole desktop, \"monitor:2\" for one display, or two labels of the current view like \"B2:C4\". Defaults to re-capturing the current view."),
+                ["region"] = Property("string", "What to look at when not zooming. A named area of the desktop — \"bottom-strip\" (the taskbar band, full width), \"top-strip\", \"left-strip\", \"right-strip\", or one of the nine thirds \"top-left\", \"top\", \"top-right\", \"left\", \"centre\", \"right\", \"bottom-left\", \"bottom\", \"bottom-right\". Also \"screen\" for the whole desktop, \"monitor:2\" for one display, or two labels of the current view like \"B2:C4\". Use a named area when you know roughly where something is but cannot read it at full-screen scale — it is far faster than stepping there one cell at a time."),
                 ["rows"] = Property("integer", "Cell rows, 1-12. Default 3. Produces rows+1 labelled rows."),
                 ["columns"] = Property("integer", "Cell columns, 1-12. Default 4. Produces columns+1 labelled columns, and sets the magnification per zoom step.")
             });

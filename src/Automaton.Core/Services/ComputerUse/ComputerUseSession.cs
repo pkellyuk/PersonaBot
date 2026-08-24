@@ -48,6 +48,16 @@ public sealed class ComputerUseSession : IDisposable
     private readonly object _gate = new();
     private readonly List<GridView> _zoomStack = new();
 
+    /// <summary>
+    /// Every region gridded this session, in order.
+    ///
+    /// Exists because pruning old screenshots also prunes the model's memory of where
+    /// it has already looked. Without this it can fall into a perfect limit cycle —
+    /// zoom here, find nothing, zoom out, zoom to the same place again — and it did,
+    /// for eleven consecutive round trips, with identical reasoning each time.
+    /// </summary>
+    private readonly List<ScreenRect> _visited = new();
+
     private CancellationTokenSource? _watchdog;
     private bool _isActive;
     private bool _disposed;
@@ -202,7 +212,12 @@ public sealed class ComputerUseSession : IDisposable
         ViewIsStale = false;
         Touch();
 
-        AutomatonDebug.Log($"ComputerUseSession.Grid: Exit - region={clamped}, depth={ZoomDepth}, pitch={view.ScreenPitchX:0.#}x{view.ScreenPitchY:0.#}px, {view.Labels.Count} labels");
+        lock (_gate)
+        {
+            _visited.Add(clamped);
+        }
+
+        AutomatonDebug.Log($"ComputerUseSession.Grid: Exit - region={clamped}, depth={ZoomDepth}, pitch={view.ScreenPitchX:0.#}x{view.ScreenPitchY:0.#}px, {view.Labels.Count} labels, visitedBefore={TimesVisited(clamped) - 1}");
         return view;
     }
 
@@ -383,8 +398,51 @@ public sealed class ComputerUseSession : IDisposable
     }
 
     /// <summary>
-    /// Parses the region forms the model may name: the whole desktop, one monitor, or
-    /// the rect between two labels of the current view.
+    /// How many times this exact region has been gridded, this one included.
+    /// </summary>
+    public int TimesVisited(ScreenRect region)
+    {
+        lock (_gate)
+        {
+            return _visited.Count(r =>
+                r.X == region.X && r.Y == region.Y &&
+                r.Width == region.Width && r.Height == region.Height);
+        }
+    }
+
+    /// <summary>
+    /// The distinct regions gridded so far, oldest first, excluding whole-desktop
+    /// views — those are re-orientation, not places the model has searched.
+    /// </summary>
+    public IReadOnlyList<ScreenRect> DistinctVisitedRegions()
+    {
+        var desktop = DesktopBounds;
+        var seen = new List<ScreenRect>();
+
+        lock (_gate)
+        {
+            foreach (var region in _visited)
+            {
+                if (region.Width >= desktop.Width && region.Height >= desktop.Height)
+                {
+                    continue;
+                }
+
+                if (seen.Any(r => r.X == region.X && r.Y == region.Y && r.Width == region.Width && r.Height == region.Height))
+                {
+                    continue;
+                }
+
+                seen.Add(region);
+            }
+        }
+
+        return seen;
+    }
+
+    /// <summary>
+    /// Parses the region forms the model may name: a named third of the desktop, the
+    /// whole desktop, one monitor, or the rect between two labels of the current view.
     /// </summary>
     public ScreenRect ParseRegion(string? region)
     {
@@ -397,6 +455,12 @@ public sealed class ComputerUseSession : IDisposable
         }
 
         var trimmed = region.Trim();
+
+        if (TryParseNamedThird(trimmed, out var named))
+        {
+            AutomatonDebug.Log($"ComputerUseSession.ParseRegion: Exit - named region '{trimmed}' = {named}");
+            return named;
+        }
 
         if (trimmed.StartsWith("monitor:", StringComparison.OrdinalIgnoreCase))
         {
@@ -438,8 +502,72 @@ public sealed class ComputerUseSession : IDisposable
         }
 
         throw new ArgumentException(
-            $"Could not read region '{region}'. Use 'screen', 'monitor:N', or two labels from the current view like 'B2:C4'.",
+            $"Could not read region '{region}'. Use a named area ({string.Join(", ", NamedRegions)}), 'screen', 'monitor:N', or two labels from the current view like 'B2:C4'.",
             nameof(region));
+    }
+
+    /// <summary>The named areas <see cref="ParseRegion"/> understands.</summary>
+    public static readonly string[] NamedRegions =
+    {
+        "top-left", "top", "top-right",
+        "left", "centre", "right",
+        "bottom-left", "bottom", "bottom-right",
+        "top-strip", "bottom-strip", "left-strip", "right-strip"
+    };
+
+    /// <summary>
+    /// Named areas of the desktop: the nine thirds, plus four edge strips.
+    ///
+    /// These exist because of a specific failure. The model could see roughly where
+    /// its target was — "to the right of the weather widget" — but the only way to
+    /// look closer was <c>around</c>, which drops it into a single cell. It stepped
+    /// one cell right, found nothing, and gave up rather than continuing along the
+    /// taskbar, because a cell at that depth is 120px and the target was 500px away.
+    ///
+    /// A named area lets it say "show me the bottom strip" and get the whole taskbar
+    /// at a readable scale in one call, instead of walking it 120px at a time.
+    /// </summary>
+    private bool TryParseNamedThird(string name, out ScreenRect region)
+    {
+        region = default;
+
+        var desktop = DesktopBounds;
+        var thirdWidth = Math.Max(1, desktop.Width / 3);
+        var thirdHeight = Math.Max(1, desktop.Height / 3);
+
+        // A strip is a fifth of the screen deep rather than a third: a taskbar or a
+        // title bar is a thin band, and including a third of the screen with it
+        // shrinks the band back down to where it cannot be read.
+        var stripHeight = Math.Max(1, desktop.Height / 5);
+        var stripWidth = Math.Max(1, desktop.Width / 5);
+
+        var left = desktop.X;
+        var middleX = desktop.X + thirdWidth;
+        var rightX = desktop.X + (2 * thirdWidth);
+
+        var top = desktop.Y;
+        var middleY = desktop.Y + thirdHeight;
+        var bottomY = desktop.Y + (2 * thirdHeight);
+
+        region = name.ToLowerInvariant() switch
+        {
+            "top-left" => new ScreenRect(left, top, thirdWidth, thirdHeight),
+            "top" => new ScreenRect(middleX, top, thirdWidth, thirdHeight),
+            "top-right" => new ScreenRect(rightX, top, thirdWidth, thirdHeight),
+            "left" => new ScreenRect(left, middleY, thirdWidth, thirdHeight),
+            "centre" or "center" or "middle" => new ScreenRect(middleX, middleY, thirdWidth, thirdHeight),
+            "right" => new ScreenRect(rightX, middleY, thirdWidth, thirdHeight),
+            "bottom-left" => new ScreenRect(left, bottomY, thirdWidth, thirdHeight),
+            "bottom" => new ScreenRect(middleX, bottomY, thirdWidth, thirdHeight),
+            "bottom-right" => new ScreenRect(rightX, bottomY, thirdWidth, thirdHeight),
+            "top-strip" => new ScreenRect(desktop.X, desktop.Y, desktop.Width, stripHeight),
+            "bottom-strip" => new ScreenRect(desktop.X, desktop.Bottom - stripHeight, desktop.Width, stripHeight),
+            "left-strip" => new ScreenRect(desktop.X, desktop.Y, stripWidth, desktop.Height),
+            "right-strip" => new ScreenRect(desktop.Right - stripWidth, desktop.Y, stripWidth, desktop.Height),
+            _ => default
+        };
+
+        return !region.IsEmpty;
     }
 
     /// <summary>

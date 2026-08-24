@@ -1,5 +1,6 @@
 using Automaton.Core.Interfaces;
 using Automaton.Core.Services;
+using Automaton.Core.Services.ComputerUse;
 using Automaton.Tools.Tools;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -23,6 +24,14 @@ public sealed class AutomatonToolsetOptions
     /// it, a browser stack - which is why a lightweight head may leave them out.
     /// </summary>
     public bool IncludeWebViewTools { get; set; }
+
+    /// <summary>
+    /// Desktop computer-use tools: grid-labelled screenshots plus mouse and keyboard
+    /// injection. Windows-only, and off unless a head asks for them — these drive the
+    /// operator's real machine, so they are never something a process gets by default.
+    /// See XCU.md.
+    /// </summary>
+    public bool IncludeComputerUseTools { get; set; }
 }
 
 /// <summary>
@@ -124,7 +133,53 @@ public static class AutomatonToolRegistration
             services.AddSingleton<ITool, WebViewWaitForTool>();
         }
 
-        AutomatonDebug.Log($"AutomatonToolRegistration.AddAutomatonTools: Exit - uiTools={options.IncludeUiTools}, webViewTools={options.IncludeWebViewTools}");
+        var computerUseRegistered = false;
+
+        if (options.IncludeComputerUseTools)
+        {
+            computerUseRegistered = services.AddComputerUseTools();
+        }
+
+        AutomatonDebug.Log($"AutomatonToolRegistration.AddAutomatonTools: Exit - uiTools={options.IncludeUiTools}, webViewTools={options.IncludeWebViewTools}, computerUseTools={computerUseRegistered}");
         return services;
+    }
+
+    /// <summary>
+    /// Registers the desktop computer-use stack, or logs why it could not be.
+    ///
+    /// The capture and input services are Win32 to the core, so on anything else the
+    /// right outcome is that the tools are simply absent from the model's toolset —
+    /// better than a tool that exists and fails on every call.
+    /// </summary>
+    public static bool AddComputerUseTools(this IServiceCollection services)
+    {
+        AutomatonDebug.Log("AutomatonToolRegistration.AddComputerUseTools: Entry");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            AutomatonDebug.LogWarning($"AutomatonToolRegistration.AddComputerUseTools: Exit - computer use was requested but this is {Environment.OSVersion.Platform}, and desktop capture and input are Windows-only. Tools not registered.");
+            return false;
+        }
+
+        services.AddSingleton<DesktopCaptureService>();
+        services.AddSingleton<GridOverlayRenderer>();
+        services.AddSingleton<DesktopInputService>();
+        services.AddSingleton<ComputerUseSession>();
+
+        services.AddSingleton<ITool, ComputerUseBeginTool>();
+        services.AddSingleton<ITool, ComputerUseEndTool>();
+        services.AddSingleton<ITool, ComputerUseScreensTool>();
+        services.AddSingleton<ITool, ComputerUseGridTool>();
+        services.AddSingleton<ITool, ComputerUseZoomOutTool>();
+        services.AddSingleton<ITool, ComputerUseScreenshotTool>();
+        services.AddSingleton<ITool, ComputerUseClickTool>();
+        services.AddSingleton<ITool, ComputerUseMoveTool>();
+        services.AddSingleton<ITool, ComputerUseDragTool>();
+        services.AddSingleton<ITool, ComputerUseScrollTool>();
+        services.AddSingleton<ITool, ComputerUseTypeTool>();
+        services.AddSingleton<ITool, ComputerUseKeyTool>();
+
+        AutomatonDebug.Log("AutomatonToolRegistration.AddComputerUseTools: Exit - 12 computer-use tools registered");
+        return true;
     }
 }

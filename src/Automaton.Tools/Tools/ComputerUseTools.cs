@@ -127,16 +127,28 @@ internal static class ComputerUseToolSupport
             return $"{precision}. The screen has changed since this view was captured — call cu_grid again before clicking, because the labels may no longer be over the same things.";
         }
 
-        // Below about 40 screen pixels the markers are already finer than any
-        // clickable thing in a normal desktop UI. If the target still is not visible
-        // at that point, the problem is that the descent is in the wrong place, and
-        // zooming further only wastes round trips — which is exactly the loop the
-        // first live run got stuck in.
-        if (view.ScreenPitchX < 40 && view.ScreenPitchY < 40)
+        // Either axis, not both. A wide region like the taskbar strip reaches a fine
+        // vertical pitch long before a fine horizontal one, and requiring both to be
+        // fine meant the advice arrived a zoom step too late — by which point the
+        // model had already dived inside the icon it was aiming at.
+        var finest = Math.Min(view.ScreenPitchX, view.ScreenPitchY);
+
+        // A typical button or icon is around 40 screen pixels. Once the markers are
+        // closer together than that, the nearest one is already somewhere inside the
+        // target, and a click anywhere inside a button works exactly as well as a
+        // click at its centre. Left without this, the model kept zooming in search of
+        // a marker dead-centre on the icon, went straight past the useful depth, and
+        // ended up "inside the logo's top-left pane" — its own words — with the thing
+        // it wanted now filling the entire view.
+        if (finest < 60)
         {
             return
-                $"{precision}. This is already finer than any normal button or icon. " +
-                "If your target is not visible in this view, you are in the wrong part of the screen: zoom out and re-aim rather than zooming further in.";
+                $"{precision}. The markers are now closer together than a typical button or icon (~40px), " +
+                "so if you can see your target at all, the nearest marker is already inside it — report or click that label now rather than zooming again. " +
+                "You do not need a marker at the exact centre; anywhere inside the target works. " +
+                "If the target sits BETWEEN two markers with none actually on it, do not zoom around either one — that recentres on a corner and leaves the target off to the side again. " +
+                "Call cu_grid with region=\"<labelA>:<labelB>\" instead, which re-grids just the rectangle spanning those two markers and lays fresh ones across the target. " +
+                "If the target is NOT visible here, you are in the wrong part of the screen: zoom out and re-aim rather than zooming further in.";
         }
 
         return $"{precision}. If no marker is clearly on top of the target, call cu_grid with around=<nearest label> to zoom in; otherwise cu_click it.";

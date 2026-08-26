@@ -53,6 +53,8 @@ public sealed partial class DirectorGame
         var keyboard = Keyboard.GetState();
         var mouse = Mouse.GetState();
 
+        UpdateSpatialControls(keyboard, mouse);
+
         // The overlay is modal and takes every key. Letting the conversation keep its key
         // handling underneath would mean Enter sent the composed message while the user
         // was tabbing between settings rows.
@@ -80,6 +82,11 @@ public sealed partial class DirectorGame
     {
         var control = keyboard.IsKeyDown(Keys.LeftControl) || keyboard.IsKeyDown(Keys.RightControl);
         var shift = keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift);
+
+        if (control && WasPressed(keyboard, Keys.R))
+        {
+            _spatialScene?.ResetPanel();
+        }
 
         // Push-to-talk is a hold, so it is edge-detected in both directions.
         if (WasPressed(keyboard, PushToTalkKey))
@@ -166,7 +173,11 @@ public sealed partial class DirectorGame
 
     private void UpdateMouse(MouseState mouse)
     {
-        var position = new Point(mouse.X, mouse.Y);
+        var screenPosition = new Point(mouse.X, mouse.Y);
+        var position = _spatialScene != null &&
+                       _spatialScene.TryMapScreenToPanel(screenPosition, GraphicsDevice.Viewport, out var mapped)
+            ? mapped
+            : new Point(-1, -1);
 
         var pressedNow = mouse.LeftButton == ButtonState.Pressed &&
                          _previousMouse.LeftButton == ButtonState.Released;
@@ -240,6 +251,14 @@ public sealed partial class DirectorGame
 
     private void UpdateScrolling(MouseState mouse, Point position)
     {
+        var keyboard = Keyboard.GetState();
+        var shift = keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift);
+        var control = keyboard.IsKeyDown(Keys.LeftControl) || keyboard.IsKeyDown(Keys.RightControl);
+        if (shift || control)
+        {
+            return;
+        }
+
         var wheelDelta = mouse.ScrollWheelValue - _previousMouse.ScrollWheelValue;
         if (wheelDelta == 0 || !_transcriptBounds.Contains(position))
         {
@@ -266,7 +285,42 @@ public sealed partial class DirectorGame
     private bool WasClicked(MouseState mouse, Rectangle bounds) =>
         mouse.LeftButton == ButtonState.Pressed &&
         _previousMouse.LeftButton == ButtonState.Released &&
-        bounds.Contains(new Point(mouse.X, mouse.Y));
+        _spatialScene != null &&
+        _spatialScene.TryMapScreenToPanel(new Point(mouse.X, mouse.Y), GraphicsDevice.Viewport, out var panelPoint) &&
+        bounds.Contains(panelPoint);
+
+    private void UpdateSpatialControls(KeyboardState keyboard, MouseState mouse)
+    {
+        var scene = _spatialScene;
+        if (scene == null)
+        {
+            return;
+        }
+
+        if (mouse.RightButton == ButtonState.Pressed && _previousMouse.RightButton == ButtonState.Pressed)
+        {
+            scene.MovePanel(mouse.X - _previousMouse.X, mouse.Y - _previousMouse.Y, GraphicsDevice.Viewport);
+        }
+
+        if (mouse.MiddleButton == ButtonState.Pressed && _previousMouse.MiddleButton == ButtonState.Pressed)
+        {
+            scene.RotatePanelFromDrag(mouse.X - _previousMouse.X);
+        }
+
+        var shift = keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift);
+        var control = keyboard.IsKeyDown(Keys.LeftControl) || keyboard.IsKeyDown(Keys.RightControl);
+        var wheelDelta = mouse.ScrollWheelValue - _previousMouse.ScrollWheelValue;
+        if (control && wheelDelta != 0)
+        {
+            // Ctrl wins when both modifiers are held: yaw is easier to identify visually
+            // than a small depth change, and the wheel must perform exactly one action.
+            scene.RotatePanelFromWheel(wheelDelta);
+        }
+        else if (shift && wheelDelta != 0)
+        {
+            scene.ChangePanelDepth(wheelDelta);
+        }
+    }
 
     /// <summary>Typed characters arrive already translated by the OS, accents and all.</summary>
     private void OnTextInput(object? sender, TextInputEventArgs e)

@@ -28,8 +28,8 @@ public sealed partial class DirectorGame : Game
     private const int InitialWindowHeight = 780;
 
     /// <summary>Body text size, in points, before the atlas is rasterised.</summary>
-    private const float BodyPointSize = 11f;
-    private const float HeadingPointSize = 13f;
+    private const float BodyPointSize = 14f;
+    private const float HeadingPointSize = 16f;
 
     /// <summary>
     /// How long after a reply finishes before wake listening rearms. Long enough that the
@@ -59,6 +59,8 @@ public sealed partial class DirectorGame : Game
     private WindowsDirectorAudio? _audio;
     private WindowsWakePhraseActivation? _wake;
     private TextRenderer? _renderer;
+    private SpatialSceneRenderer? _spatialScene;
+    private RenderTarget2D? _panelSurface;
 
     private DirectorConnectionState _connectionState = DirectorConnectionState.Idle;
     private string _connectionMessage = "Starting…";
@@ -157,6 +159,14 @@ public sealed partial class DirectorGame : Game
         var body = GlyphAtlas.Build(GraphicsDevice, "Segoe UI", BodyPointSize);
         var heading = GlyphAtlas.Build(GraphicsDevice, "Segoe UI Semibold", HeadingPointSize, bold: true);
         _renderer = new TextRenderer(GraphicsDevice, body, heading);
+        _spatialScene = new SpatialSceneRenderer(GraphicsDevice);
+        _panelSurface = new RenderTarget2D(
+            GraphicsDevice,
+            SpatialSceneRenderer.PanelPixelWidth,
+            SpatialSceneRenderer.PanelPixelHeight,
+            mipMap: false,
+            SurfaceFormat.Color,
+            DepthFormat.None);
 
         AutomatonDebug.LogInfo("DirectorGame.LoadContent: Exit");
     }
@@ -405,6 +415,10 @@ public sealed partial class DirectorGame : Game
     {
         if (disposing)
         {
+            _panelSurface?.Dispose();
+            _panelSurface = null;
+            _spatialScene?.Dispose();
+            _spatialScene = null;
             _renderer?.Dispose();
             _renderer = null;
         }

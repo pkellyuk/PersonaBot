@@ -70,17 +70,32 @@ public sealed partial class DirectorGame
 
     protected override void Draw(GameTime gameTime)
     {
-        GraphicsDevice.Clear(Theme.Background);
-
         var renderer = _renderer;
-        if (renderer == null)
+        var spatialScene = _spatialScene;
+        var panelSurface = _panelSurface;
+        if (renderer == null || spatialScene == null || panelSurface == null)
         {
             // LoadContent has not run yet. A cleared window is the honest thing to show.
+            GraphicsDevice.Clear(Theme.Background);
             base.Draw(gameTime);
             return;
         }
 
-        var viewport = GraphicsDevice.Viewport.Bounds;
+        GraphicsDevice.SetRenderTarget(panelSurface);
+        GraphicsDevice.Clear(Theme.Background);
+        DrawConversationSurface(renderer, new Rectangle(0, 0, panelSurface.Width, panelSurface.Height));
+
+        GraphicsDevice.SetRenderTarget(null);
+        GraphicsDevice.Clear(new Color(3, 7, 14));
+        spatialScene.Draw(panelSurface, _elapsedMs);
+
+        DrawSpatialOverlay(renderer, GraphicsDevice.Viewport.Bounds, spatialScene);
+
+        base.Draw(gameTime);
+    }
+
+    private void DrawConversationSurface(TextRenderer renderer, Rectangle viewport)
+    {
 
         renderer.Begin();
         try
@@ -105,7 +120,37 @@ public sealed partial class DirectorGame
             renderer.End();
         }
 
-        base.Draw(gameTime);
+    }
+
+    private void DrawSpatialOverlay(TextRenderer renderer, Rectangle viewport, SpatialSceneRenderer spatialScene)
+    {
+        renderer.Begin();
+        try
+        {
+            const string hint = "SPATIAL  ·  R-drag move  ·  M-drag / Ctrl-wheel yaw  ·  Shift-wheel depth  ·  Ctrl+R reset";
+            var hintWidth = renderer.Body.MeasureWidth(hint);
+            var hintBounds = new Rectangle(
+                Math.Max(Padding, (int)((viewport.Width - hintWidth) / 2f) - 14),
+                viewport.Bottom - 37,
+                (int)hintWidth + 28,
+                25);
+            renderer.FillRectangle(hintBounds, new Color(7, 16, 27, 220));
+            renderer.DrawRectangleOutline(hintBounds, Theme.WithAlpha(Theme.Cyan, 0.5f));
+            renderer.DrawTextCentred(
+                renderer.Body,
+                hint,
+                hintBounds.Center.X,
+                hintBounds.Y + 4,
+                Theme.TextDim);
+
+            var avatarLabel = spatialScene.ProjectAvatarLabel(GraphicsDevice.Viewport);
+            const string label = "AVATAR  ·  VISUAL PLACEHOLDER";
+            renderer.DrawTextCentred(renderer.Body, label, avatarLabel.X, avatarLabel.Y, Theme.Director);
+        }
+        finally
+        {
+            renderer.End();
+        }
     }
 
     private int DrawHeader(TextRenderer renderer, Rectangle viewport)

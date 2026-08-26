@@ -116,6 +116,10 @@ public sealed class RemoteDirectorHost : IDisposable
                     await HandleTextAsync(envelope);
                     break;
 
+                case ConnectionMessageTypes.DirectorView:
+                    await HandleViewAsync(envelope, payload);
+                    break;
+
                 default:
                     AutomatonDebug.LogWarning($"RemoteDirectorHost.HandleAsync: nothing handles {envelope.Type} on this side");
                     break;
@@ -191,6 +195,14 @@ public sealed class RemoteDirectorHost : IDisposable
     private void HandleDetach(ConnectionEnvelope envelope)
     {
         AutomatonDebug.Log($"RemoteDirectorHost.HandleDetach: Entry - device={envelope.SourceDeviceId}");
+
+        // What the Director remembers of the room came from a camera that has just gone.
+        // Keeping it would leave the Director confidently describing a room it can no
+        // longer see, with nothing to correct it.
+        if (string.Equals(AttachedDeviceId, envelope.SourceDeviceId, StringComparison.Ordinal))
+        {
+            _director.RoomWatch.Forget();
+        }
 
         lock (_stateLock)
         {
@@ -331,6 +343,82 @@ public sealed class RemoteDirectorHost : IDisposable
         }
 
         AutomatonDebug.Log("RemoteDirectorHost.HandleTextAsync: Exiting");
+    }
+
+    /// <summary>
+    /// Looks at a still from the client's room camera.
+    ///
+    /// Deliberately outside <c>_turnGate</c>. The gate serialises conversation turns
+    /// because the Director is one conversation and two overlapping turns would interleave
+    /// in its history - but a view is not a turn. It never touches the Director's
+    /// conversation, and holding the gate for it would mean a person waiting behind a
+    /// photograph of their own living room before they could be answered.
+    ///
+    /// Silence is a normal outcome. A host with no vision model, an endpoint that did not
+    /// answer, a room where nothing happened - all of them end here with nothing sent, and
+    /// none of them are worth putting in front of the person.
+    /// </summary>
+    private async Task HandleViewAsync(ConnectionEnvelope envelope, byte[]? payload)
+    {
+        AutomatonDebug.Log(
+            $"RemoteDirectorHost.HandleViewAsync: Entry - device={envelope.SourceDeviceId}, bytes={payload?.Length ?? -1}");
+
+        if (payload == null || payload.Length == 0)
+        {
+            AutomatonDebug.LogWarning("RemoteDirectorHost.HandleViewAsync: Exiting - the frame arrived empty");
+            return;
+        }
+
+        var body = ConnectionMessageSerializer.DeserializeBody<DirectorViewBody>(envelope);
+        if (body == null)
+        {
+            AutomatonDebug.LogWarning("RemoteDirectorHost.HandleViewAsync: Exiting - the header could not be read");
+            return;
+        }
+
+        // A view does not attach a client the way a message does. Someone else's camera
+        // must not be able to take over a Director a person is talking to, and unlike
+        // director_text there is no human on the other end of this to be surprised by
+        // being ignored.
+        var attached = AttachedDeviceId;
+        if (!string.Equals(attached, envelope.SourceDeviceId, StringComparison.Ordinal))
+        {
+            AutomatonDebug.LogWarning(
+                $"RemoteDirectorHost.HandleViewAsync: Exiting - {envelope.SourceDeviceId} is not the attached client ({attached})");
+            return;
+        }
+
+        var observation = await _director.RoomWatch.ObserveAsync(payload, body);
+        if (observation == null)
+        {
+            AutomatonDebug.Log("RemoteDirectorHost.HandleViewAsync: Exiting - the frame could not be looked at");
+            return;
+        }
+
+        if (!observation.Noteworthy || string.IsNullOrWhiteSpace(observation.Comment))
+        {
+            // Seen, remembered, and not worth mentioning. This is the common case and it
+            // is meant to be: a room watch that remarked on every frame would be unusable
+            // within an hour.
+            AutomatonDebug.Log(
+                $"RemoteDirectorHost.HandleViewAsync: Exiting - nothing worth saying (changed={observation.Changed})");
+            return;
+        }
+
+        // The transcript line always goes; the speech is the client's choice, carried on
+        // the frame so the switch on its settings screen takes effect on the next snapshot.
+        await SafeSendAsync(
+            ConnectionMessageTypes.DirectorEvent,
+            new DirectorEventBody { Kind = DirectorEventKinds.Room, Text = observation.Comment },
+            envelope.SourceDeviceId);
+
+        if (body.SpeakComments)
+        {
+            await SpeakToClientAsync(observation.Comment);
+        }
+
+        AutomatonDebug.Log(
+            $"RemoteDirectorHost.HandleViewAsync: Exiting - remarked '{observation.Comment}', spoken={body.SpeakComments}");
     }
 
     private void SubscribeToDirector()

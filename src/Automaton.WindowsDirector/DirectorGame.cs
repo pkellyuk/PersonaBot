@@ -61,6 +61,7 @@ public sealed partial class DirectorGame : Game
     private TextRenderer? _renderer;
     private SpatialSceneRenderer? _spatialScene;
     private RenderTarget2D? _panelSurface;
+    private RenderTarget2D? _roomSurface;
 
     private DirectorConnectionState _connectionState = DirectorConnectionState.Idle;
     private string _connectionMessage = "Starting…";
@@ -128,6 +129,8 @@ public sealed partial class DirectorGame : Game
         _audio.PlaybackProblem += reason => Post(() => AddProblem(reason));
         _audio.CaptureProblem += reason => Post(() => AddProblem(reason));
 
+        InitializeRoomWatch();
+
         _client = new DirectorSlaveClient(_settings);
         _session = new DirectorSession(_client, _settings, _audio);
 
@@ -168,6 +171,16 @@ public sealed partial class DirectorGame : Game
             SurfaceFormat.Color,
             DepthFormat.None);
 
+        // The room panel gets a surface of its own rather than a corner of the
+        // conversation's, so the two can be moved, turned and looked at independently.
+        _roomSurface = new RenderTarget2D(
+            GraphicsDevice,
+            SpatialSceneRenderer.RoomPixelWidth,
+            SpatialSceneRenderer.RoomPixelHeight,
+            mipMap: false,
+            SurfaceFormat.Color,
+            DepthFormat.None);
+
         AutomatonDebug.LogInfo("DirectorGame.LoadContent: Exit");
     }
 
@@ -181,9 +194,14 @@ public sealed partial class DirectorGame : Game
 
         _elapsedMs += gameTime.ElapsedGameTime.TotalMilliseconds;
 
+        // Kept as its own field because walking speed is expressed per second and the
+        // input pass, which is where walking happens, is not handed the GameTime.
+        _frameSeconds = (float)gameTime.ElapsedGameTime.TotalSeconds;
+
         DrainPending();
         UpdateInput();
         UpdateAutoSend();
+        UpdateRoomWatch();
 
         // Retiring the ripple keeps the draw pass from computing a fraction above one
         // forever, and makes "is a ripple running" a single comparison.
@@ -401,6 +419,7 @@ public sealed partial class DirectorGame : Game
             AutomatonDebug.LogWarning($"DirectorGame.OnExiting: detach failed: {ex.Message}");
         }
 
+        DisposeRoomWatch();
         _wake?.Dispose();
         _session?.Dispose();
         _client?.Dispose();
@@ -417,6 +436,8 @@ public sealed partial class DirectorGame : Game
         {
             _panelSurface?.Dispose();
             _panelSurface = null;
+            _roomSurface?.Dispose();
+            _roomSurface = null;
             _spatialScene?.Dispose();
             _spatialScene = null;
             _renderer?.Dispose();

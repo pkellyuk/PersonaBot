@@ -212,6 +212,50 @@ public sealed class DirectorSession : IDisposable
         return sent != null;
     }
 
+    /// <summary>
+    /// Sends one still from the client's room camera.
+    ///
+    /// Nothing is awaited beyond the write and nothing comes back through this method. A
+    /// view is an observation, not a request: the host looks at it if it can, says
+    /// something through <c>director_event</c> if it has something to say, and is silent
+    /// otherwise. Treating it as a request would mean a client blocking on a host that
+    /// has no vision model and never will.
+    /// </summary>
+    /// <param name="body">The header. Carries the client's own measurements of the frame.</param>
+    /// <param name="jpeg">The encoded still.</param>
+    public async Task<bool> SendViewAsync(DirectorViewBody body, byte[] jpeg)
+    {
+        AutomatonDebug.LogInfo(
+            $"DirectorSession.SendViewAsync: Entry - bytes={jpeg?.Length ?? -1}, reason={body?.Reason ?? "(null)"}");
+
+        if (body == null)
+        {
+            AutomatonDebug.LogError("DirectorSession.SendViewAsync: Exit - body is null");
+            return false;
+        }
+
+        if (jpeg == null || jpeg.Length == 0)
+        {
+            AutomatonDebug.LogError("DirectorSession.SendViewAsync: Exit - there is no image to send");
+            return false;
+        }
+
+        if (!_client.IsConnected)
+        {
+            AutomatonDebug.LogWarning("DirectorSession.SendViewAsync: Exit - not connected");
+            return false;
+        }
+
+        var sent = await _client.SendBinaryAsync(
+            ConnectionMessageTypes.DirectorView,
+            body,
+            jpeg,
+            ResolveTarget());
+
+        AutomatonDebug.LogInfo($"DirectorSession.SendViewAsync: Exit - sent={sent != null}");
+        return sent != null;
+    }
+
     /// <summary>Announces this client to the chosen device.</summary>
     public async Task AttachAsync()
     {

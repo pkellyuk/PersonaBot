@@ -14,6 +14,34 @@ public sealed partial class DirectorGame
     /// <summary>Hold to talk, as the phone's talk button is held.</summary>
     private const Keys PushToTalkKey = Keys.F2;
 
+    /// <summary>Take a room snapshot now, without waiting for the interval.</summary>
+    private const Keys LookNowKey = Keys.F3;
+
+    /// <summary>What the mouse and keyboard currently mean.</summary>
+    private enum SceneFocus
+    {
+        /// <summary>The application. Cursor visible, keys reach the composer, panels move.</summary>
+        Interface,
+
+        /// <summary>The room. Cursor hidden and pinned, WASD walks, the mouse looks.</summary>
+        Fly
+    }
+
+    private SceneFocus _sceneFocus = SceneFocus.Interface;
+
+    /// <summary>
+    /// Set for the first frame after entering walking mode, so the pointer jump made by
+    /// pinning it to the centre of the window is not read as an enormous mouse movement
+    /// and does not spin the view on the way in.
+    /// </summary>
+    private bool _swallowNextLook;
+
+    /// <summary>The panel under the crosshair while walking, for the crosshair's label.</summary>
+    private string? _hoveredPanelName;
+
+    /// <summary>Seconds in the last frame, so walking speed does not depend on the frame rate.</summary>
+    private float _frameSeconds;
+
     private KeyboardState _previousKeyboard;
     private MouseState _previousMouse;
 
@@ -50,10 +78,57 @@ public sealed partial class DirectorGame
 
     private void UpdateInput()
     {
+        // Nothing at all while another window has the focus.
+        //
+        // Walking mode hides the pointer and drags it back to the centre of this window
+        // every frame, which does not stop being true when the user alt-tabs away - the
+        // cursor is then yanked out of whatever they switched to, several times a second,
+        // by a window they are no longer looking at. Leaving walking mode on the way out
+        // gives the pointer back; returning to it is a click away, which is how it was
+        // entered in the first place.
+        if (!IsActive)
+        {
+            if (_sceneFocus == SceneFocus.Fly)
+            {
+                LeaveFlyMode("the window lost focus");
+            }
+
+            // The keyboard is deliberately not sampled either: a key held down while the
+            // user alt-tabbed would otherwise read as pressed here for as long as they
+            // held it somewhere else. Clearing the remembered state means the first frame
+            // back sees a fresh press rather than a phantom release.
+            _previousKeyboard = default;
+            _previousMouse = Mouse.GetState();
+            return;
+        }
+
         var keyboard = Keyboard.GetState();
         var mouse = Mouse.GetState();
 
-        UpdateSpatialControls(keyboard, mouse);
+        // The settings overlay is a form. Walking around behind it with the pointer
+        // hidden would leave the user typing a shared key they cannot see the cursor in.
+        if (_settingsOpen && _sceneFocus == SceneFocus.Fly)
+        {
+            LeaveFlyMode("the settings screen opened");
+        }
+
+        if (_sceneFocus == SceneFocus.Fly)
+        {
+            UpdateFly(keyboard, mouse);
+
+            // Deliberately nothing else. Walking mode owns the whole keyboard: W and S
+            // reaching the composer while the user paces around the room is exactly the
+            // confusion the two modes exist to prevent.
+            _previousKeyboard = keyboard;
+
+            // The pointer was re-centred inside UpdateFly, so the state captured at the
+            // top of this method is already stale and must not become the baseline for
+            // the next frame's delta.
+            _previousMouse = Mouse.GetState();
+            return;
+        }
+
+        UpdatePanelControls(keyboard, mouse);
 
         // The overlay is modal and takes every key. Letting the conversation keep its key
         // handling underneath would mean Enter sent the composed message while the user
@@ -78,6 +153,124 @@ public sealed partial class DirectorGame
         _previousMouse = mouse;
     }
 
+    /// <summary>
+    /// Walking mode: the mouse turns the view and WASD moves it.
+    ///
+    /// The pointer is hidden and put back in the middle of the window every frame, which
+    /// is how a first-person view gets movement that never runs out of desk and never
+    /// leaves the window. The cost is that the pointer's absolute position is meaningless
+    /// while this runs, so a click here is aimed with the crosshair instead.
+    /// </summary>
+    private void UpdateFly(KeyboardState keyboard, MouseState mouse)
+    {
+        var scene = _spatialScene;
+        if (scene == null)
+        {
+            AutomatonDebug.LogError("DirectorGame.UpdateFly: there is no scene to walk around");
+            LeaveFlyMode("the scene is not ready");
+            return;
+        }
+
+        var viewport = GraphicsDevice.Viewport;
+        var centre = new Point(viewport.Width / 2, viewport.Height / 2);
+
+        if (_swallowNextLook)
+        {
+            _swallowNextLook = false;
+        }
+        else
+        {
+            scene.Camera.Look(mouse.X - centre.X, mouse.Y - centre.Y, _settings.MouseLookSensitivity);
+        }
+
+        Mouse.SetPosition(centre.X, centre.Y);
+
+        var running = keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift);
+        var forward = Axis(keyboard, Keys.W, Keys.S);
+        var right = Axis(keyboard, Keys.D, Keys.A);
+        var up = Axis(keyboard, Keys.E, Keys.Q);
+        scene.Camera.Walk(forward, right, up, _frameSeconds, running);
+
+        scene.Camera.Dolly(mouse.ScrollWheelValue - _previousMouse.ScrollWheelValue);
+
+        // What the crosshair is on, so the overlay can say so and a click knows what it hit.
+        var aimed = scene.TryPick(centre, viewport, out var panel, out _);
+        _hoveredPanelName = aimed && panel != null ? panel.Name : null;
+
+        if (WasPressed(keyboard, Keys.Escape))
+        {
+            LeaveFlyMode("Escape");
+            return;
+        }
+
+        if (mouse.LeftButton == ButtonState.Pressed && _previousMouse.LeftButton == ButtonState.Released && aimed)
+        {
+            // Clicking a panel is how you sit back down at it. Clicking nothing keeps
+            // walking, so a stray click at the ceiling does not eject the user.
+            LeaveFlyMode($"the {_hoveredPanelName} panel was clicked");
+        }
+    }
+
+    /// <summary>+1 for the positive key, -1 for the negative one, 0 for both or neither.</summary>
+    private static float Axis(KeyboardState keyboard, Keys positive, Keys negative)
+    {
+        var value = 0f;
+        if (keyboard.IsKeyDown(positive))
+        {
+            value += 1f;
+        }
+
+        if (keyboard.IsKeyDown(negative))
+        {
+            value -= 1f;
+        }
+
+        return value;
+    }
+
+    private void EnterFlyMode(string trigger)
+    {
+        if (_sceneFocus == SceneFocus.Fly)
+        {
+            return;
+        }
+
+        AutomatonDebug.LogInfo($"DirectorGame.EnterFlyMode: Entry - trigger={trigger}");
+
+        _sceneFocus = SceneFocus.Fly;
+        _swallowNextLook = true;
+        _hoveredPanelName = null;
+        IsMouseVisible = false;
+
+        // A countdown that fires while nobody is looking at the composer would send a
+        // half-finished message at the Director from behind the user's back.
+        _autoSend.Cancel();
+
+        // Buttons held when the user walked off must not still be held when they return.
+        _talkButtonHeld = false;
+        _clearButtonHeld = false;
+        _sendButtonHeld = false;
+
+        AutomatonDebug.LogInfo("DirectorGame.EnterFlyMode: Exit");
+    }
+
+    private void LeaveFlyMode(string trigger)
+    {
+        if (_sceneFocus == SceneFocus.Interface)
+        {
+            return;
+        }
+
+        AutomatonDebug.LogInfo($"DirectorGame.LeaveFlyMode: Entry - trigger={trigger}");
+
+        _sceneFocus = SceneFocus.Interface;
+        _hoveredPanelName = null;
+        IsMouseVisible = true;
+        TouchAutoSend();
+
+        AutomatonDebug.LogInfo("DirectorGame.LeaveFlyMode: Exit");
+    }
+
     private void UpdateKeyboard(KeyboardState keyboard)
     {
         var control = keyboard.IsKeyDown(Keys.LeftControl) || keyboard.IsKeyDown(Keys.RightControl);
@@ -85,7 +278,12 @@ public sealed partial class DirectorGame
 
         if (control && WasPressed(keyboard, Keys.R))
         {
-            _spatialScene?.ResetPanel();
+            _spatialScene?.ResetScene();
+        }
+
+        if (WasPressed(keyboard, LookNowKey))
+        {
+            CaptureRoomFrame("the look-now key");
         }
 
         // Push-to-talk is a hold, so it is edge-detected in both directions.
@@ -174,14 +372,44 @@ public sealed partial class DirectorGame
     private void UpdateMouse(MouseState mouse)
     {
         var screenPosition = new Point(mouse.X, mouse.Y);
-        var position = _spatialScene != null &&
-                       _spatialScene.TryMapScreenToPanel(screenPosition, GraphicsDevice.Viewport, out var mapped)
-            ? mapped
+
+        ScenePanel? hitPanel = null;
+        var hitPoint = new Point(-1, -1);
+        if (_spatialScene != null &&
+            _spatialScene.TryPick(screenPosition, GraphicsDevice.Viewport, out var picked, out var pickedPoint))
+        {
+            hitPanel = picked;
+            hitPoint = pickedPoint;
+        }
+
+        // Only the conversation surface has controls on it, so only its pixels are worth
+        // handing to the hit tests below. Everything else is a miss as far as they know.
+        var position = ReferenceEquals(hitPanel, _spatialScene?.Conversation)
+            ? hitPoint
             : new Point(-1, -1);
 
         var pressedNow = mouse.LeftButton == ButtonState.Pressed &&
                          _previousMouse.LeftButton == ButtonState.Released;
         var releasedNow = mouse.LeftButton == ButtonState.Released;
+
+        if (pressedNow)
+        {
+            if (hitPanel == null)
+            {
+                // Clicking away from every panel is how you get up and walk around. It is
+                // the gesture the user asked for and it needs no key to discover.
+                EnterFlyMode("a click landed on empty scene");
+                return;
+            }
+
+            if (ReferenceEquals(hitPanel, _spatialScene?.Room))
+            {
+                // The room panel is one big button: it has nothing on it to press except
+                // the picture, and what you want from a stale picture is a fresh one.
+                CaptureRoomFrame("the room panel was clicked");
+                return;
+            }
+        }
 
         // The talk button is a hold, like the key, so press and release are separate.
         if (pressedNow && _talkButton.Contains(position))
@@ -289,7 +517,15 @@ public sealed partial class DirectorGame
         _spatialScene.TryMapScreenToPanel(new Point(mouse.X, mouse.Y), GraphicsDevice.Viewport, out var panelPoint) &&
         bounds.Contains(panelPoint);
 
-    private void UpdateSpatialControls(KeyboardState keyboard, MouseState mouse)
+    /// <summary>
+    /// Moving and turning a panel with the pointer, in interface mode.
+    ///
+    /// Whichever panel is under the pointer is the one that moves, falling back to the
+    /// conversation panel when the pointer is over empty scene. Falling back rather than
+    /// doing nothing keeps the gesture that existed when there was only one panel working
+    /// exactly as it did - a right-drag anywhere still moves the conversation.
+    /// </summary>
+    private void UpdatePanelControls(KeyboardState keyboard, MouseState mouse)
     {
         var scene = _spatialScene;
         if (scene == null)
@@ -297,29 +533,68 @@ public sealed partial class DirectorGame
             return;
         }
 
-        if (mouse.RightButton == ButtonState.Pressed && _previousMouse.RightButton == ButtonState.Pressed)
-        {
-            scene.MovePanel(mouse.X - _previousMouse.X, mouse.Y - _previousMouse.Y, GraphicsDevice.Viewport);
-        }
-
-        if (mouse.MiddleButton == ButtonState.Pressed && _previousMouse.MiddleButton == ButtonState.Pressed)
-        {
-            scene.RotatePanelFromDrag(mouse.X - _previousMouse.X);
-        }
+        var dragging = (mouse.RightButton == ButtonState.Pressed && _previousMouse.RightButton == ButtonState.Pressed) ||
+                       (mouse.MiddleButton == ButtonState.Pressed && _previousMouse.MiddleButton == ButtonState.Pressed);
 
         var shift = keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift);
         var control = keyboard.IsKeyDown(Keys.LeftControl) || keyboard.IsKeyDown(Keys.RightControl);
         var wheelDelta = mouse.ScrollWheelValue - _previousMouse.ScrollWheelValue;
+
+        if (!dragging && wheelDelta == 0)
+        {
+            return;
+        }
+
+        var panel = ResolveManipulatedPanel(scene, mouse);
+        if (panel == null)
+        {
+            return;
+        }
+
+        if (mouse.RightButton == ButtonState.Pressed && _previousMouse.RightButton == ButtonState.Pressed)
+        {
+            panel.Move(mouse.X - _previousMouse.X, mouse.Y - _previousMouse.Y, GraphicsDevice.Viewport);
+        }
+
+        if (mouse.MiddleButton == ButtonState.Pressed && _previousMouse.MiddleButton == ButtonState.Pressed)
+        {
+            SpatialSceneRenderer.RotateFromDrag(panel, mouse.X - _previousMouse.X);
+        }
+
         if (control && wheelDelta != 0)
         {
             // Ctrl wins when both modifiers are held: yaw is easier to identify visually
             // than a small depth change, and the wheel must perform exactly one action.
-            scene.RotatePanelFromWheel(wheelDelta);
+            SpatialSceneRenderer.RotateFromWheel(panel, wheelDelta);
         }
         else if (shift && wheelDelta != 0)
         {
-            scene.ChangePanelDepth(wheelDelta);
+            panel.ChangeDepth(wheelDelta);
         }
+    }
+
+    /// <summary>
+    /// The panel a pointer gesture applies to: the one under the pointer, or the
+    /// conversation when the pointer is over nothing.
+    ///
+    /// Resolved fresh on every gesture rather than latched on button-down. A drag that
+    /// crosses off the panel it started on keeps moving that panel anyway, because the
+    /// panel travels with the pointer and the pointer is therefore never off it.
+    /// </summary>
+    private ScenePanel? ResolveManipulatedPanel(SpatialSceneRenderer scene, MouseState mouse)
+    {
+        if (scene == null)
+        {
+            AutomatonDebug.LogError("DirectorGame.ResolveManipulatedPanel: scene is null");
+            return null;
+        }
+
+        if (scene.TryPick(new Point(mouse.X, mouse.Y), GraphicsDevice.Viewport, out var panel, out _) && panel != null)
+        {
+            return panel;
+        }
+
+        return scene.Conversation;
     }
 
     /// <summary>Typed characters arrive already translated by the OS, accents and all.</summary>
@@ -328,6 +603,24 @@ public sealed partial class DirectorGame
         // Enter, backspace and tab are handled as keys above; letting them through here
         // as well would insert a literal control character and act twice.
         if (char.IsControl(e.Character))
+        {
+            return;
+        }
+
+        // Walking mode owns the keyboard, and this is the one path that does not go
+        // through UpdateInput to be told so: it is a window event raised by the OS, not
+        // something the loop polls. Without this, walking across the room types
+        // "wasssdaswwsa" into the composer - and with auto-send armed, sends it to the
+        // Director.
+        if (_sceneFocus == SceneFocus.Fly)
+        {
+            return;
+        }
+
+        // Nor while another window has the focus. MonoGame's DesktopGL backend can deliver
+        // a character that arrived as the window was losing focus, and it must not land in
+        // a message the user is composing somewhere else.
+        if (!IsActive)
         {
             return;
         }

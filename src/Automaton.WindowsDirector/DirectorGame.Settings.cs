@@ -31,7 +31,15 @@ public sealed partial class DirectorGame
 
         AutomatonDebug.LogInfo("DirectorGame.ToggleSettings: opening");
 
-        _settingsScreen ??= new SettingsScreen(_settings, WindowsDirectorAudio.DescribeInputDevices);
+        _settingsScreen ??= new SettingsScreen(
+            _settings,
+            WindowsDirectorAudio.DescribeInputDevices,
+            () => _cameras);
+
+        // Cameras come and go while the client is running, and the list is only ever read
+        // from behind this overlay - so this is the moment it is worth an enumeration.
+        RefreshCameras();
+
         _settingsOpen = true;
 
         // A countdown that fires while the user is typing their shared key would send the
@@ -62,6 +70,11 @@ public sealed partial class DirectorGame
         if (screen.WakeSettingsChanged)
         {
             StartWakeIfEligible();
+        }
+
+        if (screen.RoomSettingsChanged)
+        {
+            ReconfigureRoomWatch();
         }
 
         screen.AcknowledgeChanges();
@@ -213,13 +226,78 @@ public sealed partial class DirectorGame
         renderer.FillRectangle(new Rectangle(panel.X + Padding, y, panel.Width - Padding * 2, 1), Theme.Divider);
         y += 10;
 
-        for (var index = 0; index < screen.Fields.Count; index++)
+        // The rows outgrew the panel the moment the room watch added six of them, and the
+        // ones that no longer fit were drawing straight through the footer and off the
+        // bottom edge. The list scrolls to keep the focused row in view rather than the
+        // panel growing, because the panel is already as tall as the surface allows.
+        var rowsTop = y;
+        var visibleRows = Math.Max(1, (panel.Bottom - SettingsFooterHeight - rowsTop) / SettingsRowHeight);
+        var firstRow = ResolveFirstSettingsRow(screen.Focus, screen.Fields.Count, visibleRows);
+        var lastRow = Math.Min(screen.Fields.Count, firstRow + visibleRows);
+
+        for (var index = firstRow; index < lastRow; index++)
         {
             DrawSettingsRow(renderer, screen, index, panel, y);
             y += SettingsRowHeight;
         }
 
+        DrawSettingsOverflow(renderer, panel, rowsTop, firstRow, lastRow, screen.Fields.Count);
         DrawSettingsFooter(renderer, screen, panel);
+    }
+
+    /// <summary>
+    /// The first row to draw, so that the focused one is on screen.
+    ///
+    /// Scrolls only far enough to bring the focus into view, which keeps the list still
+    /// while the user moves within the rows already visible - a list that re-centres on
+    /// every keypress is much harder to read than one that only moves when it must.
+    /// </summary>
+    private static int ResolveFirstSettingsRow(int focus, int count, int visibleRows)
+    {
+        if (count <= visibleRows)
+        {
+            return 0;
+        }
+
+        // Keep one row of context beyond the focus wherever there is one, so the focused
+        // row is never flush against the edge with no hint of what is past it.
+        var first = Math.Min(focus - 1, count - visibleRows);
+        return Math.Max(0, first);
+    }
+
+    /// <summary>Says how many rows are out of sight, above and below.</summary>
+    private void DrawSettingsOverflow(
+        TextRenderer renderer,
+        Rectangle panel,
+        int rowsTop,
+        int firstRow,
+        int lastRow,
+        int count)
+    {
+        if (firstRow > 0)
+        {
+            var above = $"▲ {firstRow} more";
+            renderer.DrawText(
+                renderer.Body,
+                above,
+                new Vector2(panel.Right - Padding - renderer.Body.MeasureWidth(above), rowsTop - renderer.Body.LineHeight - 2),
+                Theme.Slate);
+        }
+
+        var below = count - lastRow;
+        if (below <= 0)
+        {
+            return;
+        }
+
+        var text = $"▼ {below} more";
+        renderer.DrawText(
+            renderer.Body,
+            text,
+            new Vector2(
+                panel.Right - Padding - renderer.Body.MeasureWidth(text),
+                panel.Bottom - SettingsFooterHeight - renderer.Body.LineHeight - 2),
+            Theme.Slate);
     }
 
     /// <summary>

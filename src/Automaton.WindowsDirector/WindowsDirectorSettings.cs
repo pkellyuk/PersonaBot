@@ -182,6 +182,67 @@ public sealed class WindowsDirectorSettings : IDirectorClientSettings
         set => Update(stored => stored.VerboseLogging = value);
     }
 
+    /// <summary>
+    /// The camera the room watch takes its snapshots from, by name. Empty means off, and
+    /// off is the default.
+    ///
+    /// A name rather than a device id or an index, for the reason recorded against the
+    /// microphone in WINDOWSDIRECTOR.md: those move between sessions and silently open the
+    /// wrong device, and a wrong camera is a good deal worse than a wrong microphone.
+    ///
+    /// Off by default deliberately. Pointing a camera at a room and shipping what it sees
+    /// to a model is not something to opt a fresh install into without being asked.
+    /// </summary>
+    public string RoomCameraName
+    {
+        get => _stored.RoomCameraName;
+        set => Update(stored => stored.RoomCameraName = value?.Trim() ?? string.Empty);
+    }
+
+    /// <summary>True when a camera has been chosen, whatever else is configured.</summary>
+    public bool RoomWatchEnabled => !string.IsNullOrWhiteSpace(RoomCameraName);
+
+    /// <summary>Seconds between snapshots, always inside the supported range.</summary>
+    public int RoomSnapshotSeconds
+    {
+        get => RoomWatchDefaults.ClampSnapshotSeconds(_stored.RoomSnapshotSeconds);
+        set => Update(stored => stored.RoomSnapshotSeconds = RoomWatchDefaults.ClampSnapshotSeconds(value));
+    }
+
+    /// <summary>How far a frame must move before it is worth sending, in greyscale levels.</summary>
+    public int RoomChangeThreshold
+    {
+        get => RoomWatchDefaults.ClampChangeThreshold(_stored.RoomChangeThreshold);
+        set => Update(stored => stored.RoomChangeThreshold = RoomWatchDefaults.ClampChangeThreshold(value));
+    }
+
+    /// <summary>Minutes after which a frame is sent even though nothing moved.</summary>
+    public int RoomReanchorMinutes
+    {
+        get => RoomWatchDefaults.ClampReanchorMinutes(_stored.RoomReanchorMinutes);
+        set => Update(stored => stored.RoomReanchorMinutes = RoomWatchDefaults.ClampReanchorMinutes(value));
+    }
+
+    /// <summary>
+    /// Whether a noteworthy change is spoken as well as written to the transcript.
+    ///
+    /// On by default - being told is the point of the feature - but a Director that
+    /// remarks on the room while you are trying to work is exactly the thing a person
+    /// wants a switch for.
+    /// </summary>
+    public bool RoomSpeakComments
+    {
+        get => _stored.RoomSpeakComments;
+        set => Update(stored => stored.RoomSpeakComments = value);
+    }
+
+    /// <summary>Mouse-look sensitivity as a percentage, always inside the supported range.</summary>
+    public int MouseLookSensitivity
+    {
+        get => RoomWatchDefaults.ClampMouseLookSensitivity(_stored.MouseLookSensitivity);
+        set => Update(stored => stored.MouseLookSensitivity = RoomWatchDefaults.ClampMouseLookSensitivity(value));
+    }
+
     /// <summary>True when there is enough here to attempt a connection.</summary>
     public bool IsComplete =>
         !string.IsNullOrWhiteSpace(Server) &&
@@ -305,6 +366,16 @@ public sealed class WindowsDirectorSettings : IDirectorClientSettings
         public bool WakeWordEnabled { get; set; }
         public string WakePhrase { get; set; } = VoiceActivationDefaults.WakePhrase;
         public bool VerboseLogging { get; set; }
+
+        // The room watch. Every numeric one defaults to zero on a file written before the
+        // field existed, which RoomWatchDefaults reads as "never set" and answers with the
+        // real default rather than the minimum.
+        public string RoomCameraName { get; set; } = string.Empty;
+        public int RoomSnapshotSeconds { get; set; } = RoomWatchDefaults.SnapshotSecondsDefault;
+        public int RoomChangeThreshold { get; set; } = RoomWatchDefaults.ChangeThresholdDefault;
+        public int RoomReanchorMinutes { get; set; } = RoomWatchDefaults.ReanchorMinutesDefault;
+        public bool RoomSpeakComments { get; set; } = true;
+        public int MouseLookSensitivity { get; set; } = RoomWatchDefaults.MouseLookSensitivityDefault;
 
         public StoredSettings Copy() => (StoredSettings)MemberwiseClone();
     }

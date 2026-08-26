@@ -96,6 +96,17 @@ public static class ConnectionMessageTypes
     public const string DirectorText = "director_text";
     public const string DirectorSay = "director_say";
     public const string DirectorEvent = "director_event";
+
+    /// <summary>
+    /// A still from the client's room camera, as a binary frame.
+    ///
+    /// One-way and unacknowledged, like a screen frame and unlike an utterance: the
+    /// client is not waiting for anything, and a frame the host had no model to look at
+    /// is a frame nobody needed to hear about. What comes back, if anything comes back at
+    /// all, is a <see cref="DirectorEvent"/> of kind
+    /// <see cref="DirectorEventKinds.Room"/>.
+    /// </summary>
+    public const string DirectorView = "director_view";
 }
 
 /// <summary>
@@ -110,7 +121,29 @@ public static class DirectorProtocol
     /// <summary>Advertised by a device that drives someone else's Director but hosts none.</summary>
     public const string ClientCapability = "director_client";
 
-    /// <summary>True for every message in the director family, text or binary.</summary>
+    /// <summary>
+    /// The prefix every director message type shares. Relaying is decided by this rather
+    /// than by a list.
+    /// </summary>
+    public const string TypePrefix = "director_";
+
+    /// <summary>
+    /// True for every message in the director family, text or binary.
+    ///
+    /// Matched on the prefix, not against a list of the types known at compile time, and
+    /// that distinction is worth more than it looks. The master relays director traffic by
+    /// asking this question, and the master is a different machine on a different
+    /// deployment cycle - so with a list, inventing a new director message meant every
+    /// master had to be rebuilt and redeployed before a single one could cross, and until
+    /// then a new binary type fell through to
+    /// <c>HandleScreenViewFrameBinaryAsync</c> and was quietly misfiled as a screen frame.
+    /// That is exactly what happened to <c>director_view</c>. On the prefix, a master only
+    /// has to be new enough to know the rule, and never has to learn the types.
+    ///
+    /// Safe to widen: nothing outside this family is named <c>director_*</c>, and a type
+    /// this returns true for that the far end does not handle is logged and dropped there
+    /// rather than acted on.
+    /// </summary>
     public static bool IsDirectorMessage(string? type)
     {
         if (string.IsNullOrWhiteSpace(type))
@@ -118,14 +151,7 @@ public static class DirectorProtocol
             return false;
         }
 
-        return type is ConnectionMessageTypes.DirectorAttach
-            or ConnectionMessageTypes.DirectorAttached
-            or ConnectionMessageTypes.DirectorDetach
-            or ConnectionMessageTypes.DirectorUtterance
-            or ConnectionMessageTypes.DirectorTranscript
-            or ConnectionMessageTypes.DirectorText
-            or ConnectionMessageTypes.DirectorSay
-            or ConnectionMessageTypes.DirectorEvent;
+        return type.StartsWith(TypePrefix, StringComparison.Ordinal);
     }
 }
 
@@ -148,6 +174,16 @@ public static class DirectorEventKinds
 
     /// <summary>A worker's live status line.</summary>
     public const string Worker = "worker";
+
+    /// <summary>
+    /// Something the Director noticed in the room the client's camera is pointed at.
+    ///
+    /// Deliberately an event kind rather than a message type of its own. A remark about
+    /// the room is a line of text arriving unprompted, which is exactly what
+    /// <c>director_event</c> already is - every client that can show one of those can
+    /// show this without being taught anything new.
+    /// </summary>
+    public const string Room = "room";
 }
 
 public sealed class DirectorAttachBody
@@ -218,6 +254,83 @@ public sealed class DirectorTranscriptBody
     /// <summary>Set when transcription failed; <see cref="Text"/> is then empty.</summary>
     [JsonPropertyName("error")]
     public string? Error { get; set; }
+}
+
+/// <summary>
+/// The header of a director_view binary frame. The payload that follows it is the
+/// encoded still.
+///
+/// The measurements the client already made travel with the frame rather than being
+/// recomputed on the host. Only the client can know how the picture compares with the
+/// one before it, because only the client has kept that one - the host is deliberately
+/// not storing a frame history, and the whole point of the gate is that most frames
+/// never leave the client at all.
+/// </summary>
+public sealed class DirectorViewBody
+{
+    /// <summary>IANA media type of the payload. Always an image type.</summary>
+    [JsonPropertyName("mediaType")]
+    public string MediaType { get; set; } = DirectorViewFormats.Jpeg;
+
+    /// <summary>When the shutter fired, in UTC, round-trip formatted.</summary>
+    [JsonPropertyName("capturedAt")]
+    public DateTime CapturedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Monotonic per-session counter. A gap in it says frames were dropped somewhere
+    /// between the camera and the model, which is otherwise invisible.
+    /// </summary>
+    [JsonPropertyName("sequence")]
+    public long Sequence { get; set; }
+
+    /// <summary>One of the <see cref="DirectorViewReasons"/> constants.</summary>
+    [JsonPropertyName("reason")]
+    public string Reason { get; set; } = DirectorViewReasons.Interval;
+
+    /// <summary>Mean movement since the last frame, in greyscale levels out of 255.</summary>
+    [JsonPropertyName("motionScore")]
+    public double MotionScore { get; set; }
+
+    /// <summary>Overall lightening or darkening since the last frame, signed.</summary>
+    [JsonPropertyName("brightnessDelta")]
+    public double BrightnessDelta { get; set; }
+
+    [JsonPropertyName("width")]
+    public int Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public int Height { get; set; }
+
+    /// <summary>
+    /// Whether a remark about this frame should be spoken as well as written.
+    ///
+    /// Carried per frame rather than agreed at attach time, so the switch on the client's
+    /// settings screen takes effect on the next snapshot rather than at the next attach.
+    /// </summary>
+    [JsonPropertyName("speakComments")]
+    public bool SpeakComments { get; set; } = true;
+}
+
+/// <summary>Encodings a director_view payload may be in.</summary>
+public static class DirectorViewFormats
+{
+    public const string Jpeg = "image/jpeg";
+}
+
+/// <summary>Why a view was sent, which the host uses to steer what it asks the model.</summary>
+public static class DirectorViewReasons
+{
+    /// <summary>The scheduled snapshot moved enough to be worth a look.</summary>
+    public const string Interval = "interval";
+
+    /// <summary>A person asked for it, so it is worth answering even if nothing moved.</summary>
+    public const string Manual = "manual";
+
+    /// <summary>
+    /// Nothing tripped the gate for a long time, so this frame is sent to stop what the
+    /// host remembers of the room drifting away from the room.
+    /// </summary>
+    public const string Reanchor = "reanchor";
 }
 
 /// <summary>The composed message. This, and only this, starts a Director turn.</summary>

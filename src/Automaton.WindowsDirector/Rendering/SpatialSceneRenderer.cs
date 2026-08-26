@@ -1,3 +1,4 @@
+using Automaton.Core.Services;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
@@ -20,13 +21,17 @@ public enum AvatarState
 /// </summary>
 public sealed class SpatialSceneRenderer : IDisposable
 {
+    /// <summary>The conversation surface's pixel size. Every existing hit test is in these.</summary>
     public const int PanelPixelWidth = 1000;
     public const int PanelPixelHeight = 720;
 
+    /// <summary>The room panel's surface: the camera frame plus a caption strip beneath it.</summary>
+    public const int RoomPixelWidth = 640;
+    public const int RoomPixelHeight = 400;
+
     private const float PanelWidth = 7.8f;
-    private const float PanelHeight = PanelWidth * PanelPixelHeight / PanelPixelWidth;
-    private const float MinimumPanelYaw = -0.62f;
-    private const float MaximumPanelYaw = 0.62f;
+    private const float RoomPanelWidth = 5.0f;
+    private const float PanelYawLimit = 0.62f;
     private const float DragYawRadiansPerPixel = 0.0065f;
     private const float WheelYawRadiansPerNotch = 0.055f;
 
@@ -35,8 +40,16 @@ public sealed class SpatialSceneRenderer : IDisposable
     private readonly Texture2D _radialGlow;
     private readonly Texture2D _verticalFade;
     private readonly float[] _avatarStateWeights = new float[Enum.GetValues<AvatarState>().Length];
-    private Vector3 _panelPosition;
-    private float _panelYaw;
+
+    /// <summary>
+    /// Every panel in the scene, nearest-hit-wins for picking and drawn in this order.
+    ///
+    /// A list rather than two fields because picking, resetting and moving all want "the
+    /// panels" and none of them care which is which - only <see cref="Conversation"/> and
+    /// <see cref="Room"/> as named handles do.
+    /// </summary>
+    private readonly List<ScenePanel> _panels = [];
+
     private bool _disposed;
 
     private double _lastAvatarElapsedMilliseconds = -1;
@@ -57,60 +70,84 @@ public sealed class SpatialSceneRenderer : IDisposable
         _verticalFade = BuildVerticalFade(graphicsDevice);
         _avatarStateWeights[(int)AvatarState.Offline] = 1f;
 
-        ResetPanel();
+        Camera = new SceneCamera();
+
+        // The conversation opens toward TAL on its right, making the two elements feel
+        // like one workspace rather than parallel billboards.
+        Conversation = new ScenePanel(
+            "conversation",
+            PanelPixelWidth,
+            PanelPixelHeight,
+            PanelWidth,
+            new Vector3(-1.85f, 0.12f, 0.35f),
+            0.14f,
+            new Vector3(-6.4f, -1.15f, -1.7f),
+            new Vector3(4.2f, 1.25f, 2.0f),
+            PanelYawLimit);
+
+        // Beyond TAL rather than beside the conversation: the conversation panel is wide,
+        // and anything placed to its left in the resting view lands on top of it.
+        Room = new ScenePanel(
+            "room",
+            RoomPixelWidth,
+            RoomPixelHeight,
+            RoomPanelWidth,
+            new Vector3(8.35f, 0.55f, -1.6f),
+            -0.46f,
+            new Vector3(2.0f, -1.4f, -6.0f),
+            new Vector3(14.0f, 4.0f, 2.0f),
+            PanelYawLimit);
+
+        _panels.Add(Conversation);
+        _panels.Add(Room);
     }
 
-    public void ResetPanel()
-    {
-        _panelPosition = new Vector3(-1.25f, 0.12f, 0.35f);
-        // The panel opens toward TAL on its right, making the two elements feel like one
-        // workspace rather than parallel billboards. Ctrl+R returns to this composition.
-        _panelYaw = 0.14f;
-    }
+    /// <summary>Where the viewer is standing. Moved by the fly controls.</summary>
+    public SceneCamera Camera { get; }
 
-    /// <summary>Moves the panel parallel to the camera-facing composition.</summary>
-    public void MovePanel(int deltaX, int deltaY, Viewport viewport)
+    /// <summary>The conversation surface. Always visible; it is the application.</summary>
+    public ScenePanel Conversation { get; }
+
+    /// <summary>The room camera's latest frame and its caption.</summary>
+    public ScenePanel Room { get; }
+
+    /// <summary>Returns every panel and the viewer to the resting composition.</summary>
+    public void ResetScene()
     {
-        if (viewport.Width <= 0 || viewport.Height <= 0)
+        foreach (var panel in _panels)
         {
+            panel.ResetPlacement();
+        }
+
+        Camera.Reset();
+    }
+
+    /// <summary>Rotates a panel horizontally from a middle-button pointer drag.</summary>
+    public static void RotateFromDrag(ScenePanel panel, int deltaX)
+    {
+        if (panel == null)
+        {
+            AutomatonDebug.LogError("SpatialSceneRenderer.RotateFromDrag: panel is null");
             return;
         }
 
-        var scale = 8.5f / viewport.Height;
-        _panelPosition.X = Math.Clamp(_panelPosition.X + deltaX * scale, -2.4f, 1.8f);
-        _panelPosition.Y = Math.Clamp(_panelPosition.Y - deltaY * scale, -1.15f, 1.25f);
+        panel.ChangeYaw(deltaX * DragYawRadiansPerPixel);
     }
 
-    /// <summary>Moves the panel toward or away from the camera.</summary>
-    public void ChangePanelDepth(int wheelDelta)
+    /// <summary>Rotates a panel horizontally by one restrained step per wheel notch.</summary>
+    public static void RotateFromWheel(ScenePanel panel, int wheelDelta)
     {
-        _panelPosition.Z = Math.Clamp(_panelPosition.Z + wheelDelta / 120f * 0.22f, -1.7f, 2.0f);
-    }
-
-    /// <summary>Rotates the panel horizontally from a middle-button pointer drag.</summary>
-    public void RotatePanelFromDrag(int deltaX)
-    {
-        ChangePanelYaw(deltaX * DragYawRadiansPerPixel);
-    }
-
-    /// <summary>Rotates the panel horizontally by one restrained step per wheel notch.</summary>
-    public void RotatePanelFromWheel(int wheelDelta)
-    {
-        ChangePanelYaw(wheelDelta / 120f * WheelYawRadiansPerNotch);
-    }
-
-    private void ChangePanelYaw(float radians)
-    {
-        _panelYaw = Math.Clamp(_panelYaw + radians, MinimumPanelYaw, MaximumPanelYaw);
-    }
-
-    public void Draw(Texture2D panelTexture, AvatarState avatarState, double elapsedMilliseconds)
-    {
-        if (panelTexture == null)
+        if (panel == null)
         {
-            throw new ArgumentNullException(nameof(panelTexture));
+            AutomatonDebug.LogError("SpatialSceneRenderer.RotateFromWheel: panel is null");
+            return;
         }
 
+        panel.ChangeYaw(wheelDelta / 120f * WheelYawRadiansPerNotch);
+    }
+
+    public void Draw(AvatarState avatarState, double elapsedMilliseconds)
+    {
         UpdateCamera(_graphicsDevice.Viewport);
 
         _graphicsDevice.BlendState = BlendState.AlphaBlend;
@@ -121,18 +158,36 @@ public sealed class SpatialSceneRenderer : IDisposable
         DrawBackdrop(elapsedMilliseconds);
         DrawGrid(elapsedMilliseconds);
         DrawAvatar(avatarState, elapsedMilliseconds);
-        DrawPanelGlow();
-        DrawPanel(panelTexture);
-        DrawPanelFrame(elapsedMilliseconds);
+
+        foreach (var panel in _panels)
+        {
+            if (!panel.Visible || panel.Texture == null)
+            {
+                continue;
+            }
+
+            DrawPanelGlow(panel);
+            DrawPanel(panel);
+            DrawPanelFrame(panel, elapsedMilliseconds);
+        }
     }
 
     /// <summary>
-    /// Intersects a screen ray with the panel and returns the corresponding pixel on the
-    /// original 2D surface. This is what keeps all existing hit testing unchanged.
+    /// Finds the panel a screen point lands on, and the pixel it lands on.
+    ///
+    /// Nearest hit wins, so a panel dragged in front of another is the one that answers -
+    /// which is what anyone would expect of something they just moved closer.
     /// </summary>
-    public bool TryMapScreenToPanel(Point screenPoint, Viewport viewport, out Point panelPoint)
+    public bool TryPick(Point screenPoint, Viewport viewport, out ScenePanel? panel, out Point panelPoint)
     {
+        panel = null;
         panelPoint = new Point(-1, -1);
+
+        if (viewport.Width <= 0 || viewport.Height <= 0)
+        {
+            return false;
+        }
+
         UpdateCamera(viewport);
 
         var near = viewport.Unproject(
@@ -145,35 +200,59 @@ public sealed class SpatialSceneRenderer : IDisposable
             _projection,
             _view,
             Matrix.Identity);
-        var direction = Vector3.Normalize(far - near);
 
-        var panelWorld = PanelWorld;
-        var planePoint = Vector3.Transform(Vector3.Zero, panelWorld);
-        var planeNormal = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, panelWorld));
-        var denominator = Vector3.Dot(direction, planeNormal);
-        if (Math.Abs(denominator) < 0.0001f)
+        var ray = far - near;
+        if (ray.LengthSquared() <= 0.0001f)
         {
             return false;
         }
 
-        var distance = Vector3.Dot(planePoint - near, planeNormal) / denominator;
-        if (distance < 0f)
+        ray.Normalize();
+
+        var nearest = float.MaxValue;
+        foreach (var candidate in _panels)
+        {
+            if (!candidate.TryPick(near, ray, out var pixel, out var distance))
+            {
+                continue;
+            }
+
+            if (distance >= nearest)
+            {
+                continue;
+            }
+
+            nearest = distance;
+            panel = candidate;
+            panelPoint = pixel;
+        }
+
+        return panel != null;
+    }
+
+    /// <summary>
+    /// The conversation panel's pixel under a screen point, or nothing when the point is
+    /// not on it.
+    ///
+    /// Kept as its own method because most of the client only ever asks about the
+    /// conversation surface, and "did the click land on the send button" should not have
+    /// to reason about which panel answered.
+    /// </summary>
+    public bool TryMapScreenToPanel(Point screenPoint, Viewport viewport, out Point panelPoint)
+    {
+        panelPoint = new Point(-1, -1);
+
+        if (!TryPick(screenPoint, viewport, out var panel, out var pixel))
         {
             return false;
         }
 
-        var hit = near + direction * distance;
-        var local = Vector3.Transform(hit, Matrix.Invert(panelWorld));
-        var u = local.X / PanelWidth + 0.5f;
-        var v = 0.5f - local.Y / PanelHeight;
-        if (u < 0f || u > 1f || v < 0f || v > 1f)
+        if (!ReferenceEquals(panel, Conversation))
         {
             return false;
         }
 
-        panelPoint = new Point(
-            Math.Clamp((int)(u * PanelPixelWidth), 0, PanelPixelWidth - 1),
-            Math.Clamp((int)(v * PanelPixelHeight), 0, PanelPixelHeight - 1));
+        panelPoint = pixel;
         return true;
     }
 
@@ -188,21 +267,10 @@ public sealed class SpatialSceneRenderer : IDisposable
         return new Vector2(projected.X, projected.Y);
     }
 
-    private Matrix PanelWorld =>
-        Matrix.CreateRotationY(_panelYaw) * Matrix.CreateTranslation(_panelPosition);
-
     private void UpdateCamera(Viewport viewport)
     {
-        var aspect = Math.Max(0.5f, viewport.AspectRatio);
-        _view = Matrix.CreateLookAt(
-            new Vector3(0f, 0.35f, 10.2f),
-            new Vector3(-0.05f, 0.05f, 0f),
-            Vector3.Up);
-        _projection = Matrix.CreatePerspectiveFieldOfView(
-            MathHelper.ToRadians(47f),
-            aspect,
-            0.1f,
-            60f);
+        _view = Camera.View;
+        _projection = Camera.Projection(viewport);
     }
 
     private void ConfigureColorEffect(Matrix world)
@@ -727,20 +795,25 @@ public sealed class SpatialSceneRenderer : IDisposable
         return texture;
     }
 
-    private void DrawPanelGlow()
+    private void DrawPanelGlow(ScenePanel panel)
     {
         var color = new Color(25, 171, 224, 38);
-        var width = PanelWidth + 0.28f;
-        var height = PanelHeight + 0.28f;
-        var vertices = QuadColor(width, height, new Vector3(0f, 0f, -0.04f), color);
-        ConfigureColorEffect(PanelWorld);
+        var vertices = QuadColor(panel.Width + 0.28f, panel.Height + 0.28f, new Vector3(0f, 0f, -0.04f), color);
+        ConfigureColorEffect(panel.World);
         DrawTriangleStrip(vertices, 2);
     }
 
-    private void DrawPanel(Texture2D panelTexture)
+    private void DrawPanel(ScenePanel panel)
     {
-        var halfWidth = PanelWidth / 2f;
-        var halfHeight = PanelHeight / 2f;
+        var texture = panel.Texture;
+        if (texture == null)
+        {
+            AutomatonDebug.LogWarning($"SpatialSceneRenderer.DrawPanel: {panel.Name} has no texture");
+            return;
+        }
+
+        var halfWidth = panel.Width / 2f;
+        var halfHeight = panel.Height / 2f;
         var vertices = new[]
         {
             new VertexPositionColorTexture(new Vector3(-halfWidth, halfHeight, 0f), Color.White, new Vector2(0f, 0f)),
@@ -749,12 +822,12 @@ public sealed class SpatialSceneRenderer : IDisposable
             new VertexPositionColorTexture(new Vector3(halfWidth, -halfHeight, 0f), Color.White, new Vector2(1f, 1f))
         };
 
-        _effect.World = PanelWorld;
+        _effect.World = panel.World;
         _effect.View = _view;
         _effect.Projection = _projection;
         _effect.VertexColorEnabled = true;
         _effect.TextureEnabled = true;
-        _effect.Texture = panelTexture;
+        _effect.Texture = texture;
 
         foreach (var pass in _effect.CurrentTechnique.Passes)
         {
@@ -763,14 +836,17 @@ public sealed class SpatialSceneRenderer : IDisposable
         }
     }
 
-    private void DrawPanelFrame(double elapsedMilliseconds)
+    private void DrawPanelFrame(ScenePanel panel, double elapsedMilliseconds)
     {
         var lines = new List<VertexPositionColor>();
-        var halfWidth = PanelWidth / 2f;
-        var halfHeight = PanelHeight / 2f;
+        var halfWidth = panel.Width / 2f;
+        var halfHeight = panel.Height / 2f;
         var cyan = new Color(67, 215, 255, 230);
         var violet = new Color(178, 113, 255, 210);
-        var length = 0.34f;
+
+        // Scaled to the panel rather than fixed, so the smaller room panel does not end up
+        // wearing corner brackets that meet in the middle of its edges.
+        var length = Math.Min(0.34f, panel.Width * 0.09f);
         var z = 0.025f;
 
         AddCorner(lines, -halfWidth, halfHeight, 1f, -1f, length, z, cyan);
@@ -779,10 +855,10 @@ public sealed class SpatialSceneRenderer : IDisposable
         AddCorner(lines, halfWidth, -halfHeight, -1f, 1f, length, z, cyan);
 
         var scan = (float)(elapsedMilliseconds % 6000.0 / 6000.0);
-        var scanY = halfHeight - scan * PanelHeight;
+        var scanY = halfHeight - scan * panel.Height;
         AddLine(lines, new Vector3(-halfWidth, scanY, z), new Vector3(halfWidth, scanY, z), new Color(80, 220, 255, 42));
 
-        ConfigureColorEffect(PanelWorld);
+        ConfigureColorEffect(panel.World);
         DrawLines(lines);
     }
 

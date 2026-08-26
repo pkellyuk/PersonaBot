@@ -1054,6 +1054,25 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
             "--no-webui"
         ];
 
+        // The Director is shown photographs of the room by the room watch, and a model
+        // loaded without its projector answers those with an apology rather than a
+        // description. Discovered the same way the main server discovers it - the file
+        // sits beside the model - so a multimodal model is multimodal here too.
+        //
+        // Inserted rather than appended: llama-server wants --mmproj alongside -m, and
+        // the flag is only added when the file is actually there, so a text-only model
+        // starts exactly as it did before.
+        var directorMmproj = _scanner.ResolveMmproj(Path.GetDirectoryName(model), configuredPath: null);
+        if (!string.IsNullOrWhiteSpace(directorMmproj) && File.Exists(directorMmproj))
+        {
+            args.InsertRange(2, ["--mmproj", directorMmproj]);
+            Log($"The Director model has a projector beside it, so it can see images: {Path.GetFileName(directorMmproj)}");
+        }
+        else
+        {
+            Log("No projector was found beside the Director model, so it will not be able to see room camera frames.");
+        }
+
         Log("Starting the Director model...");
         Log(LlamaCommandBuilder.Render(exe, args));
 

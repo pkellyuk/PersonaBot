@@ -59,17 +59,7 @@ public sealed class GridOverlayRenderer
     /// desktop and, with tool schemas and history on top, the request was rejected
     /// outright. 180KB each keeps the pair near 480KB with room for the conversation.
     /// </summary>
-    public const int MaxEncodedBytes = 180 * 1024;
-
-    /// <summary>
-    /// Quality ladder, tried in order until the view fits <see cref="MaxEncodedBytes"/>.
-    ///
-    /// A fixed quality cannot work: how well a screenshot compresses depends entirely
-    /// on what is on screen, so any single setting is either wasteful on an empty
-    /// desktop or over budget on a busy one. Stepping down until it fits is the only
-    /// thing that holds regardless of content.
-    /// </summary>
-    private static readonly long[] JpegQualityLadder = { 92L, 85L, 80L, 72L, 65L, 55L };
+    public const int MaxEncodedBytes = JpegBudgetEncoder.DefaultMaxBytes;
 
     private static readonly Color GridLineColor = Color.FromArgb(150, 0, 255, 102);
     private static readonly Color ChipFillColor = Color.FromArgb(205, 0, 58, 24);
@@ -190,51 +180,17 @@ public sealed class GridOverlayRenderer
     {
         ArgumentNullException.ThrowIfNull(canvas);
 
-        using var stream = new MemoryStream();
-
         if (encoding == GridImageEncoding.Png)
         {
+            using var stream = new MemoryStream();
             canvas.Save(stream, ImageFormat.Png);
             return stream.ToArray();
         }
 
-        var jpegCodec = ImageCodecInfo.GetImageEncoders()
-            .FirstOrDefault(codec => codec.FormatID == ImageFormat.Jpeg.Guid);
-
-        if (jpegCodec is null)
-        {
-            AutomatonDebug.LogWarning("[GridOverlayRenderer] Encode: No JPEG encoder available, falling back to PNG");
-            canvas.Save(stream, ImageFormat.Png);
-            return stream.ToArray();
-        }
-
-        byte[]? encoded = null;
-
-        foreach (var quality in JpegQualityLadder)
-        {
-            stream.SetLength(0);
-
-            using var parameters = new EncoderParameters(1);
-            using var qualityParameter = new EncoderParameter(Encoder.Quality, quality);
-            parameters.Param[0] = qualityParameter;
-
-            canvas.Save(stream, jpegCodec, parameters);
-            encoded = stream.ToArray();
-
-            if (encoded.Length <= MaxEncodedBytes)
-            {
-                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] Encode: quality {quality} gives {encoded.Length / 1024}KB, within the {MaxEncodedBytes / 1024}KB budget");
-                return encoded;
-            }
-
-            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] Encode: quality {quality} gives {encoded.Length / 1024}KB, over the {MaxEncodedBytes / 1024}KB budget, stepping down");
-        }
-
-        // Even the bottom of the ladder can be over budget for a very large or very
-        // detailed view. Send it rather than fail: an oversized request is a clear
-        // error the caller can act on, where no image at all is a silent blind spot.
-        AutomatonDebug.LogWarning($"[GridOverlayRenderer] Encode: {encoded!.Length / 1024}KB at the lowest quality still exceeds the {MaxEncodedBytes / 1024}KB budget; sending anyway. If requests are being rejected as too large, lower the pixel budget.");
-        return encoded;
+        // The ladder and the budget moved to JpegBudgetEncoder when the room watch needed
+        // the same rule. One implementation of "shrink until the proxy will take it" is
+        // the point; two would drift apart the first time either budget was retuned.
+        return JpegBudgetEncoder.Encode(canvas, MaxEncodedBytes, "grid view");
     }
 
     /// <summary>

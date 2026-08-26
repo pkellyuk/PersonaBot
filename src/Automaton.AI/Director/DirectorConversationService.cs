@@ -53,6 +53,16 @@ public sealed class DirectorConversationService
     private bool _seeded;
     private DirectorConversationScope? _currentScope;
 
+    /// <summary>
+    /// What the Director knows about the room a client's camera is pointed at.
+    ///
+    /// Owned here rather than by the remote host because the Director is what gets asked
+    /// "what can you see?", and the answer must be the same whether the question arrived
+    /// over the wire, through the local voice loop, or from the Director's own reasoning.
+    /// The host feeds it; this owns it.
+    /// </summary>
+    public RoomWatchService RoomWatch { get; }
+
     public DirectorConversationScope? CurrentScope => Volatile.Read(ref _currentScope);
     public bool VoiceFilteringEnabled => _directorConfig.VoiceFilterEnabled;
 
@@ -172,6 +182,8 @@ public sealed class DirectorConversationService
         _director.WorkerBlocked += OnWorkerBlocked;
         _director.WorkerFinished += OnWorkerFinished;
         _director.WorkerInactive += OnWorkerInactive;
+
+        RoomWatch = new RoomWatchService(ResolveLocalModel);
 
         var registry = BuildToolRegistry();
 
@@ -307,7 +319,15 @@ public sealed class DirectorConversationService
         }
     }
 
-    private (IAIProvider Provider, string Model) ResolveVoiceFilterModel()
+    /// <summary>
+    /// The Director's own local endpoint, as a provider and a model name.
+    ///
+    /// Public because the room watch needs to look through the same eyes: it is a
+    /// one-shot call on the Director's model, exactly as the voice filter is, and having
+    /// it resolve its own provider would be a second copy of these fallback rules that
+    /// could disagree with this one about which endpoint the Director is on.
+    /// </summary>
+    public (IAIProvider Provider, string Model) ResolveLocalModel()
     {
         var providerKey = string.IsNullOrWhiteSpace(_llmConfig.Provider)
             ? _appConfig.DefaultProvider
@@ -335,6 +355,8 @@ public sealed class DirectorConversationService
 
         return (_providerFactory.CreateProvider(providerKey, providerConfig), model);
     }
+
+    private (IAIProvider Provider, string Model) ResolveVoiceFilterModel() => ResolveLocalModel();
 
     private static string NormalizeVoiceFilterDecision(string? response)
     {
@@ -693,7 +715,12 @@ public sealed class DirectorConversationService
             new MonitorWorkerTool(_goals),
             new WorkerOutcomeTool(_goals),
             new AnswerWorkerTool(_goals, _director),
-            new SayTool(text => DirectorSaid?.Invoke(text))
+            new SayTool(text => DirectorSaid?.Invoke(text)),
+
+            // Asking beats waiting. Without this the Director only ever learns about the
+            // room when the watch decided something was worth interrupting for, and could
+            // not answer "what can you see?" at all.
+            new RoomStateTool(RoomWatch)
         };
 
         foreach (var tool in tools)

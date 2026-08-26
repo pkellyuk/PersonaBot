@@ -1,7 +1,9 @@
+using Automaton.Core.Services;
 using Automaton.Core.Director;
 using Automaton.Core.Voice;
 using Automaton.WindowsDirector.Rendering;
 using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
 
 namespace Automaton.WindowsDirector;
 
@@ -21,6 +23,9 @@ public sealed partial class DirectorGame
     private const int ControlRowHeight = 150;
 
     private const int ButtonHeight = 30;
+
+    /// <summary>Height of the caption strip under the room picture: a heading and two lines.</summary>
+    private const int RoomCaptionHeight = 74;
 
     /// <summary>Radius of the hold-to-talk button when there is room for it.</summary>
     private const float TalkButtonRadius = 52f;
@@ -85,10 +90,18 @@ public sealed partial class DirectorGame
         GraphicsDevice.Clear(Theme.Background);
         DrawConversationSurface(renderer, new Rectangle(0, 0, panelSurface.Width, panelSurface.Height));
 
+        DrawRoomSurface(renderer);
+
+        // Handed over rather than passed as arguments: the scene owns where its panels are,
+        // and the game owns what is on them. Two textures set here beats a Draw signature
+        // that grows a parameter every time the scene gains a surface.
+        spatialScene.Conversation.Texture = panelSurface;
+        spatialScene.Room.Texture = _roomSurface;
+
         GraphicsDevice.SetRenderTarget(null);
         GraphicsDevice.Clear(new Color(3, 7, 14));
         var avatarState = ResolveAvatarState();
-        spatialScene.Draw(panelSurface, avatarState, _elapsedMs);
+        spatialScene.Draw(avatarState, _elapsedMs);
 
         DrawSpatialOverlay(renderer, GraphicsDevice.Viewport.Bounds, spatialScene, avatarState);
 
@@ -123,6 +136,106 @@ public sealed partial class DirectorGame
 
     }
 
+    /// <summary>
+    /// Draws the room panel's own surface: the latest frame, letterboxed, with a caption
+    /// strip under it.
+    ///
+    /// Letterboxed rather than stretched. A webcam is 16:9 and the panel is not, and a
+    /// room squashed to fit would quietly misrepresent what the Director is looking at.
+    /// </summary>
+    private void DrawRoomSurface(TextRenderer renderer)
+    {
+        var surface = _roomSurface;
+        if (surface == null)
+        {
+            AutomatonDebug.LogWarning("DirectorGame.DrawRoomSurface: the room surface is null");
+            return;
+        }
+
+        GraphicsDevice.SetRenderTarget(surface);
+        GraphicsDevice.Clear(new Color(6, 12, 21));
+
+        var bounds = new Rectangle(0, 0, surface.Width, surface.Height);
+        var captionTop = bounds.Height - RoomCaptionHeight;
+        var picture = new Rectangle(0, 0, bounds.Width, captionTop);
+
+        // The photograph gets its own pass with linear sampling: a 1920-wide frame scaled
+        // into a panel a third that size is a mess under the point sampling the glyphs
+        // need, and the two cannot share one batch.
+        var frame = _roomTexture;
+        if (frame != null)
+        {
+            renderer.Begin(SamplerState.LinearClamp);
+            try
+            {
+                renderer.DrawTexture(frame, Fit(frame.Width, frame.Height, picture), Color.White);
+            }
+            finally
+            {
+                renderer.End();
+            }
+        }
+
+        renderer.Begin();
+        try
+        {
+            if (frame == null)
+            {
+                renderer.DrawTextCentred(
+                    renderer.Heading,
+                    "NO PICTURE",
+                    picture.Center.X,
+                    picture.Center.Y - (int)(renderer.Heading.LineHeight / 2f),
+                    Theme.Slate);
+            }
+
+            renderer.FillRectangle(new Rectangle(0, captionTop, bounds.Width, RoomCaptionHeight), Theme.PanelRaised);
+            renderer.FillRectangle(new Rectangle(0, captionTop, bounds.Width, 1), Theme.Divider);
+
+            renderer.DrawText(
+                renderer.Heading,
+                "THE ROOM",
+                new Vector2(Padding, captionTop + 6),
+                Theme.Cyan);
+
+            renderer.DrawText(
+                renderer.Body,
+                _roomStatus,
+                new Vector2(Padding, captionTop + 8 + renderer.Heading.LineHeight),
+                Theme.TextDim);
+
+            var action = _settings.RoomWatchEnabled ? "Click or F3 to look now" : "Settings · F10";
+            renderer.DrawText(
+                renderer.Body,
+                action,
+                new Vector2(Padding, captionTop + 10 + renderer.Heading.LineHeight + renderer.Body.LineHeight),
+                Theme.WithAlpha(Theme.Cyan, 0.75f));
+        }
+        finally
+        {
+            renderer.End();
+        }
+    }
+
+    /// <summary>Largest rectangle of the source's aspect that fits inside the bounds, centred.</summary>
+    private static Rectangle Fit(int sourceWidth, int sourceHeight, Rectangle bounds)
+    {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return bounds;
+        }
+
+        var scale = Math.Min((float)bounds.Width / sourceWidth, (float)bounds.Height / sourceHeight);
+        var width = Math.Max(1, (int)(sourceWidth * scale));
+        var height = Math.Max(1, (int)(sourceHeight * scale));
+
+        return new Rectangle(
+            bounds.X + (bounds.Width - width) / 2,
+            bounds.Y + (bounds.Height - height) / 2,
+            width,
+            height);
+    }
+
     private void DrawSpatialOverlay(
         TextRenderer renderer,
         Rectangle viewport,
@@ -132,7 +245,12 @@ public sealed partial class DirectorGame
         renderer.Begin();
         try
         {
-            const string hint = "SPATIAL  ·  R-drag move  ·  M-drag / Ctrl-wheel yaw  ·  Shift-wheel depth  ·  Ctrl+R reset";
+            // The hint says what the current mode does, because the two modes take the
+            // same buttons and mean different things by them. A person who has just
+            // clicked into the scene and lost their cursor needs the way out on screen.
+            var hint = _sceneFocus == SceneFocus.Fly
+                ? "WALKING  ·  WASD move  ·  Q/E height  ·  Shift run  ·  mouse look  ·  click a panel or Esc to stop"
+                : "SPATIAL  ·  click away from a panel to walk  ·  R-drag move  ·  M-drag / Ctrl-wheel yaw  ·  Shift-wheel depth  ·  Ctrl+R reset";
             var hintWidth = renderer.Body.MeasureWidth(hint);
             var hintBounds = new Rectangle(
                 Math.Max(Padding, (int)((viewport.Width - hintWidth) / 2f) - 14),
@@ -159,11 +277,46 @@ public sealed partial class DirectorGame
                 state,
                 new Vector2(labelX + renderer.Body.MeasureWidth(name), avatarLabel.Y),
                 Theme.TextDim);
+
+            DrawCrosshair(renderer, viewport);
         }
         finally
         {
             renderer.End();
         }
+    }
+
+    /// <summary>
+    /// The aiming point while walking.
+    ///
+    /// Necessary rather than decorative: in walking mode the pointer is hidden and pinned
+    /// to the centre of the window, so without this there is nothing on screen saying
+    /// where a click will land.
+    /// </summary>
+    private void DrawCrosshair(TextRenderer renderer, Rectangle viewport)
+    {
+        if (_sceneFocus != SceneFocus.Fly)
+        {
+            return;
+        }
+
+        var centre = viewport.Center;
+        var colour = _hoveredPanelName == null ? Theme.WithAlpha(Theme.Cyan, 0.55f) : Theme.Cyan;
+
+        const int Arm = 9;
+        const int Gap = 3;
+        renderer.FillRectangle(new Rectangle(centre.X - Arm, centre.Y, Arm - Gap, 1), colour);
+        renderer.FillRectangle(new Rectangle(centre.X + Gap + 1, centre.Y, Arm - Gap, 1), colour);
+        renderer.FillRectangle(new Rectangle(centre.X, centre.Y - Arm, 1, Arm - Gap), colour);
+        renderer.FillRectangle(new Rectangle(centre.X, centre.Y + Gap + 1, 1, Arm - Gap), colour);
+
+        if (_hoveredPanelName == null)
+        {
+            return;
+        }
+
+        var label = $"{_hoveredPanelName} · click";
+        renderer.DrawTextCentred(renderer.Body, label, centre.X, centre.Y + Arm + 8, Theme.TextDim);
     }
 
     private AvatarState ResolveAvatarState()

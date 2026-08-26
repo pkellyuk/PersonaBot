@@ -908,3 +908,41 @@ public sealed class SayTool : DirectorToolBase
         return Task.FromResult("Said.");
     }
 }
+
+/// <summary>
+/// Answers "what can you see in the room?" from what the room watch currently believes.
+///
+/// Reads a memory rather than taking a picture. The camera is on the client's machine
+/// and the Director is not, so there is no shutter for this to press - what it can offer
+/// is the last thing a frame taught it, and how long ago that was. Saying the age is the
+/// point: a description of the room from forty minutes ago is worth having and worth
+/// being honest about.
+/// </summary>
+public sealed class RoomStateTool : DirectorToolBase
+{
+    private readonly RoomWatchService _watch;
+
+    public RoomStateTool(RoomWatchService watch)
+    {
+        _watch = watch ?? throw new ArgumentNullException(nameof(watch));
+    }
+
+    public override string Id => "room_state";
+
+    public override string Description =>
+        "Describe the room you are watching through the camera, as you last saw it. " +
+        "Use this when the human asks what you can see, what is in the room, or whether " +
+        "anything has changed there. It reads what you already know; it cannot take a new picture.";
+
+    public override JsonSchema Parameters => new()
+    {
+        Type = "object",
+        Properties = new Dictionary<string, JsonSchemaProperty>(),
+        Required = new List<string>()
+    };
+
+    protected override Task<string> RunAsync(JsonElement args, ToolContext context)
+    {
+        return Task.FromResult(_watch.DescribeRoom());
+    }
+}

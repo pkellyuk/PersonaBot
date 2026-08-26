@@ -69,6 +69,15 @@ public sealed class SettingsScreen
     private readonly TextComposer _editor = new();
     private readonly Func<IReadOnlyList<(int Index, string Name)>> _inputDevices;
 
+    /// <summary>
+    /// The cameras Windows can currently see.
+    ///
+    /// Synchronous like the microphone list, even though WinRT enumerates cameras
+    /// asynchronously: the settings screen is redrawn every frame and cannot await
+    /// anything. The game refreshes a cached list when the screen opens and this reads it.
+    /// </summary>
+    private readonly Func<IReadOnlyList<RoomCameraDevice>> _cameras;
+
     private int _focus;
     private bool _editing;
 
@@ -78,14 +87,24 @@ public sealed class SettingsScreen
     /// <summary>Set when a committed change means the wake listener must be reconfigured.</summary>
     public bool WakeSettingsChanged { get; private set; }
 
+    /// <summary>
+    /// Set when a committed change means the room watch must be reconfigured - which for
+    /// a camera change means the open capture pipeline has to be torn down, not nudged.
+    /// This is defect 5 in WINDOWSDIRECTOR.md applied to a second device: an already-open
+    /// camera keeps being the old camera until something closes it.
+    /// </summary>
+    public bool RoomSettingsChanged { get; private set; }
+
     public SettingsScreen(
         WindowsDirectorSettings settings,
-        Func<IReadOnlyList<(int Index, string Name)>> inputDevices)
+        Func<IReadOnlyList<(int Index, string Name)>> inputDevices,
+        Func<IReadOnlyList<RoomCameraDevice>> cameras)
     {
         AutomatonDebug.LogInfo("SettingsScreen: Constructor entry");
 
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _inputDevices = inputDevices ?? throw new ArgumentNullException(nameof(inputDevices));
+        _cameras = cameras ?? throw new ArgumentNullException(nameof(cameras));
 
         BuildFields();
         LoadFocusedIntoEditor();
@@ -234,6 +253,11 @@ public sealed class SettingsScreen
         {
             WakeSettingsChanged = true;
         }
+
+        if (_roomFields.Contains(field))
+        {
+            RoomSettingsChanged = true;
+        }
     }
 
     /// <summary>Clears the change flags once the caller has acted on them.</summary>
@@ -241,6 +265,7 @@ public sealed class SettingsScreen
     {
         ConnectionSettingsChanged = false;
         WakeSettingsChanged = false;
+        RoomSettingsChanged = false;
     }
 
     private void LoadFocusedIntoEditor()
@@ -252,6 +277,26 @@ public sealed class SettingsScreen
 
     private SettingsField? _wakePhraseField;
     private SettingsField? _wakeEnabledField;
+
+    /// <summary>
+    /// The room-watch rows, so <see cref="Note"/> can recognise one without comparing
+    /// labels. A set rather than a chain of reference comparisons because there are six
+    /// of them and a seventh should not need a seventh <c>||</c>.
+    /// </summary>
+    private readonly HashSet<SettingsField> _roomFields = [];
+
+    /// <summary>Adds a room-watch row, and remembers that it is one.</summary>
+    private void AddRoomField(SettingsField field)
+    {
+        if (field == null)
+        {
+            AutomatonDebug.LogError("SettingsScreen.AddRoomField: field is null");
+            return;
+        }
+
+        _fields.Add(field);
+        _roomFields.Add(field);
+    }
 
     private void BuildFields()
     {
@@ -345,6 +390,71 @@ public sealed class SettingsScreen
                    "Anything outside that is brought inside it."
         });
 
+        AddRoomField(new SettingsField
+        {
+            Label = "Room camera",
+            Kind = SettingsFieldKind.Choice,
+            Read = DescribeCamera,
+            Step = StepCamera,
+            Hint = "Off unless you pick one. The Director watches the room through it."
+        });
+
+        AddRoomField(new SettingsField
+        {
+            Label = "Snapshot every",
+            Kind = SettingsFieldKind.Number,
+            Read = () => $"{_settings.RoomSnapshotSeconds}s",
+            Commit = value => _settings.RoomSnapshotSeconds = int.TryParse(value, out var seconds)
+                ? seconds
+                : RoomWatchDefaults.SnapshotSecondsDefault,
+            Hint = $"Seconds, between {RoomWatchDefaults.SnapshotSecondsMinimum} and " +
+                   $"{RoomWatchDefaults.SnapshotSecondsMaximum}. A frame that has not changed is never sent."
+        });
+
+        AddRoomField(new SettingsField
+        {
+            Label = "Change threshold",
+            Kind = SettingsFieldKind.Number,
+            Read = () => _settings.RoomChangeThreshold.ToString(),
+            Commit = value => _settings.RoomChangeThreshold = int.TryParse(value, out var threshold)
+                ? threshold
+                : RoomWatchDefaults.ChangeThresholdDefault,
+            Hint = "How much the picture must move to be worth looking at. Raise it if a " +
+                   "screen or a window in shot keeps setting it off."
+        });
+
+        AddRoomField(new SettingsField
+        {
+            Label = "Look again every",
+            Kind = SettingsFieldKind.Number,
+            Read = () => $"{_settings.RoomReanchorMinutes}m",
+            Commit = value => _settings.RoomReanchorMinutes = int.TryParse(value, out var minutes)
+                ? minutes
+                : RoomWatchDefaults.ReanchorMinutesDefault,
+            Hint = "Minutes after which a frame is sent anyway, so what it remembers of the " +
+                   "room cannot drift away from the room."
+        });
+
+        AddRoomField(new SettingsField
+        {
+            Label = "Speak room changes",
+            Kind = SettingsFieldKind.Toggle,
+            Read = () => _settings.RoomSpeakComments ? "On" : "Off",
+            Flip = () => _settings.RoomSpeakComments = !_settings.RoomSpeakComments,
+            Hint = "Off still writes the remark to the transcript; it just does not say it out loud."
+        });
+
+        AddRoomField(new SettingsField
+        {
+            Label = "Mouse look",
+            Kind = SettingsFieldKind.Number,
+            Read = () => $"{_settings.MouseLookSensitivity}%",
+            Commit = value => _settings.MouseLookSensitivity = int.TryParse(value, out var sensitivity)
+                ? sensitivity
+                : RoomWatchDefaults.MouseLookSensitivityDefault,
+            Hint = "How fast the view turns while you are walking around the scene."
+        });
+
         _fields.Add(new SettingsField
         {
             Label = "Verbose logging",
@@ -391,5 +501,79 @@ public sealed class SettingsScreen
 
         var next = (current + delta + devices.Count) % devices.Count;
         _settings.InputDeviceIndex = devices[next].Index;
+    }
+
+    /// <summary>The chosen camera, or why there is not one.</summary>
+    private string DescribeCamera()
+    {
+        var configured = _settings.RoomCameraName;
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return "Off";
+        }
+
+        foreach (var camera in _cameras())
+        {
+            if (string.Equals(camera.Name, configured, StringComparison.OrdinalIgnoreCase))
+            {
+                return camera.Name;
+            }
+        }
+
+        // Named and missing, exactly as the microphone row reports a stale index. The
+        // stored name is kept rather than reset: unplugging a camera for an afternoon
+        // should not lose the choice.
+        return $"{configured}: not present";
+    }
+
+    /// <summary>
+    /// Steps through "off" and then every camera present.
+    ///
+    /// Off is a real position in the ring rather than a separate control, so there is
+    /// always a way back to it with the same two keys that chose the camera - and on a
+    /// machine with one webcam, left and right are then the whole interaction.
+    /// </summary>
+    private void StepCamera(int delta)
+    {
+        var cameras = _cameras();
+
+        // Index 0 is off; a camera occupies index 1 upwards.
+        var names = new List<string> { string.Empty };
+        foreach (var camera in cameras)
+        {
+            if (camera != null && !string.IsNullOrWhiteSpace(camera.Name))
+            {
+                names.Add(camera.Name);
+            }
+        }
+
+        var configured = _settings.RoomCameraName;
+
+        // A configured-but-absent camera joins the ring at the end, so stepping off it is
+        // possible without the list silently forgetting what was chosen.
+        if (!string.IsNullOrWhiteSpace(configured) &&
+            !names.Any(name => string.Equals(name, configured, StringComparison.OrdinalIgnoreCase)))
+        {
+            names.Add(configured);
+        }
+
+        if (names.Count <= 1)
+        {
+            AutomatonDebug.LogInfo("SettingsScreen.StepCamera: no cameras are present, so there is nothing to step to");
+            return;
+        }
+
+        var current = 0;
+        for (var candidate = 0; candidate < names.Count; candidate++)
+        {
+            if (string.Equals(names[candidate], configured, StringComparison.OrdinalIgnoreCase))
+            {
+                current = candidate;
+                break;
+            }
+        }
+
+        var next = (current + delta + names.Count) % names.Count;
+        _settings.RoomCameraName = names[next];
     }
 }

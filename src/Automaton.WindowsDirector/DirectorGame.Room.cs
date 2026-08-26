@@ -309,7 +309,8 @@ public sealed partial class DirectorGame
                 BrightnessDelta = change.Brightness,
                 SpeakComments = _settings.RoomSpeakComments,
                 People = people,
-                UnidentifiedFaces = unidentified
+                UnidentifiedFaces = unidentified,
+                FaceRecognitionAvailable = _settings.RecogniseFaces && _faces != null
             };
 
             var texture = _roomTexture;
@@ -387,6 +388,13 @@ public sealed partial class DirectorGame
                 }
 
                 var (person, similarity) = roster.Identify(embedding);
+                if (person == null)
+                {
+                    // Recognisable as a face, too close to somebody known to call a
+                    // stranger and not close enough to name.
+                    unidentified++;
+                    continue;
+                }
 
                 // A person matched twice in one frame is one detection being counted
                 // twice, not twins.

@@ -84,6 +84,16 @@ public sealed class RoomWatchService
     private readonly List<DirectorViewPerson> _lastSeenPeople = [];
 
     private DateTime _lastSeenPeopleAtUtc;
+
+    /// <summary>
+    /// Whether the watching camera can recognise faces at all.
+    ///
+    /// The difference between "I do not see anyone I know" and "I have no way to know
+    /// anyone", which the Director was getting wrong: asked whether it could recognise a
+    /// face it said no, while the camera beside it was matching that same face against a
+    /// roster and had been told his name.
+    /// </summary>
+    private bool _faceRecognitionAvailable;
     private string _state = string.Empty;
     private DateTime _stateUpdatedAtUtc;
     private long _framesSeen;
@@ -177,21 +187,32 @@ public sealed class RoomWatchService
         {
             if (_lastSeenPeopleAtUtc == default)
             {
-                return "No camera has told me who is in the room.";
+                return "No camera has sent me anything about who is in the room.";
             }
+
+            // Stated outright, every time. This is the Director's only way of knowing it
+            // has this ability: nothing in its training says it can, and asked directly
+            // it will say it cannot and then reach for guesswork about shirt colours.
+            var capability = _faceRecognitionAvailable
+                ? "I can recognise faces. The camera compares each face it sees against people it has " +
+                  "already met, so I know when it is the same person again, and I can be told their name."
+                : "I cannot recognise faces at the moment - the camera is not doing face recognition, so " +
+                  "I can only describe who I see, not know them.";
 
             var when = $"As of {_lastSeenPeopleAtUtc.ToLocalTime():HH:mm}";
 
             if (_lastSeenPeople.Count == 0)
             {
-                return $"{when}, I did not recognise anyone in the room.";
+                return _faceRecognitionAvailable
+                    ? $"{capability} {when}, I did not recognise anyone in the room."
+                    : capability;
             }
 
             var described = _lastSeenPeople.Select(person => string.IsNullOrWhiteSpace(person.Name)
-                ? $"{person.Id} (nobody has told me their name yet)"
+                ? $"{person.Id}, who I have met before but nobody has named yet"
                 : $"{person.Name} ({person.Id})");
 
-            return $"{when}, the people I recognised were: {string.Join(", ", described)}.";
+            return $"{capability} {when}, the people I recognised were: {string.Join(", ", described)}.";
         }
     }
 
@@ -464,6 +485,7 @@ public sealed class RoomWatchService
             _lastSeenPeople.Clear();
             _lastSeenPeople.AddRange(body.People);
             _lastSeenPeopleAtUtc = body.CapturedAt;
+            _faceRecognitionAvailable = body.FaceRecognitionAvailable;
         }
     }
 

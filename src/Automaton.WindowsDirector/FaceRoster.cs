@@ -61,6 +61,20 @@ public sealed class FaceRoster
     public const float MatchThreshold = 0.45f;
 
     /// <summary>
+    /// Below the match threshold but too close to call a stranger.
+    ///
+    /// The measured gap between "same person on another day" (0.51) and the threshold
+    /// (0.45) is thin, so an ordinary frame of a known person - turned slightly, lit
+    /// differently - lands just under it now and then. Minting a new person for each of
+    /// those fills the roster with ghosts of somebody it already knows, which is exactly
+    /// what happened in the field: one named person and two spurious singletons.
+    ///
+    /// A face in this band is reported as seen but unidentified. Saying "someone is
+    /// there" is honest; inventing a stranger who is really the owner of the house is not.
+    /// </summary>
+    public const float AmbiguousThreshold = 0.30f;
+
+    /// <summary>
     /// A new view is only worth storing if it adds something. A face nearly identical to
     /// one already held teaches nothing and would fill the roster with the same moment.
     /// </summary>
@@ -103,7 +117,7 @@ public sealed class FaceRoster
     /// becomes a new person with a fresh id, which is what lets the room watch say
     /// "someone new" without anybody having to teach it anything first.
     /// </summary>
-    public (RosterPerson Person, float Similarity) Identify(float[] embedding)
+    public (RosterPerson? Person, float Similarity) Identify(float[] embedding)
     {
         if (embedding == null || embedding.Length == 0)
         {
@@ -140,6 +154,17 @@ public sealed class FaceRoster
                 AutomatonDebug.LogInfo(
                     $"FaceRoster.Identify: matched {best.Label} at {bestSimilarity:F3}");
                 return (best, bestSimilarity);
+            }
+
+            if (best != null && bestSimilarity >= AmbiguousThreshold)
+            {
+                // Close to somebody known, but not close enough to claim it. Neither
+                // recognised nor a stranger - the caller reports a face it could not
+                // identify, and the roster stays clean.
+                AutomatonDebug.LogInfo(
+                    $"FaceRoster.Identify: {bestSimilarity:F3} against {best.Label} is in the ambiguous band, " +
+                    "reporting an unidentified face rather than inventing a person");
+                return (null, bestSimilarity);
             }
 
             var created = new RosterPerson

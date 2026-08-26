@@ -324,6 +324,18 @@ public sealed class DirectorViewBody
     public List<DirectorViewPerson> People { get; set; } = [];
 
     /// <summary>
+    /// Whether this client can recognise faces at all.
+    ///
+    /// Carried because an empty <see cref="People"/> list is ambiguous on its own: it
+    /// covers an empty room, a face too far away to judge, recognition switched off, and
+    /// models that were never installed. Without this the Director cannot tell "I do not
+    /// see anyone I know" from "I am unable to know anyone", and it answers the second
+    /// when the truth is the first.
+    /// </summary>
+    [JsonPropertyName("faceRecognitionAvailable")]
+    public bool FaceRecognitionAvailable { get; set; }
+
+    /// <summary>
     /// Faces seen but not identified - too small, or turned away.
     ///
     /// Worth carrying separately so the Director can say "someone is over by the window"

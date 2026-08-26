@@ -930,9 +930,11 @@ public sealed class RoomStateTool : DirectorToolBase
     public override string Id => "room_state";
 
     public override string Description =>
-        "Describe the room you are watching through the camera, as you last saw it. " +
-        "Use this when the human asks what you can see, what is in the room, or whether " +
-        "anything has changed there. It reads what you already know; it cannot take a new picture.";
+        "Describe the room you are watching through the camera, as you last saw it, and say " +
+        "who is in it. The camera recognises faces it has met before, so this can name people. " +
+        "Use it when the human asks what you can see, what is in the room, who is there, or " +
+        "WHETHER YOU CAN RECOGNISE THEM - do not answer that from memory, because you can, and " +
+        "this is how you find out. It reads what you already know; it cannot take a new picture.";
 
     public override JsonSchema Parameters => new()
     {

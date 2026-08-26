@@ -87,9 +87,10 @@ public sealed partial class DirectorGame
 
         GraphicsDevice.SetRenderTarget(null);
         GraphicsDevice.Clear(new Color(3, 7, 14));
-        spatialScene.Draw(panelSurface, _elapsedMs);
+        var avatarState = ResolveAvatarState();
+        spatialScene.Draw(panelSurface, avatarState, _elapsedMs);
 
-        DrawSpatialOverlay(renderer, GraphicsDevice.Viewport.Bounds, spatialScene);
+        DrawSpatialOverlay(renderer, GraphicsDevice.Viewport.Bounds, spatialScene, avatarState);
 
         base.Draw(gameTime);
     }
@@ -122,7 +123,11 @@ public sealed partial class DirectorGame
 
     }
 
-    private void DrawSpatialOverlay(TextRenderer renderer, Rectangle viewport, SpatialSceneRenderer spatialScene)
+    private void DrawSpatialOverlay(
+        TextRenderer renderer,
+        Rectangle viewport,
+        SpatialSceneRenderer spatialScene,
+        AvatarState avatarState)
     {
         renderer.Begin();
         try
@@ -144,13 +149,45 @@ public sealed partial class DirectorGame
                 Theme.TextDim);
 
             var avatarLabel = spatialScene.ProjectAvatarLabel(GraphicsDevice.Viewport);
-            const string label = "AVATAR  ·  VISUAL PLACEHOLDER";
-            renderer.DrawTextCentred(renderer.Body, label, avatarLabel.X, avatarLabel.Y, Theme.Director);
+            const string name = "TAL NINE THOUSAND  ·  ";
+            var state = avatarState.ToString().ToUpperInvariant();
+            var totalWidth = renderer.Body.MeasureWidth(name) + renderer.Body.MeasureWidth(state);
+            var labelX = avatarLabel.X - totalWidth / 2f;
+            renderer.DrawText(renderer.Body, name, new Vector2(labelX, avatarLabel.Y), Theme.Director);
+            renderer.DrawText(
+                renderer.Body,
+                state,
+                new Vector2(labelX + renderer.Body.MeasureWidth(name), avatarLabel.Y),
+                Theme.TextDim);
         }
         finally
         {
             renderer.End();
         }
+    }
+
+    private AvatarState ResolveAvatarState()
+    {
+        if (_audio?.IsPlaying == true)
+        {
+            return AvatarState.Speaking;
+        }
+
+        if (_pendingDictations > 0)
+        {
+            return AvatarState.Thinking;
+        }
+
+        if (_isRecording || _wakeState is VoiceActivationState.ListeningForWakePhrase
+            or VoiceActivationState.WakePhraseDetected
+            or VoiceActivationState.CapturingRequest)
+        {
+            return AvatarState.Listening;
+        }
+
+        return _connectionState == DirectorConnectionState.Connected
+            ? AvatarState.Idle
+            : AvatarState.Offline;
     }
 
     private int DrawHeader(TextRenderer renderer, Rectangle viewport)

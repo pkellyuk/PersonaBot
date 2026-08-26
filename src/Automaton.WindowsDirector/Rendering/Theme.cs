@@ -46,6 +46,12 @@ public static class Theme
     /// <summary>What the Director said.</summary>
     public static readonly Color Director = new(186, 156, 255);
 
+    /// <summary>The warm internal light reserved for TAL's eyes, core and shimmer.</summary>
+    public static readonly Color Lantern = new(236, 228, 255);
+
+    /// <summary>The cool, desaturated structure beneath TAL's lavender light.</summary>
+    public static readonly Color Slate = new(94, 128, 168);
+
     /// <summary>Worker and status lines from the host.</summary>
     public static readonly Color Event = new(150, 170, 190);
 

@@ -23,8 +23,22 @@ public static class RoomWatchDefaults
     /// </summary>
     public const int SnapshotSecondsDefault = 20;
 
-    /// <summary>Below this the camera never settles between shots; a shot takes about a second.</summary>
-    public const int SnapshotSecondsMinimum = 5;
+    /// <summary>
+    /// One second, which in practice means "as often as the camera can manage".
+    ///
+    /// A shot takes about a second, so the interval stops being the limit here and the
+    /// camera becomes it - <c>_roomCaptureRunning</c> already stops the timer stacking
+    /// requests behind a slow one. Nothing downstream is put under more load by this than
+    /// by a longer interval: a frame that has not changed still dies at the local gate,
+    /// and a frame that has still waits behind the vision turn, which measured 3.7 to
+    /// 4.4 seconds and drops anything arriving while it runs. What a shorter interval buys
+    /// is noticing sooner, not looking harder.
+    ///
+    /// The cost is that the camera is then busy continuously - the indicator light stays
+    /// on, nothing else on the machine can open it, and a driver that is going to wedge
+    /// has more chances to.
+    /// </summary>
+    public const int SnapshotSecondsMinimum = 1;
 
     /// <summary>Ten minutes. Past this the feature has stopped being "watching the room".</summary>
     public const int SnapshotSecondsMaximum = 600;

@@ -408,7 +408,8 @@ public sealed class SettingsScreen
                 ? seconds
                 : RoomWatchDefaults.SnapshotSecondsDefault,
             Hint = $"Seconds, between {RoomWatchDefaults.SnapshotSecondsMinimum} and " +
-                   $"{RoomWatchDefaults.SnapshotSecondsMaximum}. A frame that has not changed is never sent."
+                   $"{RoomWatchDefaults.SnapshotSecondsMaximum}. A frame that has not changed is never sent, " +
+                   "so a short interval notices sooner without costing more."
         });
 
         AddRoomField(new SettingsField

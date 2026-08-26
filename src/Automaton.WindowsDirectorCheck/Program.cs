@@ -203,9 +203,15 @@ void CheckRoomWatchClamps()
         "room watch: an unset mouse sensitivity did not fall back to the default");
 
     // A value that was set, but set badly, is brought inside the range rather than replaced.
+    // The fastest interval must survive being clamped. It is the whole point of the floor
+    // being one second, and a stray Math.Max would silently undo it.
     Expect(
-        RoomWatchDefaults.ClampSnapshotSeconds(1) == RoomWatchDefaults.SnapshotSecondsMinimum,
-        "room watch: a snapshot interval below the minimum was not raised to it");
+        RoomWatchDefaults.ClampSnapshotSeconds(RoomWatchDefaults.SnapshotSecondsMinimum)
+            == RoomWatchDefaults.SnapshotSecondsMinimum,
+        "room watch: the fastest snapshot interval was not accepted");
+    Expect(
+        RoomWatchDefaults.ClampSnapshotSeconds(-4) == RoomWatchDefaults.SnapshotSecondsDefault,
+        "room watch: a negative snapshot interval did not fall back to the default");
     Expect(
         RoomWatchDefaults.ClampSnapshotSeconds(100_000) == RoomWatchDefaults.SnapshotSecondsMaximum,
         "room watch: a snapshot interval above the maximum was not lowered to it");

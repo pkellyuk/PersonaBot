@@ -437,6 +437,16 @@ public sealed class SettingsScreen
 
         AddRoomField(new SettingsField
         {
+            Label = "Recognise faces",
+            Kind = SettingsFieldKind.Toggle,
+            Read = DescribeFaceRecognition,
+            Flip = () => _settings.RecogniseFaces = !_settings.RecogniseFaces,
+            Hint = "Learns who it keeps seeing, on this machine only. Delete faces.json " +
+                   "beside the settings file to forget everyone."
+        });
+
+        AddRoomField(new SettingsField
+        {
             Label = "Speak room changes",
             Kind = SettingsFieldKind.Toggle,
             Read = () => _settings.RoomSpeakComments ? "On" : "Off",
@@ -501,6 +511,23 @@ public sealed class SettingsScreen
 
         var next = (current + delta + devices.Count) % devices.Count;
         _settings.InputDeviceIndex = devices[next].Index;
+    }
+
+    /// <summary>
+    /// Whether faces are being recognised, and if not, whether that is a choice or a
+    /// missing model. "Off" and "cannot" look identical otherwise, and the fix differs.
+    /// </summary>
+    private string DescribeFaceRecognition()
+    {
+        if (!_settings.RecogniseFaces)
+        {
+            return "Off";
+        }
+
+        return Directory.Exists(_settings.FaceModelDirectory) &&
+               Directory.EnumerateFiles(_settings.FaceModelDirectory, "*.onnx").Any()
+            ? "On"
+            : "On, but the models are not installed";
     }
 
     /// <summary>The chosen camera, or why there is not one.</summary>

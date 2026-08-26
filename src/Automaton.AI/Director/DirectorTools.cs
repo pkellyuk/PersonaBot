@@ -943,6 +943,57 @@ public sealed class RoomStateTool : DirectorToolBase
 
     protected override Task<string> RunAsync(JsonElement args, ToolContext context)
     {
-        return Task.FromResult(_watch.DescribeRoom());
+        // Both, always. "What can you see?" is as often about who is there as about what
+        // is there, and two short paragraphs cost nothing next to a second tool call.
+        return Task.FromResult(_watch.DescribeRoom() + Environment.NewLine + Environment.NewLine + _watch.DescribePeople());
+    }
+}
+
+/// <summary>
+/// Attaches a name to somebody the camera keeps seeing.
+///
+/// The camera gives people stable but meaningless ids - p1, p2 - because it can tell that
+/// the same person keeps appearing without having any idea who they are. This is how a
+/// human tells it: "the one in the chair is Operator". The name travels back to the machine
+/// holding the roster and sticks across restarts.
+/// </summary>
+public sealed class NamePersonTool : DirectorToolBase
+{
+    private readonly RoomWatchService _watch;
+
+    public NamePersonTool(RoomWatchService watch)
+    {
+        _watch = watch ?? throw new ArgumentNullException(nameof(watch));
+    }
+
+    public override string Id => "name_person";
+
+    public override string Description =>
+        "Remember what somebody the camera sees is called. Use it when the human tells you " +
+        "who a person is - \"the one in the armchair is Operator\". Call room_state first if you " +
+        "do not know which id they mean.";
+
+    public override JsonSchema Parameters => new()
+    {
+        Type = "object",
+        Properties = new Dictionary<string, JsonSchemaProperty>
+        {
+            ["id"] = new() { Type = "string", Description = "The camera's id for them, such as \"p1\"." },
+            ["name"] = new() { Type = "string", Description = "What to call them." }
+        },
+        Required = new List<string> { "id", "name" }
+    };
+
+    protected override async Task<string> RunAsync(JsonElement args, ToolContext context)
+    {
+        var id = GetString(args, "id");
+        var name = GetString(args, "name");
+
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
+        {
+            return "Error: both id and name are required.";
+        }
+
+        return await _watch.NameAsync(id, name).ConfigureAwait(false);
     }
 }

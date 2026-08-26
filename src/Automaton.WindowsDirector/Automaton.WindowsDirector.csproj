@@ -42,6 +42,20 @@
 
     <!-- The in-box Windows recognizer, for the wake phrase. No cloud service, no model. -->
     <PackageReference Include="System.Speech" Version="10.0.7" />
+
+    <!--
+      Face detection and identity for the room watch, run locally.
+
+      ONNX Runtime rather than EmguCV or OpenCvSharp: the two models this needs - YuNet
+      and SFace - are ONNX files those libraries wrap, so wrapping them here costs 200MB
+      of native OpenCV for no capability. It is also MIT, where EmguCV is GPL or paid.
+
+      The weights are not in the repository. They live beside the settings, in
+      %APPDATA%\Automaton\WindowsDirector\Models, and the client runs perfectly well
+      without them - it simply cannot tell anyone apart.
+    -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.20.1" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
   </ItemGroup>
 
   <ItemGroup>

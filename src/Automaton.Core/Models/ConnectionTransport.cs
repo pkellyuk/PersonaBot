@@ -107,6 +107,18 @@ public static class ConnectionMessageTypes
     /// <see cref="DirectorEventKinds.Room"/>.
     /// </summary>
     public const string DirectorView = "director_view";
+
+    /// <summary>
+    /// Host to client: this person is called that.
+    ///
+    /// Names are learned in conversation - "the one in the chair is Operator" - and the
+    /// Director is where that conversation happens, but the roster lives on the client
+    /// because the client is where the faces are. So the name has to travel back.
+    ///
+    /// Costs no master change, because relaying is decided by the director_ prefix rather
+    /// than by a list of known types.
+    /// </summary>
+    public const string DirectorNamePerson = "director_name_person";
 }
 
 /// <summary>
@@ -302,6 +314,25 @@ public sealed class DirectorViewBody
     public int Height { get; set; }
 
     /// <summary>
+    /// Who the client recognised in this frame, if it can recognise anyone at all.
+    ///
+    /// Empty carries no information either way - it means nobody was identified, which
+    /// covers an empty room, a face too small to judge, and a client with no face models
+    /// installed. <see cref="UnidentifiedFaces"/> is what separates those.
+    /// </summary>
+    [JsonPropertyName("people")]
+    public List<DirectorViewPerson> People { get; set; } = [];
+
+    /// <summary>
+    /// Faces seen but not identified - too small, or turned away.
+    ///
+    /// Worth carrying separately so the Director can say "someone is over by the window"
+    /// without claiming to know who, which is the honest answer at that distance.
+    /// </summary>
+    [JsonPropertyName("unidentifiedFaces")]
+    public int UnidentifiedFaces { get; set; }
+
+    /// <summary>
     /// Whether a remark about this frame should be spoken as well as written.
     ///
     /// Carried per frame rather than agreed at attach time, so the switch on the client's
@@ -309,6 +340,42 @@ public sealed class DirectorViewBody
     /// </summary>
     [JsonPropertyName("speakComments")]
     public bool SpeakComments { get; set; } = true;
+}
+
+/// <summary>
+/// Somebody the client's camera recognised in this frame.
+///
+/// An id and, once taught, a name - never an embedding and never a face. The numbers that
+/// describe a face stay on the machine the camera is attached to; what crosses the wire
+/// is the fact that "p1" is in the room.
+/// </summary>
+public sealed class DirectorViewPerson
+{
+    /// <summary>Stable per-install id, e.g. "p1".</summary>
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>What to call them, or empty when nobody has said yet.</summary>
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>How sure the match was, 0 to 1. Below the client's threshold it is a new id.</summary>
+    [JsonPropertyName("confidence")]
+    public double Confidence { get; set; }
+
+    /// <summary>True when this id was created by this frame rather than matched.</summary>
+    [JsonPropertyName("isNew")]
+    public bool IsNew { get; set; }
+}
+
+/// <summary>Host to client: give this id a name.</summary>
+public sealed class DirectorNamePersonBody
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
 }
 
 /// <summary>Encodings a director_view payload may be in.</summary>

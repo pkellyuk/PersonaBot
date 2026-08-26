@@ -720,7 +720,8 @@ public sealed class DirectorConversationService
             // Asking beats waiting. Without this the Director only ever learns about the
             // room when the watch decided something was worth interrupting for, and could
             // not answer "what can you see?" at all.
-            new RoomStateTool(RoomWatch)
+            new RoomStateTool(RoomWatch),
+            new NamePersonTool(RoomWatch)
         };
 
         foreach (var tool in tools)
@@ -925,7 +926,7 @@ public sealed class DirectorConversationService
         //
         // It costs one zero-argument schema in the prompt and reads a string that is
         // already in memory.
-        Add("room_state");
+        Add("room_state", "name_person");
 
         var messages = context.Messages ?? [];
         var latest = messages.LastOrDefault(message =>

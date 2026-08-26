@@ -55,6 +55,14 @@ public sealed class RoomWatchService
     private readonly Func<(IAIProvider Provider, string Model)> _resolveModel;
 
     /// <summary>
+    /// Sends a name to whichever client owns the roster. Null when nobody is attached.
+    ///
+    /// A function rather than a reference to the host, because the watch has no business
+    /// knowing what a transport is - and the attached client changes while it runs.
+    /// </summary>
+    public Func<string, string, Task<bool>>? NamePersonAsync { get; set; }
+
+    /// <summary>
     /// One observation at a time.
     ///
     /// The state is read at the start of a turn and replaced at the end of it, so two
@@ -65,6 +73,17 @@ public sealed class RoomWatchService
 
     private readonly object _stateLock = new();
     private readonly List<string> _observations = [];
+
+    /// <summary>
+    /// Who the client recognised most recently, and when.
+    ///
+    /// Kept so "who is in the room?" can be answered without waiting for the next frame,
+    /// and so "that one is Operator" has something to attach a name to. Ids only - the faces
+    /// themselves never leave the machine the camera is on.
+    /// </summary>
+    private readonly List<DirectorViewPerson> _lastSeenPeople = [];
+
+    private DateTime _lastSeenPeopleAtUtc;
     private string _state = string.Empty;
     private DateTime _stateUpdatedAtUtc;
     private long _framesSeen;
@@ -140,7 +159,39 @@ public sealed class RoomWatchService
             AutomatonDebug.LogInfo($"RoomWatchService.Forget: dropping state after {_framesSeen} frame(s)");
             _state = string.Empty;
             _observations.Clear();
+            _lastSeenPeople.Clear();
             _framesSeen = 0;
+        }
+    }
+
+    /// <summary>
+    /// Who was in the room the last time the camera looked, written for a person to read.
+    ///
+    /// Separate from the room description because it answers a different question, and
+    /// because it is the honest place to say "someone is there but too far away to know
+    /// who" rather than letting the model guess from a blurry shape.
+    /// </summary>
+    public string DescribePeople()
+    {
+        lock (_stateLock)
+        {
+            if (_lastSeenPeopleAtUtc == default)
+            {
+                return "No camera has told me who is in the room.";
+            }
+
+            var when = $"As of {_lastSeenPeopleAtUtc.ToLocalTime():HH:mm}";
+
+            if (_lastSeenPeople.Count == 0)
+            {
+                return $"{when}, I did not recognise anyone in the room.";
+            }
+
+            var described = _lastSeenPeople.Select(person => string.IsNullOrWhiteSpace(person.Name)
+                ? $"{person.Id} (nobody has told me their name yet)"
+                : $"{person.Name} ({person.Id})");
+
+            return $"{when}, the people I recognised were: {string.Join(", ", described)}.";
         }
     }
 
@@ -247,6 +298,7 @@ public sealed class RoomWatchService
                 return null;
             }
 
+            RememberPeople(body);
             Remember(observation);
 
             AutomatonDebug.LogInfo(
@@ -342,6 +394,31 @@ public sealed class RoomWatchService
             }
         }
 
+        if (body.People.Count > 0 || body.UnidentifiedFaces > 0)
+        {
+            context.AppendLine();
+            context.AppendLine("The camera recognises faces, and in this photograph it found:");
+
+            foreach (var person in body.People)
+            {
+                var who = string.IsNullOrWhiteSpace(person.Name)
+                    ? $"{person.Id}, whose name nobody has told you"
+                    : $"{person.Name} ({person.Id})";
+                var certainty = person.IsNew ? "someone it has not seen before" : $"confidence {person.Confidence:F2}";
+                context.AppendLine($"- {who}, {certainty}");
+            }
+
+            if (body.UnidentifiedFaces > 0)
+            {
+                context.AppendLine(
+                    $"- and {body.UnidentifiedFaces} face(s) it could see but not identify, which means too far " +
+                    "away or turned away. Say someone is there; do not guess who.");
+            }
+
+            context.AppendLine(
+                "Trust these over your own impression of who is in the picture. Use a name when you have one.");
+        }
+
         context.AppendLine();
         context.AppendLine(
             $"The photograph below was taken at {body.CapturedAt.ToLocalTime():HH:mm:ss}. " +
@@ -377,6 +454,63 @@ public sealed class RoomWatchService
                 ]
             }
         ];
+    }
+
+    /// <summary>Records who the client recognised in this frame.</summary>
+    private void RememberPeople(DirectorViewBody body)
+    {
+        lock (_stateLock)
+        {
+            _lastSeenPeople.Clear();
+            _lastSeenPeople.AddRange(body.People);
+            _lastSeenPeopleAtUtc = body.CapturedAt;
+        }
+    }
+
+    /// <summary>
+    /// Attaches a name to somebody the camera has seen.
+    ///
+    /// The roster is on the client, so this is a request travelling the other way down
+    /// the same socket the frames came up. Returns what to tell the human.
+    /// </summary>
+    public async Task<string> NameAsync(string id, string name)
+    {
+        AutomatonDebug.LogInfo($"RoomWatchService.NameAsync: Entry - id='{id}', name='{name}'");
+
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
+        {
+            return "I need both which person and what to call them.";
+        }
+
+        id = id.Trim();
+        name = name.Trim();
+
+        lock (_stateLock)
+        {
+            var known = _lastSeenPeople.FirstOrDefault(person =>
+                string.Equals(person.Id, id, StringComparison.OrdinalIgnoreCase));
+
+            if (known != null)
+            {
+                // Update the local copy immediately so the answer to "who is here" is
+                // right straight away rather than after the next frame arrives.
+                known.Name = name;
+            }
+        }
+
+        var send = NamePersonAsync;
+        if (send == null)
+        {
+            AutomatonDebug.LogWarning("RoomWatchService.NameAsync: Exit - no client is attached to tell");
+            return "I cannot reach the camera to remember that right now.";
+        }
+
+        var sent = await send(id, name).ConfigureAwait(false);
+
+        AutomatonDebug.LogInfo($"RoomWatchService.NameAsync: Exit - sent={sent}");
+        return sent
+            ? $"I will remember that {id} is {name}."
+            : "I could not reach the camera to remember that.";
     }
 
     /// <summary>Replaces the remembered state, and keeps the remark if there was one.</summary>

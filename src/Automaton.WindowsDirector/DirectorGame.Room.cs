@@ -27,6 +27,18 @@ public sealed partial class DirectorGame
     private RoomCamera? _camera;
     private readonly RoomChangeDetector _changeDetector = new();
 
+    /// <summary>
+    /// Face detection and identity, or null when the models are not installed.
+    ///
+    /// Optional on purpose. The weights are 39MB and are not carried in the repository,
+    /// so a fresh checkout watches the room perfectly well and simply cannot tell anyone
+    /// apart. Every use of this is null-guarded rather than the feature being gated.
+    /// </summary>
+    private FaceRecognition? _faces;
+
+    /// <summary>Who this camera has seen. Lives here because the faces do.</summary>
+    private FaceRoster? _roster;
+
     /// <summary>Counts the frames sent this session, so the host can see a gap.</summary>
     private long _roomSequence;
 
@@ -65,10 +77,17 @@ public sealed partial class DirectorGame
             _roomStatus = "The camera failed. See the transcript.";
         });
 
+        // Loaded once. The detector is small but SFace is 39MB, and paying that on every
+        // snapshot would make a twenty-second interval into a memory churn.
+        _faces = FaceRecognition.TryLoad(_settings.FaceModelDirectory);
+        _roster = new FaceRoster(_settings.FaceRosterPath);
+
         DescribeIdleRoomStatus();
         RefreshCameras();
 
-        AutomatonDebug.LogInfo($"DirectorGame.InitializeRoomWatch: Exit - camera='{_settings.RoomCameraName}'");
+        AutomatonDebug.LogInfo(
+            $"DirectorGame.InitializeRoomWatch: Exit - camera='{_settings.RoomCameraName}', " +
+            $"faceRecognition={(_faces == null ? "off" : "on")}, known={_roster.People.Count}");
     }
 
     /// <summary>
@@ -277,6 +296,10 @@ public sealed partial class DirectorGame
             var payload = JpegBudgetEncoder.Reencode(frame.Jpeg, SentFrameMaximumEdge, context: "room view");
             var sequence = Interlocked.Increment(ref _roomSequence);
 
+            // Recognition runs on the full frame, not the shrunk payload: a face is small
+            // enough already without throwing away half its pixels first.
+            var (people, unidentified) = RecogniseFaces(frame.Jpeg);
+
             var body = new DirectorViewBody
             {
                 CapturedAt = frame.CapturedAt,
@@ -284,7 +307,9 @@ public sealed partial class DirectorGame
                 Reason = sendReason,
                 MotionScore = change.Motion,
                 BrightnessDelta = change.Brightness,
-                SpeakComments = _settings.RoomSpeakComments
+                SpeakComments = _settings.RoomSpeakComments,
+                People = people,
+                UnidentifiedFaces = unidentified
             };
 
             var texture = _roomTexture;
@@ -313,6 +338,114 @@ public sealed partial class DirectorGame
             AutomatonDebug.LogError($"DirectorGame.ConsiderSendingRoomFrameAsync: {ex.GetType().Name}: {ex.Message}");
             Post(() => AddProblem($"That camera frame could not be sent: {ex.Message}"));
         }
+    }
+
+    /// <summary>
+    /// Finds and identifies faces in a frame.
+    ///
+    /// Returns the people recognised and a count of faces that were seen but could not be
+    /// identified. The second number matters as much as the first: it is the difference
+    /// between "the room is empty" and "someone is over there but too far away to know".
+    ///
+    /// Never throws. Face recognition failing is a reason to say less about the room, not
+    /// a reason to stop watching it.
+    /// </summary>
+    private (List<DirectorViewPerson> People, int Unidentified) RecogniseFaces(byte[] jpeg)
+    {
+        if (!_settings.RecogniseFaces)
+        {
+            return ([], 0);
+        }
+
+        var recognition = _faces;
+        var roster = _roster;
+        if (recognition == null || roster == null || jpeg == null || jpeg.Length == 0)
+        {
+            return ([], 0);
+        }
+
+        try
+        {
+            using var frame = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgb24>(jpeg);
+            var detected = recognition.Detect(frame);
+            if (detected.Count == 0)
+            {
+                return ([], 0);
+            }
+
+            var people = new List<DirectorViewPerson>();
+            var unidentified = 0;
+
+            foreach (var face in detected)
+            {
+                var embedding = recognition.Embed(frame, face);
+                if (embedding == null)
+                {
+                    // Seen, too small or too turned away to name. Counted, not guessed at.
+                    unidentified++;
+                    continue;
+                }
+
+                var (person, similarity) = roster.Identify(embedding);
+
+                // A person matched twice in one frame is one detection being counted
+                // twice, not twins.
+                if (people.Any(existing => string.Equals(existing.Id, person.Id, StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+
+                people.Add(new DirectorViewPerson
+                {
+                    Id = person.Id,
+                    Name = person.Name,
+                    Confidence = similarity,
+                    IsNew = similarity < FaceRoster.MatchThreshold
+                });
+            }
+
+            AutomatonDebug.LogInfo(
+                $"DirectorGame.RecogniseFaces: {people.Count} identified " +
+                $"({string.Join(", ", people.Select(p => $"{p.Id}{(string.IsNullOrEmpty(p.Name) ? string.Empty : $"={p.Name}")}"))}), " +
+                $"{unidentified} too small to name");
+
+            return (people, unidentified);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"DirectorGame.RecogniseFaces: {ex.GetType().Name}: {ex.Message}");
+            return ([], 0);
+        }
+    }
+
+    /// <summary>
+    /// Applies a name the Director learned in conversation.
+    ///
+    /// The roster is here because the faces are here, but names are learned over there -
+    /// somebody tells the Director "that is Operator" and it has to reach the machine that
+    /// holds the face.
+    /// </summary>
+    private void NamePerson(string id, string name)
+    {
+        AutomatonDebug.LogInfo($"DirectorGame.NamePerson: Entry - id='{id}', name='{name}'");
+
+        var roster = _roster;
+        if (roster == null)
+        {
+            AutomatonDebug.LogWarning("DirectorGame.NamePerson: Exit - there is no roster");
+            return;
+        }
+
+        if (roster.Name(id, name))
+        {
+            AddSystem($"Noted: {id} is {name}.");
+        }
+        else
+        {
+            AddProblem($"'{id}' is not someone this camera has seen.");
+        }
+
+        AutomatonDebug.LogInfo("DirectorGame.NamePerson: Exit");
     }
 
     /// <summary>
@@ -443,6 +576,8 @@ public sealed partial class DirectorGame
     {
         _camera?.Dispose();
         _camera = null;
+        _faces?.Dispose();
+        _faces = null;
         _roomTexture?.Dispose();
         _roomTexture = null;
     }

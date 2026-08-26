@@ -236,6 +236,29 @@ public sealed class WindowsDirectorSettings : IDirectorClientSettings
         set => Update(stored => stored.RoomSpeakComments = value);
     }
 
+    /// <summary>
+    /// Whether the room watch tries to recognise who it sees.
+    ///
+    /// Separate from the camera being on, and off by default even when the models are
+    /// installed. Watching a room and identifying the people in it are different things
+    /// to consent to, and the second one should be asked for rather than assumed.
+    /// </summary>
+    public bool RecogniseFaces
+    {
+        get => _stored.RecogniseFaces;
+        set => Update(stored => stored.RecogniseFaces = value);
+    }
+
+    /// <summary>Where the learned faces live. Shown on the settings screen so it can be deleted.</summary>
+    public string FaceRosterPath => Path.Combine(
+        Path.GetDirectoryName(_path) ?? AppContext.BaseDirectory,
+        "faces.json");
+
+    /// <summary>Where the face models are looked for.</summary>
+    public string FaceModelDirectory => Path.Combine(
+        Path.GetDirectoryName(_path) ?? AppContext.BaseDirectory,
+        "Models");
+
     /// <summary>Mouse-look sensitivity as a percentage, always inside the supported range.</summary>
     public int MouseLookSensitivity
     {
@@ -375,6 +398,7 @@ public sealed class WindowsDirectorSettings : IDirectorClientSettings
         public int RoomChangeThreshold { get; set; } = RoomWatchDefaults.ChangeThresholdDefault;
         public int RoomReanchorMinutes { get; set; } = RoomWatchDefaults.ReanchorMinutesDefault;
         public bool RoomSpeakComments { get; set; } = true;
+        public bool RecogniseFaces { get; set; }
         public int MouseLookSensitivity { get; set; } = RoomWatchDefaults.MouseLookSensitivityDefault;
 
         public StoredSettings Copy() => (StoredSettings)MemberwiseClone();

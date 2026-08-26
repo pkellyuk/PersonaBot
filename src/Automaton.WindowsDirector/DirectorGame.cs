@@ -368,6 +368,8 @@ public sealed partial class DirectorGame : Game
             TouchAutoSend();
         });
 
+        session.PersonNamed += (id, name) => Post(() => NamePerson(id, name));
+
         session.DictationPendingChanged += pending => Post(() =>
         {
             _pendingDictations = pending;

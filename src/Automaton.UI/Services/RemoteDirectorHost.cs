@@ -167,6 +167,24 @@ public sealed class RemoteDirectorHost : IDisposable
 
         SubscribeToDirector();
 
+        // The roster of faces lives on the client, because that is where the camera and
+        // the faces are. When the Director learns a name it has to travel back down this
+        // socket, so the watch is given a way to reach whoever is currently attached.
+        _director.RoomWatch.NamePersonAsync = async (id, name) =>
+        {
+            var target = AttachedDeviceId;
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                AutomatonDebug.LogWarning("RemoteDirectorHost: a name was learned but no client is attached to hold it");
+                return false;
+            }
+
+            return await SafeSendAsync(
+                ConnectionMessageTypes.DirectorNamePerson,
+                new DirectorNamePersonBody { Id = id, Name = name },
+                target);
+        };
+
         // The Director volunteers news while someone is listening, exactly as it does
         // for the local voice loop.
         _director.NotificationsEnabled = true;
@@ -544,21 +562,31 @@ public sealed class RemoteDirectorHost : IDisposable
         AutomatonDebug.Log("RemoteDirectorHost.SpeakToClientAsync: Exiting");
     }
 
-    private async Task SafeSendAsync(string type, object body, string? targetDeviceId, string? replyTo = null)
+    /// <summary>
+    /// Sends, swallowing failure. Returns whether it actually went.
+    ///
+    /// Most callers here are fire-and-forget - a status event nobody waits on - and for
+    /// those the result is rightly ignored. It is returned because naming a person is not
+    /// one of those: the human is told "I will remember that", and saying so when the
+    /// message never left would be a small lie.
+    /// </summary>
+    private async Task<bool> SafeSendAsync(string type, object body, string? targetDeviceId, string? replyTo = null)
     {
         if (string.IsNullOrWhiteSpace(targetDeviceId))
         {
             AutomatonDebug.Log($"RemoteDirectorHost.SafeSendAsync: no target for {type}, skipping");
-            return;
+            return false;
         }
 
         try
         {
             await _transport.SendAsync(type, body, targetDeviceId, replyTo);
+            return true;
         }
         catch (Exception ex)
         {
             AutomatonDebug.LogError($"RemoteDirectorHost.SafeSendAsync: {type} to {targetDeviceId} failed: {ex.Message}");
+            return false;
         }
     }
 

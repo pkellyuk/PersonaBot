@@ -55,6 +55,12 @@ public sealed class DirectorSession : IDisposable
     /// <summary>How many presses are still being transcribed.</summary>
     public event Action<int>? DictationPendingChanged;
 
+    /// <summary>
+    /// The Director learned what to call somebody, and the client holds the roster.
+    /// Raised off the UI thread, like every other event here.
+    /// </summary>
+    public event Action<string, string>? PersonNamed;
+
     /// <summary>What the Director said. Already queued for playback when this fires.</summary>
     public event Action<string>? DirectorSaid;
 
@@ -458,6 +464,22 @@ public sealed class DirectorSession : IDisposable
             case ConnectionMessageTypes.DirectorSay:
                 HandleSay(envelope, null);
                 break;
+
+            case ConnectionMessageTypes.DirectorNamePerson:
+            {
+                var naming = ConnectionMessageSerializer.DeserializeBody<DirectorNamePersonBody>(envelope);
+                if (naming != null && !string.IsNullOrWhiteSpace(naming.Id) && !string.IsNullOrWhiteSpace(naming.Name))
+                {
+                    AutomatonDebug.LogInfo($"DirectorSession: '{naming.Id}' is named '{naming.Name}'");
+                    PersonNamed?.Invoke(naming.Id, naming.Name);
+                }
+                else
+                {
+                    AutomatonDebug.LogWarning("DirectorSession: a naming arrived with no id or no name");
+                }
+
+                break;
+            }
 
             case ConnectionMessageTypes.DirectorEvent:
                 var eventBody = ConnectionMessageSerializer.DeserializeBody<DirectorEventBody>(envelope);

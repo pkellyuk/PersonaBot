@@ -21,6 +21,7 @@ internal static class Program
         CheckDirectorToolAccessConfig(failures);
         CheckWorkerActivityTracker(failures);
         CheckProactivePrompt(failures);
+        CheckRoomStateIsAlwaysOffered(failures);
 
         if (failures.Count == 0)
         {
@@ -255,6 +256,68 @@ internal static class Program
         }
 
         return count;
+    }
+
+    /// <summary>
+    /// The Director must always be able to find out what it can see.
+    ///
+    /// It exposes only a slice of its tools per turn, and anything outside the always-on
+    /// set is reachable only when a word from the tool's id appears in what the human
+    /// said. "What can you see?", "is anyone in there?" and "did I leave the light on?"
+    /// share no word with "room_state" - so with the tool outside that set the Director
+    /// was asked what it could see, given no way to find out, and answered honestly that
+    /// it could not. Meanwhile the room watch held a current description of the room.
+    /// </summary>
+    private static void CheckRoomStateIsAlwaysOffered(List<string> failures)
+    {
+        var available = new Dictionary<string, JsonSchema>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["room_state"] = new() { Type = "object" },
+            ["say"] = new() { Type = "object" },
+            ["list_goals"] = new() { Type = "object" },
+            ["shell"] = new() { Type = "object" }
+        };
+
+        // Deliberately phrased the way a person actually asks, with no word in common
+        // with the tool's id.
+        string[] questions =
+        [
+            "what can you see?",
+            "is anyone there?",
+            "did I leave the light on?",
+            "anything happening behind me?",
+            "hello",
+            string.Empty
+        ];
+
+        foreach (var question in questions)
+        {
+            var context = new ToolContext
+            {
+                Messages =
+                [
+                    new Message { Role = "user", Content = question }
+                ]
+            };
+
+            var selected = DirectorConversationService.FilterDirectorToolSchemas(context, available);
+
+            if (!selected.ContainsKey("room_state"))
+            {
+                failures.Add($"room_state was not offered for '{question}' - the Director cannot answer it");
+            }
+        }
+
+        // And the filter must still be a filter: a tool nobody asked for stays out.
+        var quiet = new ToolContext
+        {
+            Messages = [new Message { Role = "user", Content = "hello" }]
+        };
+        var quietSelection = DirectorConversationService.FilterDirectorToolSchemas(quiet, available);
+        if (quietSelection.ContainsKey("shell"))
+        {
+            failures.Add("the tool filter offered 'shell' for a greeting, so it is no longer filtering");
+        }
     }
 
     private sealed class StubTool(string id) : ITool

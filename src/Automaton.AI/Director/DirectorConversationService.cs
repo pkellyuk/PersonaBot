@@ -888,7 +888,14 @@ public sealed class DirectorConversationService
         return cannedReplyCount >= 3 && rejectionCount >= 2;
     }
 
-    private static Dictionary<string, JsonSchema> FilterDirectorToolSchemas(
+    /// <summary>
+    /// Which tools this turn is allowed to see.
+    ///
+    /// Internal rather than private so a check can assert that the tools a person may ask
+    /// for in unpredictable words are always among them - the room watch was reachable
+    /// only by saying "room" for exactly as long as nobody tested this.
+    /// </summary>
+    internal static Dictionary<string, JsonSchema> FilterDirectorToolSchemas(
         ToolContext context,
         Dictionary<string, JsonSchema> available)
     {
@@ -907,6 +914,18 @@ public sealed class DirectorConversationService
 
         Add("queue_goal", "list_goals", "start_goal", "stop_goal", "reprioritise",
             "worker_status", "monitor_worker", "worker_outcome", "answer_worker", "say");
+
+        // Always offered, like "say", and for the same reason: it is the answer to a
+        // question a person can ask in words nobody can predict. "What can you see?",
+        // "is anyone there?", "did I leave the light on?" share no keyword with
+        // "room_state", so leaving it to the word-matching fallback below meant the
+        // Director was asked what it could see, was handed no way to find out, and
+        // truthfully answered that it could not see anything - while the room watch sat
+        // beside it holding a current description of the room.
+        //
+        // It costs one zero-argument schema in the prompt and reads a string that is
+        // already in memory.
+        Add("room_state");
 
         var messages = context.Messages ?? [];
         var latest = messages.LastOrDefault(message =>

@@ -49,6 +49,16 @@ public sealed class RoomCamera : IDisposable
     /// </summary>
     private static readonly TimeSpan CaptureTimeout = TimeSpan.FromSeconds(12);
 
+    /// <summary>
+    /// How long the pipeline is given to shut down cleanly before it is abandoned.
+    ///
+    /// A camera that has just failed is exactly the camera whose <c>FinishAsync</c> will
+    /// never complete, so this wait must be bounded. Abandoning the pipeline still
+    /// disposes the <see cref="MediaCapture"/>, which is what actually hands the device
+    /// back to Windows.
+    /// </summary>
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
+
     private readonly Func<string> _deviceName;
 
     /// <summary>
@@ -162,6 +172,12 @@ public sealed class RoomCamera : IDisposable
             return null;
         }
 
+        // Set when the pipeline has to be torn down. The teardown deliberately happens
+        // after the gate is released: closing a wedged camera can take seconds or hang
+        // outright, and doing it under the gate is what turned one failed capture into a
+        // camera this process held until it exited.
+        var wedged = false;
+
         try
         {
             if (!await EnsureOpenAsync(wanted))
@@ -187,44 +203,93 @@ public sealed class RoomCamera : IDisposable
             // against. The next capture opens a fresh one.
             AutomatonDebug.LogError($"RoomCamera.CaptureAsync: {ex.GetType().Name}: {ex.Message}");
             Report($"The camera failed: {ex.Message}");
-            Close();
+            wedged = true;
             return null;
         }
         finally
         {
             _captureGate.Release();
+
+            if (wedged)
+            {
+                // Not awaited, and it must not be: this runs in a finally on the way out
+                // of a failed capture, and the next interval tick will find the camera
+                // closed and open a fresh one.
+                _ = CloseAsync();
+            }
         }
     }
 
-    /// <summary>Drops the pipeline, so the next capture reopens. Used when settings change.</summary>
-    public void Close()
+    /// <summary>
+    /// Drops the pipeline, so the next capture reopens. Used when settings change and
+    /// whenever a capture has failed.
+    ///
+    /// Bounded at every step. The original version waited on <c>FinishAsync</c> with no
+    /// timeout, and a camera whose driver had wedged never completed it - which left the
+    /// capture gate held, every later snapshot silently skipped, and the device claimed by
+    /// this process until it exited. The whole point of closing is to give the camera
+    /// back, so no part of closing may be able to wait for ever.
+    /// </summary>
+    public async Task CloseAsync()
     {
-        AutomatonDebug.LogInfo($"RoomCamera.Close: Entry - wasOpen={IsOpen}, device='{_openedDeviceName}'");
-
-        try
-        {
-            _photo?.FinishAsync().AsTask().GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            AutomatonDebug.LogWarning($"RoomCamera.Close: finishing the photo pipeline failed: {ex.Message}");
-        }
+        // Taken and cleared first, so a capture starting while this runs opens a fresh
+        // pipeline rather than racing the one being torn down.
+        var photo = _photo;
+        var capture = _capture;
+        var device = _openedDeviceName;
 
         _photo = null;
-
-        try
-        {
-            _capture?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            AutomatonDebug.LogWarning($"RoomCamera.Close: disposing the capture failed: {ex.Message}");
-        }
-
         _capture = null;
         _openedDeviceName = string.Empty;
 
-        AutomatonDebug.LogInfo("RoomCamera.Close: Exit");
+        if (photo == null && capture == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.LogInfo($"RoomCamera.CloseAsync: Entry - device='{device}'");
+
+        if (photo != null)
+        {
+            try
+            {
+                var finish = photo.FinishAsync().AsTask();
+                if (await Task.WhenAny(finish, Task.Delay(CloseTimeout)) != finish)
+                {
+                    AutomatonDebug.LogWarning(
+                        $"RoomCamera.CloseAsync: '{device}' did not finish within {CloseTimeout.TotalSeconds}s, " +
+                        "abandoning it and disposing the capture anyway");
+                }
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"RoomCamera.CloseAsync: finishing the photo pipeline failed: {ex.Message}");
+            }
+        }
+
+        try
+        {
+            // This is what actually returns the device to Windows, so it happens whether
+            // or not the pipeline shut down tidily.
+            capture?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"RoomCamera.CloseAsync: disposing the capture failed: {ex.Message}");
+        }
+
+        AutomatonDebug.LogInfo("RoomCamera.CloseAsync: Exit");
+    }
+
+    /// <summary>
+    /// Closes without awaiting, for callers on the game loop.
+    ///
+    /// The render thread must not block for seconds on a camera, and nothing it does next
+    /// depends on the close having finished.
+    /// </summary>
+    public void Close()
+    {
+        _ = CloseAsync();
     }
 
     /// <summary>
@@ -252,7 +317,11 @@ public sealed class RoomCamera : IDisposable
         {
             AutomatonDebug.LogInfo(
                 $"RoomCamera.EnsureOpenAsync: the configured camera changed from '{_openedDeviceName}' to '{wantedName}'");
-            Close();
+
+            // Awaited here, unlike the fire-and-forget failure path: the old camera must
+            // have let go before the new one is opened, or the second open contends with
+            // the first and both fail.
+            await CloseAsync();
         }
 
         AutomatonDebug.LogInfo($"RoomCamera.EnsureOpenAsync: Entry - opening '{wantedName}'");
@@ -388,7 +457,18 @@ public sealed class RoomCamera : IDisposable
         AutomatonDebug.LogInfo("RoomCamera.Dispose: Entry");
 
         _disposed = true;
-        Close();
+
+        // Bounded by CloseTimeout inside CloseAsync, so shutdown cannot hang on a camera
+        // that has stopped answering.
+        try
+        {
+            CloseAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"RoomCamera.Dispose: closing failed: {ex.Message}");
+        }
+
         _captureGate.Dispose();
 
         AutomatonDebug.LogInfo("RoomCamera.Dispose: Exit");

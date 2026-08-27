@@ -125,6 +125,28 @@ public partial class MainWindowViewModel
 
 
 
+    /// <summary>
+    /// True when the loaded session on screen is already this exact project thread, so
+    /// navigating to it again would only cost a teardown and reload. A session that is
+    /// missing, still loading, or remote is not a match: those genuinely need the switch.
+    /// </summary>
+    private bool IsAlreadyViewingProjectThread(MenuItemModel selection)
+    {
+        if (selection?.Project == null || selection.Thread == null)
+        {
+            return false;
+        }
+
+        var session = _currentChatSession;
+        if (session == null || session.IsRemoteConversation || !session.IsLoaded)
+        {
+            return false;
+        }
+
+        var selectionKey = GetProjectSessionKey(selection.Project, selection.Thread);
+        return string.Equals(session.Key, selectionKey, StringComparison.Ordinal);
+    }
+
     private async Task RestoreMenuSelectionAsync(MenuItemModel replacementSelection)
     {
         // Add logging for diagnostics
@@ -152,6 +174,17 @@ public partial class MainWindowViewModel
         switch (replacementSelection.ViewType)
         {
             case "ProjectThread" when replacementSelection.Project != null && replacementSelection.Thread != null:
+                // Re-entering the thread that is already open tears its session down and
+                // rebuilds it, so the transcript blanks for as long as the reload takes - and
+                // a menu rebuild can land in the middle of a live turn. The remote branch
+                // above has always skipped that case; local threads need the same guard. The
+                // tree highlight was already updated by the SelectMenuItem call above.
+                if (IsAlreadyViewingProjectThread(replacementSelection))
+                {
+                    AutomatonDebug.Log($"[RestoreMenuSelection] SKIP: already viewing project thread {replacementSelection.Thread.Id} ({replacementSelection.Label})");
+                    break;
+                }
+
                 await SwitchToProjectThreadAsync(replacementSelection.Project, replacementSelection.Thread);
                 break;
             case "RemoteConversation" when replacementSelection.Device != null && !string.IsNullOrWhiteSpace(replacementSelection.RemoteThreadId):

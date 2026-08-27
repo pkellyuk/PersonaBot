@@ -290,7 +290,7 @@
                                         HorizontalAlignment="Stretch"
                                         FontSize="10"
                                         ToolTip.Tip="Reload the current chat from disk"/>
-                                <Button Content="Clear"
+                                <Button Content="Clear chat"
                                         Command="{Binding ClearConversationCommand}"
                                         Background="{StaticResource BgTertiaryBrush}"
                                         Foreground="{StaticResource TextSecondaryBrush}"
@@ -357,14 +357,17 @@
                         <ItemsControl ItemsSource="{Binding Messages}" Margin="10">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
+                                <!-- Every bubble fills the column. The old right-offset user
+                                     bubbles left a third of a wide window empty, which costs
+                                     more than the alignment ever conveyed - the background
+                                     colour already says who is speaking. -->
                                 <Border Background="{Binding BackgroundColor}"
                                         BorderBrush="{StaticResource BorderPrimaryBrush}"
                                         BorderThickness="1"
                                         CornerRadius="14"
                                         Padding="14,10"
                                         Margin="0,4"
-                                        MaxWidth="700"
-                                        HorizontalAlignment="{Binding HorizontalAlignment}">
+                                        HorizontalAlignment="Stretch">
                                     <StackPanel>
                                         <Grid ColumnDefinitions="*,Auto,Auto,Auto"
                                               ColumnSpacing="8">
@@ -923,7 +926,7 @@
                                           IsChecked="{Binding IsMultiline}"
                                           VerticalAlignment="Center"
                                           Foreground="{StaticResource TextSecondaryBrush}"/>
-                                <Button Content="Clear"
+                                <Button Content="Clear input"
                                         Command="{Binding ClearInputCommand}"
                                         Width="60"
                                         VerticalAlignment="Center"
@@ -1027,7 +1030,7 @@
                             </Button>
                         </Border>
                         <Button Grid.Column="3"
-                                Content="Clear"
+                                Content="Clear input"
                                 Command="{Binding ClearInputCommand}"
                                 MinWidth="60"
                                 VerticalAlignment="Center"

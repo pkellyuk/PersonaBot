@@ -98,6 +98,14 @@ public class ConversationState
     public string? SelectedModelId { get; set; }
 
     /// <summary>
+    /// Optional per-chat thinking level, one of <c>none</c>, <c>low</c>, <c>medium</c> or
+    /// <c>high</c>. Null means "whatever the provider was configured with", so a chat that
+    /// has never touched the control keeps behaving exactly as it did before this existed.
+    /// </summary>
+    [JsonPropertyName("reasoningEffort")]
+    public string? ReasoningEffort { get; set; }
+
+    /// <summary>
     /// Whether tool permissions are auto-approved (true) or require user confirmation (false).
     /// </summary>
     [JsonPropertyName("fullPermissionMode")]

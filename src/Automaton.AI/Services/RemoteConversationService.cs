@@ -452,6 +452,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
             CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
             SelectedProviderKey = state.SelectedProviderKey,
             SelectedModelId = state.SelectedModelId,
+            ReasoningEffort = state.ReasoningEffort,
             IsProcessing = state.IsProcessing,
             StatusText = state.StatusText,
             ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], modelSelection.CompressionSettings),
@@ -951,11 +952,16 @@ public sealed class RemoteConversationService : IRemoteConversationService
             ? ResolveProviderModelId(providerKey, providerConfig)
             : state.SelectedModelId.Trim();
 
+        // The chat's own thinking level rides on a copy of the provider config, so a chat
+        // that was set to think hard keeps doing so when it is driven from another device.
+        var effectiveConfig = ReasoningEffortSettings.ApplyTo(providerConfig, state.ReasoningEffort);
+        AutomatonDebug.Log($"[RemoteConversationService] ResolveModelSelection: model={modelId}, reasoningEffort={state.ReasoningEffort ?? "(provider default)"}");
+
         return new ResolvedConversationModelSelection(
             providerKey,
             modelId,
-            _providerFactory.CreateProvider(providerKey, providerConfig),
-            BuildCompressionSettings(providerConfig));
+            _providerFactory.CreateProvider(providerKey, effectiveConfig),
+            BuildCompressionSettings(effectiveConfig));
     }
 
     private string ResolveProviderModelId(string providerKey, ProviderConfig providerConfig)

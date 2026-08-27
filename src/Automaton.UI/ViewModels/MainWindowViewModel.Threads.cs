@@ -330,12 +330,12 @@ public partial class MainWindowViewModel
                                 Id, ProjectId, ThreadId, State, SessionId, Agent, Directory, Worktree,
                                 UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
                                 CollapseThinkingEnabled, CollapseToolCallsEnabled,
-                                SelectedProviderKey, SelectedModelId, CompressionSettings,
+                                SelectedProviderKey, SelectedModelId, ReasoningEffort, CompressionSettings,
                                 Revision, CreatedAt, UpdatedAt)
                             SELECT @NewId, ProjectId, @NewSessionId, @NewState, @NewSessionId, Agent, Directory, Worktree,
                                 UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
                                 CollapseThinkingEnabled, CollapseToolCallsEnabled,
-                                SelectedProviderKey, SelectedModelId, CompressionSettings,
+                                SelectedProviderKey, SelectedModelId, ReasoningEffort, CompressionSettings,
                                 0, @CreatedAt, @UpdatedAt
                             FROM ConversationState WHERE Id = @SourceId",
                             new Microsoft.Data.Sqlite.SqliteParameter("@NewId", newStateId),
@@ -1061,7 +1061,8 @@ public partial class MainWindowViewModel
                 ShowThinkingEnabled = session.ShowThinkingEnabled,
                 ShowToolCallsEnabled = session.ShowToolCallsEnabled,
                 SelectedProviderKey = session.SelectedProviderKey ?? string.Empty,
-                SelectedModelId = session.SelectedModelId ?? string.Empty
+                SelectedModelId = session.SelectedModelId ?? string.Empty,
+                ReasoningEffort = session.ReasoningEffort ?? string.Empty
             };
         }
 
@@ -1468,6 +1469,7 @@ public partial class MainWindowViewModel
             session.ShowToolCallsEnabled = transcript.ShowToolCallsEnabled;
             session.SelectedProviderKey = string.IsNullOrWhiteSpace(transcript.SelectedProviderKey) ? null : transcript.SelectedProviderKey;
             session.SelectedModelId = string.IsNullOrWhiteSpace(transcript.SelectedModelId) ? null : transcript.SelectedModelId;
+            session.ReasoningEffort = ReasoningEffortSettings.Normalize(transcript.ReasoningEffort);
 
             // Prefer the live busy cache over the transcript's persisted IsProcessing field.
             // The transcript is a snapshot of the conversation state file and its IsProcessing
@@ -1579,6 +1581,7 @@ public partial class MainWindowViewModel
                 SetActiveChatShowToolCalls(session.ShowToolCallsEnabled);
                 SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
                 SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
+                SyncActiveChatReasoningEffort(session);
                 RefreshChatModelOptions(session);
                 UpdateDisplayedModelName(session);
                 if (session.IsRemoteConversation && !string.IsNullOrWhiteSpace(transcript.ContextUsage))

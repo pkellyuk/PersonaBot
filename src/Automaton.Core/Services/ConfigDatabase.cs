@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
@@ -214,6 +214,7 @@ public sealed class ConfigDatabase : IDisposable
                 CollapseToolCallsEnabled INTEGER DEFAULT 0,
                 SelectedProviderKey TEXT,
                 SelectedModelId TEXT,
+                ReasoningEffort TEXT,
                 CompressionSettings TEXT,
                 Revision INTEGER DEFAULT 0,
                 CreatedAt TEXT NOT NULL,
@@ -377,6 +378,9 @@ public sealed class ConfigDatabase : IDisposable
             ("CollapseToolCallsEnabled", "INTEGER DEFAULT 0"),
             ("SelectedProviderKey", "TEXT"),
             ("SelectedModelId", "TEXT"),
+            // Per-chat thinking level. Null on every pre-existing row, which reads as
+            // "leave the provider's configured effort alone".
+            ("ReasoningEffort", "TEXT"),
             ("CompressionSettings", "TEXT"),
             ("Revision", "INTEGER DEFAULT 0"),
             // Archive flags: when the user clears or deletes a chat, the row is renamed
@@ -1069,7 +1073,8 @@ public sealed class ConfigDatabase : IDisposable
     public void UpdateConversationStateMetadata(string stateId, string? sessionId, string? agent, string? directory, string? worktree,
         bool useRolesEnabled, bool showThinkingEnabled, bool showToolCallsEnabled,
         bool collapseThinkingEnabled, bool collapseToolCallsEnabled,
-        string? selectedProviderKey, string? selectedModelId, string? compressionSettingsJson,
+        string? selectedProviderKey, string? selectedModelId, string? reasoningEffort,
+        string? compressionSettingsJson,
         string? projectId, string? threadId, long revision, bool fullPermissionMode)
     {
         Execute(@"
@@ -1085,6 +1090,7 @@ public sealed class ConfigDatabase : IDisposable
                 CollapseToolCallsEnabled = @CollapseToolCallsEnabled,
                 SelectedProviderKey = @SelectedProviderKey,
                 SelectedModelId = @SelectedModelId,
+                ReasoningEffort = @ReasoningEffort,
                 CompressionSettings = @CompressionSettings,
                 ProjectId = @ProjectId,
                 ThreadId = @ThreadId,
@@ -1104,6 +1110,7 @@ public sealed class ConfigDatabase : IDisposable
             new SqliteParameter("@CollapseToolCallsEnabled", collapseToolCallsEnabled ? 1 : 0),
             new SqliteParameter("@SelectedProviderKey", selectedProviderKey ?? (object)DBNull.Value),
             new SqliteParameter("@SelectedModelId", selectedModelId ?? (object)DBNull.Value),
+            new SqliteParameter("@ReasoningEffort", reasoningEffort ?? (object)DBNull.Value),
             new SqliteParameter("@CompressionSettings", compressionSettingsJson ?? (object)DBNull.Value),
             new SqliteParameter("@ProjectId", projectId ?? (object)DBNull.Value),
             new SqliteParameter("@ThreadId", threadId ?? (object)DBNull.Value),
@@ -1260,7 +1267,7 @@ public sealed class ConfigDatabase : IDisposable
             SELECT Id, ProjectId, ThreadId, SessionId, Agent, Directory, Worktree,
                    UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
                    CollapseThinkingEnabled, CollapseToolCallsEnabled,
-                   SelectedProviderKey, SelectedModelId, CompressionSettings, Revision,
+                   SelectedProviderKey, SelectedModelId, ReasoningEffort, CompressionSettings, Revision,
                    FullPermissionMode, UpdatedAt
             FROM ConversationState
             WHERE Id = @Id",
@@ -1296,6 +1303,7 @@ public sealed class ConfigDatabase : IDisposable
             var collapseTools = root.TryGetProperty("collapseToolCallsEnabled", out var collapseToolsProp) && collapseToolsProp.GetBoolean();
             var providerKey = root.TryGetProperty("selectedProviderKey", out var provProp) ? provProp.GetString() : null;
             var modelId = root.TryGetProperty("selectedModelId", out var modelProp) ? modelProp.GetString() : null;
+            var reasoningEffort = root.TryGetProperty("reasoningEffort", out var effortProp) ? effortProp.GetString() : null;
             var compressionSettings = root.TryGetProperty("compressionSettings", out var compProp) ? compProp.GetRawText() : null;
             var revision = root.TryGetProperty("revision", out var revisionProp) && revisionProp.TryGetInt64(out var parsedRevision)
                 ? parsedRevision
@@ -1324,7 +1332,7 @@ public sealed class ConfigDatabase : IDisposable
             UpdateConversationStateMetadata(
                 stateId, sessionId, agent, directory, worktree,
                 useRoles, showThinking, showTools, collapseThinking, collapseTools,
-                providerKey, modelId, compressionSettings, null, null, revision, fullPermissionMode);
+                providerKey, modelId, reasoningEffort, compressionSettings, null, null, revision, fullPermissionMode);
 
             if (messages.Count > 0)
             {

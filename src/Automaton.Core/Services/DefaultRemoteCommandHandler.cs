@@ -507,6 +507,7 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
                 CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
                 SelectedProviderKey = state.SelectedProviderKey,
                 SelectedModelId = state.SelectedModelId,
+                ReasoningEffort = state.ReasoningEffort,
                 IsProcessing = state.IsProcessing,
                 StatusText = state.StatusText,
                 ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),

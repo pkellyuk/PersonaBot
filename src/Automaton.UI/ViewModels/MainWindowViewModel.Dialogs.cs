@@ -50,7 +50,6 @@ public partial class MainWindowViewModel
             OnPropertyChanged(nameof(HasQuestionDialogOptions));
             OnPropertyChanged(nameof(ShowQuestionSingleSelect));
             OnPropertyChanged(nameof(ShowQuestionMultiSelect));
-            OnPropertyChanged(nameof(ShowQuestionFreeTextInput));
             OnPropertyChanged(nameof(IsQuestionSubmitEnabled));
         }
 

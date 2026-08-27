@@ -300,6 +300,7 @@ public partial class MainWindowViewModel
         session.CollapseToolCallsEnabled = savedState.CollapseToolCallsEnabled;
         session.SelectedProviderKey = string.IsNullOrWhiteSpace(savedState.SelectedProviderKey) ? null : savedState.SelectedProviderKey;
         session.SelectedModelId = string.IsNullOrWhiteSpace(savedState.SelectedModelId) ? null : savedState.SelectedModelId;
+        session.ReasoningEffort = ReasoningEffortSettings.Normalize(savedState.ReasoningEffort);
 
         session.Context.SessionId = string.IsNullOrWhiteSpace(savedState.SessionId)
             ? session.Context.SessionId
@@ -332,6 +333,7 @@ public partial class MainWindowViewModel
         SetActiveChatShowToolCalls(session.ShowToolCallsEnabled);
         SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
         SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
+        SyncActiveChatReasoningEffort(session);
         RefreshChatModelOptions(session);
         UpdateDisplayedModelName(session);
         UpdateSessionContextUsage(session);
@@ -366,6 +368,7 @@ public partial class MainWindowViewModel
             CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
             SelectedProviderKey = state.SelectedProviderKey,
             SelectedModelId = state.SelectedModelId,
+            ReasoningEffort = state.ReasoningEffort,
             LastSavedAt = state.LastSavedAt,
             Revision = state.Revision,
             Version = state.Version
@@ -449,7 +452,8 @@ public partial class MainWindowViewModel
                 CollapseThinkingEnabled = session.CollapseThinkingEnabled,
                 CollapseToolCallsEnabled = session.CollapseToolCallsEnabled,
                 SelectedProviderKey = session.SelectedProviderKey ?? string.Empty,
-                SelectedModelId = session.SelectedModelId ?? string.Empty
+                SelectedModelId = session.SelectedModelId ?? string.Empty,
+                ReasoningEffort = session.ReasoningEffort ?? string.Empty
             },
             recordInSession: false,
             cancellationToken: cancellationTokenSource.Token);
@@ -514,6 +518,7 @@ public partial class MainWindowViewModel
             CollapseToolCallsEnabled = session.CollapseToolCallsEnabled,
             SelectedProviderKey = session.SelectedProviderKey,
             SelectedModelId = session.SelectedModelId,
+            ReasoningEffort = session.ReasoningEffort,
             Revision = session.RemoteConversationRevision,
             Version = 1
         };

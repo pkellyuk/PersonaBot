@@ -20,6 +20,7 @@ public sealed class RemoteConversationTranscript
     public bool CollapseToolCallsEnabled { get; set; }
     public string? SelectedProviderKey { get; set; }
     public string? SelectedModelId { get; set; }
+    public string? ReasoningEffort { get; set; }
     public bool IsProcessing { get; set; }
     public string? StatusText { get; set; }
     public string? ContextUsage { get; set; }

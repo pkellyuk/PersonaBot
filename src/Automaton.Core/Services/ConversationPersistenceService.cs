@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -162,10 +162,10 @@ public class ConversationPersistenceService
                     db.Execute(@"
                         INSERT INTO ConversationState (Id, ProjectId, ThreadId, State, SessionId, Agent, Directory, Worktree,
                             UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled, CollapseThinkingEnabled, CollapseToolCallsEnabled,
-                            SelectedProviderKey, SelectedModelId, CompressionSettings, Revision, CreatedAt, UpdatedAt)
+                            SelectedProviderKey, SelectedModelId, ReasoningEffort, CompressionSettings, Revision, CreatedAt, UpdatedAt)
                         VALUES (@Id, @ProjectId, @ThreadId, @State, @SessionId, @Agent, @Directory, @Worktree,
                             @UseRolesEnabled, @ShowThinkingEnabled, @ShowToolCallsEnabled, @CollapseThinkingEnabled, @CollapseToolCallsEnabled,
-                            @SelectedProviderKey, @SelectedModelId, @CompressionSettings, @Revision, @CreatedAt, @UpdatedAt)",
+                            @SelectedProviderKey, @SelectedModelId, @ReasoningEffort, @CompressionSettings, @Revision, @CreatedAt, @UpdatedAt)",
                         new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId),
                         new Microsoft.Data.Sqlite.SqliteParameter("@ProjectId", _projectId ?? (object)DBNull.Value),
                         new Microsoft.Data.Sqlite.SqliteParameter("@ThreadId", state.SessionId ?? (object)DBNull.Value),
@@ -181,6 +181,7 @@ public class ConversationPersistenceService
                         new Microsoft.Data.Sqlite.SqliteParameter("@CollapseToolCallsEnabled", state.CollapseToolCallsEnabled ? 1 : 0),
                         new Microsoft.Data.Sqlite.SqliteParameter("@SelectedProviderKey", state.SelectedProviderKey ?? (object)DBNull.Value),
                         new Microsoft.Data.Sqlite.SqliteParameter("@SelectedModelId", state.SelectedModelId ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ReasoningEffort", state.ReasoningEffort ?? (object)DBNull.Value),
                         new Microsoft.Data.Sqlite.SqliteParameter("@CompressionSettings", state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : (object)DBNull.Value),
                         new Microsoft.Data.Sqlite.SqliteParameter("@Revision", state.Revision),
                         new Microsoft.Data.Sqlite.SqliteParameter("@CreatedAt", now),
@@ -211,6 +212,7 @@ public class ConversationPersistenceService
                         collapseToolCallsEnabled: state.CollapseToolCallsEnabled,
                         selectedProviderKey: state.SelectedProviderKey,
                         selectedModelId: state.SelectedModelId,
+                        reasoningEffort: state.ReasoningEffort,
                         compressionSettingsJson: state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : null,
                         projectId: _projectId,
                         threadId: state.SessionId,
@@ -259,6 +261,7 @@ public class ConversationPersistenceService
             collapseToolCallsEnabled: state.CollapseToolCallsEnabled,
             selectedProviderKey: state.SelectedProviderKey,
             selectedModelId: state.SelectedModelId,
+            reasoningEffort: state.ReasoningEffort,
             compressionSettingsJson: state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : null,
             projectId: _projectId,
             threadId: state.SessionId,
@@ -378,6 +381,7 @@ public class ConversationPersistenceService
                         CollapseToolCallsEnabled = metadata.ContainsKey("CollapseToolCallsEnabled") && Convert.ToInt32(metadata["CollapseToolCallsEnabled"]) == 1,
                         SelectedProviderKey = metadata.ContainsKey("SelectedProviderKey") ? metadata["SelectedProviderKey"]?.ToString() : null,
                         SelectedModelId = metadata.ContainsKey("SelectedModelId") ? metadata["SelectedModelId"]?.ToString() : null,
+                        ReasoningEffort = metadata.ContainsKey("ReasoningEffort") ? metadata["ReasoningEffort"]?.ToString() : null,
                         FullPermissionMode = ReadMetadataBool(metadata, "FullPermissionMode", defaultValue: false),
                         Revision = ReadMetadataLong(metadata, "Revision"),
                         LastSavedAt = ReadMetadataDateTimeOffset(metadata, "UpdatedAt"),
@@ -987,6 +991,7 @@ public class ConversationPersistenceService
                 collapseToolCallsEnabled: state.CollapseToolCallsEnabled,
                 selectedProviderKey: state.SelectedProviderKey,
                 selectedModelId: state.SelectedModelId,
+                reasoningEffort: state.ReasoningEffort,
                 compressionSettingsJson: state.CompressionSettings != null ? JsonSerializer.Serialize(state.CompressionSettings, _jsonOptions) : null,
                 projectId: _projectId,
                 threadId: state.SessionId,

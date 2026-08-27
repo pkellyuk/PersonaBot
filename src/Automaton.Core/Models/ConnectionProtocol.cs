@@ -90,6 +90,13 @@ public sealed class SessionInputBody
     public string? SelectedModelId { get; set; }
 
     /// <summary>
+    /// Per-chat thinking level. An empty string clears the override back to whatever the
+    /// answering device's provider is configured with; null leaves it untouched.
+    /// </summary>
+    [JsonPropertyName("reasoningEffort")]
+    public string? ReasoningEffort { get; set; }
+
+    /// <summary>
     /// When set for <c>KindConversationGet</c>, the server returns only the latest <c>MaxMessages</c> messages
     /// and signals via <see cref="RemoteConversationTranscript.HasMore"/> whether older messages exist.
     /// </summary>

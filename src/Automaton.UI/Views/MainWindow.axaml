@@ -1,4 +1,4 @@
-<Window xmlns="https://github.com/avaloniaui"
+﻿<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="using:Avalonia.UI.Controls"
         xmlns:vm="using:Automaton.UI.ViewModels"
@@ -950,27 +950,27 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <TextBox Text="{Binding QuestionDialogFreeTextAnswer}"
-                                 Watermark="Type your answer..."
-                                 AcceptsReturn="True"
-                                 TextWrapping="Wrap"
-                                 MinHeight="90"
-                                 MaxHeight="180"
-                                 IsVisible="{Binding ShowQuestionFreeTextInput}"/>
-
-                        <Button Content="Submit"
-                                IsVisible="{Binding ShowQuestionMultiSelect, FallbackValue=False}"
-                                IsEnabled="{Binding IsQuestionSubmitEnabled}"
-                                HorizontalAlignment="Right"
-                                Background="{StaticResource AccentPrimaryBrush}"
-                                Foreground="White"
-                                Padding="20,10"
+                        <!-- Always the last choice, whatever options were offered: the
+                             user must be able to say something the model did not think of. -->
+                        <Border Background="{StaticResource BgSecondaryBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1"
                                 CornerRadius="6"
-                                FontWeight="SemiBold"
-                                Click="OnQuestionSubmitClick"/>
+                                Padding="12">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Type response:"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBox Text="{Binding QuestionDialogFreeTextAnswer}"
+                                         Watermark="Type your answer..."
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         MinHeight="90"
+                                         MaxHeight="180"/>
+                            </StackPanel>
+                        </Border>
 
                         <Button Content="Submit"
-                                IsVisible="{Binding ShowQuestionFreeTextInput, FallbackValue=False}"
                                 IsEnabled="{Binding IsQuestionSubmitEnabled}"
                                 HorizontalAlignment="Right"
                                 Background="{StaticResource AccentPrimaryBrush}"

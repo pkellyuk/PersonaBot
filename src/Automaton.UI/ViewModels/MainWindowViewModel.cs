@@ -587,11 +587,12 @@ public partial class MainWindowViewModel : ViewModelBase
     public bool HasQuestionDialogOptions => _questionDialogOptions.Count > 0;
     public bool ShowQuestionSingleSelect => HasQuestionDialogOptions && !QuestionDialogMultiSelect;
     public bool ShowQuestionMultiSelect => HasQuestionDialogOptions && QuestionDialogMultiSelect;
-    public bool ShowQuestionFreeTextInput => !HasQuestionDialogOptions;
+
+    // The free-text row sits at the bottom of every question, offered or not, so the
+    // user is never trapped inside the options the model happened to think of.
     public bool IsQuestionSubmitEnabled =>
-        ShowQuestionMultiSelect
-            ? _questionDialogOptions.Any(option => option.IsSelected)
-            : !string.IsNullOrWhiteSpace(QuestionDialogFreeTextAnswer);
+        !string.IsNullOrWhiteSpace(QuestionDialogFreeTextAnswer)
+        || (ShowQuestionMultiSelect && _questionDialogOptions.Any(option => option.IsSelected));
 
 
     public event EventHandler? RequestScrollToBottom;
@@ -1393,6 +1394,24 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public void SubmitPendingQuestion()
     {
+        AutomatonDebug.Log($"[MainWindowViewModel] Enter {nameof(SubmitPendingQuestion)} - multiSelect={ShowQuestionMultiSelect}, options={_questionDialogOptions.Count}, typedLength={QuestionDialogFreeTextAnswer?.Length ?? 0}");
+
+        // Anything the user typed beats the offered options: they only reached for the
+        // keyboard because none of the buttons said what they meant.
+        if (!string.IsNullOrWhiteSpace(QuestionDialogFreeTextAnswer))
+        {
+            var typed = QuestionDialogFreeTextAnswer.Trim();
+            AutomatonDebug.Log($"[MainWindowViewModel] {nameof(SubmitPendingQuestion)} - answering with typed response, length={typed.Length}");
+            ResolvePendingQuestion(new QuestionResponse
+            {
+                Answer = typed,
+                SelectedOptions = new List<string>()
+            });
+
+            AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(SubmitPendingQuestion)} - resolved with typed response");
+            return;
+        }
+
         if (ShowQuestionMultiSelect)
         {
             var selections = _questionDialogOptions
@@ -1402,25 +1421,22 @@ public partial class MainWindowViewModel : ViewModelBase
 
             if (selections.Count == 0)
             {
+                AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(SubmitPendingQuestion)} - nothing selected and nothing typed, ignoring");
                 return;
             }
 
+            AutomatonDebug.Log($"[MainWindowViewModel] {nameof(SubmitPendingQuestion)} - answering with {selections.Count} selected option(s)");
             ResolvePendingQuestion(new QuestionResponse
             {
                 Answer = string.Join(", ", selections),
                 SelectedOptions = selections
             });
+
+            AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(SubmitPendingQuestion)} - resolved with selected options");
             return;
         }
 
-        if (ShowQuestionFreeTextInput && !string.IsNullOrWhiteSpace(QuestionDialogFreeTextAnswer))
-        {
-            ResolvePendingQuestion(new QuestionResponse
-            {
-                Answer = QuestionDialogFreeTextAnswer.Trim(),
-                SelectedOptions = new List<string>()
-            });
-        }
+        AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(SubmitPendingQuestion)} - no answer to submit");
     }
 
 
@@ -2297,6 +2313,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 session.ShowToolCallsEnabled = savedState.ShowToolCallsEnabled;
                 session.SelectedProviderKey = string.IsNullOrWhiteSpace(savedState.SelectedProviderKey) ? null : savedState.SelectedProviderKey;
                 session.SelectedModelId = string.IsNullOrWhiteSpace(savedState.SelectedModelId) ? null : savedState.SelectedModelId;
+                session.ReasoningEffort = ReasoningEffortSettings.Normalize(savedState.ReasoningEffort);
                 if (ReferenceEquals(session, _currentChatSession))
                 {
                     SetActiveChatUseRoles(session.UseRolesEnabled);
@@ -2304,6 +2321,7 @@ public partial class MainWindowViewModel : ViewModelBase
                     SetActiveChatShowToolCalls(session.ShowToolCallsEnabled);
                     SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
                     SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
+                    SyncActiveChatReasoningEffort(session);
                     RefreshChatModelOptions(session);
                 }
 

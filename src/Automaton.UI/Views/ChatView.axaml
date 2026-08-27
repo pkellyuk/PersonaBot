@@ -798,13 +798,32 @@
                         </ItemsControl.ItemsPanel>
                     </ItemsControl>
 
-                    <ToggleButton Grid.Row="1" Grid.Column="0"
-                                  IsChecked="{Binding IsChatDirectorComposerMode}"
-                                  Content="Director"
-                                  MinWidth="86"
-                                  Margin="0,0,10,0"
-                                  VerticalContentAlignment="Center"
-                                  ToolTip.Tip="Switch this composer between the main chat model and this chat's Director"/>
+                    <StackPanel Grid.Row="1" Grid.Column="0"
+                                Orientation="Vertical"
+                                Spacing="4"
+                                Margin="0,0,10,0"
+                                VerticalAlignment="Center">
+                        <ToggleButton IsChecked="{Binding IsChatDirectorComposerMode}"
+                                      Content="Director"
+                                      MinWidth="86"
+                                      VerticalContentAlignment="Center"
+                                      ToolTip.Tip="Switch this composer between the main chat model and this chat's Director"/>
+                        <!-- How hard this chat is told to think. One click steps through
+                             low, medium, high, xhigh, off; the colour carries the level. -->
+                        <Button Command="{Binding CycleActiveChatReasoningEffortCommand}"
+                                        Content="{Binding ActiveChatReasoningEffortLabel}"
+                                        ToolTip.Tip="{Binding ActiveChatReasoningEffortTooltip}"
+                                        Foreground="{Binding ActiveChatReasoningEffort, Converter={x:Static c:ReasoningEffortToBrushConverter.Instance}}"
+                                        BorderBrush="{Binding ActiveChatReasoningEffort, Converter={x:Static c:ReasoningEffortToBrushConverter.Instance}}"
+                                        Background="{StaticResource TransparentBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        FontSize="12"
+                                        Padding="8,6"
+                                        MinWidth="86"
+                                        HorizontalContentAlignment="Center"
+                                        VerticalAlignment="Center"/>
+                    </StackPanel>
                     <TextBox Name="InputTextBox"
                              Grid.Row="1"
                              Grid.Column="1"
@@ -954,11 +973,30 @@
                     </Grid>
 
                     <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
-                        <CheckBox Grid.Column="0"
-                                  Content="ml"
-                                  IsChecked="{Binding IsMultiline}"
-                                  VerticalAlignment="Center"
-                                  Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <StackPanel Grid.Column="0"
+                                    Orientation="Horizontal"
+                                    Spacing="8"
+                                    VerticalAlignment="Center">
+                            <CheckBox Content="ml"
+                                      IsChecked="{Binding IsMultiline}"
+                                      VerticalAlignment="Center"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <!-- How hard this chat is told to think. One click steps through
+                                 low, medium, high, xhigh, off; the colour carries the level. -->
+                            <Button Command="{Binding CycleActiveChatReasoningEffortCommand}"
+                                        Content="{Binding ActiveChatReasoningEffortLabel}"
+                                        ToolTip.Tip="{Binding ActiveChatReasoningEffortTooltip}"
+                                        Foreground="{Binding ActiveChatReasoningEffort, Converter={x:Static c:ReasoningEffortToBrushConverter.Instance}}"
+                                        BorderBrush="{Binding ActiveChatReasoningEffort, Converter={x:Static c:ReasoningEffortToBrushConverter.Instance}}"
+                                        Background="{StaticResource TransparentBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        FontSize="12"
+                                        Padding="8,6"
+                                        MinWidth="86"
+                                        HorizontalContentAlignment="Center"
+                                        VerticalAlignment="Center"/>
+                        </StackPanel>
                         <Button Grid.Column="1"
                                 Command="{Binding AttachFilesCommand}"
                                 Background="{StaticResource TransparentBrush}"

@@ -80,6 +80,12 @@ public class ChatSessionState
 
     public string? SelectedModelId { get; set; }
 
+    /// <summary>
+    /// Per-chat thinking level (<c>none</c>/<c>low</c>/<c>medium</c>/<c>high</c>).
+    /// Null leaves the provider's own configured effort untouched.
+    /// </summary>
+    public string? ReasoningEffort { get; set; }
+
     public List<ChatModelOption> RemoteAvailableModels { get; set; } = [];
 
     public string? ThreadId { get; set; }

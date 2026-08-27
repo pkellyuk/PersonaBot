@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -62,15 +62,20 @@ public partial class MainWindowViewModel
             session.SelectedModelId = null;
         }
 
+        // The chat's own thinking level rides on a copy of the provider config, leaving the
+        // shared app config untouched for every other chat using the same provider.
+        var effectiveProviderConfig = ReasoningEffortSettings.ApplyTo(selection.ProviderConfig, session.ReasoningEffort);
+        AutomatonDebug.Log($"[MainWindowViewModel] {nameof(EnsureChatModelAppliedAsync)} - provider={selection.ProviderKey}, model={selection.ModelId}, reasoningEffort={session.ReasoningEffort ?? "(provider default)"}");
+
         var providerFactory = _serviceProvider.GetRequiredService<Automaton.AI.Interfaces.IProviderFactory>();
-        _aiProvider = providerFactory.CreateProvider(selection.ProviderKey, selection.ProviderConfig);
+        _aiProvider = providerFactory.CreateProvider(selection.ProviderKey, effectiveProviderConfig);
 
         if (_llmConfig != null)
         {
             _llmConfig.Model = selection.ModelId;
             _llmConfig.Provider = selection.ProviderKey;
-            _llmConfig.ContextLimitTokens = selection.ProviderConfig.MaxContextTokens ?? config.Llm.ContextLimitTokens;
-            _compressionSettings = BuildCompressionSettings(_llmConfig, selection.ProviderConfig);
+            _llmConfig.ContextLimitTokens = effectiveProviderConfig.MaxContextTokens ?? config.Llm.ContextLimitTokens;
+            _compressionSettings = BuildCompressionSettings(_llmConfig, effectiveProviderConfig);
         }
 
         ModelName = $"Model: {selection.ModelId}";
@@ -83,6 +88,7 @@ public partial class MainWindowViewModel
 
         if (ReferenceEquals(session, _currentChatSession))
         {
+            SyncActiveChatReasoningEffort(session);
             UpdateContextUsage();
         }
 

@@ -1493,6 +1493,7 @@ public sealed class RemoteSessionService
             CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
             SelectedProviderKey = state.SelectedProviderKey,
             SelectedModelId = state.SelectedModelId,
+            ReasoningEffort = state.ReasoningEffort,
             IsProcessing = effectiveIsProcessing,
             StatusText = effectiveStatusText,
             ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),
@@ -4373,6 +4374,7 @@ public sealed class RemoteSessionService
             input.CollapseToolCallsEnabled is null &&
             input.SelectedProviderKey is null &&
             input.SelectedModelId is null &&
+            input.ReasoningEffort is null &&
             input.SystemPrompt is null)
         {
             return new RemoteCommandResult { Success = true, Output = string.Empty };
@@ -4424,6 +4426,13 @@ public sealed class RemoteSessionService
             state.SelectedModelId = string.IsNullOrWhiteSpace(input.SelectedModelId)
                 ? null
                 : input.SelectedModelId.Trim();
+        }
+
+        if (input.ReasoningEffort != null)
+        {
+            state.ReasoningEffort = string.IsNullOrWhiteSpace(input.ReasoningEffort)
+                ? null
+                : input.ReasoningEffort.Trim().ToLowerInvariant();
         }
 
         if (input.SystemPrompt != null)

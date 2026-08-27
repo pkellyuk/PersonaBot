@@ -787,13 +787,25 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Clears the conversation messages (same as /clear command)
+    /// Clears the conversation messages (same as /clear command), after confirmation.
     /// </summary>
     private async void ClearConversation()
     {
         var session = _currentChatSession;
         if (session == null)
         {
+            return;
+        }
+
+        // One click archives the whole conversation, from a button a short distance from the
+        // one that clears only the composer. Ask first, and name the chat that is at stake.
+        var messageCount = session.Context?.Messages?.Count ?? session.Messages.Count;
+        AutomatonDebug.Log($"[MainWindowViewModel] Enter {nameof(ClearConversation)} - sessionKey={session.Key}, messages={messageCount}");
+
+        var confirmed = await ConfirmClearChatAsync(ActiveThreadName, messageCount);
+        if (!confirmed)
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(ClearConversation)} - declined");
             return;
         }
 

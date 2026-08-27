@@ -61,6 +61,50 @@ public partial class MainWindowViewModel
             }
         }
 
+        /// <summary>
+        /// Raises the clear-chat confirmation and waits for the answer. Modelled on the
+        /// delete-thread confirmation rather than the question dialog: this is the app asking
+        /// a fixed yes/no, not the model asking something open-ended, so it wants two buttons
+        /// and no free-text box.
+        /// </summary>
+        private Task<bool> ConfirmClearChatAsync(string threadName, int messageCount)
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] Enter {nameof(ConfirmClearChatAsync)} - thread={threadName}, messages={messageCount}");
+
+            // A confirmation already on screen is answered as a decline, so an unanswered one
+            // can never leave a caller waiting for ever.
+            _pendingClearChatConfirmation?.TrySetResult(false);
+
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingClearChatConfirmation = completion;
+
+            ClearChatConfirmThreadName = string.IsNullOrWhiteSpace(threadName) ? "this chat" : threadName;
+            ClearChatConfirmDetail = messageCount > 0
+                ? $"Its {messageCount} message(s) are archived and can be found later with remember, but this chat starts empty."
+                : "This chat is already empty.";
+            ShowClearChatConfirm = true;
+
+            return completion.Task;
+        }
+
+        /// <summary>
+        /// Answers the clear-chat confirmation. Called from both shells' code-behind, the same
+        /// way the delete-thread confirmation is answered.
+        /// </summary>
+        public void ResolveClearChatConfirmation(bool confirmed)
+        {
+            var pending = _pendingClearChatConfirmation;
+            _pendingClearChatConfirmation = null;
+
+            AutomatonDebug.Log($"[MainWindowViewModel] {nameof(ResolveClearChatConfirmation)} - confirmed={confirmed}, hadPending={pending != null}");
+
+            ShowClearChatConfirm = false;
+            ClearChatConfirmThreadName = string.Empty;
+            ClearChatConfirmDetail = string.Empty;
+
+            pending?.TrySetResult(confirmed);
+        }
+
         private void ResolvePendingPermission(bool granted, bool fullPermission)
         {
             var pending = _pendingPermissionRequest;

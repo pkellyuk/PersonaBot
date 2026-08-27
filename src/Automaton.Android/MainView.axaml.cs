@@ -682,6 +682,16 @@ public partial class MainView : UserControl
         viewModel.ThreadDeleteThreadName = string.Empty;
     }
 
+    private void OnClearChatConfirmClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.ResolveClearChatConfirmation(confirmed: true);
+    }
+
+    private void OnClearChatCancelClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.ResolveClearChatConfirmation(confirmed: false);
+    }
+
     private void OnDeleteCancelClick(object? sender, RoutedEventArgs e)
     {
         var viewModel = _attachedViewModel;

@@ -310,6 +310,21 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private string _threadDeleteThreadName = string.Empty;
 
+    [ObservableProperty]
+    private bool _showClearChatConfirm;
+
+    [ObservableProperty]
+    private string _clearChatConfirmThreadName = string.Empty;
+
+    [ObservableProperty]
+    private string _clearChatConfirmDetail = string.Empty;
+
+    /// <summary>
+    /// Completes when the user answers the clear-chat confirmation, so the command that
+    /// raised it can await the decision instead of firing and hoping.
+    /// </summary>
+    private TaskCompletionSource<bool>? _pendingClearChatConfirmation;
+
     // Tool Calls overlay (Android / single-window fallback)
     [ObservableProperty]
     private bool _showToolCallsOverlay;

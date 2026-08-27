@@ -359,7 +359,7 @@ public partial class MainWindowViewModel
                 assistantMessage.AppendStreamingContent(delta);
                 // Once per drained batch, not once per token: the handler already coalesces
                 // deltas, so this rides that throttle rather than adding one of its own.
-                UpdateSessionContextUsage(session);
+                UpdateStreamingContextUsage(session);
                 if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                     OnRequestScrollToBottom();
             }, () => acceptStreamingDeltas),

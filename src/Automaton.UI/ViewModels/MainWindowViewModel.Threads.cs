@@ -864,6 +864,10 @@ public partial class MainWindowViewModel
 
             var turnSucceeded = false;
             CancellationTokenSource? cancellationTokenSource = null;
+
+            // Hoisted out of the retry loop so the cancellation handler can still reach the
+            // last attempt's buffered text; each attempt replaces it with a fresh one.
+            RemoteSendStreamingState? state = null;
             try
             {
                 var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
@@ -877,7 +881,7 @@ public partial class MainWindowViewModel
                     cancellationTokenSource?.Dispose();
                     cancellationTokenSource = StartRemoteSendAttempt(session, attempt);
 
-                    var state = new RemoteSendStreamingState();
+                    state = new RemoteSendStreamingState();
                     var attemptOutcome = await RunRemoteSendAttemptAsync(
                         remoteSessionService, session, target, inputBody, state, cancellationTokenSource);
 
@@ -906,6 +910,18 @@ public partial class MainWindowViewModel
             catch (OperationCanceledException) when (session.UserCancellationRequested)
             {
                 AutomatonDebug.LogWarning("[SendProtocolConversationMessageAsync] User cancellation observed");
+
+                // The host owns the conversation and has kept the partial reply in it. This
+                // side's copy was last reconciled before the turn began, so it is now behind:
+                // mark it so, and the next save writes metadata only instead of overwriting
+                // the host's messages with a stale list.
+                session.ContextResyncPending = true;
+                if (state?.StreamingMessage != null)
+                {
+                    state.StreamingMessage.IsStreaming = false;
+                }
+                AutomatonDebug.LogWarning($"[SendProtocolConversationMessageAsync] Stop: marked context resync pending for session={session.Key}");
+
                 session.Messages.Add(ChatMessage.SystemMessage("Generation cancelled."));
                 UpdateSessionStatus(session, "Generation cancelled.", false);
             }
@@ -1084,6 +1100,7 @@ public partial class MainWindowViewModel
                     {
                         var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref state.StreamingMessage);
                         assistantMessage.AppendStreamingContent(delta);
+                        UpdateStreamingContextUsage(session);
                         ScrollIfActive(session);
                     }),
                     onStreamEvent: streamEvent => HandleRemoteStreamEvent(session, state, streamEvent),
@@ -1142,6 +1159,7 @@ public partial class MainWindowViewModel
                         assistantMessage.AddToolEntry(CreateToolCallActivityEntry(
                             streamEvent.ToolName ?? "unknown",
                             streamEvent.ToolArguments));
+                        UpdateStreamingContextUsage(session);
                         ScrollIfActive(session);
                     });
                     return;
@@ -1153,6 +1171,7 @@ public partial class MainWindowViewModel
                         assistantMessage.AddToolEntry(CreateToolResultActivityEntry(
                             streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
                             streamEvent.ToolResult));
+                        UpdateStreamingContextUsage(session);
                         ScrollIfActive(session);
                     });
                     return;
@@ -1516,6 +1535,7 @@ public partial class MainWindowViewModel
                     ? transcript.Directory
                     : transcript.Worktree;
                 session.Context.Messages = preparedTranscript.ContextMessages;
+                session.ContextResyncPending = false;
                 RefreshSystemPromptIfSafe(session);
             }
 

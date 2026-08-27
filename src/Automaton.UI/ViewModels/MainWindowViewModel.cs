@@ -2314,6 +2314,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 session.SelectedProviderKey = string.IsNullOrWhiteSpace(savedState.SelectedProviderKey) ? null : savedState.SelectedProviderKey;
                 session.SelectedModelId = string.IsNullOrWhiteSpace(savedState.SelectedModelId) ? null : savedState.SelectedModelId;
                 session.ReasoningEffort = ReasoningEffortSettings.Normalize(savedState.ReasoningEffort);
+                session.ContextResyncPending = false;
                 if (ReferenceEquals(session, _currentChatSession))
                 {
                     SetActiveChatUseRoles(session.UseRolesEnabled);

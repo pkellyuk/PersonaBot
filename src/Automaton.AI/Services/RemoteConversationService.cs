@@ -206,6 +206,10 @@ public sealed class RemoteConversationService : IRemoteConversationService
         ConversationPersistenceService.StreamingMessageState? streamingState = null;
         string? streamingMessageId = null;
 
+        // The text streamed by the model call currently in flight. Reset per call, so a Stop
+        // keeps only what has not already been committed as a message by an earlier step.
+        StringBuilder? currentCallStreamedText = null;
+
         Exception? processingException = null;
 
         // Hoisted out of the ProcessAsync call so the post-role continuation turn
@@ -299,6 +303,11 @@ public sealed class RemoteConversationService : IRemoteConversationService
                         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] RemoteConversationService GenerateResponseAsync: Entry - {messages?.Count ?? 0} messages, toolSchemas={toolSchemas?.Count ?? 0}");
                         var streamedText = new StringBuilder();
 
+                        // A cancelled turn is handled outside this lambda, and only the text of
+                        // the call that was interrupted is uncommitted - earlier calls in the
+                        // same turn already became messages when their tool calls ran.
+                        currentCallStreamedText = streamedText;
+
                         Action<string>? forwardingTextDelta = null;
                         if (textDelta != null)
                         {
@@ -373,12 +382,38 @@ public sealed class RemoteConversationService : IRemoteConversationService
         }
         catch (Exception ex)
         {
-            // Clean up any orphaned streaming placeholder if it exists
+            // Stopping is not the same as failing. When the user pressed Stop, whatever the
+            // model had already said is kept: it goes into the conversation as a normal
+            // assistant message, so it survives navigation, reloads and the next request's
+            // context. Every other failure still discards the half-written row, because there
+            // the partial text is a symptom rather than something the user asked to keep.
+            var stoppedByUser = ex is OperationCanceledException;
+            var partialText = currentCallStreamedText?.ToString() ?? string.Empty;
+
             if (streamingState != null && streamingMessageId != null && persistence != null)
             {
                 try
                 {
-                    persistence.CleanupStreamingPlaceholder(streamingMessageId);
+                    if (stoppedByUser && !string.IsNullOrWhiteSpace(partialText))
+                    {
+                        AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: user stopped generation, keeping {partialText.Length} partial chars as messageId={streamingMessageId}");
+
+                        // The placeholder row is dropped and the text re-added as a real
+                        // message instead of being finalised in place: the save below rewrites
+                        // the message rows from this list anyway, and a row left at
+                        // MessageIndex -1 would load ahead of the system prompt.
+                        persistence.CleanupStreamingPlaceholder(streamingMessageId);
+                        toolContext.Messages.Add(new Message
+                        {
+                            Id = streamingMessageId,
+                            Role = "assistant",
+                            Content = partialText
+                        });
+                    }
+                    else
+                    {
+                        persistence.CleanupStreamingPlaceholder(streamingMessageId);
+                    }
                 }
                 catch (Exception exx)
                 {

@@ -323,7 +323,7 @@ public partial class MainWindowViewModel
                     {
                         var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref streamingMessage);
                         assistantMessage.AppendStreamingContent(delta);
-                        UpdateSessionContextUsage(session);
+                        UpdateStreamingContextUsage(session);
 
                         if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
                         {

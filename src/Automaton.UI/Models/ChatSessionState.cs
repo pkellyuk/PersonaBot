@@ -81,6 +81,14 @@ public class ChatSessionState
     public string? SelectedModelId { get; set; }
 
     /// <summary>
+    /// True when this side's copy of the conversation is behind the host's - set when a turn
+    /// is stopped part-way, because the host keeps the partial reply and this copy was last
+    /// reconciled before the turn began. While set, saves from here must not rewrite the
+    /// stored messages, or they would prune what the host kept.
+    /// </summary>
+    public bool ContextResyncPending { get; set; }
+
+    /// <summary>
     /// Per-chat thinking level (<c>none</c>/<c>low</c>/<c>medium</c>/<c>high</c>).
     /// Null leaves the provider's own configured effort untouched.
     /// </summary>

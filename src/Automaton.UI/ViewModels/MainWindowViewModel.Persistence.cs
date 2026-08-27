@@ -175,6 +175,7 @@ public partial class MainWindowViewModel
         else if (!string.IsNullOrEmpty(info.Delta))
         {
             assistantMessage.AppendStreamingContent(info.Delta);
+            UpdateStreamingContextUsage(session);
         }
 
         if (ReferenceEquals(session, _currentChatSession) && IsAtBottom)
@@ -301,6 +302,7 @@ public partial class MainWindowViewModel
         session.SelectedProviderKey = string.IsNullOrWhiteSpace(savedState.SelectedProviderKey) ? null : savedState.SelectedProviderKey;
         session.SelectedModelId = string.IsNullOrWhiteSpace(savedState.SelectedModelId) ? null : savedState.SelectedModelId;
         session.ReasoningEffort = ReasoningEffortSettings.Normalize(savedState.ReasoningEffort);
+        session.ContextResyncPending = false;
 
         session.Context.SessionId = string.IsNullOrWhiteSpace(savedState.SessionId)
             ? session.Context.SessionId
@@ -522,6 +524,17 @@ public partial class MainWindowViewModel
             Revision = session.RemoteConversationRevision,
             Version = 1
         };
+
+        // A stopped turn leaves this side behind the host, which kept the partial reply. Write
+        // the settings columns but not the messages: rewriting those from a stale list would
+        // prune the host's rows, which is exactly how a stopped turn used to vanish on the way
+        // out of the thread. The next load or transcript reconciliation clears the flag.
+        if (session.ContextResyncPending)
+        {
+            AutomatonDebug.LogWarning($"[MainWindowViewModel] SaveConversationStateAsync: context resync pending for {session.Key}, saving metadata only ({session.Context.Messages.Count} local messages held back)");
+            session.PersistenceService.UpdateMetadataOnly(state);
+            return;
+        }
 
         var success = await session.PersistenceService.SaveStateAsync(state);
 

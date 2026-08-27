@@ -479,6 +479,28 @@ public partial class MainWindowViewModel
         }
 
         /// <summary>
+        /// What the settled estimate charges per message part, mirrored here for the tool
+        /// entries hanging off an unfinished reply.
+        /// </summary>
+        private const int PartOverheadTokens = 6;
+
+        /// <summary>
+        /// Refreshes the context figure mid-turn. Remote conversations are skipped on purpose:
+        /// their number belongs to the device doing the work and arrives with the transcript,
+        /// so recomputing it from this side's partial copy would display a smaller number than
+        /// the truth.
+        /// </summary>
+        private void UpdateStreamingContextUsage(ChatSessionState session)
+        {
+            if (session == null || session.IsRemoteConversation)
+            {
+                return;
+            }
+
+            UpdateSessionContextUsage(session);
+        }
+
+        /// <summary>
         /// The estimate for the assistant message still being streamed into this session, or
         /// zero when nothing is in flight. Thinking text counts too: the provider surfaces it
         /// into the same delta stream, and it occupies the same context.
@@ -496,13 +518,27 @@ public partial class MainWindowViewModel
                 return 0;
             }
 
-            // Mirrors exactly what the settled estimate will charge for this message once it
-            // lands in the context: a flat per-message overhead, the role string, and the
-            // text. Without the role the count would drop by a few tokens the moment the
-            // reply finished, which reads as a glitch.
-            return CompressionSupport.MessageOverheadTokens
+            // Mirrors what the settled estimate will charge for this message once it lands in
+            // the context: a flat per-message overhead, the role string, and the text. Without
+            // the role the count would drop by a few tokens the moment the reply finished,
+            // which reads as a glitch.
+            var total = CompressionSupport.MessageOverheadTokens
                 + CompressionSupport.EstimateTextTokens("assistant")
                 + CompressionSupport.EstimateTextTokens(streaming.Content);
+
+            // Tool calls and their results arrive as entries on the bubble rather than as
+            // streamed text, and a single file read can outweigh everything the model has
+            // said. Leaving them out would make the number crawl while the context actually
+            // filled up, which is the opposite of what this is for.
+            foreach (var entry in streaming.ToolEntries ?? [])
+            {
+                total += PartOverheadTokens;
+                total += CompressionSupport.EstimateTextTokens(entry.ToolName);
+                total += CompressionSupport.EstimateTextTokens(entry.Summary);
+                total += CompressionSupport.EstimateTextTokens(entry.Details);
+            }
+
+            return total;
         }
 
         private MenuItemModel? FindMenuItemForSession(string sessionKey)

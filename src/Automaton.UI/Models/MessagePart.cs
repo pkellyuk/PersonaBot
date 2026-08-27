@@ -201,7 +201,15 @@ public static class MessageParser
         InCodeBlock
     }
 
-    public static List<DisplayMessagePart> ParseContent(string content)
+    /// <param name="parseStructuredBlocks">
+    /// Whether <c>&lt;think&gt;</c> and <c>&lt;toolcall&gt;</c> are read as structure. True for
+    /// model-authored text, where the tags are the model's own. False for text the user
+    /// typed or pasted: a pasted llama-server log is full of those tags, and treating them
+    /// as structure turns the paste into a collapsed think block - an unclosed tag swallows
+    /// everything after it. Code fences stay enabled for both, since a user fencing a
+    /// snippet means it.
+    /// </param>
+    public static List<DisplayMessagePart> ParseContent(string content, bool parseStructuredBlocks = true)
     {
         var parts = new List<DisplayMessagePart>();
         if (string.IsNullOrEmpty(content))
@@ -218,13 +226,13 @@ public static class MessageParser
             switch (state)
             {
                 case State.Normal:
-                    if (StartsWithAt(content, i, "<think>"))
+                    if (parseStructuredBlocks && StartsWithAt(content, i, "<think>"))
                     {
                         Emit();
                         state = State.InThink;
                         i += "<think>".Length;
                     }
-                    else if (StartsWithAt(content, i, "<toolcall>"))
+                    else if (parseStructuredBlocks && StartsWithAt(content, i, "<toolcall>"))
                     {
                         Emit();
                         state = State.InToolCall;

@@ -378,7 +378,7 @@ public partial class ChatMessage : ObservableObject
     public void ForceSyncReparse()
     {
         var contentCopy = _content;
-        _messageParts = MessageParser.ParseContent(contentCopy);
+        _messageParts = MessageParser.ParseContent(contentCopy, ParsesStructuredBlocks);
         _links = MessageParser.ExtractUrls(contentCopy);
         ApplyMessagePartVisibilitySettings();
         OnPropertyChanged(nameof(MessageParts));
@@ -392,6 +392,13 @@ public partial class ChatMessage : ObservableObject
     /// Fires Content property change immediately, then parses on a background thread to avoid
     /// blocking the UI when many messages are created in quick succession (e.g. conversation load).
     /// </summary>
+    /// <summary>
+    /// Whether this message's text should be read for think and tool-call structure. Only
+    /// model-authored messages carry those tags meaningfully; in anything the user typed or
+    /// pasted they are just characters that happen to look like tags.
+    /// </summary>
+    private bool ParsesStructuredBlocks => Kind != ChatMessageKind.User;
+
     private void ReparseDerivedContentStateImmediate()
     {
         _reparseCts?.Cancel();
@@ -411,7 +418,7 @@ public partial class ChatMessage : ObservableObject
                     return;
 
                 var contentCopy = _content;
-                var parts = MessageParser.ParseContent(contentCopy);
+                var parts = MessageParser.ParseContent(contentCopy, ParsesStructuredBlocks);
                 var links = MessageParser.ExtractUrls(contentCopy);
 
                 await Dispatcher.UIThread.InvokeAsync(() =>
@@ -481,7 +488,7 @@ public partial class ChatMessage : ObservableObject
 
                     // Perform reparse on background thread
                     var contentCopy = _content;
-                    var parts = MessageParser.ParseContent(contentCopy);
+                    var parts = MessageParser.ParseContent(contentCopy, ParsesStructuredBlocks);
                     var links = MessageParser.ExtractUrls(contentCopy);
 
                     // Post results back to UI thread

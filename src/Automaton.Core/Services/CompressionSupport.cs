@@ -507,7 +507,12 @@ public static class CompressionSupport
         }
     }
 
-    private static int EstimateTextTokens(string? value)
+    /// <summary>
+    /// The estimate for a loose piece of text, on the same four-characters-per-token rule
+    /// the message estimate uses. Public so a reply still streaming in can be counted with
+    /// the same ruler as the messages already settled in the context.
+    /// </summary>
+    public static int EstimateTextTokens(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -522,6 +527,12 @@ public static class CompressionSupport
         return EstimateTextTokens(new string('x', settings.GetAdaptiveSummaryCharacterLimit())) + 48;
     }
 
+    /// <summary>
+    /// The flat per-message charge in the estimate, on top of role and text. Named so a
+    /// live count of an unsettled message can charge the same amount.
+    /// </summary>
+    public const int MessageOverheadTokens = 12;
+
     private static int EstimateTokens(Message message)
     {
         if (message == null)
@@ -529,7 +540,7 @@ public static class CompressionSupport
             return 0;
         }
 
-        var total = 12;
+        var total = MessageOverheadTokens;
         total += EstimateTextTokens(message.Role);
         total += EstimateTextTokens(message.Content);
 

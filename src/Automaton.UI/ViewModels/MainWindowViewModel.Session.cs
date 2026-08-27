@@ -455,9 +455,13 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            var tokenCount = ConversationContextCompressor.EstimateTokens(session.Context.Messages);
+            // The reply currently streaming in is not in Context.Messages yet - it only lands
+            // there when the turn finishes. Counting it separately is what makes the number
+            // climb while the model is talking instead of jumping at the end.
+            var streamingTokens = EstimateStreamingTokens(session);
+            var tokenCount = ConversationContextCompressor.EstimateTokens(session.Context.Messages) + streamingTokens;
             var maxContextTokens = _compressionSettings?.ContextLimitTokens;
-            AutomatonDebug.Log($"[UpdateSessionContextUsage] tokenCount={tokenCount}, maxContextTokens={maxContextTokens}, messageCount={session.Context.Messages.Count}");
+            AutomatonDebug.Log($"[UpdateSessionContextUsage] tokenCount={tokenCount} (streaming={streamingTokens}), maxContextTokens={maxContextTokens}, messageCount={session.Context.Messages.Count}");
             var percentUsed = maxContextTokens.HasValue && maxContextTokens > 0
                 ? (int)Math.Round((double)tokenCount / maxContextTokens.Value * 100)
                 : 0;
@@ -472,6 +476,33 @@ public partial class MainWindowViewModel
                     ? $"{Math.Clamp(percentUsed, 0, 999)}%"
                     : "0%";
             }
+        }
+
+        /// <summary>
+        /// The estimate for the assistant message still being streamed into this session, or
+        /// zero when nothing is in flight. Thinking text counts too: the provider surfaces it
+        /// into the same delta stream, and it occupies the same context.
+        /// </summary>
+        private static int EstimateStreamingTokens(ChatSessionState session)
+        {
+            if (session?.Messages == null)
+            {
+                return 0;
+            }
+
+            var streaming = session.Messages.LastOrDefault(message => message.IsStreaming);
+            if (streaming == null)
+            {
+                return 0;
+            }
+
+            // Mirrors exactly what the settled estimate will charge for this message once it
+            // lands in the context: a flat per-message overhead, the role string, and the
+            // text. Without the role the count would drop by a few tokens the moment the
+            // reply finished, which reads as a glitch.
+            return CompressionSupport.MessageOverheadTokens
+                + CompressionSupport.EstimateTextTokens("assistant")
+                + CompressionSupport.EstimateTextTokens(streaming.Content);
         }
 
         private MenuItemModel? FindMenuItemForSession(string sessionKey)

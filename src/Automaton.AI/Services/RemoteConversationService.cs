@@ -44,9 +44,13 @@ public sealed class RemoteConversationService : IRemoteConversationService
         Automaton.AI.Interfaces.IProviderFactory providerFactory,
         AppConfig appConfig,
         LlmConfig llmConfig,
-        // Matches every other agent loop in the app (ChatFlow, Queue, AutomatonPrompt,
-        // CLI). The old default of 64 silently ended long autonomous tasks mid-way —
-        // the Director still passes its own deliberately small budget.
+        // Callers set their own budget and they do not agree: ChatFlow uses 80, the CLI
+        // 8000, and the Director deliberately passes 8. This default only applies to a
+        // caller that names none, and is a ceiling on a runaway rather than a target - the
+        // old 64 silently ended long autonomous tasks mid-way.
+        //
+        // Note this bounds one ProcessAsync call, not one user message: RunConfiguredRolesAsync
+        // runs a second continuation turn with these same hooks, which starts a fresh budget.
         int maxToolRoundTripsPerUserMessage = 80,
         bool enforceToolUseGrounding = true,
         Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas = null,

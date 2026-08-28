@@ -322,7 +322,12 @@ public partial class MainWindowViewModel
 
         var hooks = new ConversationTurnProcessorHooks
         {
-            MaxToolRoundTripsPerUserMessage = 8000,
+            // High enough for a real agentic task - inspect, edit, verify, repeat - and low
+            // enough that a model going in circles is stopped while the user still has a
+            // conversation left. The old 8000 was not a limit: a model repeating one tool
+            // call reached it only after the context had been compacted away hundreds of
+            // times, so the turn was worthless long before the loop ended.
+            MaxToolRoundTripsPerUserMessage = 80,
 
             BeforeRoundTripAsync = async (toolContext, _, token) =>
             {

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using Android.AccessibilityServices;
 using Android.App;
 using Android.Content;
@@ -268,9 +269,16 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
     ///
     /// The tree is walked again rather than a handle being kept from the dump: between
     /// reading and acting the app may have redrawn, and acting on a stale handle is how an
-    /// automation taps the row that used to be there. If what sits at that index no longer
-    /// matches what was dumped, this refuses rather than guessing, and the model is told to
-    /// read the tree again.
+    /// automation taps the row that used to be there.
+    ///
+    /// The match is by identity, not by position. An index is only a name the model was
+    /// given for a control; on a page that re-lays itself out - an auto-advancing carousel,
+    /// a banner rotating on a timer, a list finishing its load - the control is still there
+    /// but has moved a place or two. Refusing on the position mismatch and telling the model
+    /// to read again produces a livelock: it re-reads, the carousel turns again before the
+    /// tap lands, and the same refusal comes back forever. Matching on what the node *is*
+    /// makes an animating page a non-event, and still refuses when the control has genuinely
+    /// gone.
     /// </summary>
     private (AccessibilityNodeInfo? Node, string? Refusal) ResolveLive(int index)
     {
@@ -291,24 +299,33 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
             return (null, "No active window. The screen may be off.");
         }
 
-        // The same filtering as the dump, or the indices do not line up: this walk has to
-        // number the nodes exactly as the reading the model is holding numbered them.
+        // The same filtering as the dump, so that a node listed to the model is a node that
+        // can be found again here.
         var collected = new List<(UiNode Descriptor, AccessibilityNodeInfo Node)>();
         Walk(root, depth: 0, includeAll: false, ResolveViewport(root), collected, new DumpTally(), builder: null);
 
-        if (index >= collected.Count)
+        // The named position first: it is right in the ordinary case, and preferring it
+        // keeps the behaviour identical on a still screen.
+        if (index < collected.Count && collected[index].Descriptor.LooksLike(expected))
         {
-            return (null, $"The screen changed since it was read - it now has {collected.Count} nodes and #{index} is past the end. Call ui_tree again.");
+            return (collected[index].Node, null);
         }
 
-        var current = collected[index];
-        if (!current.Descriptor.LooksLike(expected))
+        var moved = collected.FindIndex(item => item.Descriptor.LooksLike(expected));
+        if (moved >= 0)
         {
-            return (null,
-                $"The screen changed since it was read. #{index} was {expected.Describe()} and is now {current.Descriptor.Describe()}. Call ui_tree again.");
+            AutomatonDebug.LogWarning($"[ANDROIDUI] {nameof(ResolveLive)} - #{index} {expected.Describe()} moved to #{moved}, acting on it there");
+            return (collected[moved].Node, null);
         }
 
-        return (current.Node, null);
+        // Genuinely gone. Say so, rather than asking for a re-read that will race the same
+        // way: what the model needs to know is that this control is no longer on screen.
+        AutomatonDebug.LogWarning($"[ANDROIDUI] {nameof(ResolveLive)} - #{index} {expected.Describe()} is no longer on screen, nodes={collected.Count}");
+        return (null,
+            $"#{index} was {expected.Describe()} and is no longer on screen - the screen has " +
+            $"changed and now has {collected.Count} node(s). Read the tree and pick from what is " +
+            "there now; if the screen keeps changing on its own it is animating, so act on " +
+            "something stable such as the toolbar or the address bar.");
     }
 
     /// <summary>
@@ -331,11 +348,15 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
             ? global::Android.Views.Accessibility.Action.LongClick
             : global::Android.Views.Accessibility.Action.Click;
 
+        var before = CaptureScreenSignature();
+        var verb = longPress ? "Long-pressed" : "Tapped";
+
         var target = FindActionable(node, longPress);
         if (target != null && target.PerformAction(action))
         {
-            AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Tap)} - performed via node action");
-            return UiActionOutcome.Ok(longPress ? $"Long-pressed #{index}." : $"Tapped #{index}.");
+            var changed = ScreenChangedAfter(before);
+            AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Tap)} - performed via node action, screenChanged={changed}");
+            return UiActionOutcome.Ok($"{verb} #{index}.{DescribeNoChange(changed, index)}");
         }
 
         var bounds = new Rect();
@@ -351,10 +372,88 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
             return UiActionOutcome.Failed($"The gesture for #{index} was refused by the system.");
         }
 
-        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Tap)} - performed via gesture");
-        return UiActionOutcome.Ok(longPress
-            ? $"Long-pressed #{index} by gesture."
-            : $"Tapped #{index} by gesture.");
+        var changedByGesture = ScreenChangedAfter(before);
+        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Tap)} - performed via gesture, screenChanged={changedByGesture}");
+        return UiActionOutcome.Ok($"{verb} #{index} by gesture.{DescribeNoChange(changedByGesture, index)}");
+    }
+
+    /// <summary>
+    /// The sentence appended to an action that the system accepted but that moved nothing.
+    /// Phrased as an instruction because the model's next move is the whole point: without
+    /// it, "Tapped #4." reads as progress and the same tap gets repeated.
+    /// </summary>
+    private static string DescribeNoChange(bool changed, int index)
+    {
+        if (changed)
+        {
+            return string.Empty;
+        }
+
+        return $" The screen did not change, so #{index} does nothing - it may already be " +
+               "selected, or be decoration rather than a control. Do not tap it again. Read " +
+               "the tree and choose a different node, scroll, or press back.";
+    }
+
+    /// <summary>
+    /// What is on screen right now, as the text a dump would produce, or null if it cannot
+    /// be read. Used only to compare before and after an action.
+    /// </summary>
+    private string? CaptureScreenSignature()
+    {
+        var root = RootInActiveWindow;
+        if (root == null)
+        {
+            return null;
+        }
+
+        var builder = new StringBuilder();
+        var collected = new List<(UiNode Descriptor, AccessibilityNodeInfo Node)>();
+        Walk(root, depth: 0, includeAll: false, ResolveViewport(root), collected, new DumpTally(), builder);
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// Whether the screen actually moved after an action, waiting a little for it to settle.
+    ///
+    /// PerformAction returning true means only that the node accepted the action, not that
+    /// anything happened: an already-selected tab, a decorative container, a control disabled
+    /// without being marked disabled, all accept a click and do nothing. Reporting those as
+    /// plain success is how the model ends up alternating between two dead nodes forever -
+    /// it is told the tap worked, sees an identical screen, and concludes it must try the
+    /// neighbour. Returns true when the outcome is unknown, because a false "that did
+    /// nothing" is worse than no claim at all.
+    /// </summary>
+    private bool ScreenChangedAfter(string? before)
+    {
+        if (before == null)
+        {
+            return true;
+        }
+
+        // Polled rather than one fixed wait: most taps settle in well under a second, and
+        // this returns the moment it sees a difference.
+        const int Attempts = 8;
+        const int DelayMilliseconds = 150;
+
+        for (var attempt = 0; attempt < Attempts; attempt++)
+        {
+            Thread.Sleep(DelayMilliseconds);
+
+            var after = CaptureScreenSignature();
+            if (after == null)
+            {
+                return true;
+            }
+
+            if (!string.Equals(after, before, StringComparison.Ordinal))
+            {
+                AutomatonDebug.Log($"[ANDROIDUI] {nameof(ScreenChangedAfter)} - changed after {(attempt + 1) * DelayMilliseconds}ms");
+                return true;
+            }
+        }
+
+        AutomatonDebug.LogWarning($"[ANDROIDUI] {nameof(ScreenChangedAfter)} - screen unchanged after {Attempts * DelayMilliseconds}ms");
+        return false;
     }
 
     /// <summary>
@@ -441,6 +540,7 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
             ? global::Android.Views.Accessibility.Action.ScrollForward
             : global::Android.Views.Accessibility.Action.ScrollBackward;
 
+        var before = CaptureScreenSignature();
         if (!scrollable.PerformAction(action))
         {
             return UiActionOutcome.Failed(forward
@@ -448,8 +548,22 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
                 : "Already at the start of the list.");
         }
 
-        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Scroll)} - scrolled");
-        return UiActionOutcome.Ok(forward ? "Scrolled forward." : "Scrolled back.");
+        // A scroll that reports success and moves nothing is the same trap as a dead tap,
+        // and on a page of nested carousels it is common: the container accepts the action
+        // and the row it holds is already at its stop.
+        var changed = ScreenChangedAfter(before);
+        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Scroll)} - scrolled, screenChanged={changed}");
+
+        var scrolled = forward ? "Scrolled forward." : "Scrolled back.";
+        if (changed)
+        {
+            return UiActionOutcome.Ok(scrolled);
+        }
+
+        return UiActionOutcome.Ok(
+            $"{scrolled} The screen did not change, so this container is already at its " +
+            "end - scrolling it again will do nothing. Scroll a different container, or act " +
+            "on what is already listed.");
     }
 
     /// <summary>

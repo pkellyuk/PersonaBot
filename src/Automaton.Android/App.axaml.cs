@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Text.Json;
@@ -245,6 +245,15 @@ public partial class App : Application
         services.AddSingleton<IExternalStorageAccessService, AndroidExternalStorageAccessService>();
         
         // Tools
+        // Phone-only: reading and driving this device's screen through the accessibility
+        // tree. Registered here rather than in the shared tool registration because no other
+        // head has an accessibility service to talk to.
+        services.AddSingleton<ITool, Accessibility.UiTreeTool>();
+        services.AddSingleton<ITool, Accessibility.UiTapTool>();
+        services.AddSingleton<ITool, Accessibility.UiTypeTool>();
+        services.AddSingleton<ITool, Accessibility.UiScrollTool>();
+        services.AddSingleton<ITool, Accessibility.UiKeyTool>();
+
         services.AddSingleton<ITool, ReadTool>();
         services.AddSingleton<ITool, GlobTool>();
         services.AddSingleton<ITool, EditTool>();

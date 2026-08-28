@@ -1,0 +1,578 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
+using Android.AccessibilityServices;
+using Android.App;
+using Android.Content;
+using Android.Graphics;
+using Android.OS;
+using Android.Views.Accessibility;
+using Automaton.Core.Services;
+
+namespace Automaton.Android.Accessibility;
+
+/// <summary>
+/// Reads the screen as a node tree rather than as pixels.
+///
+/// On a phone there is no need for the desktop's screenshot-and-grid descent: the
+/// accessibility tree already names every control, with its text, its id and its exact
+/// bounds, and it costs one call instead of a vision round trip. It also works on screens
+/// marked FLAG_SECURE, where a screenshot would come back black.
+///
+/// Android will only run this once the user enables it in Settings > Accessibility; it
+/// cannot start itself. <see cref="Instance"/> is null until then, which is what the tools
+/// report back to the model.
+/// </summary>
+[Service(
+    Label = "Automaton screen control",
+    Permission = "android.permission.BIND_ACCESSIBILITY_SERVICE",
+    Exported = true)]
+[IntentFilter(new[] { "android.accessibilityservice.AccessibilityService" })]
+[MetaData("android.accessibilityservice", Resource = "@xml/accessibility_service_config")]
+public sealed class AutomatonAccessibilityService : AccessibilityService
+{
+    /// <summary>
+    /// A dump this long already costs more context than the screen is worth; past this the
+    /// model is reading list rows it will never act on.
+    /// </summary>
+    private const int MaxNodes = 400;
+
+    private static readonly object Gate = new();
+    private static AutomatonAccessibilityService? _instance;
+
+    private readonly List<UiNode> _lastSnapshot = new();
+
+    /// <summary>The running service, or null while the user has not enabled it.</summary>
+    public static AutomatonAccessibilityService? Instance
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _instance;
+            }
+        }
+    }
+
+    protected override void OnServiceConnected()
+    {
+        base.OnServiceConnected();
+
+        lock (Gate)
+        {
+            _instance = this;
+        }
+
+        AutomatonDebug.Log("[ANDROIDUI] AutomatonAccessibilityService.OnServiceConnected: screen control is available");
+    }
+
+    public override void OnDestroy()
+    {
+        lock (Gate)
+        {
+            if (ReferenceEquals(_instance, this))
+            {
+                _instance = null;
+            }
+        }
+
+        AutomatonDebug.Log("[ANDROIDUI] AutomatonAccessibilityService.OnDestroy: screen control withdrawn");
+        base.OnDestroy();
+    }
+
+    /// <summary>
+    /// Required by the platform. Nothing is done per event: the tree is read on demand when
+    /// a tool asks, so an idle phone does no work.
+    /// </summary>
+    public override void OnAccessibilityEvent(AccessibilityEvent? e)
+    {
+    }
+
+    public override void OnInterrupt()
+    {
+        AutomatonDebug.LogWarning("[ANDROIDUI] AutomatonAccessibilityService.OnInterrupt");
+    }
+
+    /// <summary>
+    /// The current screen as indented text, one line per node, in the shape uiautomator
+    /// dumps. Each line starts with the index a later action refers to, so the model names a
+    /// node rather than a coordinate - the same rule the desktop grid follows.
+    /// </summary>
+    public string DumpTree(bool includeAll)
+    {
+        AutomatonDebug.Log($"[ANDROIDUI] Enter {nameof(DumpTree)} - includeAll={includeAll}");
+
+        var root = RootInActiveWindow;
+        if (root == null)
+        {
+            AutomatonDebug.LogWarning($"[ANDROIDUI] Exit {nameof(DumpTree)} - no active window");
+            return "No active window. The screen may be off, or showing a system surface this service cannot read.";
+        }
+
+        var builder = new StringBuilder();
+        var collected = new List<(UiNode Descriptor, AccessibilityNodeInfo Node)>();
+        Walk(root, depth: 0, includeAll, collected, builder);
+
+        lock (Gate)
+        {
+            _lastSnapshot.Clear();
+            foreach (var item in collected)
+            {
+                _lastSnapshot.Add(item.Descriptor);
+            }
+        }
+
+        var text = builder.ToString();
+        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(DumpTree)} - nodes={collected.Count}, chars={text.Length}");
+        return text.Length == 0 ? "The active window exposed no readable nodes." : text;
+    }
+
+    /// <summary>
+    /// The live node behind an index from the last dump.
+    ///
+    /// The tree is walked again rather than a handle being kept from the dump: between
+    /// reading and acting the app may have redrawn, and acting on a stale handle is how an
+    /// automation taps the row that used to be there. If what sits at that index no longer
+    /// matches what was dumped, this refuses rather than guessing, and the model is told to
+    /// read the tree again.
+    /// </summary>
+    private (AccessibilityNodeInfo? Node, string? Refusal) ResolveLive(int index)
+    {
+        UiNode? expected;
+        lock (Gate)
+        {
+            expected = _lastSnapshot.Find(node => node.Index == index);
+        }
+
+        if (expected == null)
+        {
+            return (null, $"No node #{index} in the last screen reading. Call ui_tree first.");
+        }
+
+        var root = RootInActiveWindow;
+        if (root == null)
+        {
+            return (null, "No active window. The screen may be off.");
+        }
+
+        var collected = new List<(UiNode Descriptor, AccessibilityNodeInfo Node)>();
+        Walk(root, depth: 0, includeAll: false, collected, builder: null);
+
+        if (index >= collected.Count)
+        {
+            return (null, $"The screen changed since it was read - it now has {collected.Count} nodes and #{index} is past the end. Call ui_tree again.");
+        }
+
+        var current = collected[index];
+        if (!current.Descriptor.LooksLike(expected))
+        {
+            return (null,
+                $"The screen changed since it was read. #{index} was {expected.Describe()} and is now {current.Descriptor.Describe()}. Call ui_tree again.");
+        }
+
+        return (current.Node, null);
+    }
+
+    /// <summary>
+    /// Taps a node. A node that is not itself clickable is acted on through its nearest
+    /// clickable ancestor, because apps routinely put the text in a child of the button; only
+    /// when nothing in that chain is clickable does this fall back to a gesture at the
+    /// node's centre.
+    /// </summary>
+    public UiActionOutcome Tap(int index, bool longPress)
+    {
+        AutomatonDebug.Log($"[ANDROIDUI] Enter {nameof(Tap)} - index={index}, longPress={longPress}");
+
+        var (node, refusal) = ResolveLive(index);
+        if (node == null)
+        {
+            return UiActionOutcome.Failed(refusal ?? "Could not resolve that node.");
+        }
+
+        var action = longPress
+            ? global::Android.Views.Accessibility.Action.LongClick
+            : global::Android.Views.Accessibility.Action.Click;
+
+        var target = FindActionable(node, longPress);
+        if (target != null && target.PerformAction(action))
+        {
+            AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Tap)} - performed via node action");
+            return UiActionOutcome.Ok(longPress ? $"Long-pressed #{index}." : $"Tapped #{index}.");
+        }
+
+        var bounds = new Rect();
+        node.GetBoundsInScreen(bounds);
+        if (bounds.Width() <= 0 || bounds.Height() <= 0)
+        {
+            return UiActionOutcome.Failed($"#{index} has no on-screen area to tap.");
+        }
+
+        var duration = longPress ? 600 : 60;
+        if (!DispatchTap(bounds.CenterX(), bounds.CenterY(), duration))
+        {
+            return UiActionOutcome.Failed($"The gesture for #{index} was refused by the system.");
+        }
+
+        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Tap)} - performed via gesture");
+        return UiActionOutcome.Ok(longPress
+            ? $"Long-pressed #{index} by gesture."
+            : $"Tapped #{index} by gesture.");
+    }
+
+    /// <summary>
+    /// Replaces the text of an editable node. Focus is taken first, because a field that has
+    /// never been focused often ignores the set outright.
+    /// </summary>
+    public UiActionOutcome TypeInto(int index, string text)
+    {
+        AutomatonDebug.Log($"[ANDROIDUI] Enter {nameof(TypeInto)} - index={index}, chars={text?.Length ?? 0}");
+
+        if (text == null)
+        {
+            return UiActionOutcome.Failed("No text was given.");
+        }
+
+        var (node, refusal) = ResolveLive(index);
+        if (node == null)
+        {
+            return UiActionOutcome.Failed(refusal ?? "Could not resolve that node.");
+        }
+
+        if (!node.Editable)
+        {
+            return UiActionOutcome.Failed($"#{index} is not a text field. Tap the field first, then read the tree again.");
+        }
+
+        node.PerformAction(global::Android.Views.Accessibility.Action.Focus);
+
+        var arguments = new Bundle();
+        arguments.PutCharSequence(
+            AccessibilityNodeInfo.ActionArgumentSetTextCharsequence,
+            new Java.Lang.String(text));
+
+        if (node.PerformAction(global::Android.Views.Accessibility.Action.SetText, arguments))
+        {
+            AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(TypeInto)} - set text directly");
+            return UiActionOutcome.Ok($"Typed {text.Length} character(s) into #{index}.");
+        }
+
+        // Some fields refuse SetText but accept a paste, so the clipboard is the fallback
+        // rather than the first move: it clobbers whatever the user had copied.
+        var clipboard = (ClipboardManager?)GetSystemService(ClipboardService);
+        if (clipboard == null)
+        {
+            return UiActionOutcome.Failed($"#{index} refused the text and the clipboard is unavailable.");
+        }
+
+        clipboard.PrimaryClip = ClipData.NewPlainText("automaton", text);
+        if (node.PerformAction(global::Android.Views.Accessibility.Action.Paste))
+        {
+            AutomatonDebug.LogWarning($"[ANDROIDUI] Exit {nameof(TypeInto)} - fell back to clipboard paste, clipboard overwritten");
+            return UiActionOutcome.Ok($"Typed into #{index} by paste. The clipboard now holds that text.");
+        }
+
+        return UiActionOutcome.Failed($"#{index} refused both set-text and paste.");
+    }
+
+    /// <summary>
+    /// Scrolls a list. As with tapping, the nearest scrollable ancestor is used, because the
+    /// row the model names is rarely the scrollable itself.
+    /// </summary>
+    public UiActionOutcome Scroll(int index, bool forward)
+    {
+        AutomatonDebug.Log($"[ANDROIDUI] Enter {nameof(Scroll)} - index={index}, forward={forward}");
+
+        var (node, refusal) = ResolveLive(index);
+        if (node == null)
+        {
+            return UiActionOutcome.Failed(refusal ?? "Could not resolve that node.");
+        }
+
+        var scrollable = node;
+        while (scrollable != null && !scrollable.Scrollable)
+        {
+            scrollable = scrollable.Parent;
+        }
+
+        if (scrollable == null)
+        {
+            return UiActionOutcome.Failed($"Neither #{index} nor anything containing it can scroll.");
+        }
+
+        var action = forward
+            ? global::Android.Views.Accessibility.Action.ScrollForward
+            : global::Android.Views.Accessibility.Action.ScrollBackward;
+
+        if (!scrollable.PerformAction(action))
+        {
+            return UiActionOutcome.Failed(forward
+                ? "Already at the end of the list."
+                : "Already at the start of the list.");
+        }
+
+        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Scroll)} - scrolled");
+        return UiActionOutcome.Ok(forward ? "Scrolled forward." : "Scrolled back.");
+    }
+
+    /// <summary>
+    /// The system buttons, which belong to no node: back, home, recent apps, notifications,
+    /// quick settings.
+    /// </summary>
+    public UiActionOutcome Global(string? action)
+    {
+        AutomatonDebug.Log($"[ANDROIDUI] Enter {nameof(Global)} - action={action}");
+
+        var globalAction = (action ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "back" => GlobalAction.Back,
+            "home" => GlobalAction.Home,
+            "recents" => GlobalAction.Recents,
+            "notifications" => GlobalAction.Notifications,
+            "quicksettings" => GlobalAction.QuickSettings,
+            _ => (GlobalAction?)null
+        };
+
+        if (globalAction == null)
+        {
+            return UiActionOutcome.Failed(
+                $"Unknown action '{action}'. Use back, home, recents, notifications or quicksettings.");
+        }
+
+        if (!PerformGlobalAction(globalAction.Value))
+        {
+            return UiActionOutcome.Failed($"The system refused '{action}'.");
+        }
+
+        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(Global)} - performed {globalAction}");
+        return UiActionOutcome.Ok($"Pressed {action}.");
+    }
+
+    /// <summary>
+    /// The node itself if it takes the action, otherwise the nearest ancestor that does.
+    /// </summary>
+    private static AccessibilityNodeInfo? FindActionable(AccessibilityNodeInfo node, bool longPress)
+    {
+        var candidate = node;
+        while (candidate != null)
+        {
+            if (longPress ? candidate.LongClickable : candidate.Clickable)
+            {
+                return candidate;
+            }
+
+            candidate = candidate.Parent;
+        }
+
+        return null;
+    }
+
+    private bool DispatchTap(int x, int y, int durationMs)
+    {
+        var path = new Path();
+        path.MoveTo(x, y);
+
+        var stroke = new GestureDescription.StrokeDescription(path, 0, durationMs);
+        var gesture = new GestureDescription.Builder().AddStroke(stroke).Build();
+
+        return DispatchGesture(gesture, null, null);
+    }
+
+    private void Walk(
+        AccessibilityNodeInfo? node,
+        int depth,
+        bool includeAll,
+        List<(UiNode Descriptor, AccessibilityNodeInfo Node)> collected,
+        StringBuilder? builder)
+    {
+        if (node == null || collected.Count >= MaxNodes)
+        {
+            return;
+        }
+
+        var text = node.Text ?? string.Empty;
+        var description = node.ContentDescription ?? string.Empty;
+        var resourceId = node.ViewIdResourceName ?? string.Empty;
+        var className = node.ClassName ?? string.Empty;
+        var childCount = node.ChildCount;
+
+        // Layout wrappers with nothing to say and nothing to do are skipped: they triple the
+        // length of the dump and the model can act on none of them. Their children are still
+        // walked, so nothing reachable is lost.
+        var isInteresting = includeAll
+            || node.Clickable
+            || node.LongClickable
+            || node.Scrollable
+            || node.Checkable
+            || node.Editable
+            || !string.IsNullOrWhiteSpace(text)
+            || !string.IsNullOrWhiteSpace(description);
+
+        if (isInteresting)
+        {
+            var bounds = new Rect();
+            node.GetBoundsInScreen(bounds);
+
+            var entry = new UiNode(
+                collected.Count,
+                className,
+                text,
+                description,
+                resourceId,
+                bounds.Left,
+                bounds.Top,
+                bounds.Right,
+                bounds.Bottom,
+                node.Clickable,
+                node.Scrollable,
+                node.Editable,
+                node.Enabled);
+
+            collected.Add((entry, node));
+
+            if (builder != null)
+            {
+                builder.Append(' ', depth * 2);
+                builder.AppendLine(entry.ToLine());
+            }
+        }
+
+        for (var i = 0; i < childCount; i++)
+        {
+            Walk(node.GetChild(i), isInteresting ? depth + 1 : depth, includeAll, collected, builder);
+        }
+    }
+}
+
+/// <summary>
+/// One node of a dump: what it says, where it is, and what can be done to it.
+/// </summary>
+/// <param name="Index">The handle the model uses to act on this node.</param>
+public sealed record UiNode(
+    int Index,
+    string ClassName,
+    string Text,
+    string Description,
+    string ResourceId,
+    int Left,
+    int Top,
+    int Right,
+    int Bottom,
+    bool Clickable,
+    bool Scrollable,
+    bool Editable,
+    bool Enabled)
+{
+    public int CenterX => Left + ((Right - Left) / 2);
+
+    public int CenterY => Top + ((Bottom - Top) / 2);
+
+    /// <summary>
+    /// The short class name only - "android.widget.Button" says nothing "Button" does not,
+    /// and the package prefix repeated four hundred times is pure cost.
+    /// </summary>
+    public string ShortClassName
+    {
+        get
+        {
+            var lastDot = ClassName.LastIndexOf('.');
+            return lastDot >= 0 && lastDot < ClassName.Length - 1
+                ? ClassName[(lastDot + 1)..]
+                : ClassName;
+        }
+    }
+
+    /// <summary>
+    /// Whether this is recognisably the same control as one read earlier. Bounds are
+    /// deliberately excluded: a list that scrolled by a pixel is still the same row, while a
+    /// different id or a different label is a different control.
+    /// </summary>
+    public bool LooksLike(UiNode other)
+    {
+        if (other == null)
+        {
+            return false;
+        }
+
+        return string.Equals(ResourceId, other.ResourceId, StringComparison.Ordinal)
+            && string.Equals(Text, other.Text, StringComparison.Ordinal)
+            && string.Equals(Description, other.Description, StringComparison.Ordinal)
+            && string.Equals(ClassName, other.ClassName, StringComparison.Ordinal);
+    }
+
+    /// <summary>A short name for this node, for telling the model what changed under it.</summary>
+    public string Describe()
+    {
+        if (!string.IsNullOrWhiteSpace(Text))
+        {
+            return $"\"{Text}\"";
+        }
+
+        if (!string.IsNullOrWhiteSpace(Description))
+        {
+            return $"\"{Description}\"";
+        }
+
+        return !string.IsNullOrWhiteSpace(ResourceId) ? ResourceId : ShortClassName;
+    }
+
+    public string ToLine()
+    {
+        var builder = new StringBuilder();
+        builder.Append('#').Append(Index).Append(' ').Append(ShortClassName);
+
+        if (!string.IsNullOrWhiteSpace(Text))
+        {
+            builder.Append(" \"").Append(Text).Append('"');
+        }
+
+        if (!string.IsNullOrWhiteSpace(Description) && Description != Text)
+        {
+            builder.Append(" desc=\"").Append(Description).Append('"');
+        }
+
+        if (!string.IsNullOrWhiteSpace(ResourceId))
+        {
+            var shortId = ResourceId.Contains(":id/", StringComparison.Ordinal)
+                ? ResourceId[(ResourceId.IndexOf(":id/", StringComparison.Ordinal) + 4)..]
+                : ResourceId;
+            builder.Append(" id=").Append(shortId);
+        }
+
+        if (Clickable)
+        {
+            builder.Append(" [tap]");
+        }
+
+        if (Scrollable)
+        {
+            builder.Append(" [scroll]");
+        }
+
+        if (Editable)
+        {
+            builder.Append(" [type]");
+        }
+
+        if (!Enabled)
+        {
+            builder.Append(" [disabled]");
+        }
+
+        builder.Append(" @").Append(Left).Append(',').Append(Top)
+               .Append('-').Append(Right).Append(',').Append(Bottom);
+
+        return builder.ToString();
+    }
+}
+
+/// <summary>
+/// What happened when an action was attempted. A refusal carries the reason, because the
+/// model's next move depends on whether the screen moved, the node was wrong, or the system
+/// said no.
+/// </summary>
+public sealed record UiActionOutcome(bool Success, string Message)
+{
+    public static UiActionOutcome Ok(string message) => new(true, message);
+
+    public static UiActionOutcome Failed(string message) => new(false, message);
+}

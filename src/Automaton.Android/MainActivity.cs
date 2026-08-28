@@ -5,6 +5,7 @@ using Android.OS;
 using Android.Views;
 using Avalonia;
 using Avalonia.Android;
+using Automaton.Android.Services;
 using Automaton.Core.Services;
 
 namespace Automaton.Android;
@@ -34,6 +35,16 @@ public class MainActivity : AvaloniaMainActivity
     {
         base.OnResume();
         CurrentActivity = this;
+
+        // From Android 12 a foreground service can only be started while something of
+        // ours is in the foreground, and the app's own startup does not qualify when the
+        // process came up headless behind the accessibility service. A resume always
+        // does, and starting an already-running service is a no-op.
+        if (SlaveLinkHolder.ShouldHold)
+        {
+            SlaveLinkService.Ensure();
+        }
+
         SystemEvents.RaiseApplicationResumed();
         ActivityResumed?.Invoke(this, EventArgs.Empty);
     }

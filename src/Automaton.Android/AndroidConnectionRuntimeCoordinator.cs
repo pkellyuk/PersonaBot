@@ -1,5 +1,7 @@
-﻿using System.Threading;
+﻿using System;
+using System.Threading;
 using System.Threading.Tasks;
+using Automaton.Android.Services;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 
@@ -19,15 +21,30 @@ public sealed class AndroidConnectionRuntimeCoordinator : IConnectionRuntimeCoor
         SlaveConnectionService slaveConnectionService,
         AndroidScreenViewCoordinator screenViewCoordinator)
     {
+        AutomatonDebug.LogInfo("AndroidConnectionRuntimeCoordinator: Constructor entry");
+
+        ArgumentNullException.ThrowIfNull(connectionConfigService);
+        ArgumentNullException.ThrowIfNull(connectionRuntimeStatusService);
+        ArgumentNullException.ThrowIfNull(slaveConnectionService);
+        ArgumentNullException.ThrowIfNull(screenViewCoordinator);
+
         _connectionConfigService = connectionConfigService;
         _connectionRuntimeStatusService = connectionRuntimeStatusService;
         _slaveConnectionService = slaveConnectionService;
         _screenViewCoordinator = screenViewCoordinator;
         _screenViewCoordinator.AttachTransport(_slaveConnectionService);
+
+        // Hand the live link to the holder, so the foreground service can keep this exact
+        // pair alive rather than building a second one of its own.
+        SlaveLinkHolder.Attach(_slaveConnectionService, _screenViewCoordinator);
+
+        AutomatonDebug.LogInfo("AndroidConnectionRuntimeCoordinator: Constructor exit");
     }
 
     public async Task ApplyCurrentConfigAsync(CancellationToken cancellationToken = default)
     {
+        AutomatonDebug.LogInfo("AndroidConnectionRuntimeCoordinator.ApplyCurrentConfigAsync: Entry");
+
         _screenViewCoordinator.AttachTransport(_slaveConnectionService);
         await _slaveConnectionService.StopAsync();
         await _screenViewCoordinator.StopAsync();
@@ -37,13 +54,27 @@ public sealed class AndroidConnectionRuntimeCoordinator : IConnectionRuntimeCoor
         {
             _slaveConnectionService.Start();
             _screenViewCoordinator.Start();
+
+            // Started after the link, not before: the service's own start is a no-op
+            // against a link that is already up, and this way there is never a
+            // notification without a socket behind it.
+            //
+            // This attempt is refused when the process came up headless - the
+            // accessibility service can start it with no activity anywhere - so the
+            // activity asks again on its next resume, which is always foreground.
+            SlaveLinkHolder.ShouldHold = true;
+            SlaveLinkService.Ensure();
         }
         else
         {
+            SlaveLinkHolder.ShouldHold = false;
+            SlaveLinkService.Stop();
             _connectionRuntimeStatusService.Update(ConnectionMode.None, ConnectionRuntimeState.Idle, "Connection mode is disabled.");
         }
 
         _lastAppliedConfig = CloneConfig(config);
+
+        AutomatonDebug.LogInfo($"AndroidConnectionRuntimeCoordinator.ApplyCurrentConfigAsync: Exit - mode={config.Mode}");
     }
 
     public bool HasConfigChanged()

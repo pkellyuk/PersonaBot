@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    canRetrieveWindowContent is what makes the node tree readable at all, and
+    canPerformGestures is what lets a tap be dispatched later. flagReportViewIds keeps the
+    resource ids in the dump, which are the most stable thing to address a control by.
+    notificationTimeout is 0 because nothing is done per event - the tree is read on demand.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:notificationTimeout="0"
+    android:description="@string/accessibility_service_description" />

@@ -1,4 +1,10 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="app_name">Automaton</string>
+  <string name="accessibility_service_description">Lets a chat running in Automaton read what is on screen and tap, type and scroll on your behalf. Off unless you turn it on here.</string>
+  <string name="master_link_channel_name">Master link</string>
+  <string name="master_link_channel_description">Keeps the connection to the Automaton master alive.</string>
+  <string name="master_link_title">Automaton</string>
+  <string name="master_link_text">Holding the link to the master.</string>
+  <string name="master_link_stop">Stop holding</string>
 </resources>

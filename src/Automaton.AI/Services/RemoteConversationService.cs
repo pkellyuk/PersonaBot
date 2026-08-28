@@ -45,7 +45,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         AppConfig appConfig,
         LlmConfig llmConfig,
         // Callers set their own budget and they do not agree: ChatFlow uses 80, the CLI
-        // 8000, and the Director deliberately passes 8. This default only applies to a
+        // 80, and the Director deliberately passes 8. This default only applies to a
         // caller that names none, and is a ceiling on a runaway rather than a target - the
         // old 64 silently ended long autonomous tasks mid-way.
         //

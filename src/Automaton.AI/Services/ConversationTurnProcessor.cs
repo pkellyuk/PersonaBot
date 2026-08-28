@@ -886,7 +886,7 @@ public sealed class ConversationTurnProcessor
 
 public sealed class ConversationTurnProcessorHooks
 {
-    public int MaxToolRoundTripsPerUserMessage { get; set; } = 8000;
+    public int MaxToolRoundTripsPerUserMessage { get; set; } = 80;
     public bool EnforceToolUseGrounding { get; set; } = true;
     public Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? FilterToolSchemas { get; set; }
     public Func<List<Message>, Dictionary<string, JsonSchema>, Action<string>?, CancellationToken, Task<AIResponse?>>? GenerateResponseAsync { get; set; }

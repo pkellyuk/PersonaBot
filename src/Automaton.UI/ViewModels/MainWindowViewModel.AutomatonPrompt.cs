@@ -69,7 +69,7 @@ public partial class MainWindowViewModel
                 Content = prompt
             });
 
-            const int maxToolRoundTrips = 8000;
+            const int maxToolRoundTrips = 800;
 
             for (var roundTrip = 0; roundTrip < maxToolRoundTrips; roundTrip++)
             {

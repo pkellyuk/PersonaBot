@@ -29,7 +29,7 @@ public class Application
     private readonly bool _configExistedAtStartup;
     private readonly ILogger<Application> _logger;
     private ConversationCompressionMode _compressionMode = ConversationCompressionMode.Summary;
-    private const int MaxToolRoundTripsPerUserMessage = 8000;
+    private const int MaxToolRoundTripsPerUserMessage = 80;
     private string SystemPrompt => GetSystemPrompt();
     private Core.Services.ConversationPersistenceService? _persistenceService;
 

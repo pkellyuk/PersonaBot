@@ -287,7 +287,7 @@ public partial class MainWindowViewModel
             var turnCompletedSuccessfully = false;
             try
             {
-                const int maxToolRoundTripsPerUserMessage = 8000;
+                const int maxToolRoundTripsPerUserMessage = 800;
 
                 for (var roundTrip = 0; roundTrip < maxToolRoundTripsPerUserMessage; roundTrip++)
                 {

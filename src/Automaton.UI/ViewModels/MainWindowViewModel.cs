@@ -2442,23 +2442,17 @@ public partial class MainWindowViewModel : ViewModelBase
         // Filter out system message and restore user/assistant/tool messages
         var restoredMessages = new List<ChatMessage>();
         var restoredCount = 0;
-        var messageIndex = 0;
         var savedMessages = savedState.Messages ?? [];
-        var totalMessageCount = savedMessages.Count(m => m.Role != "system");
         ChatMessage? currentAssistantMessage = null;
 
         foreach (var message in savedMessages)
         {
             if (message.Role == "system") continue; // Skip system message
 
-            messageIndex++;
-
             if (message.Role == "user")
             {
                 // Add user message to UI
                 var userMsg = ChatMessage.UserMessage(message.Content ?? string.Empty);
-                userMsg.MessageIndex = messageIndex;
-                userMsg.MessageIndexTotal = totalMessageCount;
                 restoredMessages.Add(userMsg);
                 restoredCount++;
                 currentAssistantMessage = null;
@@ -2469,8 +2463,6 @@ public partial class MainWindowViewModel : ViewModelBase
                 if (currentAssistantMessage == null)
                 {
                     currentAssistantMessage = ChatMessage.AssistantMessage(string.Empty);
-                    currentAssistantMessage.MessageIndex = messageIndex;
-                    currentAssistantMessage.MessageIndexTotal = totalMessageCount;
                     restoredMessages.Add(currentAssistantMessage);
                     createdAssistantMessage = true;
                 }
@@ -2505,8 +2497,6 @@ public partial class MainWindowViewModel : ViewModelBase
                 if (currentAssistantMessage == null)
                 {
                     currentAssistantMessage = ChatMessage.AssistantMessage(string.Empty);
-                    currentAssistantMessage.MessageIndex = messageIndex;
-                    currentAssistantMessage.MessageIndexTotal = totalMessageCount;
                     restoredMessages.Add(currentAssistantMessage);
                 }
 
@@ -2517,6 +2507,8 @@ public partial class MainWindowViewModel : ViewModelBase
                 }));
             }
         }
+
+        NumberVisibleMessages(restoredMessages, startIndex: 1);
 
         if (includeRestorationNotice)
         {

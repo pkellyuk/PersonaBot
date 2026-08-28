@@ -1442,7 +1442,7 @@ public partial class MainWindowViewModel
             var startIndex = totalMessageCount > 0 && transcript.Messages.Count > 0
                 ? Math.Max(1, totalMessageCount - transcript.Messages.Count + 1)
                 : 1;
-            var uiMessages = BuildRemoteTranscriptMessages(transcript.Messages, totalMessageCount, startIndex);
+            var uiMessages = BuildRemoteTranscriptMessages(transcript.Messages, startIndex);
             var contextMessages = transcript.Messages
                 .Select(message => new Message
                 {
@@ -2177,11 +2177,10 @@ public partial class MainWindowViewModel
             return normalized.Trim();
         }
 
-        private List<ChatMessage> BuildRemoteTranscriptMessages(IEnumerable<RemoteConversationTranscriptMessage> transcriptMessages, int totalMessageCount, int startIndex = 1)
+        private List<ChatMessage> BuildRemoteTranscriptMessages(IEnumerable<RemoteConversationTranscriptMessage> transcriptMessages, int startIndex = 1)
         {
             var messages = new List<ChatMessage>();
             ChatMessage? currentAssistantMessage = null;
-            var messageIndex = startIndex - 1; // will be incremented to startIndex on first message
 
             foreach (var message in transcriptMessages)
             {
@@ -2190,13 +2189,9 @@ public partial class MainWindowViewModel
                     continue;
                 }
 
-                messageIndex++;
-
                 if (string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))
                 {
                     var userMsg = ChatMessage.UserMessage(message.Content);
-                    userMsg.MessageIndex = messageIndex;
-                    userMsg.MessageIndexTotal = totalMessageCount;
                     messages.Add(userMsg);
                     currentAssistantMessage = null;
                     continue;
@@ -2210,8 +2205,6 @@ public partial class MainWindowViewModel
                     if (TryParseRoleTranscriptMessage(message.Content, out var parsedRoleName, out var parsedRoleBody))
                     {
                         var roleMsg = ChatMessage.RoleAssistantMessage(parsedRoleName, parsedRoleBody);
-                        roleMsg.MessageIndex = messageIndex;
-                        roleMsg.MessageIndexTotal = totalMessageCount;
                         messages.Add(roleMsg);
                         currentAssistantMessage = null;
                         continue;
@@ -2221,8 +2214,6 @@ public partial class MainWindowViewModel
                     if (currentAssistantMessage == null)
                     {
                         currentAssistantMessage = ChatMessage.AssistantMessage(string.Empty);
-                        currentAssistantMessage.MessageIndex = messageIndex;
-                        currentAssistantMessage.MessageIndexTotal = totalMessageCount;
                         messages.Add(currentAssistantMessage);
                         createdAssistantMessage = true;
                     }
@@ -2252,8 +2243,6 @@ public partial class MainWindowViewModel
                     if (currentAssistantMessage == null)
                     {
                         currentAssistantMessage = GetOrCreateAssistantUiMessage(messages);
-                        currentAssistantMessage.MessageIndex = messageIndex;
-                        currentAssistantMessage.MessageIndexTotal = totalMessageCount;
                     }
                     currentAssistantMessage.AddToolEntry(CreateToolResultActivityEntry(toolName, new ToolResult
                     {
@@ -2267,7 +2256,56 @@ public partial class MainWindowViewModel
                 currentAssistantMessage = null;
             }
 
+            NumberVisibleMessages(messages, startIndex);
             return messages;
+        }
+
+        /// <summary>
+        /// Numbers the bubbles that were actually built, rather than the transcript entries
+        /// behind them.
+        ///
+        /// The two counts are not the same and never were: the system prompt and tool
+        /// results produce no bubble, consecutive assistant entries merge into one, and an
+        /// assistant entry that turns out to be empty is dropped again. Numbering as the
+        /// transcript was walked meant a bubble could carry a number several higher than its
+        /// own position and a total counting things that are never drawn - "#2 of 6" on the
+        /// last of three bubbles. The label sits on a bubble, so it counts bubbles.
+        ///
+        /// <paramref name="startIndex"/> carries the offset when the host returned only the
+        /// latest slice of a long conversation. It is derived from transcript entries, so on
+        /// a paged conversation it is an upper bound on the bubbles above rather than an
+        /// exact count; with the whole conversation present - the ordinary case - it is 1
+        /// and the numbering is exact.
+        /// </summary>
+        private static void NumberVisibleMessages(List<ChatMessage> messages, int startIndex)
+        {
+            if (messages == null)
+            {
+                AutomatonDebug.LogError("NumberVisibleMessages: messages is null");
+                return;
+            }
+
+            // Local-only notices are not part of the conversation, so they are left
+            // unnumbered - MessageIndex of -1 renders as no label at all.
+            var numbered = new List<ChatMessage>(messages.Count);
+            foreach (var message in messages)
+            {
+                if (message == null || message.IsLocalOnly)
+                {
+                    continue;
+                }
+
+                numbered.Add(message);
+            }
+
+            var total = startIndex - 1 + numbered.Count;
+            for (var index = 0; index < numbered.Count; index++)
+            {
+                numbered[index].MessageIndex = startIndex + index;
+                numbered[index].MessageIndexTotal = total;
+            }
+
+            AutomatonDebug.Log($"NumberVisibleMessages: numbered {numbered.Count} bubble(s) of {messages.Count} visible from {startIndex}, total={total}");
         }
 
         /// <summary>

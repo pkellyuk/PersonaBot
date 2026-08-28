@@ -153,7 +153,7 @@ public partial class MainWindowViewModel
                     break;
                 default:
                     AutomatonDebug.Log($"[UIUPDATE] Appending system message: {message.Content}");
-                    session.Messages.Add(ChatMessage.SystemMessage(message.Content));
+                    session.Messages.Add(ChatMessage.SystemMessage(message.Content, isLocalOnly: false));
                     break;
             }
 

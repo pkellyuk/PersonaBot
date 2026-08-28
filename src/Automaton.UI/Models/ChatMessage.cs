@@ -50,6 +50,24 @@ public partial class ChatMessage : ObservableObject
     /// </summary>
     public bool HasMessageIndex => MessageIndex >= 0;
 
+    /// <summary>
+    /// True for a message that exists only in this client's view and is never part of
+    /// the conversation transcript - "Conversation cleared", "Generation cancelled.",
+    /// queue notices and the like.
+    ///
+    /// Reconciliation compares the visible list against the transcript the host sends
+    /// back, position by position. A notice the host has never heard of occupies a slot
+    /// with no counterpart, so every message after it is misaligned, the merge fails,
+    /// and the whole transcript is replaced - the "reset" the user sees. Messages marked
+    /// here are skipped when aligning, and left alone when merging. See
+    /// MainWindowViewModel.Threads.TryApplyRemoteMessagesWithoutReset.
+    ///
+    /// Defaults to true on <see cref="SystemMessage(string, bool)"/> because almost every
+    /// system message in the app is a local notice; the few that are rebuilt from a
+    /// transcript pass isLocalOnly: false explicitly.
+    /// </summary>
+    public bool IsLocalOnly { get; set; }
+
     private string _content = string.Empty;
     private List<DisplayMessagePart> _messageParts = new();
     private List<string> _links = [];
@@ -602,13 +620,19 @@ public partial class ChatMessage : ObservableObject
         return message;
     }
 
-    public static ChatMessage SystemMessage(string content)
+    /// <summary>
+    /// A system message. <paramref name="isLocalOnly"/> defaults to true - see
+    /// <see cref="IsLocalOnly"/>. Pass false only when the message is being rebuilt from
+    /// a conversation transcript, so that reconciliation can still align on it.
+    /// </summary>
+    public static ChatMessage SystemMessage(string content, bool isLocalOnly = true)
     {
         var message = new ChatMessage
         {
             Role = UiText.SystemRole,
             Content = content,
             Kind = ChatMessageKind.System,
+            IsLocalOnly = isLocalOnly,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center
         };
         message.RefreshThemeColors();

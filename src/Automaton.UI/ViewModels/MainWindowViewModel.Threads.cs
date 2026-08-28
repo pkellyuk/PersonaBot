@@ -1545,9 +1545,12 @@ public partial class MainWindowViewModel
                 replacedMessages = !TryApplyRemoteMessagesWithoutReset(session, preparedTranscript.UiMessages);
                 if (replacedMessages)
                 {
-                    if (preparedTranscript.UiMessages.Count < session.Messages.Count)
+                    // Compared against the syncable count, not the visible one: local notices
+                    // inflate the visible count and would make a complete transcript look short.
+                    var syncableCount = CollectSyncablePositions(session.Messages).Count;
+                    if (preparedTranscript.UiMessages.Count < syncableCount)
                     {
-                        AutomatonDebug.LogWarning($"[REMOTECHAT] ApplyRemoteTranscriptToSession: preserved merge failed with shorter transcript; keeping visible messages (sessionKey={session.Key}, incomingCount={preparedTranscript.UiMessages.Count}, existingCount={session.Messages.Count})");
+                        AutomatonDebug.LogWarning($"[REMOTECHAT] ApplyRemoteTranscriptToSession: preserved merge failed with shorter transcript; keeping visible messages (sessionKey={session.Key}, incomingCount={preparedTranscript.UiMessages.Count}, syncableCount={syncableCount}, existingCount={session.Messages.Count})");
                         replacedMessages = false;
                     }
                     else
@@ -1641,37 +1644,82 @@ public partial class MainWindowViewModel
             ChatSessionState session,
             IReadOnlyList<ChatMessage> incomingMessages)
         {
-            if (incomingMessages.Count == 0)
+            AutomatonDebug.Log("[RECONCILE] TryApplyRemoteMessagesWithoutReset: Entry");
+
+            if (session == null)
             {
-                return session.Messages.Count == 0;
+                AutomatonDebug.LogError("[RECONCILE] TryApplyRemoteMessagesWithoutReset: Exit - session is null");
+                return false;
             }
 
-            if (session.Messages.Count == 0)
+            if (incomingMessages == null)
             {
+                AutomatonDebug.LogError($"[RECONCILE] TryApplyRemoteMessagesWithoutReset: Exit - incomingMessages is null (sessionKey={session.Key})");
+                return false;
+            }
+
+            // Local notices - "Conversation cleared", "Generation cancelled." and friends -
+            // exist only here. The host's transcript has no counterpart for them, so each one
+            // occupies a slot that shifts every later message by one; aligning on them is what
+            // used to fail the merge and replace the whole visible conversation.
+            var syncablePositions = CollectSyncablePositions(session.Messages);
+            var localOnlyCount = session.Messages.Count - syncablePositions.Count;
+
+            AutomatonDebug.LogInfo(
+                $"[RECONCILE] align: sessionKey={session.Key} visible={session.Messages.Count} syncable={syncablePositions.Count} localOnly={localOnlyCount} incoming={incomingMessages.Count}");
+            LogTranscriptShapes(session.Messages, incomingMessages);
+
+            if (incomingMessages.Count == 0)
+            {
+                var appliedEmpty = syncablePositions.Count == 0;
+                AutomatonDebug.LogInfo($"[RECONCILE] Exit - incoming transcript empty, applied={appliedEmpty}");
+                return appliedEmpty;
+            }
+
+            if (syncablePositions.Count == 0)
+            {
+                // Nothing of the transcript is on screen yet - a fresh view, or one holding
+                // only notices. Appending keeps the notices where they are.
                 foreach (var incomingMessage in incomingMessages)
                 {
                     session.Messages.Add(incomingMessage);
                 }
 
+                AutomatonDebug.LogInfo($"[RECONCILE] Exit - appended {incomingMessages.Count} message(s) after {localOnlyCount} local notice(s)");
                 return true;
             }
 
-            if (session.Messages.Count > incomingMessages.Count)
+            if (syncablePositions.Count > incomingMessages.Count)
             {
+                AutomatonDebug.LogWarning(
+                    $"[RECONCILE] Exit - refused: syncable={syncablePositions.Count} exceeds incoming={incomingMessages.Count} (sessionKey={session.Key})");
                 return false;
             }
 
-            var incomingStartIndex = FindCompatibleRemoteMessageWindow(session.Messages, incomingMessages);
-            if (incomingStartIndex < 0)
+            var existingSyncable = new List<ChatMessage>(syncablePositions.Count);
+            foreach (var position in syncablePositions)
             {
+                existingSyncable.Add(session.Messages[position]);
+            }
+
+            var alignment = TryAlignExistingOntoIncoming(existingSyncable, incomingMessages);
+            if (alignment == null)
+            {
+                AutomatonDebug.LogWarning(
+                    $"[RECONCILE] Exit - no alignment: {existingSyncable.Count} visible message(s) could not all be placed in a {incomingMessages.Count}-message transcript (sessionKey={session.Key})");
                 return false;
             }
 
-            var existingCount = session.Messages.Count;
-            for (var index = 0; index < existingCount; index++)
+            AutomatonDebug.LogInfo(
+                $"[RECONCILE] aligned existing->incoming [{string.Join(",", alignment)}] (sessionKey={session.Key})");
+
+            // Matched messages are updated in place. Identity is preserved deliberately:
+            // replacing them would re-render every bubble, which on a 30k-character paste
+            // is the visible "reset" even when the content is identical.
+            for (var index = 0; index < existingSyncable.Count; index++)
             {
-                var existingMessage = session.Messages[index];
-                var incomingMessage = incomingMessages[incomingStartIndex + index];
+                var existingMessage = existingSyncable[index];
+                var incomingMessage = incomingMessages[alignment[index]];
                 var wasUnindexed = existingMessage.MessageIndex < 0;
                 existingMessage.MessageIndex = incomingMessage.MessageIndex;
                 existingMessage.MessageIndexTotal = incomingMessage.MessageIndexTotal;
@@ -1679,12 +1727,205 @@ public partial class MainWindowViewModel
                 ApplyFinalRemoteAssistantContent(existingMessage, incomingMessage, wasUnindexed);
             }
 
-            for (var index = incomingStartIndex + existingCount; index < incomingMessages.Count; index++)
+            // Then splice in whatever the host has between them that we never saw - the
+            // turn processor's synthetic user-role nudges, most often.
+            var insertedCount = 0;
+            for (var index = 0; index < existingSyncable.Count; index++)
             {
-                session.Messages.Add(incomingMessages[index]);
+                var gapStart = index == 0 ? 0 : alignment[index - 1] + 1;
+                for (var incomingIndex = gapStart; incomingIndex < alignment[index]; incomingIndex++)
+                {
+                    // Recomputed each time: every insert shifts the positions after it.
+                    var visiblePosition = session.Messages.IndexOf(existingSyncable[index]);
+                    if (visiblePosition < 0)
+                    {
+                        AutomatonDebug.LogError($"[RECONCILE] lost existing message at aligned index {index}; skipping insert");
+                        continue;
+                    }
+
+                    session.Messages.Insert(visiblePosition, incomingMessages[incomingIndex]);
+                    insertedCount++;
+                }
             }
 
+            var appendedCount = 0;
+            for (var incomingIndex = alignment[^1] + 1; incomingIndex < incomingMessages.Count; incomingIndex++)
+            {
+                session.Messages.Add(incomingMessages[incomingIndex]);
+                appendedCount++;
+            }
+
+            AutomatonDebug.LogInfo(
+                $"[RECONCILE] Exit - merged in place: updated={existingSyncable.Count}, inserted={insertedCount}, appended={appendedCount}, notices kept={localOnlyCount} (sessionKey={session.Key})");
             return true;
+        }
+
+        /// <summary>
+        /// Maps every visible message onto the position it occupies in the host's transcript.
+        ///
+        /// The host's copy is a superset of ours, not a shifted copy of it: the turn processor
+        /// injects synthetic user-role messages mid-turn (loop nudges, the ungrounded-tool-call
+        /// correction) and persists them, so the transcript that comes back has messages
+        /// *between* ones we already show. A contiguous window can absorb an offset at the
+        /// front and nothing else, which is why an injected nudge used to force a full replace.
+        ///
+        /// Matching runs from the end so the latest alignment wins, which is the same
+        /// preference the contiguous search had.
+        /// </summary>
+        /// <returns>
+        /// For each existing message, its index in <paramref name="incomingMessages"/>; or
+        /// null when one of them has no compatible counterpart, which means the transcript
+        /// genuinely diverged and the caller should fall back to replacing.
+        /// </returns>
+        private static int[]? TryAlignExistingOntoIncoming(
+            IReadOnlyList<ChatMessage> existingMessages,
+            IReadOnlyList<ChatMessage> incomingMessages)
+        {
+            if (existingMessages == null || incomingMessages == null)
+            {
+                AutomatonDebug.LogError("[RECONCILE] TryAlignExistingOntoIncoming: null message list");
+                return null;
+            }
+
+            var alignment = new int[existingMessages.Count];
+            var searchFrom = incomingMessages.Count - 1;
+
+            for (var existingIndex = existingMessages.Count - 1; existingIndex >= 0; existingIndex--)
+            {
+                var matchedIndex = -1;
+
+                // Never search below existingIndex: the messages before this one still need
+                // somewhere to go.
+                for (var incomingIndex = searchFrom; incomingIndex >= existingIndex; incomingIndex--)
+                {
+                    if (AreCompatibleRemoteMessages(existingMessages[existingIndex], incomingMessages[incomingIndex]))
+                    {
+                        matchedIndex = incomingIndex;
+                        break;
+                    }
+                }
+
+                if (matchedIndex < 0)
+                {
+                    AutomatonDebug.LogWarning(
+                        $"[RECONCILE] unmatched: existing[{existingIndex}] kind={existingMessages[existingIndex]?.Kind} found no counterpart in incoming[{existingIndex}..{searchFrom}]");
+                    return null;
+                }
+
+                alignment[existingIndex] = matchedIndex;
+                searchFrom = matchedIndex - 1;
+            }
+
+            return alignment;
+        }
+
+        /// <summary>
+        /// The positions in <paramref name="messages"/> that the host's transcript can be
+        /// aligned against - everything except local-only notices. See
+        /// <see cref="ChatMessage.IsLocalOnly"/>.
+        /// </summary>
+        private static List<int> CollectSyncablePositions(IReadOnlyList<ChatMessage> messages)
+        {
+            var positions = new List<int>();
+
+            if (messages == null)
+            {
+                AutomatonDebug.LogError("[RECONCILE] CollectSyncablePositions: messages is null");
+                return positions;
+            }
+
+            for (var index = 0; index < messages.Count; index++)
+            {
+                var message = messages[index];
+                if (message == null)
+                {
+                    AutomatonDebug.LogWarning($"[RECONCILE] CollectSyncablePositions: null message at {index}");
+                    continue;
+                }
+
+                if (message.IsLocalOnly)
+                {
+                    continue;
+                }
+
+                positions.Add(index);
+            }
+
+            return positions;
+        }
+
+        /// <summary>
+        /// One line carrying the shape of both transcripts, so a reconciliation decision can
+        /// be read out of the syslog without the message bodies. Kinds are single letters -
+        /// U(ser), A(ssistant), S(ystem), E(rror), T(ool) - and a local-only notice is marked
+        /// with a leading '~', which is what a misalignment looks like at a glance.
+        /// </summary>
+        private static void LogTranscriptShapes(
+            IReadOnlyList<ChatMessage> existingMessages,
+            IReadOnlyList<ChatMessage> incomingMessages)
+        {
+            const int maxEntries = 40;
+
+            AutomatonDebug.LogInfo(
+                $"[RECONCILE] shape existing={DescribeShape(existingMessages, maxEntries)} incoming={DescribeShape(incomingMessages, maxEntries)}");
+        }
+
+        private static string DescribeShape(IReadOnlyList<ChatMessage> messages, int maxEntries)
+        {
+            if (messages == null)
+            {
+                return "(null)";
+            }
+
+            if (messages.Count == 0)
+            {
+                return "(empty)";
+            }
+
+            var builder = new StringBuilder();
+            var shown = Math.Min(messages.Count, maxEntries);
+
+            for (var index = 0; index < shown; index++)
+            {
+                var message = messages[index];
+                if (index > 0)
+                {
+                    builder.Append(',');
+                }
+
+                if (message == null)
+                {
+                    builder.Append('?');
+                    continue;
+                }
+
+                if (message.IsLocalOnly)
+                {
+                    builder.Append('~');
+                }
+
+                builder.Append(DescribeKind(message.Kind));
+            }
+
+            if (messages.Count > shown)
+            {
+                builder.Append($",+{messages.Count - shown}");
+            }
+
+            return builder.ToString();
+        }
+
+        private static char DescribeKind(ChatMessage.ChatMessageKind kind)
+        {
+            return kind switch
+            {
+                ChatMessage.ChatMessageKind.User => 'U',
+                ChatMessage.ChatMessageKind.Assistant => 'A',
+                ChatMessage.ChatMessageKind.System => 'S',
+                ChatMessage.ChatMessageKind.Error => 'E',
+                ChatMessage.ChatMessageKind.Tool => 'T',
+                _ => '?'
+            };
         }
 
         private static void ApplyFinalRemoteAssistantContent(
@@ -1734,33 +1975,10 @@ public partial class MainWindowViewModel
             }
         }
 
-        private static int FindCompatibleRemoteMessageWindow(
-            IReadOnlyList<ChatMessage> existingMessages,
-            IReadOnlyList<ChatMessage> incomingMessages)
-        {
-            var latestPossibleStart = incomingMessages.Count - existingMessages.Count;
-            for (var startIndex = latestPossibleStart; startIndex >= 0; startIndex--)
-            {
-                var compatible = true;
-                for (var existingIndex = 0; existingIndex < existingMessages.Count; existingIndex++)
-                {
-                    if (!AreCompatibleRemoteMessages(
-                            existingMessages[existingIndex],
-                            incomingMessages[startIndex + existingIndex]))
-                    {
-                        compatible = false;
-                        break;
-                    }
-                }
-
-                if (compatible)
-                {
-                    return startIndex;
-                }
-            }
-
-            return -1;
-        }
+        // FindCompatibleRemoteMessageWindow used to slide a contiguous window over the
+        // incoming transcript. It was replaced by TryAlignExistingOntoIncoming, which
+        // covers the same cases and also the one it could not: a message inserted between
+        // two the client already shows.
 
         private static bool AreCompatibleRemoteMessages(ChatMessage existingMessage, ChatMessage incomingMessage)
         {
@@ -1871,7 +2089,7 @@ public partial class MainWindowViewModel
 
         /// Emits a single decisive `[RECONCILE]` line at the point we fall back to
         /// ReplaceAll (the "Reconciling conversation with server..." overlay). The
-        /// per-window `[MERGECMP] reject` lines are noisy — FindCompatibleRemoteMessageWindow
+        /// per-window `[MERGECMP] reject` lines are noisy — TryAlignExistingOntoIncoming
         /// logs a reject for every candidate alignment it probes — so they don't
         /// tell you which divergence actually forced the rebuild. This re-runs the
         /// same compatibility logic against the latest (most-likely) alignment and
@@ -1879,7 +2097,18 @@ public partial class MainWindowViewModel
         /// greppable as a single line in the syslog overlay.
         private static void LogReconcileFallbackCause(ChatSessionState session, IReadOnlyList<ChatMessage> incomingMessages)
         {
-            var existing = session.Messages;
+            // Local notices are excluded here for the same reason the merge excludes them:
+            // reporting a mismatch against a message the host has never seen names the
+            // symptom rather than the cause.
+            var existing = new List<ChatMessage>();
+            foreach (var position in CollectSyncablePositions(session.Messages))
+            {
+                existing.Add(session.Messages[position]);
+            }
+
+            AutomatonDebug.LogInfo(
+                $"[RECONCILE] fallback diagnosis: sessionKey={session.Key} visible={session.Messages.Count} syncable={existing.Count} incoming={incomingMessages.Count}");
+
             if (incomingMessages.Count < existing.Count)
             {
                 AutomatonDebug.LogWarning(
@@ -1888,7 +2117,9 @@ public partial class MainWindowViewModel
             }
 
             // Align existing onto the tail of incoming — the same window the merge
-            // would prefer (FindCompatibleRemoteMessageWindow probes latest first).
+            // aligner prefers (TryAlignExistingOntoIncoming matches from the end first). This is a
+            // contiguous view of a merge that now tolerates insertions, so treat it as a hint
+            // to the first divergence, not as the alignment the merge actually attempted.
             var startIndex = incomingMessages.Count - existing.Count;
             for (var i = 0; i < existing.Count; i++)
             {
@@ -2032,7 +2263,7 @@ public partial class MainWindowViewModel
                     continue;
                 }
 
-                messages.Add(ChatMessage.SystemMessage($"{message.Role}: {message.Content}"));
+                messages.Add(ChatMessage.SystemMessage($"{message.Role}: {message.Content}", isLocalOnly: false));
                 currentAssistantMessage = null;
             }
 

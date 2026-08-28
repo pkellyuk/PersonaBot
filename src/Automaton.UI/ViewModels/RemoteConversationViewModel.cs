@@ -244,7 +244,7 @@ public partial class RemoteConversationViewModel : ViewModelBase
                 continue;
             }
 
-            messages.Add(ChatMessage.SystemMessage($"{message.Role}: {message.Content}"));
+            messages.Add(ChatMessage.SystemMessage($"{message.Role}: {message.Content}", isLocalOnly: false));
             currentAssistantMessage = null;
         }
 
@@ -321,7 +321,7 @@ public partial class RemoteConversationViewModel : ViewModelBase
         {
             "user" => ChatMessage.UserMessage(message.Content),
             "tool" => ChatMessage.ToolMessage(message.Content),
-            _ => ChatMessage.SystemMessage($"{message.Role}: {message.Content}")
+            _ => ChatMessage.SystemMessage($"{message.Role}: {message.Content}", isLocalOnly: false)
         };
     }
 

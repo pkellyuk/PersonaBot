@@ -683,6 +683,13 @@ public partial class MainWindowViewModel
     }
     private void StopGeneration()
     {
+        // Every branch below logs. Stop is the one control whose failure is invisible from
+        // the outside - the tool count simply keeps climbing - so which branch ran, which
+        // token source was found and what state it was in has to be on the record.
+        var sessionKey = _currentChatSession?.Key ?? "(no current session)";
+        AutomatonDebug.LogWarning(
+            $"[STOP] StopGeneration: Entry - sessionKey={sessionKey}, isRemote={_currentChatSession?.IsRemoteConversation}, hasSessionCts={_currentChatSession?.GenerationCancellation != null}, hasViewModelCts={_generationCancellation != null}, isProcessing={IsProcessing}");
+
         // Remote chat: the LLM is running on another device. Send a stop message
         // addressed by stateId; the host device cancels its own generation CTS
         // when it receives it. There is no local CTS to cancel here.
@@ -703,8 +710,26 @@ public partial class MainWindowViewModel
         }
 
         var generationCancellation = _currentChatSession?.GenerationCancellation ?? _generationCancellation;
-        if (generationCancellation is not { IsCancellationRequested: false })
+        var cancellationSource = _currentChatSession?.GenerationCancellation != null
+            ? "session"
+            : _generationCancellation != null ? "viewModel" : "none";
+
+        if (generationCancellation == null)
         {
+            // Nothing to cancel that this view model knows about, yet the user is pressing
+            // Stop - so something is generating under a token source we cannot see from
+            // here. Previously this returned in silence.
+            AutomatonDebug.LogError(
+                $"[STOP] StopGeneration: Exit - NO cancellation token source found (sessionKey={sessionKey}, isProcessing={IsProcessing}). Nothing was cancelled.");
+            return;
+        }
+
+        if (generationCancellation.IsCancellationRequested)
+        {
+            // Already cancelled and still running: the token was set but the work is not
+            // observing it. Pressing Stop again cannot help, so say so plainly.
+            AutomatonDebug.LogError(
+                $"[STOP] StopGeneration: Exit - token source ({cancellationSource}) was ALREADY cancelled and generation is still running (sessionKey={sessionKey}, isProcessing={IsProcessing}).");
             return;
         }
 
@@ -713,7 +738,11 @@ public partial class MainWindowViewModel
         {
             _currentChatSession.UserCancellationRequested = true;
         }
+
         generationCancellation.Cancel();
+        AutomatonDebug.LogWarning(
+            $"[STOP] StopGeneration: Exit - cancelled token source ({cancellationSource}) for sessionKey={sessionKey}");
+
         OnPropertyChanged(nameof(CanStopGeneration));
         _stopGenerationCommand?.NotifyCanExecuteChanged();
     }

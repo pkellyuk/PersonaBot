@@ -255,8 +255,18 @@ public sealed class ConversationTurnProcessor
                 break;
             }
 
+            AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: {response.ToolCalls.Count} tool call(s) this round trip");
+
             foreach (var toolCall in response.ToolCalls)
             {
+                // Logged rather than thrown silently: when Stop appears not to work, the
+                // question is whether the loop ever saw the cancellation, and a bare
+                // ThrowIfCancellationRequested leaves no trace of the moment it did.
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    AutomatonDebug.LogWarning($"[STOP] ConversationTurnProcessor.ProcessAsync: cancellation observed, abandoning remaining tool call(s) at tool={toolCall.Tool}");
+                }
+
                 cancellationToken.ThrowIfCancellationRequested();
                 AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Processing tool call - tool={toolCall.Tool}, id={toolCall.Id}");
                 hooks.OnToolCallStarting?.Invoke(toolCall);

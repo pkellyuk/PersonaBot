@@ -11,8 +11,9 @@ namespace Automaton.Android.Accessibility;
 public class UiTreeToolParameters
 {
     /// <summary>
-    /// Include layout containers that have no text and cannot be acted on. Off by default:
-    /// they typically triple the length of the dump without adding anything actionable.
+    /// Include layout containers that have no text and cannot be acted on, and nodes that
+    /// are off screen. Off by default: on a scrolling page the two together are most of the
+    /// tree, and none of it can be acted on until it has been scrolled into view.
     /// </summary>
     [JsonPropertyName("includeAll")]
     public bool IncludeAll { get; set; }
@@ -34,7 +35,10 @@ public class UiTreeTool : BaseTool<UiTreeToolParameters>
         "content description, resource id, bounds, and what can be done to each one - [tap], " +
         "[scroll], [type], [disabled]. Every line starts with an index like #12, which is how " +
         "you refer to a node when acting on it. Call this before acting, and again after any " +
-        "action, because the indices describe the screen as it was when the tree was read.";
+        "action, because the indices describe the screen as it was when the tree was read. " +
+        "Only what is visible is listed; a trailing '...' line says what was left off. " +
+        "Reading twice without acting in between returns the same tree, so if what you want " +
+        "is not here, scroll or tap to change the screen first - do not just read again.";
 
     public override JsonSchema Parameters { get; }
 

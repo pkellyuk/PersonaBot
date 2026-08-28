@@ -37,6 +37,28 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
     /// </summary>
     private const int MaxNodes = 400;
 
+    /// <summary>
+    /// How far outside the display a node may sit and still be listed. A row being dragged
+    /// into place, or a sheet mid-animation, is a few pixels out and is still the thing the
+    /// user is looking at; a carousel item parked 3000px to the left is not.
+    /// </summary>
+    private const int ViewportSlopPixels = 8;
+
+    /// <summary>
+    /// What a walk left out, so the dump can say so rather than ending mid-screen and
+    /// looking complete.
+    ///
+    /// A tree that stops without explanation is worse than a short one: the model cannot
+    /// tell "there is nothing else" from "the rest was dropped", so it reads the screen
+    /// again, gets the identical dump, and does it forever.
+    /// </summary>
+    private sealed class DumpTally
+    {
+        public int OffscreenSkipped { get; set; }
+
+        public bool CapReached { get; set; }
+    }
+
     private static readonly object Gate = new();
     private static AutomatonAccessibilityService? _instance;
 
@@ -109,9 +131,13 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
             return "No active window. The screen may be off, or showing a system surface this service cannot read.";
         }
 
+        var viewport = includeAll ? null : ResolveViewport(root);
+        AutomatonDebug.Log($"[ANDROIDUI] {nameof(DumpTree)} - viewport={(viewport == null ? "none (unfiltered)" : viewport.ToShortString())}");
+
         var builder = new StringBuilder();
         var collected = new List<(UiNode Descriptor, AccessibilityNodeInfo Node)>();
-        Walk(root, depth: 0, includeAll, collected, builder);
+        var tally = new DumpTally();
+        Walk(root, depth: 0, includeAll, viewport, collected, tally, builder);
 
         lock (Gate)
         {
@@ -122,9 +148,119 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
             }
         }
 
+        AppendOmissions(builder, tally);
+
         var text = builder.ToString();
-        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(DumpTree)} - nodes={collected.Count}, chars={text.Length}");
+        AutomatonDebug.Log($"[ANDROIDUI] Exit {nameof(DumpTree)} - nodes={collected.Count}, offscreenSkipped={tally.OffscreenSkipped}, capReached={tally.CapReached}, chars={text.Length}");
         return text.Length == 0 ? "The active window exposed no readable nodes." : text;
+    }
+
+    /// <summary>
+    /// The rectangle a node must touch to count as on screen, or null if it cannot be
+    /// established and everything should therefore be listed.
+    ///
+    /// Never guesses a size. A wrong viewport would silently hide the whole screen, which
+    /// fails far worse than the over-long dump this exists to prevent.
+    /// </summary>
+    private Rect? ResolveViewport(AccessibilityNodeInfo root)
+    {
+        if (root == null)
+        {
+            throw new ArgumentNullException(nameof(root));
+        }
+
+        var metrics = Resources?.DisplayMetrics;
+        if (metrics != null && metrics.WidthPixels > 0 && metrics.HeightPixels > 0)
+        {
+            return new Rect(
+                -ViewportSlopPixels,
+                -ViewportSlopPixels,
+                metrics.WidthPixels + ViewportSlopPixels,
+                metrics.HeightPixels + ViewportSlopPixels);
+        }
+
+        // No metrics: fall back to the window's own bounds, which are at least real.
+        var rootBounds = new Rect();
+        root.GetBoundsInScreen(rootBounds);
+        if (rootBounds.Width() > 0 && rootBounds.Height() > 0)
+        {
+            AutomatonDebug.LogWarning($"[ANDROIDUI] {nameof(ResolveViewport)} - no display metrics, falling back to root bounds {rootBounds.ToShortString()}");
+            return new Rect(
+                rootBounds.Left - ViewportSlopPixels,
+                rootBounds.Top - ViewportSlopPixels,
+                rootBounds.Right + ViewportSlopPixels,
+                rootBounds.Bottom + ViewportSlopPixels);
+        }
+
+        AutomatonDebug.LogWarning($"[ANDROIDUI] {nameof(ResolveViewport)} - no display metrics and no root bounds, listing every node unfiltered");
+        return null;
+    }
+
+    /// <summary>
+    /// Whether this node occupies real space inside the viewport.
+    ///
+    /// Two separate faults are caught. Android clips the bottom of a node's bounds to the
+    /// display while leaving the top alone, so a node scrolled far below the fold comes back
+    /// inverted - top 2508, bottom 2496 - and its centre point, which is what a tap would
+    /// use, lands somewhere meaningless. Everything else here is simply off screen: the
+    /// unscrolled remainder of a carousel, which on a retail page runs to tens of thousands
+    /// of pixels either side and dwarfs the part the user can actually see.
+    /// </summary>
+    private static bool IsOnScreen(AccessibilityNodeInfo node, Rect bounds, Rect? viewport)
+    {
+        if (node == null)
+        {
+            throw new ArgumentNullException(nameof(node));
+        }
+
+        if (bounds == null)
+        {
+            throw new ArgumentNullException(nameof(bounds));
+        }
+
+        if (bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top)
+        {
+            return false;
+        }
+
+        if (!node.VisibleToUser)
+        {
+            return false;
+        }
+
+        return viewport == null || Rect.Intersects(viewport, bounds);
+    }
+
+    /// <summary>
+    /// Says what the dump left out. Without this the model cannot distinguish a short screen
+    /// from a truncated one, and re-reading is its only move.
+    /// </summary>
+    private static void AppendOmissions(StringBuilder builder, DumpTally tally)
+    {
+        if (builder == null)
+        {
+            throw new ArgumentNullException(nameof(builder));
+        }
+
+        if (tally == null)
+        {
+            throw new ArgumentNullException(nameof(tally));
+        }
+
+        if (tally.OffscreenSkipped > 0)
+        {
+            builder.AppendLine(
+                $"... {tally.OffscreenSkipped} more node(s) exist but are off screen and are not listed. " +
+                "Reading the screen again will return exactly this. To reach them, scroll the " +
+                "container they are in and then read again, or pass includeAll to list them anyway.");
+        }
+
+        if (tally.CapReached)
+        {
+            builder.AppendLine(
+                $"... the tree was cut at {MaxNodes} nodes, so this is the top of the screen and not all of it. " +
+                "Reading again will return exactly this. Act on what is here, or scroll and read again.");
+        }
     }
 
     /// <summary>
@@ -155,8 +291,10 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
             return (null, "No active window. The screen may be off.");
         }
 
+        // The same filtering as the dump, or the indices do not line up: this walk has to
+        // number the nodes exactly as the reading the model is holding numbered them.
         var collected = new List<(UiNode Descriptor, AccessibilityNodeInfo Node)>();
-        Walk(root, depth: 0, includeAll: false, collected, builder: null);
+        Walk(root, depth: 0, includeAll: false, ResolveViewport(root), collected, new DumpTally(), builder: null);
 
         if (index >= collected.Count)
         {
@@ -381,11 +519,29 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
         AccessibilityNodeInfo? node,
         int depth,
         bool includeAll,
+        Rect? viewport,
         List<(UiNode Descriptor, AccessibilityNodeInfo Node)> collected,
+        DumpTally tally,
         StringBuilder? builder)
     {
-        if (node == null || collected.Count >= MaxNodes)
+        if (collected == null)
         {
+            throw new ArgumentNullException(nameof(collected));
+        }
+
+        if (tally == null)
+        {
+            throw new ArgumentNullException(nameof(tally));
+        }
+
+        if (node == null)
+        {
+            return;
+        }
+
+        if (collected.Count >= MaxNodes)
+        {
+            tally.CapReached = true;
             return;
         }
 
@@ -407,38 +563,53 @@ public sealed class AutomatonAccessibilityService : AccessibilityService
             || !string.IsNullOrWhiteSpace(text)
             || !string.IsNullOrWhiteSpace(description);
 
+        // Off-screen nodes are counted and dropped rather than listed. A scrolling page holds
+        // far more nodes than it shows - the unscrolled remainder of every carousel, every
+        // product past the second - and listing them buries the handful the model can act on,
+        // while their bounds are clipped to nonsense that a tap cannot use anyway. The
+        // children are still walked: a container can sit outside the viewport while the row
+        // it holds has been scrolled into it.
+        var listed = false;
         if (isInteresting)
         {
             var bounds = new Rect();
             node.GetBoundsInScreen(bounds);
 
-            var entry = new UiNode(
-                collected.Count,
-                className,
-                text,
-                description,
-                resourceId,
-                bounds.Left,
-                bounds.Top,
-                bounds.Right,
-                bounds.Bottom,
-                node.Clickable,
-                node.Scrollable,
-                node.Editable,
-                node.Enabled);
-
-            collected.Add((entry, node));
-
-            if (builder != null)
+            if (!IsOnScreen(node, bounds, viewport))
             {
-                builder.Append(' ', depth * 2);
-                builder.AppendLine(entry.ToLine());
+                tally.OffscreenSkipped++;
+            }
+            else
+            {
+                var entry = new UiNode(
+                    collected.Count,
+                    className,
+                    text,
+                    description,
+                    resourceId,
+                    bounds.Left,
+                    bounds.Top,
+                    bounds.Right,
+                    bounds.Bottom,
+                    node.Clickable,
+                    node.Scrollable,
+                    node.Editable,
+                    node.Enabled);
+
+                collected.Add((entry, node));
+                listed = true;
+
+                if (builder != null)
+                {
+                    builder.Append(' ', depth * 2);
+                    builder.AppendLine(entry.ToLine());
+                }
             }
         }
 
         for (var i = 0; i < childCount; i++)
         {
-            Walk(node.GetChild(i), isInteresting ? depth + 1 : depth, includeAll, collected, builder);
+            Walk(node.GetChild(i), listed ? depth + 1 : depth, includeAll, viewport, collected, tally, builder);
         }
     }
 }

@@ -47,7 +47,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // Matches every other agent loop in the app (ChatFlow, Queue, AutomatonPrompt,
         // CLI). The old default of 64 silently ended long autonomous tasks mid-way —
         // the Director still passes its own deliberately small budget.
-        int maxToolRoundTripsPerUserMessage = 8000,
+        int maxToolRoundTripsPerUserMessage = 80,
         bool enforceToolUseGrounding = true,
         Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas = null,
         IConfigService? configService = null)

@@ -697,12 +697,45 @@ public sealed class ConversationTurnProcessor
 
         var userLikelyRequiredTool = UserLikelyRequiresToolPattern.IsMatch(latestUserMessage);
         var userContinuesPendingToolIntent = IsContinuationOfPendingToolIntent(messages);
-        var assistantClaimsToolWork = userLikelyRequiredTool &&
-                                      AssistantClaimsToolWorkPattern.IsMatch(response.Text ?? string.Empty);
+        var assistantClaimsToolWork = AssistantClaimsToolWorkPattern.IsMatch(response.Text ?? string.Empty);
 
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] IsUngroundedToolResponse: userMsg=[{latestUserMessage}], userLikelyRequiredTool={userLikelyRequiredTool}, userContinuesPending={userContinuesPendingToolIntent}, assistantClaims={assistantClaimsToolWork}");
+        // Both halves are required. What the request looks like is not evidence on its own:
+        // a pasted log full of paths and words like "check", "build" and "run" matches
+        // UserLikelyRequiresToolPattern every time, and reading a log the user has already
+        // pasted needs no tool at all - so keying off the request alone threw away good
+        // prose answers and, on the third strike, killed the turn.
+        //
+        // This guard is here to catch the model *claiming* work it never did. That claim is
+        // in the response, so the response has to be part of the test. Previously
+        // assistantClaimsToolWork was itself AND-ed with userLikelyRequiredTool and then
+        // OR-ed back into the result, which reduces to the request check alone and made the
+        // response text unable to affect the outcome at all.
+        var userWantsToolWork = userLikelyRequiredTool || userContinuesPendingToolIntent;
+        var isUngrounded = userWantsToolWork && assistantClaimsToolWork;
 
-        return userLikelyRequiredTool || userContinuesPendingToolIntent || assistantClaimsToolWork;
+        // The booleans come first and the message is truncated: this line used to lead with
+        // the whole user message, so a large paste pushed the actual decision past the
+        // syslog line limit and the reason was unreadable.
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+            $"[PROVIDERHTTPCHECK] IsUngroundedToolResponse: result={isUngrounded}, userLikelyRequiredTool={userLikelyRequiredTool}, userContinuesPending={userContinuesPendingToolIntent}, assistantClaims={assistantClaimsToolWork}, responseLen={response.Text?.Length ?? 0}, userMsgLen={latestUserMessage.Length}, userMsg=[{Truncate(latestUserMessage, 200)}]");
+
+        return isUngrounded;
+    }
+
+    /// <summary>Shortens text for a log line, so one paste cannot bury the rest of it.</summary>
+    private static string Truncate(string value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        if (value.Length <= maxLength)
+        {
+            return value;
+        }
+
+        return string.Concat(value.AsSpan(0, maxLength), $"... [+{value.Length - maxLength} chars]");
     }
 
     private static bool HasToolMessageSinceLatestUser(List<Message> messages)

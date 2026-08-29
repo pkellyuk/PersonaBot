@@ -2006,6 +2006,7 @@ public partial class MainWindowViewModel
                 var incomingNormIdx = NormalizeMessageContent(incomingMessage.Content);
                 if (string.Equals(existingNormIdx, incomingNormIdx, StringComparison.Ordinal))
                 {
+                    LogNormalizationAbsorbedDifference("INDEXED EXACT", existingMessage, incomingMessage);
                     return true;
                 }
 
@@ -2017,6 +2018,7 @@ public partial class MainWindowViewModel
             var incomingContent = NormalizeMessageContent(incomingMessage.Content);
             if (string.Equals(existingContent, incomingContent, StringComparison.Ordinal))
             {
+                LogNormalizationAbsorbedDifference("UNINDEXED EXACT", existingMessage, incomingMessage);
                 return true;
             }
 
@@ -2083,8 +2085,93 @@ public partial class MainWindowViewModel
             var existingTail = ExtractWindow(existingNorm, Math.Max(0, existingNorm.Length - 1), radius);
             var incomingTail = ExtractWindow(incomingNorm, Math.Max(0, incomingNorm.Length - 1), radius);
 
+            // The decisive line carries the [RECONCILE] tag as well, so one grep for
+            // [RECONCILE] returns the whole reset story - the merge decision and the
+            // divergence that forced it. Without it this line is only reachable by
+            // knowing to grep [MERGECMP] separately.
+            var tag = string.Equals(branch, "RECONCILE", StringComparison.Ordinal)
+                ? "[MERGECMP] [RECONCILE]"
+                : "[MERGECMP]";
+
+            // Tool chrome and model prose fail for different reasons and want different
+            // fixes, so name which one this was rather than leaving it to be read off
+            // the snippets.
+            var inToolBlock = IsInsideToolCallBlock(existingNorm, center) ||
+                              IsInsideToolCallBlock(incomingNorm, center);
+
             AutomatonDebug.LogWarning(
-                $"[MERGECMP] reject: {branch} kind={existingMessage.Kind} existing.MessageIndex={existingMessage.MessageIndex} incoming.MessageIndex={incomingMessage.MessageIndex} existing.Len={existingNorm.Length} incoming.Len={incomingNorm.Length} firstDiff={firstDiff} existing@diff='{existingWindow}' incoming@diff='{incomingWindow}' existing.tail='{existingTail}' incoming.tail='{incomingTail}'");
+                $"{tag} reject: {branch} kind={existingMessage.Kind} existing.MessageIndex={existingMessage.MessageIndex} incoming.MessageIndex={incomingMessage.MessageIndex} existing.Len={existingNorm.Length} incoming.Len={incomingNorm.Length} firstDiff={firstDiff} inToolBlock={inToolBlock} existing@diff='{existingWindow}' incoming@diff='{incomingWindow}' existing.tail='{existingTail}' incoming.tail='{incomingTail}'");
+        }
+
+        /// <summary>
+        /// Whether <paramref name="index"/> falls inside a &lt;toolcall&gt; block, i.e. the
+        /// difference at that point is tool chrome rather than anything the model said.
+        /// That distinction is what the 29 Aug 2026 reset turned on.
+        /// </summary>
+        private static bool IsInsideToolCallBlock(string content, int index)
+        {
+            if (string.IsNullOrEmpty(content))
+            {
+                return false;
+            }
+
+            if (index < 0 || index >= content.Length)
+            {
+                return false;
+            }
+
+            var open = content.LastIndexOf("<toolcall>", index, StringComparison.OrdinalIgnoreCase);
+            if (open < 0)
+            {
+                return false;
+            }
+
+            var close = content.LastIndexOf("</toolcall>", index, StringComparison.OrdinalIgnoreCase);
+            return close < open;
+        }
+
+        /// <summary>
+        /// Logs the case the tool-progress normalization exists for: the raw contents differ,
+        /// normalization made them equal, and a message that would have forced a full
+        /// ReplaceAll now merges in place. Whitespace-only absorption is deliberately not
+        /// logged - the normalizer has always done that and it happens on nearly every
+        /// stream-final compare.
+        /// </summary>
+        private static void LogNormalizationAbsorbedDifference(
+            string branch,
+            ChatMessage existingMessage,
+            ChatMessage incomingMessage)
+        {
+            if (existingMessage == null || incomingMessage == null)
+            {
+                AutomatonDebug.LogWarning($"[MERGECMP] LogNormalizationAbsorbedDifference: null arg existing={existingMessage != null} incoming={incomingMessage != null}");
+                return;
+            }
+
+            var existingRaw = (existingMessage.Content ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var incomingRaw = (incomingMessage.Content ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal);
+            if (string.Equals(existingRaw, incomingRaw, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var existingProgress = ToolProgressBlockRegex.Match(existingRaw);
+            var incomingProgress = ToolProgressBlockRegex.Match(incomingRaw);
+            if (!existingProgress.Success && !incomingProgress.Success)
+            {
+                return;
+            }
+
+            if (string.Equals(existingProgress.Value, incomingProgress.Value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var existingBlock = existingProgress.Value.Replace("\n", "\\n", StringComparison.Ordinal);
+            var incomingBlock = incomingProgress.Value.Replace("\n", "\\n", StringComparison.Ordinal);
+
+            AutomatonDebug.Log(
+                $"[MERGECMP] [RECONCILE] absorbed: TOOLPROGRESS branch={branch} kind={existingMessage.Kind} existing.MessageIndex={existingMessage.MessageIndex} incoming.MessageIndex={incomingMessage.MessageIndex} existing='{existingBlock}' incoming='{incomingBlock}'");
         }
 
         /// Emits a single decisive `[RECONCILE]` line at the point we fall back to
@@ -2163,6 +2250,20 @@ public partial class MainWindowViewModel
 
         private static readonly Regex ConsecutiveNewlinesRegex = new("\n{2,}", RegexOptions.Compiled);
 
+        /// <summary>
+        /// The live tool-progress block <see cref="ChatMessage"/> maintains while a turn is
+        /// running - <c>&lt;toolcall&gt;[called tool(s): N]\ncurrent: &lt;one-liner&gt;&lt;/toolcall&gt;</c>.
+        /// Both the count and the one-liner are rewritten in place on every tool entry, so the
+        /// same message legitimately carries a different block on the client than in the host's
+        /// persisted copy, purely because of when each was captured.
+        /// See ChatMessage.BuildToolCountBlock.
+        /// </summary>
+        private static readonly Regex ToolProgressBlockRegex = new(
+            @"<toolcall>\[called tool\(s\): \d+\](?:\ncurrent:[^\n]*)?</toolcall>",
+            RegexOptions.Compiled);
+
+        private const string ToolProgressPlaceholder = "<toolcall>[called tool(s)]</toolcall>";
+
         private static string NormalizeMessageContent(string content)
         {
             // Persist-time normalization on the master collapses runs of `\n`
@@ -2174,6 +2275,14 @@ public partial class MainWindowViewModel
             var normalized = (content ?? string.Empty)
                 .Replace("\r\n", "\n", StringComparison.Ordinal);
             normalized = ConsecutiveNewlinesRegex.Replace(normalized, "\n");
+
+            // Neutralise the live tool-progress block. It is a rendering of in-flight UI
+            // state, not conversational content, so a client that has seen one more tool
+            // entry than the host had persisted would otherwise look like an edited message
+            // and force a full ReplaceAll. This was the confirmed cause of the 29 Aug 2026
+            // reset: existing "[called tool(s): 3]" against incoming "[called tool(s): 2]",
+            // byte-identical either side of that digit.
+            normalized = ToolProgressBlockRegex.Replace(normalized, ToolProgressPlaceholder);
             return normalized.Trim();
         }
 

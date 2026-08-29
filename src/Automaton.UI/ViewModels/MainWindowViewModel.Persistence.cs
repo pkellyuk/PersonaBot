@@ -326,7 +326,16 @@ public partial class MainWindowViewModel
         var uiMessages = BuildRestoredMessagesFromSavedState(savedState, includeRestorationNotice: false);
         if (!TryApplyRemoteMessagesWithoutReset(session, uiMessages))
         {
+            // This path used to replace silently. A reset that arrived through the saved-state
+            // restore therefore left no cause anywhere in the syslog - only the merge's own
+            // "no alignment" line, with nothing saying a rebuild followed or why. Diagnose it
+            // exactly as the remote-transcript path does.
+            AutomatonDebug.LogWarning(
+                $"[RECONCILE] restore path: preserved merge failed; replacing messages (sessionKey={session.Key}, incomingCount={uiMessages.Count}, existingCount={session.Messages.Count})");
+            LogReconcileFallbackCause(session, uiMessages);
             session.Messages.ReplaceAll(uiMessages);
+            AutomatonDebug.LogWarning(
+                $"[RECONCILE] restore path: ReplaceAll applied (sessionKey={session.Key}, count={uiMessages.Count})");
         }
 
         session.IsLoaded = true;

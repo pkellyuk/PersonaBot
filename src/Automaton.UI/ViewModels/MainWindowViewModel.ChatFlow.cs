@@ -695,9 +695,12 @@ public partial class MainWindowViewModel
         AutomatonDebug.LogWarning(
             $"[STOP] StopGeneration: Entry - sessionKey={sessionKey}, isRemote={_currentChatSession?.IsRemoteConversation}, hasSessionCts={_currentChatSession?.GenerationCancellation != null}, hasViewModelCts={_generationCancellation != null}, isProcessing={IsProcessing}");
 
-        // Remote chat: the LLM is running on another device. Send a stop message
-        // addressed by stateId; the host device cancels its own generation CTS
-        // when it receives it. There is no local CTS to cancel here.
+        // Remote chat: the LLM is running on another device. The primary stop is the local
+        // CTS: cancelling it makes RemoteSessionService.QueryWithStreamingAsync emit a
+        // "session_cancel" envelope keyed by the envelope.Id of the session_input that was
+        // sent, and the host (desktop OR headless) cancels the CTS that is actually driving
+        // the LLM. A conversation_stop (keyed by stateId) is also sent as a redundant
+        // fallback for desktop hosts, which subscribe to the ConversationStopRequested event.
         if (_currentChatSession?.IsRemoteConversation == true)
         {
             var remoteStateId = GetConversationStateId(_currentChatSession);
@@ -707,10 +710,42 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            AutomatonDebug.LogWarning($"[REMOTE_STOP] StopGeneration: sending conversation_stop for stateId={remoteStateId} device={_currentChatSession.RemoteDevice?.DeviceId}");
             StatusText = "Cancelling...";
             _currentChatSession.UserCancellationRequested = true;
+
+            var remoteGenerationCancellation = _currentChatSession.GenerationCancellation ?? _generationCancellation;
+            if (remoteGenerationCancellation == null)
+            {
+                AutomatonDebug.LogWarning($"[REMOTE_STOP] StopGeneration: no local CTS found (sessionKey={sessionKey}); relying on conversation_stop fallback for stateId={remoteStateId}");
+            }
+            else if (remoteGenerationCancellation.IsCancellationRequested)
+            {
+                AutomatonDebug.LogWarning($"[REMOTE_STOP] StopGeneration: local CTS already cancelled (sessionKey={sessionKey}); relying on conversation_stop fallback for stateId={remoteStateId}");
+            }
+            else
+            {
+                try
+                {
+                    AutomatonDebug.LogWarning($"[REMOTE_STOP] StopGeneration: cancelling local CTS to trigger session_cancel (sessionKey={sessionKey}, stateId={remoteStateId}, ctsId={remoteGenerationCancellation.GetHashCode()})");
+                    remoteGenerationCancellation.Cancel();
+                    AutomatonDebug.LogWarning($"[REMOTE_STOP] StopGeneration: local CTS cancelled; session_cancel emission is now in flight (stateId={remoteStateId})");
+                }
+                catch (ObjectDisposedException)
+                {
+                    AutomatonDebug.LogWarning($"[REMOTE_STOP] StopGeneration: local CTS was already disposed (sessionKey={sessionKey}); relying on conversation_stop fallback for stateId={remoteStateId}");
+                }
+            }
+
+            // Redundant fallback for desktop hosts, which also subscribe to the
+            // ConversationStopRequested event and cancel their own local CTS. Harmless on
+            // headless hosts (no subscriber). Kept so a desktop peer is stopped even if the
+            // session_cancel path has an edge case.
+            AutomatonDebug.LogWarning($"[REMOTE_STOP] StopGeneration: sending conversation_stop fallback for stateId={remoteStateId} device={_currentChatSession.RemoteDevice?.DeviceId}");
             _remoteSessionService.SendConversationStop(remoteStateId);
+
+            OnPropertyChanged(nameof(CanStopGeneration));
+            _stopGenerationCommand?.NotifyCanExecuteChanged();
+            AutomatonDebug.LogWarning($"[REMOTE_STOP] StopGeneration: Exit - stop issued for stateId={remoteStateId} (sessionKey={sessionKey})");
             return;
         }
 

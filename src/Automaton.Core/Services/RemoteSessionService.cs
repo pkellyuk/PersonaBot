@@ -587,17 +587,20 @@ public sealed class RemoteSessionService
 
         using var registration = cancellationToken.Register(() =>
         {
+            AutomatonDebug.LogWarning($"[SESSION_CANCEL] QueryWithStreamingAsync: local cancellation token fired - preparing session_cancel, requestId={requestId}, remoteDeviceId={remoteDeviceId}");
             PendingRemoteQuery? pending;
             lock (_lock)
             {
                 if (!_pendingQueries.TryGetValue(requestId, out pending))
                 {
+                    AutomatonDebug.LogWarning($"[SESSION_CANCEL] QueryWithStreamingAsync: no pending query for requestId={requestId}; nothing to cancel locally (turn may have already completed)");
                     return;
                 }
 
                 _pendingQueries.Remove(requestId);
             }
 
+            AutomatonDebug.LogWarning($"[SESSION_CANCEL] QueryWithStreamingAsync: emitting session_cancel envelope, requestId={requestId}, remoteDeviceId={remoteDeviceId}");
             EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
                 ConnectionMessageTypes.SessionCancel,
                 identity.DeviceId,
@@ -605,6 +608,7 @@ public sealed class RemoteSessionService
                 targetDeviceId: remoteDeviceId,
                 replyTo: requestId));
 
+            AutomatonDebug.LogWarning($"[SESSION_CANCEL] QueryWithStreamingAsync: session_cancel emitted; cancelling local completion, requestId={requestId}");
             pending.Completion.TrySetCanceled(cancellationToken);
         });
 
@@ -2372,20 +2376,25 @@ public sealed class RemoteSessionService
 
         if (string.IsNullOrWhiteSpace(requestId))
         {
+            AutomatonDebug.LogWarning($"[SESSION_CANCEL] HandleSessionCancel: received session_cancel with no usable requestId (body.RequestId and envelope.ReplyTo both empty); ignoring, envelopeId={envelope?.Id}");
             return;
         }
+
+        AutomatonDebug.LogWarning($"[SESSION_CANCEL] HandleSessionCancel: received session_cancel for requestId={requestId} (envelopeId={envelope?.Id}, from={envelope?.SourceDeviceId})");
 
         CancellationTokenSource? cancellation;
         lock (_lock)
         {
             if (!_activeSessionInputCancellations.TryGetValue(requestId, out cancellation))
             {
+                AutomatonDebug.LogWarning($"[SESSION_CANCEL] HandleSessionCancel: no active session_input CTS for requestId={requestId} (turn may have already ended, or never started on this host); nothing to cancel");
                 return;
             }
         }
 
-        AutomatonDebug.Log($"[RemoteSessionService] Cancelling active session input requestId={requestId}");
+        AutomatonDebug.LogWarning($"[SESSION_CANCEL] HandleSessionCancel: cancelling active session_input CTS for requestId={requestId}; the LLM/tool loop should now unwind");
         cancellation.Cancel();
+        AutomatonDebug.LogWarning($"[SESSION_CANCEL] HandleSessionCancel: cancellation issued for requestId={requestId}");
     }
 
     private async Task<RemoteCommandResult> HandleSessionInputAsync(SessionInputBody body)

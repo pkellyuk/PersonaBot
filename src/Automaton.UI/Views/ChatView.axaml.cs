@@ -437,6 +437,19 @@ public partial class ChatView : UserControl
                 textBox.Clear();
             }
         }
+        else if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && viewModel.IsMultiline)
+        {
+            // Multiline mode hands Enter to the text, so sending needs a key of its own.
+            // Only bound here: in single-line mode Enter already sends, and a second way
+            // to do the same thing is just a key that can be pressed by accident.
+            // Handled so the keypress stops here rather than reaching anything upstream.
+            Automaton.Core.Services.AutomatonDebug.Log(
+                $"ChatView.OnInputKeyDown: Ctrl+S send in multiline mode, length={textBox.Text?.Length ?? 0}");
+            viewModel.SendMessageCommand.Execute(null);
+            textBox.Clear();
+            e.Handled = true;
+            Automaton.Core.Services.AutomatonDebug.Log("ChatView.OnInputKeyDown: Exiting - Ctrl+S send dispatched");
+        }
         else if (e.Key == Key.Up && textBox.Text?.Length == 0)
         {
             viewModel.NavigateInputHistory(-1);

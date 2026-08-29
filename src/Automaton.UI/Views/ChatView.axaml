@@ -925,7 +925,8 @@
                                 <CheckBox Content="ml"
                                           IsChecked="{Binding IsMultiline}"
                                           VerticalAlignment="Center"
-                                          Foreground="{StaticResource TextSecondaryBrush}"/>
+                                          Foreground="{StaticResource TextSecondaryBrush}"
+                                          ToolTip.Tip="Multiline: Enter starts a new line, Ctrl+Enter or Ctrl+S sends"/>
                                 <Button Content="Clear input"
                                         Command="{Binding ClearInputCommand}"
                                         Width="60"
@@ -983,7 +984,8 @@
                             <CheckBox Content="ml"
                                       IsChecked="{Binding IsMultiline}"
                                       VerticalAlignment="Center"
-                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                                      Foreground="{StaticResource TextSecondaryBrush}"
+                                      ToolTip.Tip="Multiline: Enter starts a new line, Ctrl+Enter or Ctrl+S sends"/>
                             <!-- How hard this chat is told to think. One click steps through
                                  low, medium, high, xhigh, off; the colour carries the level. -->
                             <Button Command="{Binding CycleActiveChatReasoningEffortCommand}"

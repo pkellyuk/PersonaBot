@@ -744,12 +744,15 @@ public partial class ChatMessage : ObservableObject
     private bool ShouldCollapseWhitespacePart(int index)
     {
         var part = _messageParts[index];
-        if (part.IsCode || part.IsThink || part.IsToolCall || !string.IsNullOrWhiteSpace(part.Text))
-        {
-            return false;
-        }
-
-        return HasHiddenStructuredPartBefore(index) || HasHiddenStructuredPartAfter(index);
+        // The parser creates a normal-text part for everything between structured
+        // blocks.  A run of newlines between </think> and <toolcall>, for example,
+        // otherwise becomes a large empty selectable surface.  It is only a parser
+        // separator, never message content, so it should not consume vertical space
+        // regardless of whether the neighbouring blocks are visible.
+        return !part.IsCode
+            && !part.IsThink
+            && !part.IsToolCall
+            && string.IsNullOrWhiteSpace(part.Text);
     }
 
     private bool ShouldTrimLeadingWhitespace(int index)

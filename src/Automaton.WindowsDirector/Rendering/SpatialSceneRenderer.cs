@@ -267,6 +267,22 @@ public sealed class SpatialSceneRenderer : IDisposable
         return new Vector2(projected.X, projected.Y);
     }
 
+    /// <summary>
+    /// Projects a point directly above TAL's head for a camera-facing scene caption.
+    /// Text itself is drawn in the overlay, so it always faces the viewer while its
+    /// anchor stays attached to the avatar as the camera moves.
+    /// </summary>
+    public Vector2 ProjectAvatarCaption(Viewport viewport)
+    {
+        UpdateCamera(viewport);
+        var projected = viewport.Project(
+            new Vector3(4.05f, 1.75f, -0.05f),
+            _projection,
+            _view,
+            Matrix.Identity);
+        return new Vector2(projected.X, projected.Y);
+    }
+
     private void UpdateCamera(Viewport viewport)
     {
         _view = Camera.View;

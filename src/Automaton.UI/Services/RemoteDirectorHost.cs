@@ -413,6 +413,17 @@ public sealed class RemoteDirectorHost : IDisposable
             return;
         }
 
+        // Every frame the model actually saw gets a short visual echo in the spatial
+        // client. It is not a room remark: it must neither fill the transcript nor
+        // interrupt the person through speech.
+        if (!string.IsNullOrWhiteSpace(observation.SceneCaption))
+        {
+            await SafeSendAsync(
+                ConnectionMessageTypes.DirectorEvent,
+                new DirectorEventBody { Kind = DirectorEventKinds.SceneCaption, Text = observation.SceneCaption },
+                envelope.SourceDeviceId);
+        }
+
         if (!observation.Noteworthy || string.IsNullOrWhiteSpace(observation.Comment))
         {
             // Seen, remembered, and not worth mentioning. This is the common case and it

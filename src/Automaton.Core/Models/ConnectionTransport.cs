@@ -196,6 +196,13 @@ public static class DirectorEventKinds
     /// show this without being taught anything new.
     /// </summary>
     public const string Room = "room";
+
+    /// <summary>
+    /// A short visual caption produced while the Director looks at a room frame.
+    /// It is deliberately separate from <see cref="Room"/>: this is scene-only
+    /// feedback, not a transcript entry or something to speak aloud.
+    /// </summary>
+    public const string SceneCaption = "scene_caption";
 }
 
 public sealed class DirectorAttachBody

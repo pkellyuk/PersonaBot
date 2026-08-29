@@ -338,6 +338,12 @@ public sealed partial class DirectorGame : Game
 
         session.DirectorEvent += (kind, text) => Post(() =>
         {
+            if (string.Equals(kind, DirectorEventKinds.SceneCaption, StringComparison.OrdinalIgnoreCase))
+            {
+                AddSceneCaption(text);
+                return;
+            }
+
             // The host sends status events with no text - a turn beginning, a phase
             // changing - and they were drawing as blank rows with a timestamp and nothing
             // beside it. There is nothing to read in one, so there is nothing to show.

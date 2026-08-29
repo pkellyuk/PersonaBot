@@ -245,6 +245,8 @@ public sealed partial class DirectorGame
         renderer.Begin();
         try
         {
+            DrawSceneCaptions(renderer, GraphicsDevice.Viewport, spatialScene);
+
             // The hint says what the current mode does, because the two modes take the
             // same buttons and mean different things by them. A person who has just
             // clicked into the scene and lost their cursor needs the way out on screen.

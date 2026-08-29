@@ -44,8 +44,14 @@ public sealed class ConversationTurnProcessor
         @"\b(implement|fix|change|update|modify|edit|write|create|document|save|delete|remove|rename|move|copy|read|open|inspect|look\s+at|check|search|find|grep|run|build|test|execute|ssh|familiarize)\b|[A-Za-z]:\\|/[\w.-]+/|\b[\w.-]+\.(cs|md|txt|json|xml|yml|yaml|sql|log|sln|csproj|props|targets|config)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    // The claim this guard exists to catch is "I did X" - the model reporting work it
+    // never performed. The bare verbs alone are not that claim: any prose answer about a
+    // log says "found", "checked", "completed" or "read" while describing what the log
+    // shows, and matching those rejected good answers (29 Aug 2026, twice). So the verb
+    // has to be bound to a first-person subject, or stated as a completed passive.
     private static readonly Regex AssistantClaimsToolWorkPattern = new(
-        @"\b(I(?:'ve| have|’ve)|done|completed|created|updated|modified|edited|wrote|written|saved|deleted|removed|renamed|moved|copied|read|checked|inspected|searched|found|ran|executed|built|tested)\b",
+        @"\b(?:I|I(?:'ve|’ve)|I\s+have)\s+(?:just\s+|already\s+|now\s+|gone\s+ahead\s+and\s+)?(?:created|updated|modified|edited|wrote|written|saved|deleted|removed|renamed|moved|copied|read|checked|inspected|searched|ran|executed|built|tested|opened|fetched|downloaded)\b" +
+        @"|\bhas\s+been\s+(?:created|updated|modified|edited|written|saved|deleted|removed|renamed|moved|copied|built|executed)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex UserContinuationPattern = new(
@@ -720,16 +726,69 @@ public sealed class ConversationTurnProcessor
         // assistantClaimsToolWork was itself AND-ed with userLikelyRequiredTool and then
         // OR-ed back into the result, which reduces to the request check alone and made the
         // response text unable to affect the outcome at all.
+        // A large paste is the grounding. When the user supplies the material in their own
+        // message there is nothing for the model to have fetched, so an answer about that
+        // material cannot be ungrounded no matter how tool-shaped the request looks - and
+        // UserLikelyRequiresToolPattern matches a pasted log every single time, on the paths
+        // and on words like "check", "run" and "build" that any log contains.
+        var userSuppliedMaterial = UserSuppliedGroundingMaterial(latestUserMessage);
+
         var userWantsToolWork = userLikelyRequiredTool || userContinuesPendingToolIntent;
-        var isUngrounded = userWantsToolWork && assistantClaimsToolWork;
+        var isUngrounded = userWantsToolWork && assistantClaimsToolWork && !userSuppliedMaterial;
 
         // The booleans come first and the message is truncated: this line used to lead with
         // the whole user message, so a large paste pushed the actual decision past the
         // syslog line limit and the reason was unreadable.
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
-            $"[PROVIDERHTTPCHECK] IsUngroundedToolResponse: result={isUngrounded}, userLikelyRequiredTool={userLikelyRequiredTool}, userContinuesPending={userContinuesPendingToolIntent}, assistantClaims={assistantClaimsToolWork}, responseLen={response.Text?.Length ?? 0}, userMsgLen={latestUserMessage.Length}, userMsg=[{Truncate(latestUserMessage, 200)}]");
+            $"[PROVIDERHTTPCHECK] IsUngroundedToolResponse: result={isUngrounded}, userLikelyRequiredTool={userLikelyRequiredTool}, userContinuesPending={userContinuesPendingToolIntent}, assistantClaims={assistantClaimsToolWork}, userSuppliedMaterial={userSuppliedMaterial}, responseLen={response.Text?.Length ?? 0}, userMsgLen={latestUserMessage.Length}, userMsg=[{Truncate(latestUserMessage, 200)}]");
+
+        // The claim is what the guard acts on, so when one is found say what matched.
+        // Without this a rejection names the booleans but never the words behind them,
+        // and the pattern cannot be tuned from the syslog.
+        if (assistantClaimsToolWork)
+        {
+            var claimMatch = AssistantClaimsToolWorkPattern.Match(response.Text ?? string.Empty);
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+                $"[PROVIDERHTTPCHECK] IsUngroundedToolResponse: claim matched '{claimMatch.Value}' at offset {claimMatch.Index}");
+        }
 
         return isUngrounded;
+    }
+
+    /// <summary>
+    /// Whether the user's message carries the material an answer would be grounded in -
+    /// a pasted log, file or transcript rather than a bare instruction. Length alone is
+    /// not enough (a long prose request is still a request), so this asks for bulk *and*
+    /// the line structure that pasted output has and typed instructions do not.
+    /// </summary>
+    private static bool UserSuppliedGroundingMaterial(string userMessage)
+    {
+        if (string.IsNullOrWhiteSpace(userMessage))
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[PROVIDERHTTPCHECK] UserSuppliedGroundingMaterial: FALSE - empty message");
+            return false;
+        }
+
+        var lineCount = 1;
+        foreach (var character in userMessage)
+        {
+            if (character == '\n')
+            {
+                lineCount++;
+            }
+        }
+
+        // Tuned against the two real rejections of 29 Aug 2026 - a 2,924-character log and
+        // a 91,114-character one - and kept clear of ordinary multi-line questions.
+        const int minimumLength = 800;
+        const int minimumLines = 10;
+
+        var supplied = userMessage.Length >= minimumLength && lineCount >= minimumLines;
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
+            $"[PROVIDERHTTPCHECK] UserSuppliedGroundingMaterial: {supplied} - length={userMessage.Length} (min {minimumLength}), lines={lineCount} (min {minimumLines})");
+
+        return supplied;
     }
 
     /// <summary>Shortens text for a log line, so one paste cannot bury the rest of it.</summary>

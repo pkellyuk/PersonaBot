@@ -808,7 +808,15 @@
                                 VerticalAlignment="Center">
                         <ToggleButton IsChecked="{Binding IsChatDirectorComposerMode}"
                                       Content="Director"
+                                      Foreground="{Binding IsChatDirectorComposerMode, Converter={x:Static c:DirectorModeToBrushConverter.Instance}}"
+                                      BorderBrush="{Binding IsChatDirectorComposerMode, Converter={x:Static c:DirectorModeToBrushConverter.Instance}}"
+                                      Background="{StaticResource TransparentBrush}"
+                                      BorderThickness="1"
+                                      CornerRadius="8"
+                                      FontSize="12"
+                                      Padding="8,6"
                                       MinWidth="86"
+                                      HorizontalContentAlignment="Center"
                                       VerticalContentAlignment="Center"
                                       ToolTip.Tip="Switch this composer between the main chat model and this chat's Director"/>
                         <!-- How hard this chat is told to think. One click steps through
@@ -959,7 +967,15 @@
                         <ToggleButton Grid.Column="0"
                                       IsChecked="{Binding IsChatDirectorComposerMode}"
                                       Content="Director"
+                                      Foreground="{Binding IsChatDirectorComposerMode, Converter={x:Static c:DirectorModeToBrushConverter.Instance}}"
+                                      BorderBrush="{Binding IsChatDirectorComposerMode, Converter={x:Static c:DirectorModeToBrushConverter.Instance}}"
+                                      Background="{StaticResource TransparentBrush}"
+                                      BorderThickness="1"
+                                      CornerRadius="8"
+                                      FontSize="12"
+                                      Padding="8,6"
                                       MinWidth="86"
+                                      HorizontalContentAlignment="Center"
                                       VerticalContentAlignment="Center"
                                       ToolTip.Tip="Switch this composer between the main chat model and this chat's Director"/>
                         <TextBox Name="CompactInputTextBox"

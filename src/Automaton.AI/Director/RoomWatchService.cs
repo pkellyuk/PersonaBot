@@ -12,7 +12,7 @@ namespace Automaton.AI.Director;
 /// <param name="Noteworthy">True when the change is worth interrupting a person over.</param>
 /// <param name="Comment">What to say, when it is noteworthy. Empty otherwise.</param>
 /// <param name="State">What is now believed about the room.</param>
-public sealed record RoomObservation(bool Changed, bool Noteworthy, string Comment, string State);
+public sealed record RoomObservation(bool Changed, bool Noteworthy, string Comment, string State, string SceneCaption);
 
 /// <summary>
 /// Watches the room a Director client's camera is pointed at, and remembers what is in it.
@@ -365,7 +365,8 @@ public sealed class RoomWatchService
         instructions.AppendLine("  \"state\": \"one paragraph describing the room as it is in this photograph\",");
         instructions.AppendLine("  \"changed\": true or false,");
         instructions.AppendLine("  \"noteworthy\": true or false,");
-        instructions.AppendLine("  \"comment\": \"one short sentence, spoken to the person, or empty\"");
+        instructions.AppendLine("  \"comment\": \"one short sentence, spoken to the person, or empty\",");
+        instructions.AppendLine("  \"sceneCaption\": \"a concise 3-12 word sentence describing this photograph\"");
         instructions.AppendLine("}");
         instructions.AppendLine();
         instructions.AppendLine(
@@ -596,6 +597,7 @@ public sealed class RoomWatchService
 
             var state = ReadString(root, "state");
             var comment = ReadString(root, "comment");
+            var sceneCaption = NormalizeSceneCaption(ReadString(root, "sceneCaption"));
             var changed = ReadBoolean(root, "changed");
             var noteworthy = ReadBoolean(root, "noteworthy");
 
@@ -611,13 +613,60 @@ public sealed class RoomWatchService
                 changed,
                 noteworthy,
                 comment.Trim(),
-                string.IsNullOrWhiteSpace(state) ? previousState : state.Trim());
+                string.IsNullOrWhiteSpace(state) ? previousState : state.Trim(),
+                sceneCaption);
         }
         catch (JsonException ex)
         {
             AutomatonDebug.LogWarning($"RoomWatchService.Parse: {ex.Message}");
             return null;
         }
+    }
+
+    /// <summary>
+    /// Scene captions are drawn by a small ASCII atlas on the Windows client. Keep the
+    /// model's answer short and atlas-safe rather than letting a malformed response turn
+    /// the scene into a transcript.
+    /// </summary>
+    private static string NormalizeSceneCaption(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var caption = new StringBuilder(120);
+        var previousWasWhitespace = false;
+        foreach (var character in value.Trim())
+        {
+            if (char.IsWhiteSpace(character))
+            {
+                if (caption.Length > 0)
+                {
+                    previousWasWhitespace = true;
+                }
+                continue;
+            }
+
+            if (character < ' ' || character > '~')
+            {
+                continue;
+            }
+
+            if (previousWasWhitespace)
+            {
+                caption.Append(' ');
+                previousWasWhitespace = false;
+            }
+
+            caption.Append(character);
+            if (caption.Length == 120)
+            {
+                break;
+            }
+        }
+
+        return caption.ToString().Trim();
     }
 
     /// <summary>The first balanced JSON object in the text, ignoring braces inside strings.</summary>

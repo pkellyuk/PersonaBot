@@ -54,6 +54,23 @@ public class ChatSessionState
 
     public string ContextUsage { get; set; } = "Context: 0 tokens";
 
+    /// <summary>
+    /// True once the process that actually owns this conversation's context has reported its
+    /// own context figure. Turns that run over the protocol path keep their real messages in
+    /// the conversation service, not in <see cref="Context"/>, so recomputing the number here
+    /// would measure a stale shell - a fresh chat holds only the system prompt - and report a
+    /// fraction of the truth. Once the owner has spoken, its number stands.
+    /// </summary>
+    public bool ContextUsageFromHost { get; set; }
+
+    /// <summary>
+    /// The last context figure written to the log for this chat. The figure is recomputed on
+    /// every streaming batch, so without this a settled conversation repeats one identical
+    /// line thousands of times - 1,732 of them in the session that exposed the counting bug -
+    /// and buries the transitions that actually explain what happened.
+    /// </summary>
+    public string? LastLoggedContextUsage { get; set; }
+
     public CancellationTokenSource? GenerationCancellation { get; set; }
 
     public bool UserCancellationRequested { get; set; }

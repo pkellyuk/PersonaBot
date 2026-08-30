@@ -422,6 +422,7 @@ public partial class MainWindowViewModel
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 session.ContextUsage = envelope.ContextUsage;
+                session.ContextUsageFromHost = true;
                 if (ReferenceEquals(session, _currentChatSession))
                 {
                     ContextUsage = envelope.ContextUsage;
@@ -622,19 +623,33 @@ public partial class MainWindowViewModel
         if (!string.IsNullOrWhiteSpace(envelope.ContextUsage))
         {
             var session = _currentChatSession;
-            if (session != null &&
-                session.IsRemoteConversation &&
-                string.Equals(session.RemoteDevice?.DeviceId, envelope.SourceDeviceId, StringComparison.Ordinal) &&
-                string.Equals(GetConversationStateId(session), envelope.StateId, StringComparison.Ordinal))
+            // A remote conversation must match the device it lives on. A local one is served by
+            // this device's own conversation service or a headless host of ours, so the state id
+            // is what identifies it - requiring a RemoteDevice match here is what kept every
+            // local chat on the stale local estimate.
+            var deviceMatches = session != null && (!session.IsRemoteConversation ||
+                string.Equals(session.RemoteDevice?.DeviceId, envelope.SourceDeviceId, StringComparison.Ordinal));
+            var stateMatches = session != null &&
+                string.Equals(GetConversationStateId(session), envelope.StateId, StringComparison.Ordinal);
+            if (session != null && deviceMatches && stateMatches)
             {
                 Dispatcher.UIThread.Post(() =>
                 {
                     session.ContextUsage = envelope.ContextUsage;
+                    session.ContextUsageFromHost = true;
+                    AutomatonDebug.Log($"[ContextUsage] {session.Key}: accepted from conversation_updated envelope, {envelope.ContextUsage!.Replace(Environment.NewLine, " | ")}");
                     if (ReferenceEquals(session, _currentChatSession))
                     {
                         ContextUsage = envelope.ContextUsage;
                     }
                 });
+            }
+            else
+            {
+                // The silent version of this branch is what let a wrong figure sit on screen
+                // for a whole session: the envelope carried the right number, the guard threw
+                // it away, and nothing said so. Name what failed to match.
+                AutomatonDebug.LogWarning($"[ContextUsage] discarded envelope usage '{envelope.ContextUsage!.Replace(Environment.NewLine, " | ")}': session={(session == null ? "<none current>" : session.Key)}, deviceMatches={deviceMatches}, stateMatches={stateMatches}, envelopeStateId={envelope.StateId}, sessionStateId={(session == null ? "<none>" : GetConversationStateId(session))}, envelopeSourceDeviceId={envelope.SourceDeviceId}, sessionRemoteDeviceId={session?.RemoteDevice?.DeviceId ?? "<local>"}");
             }
         }
     }

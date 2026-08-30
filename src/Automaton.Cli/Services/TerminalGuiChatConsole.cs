@@ -8,6 +8,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using Automaton.Cli.Shell;
+using Automaton.Cli.Widgets;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Services;
 using Microsoft.Extensions.Logging;
@@ -36,12 +38,13 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private const int MaxPersistedInputHistoryEntries = 200;
     private const int CompactionDialogWidth = 48;
     private const int CompactionDialogHeight = 6;
+    private const int TreePaneWidth = 28;
+    private const int TreeRefreshIntervalMs = 5000;
     private const string DefaultCompactionStatusText = "Compaction in process.";
     private static readonly TimeSpan EscapeCancellationWindow = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan StreamUpdateInterval = TimeSpan.FromMilliseconds(33); // ~30fps
     private static readonly ColorScheme TextAreaScheme = CreateColorScheme(Color.White, Color.Black, Color.White, Color.Black);
     private static readonly ColorScheme TranscriptScheme = CreateColorScheme(Color.White, Color.Black, Color.White, Color.Black, Color.White, Color.Black);
-    private static readonly TAttribute TranscriptBackgroundAttribute = TAttribute.Make(Color.White, Color.Black);
 
     private readonly object _lock = new();
     private readonly Channel<string?> _inputChannel = Channel.CreateUnbounded<string?>();
@@ -79,16 +82,16 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private string _inputHistoryDraft = string.Empty;
 
     private Toplevel? _top;
-    private ResizableFrameView? _transcriptFrame;
-    private RoleAwareTranscriptView? _transcriptView;
+    private FrameView? _transcriptFrame;
+    private TranscriptView? _transcriptView;
     private ScrollBarView? _transcriptScrollBar;
-    private ComposerInputView? _inputField;
+    private ComposerView? _inputField;
     private FrameView? _inputFrame;
     private FrameView? _queueFrame;
     private View? _queueHost;
     private Button? _automationButton;
     private Button? _permissionButton;
-    private DraggableFrameView? _controlsFrame;
+    private FrameView? _controlsFrame;
     private Label? _busyLabel;
     private ProgressBar? _busyIndicator;
     private Label? _statusLabel;
@@ -101,7 +104,7 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private View? _compactionOverlay;
     private Dialog? _compactionDialog;
     private Label? _compactionDialogLabel;
-    private DraggableFrameView? _codeFrame;
+    private FrameView? _codeFrame;
     private TextView? _codeView;
     private View? _widgetHost;
     private Func<Task>? _automationToggleHandler;
@@ -109,13 +112,15 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private Func<Task>? _settingsHandler;
     private Func<Task>? _remoteSettingsHandler;
     private Func<Task>? _projectsHandler;
+    private TreePane? _treePane;
+    private View? _contentArea;
+    private Func<ProjectsTreeSelection, Task>? _projectsTreeHandler;
+    private Timer? _treeRefreshTimer;
 
     private readonly record struct ChatEntry(string Id, string Timestamp, string Role, string Text);
     private readonly record struct QueuedInputItem(string Id, string Text, DateTimeOffset CreatedAt);
     private readonly record struct AssistantCodeBlock(string Language, string Code);
     private readonly record struct TranscriptRoleStyle(string Prefix, TAttribute PrefixAttribute, TAttribute TextAttribute);
-    private readonly record struct TranscriptRenderEntry(string Role, string Prefix, string Text, TAttribute PrefixAttribute, TAttribute TextAttribute, string? ToggleId);
-    private readonly record struct WrappedTranscriptLine(string Prefix, string Text, TAttribute PrefixAttribute, TAttribute TextAttribute, string? ToggleId, bool ToggleOnClick);
 
     private sealed class RuntimeWidgetState
     {
@@ -133,1113 +138,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         public int EventCount { get; set; }
         public string? LastEvent { get; set; }
         public DateTimeOffset? LastEventAt { get; set; }
-    }
-
-    private sealed class RoleAwareTranscriptView : View
-    {
-        private static readonly TAttribute TranscriptSelectionAttribute = TAttribute.Make(Color.Black, Color.Gray);
-        private readonly record struct UnicodeTextElement(int Utf16Start, int Utf16Length, global::System.Rune Rune);
-
-        private List<TranscriptRenderEntry> _entries = [];
-        private List<WrappedTranscriptLine> _wrappedLines = [];
-        private int _wrappedWidth = -1;
-        private TranscriptSelectionPosition? _selectionAnchor;
-        private TranscriptSelectionPosition? _selectionHead;
-        private bool _isSelecting;
-
-        public int TopRow { get; set; }
-        public Func<string, bool>? ToggleEntryRequested { get; set; }
-
-        /// <summary>
-        /// Gets the total number of visible lines in the transcript (after wrapping).
-        /// </summary>
-        public int TotalLineCount
-        {
-            get
-            {
-                RewrapIfNeeded(force: false);
-                return _wrappedLines.Count;
-            }
-        }
-
-        private readonly record struct TranscriptSelectionPosition(int LineIndex, int Column);
-
-        public RoleAwareTranscriptView()
-        {
-            WantMousePositionReports = true;
-            WantContinuousButtonPressed = true;
-        }
-
-        public void SetEntries(IReadOnlyList<TranscriptRenderEntry> entries)
-        {
-            _entries = entries.ToList();
-            RewrapIfNeeded(force: true);
-            ClearSelection();
-            SetNeedsDisplay();
-        }
-
-        public void MoveToEnd()
-        {
-            RewrapIfNeeded(force: false);
-            TopRow = GetMaxTopRow();
-            SetNeedsDisplay();
-        }
-
-        public void SetTopRow(int topRow)
-        {
-            RewrapIfNeeded(force: false);
-            TopRow = Math.Clamp(topRow, 0, GetMaxTopRow());
-            SetNeedsDisplay();
-        }
-
-        public void ScrollLines(int delta)
-        {
-            SetTopRow(TopRow + delta);
-        }
-
-        public void ScrollPage(int direction)
-        {
-            var pageSize = Math.Max(Bounds.Height - 1, 1);
-            ScrollLines(direction * pageSize);
-        }
-
-        public bool IsScrolledToEnd()
-        {
-            RewrapIfNeeded(force: false);
-            return TopRow >= GetMaxTopRow();
-        }
-
-        public bool HasSelection
-        {
-            get
-            {
-                return TryGetNormalizedSelection(out _, out _);
-            }
-        }
-
-        public void CopySelection()
-        {
-            var selectedText = GetSelectedText();
-            if (!string.IsNullOrEmpty(selectedText))
-            {
-                Clipboard.TrySetClipboardData(selectedText);
-            }
-        }
-
-        public void CopyAll()
-        {
-            RewrapIfNeeded(force: false);
-            var transcriptText = string.Join(Environment.NewLine, _wrappedLines.Select(GetLineText));
-            if (!string.IsNullOrEmpty(transcriptText))
-            {
-                Clipboard.TrySetClipboardData(transcriptText);
-            }
-        }
-
-        public void SelectAll()
-        {
-            RewrapIfNeeded(force: false);
-            if (_wrappedLines.Count == 0)
-            {
-                return;
-            }
-
-            _selectionAnchor = new TranscriptSelectionPosition(0, 0);
-            _selectionHead = new TranscriptSelectionPosition(_wrappedLines.Count - 1, GetLineText(_wrappedLines[^1]).Length);
-            SetNeedsDisplay();
-        }
-
-        public void ClearSelection()
-        {
-            _selectionAnchor = null;
-            _selectionHead = null;
-            _isSelecting = false;
-            SetNeedsDisplay();
-        }
-
-        public override void Redraw(Rect bounds)
-        {
-            RewrapIfNeeded(force: false);
-            TopRow = Math.Clamp(TopRow, 0, Math.Max(_wrappedLines.Count - bounds.Height, 0));
-
-            Driver.SetAttribute(TranscriptBackgroundAttribute);
-            Clear();
-
-            for (var row = 0; row < bounds.Height; row++)
-            {
-                var lineIndex = TopRow + row;
-                if (lineIndex >= _wrappedLines.Count)
-                {
-                    continue;
-                }
-
-                var line = _wrappedLines[lineIndex];
-                Move(0, row);
-                DrawLine(line, lineIndex, bounds.Width);
-            }
-        }
-
-        public override bool MouseEvent(MouseEvent mouseEvent)
-        {
-            if ((mouseEvent.Flags & MouseFlags.WheeledUp) != 0)
-            {
-                ScrollLines(-3);
-                return true;
-            }
-
-            if ((mouseEvent.Flags & MouseFlags.WheeledDown) != 0)
-            {
-                ScrollLines(3);
-                return true;
-            }
-
-            if ((mouseEvent.Flags & (MouseFlags.Button2Clicked | MouseFlags.Button3Clicked)) != 0)
-            {
-                ShowContextMenu(mouseEvent.X, mouseEvent.Y);
-                return true;
-            }
-
-            if ((mouseEvent.Flags & MouseFlags.Button1Released) != 0)
-            {
-                if (_isSelecting)
-                {
-                    if (TryGetSelectionPosition(mouseEvent.X, mouseEvent.Y, out var releasedPosition))
-                    {
-                        _selectionHead = releasedPosition;
-                    }
-
-                    _isSelecting = false;
-                    SetNeedsDisplay();
-                    return true;
-                }
-
-                return base.MouseEvent(mouseEvent);
-            }
-
-            RewrapIfNeeded(force: false);
-
-            if (!TryGetSelectionPosition(mouseEvent.X, mouseEvent.Y, out var position))
-            {
-                return base.MouseEvent(mouseEvent);
-            }
-
-            if (_isSelecting && (mouseEvent.Flags & (MouseFlags.ReportMousePosition | MouseFlags.Button1Pressed)) != 0)
-            {
-                _selectionHead = position;
-                SetNeedsDisplay();
-                return true;
-            }
-
-            if ((mouseEvent.Flags & MouseFlags.Button1Pressed) != 0)
-            {
-                _selectionAnchor = position;
-                _selectionHead = position;
-                _isSelecting = true;
-                SetNeedsDisplay();
-                return true;
-            }
-
-            if ((mouseEvent.Flags & MouseFlags.Button1Clicked) == 0)
-            {
-                return base.MouseEvent(mouseEvent);
-            }
-
-            _isSelecting = false;
-            _selectionHead = position;
-
-            if (!TryGetNormalizedSelection(out var selectionStart, out var selectionEnd))
-            {
-                if (TryToggleRollup(position))
-                {
-                    return true;
-                }
-
-                ClearSelection();
-                return true;
-            }
-
-            if (selectionStart.Equals(selectionEnd))
-            {
-                if (TryToggleRollup(position))
-                {
-                    return true;
-                }
-
-                ClearSelection();
-                return true;
-            }
-
-            SetNeedsDisplay();
-            return true;
-        }
-
-        private void RewrapIfNeeded(bool force)
-        {
-            var width = Math.Max(Bounds.Width, 1);
-            if (!force && width == _wrappedWidth)
-            {
-                return;
-            }
-
-            _wrappedWidth = width;
-            _wrappedLines = WrapEntries(_entries, width);
-            TopRow = Math.Clamp(TopRow, 0, GetMaxTopRow());
-        }
-
-        private int GetMaxTopRow()
-        {
-            return Math.Max(_wrappedLines.Count - Math.Max(Bounds.Height, 1), 0);
-        }
-
-        private void DrawLine(WrappedTranscriptLine line, int lineIndex, int width)
-        {
-            var fullText = GetLineText(line);
-            if (fullText.Length == 0)
-            {
-                return;
-            }
-
-            var availableWidth = Math.Max(width, 0);
-            if (availableWidth <= 0)
-            {
-                return;
-            }
-
-            var prefixLength = line.Prefix.Length;
-            var selection = GetSelectionColumns(lineIndex, fullText.Length);
-            var column = 0;
-            foreach (var element in EnumerateUnicodeTextElements(fullText))
-            {
-                if (column >= availableWidth)
-                {
-                    break;
-                }
-
-                var attribute = element.Utf16Start < prefixLength
-                    ? line.PrefixAttribute
-                    : line.TextAttribute;
-
-                if (selection.HasValue && element.Utf16Start >= selection.Value.Start && element.Utf16Start < selection.Value.End)
-                {
-                    attribute = TranscriptSelectionAttribute;
-                }
-
-                Driver.SetAttribute(attribute);
-                Driver.AddRune(element.Rune);
-                column++;
-            }
-        }
-
-        private (int Start, int End)? GetSelectionColumns(int lineIndex, int visibleLength)
-        {
-            if (!TryGetNormalizedSelection(out var start, out var end))
-            {
-                return null;
-            }
-
-            if (lineIndex < start.LineIndex || lineIndex > end.LineIndex)
-            {
-                return null;
-            }
-
-            var selectionStart = lineIndex == start.LineIndex ? start.Column : 0;
-            var selectionEnd = lineIndex == end.LineIndex ? end.Column : visibleLength;
-            selectionStart = Math.Clamp(selectionStart, 0, visibleLength);
-            selectionEnd = Math.Clamp(selectionEnd, 0, visibleLength);
-            return selectionEnd > selectionStart ? (selectionStart, selectionEnd) : null;
-        }
-
-        private bool TryGetSelectionPosition(int x, int y, out TranscriptSelectionPosition position)
-        {
-            var lineIndex = TopRow + y;
-            if (lineIndex < 0 || lineIndex >= _wrappedLines.Count)
-            {
-                position = default;
-                return false;
-            }
-
-            var column = Math.Clamp(x, 0, GetLineText(_wrappedLines[lineIndex]).Length);
-            position = new TranscriptSelectionPosition(lineIndex, column);
-            return true;
-        }
-
-        private bool TryGetNormalizedSelection(out TranscriptSelectionPosition start, out TranscriptSelectionPosition end)
-        {
-            if (!_selectionAnchor.HasValue || !_selectionHead.HasValue)
-            {
-                start = default;
-                end = default;
-                return false;
-            }
-
-            start = _selectionAnchor.Value;
-            end = _selectionHead.Value;
-            if (CompareSelectionPositions(start, end) > 0)
-            {
-                (start, end) = (end, start);
-            }
-
-            return CompareSelectionPositions(start, end) != 0;
-        }
-
-        private static int CompareSelectionPositions(TranscriptSelectionPosition left, TranscriptSelectionPosition right)
-        {
-            var lineComparison = left.LineIndex.CompareTo(right.LineIndex);
-            return lineComparison != 0
-                ? lineComparison
-                : left.Column.CompareTo(right.Column);
-        }
-
-        private string GetSelectedText()
-        {
-            if (!TryGetNormalizedSelection(out var start, out var end))
-            {
-                return string.Empty;
-            }
-
-            var builder = new StringBuilder();
-            for (var lineIndex = start.LineIndex; lineIndex <= end.LineIndex; lineIndex++)
-            {
-                var lineText = GetLineText(_wrappedLines[lineIndex]);
-                var sliceStart = lineIndex == start.LineIndex ? start.Column : 0;
-                var sliceEnd = lineIndex == end.LineIndex ? end.Column : lineText.Length;
-                sliceStart = Math.Clamp(sliceStart, 0, lineText.Length);
-                sliceEnd = Math.Clamp(sliceEnd, sliceStart, lineText.Length);
-
-                if (lineIndex > start.LineIndex)
-                {
-                    builder.AppendLine();
-                }
-
-                if (sliceEnd > sliceStart)
-                {
-                    builder.Append(lineText[sliceStart..sliceEnd]);
-                }
-            }
-
-            return builder.ToString();
-        }
-
-        private bool TryToggleRollup(TranscriptSelectionPosition position)
-        {
-            if (position.LineIndex < 0 || position.LineIndex >= _wrappedLines.Count)
-            {
-                return false;
-            }
-
-            var line = _wrappedLines[position.LineIndex];
-            if (!line.ToggleOnClick || string.IsNullOrWhiteSpace(line.ToggleId))
-            {
-                return false;
-            }
-
-            return ToggleEntryRequested?.Invoke(line.ToggleId) == true;
-        }
-
-        private void ShowContextMenu(int x, int y)
-        {
-            var position = GetScreenPoint(x, y);
-            var menu = new ContextMenu(position.X, position.Y, new MenuBarItem(new[]
-            {
-                new MenuItem("_Copy", string.Empty, CopySelection, () => HasSelection),
-                new MenuItem("Copy _All", string.Empty, CopyAll),
-                new MenuItem("Select _All", string.Empty, SelectAll),
-                new MenuItem("C_lear Selection", string.Empty, ClearSelection, () => HasSelection)
-            }))
-            {
-                MouseFlags = MouseFlags.Button2Clicked | MouseFlags.Button3Clicked
-            };
-
-            menu.Show();
-        }
-
-        private Point GetScreenPoint(int x, int y)
-        {
-            var screenX = x;
-            var screenY = y;
-
-            View? current = this;
-            while (current != null)
-            {
-                screenX += current.Frame.X;
-                screenY += current.Frame.Y;
-                current = current.SuperView;
-            }
-
-            return new Point(screenX, screenY);
-        }
-
-        private static string GetLineText(WrappedTranscriptLine line)
-        {
-            return string.Concat(line.Prefix, line.Text);
-        }
-
-        private static List<WrappedTranscriptLine> WrapEntries(IReadOnlyList<TranscriptRenderEntry> entries, int width)
-        {
-            var wrappedLines = new List<WrappedTranscriptLine>();
-            string? previousRole = null;
-            foreach (var entry in entries)
-            {
-                if (previousRole != null && !string.Equals(previousRole, entry.Role, StringComparison.Ordinal))
-                {
-                    wrappedLines.Add(new WrappedTranscriptLine(string.Empty, string.Empty, TranscriptBackgroundAttribute, TranscriptBackgroundAttribute, null, false));
-                }
-
-                wrappedLines.AddRange(WrapEntry(entry, width));
-                previousRole = entry.Role;
-            }
-
-            return wrappedLines;
-        }
-
-        private static IEnumerable<WrappedTranscriptLine> WrapEntry(TranscriptRenderEntry entry, int width)
-        {
-            var prefix = entry.Prefix ?? string.Empty;
-            var continuationPrefix = new string(' ', prefix.Length);
-            var remaining = entry.Text ?? string.Empty;
-            var isFirstLine = true;
-
-            if (remaining.Length == 0)
-            {
-                yield return new WrappedTranscriptLine(prefix, string.Empty, entry.PrefixAttribute, entry.TextAttribute, entry.ToggleId, true);
-                yield break;
-            }
-
-            while (remaining.Length > 0)
-            {
-                var currentPrefix = isFirstLine ? prefix : continuationPrefix;
-                var availableWidth = Math.Max(1, width - currentPrefix.Length);
-                var takeLength = GetWrapLength(remaining, availableWidth);
-                var segment = remaining[..takeLength].TrimEnd();
-                if (segment.Length == 0)
-                {
-                    segment = remaining[..Math.Min(remaining.Length, availableWidth)];
-                    takeLength = segment.Length;
-                }
-
-                yield return new WrappedTranscriptLine(
-                    currentPrefix,
-                    segment,
-                    entry.PrefixAttribute,
-                    entry.TextAttribute,
-                    isFirstLine ? entry.ToggleId : null,
-                    isFirstLine && entry.ToggleId != null);
-
-                remaining = remaining[takeLength..].TrimStart();
-                isFirstLine = false;
-            }
-        }
-
-        private static int GetWrapLength(string text, int maxWidth)
-        {
-            if (maxWidth <= 0 || string.IsNullOrEmpty(text))
-            {
-                return 0;
-            }
-
-            var consumedColumns = 0;
-            var lastBreakStart = -1;
-            var endIndex = 0;
-
-            foreach (var element in EnumerateUnicodeTextElements(text))
-            {
-                if (consumedColumns == maxWidth)
-                {
-                    break;
-                }
-
-                if (element.Rune.Value == ' ')
-                {
-                    lastBreakStart = element.Utf16Start;
-                }
-
-                consumedColumns++;
-                endIndex = element.Utf16Start + element.Utf16Length;
-            }
-
-            if (endIndex >= text.Length)
-            {
-                return text.Length;
-            }
-
-            return lastBreakStart > 0 ? lastBreakStart : endIndex;
-        }
-
-        private static IEnumerable<UnicodeTextElement> EnumerateUnicodeTextElements(string text)
-        {
-            if (string.IsNullOrEmpty(text))
-            {
-                yield break;
-            }
-
-            var utf16Index = 0;
-            foreach (var rune in text.EnumerateRunes())
-            {
-                yield return new UnicodeTextElement(utf16Index, rune.Utf16SequenceLength, new global::System.Rune((uint)rune.Value));
-                utf16Index += rune.Utf16SequenceLength;
-            }
-        }
-    }
-
-    private sealed class ComposerInputView : View
-    {
-        private static readonly TAttribute InputBackgroundAttribute = TAttribute.Make(Color.White, Color.Black);
-        private static readonly TAttribute InputSelectionAttribute = TAttribute.Make(Color.Black, Color.Gray);
-
-        private readonly record struct WrappedComposerLine(int StartIndex, int Length);
-
-        private string _text = string.Empty;
-        private List<WrappedComposerLine> _wrappedLines = [new WrappedComposerLine(0, 0)];
-        private int _wrappedWidth = -1;
-        private int _cursorRow;
-        private int _cursorColumn;
-        private int _topRow;
-        private int _preferredColumn = -1;
-        private int? _selectionAnchor;
-        private int? _selectionHead;
-
-        public event Action? TextChanged;
-
-        public Action<int, int>? ContextMenuRequested { get; set; }
-
-        public CursorVisibility DesiredCursorVisibility { get; set; } = CursorVisibility.Default;
-
-        public ContextMenu? ContextMenu { get; set; }
-
-        public ComposerInputView()
-        {
-            CanFocus = true;
-            WantMousePositionReports = true;
-            WantContinuousButtonPressed = true;
-        }
-
-        public new string Text
-        {
-            get => _text;
-            set => SetText(value ?? string.Empty, moveCursorToEnd: false);
-        }
-
-        public Point CursorPosition
-        {
-            get => new(_cursorColumn, _cursorRow);
-            set
-            {
-                RewrapIfNeeded(force: false);
-                _cursorRow = Math.Clamp(value.Y, 0, _wrappedLines.Count - 1);
-                _cursorColumn = Math.Clamp(value.X, 0, _wrappedLines[_cursorRow].Length);
-                _preferredColumn = -1;
-                EnsureCursorVisible();
-                SetNeedsDisplay();
-            }
-        }
-
-        public int WrappedLineCount
-        {
-            get
-            {
-                RewrapIfNeeded(force: false);
-                return _wrappedLines.Count;
-            }
-        }
-
-        public int SelectedStart => TryGetSelectionRange(out var start, out _) ? start : GetCursorIndex();
-
-        public int SelectedLength => TryGetSelectionRange(out var start, out var end) ? end - start : 0;
-
-        public void SetText(string text, bool moveCursorToEnd)
-        {
-            var normalized = NormalizeText(text);
-            var nextCursorIndex = moveCursorToEnd ? normalized.Length : Math.Min(GetCursorIndex(), normalized.Length);
-            _text = normalized;
-            RewrapIfNeeded(force: true);
-            ClearAllSelection();
-            SetCursorIndex(nextCursorIndex);
-            RaiseTextChanged();
-        }
-
-        public void ReplaceSelection(string replacementText)
-        {
-            RewrapIfNeeded(force: false);
-            var normalizedReplacement = NormalizeText(replacementText);
-            var (start, end) = GetSelectionOrCursorRange();
-            var updatedText = string.Concat(
-                _text[..start],
-                normalizedReplacement,
-                _text[end..]);
-
-            ApplyTextChange(updatedText, start + normalizedReplacement.Length);
-        }
-
-        public void DeleteBackward()
-        {
-            RewrapIfNeeded(force: false);
-            if (TryGetSelectionRange(out var start, out var end))
-            {
-                ApplyTextChange(string.Concat(_text[..start], _text[end..]), start);
-                return;
-            }
-
-            var cursorIndex = GetCursorIndex();
-            if (cursorIndex <= 0)
-            {
-                return;
-            }
-
-            ApplyTextChange(string.Concat(_text[..(cursorIndex - 1)], _text[cursorIndex..]), cursorIndex - 1);
-        }
-
-        public void DeleteForward()
-        {
-            RewrapIfNeeded(force: false);
-            if (TryGetSelectionRange(out var start, out var end))
-            {
-                ApplyTextChange(string.Concat(_text[..start], _text[end..]), start);
-                return;
-            }
-
-            var cursorIndex = GetCursorIndex();
-            if (cursorIndex >= _text.Length)
-            {
-                return;
-            }
-
-            ApplyTextChange(string.Concat(_text[..cursorIndex], _text[(cursorIndex + 1)..]), cursorIndex);
-        }
-
-        public void MoveCursorLeft()
-        {
-            RewrapIfNeeded(force: false);
-            if (TryGetSelectionRange(out var start, out _))
-            {
-                ClearAllSelection();
-                SetCursorIndex(start);
-                return;
-            }
-
-            if (_cursorColumn > 0)
-            {
-                _cursorColumn--;
-            }
-            else if (_cursorRow > 0)
-            {
-                _cursorRow--;
-                _cursorColumn = _wrappedLines[_cursorRow].Length;
-            }
-
-            _preferredColumn = -1;
-            EnsureCursorVisible();
-            SetNeedsDisplay();
-        }
-
-        public void MoveCursorRight()
-        {
-            RewrapIfNeeded(force: false);
-            if (TryGetSelectionRange(out _, out var end))
-            {
-                ClearAllSelection();
-                SetCursorIndex(end);
-                return;
-            }
-
-            var currentLine = _wrappedLines[_cursorRow];
-            if (_cursorColumn < currentLine.Length)
-            {
-                _cursorColumn++;
-            }
-            else if (_cursorRow + 1 < _wrappedLines.Count)
-            {
-                _cursorRow++;
-                _cursorColumn = 0;
-            }
-
-            _preferredColumn = -1;
-            EnsureCursorVisible();
-            SetNeedsDisplay();
-        }
-
-        public void MoveCursorUp()
-        {
-            RewrapIfNeeded(force: false);
-            if (_cursorRow <= 0)
-            {
-                return;
-            }
-
-            if (_preferredColumn < 0)
-            {
-                _preferredColumn = _cursorColumn;
-            }
-
-            _cursorRow--;
-            _cursorColumn = Math.Min(_preferredColumn, _wrappedLines[_cursorRow].Length);
-            EnsureCursorVisible();
-            SetNeedsDisplay();
-        }
-
-        public void MoveCursorDown()
-        {
-            RewrapIfNeeded(force: false);
-            if (_cursorRow >= _wrappedLines.Count - 1)
-            {
-                return;
-            }
-
-            if (_preferredColumn < 0)
-            {
-                _preferredColumn = _cursorColumn;
-            }
-
-            _cursorRow++;
-            _cursorColumn = Math.Min(_preferredColumn, _wrappedLines[_cursorRow].Length);
-            EnsureCursorVisible();
-            SetNeedsDisplay();
-        }
-
-        public void MoveCursorHome()
-        {
-            RewrapIfNeeded(force: false);
-            _cursorColumn = 0;
-            _preferredColumn = -1;
-            EnsureCursorVisible();
-            SetNeedsDisplay();
-        }
-
-        public void MoveCursorEnd()
-        {
-            RewrapIfNeeded(force: false);
-            _cursorColumn = _wrappedLines[_cursorRow].Length;
-            _preferredColumn = -1;
-            EnsureCursorVisible();
-            SetNeedsDisplay();
-        }
-
-        public void SetCursorIndex(int absoluteIndex)
-        {
-            RewrapIfNeeded(force: false);
-
-            var index = Math.Clamp(absoluteIndex, 0, _text.Length);
-            var targetRow = 0;
-            for (var row = 0; row < _wrappedLines.Count; row++)
-            {
-                if (_wrappedLines[row].StartIndex > index)
-                {
-                    break;
-                }
-
-                targetRow = row;
-            }
-
-            if (targetRow + 1 < _wrappedLines.Count && _wrappedLines[targetRow + 1].StartIndex == index)
-            {
-                _cursorRow = targetRow + 1;
-                _cursorColumn = 0;
-            }
-            else
-            {
-                _cursorRow = targetRow;
-                _cursorColumn = Math.Clamp(index - _wrappedLines[targetRow].StartIndex, 0, _wrappedLines[targetRow].Length);
-            }
-
-            _preferredColumn = -1;
-            EnsureCursorVisible();
-            SetNeedsDisplay();
-        }
-
-        public int GetCursorIndex()
-        {
-            RewrapIfNeeded(force: false);
-            var line = _wrappedLines[Math.Clamp(_cursorRow, 0, _wrappedLines.Count - 1)];
-            return Math.Clamp(line.StartIndex + Math.Min(_cursorColumn, line.Length), 0, _text.Length);
-        }
-
-        public void SelectAll()
-        {
-            RewrapIfNeeded(force: false);
-            _selectionAnchor = 0;
-            _selectionHead = _text.Length;
-            SetNeedsDisplay();
-        }
-
-        public void ClearAllSelection()
-        {
-            RewrapIfNeeded(force: false);
-            _selectionAnchor = null;
-            _selectionHead = null;
-            SetNeedsDisplay();
-        }
-
-        public string GetSelectedText()
-        {
-            RewrapIfNeeded(force: false);
-            return TryGetSelectionRange(out var start, out var end)
-                ? _text[start..end]
-                : string.Empty;
-        }
-
-        public override void Redraw(Rect bounds)
-        {
-            RewrapIfNeeded(force: false);
-            Driver.SetAttribute(InputBackgroundAttribute);
-            Clear();
-
-            var hasSelection = TryGetSelectionRange(out var selectionStart, out var selectionEnd);
-
-            for (var row = 0; row < bounds.Height; row++)
-            {
-                var lineIndex = _topRow + row;
-                if (lineIndex >= _wrappedLines.Count)
-                {
-                    continue;
-                }
-
-                var wrappedLine = _wrappedLines[lineIndex];
-                var lineText = wrappedLine.Length == 0
-                    ? string.Empty
-                    : _text.Substring(wrappedLine.StartIndex, wrappedLine.Length);
-
-                Move(0, row);
-                for (var column = 0; column < Math.Min(lineText.Length, bounds.Width); column++)
-                {
-                    var textIndex = wrappedLine.StartIndex + column;
-                    var attribute = hasSelection && textIndex >= selectionStart && textIndex < selectionEnd
-                        ? InputSelectionAttribute
-                        : InputBackgroundAttribute;
-
-                    Driver.SetAttribute(attribute);
-                    Driver.AddStr(lineText[column].ToString());
-                }
-            }
-        }
-
-        public override void PositionCursor()
-        {
-            TuiApplication.Driver?.SetCursorVisibility(DesiredCursorVisibility);
-
-            if (DesiredCursorVisibility == CursorVisibility.Invisible)
-            {
-                return;
-            }
-
-            RewrapIfNeeded(force: false);
-            EnsureCursorVisible();
-            Move(Math.Clamp(_cursorColumn, 0, Math.Max(Bounds.Width - 1, 0)), Math.Clamp(_cursorRow - _topRow, 0, Math.Max(Bounds.Height - 1, 0)));
-            TuiApplication.Driver?.EnsureCursorVisibility();
-        }
-
-        public override bool MouseEvent(MouseEvent mouseEvent)
-        {
-            RewrapIfNeeded(force: false);
-
-            if ((mouseEvent.Flags & MouseFlags.WheeledUp) != 0)
-            {
-                Scroll(-1);
-                return true;
-            }
-
-            if ((mouseEvent.Flags & MouseFlags.WheeledDown) != 0)
-            {
-                Scroll(1);
-                return true;
-            }
-
-            if ((mouseEvent.Flags & (MouseFlags.Button2Pressed | MouseFlags.Button2Released | MouseFlags.Button2Clicked | MouseFlags.Button3Pressed | MouseFlags.Button3Released | MouseFlags.Button3Clicked)) != 0)
-            {
-                ContextMenuRequested?.Invoke(mouseEvent.X, mouseEvent.Y);
-                return true;
-            }
-
-            if ((mouseEvent.Flags & (MouseFlags.Button1Pressed | MouseFlags.Button1Clicked)) != 0)
-            {
-                SetFocus();
-                ClearAllSelection();
-                SetCursorFromScreenPosition(mouseEvent.X, mouseEvent.Y);
-                return true;
-            }
-
-            return base.MouseEvent(mouseEvent);
-        }
-
-        private void ApplyTextChange(string text, int cursorIndex)
-        {
-            _text = NormalizeText(text);
-            RewrapIfNeeded(force: true);
-            ClearAllSelection();
-            SetCursorIndex(cursorIndex);
-            RaiseTextChanged();
-        }
-
-        private void RaiseTextChanged()
-        {
-            TextChanged?.Invoke();
-            SetNeedsDisplay();
-        }
-
-        private (int Start, int End) GetSelectionOrCursorRange()
-        {
-            if (TryGetSelectionRange(out var start, out var end))
-            {
-                return (start, end);
-            }
-
-            var cursorIndex = GetCursorIndex();
-            return (cursorIndex, cursorIndex);
-        }
-
-        private bool TryGetSelectionRange(out int start, out int end)
-        {
-            if (!_selectionAnchor.HasValue || !_selectionHead.HasValue || _selectionAnchor.Value == _selectionHead.Value)
-            {
-                start = 0;
-                end = 0;
-                return false;
-            }
-
-            start = Math.Min(_selectionAnchor.Value, _selectionHead.Value);
-            end = Math.Max(_selectionAnchor.Value, _selectionHead.Value);
-            return true;
-        }
-
-        private void RewrapIfNeeded(bool force)
-        {
-            var width = Math.Max(Bounds.Width, 1);
-            if (!force && width == _wrappedWidth)
-            {
-                return;
-            }
-
-            var cursorIndex = GetCursorIndexUnsafe();
-            _wrappedWidth = width;
-            BuildWrappedLines(width);
-            SetCursorIndexUnsafe(cursorIndex);
-            EnsureCursorVisible();
-        }
-
-        private void BuildWrappedLines(int width)
-        {
-            _wrappedLines.Clear();
-
-            if (_text.Length == 0)
-            {
-                _wrappedLines.Add(new WrappedComposerLine(0, 0));
-                return;
-            }
-
-            var lineStart = 0;
-            var column = 0;
-            for (var index = 0; index < _text.Length; index++)
-            {
-                var character = _text[index];
-                if (character == '\n')
-                {
-                    _wrappedLines.Add(new WrappedComposerLine(lineStart, index - lineStart));
-                    lineStart = index + 1;
-                    column = 0;
-
-                    if (lineStart == _text.Length)
-                    {
-                        _wrappedLines.Add(new WrappedComposerLine(lineStart, 0));
-                    }
-
-                    continue;
-                }
-
-                if (column == width)
-                {
-                    _wrappedLines.Add(new WrappedComposerLine(lineStart, index - lineStart));
-                    lineStart = index;
-                    column = 0;
-                }
-
-                column++;
-            }
-
-            if (_wrappedLines.Count == 0 || _wrappedLines[^1].StartIndex != lineStart)
-            {
-                _wrappedLines.Add(new WrappedComposerLine(lineStart, _text.Length - lineStart));
-            }
-        }
-
-        private void EnsureCursorVisible()
-        {
-            var height = Math.Max(Bounds.Height, 1);
-            _topRow = Math.Clamp(_topRow, 0, GetMaxTopRow(height));
-
-            if (_cursorRow < _topRow)
-            {
-                _topRow = _cursorRow;
-            }
-            else if (_cursorRow >= _topRow + height)
-            {
-                _topRow = _cursorRow - height + 1;
-            }
-        }
-
-        private int GetMaxTopRow(int height)
-        {
-            return Math.Max(_wrappedLines.Count - Math.Max(height, 1), 0);
-        }
-
-        private void Scroll(int delta)
-        {
-            var height = Math.Max(Bounds.Height, 1);
-            _topRow = Math.Clamp(_topRow + delta, 0, GetMaxTopRow(height));
-            SetNeedsDisplay();
-        }
-
-        private void SetCursorFromScreenPosition(int x, int y)
-        {
-            RewrapIfNeeded(force: false);
-            var lineIndex = Math.Clamp(_topRow + y, 0, _wrappedLines.Count - 1);
-            _cursorRow = lineIndex;
-            _cursorColumn = Math.Clamp(x, 0, _wrappedLines[lineIndex].Length);
-            _preferredColumn = -1;
-            EnsureCursorVisible();
-            SetNeedsDisplay();
-        }
-
-        private int GetCursorIndexUnsafe()
-        {
-            if (_wrappedLines.Count == 0)
-            {
-                return 0;
-            }
-
-            var line = _wrappedLines[Math.Clamp(_cursorRow, 0, _wrappedLines.Count - 1)];
-            return Math.Clamp(line.StartIndex + Math.Min(_cursorColumn, line.Length), 0, _text.Length);
-        }
-
-        private void SetCursorIndexUnsafe(int absoluteIndex)
-        {
-            var index = Math.Clamp(absoluteIndex, 0, _text.Length);
-            var targetRow = 0;
-            for (var row = 0; row < _wrappedLines.Count; row++)
-            {
-                if (_wrappedLines[row].StartIndex > index)
-                {
-                    break;
-                }
-
-                targetRow = row;
-            }
-
-            if (targetRow + 1 < _wrappedLines.Count && _wrappedLines[targetRow + 1].StartIndex == index)
-            {
-                _cursorRow = targetRow + 1;
-                _cursorColumn = 0;
-            }
-            else
-            {
-                _cursorRow = targetRow;
-                _cursorColumn = Math.Clamp(index - _wrappedLines[targetRow].StartIndex, 0, _wrappedLines[targetRow].Length);
-            }
-        }
-
-        private static string NormalizeText(string text)
-        {
-            return text
-                .Replace("\r\n", "\n", StringComparison.Ordinal)
-                .Replace('\r', '\n');
-        }
     }
 
     private sealed class BlockingOverlayView : View
@@ -1599,6 +497,56 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         _projectsHandler = handler;
     }
 
+    /// <summary>
+    /// Registers the handler invoked when a node is activated in the persistent
+    /// left-hand tree pane (thread, remote device, or "+ New Thread").
+    /// </summary>
+    public void SetProjectsTreeHandler(Func<ProjectsTreeSelection, Task> handler)
+    {
+        AutomatonDebug.Log("[TREE] SetProjectsTreeHandler: entry");
+
+        if (handler == null)
+        {
+            AutomatonDebug.LogError("[TREE] SetProjectsTreeHandler: handler is null, ignoring");
+            return;
+        }
+
+        _projectsTreeHandler = handler;
+        AutomatonDebug.Log("[TREE] SetProjectsTreeHandler: exit, handler registered");
+    }
+
+    /// <summary>
+    /// Supplies the tree pane with the remote/topology services it needs to show
+    /// remote sessions and discovered devices, then performs an initial refresh.
+    /// </summary>
+    public void AttachTreeServices(
+        Core.Services.RemoteSessionService? remoteSessionService,
+        Core.Services.DeviceTopologyService? deviceTopologyService)
+    {
+        AutomatonDebug.Log($"[TREE] AttachTreeServices: entry, remoteSessions={remoteSessionService != null}, topology={deviceTopologyService != null}");
+
+        if (_treePane == null)
+        {
+            AutomatonDebug.Log("[TREE] AttachTreeServices: tree pane not built yet, nothing to attach");
+            return;
+        }
+
+        TuiApplication.MainLoop.Invoke(() =>
+        {
+            try
+            {
+                _treePane.AttachData(remoteSessionService, deviceTopologyService);
+                AutomatonDebug.Log("[TREE] AttachTreeServices: tree data attached and refreshed");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[TREE] AttachTreeServices: refresh failed: {ex.Message}");
+            }
+        });
+
+        AutomatonDebug.Log("[TREE] AttachTreeServices: exit");
+    }
+
     public async Task<RemoteSettingsDialogResult> ShowRemoteSettingsAsync(
         Automaton.Core.Models.ConnectionConfig config,
         CancellationToken cancellationToken = default)
@@ -1866,6 +814,8 @@ internal sealed class TerminalGuiChatConsole : IDisposable
 
         StopBusyPulse();
         _disposed = true;
+        _treeRefreshTimer?.Dispose();
+        _treeRefreshTimer = null;
         _inputChannel.Writer.TryComplete();
         GC.SuppressFinalize(this);
     }
@@ -1889,6 +839,25 @@ internal sealed class TerminalGuiChatConsole : IDisposable
             ColorScheme = Colors.Menu
         };
 
+        _contentArea = new View
+        {
+            X = TreePaneWidth,
+            Y = 1,
+            Width = Dim.Fill(),
+            Height = Dim.Fill(InputFrameHeight),
+            CanFocus = false
+        };
+
+        _treePane = new TreePane
+        {
+            X = 0,
+            Y = 1,
+            Width = Dim.Sized(TreePaneWidth),
+            Height = Dim.Fill(InputFrameHeight),
+            CanFocus = true
+        };
+        _treePane.NodeActivated += OnProjectsTreeActivated;
+
         _permissionButton = new Button(GetPermissionButtonText())
         {
             X = 1,
@@ -1909,25 +878,25 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         _automationButton.Clicked += ToggleAutomationMode;
         _automationButton.KeyPress += OnNonInputKeyPress;
 
-        _controlsFrame = new DraggableFrameView("Controls")
+        _controlsFrame = new FrameView("Controls")
         {
             X = Pos.Percent(TranscriptPercent),
-            Y = 1,
+            Y = 0,
             Width = Dim.Fill(),
             Height = ControlsFrameHeight,
             ColorScheme = Colors.Base
         };
 
-        _transcriptFrame = new ResizableFrameView("Chat")
+        _transcriptFrame = new FrameView("Chat")
         {
             X = 0,
-            Y = 1,
+            Y = 0,
             Width = Dim.Percent(TranscriptPercent),
-            Height = Dim.Fill(5),
+            Height = Dim.Fill(),
             ColorScheme = Colors.Base
         };
 
-        _transcriptView = new RoleAwareTranscriptView
+        _transcriptView = new TranscriptView
         {
             X = 0,
             Y = 1,
@@ -1958,12 +927,12 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         };
         _transcriptFrame.Add(_transcriptScrollBar);
 
-        _codeFrame = new DraggableFrameView("Code")
+        _codeFrame = new FrameView("Code")
         {
             X = Pos.Percent(65),
-            Y = 1,
+            Y = 0,
             Width = Dim.Fill(),
-            Height = Dim.Fill(InputFrameHeight),
+            Height = Dim.Fill(),
             ColorScheme = Colors.Base,
             Visible = false
         };
@@ -1986,9 +955,9 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         _widgetHost = new View
         {
             X = Pos.Percent(65),
-            Y = 1,
+            Y = 0,
             Width = Dim.Fill(),
-            Height = Dim.Fill(InputFrameHeight),
+            Height = Dim.Fill(),
             ColorScheme = TranscriptScheme,
             CanFocus = false,
             Visible = false
@@ -2046,7 +1015,7 @@ internal sealed class TerminalGuiChatConsole : IDisposable
             Visible = false
         };
 
-        _inputField = new ComposerInputView
+        _inputField = new ComposerView
         {
             X = 1,
             Y = 1,
@@ -2161,7 +1130,10 @@ internal sealed class TerminalGuiChatConsole : IDisposable
 
         _controlsFrame.Add(_permissionButton, _automationButton, _pageUpButton, _compressionButton, _pageDownButton, _settingsButton, _projectsButton);
         _inputFrame.Add(_busyLabel, _busyIndicator, _inputField);
-        _top.Add(_statusLabel, _transcriptFrame, _controlsFrame, _codeFrame, _widgetHost, _queueFrame, _inputFrame, _compactionOverlay, _compactionDialog);
+        _contentArea.Add(_transcriptFrame, _controlsFrame, _codeFrame, _widgetHost);
+        _top.Add(_statusLabel, _treePane, _contentArea, _queueFrame, _inputFrame, _compactionOverlay, _compactionDialog);
+
+        _treeRefreshTimer = new Timer(OnTreeRefreshTick, null, TreeRefreshIntervalMs, TreeRefreshIntervalMs);
 
         UpdateInputFieldHeight();
         UpdateSidePaneLayoutUnsafe(false);
@@ -2238,6 +1210,76 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         }
 
         _ = Task.Run(_projectsHandler);
+    }
+
+    /// <summary>
+    /// Handles activation of a node in the persistent tree pane. Runs the
+    /// registered handler off the UI thread so the switch cannot deadlock the
+    /// main loop.
+    /// </summary>
+    private void OnProjectsTreeActivated(ProjectsTreeSelection selection)
+    {
+        AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: entry");
+
+        if (selection == null)
+        {
+            AutomatonDebug.LogError("[TREE] OnProjectsTreeActivated: selection is null, discarding");
+            return;
+        }
+
+        if (_projectsTreeHandler == null)
+        {
+            AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: no handler registered, discarding activation");
+            return;
+        }
+
+        AutomatonDebug.Log($"[TREE] OnProjectsTreeActivated: project={selection.ProjectId}, thread={selection.ThreadId}, device={selection.RemoteDeviceId}, newThread={selection.IsCreateNewThread}, topLevel={selection.TopLevelAction}");
+
+        var handler = _projectsTreeHandler;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await handler(selection);
+                AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: handler completed");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[TREE] OnProjectsTreeActivated: handler failed: {ex.Message}");
+            }
+        });
+
+        AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: exit");
+    }
+
+    /// <summary>
+    /// Periodic tree refresh so newly created threads and device
+    /// connect/disconnect events show up without a manual refresh.
+    /// </summary>
+    private void OnTreeRefreshTick(object? state)
+    {
+        if (_treePane == null)
+        {
+            return;
+        }
+
+        if (_disposed || !_initialized)
+        {
+            AutomatonDebug.Log("[TREE] OnTreeRefreshTick: console disposed or not initialized, skipping refresh");
+            return;
+        }
+
+        TuiApplication.MainLoop.Invoke(() =>
+        {
+            try
+            {
+                _treePane.Refresh();
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[TREE] OnTreeRefreshTick: refresh failed: {ex.Message}");
+            }
+        });
     }
 
     private void OnInputKeyPress(View.KeyEventEventArgs args)
@@ -2704,12 +1746,11 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         var bottomReservedHeight = GetBottomReservedHeightUnsafe();
         var hasSidePane = hasCode || hasWidgets;
         var sidePaneTop = Pos.Bottom(_controlsFrame);
-        var sidePaneBottomReservedHeight = bottomReservedHeight + ControlsFrameHeight;
 
         _transcriptView.Width = Dim.Percent(TranscriptPercent);
         _transcriptView.Height = Dim.Fill(bottomReservedHeight);
         _controlsFrame.X = Pos.Percent(TranscriptPercent);
-        _controlsFrame.Y = 1;
+        _controlsFrame.Y = 0;
         _controlsFrame.Width = Dim.Fill();
         _controlsFrame.Height = ControlsFrameHeight;
         _codeFrame.Visible = hasCode;
@@ -2729,26 +1770,26 @@ internal sealed class TerminalGuiChatConsole : IDisposable
             _codeFrame.X = Pos.Percent(TranscriptPercent);
             _codeFrame.Y = sidePaneTop;
             _codeFrame.Width = Dim.Fill();
-            _codeFrame.Height = Dim.Fill(sidePaneBottomReservedHeight + 1);
+            _codeFrame.Height = Dim.Fill();
 
             _widgetHost.X = Pos.Percent(TranscriptPercent);
             _widgetHost.Y = Pos.Bottom(_codeFrame);
             _widgetHost.Width = Dim.Fill();
-            _widgetHost.Height = Dim.Fill(bottomReservedHeight);
+            _widgetHost.Height = Dim.Fill();
         }
         else if (hasCode)
         {
             _codeFrame.X = Pos.Percent(TranscriptPercent);
             _codeFrame.Y = sidePaneTop;
             _codeFrame.Width = Dim.Fill();
-            _codeFrame.Height = Dim.Fill(sidePaneBottomReservedHeight);
+            _codeFrame.Height = Dim.Fill();
         }
         else
         {
             _widgetHost.X = Pos.Percent(TranscriptPercent);
             _widgetHost.Y = sidePaneTop;
             _widgetHost.Width = Dim.Fill();
-            _widgetHost.Height = Dim.Fill(sidePaneBottomReservedHeight);
+            _widgetHost.Height = Dim.Fill();
         }
 
         _top?.SetNeedsDisplay();
@@ -3436,7 +2477,7 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         return true;
     }
 
-    private static bool TryHandleTranscriptClipboardShortcut(View.KeyEventEventArgs args, RoleAwareTranscriptView transcriptView)
+    private static bool TryHandleTranscriptClipboardShortcut(View.KeyEventEventArgs args, TranscriptView transcriptView)
     {
         if (!args.KeyEvent.IsCtrl)
         {
@@ -4264,353 +3305,5 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         }
 
         TuiApplication.MainLoop?.Invoke(action);
-    }
-
-    /// <summary>
-    /// A FrameView that can be dragged by the user by clicking and moving the mouse on its title bar.
-    /// </summary>
-    private sealed class DraggableFrameView : FrameView
-    {
-        private bool _isDragging;
-        private int _dragStartX;
-        private int _dragStartY;
-        private int _originalX;
-        private int _originalY;
-        private int _originalWidth;
-        private int _originalHeight;
-
-        public DraggableFrameView(string title) : base(title)
-        {
-            CanFocus = false;
-        }
-
-        public DraggableFrameView(string title, int x, int y, int width, int height) : base(title)
-        {
-            X = x;
-            Y = y;
-            Width = width;
-            Height = height;
-            CanFocus = false;
-        }
-
-        public override bool MouseEvent(MouseEvent mouseEvent)
-        {
-            if (mouseEvent.Flags == MouseFlags.Button1Pressed)
-            {
-                // Check if clicking on the title bar (first row)
-                if (mouseEvent.Y == 0 && mouseEvent.X >= 1 && mouseEvent.X < Bounds.Width - 1)
-                {
-                    // Start dragging
-                    _isDragging = true;
-                    _dragStartX = mouseEvent.X;
-                    _dragStartY = mouseEvent.Y;
-
-                    // Capture initial position
-                    _originalX = Frame.X;
-                    _originalY = Frame.Y;
-                    _originalWidth = Frame.Width;
-                    _originalHeight = Frame.Height;
-
-                    // Switch to absolute positioning for dragging
-                    if (LayoutStyle == LayoutStyle.Computed)
-                    {
-                        // We'll handle this in the first drag move event
-                    }
-
-                    // Bring to front when starting drag
-                    SuperView?.BringSubviewToFront(this);
-
-                    TuiApplication.GrabMouse(this);
-                    return true;
-                }
-            }
-            else if (_isDragging && (mouseEvent.Flags & MouseFlags.Button1Pressed) != 0)
-            {
-                // Dragging in progress - calculate delta
-                int deltaX = mouseEvent.X - _dragStartX;
-                int deltaY = mouseEvent.Y - _dragStartY;
-
-                // Switch to absolute positioning if needed
-                if (LayoutStyle == LayoutStyle.Computed)
-                {
-                    LayoutStyle = LayoutStyle.Absolute;
-                    X = _originalX;
-                    Y = _originalY;
-                    Width = _originalWidth;
-                    Height = _originalHeight;
-                }
-
-                // Update position
-                int newX = _originalX + deltaX;
-                int newY = _originalY + deltaY;
-
-                // Ensure we stay within bounds
-                var top = SuperView;
-                if (top != null)
-                {
-                    newX = Math.Max(0, Math.Min(newX, top.Bounds.Width - 10));
-                    newY = Math.Max(1, Math.Min(newY, top.Bounds.Height - 2));
-                }
-
-                X = newX;
-                Y = newY;
-
-                SetNeedsDisplay();
-                return true;
-            }
-            else if (mouseEvent.Flags == MouseFlags.Button1Released && _isDragging)
-            {
-                // End dragging
-                _isDragging = false;
-                TuiApplication.UngrabMouse();
-                return true;
-            }
-
-            return base.MouseEvent(mouseEvent);
-        }
-    }
-
-    /// <summary>
-    /// A FrameView that can be dragged and resized by the user, similar to a Dialog.
-    /// </summary>
-    private sealed class ResizableFrameView : FrameView
-    {
-        private enum DragMode { None, Move, ResizeLeft, ResizeRight, ResizeTop, ResizeBottom, ResizeTopLeft, ResizeTopRight, ResizeBottomLeft, ResizeBottomRight }
-        
-        private DragMode _dragMode = DragMode.None;
-        private int _dragStartX;
-        private int _dragStartY;
-        private int _originalX;
-        private int _originalY;
-        private int _originalWidth;
-        private int _originalHeight;
-        
-        private const int ResizeBorder = 2;
-
-        public ResizableFrameView(string title) : base(title)
-        {
-            CanFocus = false;
-        }
-
-        public ResizableFrameView(string title, int x, int y, int width, int height) : base(title)
-        {
-            X = x;
-            Y = y;
-            Width = width;
-            Height = height;
-            CanFocus = false;
-        }
-
-        public override bool MouseEvent(MouseEvent mouseEvent)
-        {
-            // Determine which region was clicked
-            var region = GetClickRegion(mouseEvent.X, mouseEvent.Y);
-            
-            if (mouseEvent.Flags == MouseFlags.Button1Pressed)
-            {
-                if (region == Region.Title)
-                {
-                    // Start moving
-                    _dragMode = DragMode.Move;
-                    _dragStartX = mouseEvent.X;
-                    _dragStartY = mouseEvent.Y;
-                    CaptureInitialPosition();
-                    SuperView?.BringSubviewToFront(this);
-                    TuiApplication.GrabMouse(this);
-                    return true;
-                }
-                else if (region != Region.Content)
-                {
-                    // Start resizing
-                    _dragMode = GetResizeDragMode(region);
-                    _dragStartX = mouseEvent.X;
-                    _dragStartY = mouseEvent.Y;
-                    CaptureInitialPosition();
-                    SuperView?.BringSubviewToFront(this);
-                    TuiApplication.GrabMouse(this);
-                    return true;
-                }
-            }
-            else if (_dragMode != DragMode.None && (mouseEvent.Flags & MouseFlags.Button1Pressed) != 0)
-            {
-                // Dragging or resizing in progress
-                PerformDrag(mouseEvent.X, mouseEvent.Y);
-                return true;
-            }
-            else if (mouseEvent.Flags == MouseFlags.Button1Released && _dragMode != DragMode.None)
-            {
-                // End drag
-                _dragMode = DragMode.None;
-                TuiApplication.UngrabMouse();
-                return true;
-            }
-            else if (mouseEvent.Flags == MouseFlags.Button1Clicked && region == Region.Content)
-            {
-                // Let base handle content clicks
-                return base.MouseEvent(mouseEvent);
-            }
-            else if (region != Region.None)
-            {
-                // Update cursor based on region
-                return true;
-            }
-
-            return base.MouseEvent(mouseEvent);
-        }
-
-        private void CaptureInitialPosition()
-        {
-            _originalX = Frame.X;
-            _originalY = Frame.Y;
-            _originalWidth = Frame.Width;
-            _originalHeight = Frame.Height;
-            
-            // Convert to absolute positioning
-            if (LayoutStyle == LayoutStyle.Computed)
-            {
-                LayoutStyle = LayoutStyle.Absolute;
-            }
-        }
-
-        private Region GetClickRegion(int x, int y)
-        {
-            if (y == 0 && x >= 1 && x < Bounds.Width - 1)
-            {
-                return Region.Title;
-            }
-            
-            if (y < 0 || y >= Bounds.Height || x < 0 || x >= Bounds.Width)
-            {
-                return Region.None;
-            }
-            
-            bool leftBorder = x < ResizeBorder;
-            bool rightBorder = x >= Bounds.Width - ResizeBorder;
-            bool topBorder = y < ResizeBorder;
-            bool bottomBorder = y >= Bounds.Height - ResizeBorder;
-            
-            if (leftBorder && topBorder) return Region.TopLeft;
-            if (rightBorder && topBorder) return Region.TopRight;
-            if (leftBorder && bottomBorder) return Region.BottomLeft;
-            if (rightBorder && bottomBorder) return Region.BottomRight;
-            if (leftBorder) return Region.Left;
-            if (rightBorder) return Region.Right;
-            if (topBorder) return Region.Top;
-            if (bottomBorder) return Region.Bottom;
-            
-            return Region.Content;
-        }
-
-        private DragMode GetResizeDragMode(Region region)
-        {
-            return region switch
-            {
-                Region.Left => DragMode.ResizeLeft,
-                Region.Right => DragMode.ResizeRight,
-                Region.Top => DragMode.ResizeTop,
-                Region.Bottom => DragMode.ResizeBottom,
-                Region.TopLeft => DragMode.ResizeTopLeft,
-                Region.TopRight => DragMode.ResizeTopRight,
-                Region.BottomLeft => DragMode.ResizeBottomLeft,
-                Region.BottomRight => DragMode.ResizeBottomRight,
-                _ => DragMode.None
-            };
-        }
-
-        private void PerformDrag(int x, int y)
-        {
-            var deltaX = x - _dragStartX;
-            var deltaY = y - _dragStartY;
-            var top = SuperView;
-            var minWidth = 15;
-            var minHeight = 3;
-            var maxWidth = top?.Bounds.Width - 2 ?? 200;
-            var maxHeight = top?.Bounds.Height - 2 ?? 100;
-
-            switch (_dragMode)
-            {
-                case DragMode.Move:
-                    {
-                        var newX = Math.Clamp(_originalX + deltaX, 0, maxWidth - 10);
-                        var newY = Math.Clamp(_originalY + deltaY, 1, maxHeight - 2);
-                        X = newX;
-                        Y = newY;
-                        break;
-                    }
-                case DragMode.ResizeLeft:
-                    {
-                        var newWidth = Math.Clamp(_originalWidth - deltaX, minWidth, maxWidth);
-                        var newX = _originalX + (_originalWidth - newWidth);
-                        X = newX;
-                        Width = newWidth;
-                        break;
-                    }
-                case DragMode.ResizeRight:
-                    {
-                        var newWidth = Math.Clamp(_originalWidth + deltaX, minWidth, maxWidth);
-                        Width = newWidth;
-                        break;
-                    }
-                case DragMode.ResizeTop:
-                    {
-                        var newHeight = Math.Clamp(_originalHeight - deltaY, minHeight, maxHeight);
-                        var newY = _originalY + (_originalHeight - newHeight);
-                        Y = newY;
-                        Height = newHeight;
-                        break;
-                    }
-                case DragMode.ResizeBottom:
-                    {
-                        var newHeight = Math.Clamp(_originalHeight + deltaY, minHeight, maxHeight);
-                        Height = newHeight;
-                        break;
-                    }
-                case DragMode.ResizeTopLeft:
-                    {
-                        var newWidth = Math.Clamp(_originalWidth - deltaX, minWidth, maxWidth);
-                        var newX = _originalX + (_originalWidth - newWidth);
-                        var newHeight = Math.Clamp(_originalHeight - deltaY, minHeight, maxHeight);
-                        var newY = _originalY + (_originalHeight - newHeight);
-                        X = newX;
-                        Y = newY;
-                        Width = newWidth;
-                        Height = newHeight;
-                        break;
-                    }
-                case DragMode.ResizeTopRight:
-                    {
-                        var newWidth = Math.Clamp(_originalWidth + deltaX, minWidth, maxWidth);
-                        var newHeight = Math.Clamp(_originalHeight - deltaY, minHeight, maxHeight);
-                        var newY = _originalY + (_originalHeight - newHeight);
-                        Y = newY;
-                        Width = newWidth;
-                        Height = newHeight;
-                        break;
-                    }
-                case DragMode.ResizeBottomLeft:
-                    {
-                        var newWidth = Math.Clamp(_originalWidth - deltaX, minWidth, maxWidth);
-                        var newX = _originalX + (_originalWidth - newWidth);
-                        var newHeight = Math.Clamp(_originalHeight + deltaY, minHeight, maxHeight);
-                        X = newX;
-                        Width = newWidth;
-                        Height = newHeight;
-                        break;
-                    }
-                case DragMode.ResizeBottomRight:
-                    {
-                        var newWidth = Math.Clamp(_originalWidth + deltaX, minWidth, maxWidth);
-                        var newHeight = Math.Clamp(_originalHeight + deltaY, minHeight, maxHeight);
-                        Width = newWidth;
-                        Height = newHeight;
-                        break;
-                    }
-            }
-
-            SetNeedsDisplay();
-            top?.SetNeedsDisplay();
-        }
-
-        private enum Region { None, Title, Content, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
     }
 }

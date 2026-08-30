@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Automaton.AI.Services;
 using Automaton.AI.Interfaces;
+using Automaton.Cli.Shell;
 
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
@@ -369,6 +370,15 @@ public class Application
         {
             await OpenProjectsDialogAsync(chatConsole, context, aiProvider);
         });
+
+        // The persistent left-hand tree pane activates nodes directly; route them
+        // through the same switch logic the modal projects dialog uses.
+        chatConsole.SetProjectsTreeHandler(async selection =>
+        {
+            await ApplyProjectsSelectionAsync(chatConsole, context, aiProvider, selection);
+        });
+
+        chatConsole.AttachTreeServices(_remoteSessionService, _deviceTopologyService);
 
         while (true)
         {
@@ -1522,34 +1532,84 @@ public class Application
             return;
         }
 
-        // Handle remote session selection
-        if (!string.IsNullOrEmpty(result.RemoteDeviceId))
+        await ApplyProjectsSelectionAsync(chatConsole, context, aiProvider, new ProjectsTreeSelection
         {
-            await SwitchToRemoteSessionAsync(chatConsole, context, result.RemoteDeviceId, result.RemoteDeviceName);
+            ProjectId = result.ProjectId,
+            ThreadId = result.ThreadId,
+            StateFilePath = result.StateFilePath,
+            RemoteDeviceId = result.RemoteDeviceId,
+            RemoteDeviceName = result.RemoteDeviceName,
+            IsCreateNewThread = result.IsCreateNewThread
+        });
+    }
+
+    /// <summary>
+    /// Applies a project/thread/device selection, whether it came from the modal
+    /// projects dialog or from the persistent tree pane.
+    /// </summary>
+    private async Task ApplyProjectsSelectionAsync(
+        TerminalGuiChatConsole chatConsole,
+        ToolContext context,
+        IAIProvider aiProvider,
+        ProjectsTreeSelection selection)
+    {
+        AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: entry");
+
+        if (chatConsole == null)
+        {
+            AutomatonDebug.LogError("[TREE] ApplyProjectsSelectionAsync: chatConsole is null, aborting");
             return;
         }
 
-        // Handle local thread selection
-        if (result.IsCreateNewThread)
+        if (selection == null)
         {
-            // Create a new thread in the project
+            AutomatonDebug.LogError("[TREE] ApplyProjectsSelectionAsync: selection is null, aborting");
+            return;
+        }
+
+        // Handle remote session selection
+        if (!string.IsNullOrEmpty(selection.RemoteDeviceId))
+        {
+            AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: switching to remote device {selection.RemoteDeviceId}");
+            await SwitchToRemoteSessionAsync(chatConsole, context, selection.RemoteDeviceId, selection.RemoteDeviceName);
+            AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, remote session switched");
+            return;
+        }
+
+        // Handle local thread creation
+        if (selection.IsCreateNewThread)
+        {
+            if (string.IsNullOrEmpty(selection.ProjectId))
+            {
+                AutomatonDebug.LogError("[TREE] ApplyProjectsSelectionAsync: create-new-thread with no project id, aborting");
+                return;
+            }
+
             var newThreadId = Guid.NewGuid().ToString();
-            var stateDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".automaton", "conversations", result.ProjectId!);
+            var stateDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".automaton", "conversations", selection.ProjectId);
             Directory.CreateDirectory(stateDir);
-            var stateFilePath = Path.Combine(stateDir, $"{newThreadId}.json");
+            var newStateFilePath = Path.Combine(stateDir, $"{newThreadId}.json");
             var now = DateTime.UtcNow;
 
-            // Save the new thread to the database
-            ConfigDatabase.Instance.SaveThread(newThreadId, result.ProjectId!, "New Chat", stateFilePath, false, now, now);
+            ConfigDatabase.Instance.SaveThread(newThreadId, selection.ProjectId, "New Chat", newStateFilePath, false, now, now);
+            AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: created thread {newThreadId} in project {selection.ProjectId}");
 
             chatConsole.AddSystemMessage($"Created new thread: {newThreadId}");
-            await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, result.ProjectId!, newThreadId, stateFilePath);
+            await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, selection.ProjectId, newThreadId, newStateFilePath);
+            AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, new thread opened");
+            return;
         }
-        else if (!string.IsNullOrEmpty(result.StateFilePath) && !string.IsNullOrEmpty(result.ThreadId))
+
+        // Handle existing local thread selection
+        if (string.IsNullOrEmpty(selection.StateFilePath) || string.IsNullOrEmpty(selection.ThreadId) || string.IsNullOrEmpty(selection.ProjectId))
         {
-            // Perform a full context switch for local thread selection
-            await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, result.ProjectId!, result.ThreadId!, result.StateFilePath);
+            AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: discarding selection, project={selection.ProjectId}, thread={selection.ThreadId}, state={selection.StateFilePath}");
+            return;
         }
+
+        AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: switching to local thread {selection.ThreadId}");
+        await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, selection.ProjectId, selection.ThreadId, selection.StateFilePath);
+        AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, local thread switched");
     }
 
     /// <summary>

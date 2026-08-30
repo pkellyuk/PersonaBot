@@ -14,6 +14,17 @@
              x:Name="MainViewControl"
              x:DataType="vm:MainWindowViewModel">
 
+    <!-- Desktop diagnostics and web-shell actions stay available in the shared
+         ChatView, but are suppressed only by the Android host. -->
+    <UserControl.Styles>
+        <Style Selector="Button.androidChatDiagnosticAction">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="ToggleButton.androidChatDiagnosticAction">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+    </UserControl.Styles>
+
     <Design.DataContext>
         <vm:MainWindowViewModel/>
     </Design.DataContext>
@@ -277,7 +288,11 @@
                                         IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static converters:StringEqualsChatConverter.Instance}}">
                             <ContentControl.ContentTemplate>
                                 <DataTemplate DataType="vm:MainWindowViewModel">
-                                    <views:ChatView x:Name="ChatViewControl" Loaded="OnChatViewLoaded" UseCompactComposer="True"/>
+                                    <views:ChatView x:Name="ChatViewControl" Loaded="OnChatViewLoaded"
+                                                    UseCompactComposer="True"
+                                                    ChatDirectorPanelWidth="NaN"
+                                                    ChatDirectorPanelMargin="8,76,8,8"
+                                                    ChatDirectorPanelHorizontalAlignment="Stretch"/>
                                 </DataTemplate>
                             </ContentControl.ContentTemplate>
                         </ContentControl>
@@ -297,7 +312,11 @@
                                         IsVisible="{Binding SelectedMenuItem.ViewType, Converter={x:Static local:ViewTypeToStringConverter.Instance}, ConverterParameter=RemoteConversation}">
                             <ContentControl.ContentTemplate>
                                 <DataTemplate DataType="vm:MainWindowViewModel">
-                                    <views:ChatView x:Name="RemoteChatViewControl" Loaded="OnChatViewLoaded" UseCompactComposer="True"/>
+                                    <views:ChatView x:Name="RemoteChatViewControl" Loaded="OnChatViewLoaded"
+                                                    UseCompactComposer="True"
+                                                    ChatDirectorPanelWidth="NaN"
+                                                    ChatDirectorPanelMargin="8,76,8,8"
+                                                    ChatDirectorPanelHorizontalAlignment="Stretch"/>
                                 </DataTemplate>
                             </ContentControl.ContentTemplate>
                         </ContentControl>

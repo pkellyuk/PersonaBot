@@ -4,6 +4,8 @@ using Avalonia.Controls.Platform;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -26,9 +28,27 @@ public partial class ChatView : UserControl
     public static readonly StyledProperty<bool> UseCompactComposerProperty =
         AvaloniaProperty.Register<ChatView, bool>(nameof(UseCompactComposer));
 
+    public static readonly StyledProperty<bool> IsCompactComposerOptionsOpenProperty =
+        AvaloniaProperty.Register<ChatView, bool>(nameof(IsCompactComposerOptionsOpen));
+
+    public static readonly StyledProperty<double> ChatDirectorPanelWidthProperty =
+        AvaloniaProperty.Register<ChatView, double>(nameof(ChatDirectorPanelWidth), 370);
+
+    public static readonly StyledProperty<Thickness> ChatDirectorPanelMarginProperty =
+        AvaloniaProperty.Register<ChatView, Thickness>(nameof(ChatDirectorPanelMargin), new Thickness(0, 76, 18, 0));
+
+    public static readonly StyledProperty<HorizontalAlignment> ChatDirectorPanelHorizontalAlignmentProperty =
+        AvaloniaProperty.Register<ChatView, HorizontalAlignment>(nameof(ChatDirectorPanelHorizontalAlignment), HorizontalAlignment.Right);
+
     private IInputPane? _inputPane;
     private bool _isRestoringScrollPosition;
     private long _lastSendButtonPointerPressTick;
+    private readonly TranslateTransform _chatDirectorBubbleTranslateTransform = new();
+    private Point _chatDirectorBubbleDragStart;
+    private double _chatDirectorBubbleStartX;
+    private double _chatDirectorBubbleStartY;
+    private bool _isDraggingChatDirectorBubble;
+    private IPointer? _chatDirectorBubblePointer;
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
 
     public bool UseCompactComposer
@@ -37,9 +57,64 @@ public partial class ChatView : UserControl
         set => SetValue(UseCompactComposerProperty, value);
     }
 
+    /// <summary>
+    /// Keeps the phone composer short by default. The secondary chat-mode controls
+    /// are revealed from the compact action row when the user needs them.
+    /// </summary>
+    public bool IsCompactComposerOptionsOpen
+    {
+        get => GetValue(IsCompactComposerOptionsOpenProperty);
+        set => SetValue(IsCompactComposerOptionsOpenProperty, value);
+    }
+
+    public double ChatDirectorPanelWidth
+    {
+        get => GetValue(ChatDirectorPanelWidthProperty);
+        set => SetValue(ChatDirectorPanelWidthProperty, value);
+    }
+
+    public Thickness ChatDirectorPanelMargin
+    {
+        get => GetValue(ChatDirectorPanelMarginProperty);
+        set => SetValue(ChatDirectorPanelMarginProperty, value);
+    }
+
+    public HorizontalAlignment ChatDirectorPanelHorizontalAlignment
+    {
+        get => GetValue(ChatDirectorPanelHorizontalAlignmentProperty);
+        set => SetValue(ChatDirectorPanelHorizontalAlignmentProperty, value);
+    }
+
+    static ChatView()
+    {
+        UseCompactComposerProperty.Changed.AddClassHandler<ChatView>((control, _) => control.UpdateChatDirectorPanelLayout());
+    }
+
     public ChatView()
     {
         InitializeComponent();
+        UpdateChatDirectorPanelLayout();
+        ChatDirectorBubble.RenderTransform = _chatDirectorBubbleTranslateTransform;
+        ChatDirectorBubble.AddHandler(
+            InputElement.PointerPressedEvent,
+            OnChatDirectorBubblePointerPressed,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        ChatDirectorBubble.AddHandler(
+            InputElement.PointerMovedEvent,
+            OnChatDirectorBubblePointerMoved,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        ChatDirectorBubble.AddHandler(
+            InputElement.PointerReleasedEvent,
+            OnChatDirectorBubblePointerReleased,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        ChatDirectorBubble.AddHandler(
+            InputElement.PointerCaptureLostEvent,
+            OnChatDirectorBubblePointerCaptureLost,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
 
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnChatDragOver);
@@ -63,6 +138,97 @@ public partial class ChatView : UserControl
         AttachedToVisualTree += OnAttachedToVisualTree;
         DetachedFromVisualTree += OnDetachedFromVisualTree;
         DataContextChanged += OnDataContextChanged;
+    }
+
+    private void UpdateChatDirectorPanelLayout()
+    {
+        if (UseCompactComposer)
+        {
+            // The desktop drawer is 370 dp wide. On a 320 dp handset that begins
+            // off-screen, so the whole Director surface must become a bounded sheet.
+            ChatDirectorPanelWidth = double.NaN;
+            ChatDirectorPanelMargin = new Thickness(8, 76, 8, 8);
+            ChatDirectorPanelHorizontalAlignment = HorizontalAlignment.Stretch;
+            return;
+        }
+
+        ChatDirectorPanelWidth = 370;
+        ChatDirectorPanelMargin = new Thickness(0, 76, 18, 0);
+        ChatDirectorPanelHorizontalAlignment = HorizontalAlignment.Right;
+    }
+
+    // The Director trigger is a compact-only, draggable affordance. The desktop
+    // keeps its fixed drawer trigger, and an open Director panel replaces the
+    // trigger entirely, so there is no drag behaviour in the expanded state.
+    private void OnChatDirectorBubblePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!UseCompactComposer || ViewModel?.IsChatDirectorPanelOpen == true)
+        {
+            return;
+        }
+
+        _chatDirectorBubbleDragStart = e.GetPosition(this);
+        _chatDirectorBubbleStartX = _chatDirectorBubbleTranslateTransform.X;
+        _chatDirectorBubbleStartY = _chatDirectorBubbleTranslateTransform.Y;
+        _isDraggingChatDirectorBubble = false;
+        _chatDirectorBubblePointer = e.Pointer;
+    }
+
+    private void OnChatDirectorBubblePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!UseCompactComposer || ViewModel?.IsChatDirectorPanelOpen == true ||
+            !ReferenceEquals(e.Pointer, _chatDirectorBubblePointer))
+        {
+            return;
+        }
+
+        var current = e.GetPosition(this);
+        var deltaX = current.X - _chatDirectorBubbleDragStart.X;
+        var deltaY = current.Y - _chatDirectorBubbleDragStart.Y;
+
+        if (!_isDraggingChatDirectorBubble && Math.Abs(deltaX) < 12 && Math.Abs(deltaY) < 12)
+        {
+            return;
+        }
+
+        _isDraggingChatDirectorBubble = true;
+        var minX = -ChatDirectorBubble.Bounds.X;
+        var maxX = Math.Max(minX, Bounds.Width - ChatDirectorBubble.Bounds.X - ChatDirectorBubble.Bounds.Width);
+        var minY = -ChatDirectorBubble.Bounds.Y;
+        var maxY = Math.Max(minY, Bounds.Height - ChatDirectorBubble.Bounds.Y - ChatDirectorBubble.Bounds.Height);
+        _chatDirectorBubbleTranslateTransform.X = Math.Clamp(_chatDirectorBubbleStartX + deltaX, minX, maxX);
+        _chatDirectorBubbleTranslateTransform.Y = Math.Clamp(_chatDirectorBubbleStartY + deltaY, minY, maxY);
+        e.Handled = true;
+    }
+
+    private void OnChatDirectorBubblePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Pointer, _chatDirectorBubblePointer))
+        {
+            return;
+        }
+
+        if (_isDraggingChatDirectorBubble)
+        {
+            e.Handled = true;
+        }
+        else
+        {
+            // The Android button may retain the touch capture while it is being
+            // dragged. Execute a genuine tap here so opening the panel stays
+            // reliable after adding the drag affordance.
+            ViewModel?.ToggleChatDirectorVoiceCommand.Execute(null);
+            e.Handled = true;
+        }
+
+        _isDraggingChatDirectorBubble = false;
+        _chatDirectorBubblePointer = null;
+    }
+
+    private void OnChatDirectorBubblePointerCaptureLost(object? sender, PointerEventArgs e)
+    {
+        _isDraggingChatDirectorBubble = false;
+        _chatDirectorBubblePointer = null;
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -687,6 +853,12 @@ public partial class ChatView : UserControl
 
     private void OnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
     {
+        // The Android host supplies UseCompactComposer from its parent XAML. That
+        // value is guaranteed to be settled once this control is attached, which
+        // keeps the Director sheet in sync even when the host applies it after
+        // construction.
+        UpdateChatDirectorPanelLayout();
+
         Console.WriteLine("[ChatView] OnAttachedToVisualTree");
 
         var vm = ViewModel;

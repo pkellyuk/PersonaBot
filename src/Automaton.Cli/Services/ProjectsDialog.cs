@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using Automaton.Cli.Shell;
 using Automaton.Core.Services;
 using Terminal.Gui;
 using Terminal.Gui.Trees;
@@ -11,9 +12,9 @@ namespace Automaton.Cli.Services;
 internal sealed class ProjectsDialog
 {
     private Dialog? _dialog;
-    private TreeView<ProjectsTreeNode>? _treeView;
-    private List<ProjectsTreeNode> _rootNodes = [];
-    private Dictionary<string, ProjectsTreeNode> _nodeByKey = new(StringComparer.OrdinalIgnoreCase);
+    private TreeView<ProjectsTreeItem>? _treeView;
+    private List<ProjectsTreeItem> _rootNodes = [];
+    private Dictionary<string, ProjectsTreeItem> _nodeByKey = new(StringComparer.OrdinalIgnoreCase);
 
     private string? _selectedStateFilePath;
     private string? _selectedProjectId;
@@ -22,6 +23,9 @@ internal sealed class ProjectsDialog
     private string? _selectedRemoteDeviceName;
     private bool _selectedIsCreateNewThread;
     private bool _closed;
+
+    private readonly RemoteSessionService? _remoteSessionService;
+    private readonly DeviceTopologyService? _deviceTopologyService;
 
     public ProjectsDialog()
     {
@@ -32,9 +36,6 @@ internal sealed class ProjectsDialog
         _remoteSessionService = remoteSessionService;
         _deviceTopologyService = deviceTopologyService;
     }
-
-    private readonly RemoteSessionService? _remoteSessionService;
-    private readonly DeviceTopologyService? _deviceTopologyService;
 
     public ProjectsDialogResult Show()
     {
@@ -74,11 +75,11 @@ internal sealed class ProjectsDialog
             Width = Dim.Fill(1)
         };
 
-        var treeBuilder = new DelegateTreeBuilder<ProjectsTreeNode>(
+        var treeBuilder = new DelegateTreeBuilder<ProjectsTreeItem>(
             node => node.Children,
             node => node.Children.Count > 0);
 
-        _treeView = new TreeView<ProjectsTreeNode>(treeBuilder)
+        _treeView = new TreeView<ProjectsTreeItem>(treeBuilder)
         {
             X = 1,
             Y = 1,
@@ -163,203 +164,25 @@ internal sealed class ProjectsDialog
 
     private void BuildTreeData()
     {
-        _rootNodes = [];
-        _nodeByKey = new Dictionary<string, ProjectsTreeNode>(StringComparer.OrdinalIgnoreCase);
+        _nodeByKey = new Dictionary<string, ProjectsTreeItem>(StringComparer.OrdinalIgnoreCase);
+        _rootNodes = ShellTreeModel.Build(_remoteSessionService, _deviceTopologyService);
 
-        try
+        foreach (var node in _rootNodes)
         {
-            BuildProjectsRoot();
-            BuildRemoteSessionsRoot();
-            BuildDiscoveredDevicesRoot();
-        }
-        catch (Exception ex)
-        {
-            AutomatonDebug.LogError($"[ProjectsDialog] Error building tree: {ex.Message}");
-            AddRoot(new ProjectsTreeNode(
-                key: "error",
-                displayName: $"Error: {ex.Message}",
-                nodeType: ProjectsTreeNodeType.Info));
-        }
-
-        if (_rootNodes.Count == 0)
-        {
-            AddRoot(new ProjectsTreeNode(
-                key: "empty",
-                displayName: "No projects or remote devices found",
-                nodeType: ProjectsTreeNodeType.Info));
+            IndexNode(node);
         }
     }
 
-    private void BuildProjectsRoot()
+    private void IndexNode(ProjectsTreeItem node)
     {
-        var db = ConfigDatabase.Instance;
-        var projectRows = db.GetAllProjects();
-        if (projectRows.Count == 0)
+        _nodeByKey[node.Key] = node;
+        foreach (var child in node.Children)
         {
-            return;
-        }
-
-        var projectsRoot = AddRoot(new ProjectsTreeNode(
-            key: "group:projects",
-            displayName: "Projects",
-            nodeType: ProjectsTreeNodeType.Group,
-            expandByDefault: true));
-
-        foreach (var row in projectRows)
-        {
-            var projectId = row["Id"] as string;
-            var projectName = row["Name"] as string;
-            var projectPath = row["Path"] as string;
-
-            // Skip projects without a valid ID
-            if (string.IsNullOrWhiteSpace(projectId))
-            {
-                continue;
-            }
-
-            // Use fallback name from path if name is empty, similar to Desktop UI
-            var displayName = !string.IsNullOrWhiteSpace(projectName)
-                ? projectName
-                : (!string.IsNullOrWhiteSpace(projectPath)
-                    ? Path.GetFileName(projectPath) ?? projectId[..8]
-                    : projectId[..8]);
-
-            var projectNode = AddChild(projectsRoot, new ProjectsTreeNode(
-                key: $"project:{projectId}",
-                displayName: displayName,
-                nodeType: ProjectsTreeNodeType.Project,
-                projectId: projectId,
-                expandByDefault: true));
-
-            var threadRows = db.GetThreadsForProject(projectId);
-            if (threadRows.Count > 0)
-            {
-                foreach (var threadRow in threadRows)
-                {
-                    var threadId = threadRow["Id"] as string;
-                    if (string.IsNullOrWhiteSpace(threadId))
-                    {
-                        continue;
-                    }
-
-                    var threadName = threadRow["Name"] as string ?? "New Chat";
-                    var stateFilePath = threadRow["StateFilePath"] as string ?? string.Empty;
-
-                    AddChild(projectNode, new ProjectsTreeNode(
-                        key: $"thread:{threadId}",
-                        displayName: threadName,
-                        nodeType: ProjectsTreeNodeType.LocalThread,
-                        projectId: projectId,
-                        threadId: threadId,
-                        stateFilePath: stateFilePath,
-                        canOpen: true));
-                }
-            }
-            else
-            {
-                AddChild(projectNode, new ProjectsTreeNode(
-                    key: $"new-thread:{projectId}",
-                    displayName: "+ New Thread",
-                    nodeType: ProjectsTreeNodeType.NewThread,
-                    projectId: projectId,
-                    canOpen: true,
-                    isCreateNewThread: true));
-            }
+            IndexNode(child);
         }
     }
 
-    private void BuildRemoteSessionsRoot()
-    {
-        if (_remoteSessionService == null)
-        {
-            return;
-        }
-
-        var sessions = _remoteSessionService.Sessions;
-        if (sessions.Count == 0)
-        {
-            return;
-        }
-
-        var remoteRoot = AddRoot(new ProjectsTreeNode(
-            key: "group:remote-sessions",
-            displayName: "Remote Sessions",
-            nodeType: ProjectsTreeNodeType.Group,
-            expandByDefault: true));
-
-        foreach (var session in sessions)
-        {
-            var displayName = GetDeviceNameFromTopology(session.RemoteDeviceId);
-            if (string.IsNullOrWhiteSpace(displayName) &&
-                !string.IsNullOrWhiteSpace(session.RemoteDeviceName) &&
-                !string.Equals(session.RemoteDeviceName, session.RemoteDeviceId, StringComparison.OrdinalIgnoreCase))
-            {
-                displayName = session.RemoteDeviceName;
-            }
-
-            if (string.IsNullOrWhiteSpace(displayName))
-            {
-                displayName = $"[{TruncateDeviceId(session.RemoteDeviceId)}]";
-            }
-
-            AddChild(remoteRoot, new ProjectsTreeNode(
-                key: $"remote-session:{session.RemoteDeviceId}",
-                displayName: displayName,
-                nodeType: ProjectsTreeNodeType.RemoteDevice,
-                remoteDeviceId: session.RemoteDeviceId,
-                remoteDeviceName: session.RemoteDeviceName,
-                canOpen: true));
-        }
-    }
-
-    private void BuildDiscoveredDevicesRoot()
-    {
-        if (_deviceTopologyService == null)
-        {
-            return;
-        }
-
-        var connectedDeviceIds = _remoteSessionService?.Sessions
-            .Select(session => session.RemoteDeviceId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        var discoveredDevices = _deviceTopologyService.Devices
-            .Where(device => !connectedDeviceIds.Contains(device.DeviceId))
-            .ToList();
-
-        if (discoveredDevices.Count == 0)
-        {
-            return;
-        }
-
-        var discoveredRoot = AddRoot(new ProjectsTreeNode(
-            key: "group:discovered-devices",
-            displayName: "Discovered Devices",
-            nodeType: ProjectsTreeNodeType.Group,
-            expandByDefault: true));
-
-        foreach (var device in discoveredDevices)
-        {
-            var status = device.Status?.ToLowerInvariant() switch
-            {
-                "online" => "online",
-                "connected" => "connected",
-                _ => "offline"
-            };
-            var statusIndicator = status is "online" or "connected" ? "●" : "○";
-            var deviceName = device.DeviceName ?? TruncateDeviceId(device.DeviceId);
-
-            AddChild(discoveredRoot, new ProjectsTreeNode(
-                key: $"device:{device.DeviceId}",
-                displayName: $"{statusIndicator} {deviceName} ({status})",
-                nodeType: ProjectsTreeNodeType.RemoteDevice,
-                remoteDeviceId: device.DeviceId,
-                remoteDeviceName: device.DeviceName,
-                canOpen: true));
-        }
-    }
-
-    private void HandleNodeActivated(ProjectsTreeNode? node)
+    private void HandleNodeActivated(ProjectsTreeItem? node)
     {
         if (node == null)
         {
@@ -393,7 +216,7 @@ internal sealed class ProjectsDialog
         MessageBox.Query(40, 3, "Selection", "Please select a thread or remote device to open.", "OK");
     }
 
-    private void ApplySelection(ProjectsTreeNode? node)
+    private void ApplySelection(ProjectsTreeItem? node)
     {
         ClearSelectedResult();
 
@@ -420,7 +243,7 @@ internal sealed class ProjectsDialog
         _selectedIsCreateNewThread = false;
     }
 
-    private void ExpandDefaultNodes(IEnumerable<ProjectsTreeNode> nodes)
+    private void ExpandDefaultNodes(IEnumerable<ProjectsTreeItem> nodes)
     {
         if (_treeView == null)
         {
@@ -438,7 +261,7 @@ internal sealed class ProjectsDialog
         }
     }
 
-    private IEnumerable<string> CaptureExpandedKeys(IEnumerable<ProjectsTreeNode> nodes)
+    private IEnumerable<string> CaptureExpandedKeys(IEnumerable<ProjectsTreeItem> nodes)
     {
         if (_treeView == null)
         {
@@ -457,100 +280,6 @@ internal sealed class ProjectsDialog
                 yield return childKey;
             }
         }
-    }
-
-    private ProjectsTreeNode AddRoot(ProjectsTreeNode node)
-    {
-        _rootNodes.Add(node);
-        _nodeByKey[node.Key] = node;
-        return node;
-    }
-
-    private ProjectsTreeNode AddChild(ProjectsTreeNode parent, ProjectsTreeNode child)
-    {
-        parent.Children.Add(child);
-        _nodeByKey[child.Key] = child;
-        return child;
-    }
-
-    private string? GetDeviceNameFromTopology(string deviceId)
-    {
-        if (_deviceTopologyService == null)
-        {
-            return null;
-        }
-
-        var device = _deviceTopologyService.Devices.FirstOrDefault(d =>
-            d.DeviceId.Equals(deviceId, StringComparison.OrdinalIgnoreCase));
-        return device?.DeviceName;
-    }
-
-    private static string TruncateDeviceId(string deviceId)
-    {
-        if (string.IsNullOrEmpty(deviceId) || deviceId.Length < 8)
-        {
-            return deviceId ?? "Unknown";
-        }
-
-        var firstDash = deviceId.IndexOf('-');
-        if (firstDash > 0 && firstDash <= 12)
-        {
-            return deviceId[..firstDash];
-        }
-
-        return deviceId[..8];
-    }
-
-    private sealed class ProjectsTreeNode
-    {
-        public ProjectsTreeNode(
-            string key,
-            string displayName,
-            ProjectsTreeNodeType nodeType,
-            string? projectId = null,
-            string? threadId = null,
-            string? stateFilePath = null,
-            string? remoteDeviceId = null,
-            string? remoteDeviceName = null,
-            bool canOpen = false,
-            bool isCreateNewThread = false,
-            bool expandByDefault = false)
-        {
-            Key = key;
-            DisplayName = displayName;
-            NodeType = nodeType;
-            ProjectId = projectId;
-            ThreadId = threadId;
-            StateFilePath = stateFilePath;
-            RemoteDeviceId = remoteDeviceId;
-            RemoteDeviceName = remoteDeviceName;
-            CanOpen = canOpen;
-            IsCreateNewThread = isCreateNewThread;
-            ExpandByDefault = expandByDefault;
-        }
-
-        public string Key { get; }
-        public string DisplayName { get; }
-        public ProjectsTreeNodeType NodeType { get; }
-        public string? ProjectId { get; }
-        public string? ThreadId { get; }
-        public string? StateFilePath { get; }
-        public string? RemoteDeviceId { get; }
-        public string? RemoteDeviceName { get; }
-        public bool CanOpen { get; }
-        public bool IsCreateNewThread { get; }
-        public bool ExpandByDefault { get; }
-        public List<ProjectsTreeNode> Children { get; } = [];
-    }
-
-    private enum ProjectsTreeNodeType
-    {
-        Group,
-        Project,
-        LocalThread,
-        NewThread,
-        RemoteDevice,
-        Info
     }
 }
 

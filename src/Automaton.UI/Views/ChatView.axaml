@@ -261,6 +261,7 @@
                                         FontSize="10"
                                         ToolTip.Tip="Force context compaction now"/>
                                 <Button Content="Net"
+                                        Classes="androidChatDiagnosticAction"
                                         Click="OnNetButtonClick"
                                         Background="{StaticResource BgTertiaryBrush}"
                                         Foreground="{StaticResource TextSecondaryBrush}"
@@ -271,6 +272,7 @@
                                         FontSize="10"
                                         ToolTip.Tip="Open the internal network queue viewer"/>
                                 <Button Content="Log"
+                                        Classes="androidChatDiagnosticAction"
                                         Click="OnSyslogButtonClick"
                                         Background="{StaticResource BgTertiaryBrush}"
                                         Foreground="{StaticResource TextSecondaryBrush}"
@@ -301,6 +303,7 @@
                                         FontSize="10"
                                         ToolTip.Tip="Clear the conversation"/>
                                 <Button Content="Open Web Chat"
+                                        Classes="androidChatDiagnosticAction"
                                         Command="{Binding OpenLiveWebChatCommand}"
                                         Background="{StaticResource BgTertiaryBrush}"
                                         Foreground="{StaticResource TextSecondaryBrush}"
@@ -311,6 +314,7 @@
                                         FontSize="10"
                                         ToolTip.Tip="Open the live web chat shell in the WebView"/>
                                 <ToggleButton Content="Web view"
+                                              Classes="androidChatDiagnosticAction"
                                               IsChecked="{Binding ShowWebChat}"
                                               Background="{StaticResource BgTertiaryBrush}"
                                               Foreground="{StaticResource TextSecondaryBrush}"
@@ -951,8 +955,15 @@
                     </Border>
                 </Grid>
 
+                <!--
+                    Phone composer.  This must not be a single grid with a shrinking
+                    star column followed by several fixed-width buttons: at phone widths
+                    the star column reaches zero and its contents paint underneath the
+                    buttons.  Keep the text field full width and let the non-primary
+                    controls wrap onto additional rows instead.
+                -->
                 <StackPanel IsVisible="{Binding #ChatRoot.UseCompactComposer}"
-                            Spacing="10">
+                            Spacing="8">
                     <ItemsControl ItemsSource="{Binding PendingAttachments}"
                                   IsVisible="{Binding HasPendingAttachments}"
                                   ItemTemplate="{StaticResource ComposerAttachmentChip}">
@@ -963,110 +974,143 @@
                         </ItemsControl.ItemsPanel>
                     </ItemsControl>
 
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                    <TextBox Name="CompactInputTextBox"
+                             Text="{Binding InputText}"
+                             Watermark="{Binding ChatComposerWatermark}"
+                             AcceptsReturn="{Binding IsMultiline}"
+                             TextWrapping="Wrap"
+                             MinHeight="84"
+                             MaxHeight="180"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             IsEnabled="{Binding IsInputEnabled}"
+                             GotFocus="OnInputGotFocus"
+                             KeyDown="OnInputKeyDown"/>
+
+                    <!-- The always-visible row is deliberately limited to common
+                         actions. Options opens the two secondary rows below. -->
+                    <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
                         <ToggleButton Grid.Column="0"
-                                      IsChecked="{Binding IsChatDirectorComposerMode}"
-                                      Content="Director"
-                                      Foreground="{Binding IsChatDirectorComposerMode, Converter={x:Static c:DirectorModeToBrushConverter.Instance}}"
-                                      BorderBrush="{Binding IsChatDirectorComposerMode, Converter={x:Static c:DirectorModeToBrushConverter.Instance}}"
-                                      Background="{StaticResource TransparentBrush}"
+                                      IsChecked="{Binding #ChatRoot.IsCompactComposerOptionsOpen, Mode=TwoWay}"
+                                      Background="{StaticResource BgTertiaryBrush}"
+                                      BorderBrush="{StaticResource BorderPrimaryBrush}"
                                       BorderThickness="1"
                                       CornerRadius="8"
-                                      FontSize="12"
-                                      Padding="8,6"
-                                      MinWidth="86"
-                                      HorizontalContentAlignment="Center"
-                                      VerticalContentAlignment="Center"
-                                      ToolTip.Tip="Switch this composer between the main chat model and this chat's Director"/>
-                        <TextBox Name="CompactInputTextBox"
-                                 Grid.Column="1"
-                                 Text="{Binding InputText}"
-                                 Watermark="{Binding ChatComposerWatermark}"
-                                 AcceptsReturn="{Binding IsMultiline}"
-                                 TextWrapping="Wrap"
-                                 MinHeight="84"
-                                 MaxHeight="180"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 IsEnabled="{Binding IsInputEnabled}"
-                                 GotFocus="OnInputGotFocus"
-                                 KeyDown="OnInputKeyDown"/>
-                    </Grid>
-
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
-                        <StackPanel Grid.Column="0"
-                                    Orientation="Horizontal"
-                                    Spacing="8"
-                                    VerticalAlignment="Center">
-                            <CheckBox Content="ml"
-                                      IsChecked="{Binding IsMultiline}"
-                                      VerticalAlignment="Center"
-                                      Foreground="{StaticResource TextSecondaryBrush}"
-                                      ToolTip.Tip="Multiline: Enter starts a new line, Ctrl+Enter or Ctrl+S sends"/>
-                            <!-- How hard this chat is told to think. One click steps through
-                                 low, medium, high, xhigh, off; the colour carries the level. -->
-                            <Button Command="{Binding CycleActiveChatReasoningEffortCommand}"
-                                        Content="{Binding ActiveChatReasoningEffortLabel}"
-                                        ToolTip.Tip="{Binding ActiveChatReasoningEffortTooltip}"
-                                        Foreground="{Binding ActiveChatReasoningEffort, Converter={x:Static c:ReasoningEffortToBrushConverter.Instance}}"
-                                        BorderBrush="{Binding ActiveChatReasoningEffort, Converter={x:Static c:ReasoningEffortToBrushConverter.Instance}}"
-                                        Background="{StaticResource TransparentBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="8"
-                                        FontSize="12"
-                                        Padding="8,6"
-                                        MinWidth="86"
-                                        HorizontalContentAlignment="Center"
-                                        VerticalAlignment="Center"/>
-                        </StackPanel>
+                                      Padding="12"
+                                      MinWidth="44"
+                                      MinHeight="44"
+                                      ToolTip.Tip="Show or hide Director, effort, multiline, and clear-input controls">
+                            <PathIcon Data="{x:Static shared:UiIcons.Settings}"
+                                      Width="18"
+                                      Height="18"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </ToggleButton>
                         <Button Grid.Column="1"
                                 Command="{Binding AttachFilesCommand}"
                                 Background="{StaticResource TransparentBrush}"
                                 BorderThickness="0"
-                                Padding="8"
-                                VerticalAlignment="Center"
+                                Padding="12"
+                                MinWidth="44"
+                                MinHeight="44"
                                 ToolTip.Tip="Attach files (or paste and drop them on the box)">
                             <PathIcon Data="{x:Static shared:UiIcons.Attach}"
-                                      Width="16"
-                                      Height="16"
+                                      Width="18"
+                                      Height="18"
                                       Foreground="{StaticResource TextSecondaryBrush}"/>
                         </Button>
                         <Border Grid.Column="2"
                                 Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
                                 CornerRadius="8"
-                                Padding="4"
-                                VerticalAlignment="Center"
+                                Padding="0"
+                                MinWidth="44"
+                                MinHeight="44"
                                 Cursor="Hand">
                             <Button Command="{Binding ToggleVoiceRecognitionCommand}"
                                     Background="Transparent"
                                     BorderThickness="0"
-                                    Padding="8"
+                                    Padding="12"
+                                    MinWidth="44"
+                                    MinHeight="44"
                                     ToolTip.Tip="Toggle voice recognition (click to start/stop)">
                                 <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
-                                          Width="16"
-                                          Height="16"
+                                          Width="18"
+                                          Height="18"
                                           Foreground="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceIconColorConverter}}"/>
                             </Button>
                         </Border>
                         <Button Grid.Column="3"
-                                Content="Clear input"
-                                Command="{Binding ClearInputCommand}"
-                                MinWidth="60"
-                                VerticalAlignment="Center"
-                                ToolTip.Tip="Clear input text and attachments"/>
-                        <Button Grid.Column="4"
-                                Content="Stop"
-                                Command="{Binding StopGenerationCommand}"
-                                IsEnabled="{Binding CanStopGeneration}"
-                                MinWidth="72"
-                                VerticalAlignment="Center"/>
-                        <Button Grid.Column="5"
                                 Content="{Binding ChatComposerSendLabel}"
                                 PointerPressed="OnSendButtonPointerPressed"
                                 Click="OnSendButtonClick"
                                 IsEnabled="{Binding CanSend}"
-                                MinWidth="80"
+                                MinHeight="44"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Center"/>
+                        <Button Grid.Column="4"
+                                Content="Stop"
+                                Command="{Binding StopGenerationCommand}"
+                                IsEnabled="{Binding CanStopGeneration}"
+                                IsVisible="{Binding IsProcessing}"
+                                MinWidth="72"
+                                MinHeight="44"
                                 VerticalAlignment="Center"/>
                     </Grid>
+
+                    <!-- Hide these infrequent controls by default. They retain wrap
+                         behaviour so opening the panel remains safe on any handset. -->
+                    <StackPanel Spacing="8"
+                                IsVisible="{Binding #ChatRoot.IsCompactComposerOptionsOpen}">
+                        <WrapPanel Orientation="Horizontal"
+                                   ItemHeight="44">
+                            <ToggleButton IsChecked="{Binding IsChatDirectorComposerMode}"
+                                          Content="Director"
+                                          Foreground="{Binding IsChatDirectorComposerMode, Converter={x:Static c:DirectorModeToBrushConverter.Instance}}"
+                                          BorderBrush="{Binding IsChatDirectorComposerMode, Converter={x:Static c:DirectorModeToBrushConverter.Instance}}"
+                                          Background="{StaticResource TransparentBrush}"
+                                          BorderThickness="1"
+                                          CornerRadius="8"
+                                          FontSize="12"
+                                          Padding="12,8"
+                                          Margin="0,0,8,0"
+                                          MinWidth="86"
+                                          MinHeight="44"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center"
+                                          ToolTip.Tip="Switch this composer between the main chat model and this chat's Director"/>
+                            <!-- How hard this chat is told to think. One click steps through
+                                 low, medium, high, xhigh, off; the colour carries the level. -->
+                            <Button Command="{Binding CycleActiveChatReasoningEffortCommand}"
+                                    Content="{Binding ActiveChatReasoningEffortLabel}"
+                                    ToolTip.Tip="{Binding ActiveChatReasoningEffortTooltip}"
+                                    Foreground="{Binding ActiveChatReasoningEffort, Converter={x:Static c:ReasoningEffortToBrushConverter.Instance}}"
+                                    BorderBrush="{Binding ActiveChatReasoningEffort, Converter={x:Static c:ReasoningEffortToBrushConverter.Instance}}"
+                                    Background="{StaticResource TransparentBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    FontSize="12"
+                                    Padding="12,8"
+                                    Margin="0,0,8,0"
+                                    MinWidth="86"
+                                    MinHeight="44"
+                                    HorizontalContentAlignment="Center"
+                                    VerticalAlignment="Center"/>
+                        </WrapPanel>
+                        <WrapPanel Orientation="Horizontal"
+                                   ItemHeight="44">
+                            <CheckBox Content="ml"
+                                      IsChecked="{Binding IsMultiline}"
+                                      MinHeight="44"
+                                      Margin="0,0,12,0"
+                                      VerticalAlignment="Center"
+                                      Foreground="{StaticResource TextSecondaryBrush}"
+                                      ToolTip.Tip="Multiline: Enter starts a new line, Ctrl+Enter or Ctrl+S sends"/>
+                            <Button Content="Clear input"
+                                    Command="{Binding ClearInputCommand}"
+                                    MinWidth="88"
+                                    MinHeight="44"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="Clear input text and attachments"/>
+                        </WrapPanel>
+                    </StackPanel>
 
                     <Border Background="{StaticResource BgTertiaryBrush}"
                             BorderBrush="{StaticResource BorderAccentBrush}"
@@ -1141,7 +1185,8 @@
 
         <!-- Chat-scoped Director: its one microphone owns both the Whisper input
              loop and spoken summary output for this chat. -->
-        <Button Grid.Row="0" Grid.RowSpan="5"
+        <Button x:Name="ChatDirectorBubble"
+                Grid.Row="0" Grid.RowSpan="5"
                 ZIndex="80"
                 HorizontalAlignment="Right" VerticalAlignment="Top"
                 Margin="0,76,18,0" Padding="11,7"
@@ -1170,9 +1215,11 @@
 
         <Border Grid.Row="0" Grid.RowSpan="5"
                 ZIndex="80"
-                Width="370" MaxHeight="520"
-                HorizontalAlignment="Right" VerticalAlignment="Top"
-                Margin="0,76,18,0"
+                Width="{Binding #ChatRoot.ChatDirectorPanelWidth}"
+                MaxHeight="520"
+                HorizontalAlignment="{Binding #ChatRoot.ChatDirectorPanelHorizontalAlignment}"
+                VerticalAlignment="Top"
+                Margin="{Binding #ChatRoot.ChatDirectorPanelMargin}"
                 Background="{StaticResource BgSecondaryBrush}"
                 BorderBrush="{StaticResource AccentPrimaryBrush}"
                 BorderThickness="1" CornerRadius="10"

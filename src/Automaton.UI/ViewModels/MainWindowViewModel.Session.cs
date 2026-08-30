@@ -450,8 +450,32 @@ public partial class MainWindowViewModel
 
         private void UpdateSessionContextUsage(ChatSessionState session)
         {
-            if (session.Context.Messages == null)
+            if (session == null)
             {
+                AutomatonDebug.LogWarning("[UpdateSessionContextUsage] session is null, nothing to update");
+                return;
+            }
+
+            if (session.Context?.Messages == null)
+            {
+                AutomatonDebug.LogWarning($"[ContextUsage] {session.Key}: no context messages to measure, leaving the figure unchanged");
+                return;
+            }
+
+            // The owning process has already reported this conversation's real figure, so the
+            // local copy - which the protocol path never fills - must not overwrite it. Push
+            // the reported value at the display instead of recomputing a smaller one.
+            if (session.ContextUsageFromHost)
+            {
+                LogContextUsageChange(
+                    session,
+                    session.ContextUsage,
+                    $"[ContextUsage] {session.Key}: host-reported {FormatUsageForLog(session.ContextUsage)} (isRemote={session.IsRemoteConversation}, localCopy={session.Context.Messages.Count} messages, not measured)");
+                if (ReferenceEquals(session, _currentChatSession))
+                {
+                    ContextUsage = session.ContextUsage;
+                }
+
                 return;
             }
 
@@ -459,15 +483,24 @@ public partial class MainWindowViewModel
             // there when the turn finishes. Counting it separately is what makes the number
             // climb while the model is talking instead of jumping at the end.
             var streamingTokens = EstimateStreamingTokens(session);
-            var tokenCount = ConversationContextCompressor.EstimateTokens(session.Context.Messages) + streamingTokens;
+            var settledTokens = ConversationContextCompressor.EstimateTokens(session.Context.Messages);
+            var tokenCount = settledTokens + streamingTokens;
             var maxContextTokens = _compressionSettings?.ContextLimitTokens;
-            AutomatonDebug.Log($"[UpdateSessionContextUsage] tokenCount={tokenCount} (streaming={streamingTokens}), maxContextTokens={maxContextTokens}, messageCount={session.Context.Messages.Count}");
             var percentUsed = maxContextTokens.HasValue && maxContextTokens > 0
                 ? (int)Math.Round((double)tokenCount / maxContextTokens.Value * 100)
                 : 0;
             session.ContextUsage = maxContextTokens.HasValue && maxContextTokens > 0
                 ? $"Context: {tokenCount} tokens{Environment.NewLine}Max: {maxContextTokens}  {percentUsed}%"
                 : $"Context: {tokenCount} tokens";
+
+            // Every input to the figure, so a wrong number can be attributed without guesswork:
+            // which chat, how much is settled context against streamed text, how many messages
+            // the local copy holds (one means the turn runs elsewhere and this estimate is the
+            // wrong instrument), and how many tool entries were deliberately left out.
+            LogContextUsageChange(
+                session,
+                session.ContextUsage,
+                $"[ContextUsage] {session.Key}: local estimate tokens={tokenCount} (settled={settledTokens}, streaming={streamingTokens}, toolEntriesNotCounted={CountStreamingToolEntries(session)}), max={maxContextTokens}, percent={percentUsed}, contextMessages={session.Context.Messages.Count}, isRemote={session.IsRemoteConversation}");
 
             if (ReferenceEquals(session, _currentChatSession))
             {
@@ -479,10 +512,36 @@ public partial class MainWindowViewModel
         }
 
         /// <summary>
-        /// What the settled estimate charges per message part, mirrored here for the tool
-        /// entries hanging off an unfinished reply.
+        /// Writes a context-usage line only when the figure has actually moved. The figure is
+        /// recalculated on every streaming batch, so logging unconditionally drowns the log in
+        /// identical lines and pushes the interesting transitions out of reach.
         /// </summary>
-        private const int PartOverheadTokens = 6;
+        private static void LogContextUsageChange(ChatSessionState session, string usage, string message)
+        {
+            if (string.Equals(session.LastLoggedContextUsage, usage, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            session.LastLoggedContextUsage = usage;
+            AutomatonDebug.Log(message);
+        }
+
+        private static string FormatUsageForLog(string? usage)
+        {
+            return (usage ?? string.Empty).Replace(Environment.NewLine, " | ");
+        }
+
+        /// <summary>
+        /// Tool entries on the reply still streaming in. Logged rather than counted: they hold
+        /// the untruncated output shown on screen, not what the context receives, so counting
+        /// them once put a single turn at 511,000 tokens against a 100,000 window.
+        /// </summary>
+        private static int CountStreamingToolEntries(ChatSessionState session)
+        {
+            var streaming = session.Messages?.LastOrDefault(message => message.IsStreaming);
+            return streaming?.ToolEntries?.Count ?? 0;
+        }
 
         /// <summary>
         /// Refreshes the context figure mid-turn. Remote conversations are skipped on purpose:
@@ -522,23 +581,16 @@ public partial class MainWindowViewModel
             // the context: a flat per-message overhead, the role string, and the text. Without
             // the role the count would drop by a few tokens the moment the reply finished,
             // which reads as a glitch.
-            var total = CompressionSupport.MessageOverheadTokens
+            //
+            // The bubble's tool entries are deliberately not counted. They hold the untruncated
+            // output the user reads, while the context gets the sanitized copy, so charging the
+            // entries measured the transcript on screen rather than the model's context - one
+            // long turn reached 511,000 tokens against a 100,000 window. Where the turn runs in
+            // the conversation service, that process reports the real figure and this estimate
+            // is not consulted at all.
+            return CompressionSupport.MessageOverheadTokens
                 + CompressionSupport.EstimateTextTokens("assistant")
                 + CompressionSupport.EstimateTextTokens(streaming.Content);
-
-            // Tool calls and their results arrive as entries on the bubble rather than as
-            // streamed text, and a single file read can outweigh everything the model has
-            // said. Leaving them out would make the number crawl while the context actually
-            // filled up, which is the opposite of what this is for.
-            foreach (var entry in streaming.ToolEntries ?? [])
-            {
-                total += PartOverheadTokens;
-                total += CompressionSupport.EstimateTextTokens(entry.ToolName);
-                total += CompressionSupport.EstimateTextTokens(entry.Summary);
-                total += CompressionSupport.EstimateTextTokens(entry.Details);
-            }
-
-            return total;
         }
 
         private MenuItemModel? FindMenuItemForSession(string sessionKey)
@@ -811,6 +863,11 @@ public partial class MainWindowViewModel
             session.Messages.ReplaceAll([]);
             session.Context = CreateConversationContext(session.WorkingDirectory, session, project);
             session.ContextUsage = "Context: 0 tokens";
+            // The context has been rebuilt from disk here, so this view model owns the figure
+            // again until the process running the conversation reports its own.
+            AutomatonDebug.Log($"[ContextUsage] {session.Key}: context rebuilt from disk, reverting to the local estimate");
+            session.ContextUsageFromHost = false;
+            session.LastLoggedContextUsage = null;
             _currentLocalStreamingMessage = null;
             _currentLocalStreamingMessageId = null;
             ResetConversationScrollState(session);

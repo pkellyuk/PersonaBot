@@ -918,6 +918,12 @@ public partial class MainWindowViewModel
                     session.Context.MessageId = Guid.NewGuid().ToString();
                 }
 
+                // Nothing left to report on until the next turn, so drop back to the local
+                // estimate rather than leaving the pre-clear figure on screen.
+                AutomatonDebug.Log($"[ContextUsage] {session.Key}: conversation cleared, reverting to the local estimate");
+                session.ContextUsageFromHost = false;
+                session.LastLoggedContextUsage = null;
+
                 Messages.Clear();
                 AutomatonDebug.Log($"[UIUPDATE] Appending conversation cleared message");
                 Messages.Add(ChatMessage.SystemMessage("Conversation cleared"));
@@ -955,6 +961,9 @@ public partial class MainWindowViewModel
 
         // Generate new MessageId
         context.MessageId = Guid.NewGuid().ToString();
+        AutomatonDebug.Log($"[ContextUsage] {session.Key}: conversation cleared, reverting to the local estimate");
+        session.ContextUsageFromHost = false;
+        session.LastLoggedContextUsage = null;
 
         // Clear UI messages
         ResetRemotePagingState(session);

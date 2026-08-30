@@ -1518,7 +1518,12 @@ public partial class MainWindowViewModel
                     : transcript.StatusText);
             if (!string.IsNullOrWhiteSpace(transcript.ContextUsage))
             {
+                // Computed by the process that owns the conversation, over the messages it
+                // actually sends to the model. Local state is a copy refreshed only when a
+                // transcript lands, so from here on that figure is the one displayed.
                 session.ContextUsage = transcript.ContextUsage;
+                session.ContextUsageFromHost = true;
+                AutomatonDebug.Log($"[ContextUsage] {session.Key}: transcript reported {transcript.ContextUsage.Replace(Environment.NewLine, " | ")} (isRemote={session.IsRemoteConversation}, stateId={transcript.StateId}, transcriptMessages={transcript.Messages.Count})");
             }
             session.RemoteAvailableModels = transcript.AvailableModels
                 .Select(option => new ChatModelOption(
@@ -1612,12 +1617,17 @@ public partial class MainWindowViewModel
                 SyncActiveChatReasoningEffort(session);
                 RefreshChatModelOptions(session);
                 UpdateDisplayedModelName(session);
-                if (session.IsRemoteConversation && !string.IsNullOrWhiteSpace(transcript.ContextUsage))
+                // Any conversation whose turns run in another process reports its own figure,
+                // remote device and local headless host alike. Only a conversation this view
+                // model runs in-process falls through to the local estimate.
+                if (!string.IsNullOrWhiteSpace(transcript.ContextUsage))
                 {
+                    AutomatonDebug.Log($"[ContextUsage] {session.Key}: displaying transcript figure {transcript.ContextUsage.Replace(Environment.NewLine, " | ")}");
                     ContextUsage = transcript.ContextUsage;
                 }
                 else
                 {
+                    AutomatonDebug.Log($"[ContextUsage] {session.Key}: transcript carried no figure, falling back to the local estimate");
                     UpdateSessionContextUsage(session);
                 }
 

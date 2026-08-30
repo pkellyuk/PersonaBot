@@ -143,7 +143,8 @@ public class FuzzyEditTool : BaseTool<FuzzyEditToolParameters>
             normalizedContent,
             normalizedPattern,
             maxMatches: 10,
-            minSimilarity: 0.5
+            minSimilarity: 0.5,
+            cancellationToken: context.CancellationToken
         );
 
         // Filter matches within maxDistance
@@ -166,9 +167,14 @@ public class FuzzyEditTool : BaseTool<FuzzyEditToolParameters>
 
         if (candidateMatches.Count == 0)
         {
+            // Deliberately does not suggest raising maxDistance: a wider distance makes the
+            // search dramatically more expensive without making a stale oldString match.
+            // Re-reading the region is what actually resolves this.
             throw new ArgumentException(
                 $"No fuzzy matches found for oldString within maxDistance {maxDistance}. " +
-                $"Consider increasing maxDistance or checking the file content.");
+                "Re-read the region of the file you intend to change and retry with the exact " +
+                "current text - the file may already contain your edit, or have moved on since " +
+                "you last read it.");
         }
 
         if (candidateMatches.Count == 1)

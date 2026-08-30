@@ -116,6 +116,17 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private View? _contentArea;
     private Func<ProjectsTreeSelection, Task>? _projectsTreeHandler;
     private Timer? _treeRefreshTimer;
+    private Dialog? _helpDialog;
+    private bool _treeVisible = true;
+    private readonly List<(string ProviderId, string Model)> _modelChoices = [];
+    private Func<string, Task>? _modelPickerHandler;
+    private Func<Task>? _reasoningEffortCycleHandler;
+    private string _headerThreadName = string.Empty;
+    private string _headerProjectName = string.Empty;
+    private string _headerModel = string.Empty;
+    private string _headerEffort = string.Empty;
+    private Dialog? _modelPickerDialog;
+    private ListView? _modelPickerList;
 
     private readonly record struct ChatEntry(string Id, string Timestamp, string Role, string Text);
     private readonly record struct QueuedInputItem(string Id, string Text, DateTimeOffset CreatedAt);
@@ -545,6 +556,138 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         });
 
         AutomatonDebug.Log("[TREE] AttachTreeServices: exit");
+    }
+
+    /// <summary>
+    /// Updates the chat header row (thread · project · model · effort) shown as the
+    /// transcript frame title. Called by Application on startup and thread switches.
+    /// </summary>
+    public void SetChatHeader(string threadName, string projectName, string model, string? effort)
+    {
+        lock (_lock)
+        {
+            _headerThreadName = threadName ?? string.Empty;
+            _headerProjectName = projectName ?? string.Empty;
+            _headerModel = model ?? string.Empty;
+            _headerEffort = effort ?? string.Empty;
+        }
+
+        UpdateUi();
+    }
+
+    /// <summary>Supplies the list of selectable provider/model pairs for the model picker.</summary>
+    public void SetModelChoices(IReadOnlyList<(string ProviderId, string Model)> choices)
+    {
+        lock (_lock)
+        {
+            _modelChoices.Clear();
+            _modelChoices.AddRange(choices);
+        }
+    }
+
+    /// <summary>Registers the handler invoked when a model is picked (receives the provider id).</summary>
+    public void SetModelPickerHandler(Func<string, Task> handler)
+    {
+        _modelPickerHandler = handler;
+    }
+
+    /// <summary>Registers the handler invoked when the user cycles reasoning effort (e key).</summary>
+    public void SetReasoningEffortCycleHandler(Func<Task> handler)
+    {
+        _reasoningEffortCycleHandler = handler;
+    }
+
+    /// <summary>Opens (or closes) the model picker overlay (m key).</summary>
+    private void ToggleModelPicker()
+    {
+        RunOnUiThread(() =>
+        {
+            if (_modelPickerDialog == null)
+            {
+                return;
+            }
+
+            if (_modelChoices.Count == 0)
+            {
+                AddSystemMessage("No configured providers/models to pick from. Use /settings to add one.");
+                return;
+            }
+
+            _modelPickerDialog.Visible = !_modelPickerDialog.Visible;
+            if (_modelPickerDialog.Visible)
+            {
+                PopulateModelPickerUnsafe();
+                _top?.BringSubviewToFront(_modelPickerDialog);
+                _modelPickerList?.SetFocus();
+            }
+            else
+            {
+                FocusContent();
+            }
+
+            _top?.SetNeedsDisplay();
+        });
+    }
+
+    private void PopulateModelPickerUnsafe()
+    {
+        if (_modelPickerList == null)
+        {
+            return;
+        }
+
+        var items = _modelChoices
+            .Select(c => $"{c.ProviderId} — {c.Model}")
+            .ToList();
+        _modelPickerList.SetSource(items);
+    }
+
+    /// <summary>Cycles reasoning effort via the registered handler (e key).</summary>
+    private void CycleReasoningEffort()
+    {
+        if (_reasoningEffortCycleHandler == null)
+        {
+            AddSystemMessage("Reasoning-effort control is not available.");
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _reasoningEffortCycleHandler();
+            }
+            catch (Exception ex)
+            {
+                AddErrorMessage($"Failed to cycle reasoning effort: {ex.Message}");
+            }
+        });
+    }
+
+    /// <summary>Toggles the code preview pane (F9 key).</summary>
+    private void ToggleCodePreview()
+    {
+        RunOnUiThread(() =>
+        {
+            if (_codeFrame == null)
+            {
+                return;
+            }
+
+            if (_codeFrame.Visible)
+            {
+                _isCodePreviewDismissed = true;
+                _codeFrame.Visible = false;
+            }
+            else
+            {
+                _isCodePreviewDismissed = false;
+                _codeFrame.Visible = ShouldShowCodeUnsafe();
+            }
+
+            UpdateSidePaneLayoutUnsafe(ShouldShowCodeUnsafe());
+            _top?.SetNeedsDisplay();
+        });
     }
 
     public async Task<RemoteSettingsDialogResult> ShowRemoteSettingsAsync(
@@ -1133,6 +1276,11 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         _contentArea.Add(_transcriptFrame, _controlsFrame, _codeFrame, _widgetHost);
         _top.Add(_statusLabel, _treePane, _contentArea, _queueFrame, _inputFrame, _compactionOverlay, _compactionDialog);
 
+        _helpDialog = CreateHelpDialog();
+        _top.Add(_helpDialog);
+        _modelPickerDialog = CreateModelPickerDialog();
+        _top.Add(_modelPickerDialog);
+
         _treeRefreshTimer = new Timer(OnTreeRefreshTick, null, TreeRefreshIntervalMs, TreeRefreshIntervalMs);
 
         UpdateInputFieldHeight();
@@ -1204,12 +1352,263 @@ internal sealed class TerminalGuiChatConsole : IDisposable
 
     private void OpenProjects()
     {
-        if (_projectsHandler == null)
+        // The persistent left tree replaces the modal Projects dialog: focus it.
+        FocusTreePane();
+    }
+
+    /// <summary>Focuses the persistent tree pane (used by the Projects button and /projects).</summary>
+    public void FocusTreePane()
+    {
+        RunOnUiThread(() =>
+        {
+            if (_treePane == null)
+            {
+                return;
+            }
+
+            if (!_treeVisible)
+            {
+                _treeVisible = true;
+                ApplyTreeVisibilityUnsafe();
+            }
+
+            _treePane.FocusTree();
+            _top?.SetNeedsDisplay();
+        });
+    }
+
+    /// <summary>Focuses the content pane (chat area).</summary>
+    private void FocusContent()
+    {
+        RunOnUiThread(() =>
+        {
+            if (_inputRequestedEnabled)
+            {
+                _inputField?.SetFocus();
+            }
+            else
+            {
+                _transcriptView?.SetFocus();
+            }
+
+            _top?.SetNeedsDisplay();
+        });
+    }
+
+    /// <summary>Cycles focus between the tree pane and the content area (Tab / F6).</summary>
+    private void CycleFocus()
+    {
+        RunOnUiThread(() =>
+        {
+            if (_treePane == null || _inputField == null)
+            {
+                return;
+            }
+
+            if (_treePane.IsFocused())
+            {
+                FocusContent();
+            }
+            else
+            {
+                FocusTreePane();
+            }
+
+            _top?.SetNeedsDisplay();
+        });
+    }
+
+    /// <summary>Toggles the persistent tree pane visibility (t key, spec §3.1 narrow terminals).</summary>
+    private void ToggleTreeVisibility()
+    {
+        RunOnUiThread(() =>
+        {
+            _treeVisible = !_treeVisible;
+            ApplyTreeVisibilityUnsafe();
+            _top?.SetNeedsDisplay();
+        });
+    }
+
+    private void ApplyTreeVisibilityUnsafe()
+    {
+        if (_treePane == null || _contentArea == null)
         {
             return;
         }
 
-        _ = Task.Run(_projectsHandler);
+        _treePane.Visible = _treeVisible;
+        // When the tree is hidden, the content area takes the full width.
+        _contentArea.X = _treeVisible ? TreePaneWidth : 0;
+    }
+
+    private void ToggleHelpDialog()
+    {
+        RunOnUiThread(() =>
+        {
+            if (_helpDialog == null)
+            {
+                return;
+            }
+
+            _helpDialog.Visible = !_helpDialog.Visible;
+            if (_helpDialog.Visible)
+            {
+                _top?.BringSubviewToFront(_helpDialog);
+                _helpDialog.SetFocus();
+            }
+            else
+            {
+                FocusContent();
+            }
+
+            _top?.SetNeedsDisplay();
+        });
+    }
+
+    private static Dialog CreateHelpDialog()
+    {
+        var helpText = string.Join(Environment.NewLine,
+            "Automaton CLI — keybindings",
+            "",
+            "Tree pane:",
+            "  ↑/↓            move selection",
+            "  ←/→ or +/-     collapse / expand",
+            "  Enter          open node (thread, device, page)",
+            "  r              refresh tree",
+            "  n              new thread under project",
+            "",
+            "Global:",
+            "  Tab / F6       cycle focus (tree ↔ content)",
+            "  t              toggle tree visibility",
+            "  m              switch model (provider — model)",
+            "  ?              this help",
+            "  Ctrl+Q         quit",
+            "  Esc            cancel current model run / dismiss",
+            "",
+            "Content pane (existing keys unchanged):",
+            "  PgUp/PgDn      scroll transcript",
+            "  Ctrl+C/A/V/X   clipboard",
+            "  F4             dismiss code preview",
+            "",
+            "Slash commands: /clear /compact /showcontext /settings",
+            "  /connection /devices /session /projects /quit");
+
+        var dialog = new Dialog("Help", 72, 20)
+        {
+            ColorScheme = Colors.Dialog,
+            CanFocus = true,
+            Modal = false,
+            Visible = false
+        };
+
+        var label = new Label(helpText)
+        {
+            X = 1,
+            Y = 1,
+            Width = Dim.Fill(1),
+            Height = Dim.Fill(1),
+            ColorScheme = Colors.Dialog
+        };
+        dialog.Add(label);
+        dialog.KeyPress += args =>
+        {
+            if (args.KeyEvent.Key == Key.Esc || args.KeyEvent.Key == Key.Q)
+            {
+                args.Handled = true;
+                dialog.Visible = false;
+                dialog.SuperView?.SetNeedsDisplay();
+            }
+        };
+        return dialog;
+    }
+
+    private Dialog CreateModelPickerDialog()
+    {
+        var dialog = new Dialog("Select model (Enter picks, Esc closes)", 62, 14)
+        {
+            ColorScheme = Colors.Dialog,
+            CanFocus = true,
+            Modal = false,
+            Visible = false
+        };
+
+        _modelPickerList = new ListView
+        {
+            X = 0,
+            Y = 0,
+            Width = Dim.Fill(),
+            Height = Dim.Fill(2),
+            ColorScheme = Colors.Base
+        };
+        _modelPickerList.OpenSelectedItem += _ => SelectModelFromPicker();
+        dialog.Add(_modelPickerList);
+
+        var okButton = new Button("Select")
+        {
+            X = 1,
+            Y = Pos.Bottom(_modelPickerList),
+            ColorScheme = Colors.Base
+        };
+        okButton.Clicked += SelectModelFromPicker;
+
+        var cancelButton = new Button("Cancel")
+        {
+            X = Pos.Right(okButton) + 1,
+            Y = Pos.Bottom(_modelPickerList),
+            ColorScheme = Colors.Base
+        };
+        cancelButton.Clicked += () =>
+        {
+            dialog.Visible = false;
+            FocusContent();
+            dialog.SuperView?.SetNeedsDisplay();
+        };
+        dialog.Add(okButton, cancelButton);
+
+        dialog.KeyPress += args =>
+        {
+            if (args.KeyEvent.Key == Key.Esc)
+            {
+                args.Handled = true;
+                dialog.Visible = false;
+                FocusContent();
+                dialog.SuperView?.SetNeedsDisplay();
+            }
+        };
+
+        return dialog;
+    }
+
+    private void SelectModelFromPicker()
+    {
+        if (_modelPickerList == null || _modelPickerDialog == null || _modelPickerHandler == null)
+        {
+            return;
+        }
+
+        var index = _modelPickerList.SelectedItem;
+        if (index < 0 || index >= _modelChoices.Count)
+        {
+            return;
+        }
+
+        var providerId = _modelChoices[index].ProviderId;
+        _modelPickerDialog.Visible = false;
+        _modelPickerDialog.SuperView?.SetNeedsDisplay();
+        FocusContent();
+
+        var handler = _modelPickerHandler;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await handler(providerId);
+            }
+            catch (Exception ex)
+            {
+                AddErrorMessage($"Failed to switch model: {ex.Message}");
+            }
+        });
     }
 
     /// <summary>
@@ -1416,6 +1815,49 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         if (TryHandleCompactionDialogKeyPress(args))
         {
             return;
+        }
+
+        // Global shell keys (keyboard-first navigation, spec §3.2).
+        if (args.KeyEvent.IsCtrl && (args.KeyEvent.Key & Key.Q) == Key.Q)
+        {
+            args.Handled = true;
+            AddSystemMessage("Quitting...");
+            RequestStop();
+            return;
+        }
+
+        if (MatchesSpecialKey(args.KeyEvent, Key.Tab) || MatchesSpecialKey(args.KeyEvent, Key.F6))
+        {
+            args.Handled = true;
+            CycleFocus();
+            return;
+        }
+
+        if (MatchesSpecialKey(args.KeyEvent, Key.t) || MatchesSpecialKey(args.KeyEvent, Key.T))
+        {
+            args.Handled = true;
+            ToggleTreeVisibility();
+            return;
+        }
+
+        if (MatchesSpecialKey(args.KeyEvent, (Key)'?'))
+        {
+            args.Handled = true;
+            ToggleHelpDialog();
+            return;
+        }
+
+        if (args.KeyEvent.IsAlt)
+        {
+            var altKey = (Key)((uint)args.KeyEvent.Key & ~((uint)Key.AltMask | (uint)Key.CtrlMask | (uint)Key.ShiftMask));
+            if (altKey >= Key.D1 && altKey <= Key.D6)
+            {
+                args.Handled = true;
+                // Alt+1..6: page shortcuts. Only the chat page exists today;
+                // route everything to content focus for now (pages arrive in Phase 3).
+                FocusContent();
+                return;
+            }
         }
 
         if (TryHandleTranscriptNavigation(args))
@@ -3307,3 +3749,4 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         TuiApplication.MainLoop?.Invoke(action);
     }
 }
+

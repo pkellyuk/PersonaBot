@@ -580,6 +580,36 @@ public class Application
             return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: saved);
         }
 
+        // /projects - focus the persistent tree pane (replaces the modal dialog)
+        if (trimmed.Equals("/projects", StringComparison.OrdinalIgnoreCase))
+        {
+            chatConsole.FocusTreePane();
+            chatConsole.AddSystemMessage("Projects tree focused. Enter opens a thread, 'n' creates one, 'r' refreshes.");
+            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
+        }
+
+        // /projects focuses the persistent tree pane instead of opening a modal dialog.
+        if (trimmed.Equals("/projects", StringComparison.OrdinalIgnoreCase))
+        {
+            chatConsole.FocusTreePane();
+            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
+        }
+
+        // /projects - focus the persistent tree (replaces the modal projects dialog)
+        if (trimmed.Equals("/projects", StringComparison.OrdinalIgnoreCase))
+        {
+            chatConsole.FocusTreePane();
+            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
+        }
+
+        // /projects focuses the persistent tree instead of opening a modal dialog.
+        if (trimmed.Equals("/projects", StringComparison.OrdinalIgnoreCase))
+        {
+            chatConsole.FocusTreePane();
+            chatConsole.AddSystemMessage("Focusing project tree (↑/↓ move, Enter open, r refresh, n new thread).");
+            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
+        }
+
         // /connection command - show or change connection settings
         if (trimmed.Equals("/connection", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("/connection ", StringComparison.OrdinalIgnoreCase))

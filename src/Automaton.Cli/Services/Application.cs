@@ -284,7 +284,9 @@ public class Application
 
         if (!_configExistedAtStartup || RequiresProviderSetup(_appConfig))
         {
-            await OpenProviderSettingsAsync(chatConsole, isInitialSetup: true);
+            // Phase 3: provider setup is a page now, not a modal dialog. The shell
+            // navigates to it; this method awaits the Save/Use-Current close.
+            await OpenProviderSettingsAsync(shell, chatConsole, isInitialSetup: true);
         }
 
         Debug.Log("[RunConversationLoop] Starting conversation loop");
@@ -377,6 +379,17 @@ public class Application
         shell.SetProjectsTreeHandler(async selection =>
         {
             aiProvider = await ApplyProjectsSelectionAsync(shell, chatConsole, context, aiProvider, selection);
+        });
+
+        // Phase 3: connecting to a device from the Devices page (press 'c') switches
+        // the chat to that remote session and returns to the chat page.
+        shell.SetDevicesConnectHandler((deviceId, deviceName) =>
+        {
+            _ = Task.Run(async () =>
+            {
+                aiProvider = await SwitchToRemoteSessionAsync(chatConsole, context, aiProvider, deviceId, deviceName);
+                shell.Navigate("chat");
+            });
         });
 
         shell.AttachTreeServices(_remoteSessionService, _deviceTopologyService);
@@ -651,6 +664,12 @@ public class Application
         if (trimmed.Equals("/settings", StringComparison.OrdinalIgnoreCase))
         {
             shell.Navigate("settings");
+            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
+        }
+
+        if (trimmed.Equals("/providers", StringComparison.OrdinalIgnoreCase))
+        {
+            shell.Navigate("providers");
             return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
         }
 
@@ -1481,27 +1500,39 @@ public class Application
         }
     }
 
-    private async Task<bool> OpenProviderSettingsAsync(ChatPage chatConsole, bool isInitialSetup)
+    /// <summary>
+    /// Opens the provider setup as a shell page (no modal). The conversation
+    /// loop awaits the page's Save / Use-Now close before creating the AI
+    /// provider, so first-run setup stays interactive inside the normal shell.
+    /// </summary>
+    private async Task<bool> OpenProviderSettingsAsync(AppShell shell, ChatPage chatConsole, bool isInitialSetup)
     {
-        var result = await chatConsole.ShowProviderSettingsAsync(
-            _appConfig,
-            _configService.GetConfigPath(),
-            isInitialSetup);
+        var tcs = new TaskCompletionSource<ProviderSettingsDialogResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        if (!result.Saved || result.UpdatedConfig == null)
-        {
-            if (isInitialSetup)
+        shell.Provider.Configure(
+            () => (_appConfig, _configService.GetConfigPath(), isInitialSetup),
+            result =>
             {
-                chatConsole.AddSystemMessage("Provider setup was skipped. Open it again with /settings or the Providers button.");
-            }
+                if (result.Saved && result.UpdatedConfig != null)
+                {
+                    ApplyUpdatedConfig(result.UpdatedConfig);
+                    _configService.SaveConfig(_appConfig);
+                    chatConsole.AddSystemMessage($"Provider settings saved. Active provider: {_appConfig.DefaultProvider}.");
+                }
+                else
+                {
+                    chatConsole.AddSystemMessage(isInitialSetup
+                        ? "Provider setup was skipped. Open it again with /providers or the Settings page."
+                        : "Provider settings were not changed.");
+                }
 
-            return false;
-        }
+                tcs.TrySetResult(result);
+                return Task.CompletedTask;
+            });
 
-        ApplyUpdatedConfig(result.UpdatedConfig);
-        _configService.SaveConfig(_appConfig);
-        chatConsole.AddSystemMessage($"Provider settings saved. Active provider: {_appConfig.DefaultProvider}.");
-        return true;
+        shell.Navigate("providers");
+        var result = await tcs.Task;
+        return result is { Saved: true, UpdatedConfig: not null };
     }
 
     private (AppConfig Config, ConnectionConfig Connection, SyslogConfig Syslog, string ConfigPath) BuildSettingsSnapshot()

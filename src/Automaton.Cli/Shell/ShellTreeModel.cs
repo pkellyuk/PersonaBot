@@ -271,6 +271,13 @@ internal static class ShellTreeModel
             canOpen: true,
             topLevelAction: "settings"));
 
+        workspace.Children.Add(new ProjectsTreeItem(
+            key: "page:providers",
+            displayName: "Providers",
+            nodeType: ProjectsTreeNodeType.TopLevel,
+            canOpen: true,
+            topLevelAction: "providers"));
+
         roots.Insert(0, workspace);
     }
 

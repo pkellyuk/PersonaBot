@@ -60,6 +60,9 @@ internal sealed class AppShell : IDisposable
     /// <summary>Settings page (read-only config summary).</summary>
     public SettingsPage Settings { get; }
 
+    /// <summary>Providers page (hosts the provider form — the last modal is gone).</summary>
+    public ProviderPage Provider { get; }
+
     /// <summary>Raised after the user resizes the tree pane (so the app can persist it).</summary>
     public event Action<int>? TreePaneWidthChanged;
 
@@ -70,6 +73,7 @@ internal sealed class AppShell : IDisposable
         Goals = new GoalsPage();
         Devices = new DevicePage();
         Settings = new SettingsPage();
+        Provider = new ProviderPage();
     }
 
     /// <summary>
@@ -243,6 +247,7 @@ internal sealed class AppShell : IDisposable
         _navigator.Register(Goals);
         _navigator.Register(Devices);
         _navigator.Register(Settings);
+        _navigator.Register(Provider);
 
         Chat.InitializeUi();
         _contentHost.Show(_navigator.Navigate("chat"));
@@ -250,12 +255,30 @@ internal sealed class AppShell : IDisposable
         Chat.StatusChanged += status => RunOnUiThread(() => _statusBar?.SetStatus(status));
         Chat.FocusTreeRequested += FocusTreePane;
         Settings.CloseRequested += () => Navigate("chat");
+        Provider.CloseRequested += () => Navigate("chat");
+        Inbox.CloseRequested += () => Navigate("chat");
+        Goals.CloseRequested += () => Navigate("chat");
+        Devices.CloseRequested += () => Navigate("chat");
 
         _top.Add(_statusBar, _treePane, _contentHost, _helpDialog);
 
         _treeRefreshTimer = new Timer(OnTreeRefreshTick, null, TreeRefreshIntervalMs, TreeRefreshIntervalMs);
         CheckNarrowTerminal();
         _initialized = true;
+    }
+
+    /// <summary>
+    /// Registers the handler invoked when the user connects to a device from the
+    /// Devices page (press 'c' on a row). The handler receives the device id and
+    /// display name; the app switches the chat to that remote session.
+    /// </summary>
+    public void SetDevicesConnectHandler(Action<string, string?> handler)
+    {
+        Devices.ConnectRequested += (deviceId, deviceName) =>
+        {
+            AutomatonDebug.Log($"[DEVICES] connect requested: {deviceId}");
+            handler?.Invoke(deviceId, deviceName);
+        };
     }
 
     /// <summary>Focuses the persistent tree pane (used by the Projects button and /projects).</summary>
@@ -449,8 +472,14 @@ internal sealed class AppShell : IDisposable
             "  a              toggle automation (start / stop)",
             "  ?              this help",
             "  Ctrl+Q         quit",
-            "  Alt+1..6       open page (1 chat, 2 inbox, 3 goals, 4 devices, 5 settings)",
+            "  Alt+1..7       open page (1 chat, 2 inbox, 3 goals, 4 devices, 5 settings, 6 providers)",
             "  Esc            cancel current model run / dismiss",
+            "",
+            "Workspace pages:",
+            "  Esc            back to chat   r refresh",
+            "  Inbox:   m mark read   a archive",
+            "  Goals:   c complete   x cancel   d delete   n new goal",
+            "  Devices: c connect to the selected device",
             "",
             "Content pane (existing keys unchanged):",
             "  PgUp/PgDn      scroll transcript",
@@ -696,10 +725,10 @@ internal sealed class AppShell : IDisposable
         if (args.KeyEvent.IsAlt)
         {
             var altKey = (Key)((uint)args.KeyEvent.Key & ~((uint)Key.AltMask | (uint)Key.CtrlMask | (uint)Key.ShiftMask));
-            if (altKey >= Key.D1 && altKey <= Key.D6)
+            if (altKey >= Key.D1 && altKey <= Key.D7)
             {
                 args.Handled = true;
-                // Alt+1..6: page shortcuts (chat, inbox, goals, devices, settings).
+                // Alt+1..7: page shortcuts (chat, inbox, goals, devices, settings, providers).
                 var pageId = altKey switch
                 {
                     Key.D1 => "chat",
@@ -707,6 +736,7 @@ internal sealed class AppShell : IDisposable
                     Key.D3 => "goals",
                     Key.D4 => "devices",
                     Key.D5 => "settings",
+                    Key.D6 => "providers",
                     _ => "chat",
                 };
                 Navigate(pageId);

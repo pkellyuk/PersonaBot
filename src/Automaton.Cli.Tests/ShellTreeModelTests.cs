@@ -264,8 +264,16 @@ public class ShellTreeModelTests
         Assert.Equal(ProjectsTreeNodeType.Group, workspace.NodeType);
 
         var pages = workspace.Children.Where(n => n.NodeType == ProjectsTreeNodeType.TopLevel).ToList();
-        Assert.Equal(4, pages.Count);
+        Assert.Equal(5, pages.Count);
         Assert.All(pages, p => Assert.True(p.CanOpen));
+
+        // Inbox / Goals / Devices / Settings / Providers map to shell pages.
+        var actions = pages.Select(p => p.TopLevelAction).ToList();
+        Assert.Contains("inbox", actions);
+        Assert.Contains("goals", actions);
+        Assert.Contains("devices", actions);
+        Assert.Contains("settings", actions);
+        Assert.Contains("providers", actions);
         Assert.Contains(pages, p => p.TopLevelAction == "inbox");
         Assert.Contains(pages, p => p.TopLevelAction == "goals");
         Assert.Contains(pages, p => p.TopLevelAction == "devices");

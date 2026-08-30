@@ -236,15 +236,41 @@ public sealed class AppShellTests : IDisposable
     }
 
     [Fact]
-    public void TextPage_refresh_populates_text_view()
+    public void ListPage_refresh_populates_list()
     {
-        var page = new TestTextPage();
-        var textView = Assert.Single(page.Root.Subviews.OfType<TextView>());
+        var page = new TestListPage();
+        var listView = Assert.Single(page.Root.Subviews.OfType<ListView>());
 
         page.Refresh();
-        WaitFor(() => textView.Text.ToString().Contains("Hello page"));
+        WaitFor(() => listView.Source is { Count: 2 });
 
-        Assert.Contains("Hello page", textView.Text.ToString());
+        Assert.Equal(2, listView.Source!.Count);
+    }
+
+    [Fact]
+    public void ListPage_esc_requests_close_and_action_keys_route()
+    {
+        var page = new TestListPage();
+        var closed = false;
+        page.CloseRequested += () => closed = true;
+        page.OnNavigatedTo();
+
+        // Esc closes back to chat.
+        var escArgs = new View.KeyEventEventArgs(new KeyEvent(Key.Esc, new KeyModifiers()));
+        page.HandleGlobalKeyFallback(escArgs);
+        Assert.True(escArgs.Handled);
+        Assert.True(closed);
+
+        // 'r' is the base refresh key; other keys route to the page's actions.
+        var refreshArgs = new View.KeyEventEventArgs(new KeyEvent((Key)'r', new KeyModifiers()));
+        page.HandleGlobalKeyFallback(refreshArgs);
+        Assert.True(refreshArgs.Handled);
+        Assert.Empty(page.HandledKeys);
+
+        var actionArgs = new View.KeyEventEventArgs(new KeyEvent((Key)'x', new KeyModifiers()));
+        page.HandleGlobalKeyFallback(actionArgs);
+        Assert.True(actionArgs.Handled);
+        Assert.Contains("x", page.HandledKeys);
     }
 
     [Fact]
@@ -308,15 +334,23 @@ public sealed class AppShellTests : IDisposable
         }
     }
 
-    private sealed class TestTextPage : TextPageBase
+    private sealed class TestListPage : ListPageBase
     {
-        public TestTextPage()
+        public TestListPage()
             : base("test", "Test")
         {
         }
 
-        protected override Task<string> BuildContentAsync()
-            => Task.FromResult("Hello page\n=========\ncontent");
+        public List<string> HandledKeys { get; } = [];
+
+        protected override Task<List<PageListItem>> BuildItemsAsync()
+            => Task.FromResult(new List<PageListItem> { new("item one", 1), new("item two", 2) });
+
+        protected override void HandleActionKey(View.KeyEventEventArgs args)
+        {
+            HandledKeys.Add(args.KeyEvent.Key.ToString());
+            args.Handled = true;
+        }
     }
 
     private sealed class FakePage : IShellPage

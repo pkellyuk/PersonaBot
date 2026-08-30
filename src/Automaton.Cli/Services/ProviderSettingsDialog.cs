@@ -1,7 +1,6 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Automaton.Core.Models;
 using Terminal.Gui;
-using TuiApplication = Terminal.Gui.Application;
 
 namespace Automaton.Cli.Services;
 
@@ -12,7 +11,7 @@ internal sealed class ProviderSettingsDialog
     private readonly bool _isInitialSetup;
     private readonly List<ProviderDraft> _providers;
 
-    private Dialog? _dialog;
+    private View? _dialog;
     private ListView? _providerListView;
     private Label? _statusLabel;
     private TextField? _nameField;
@@ -24,7 +23,6 @@ internal sealed class ProviderSettingsDialog
     private CheckBox? _enabledCheckBox;
     private CheckBox? _defaultProviderCheckBox;
     private bool _isLoadingSelection;
-    private bool _saved;
 
     public ProviderSettingsDialog(AppConfig config, string configPath, bool isInitialSetup)
     {
@@ -41,7 +39,18 @@ internal sealed class ProviderSettingsDialog
         }
     }
 
-    public ProviderSettingsDialogResult Show()
+    /// <summary>Raised when the user saves or closes the form (see <see cref="Result"/>).</summary>
+    public event Action? Closed;
+
+    /// <summary>Non-null when the form was closed via Save.</summary>
+    public ProviderSettingsDialogResult? Result { get; private set; }
+
+    /// <summary>
+    /// Builds the provider form as a plain view (no modal loop), so it can be
+    /// hosted inline by the shell's Providers page. The former <c>Show()</c>
+    /// modal path is gone — the shell no longer runs modal dialogs.
+    /// </summary>
+    public View BuildView()
     {
         var saveButton = new Button(_isInitialSetup ? "Save and Continue" : "Save")
         {
@@ -52,22 +61,45 @@ internal sealed class ProviderSettingsDialog
 
         saveButton.Clicked += SaveAndClose;
         resetButton.Clicked += ResetSelection;
-        cancelButton.Clicked += () => TuiApplication.RequestStop();
-
-        _dialog = new Dialog(_isInitialSetup ? "Automaton Setup" : "Provider Settings", 110, 30, saveButton, resetButton, cancelButton)
+        cancelButton.Clicked += () =>
         {
+            Result = null;
+            Closed?.Invoke();
+        };
+
+        var frame = new FrameView(_isInitialSetup ? "Automaton Setup" : "Providers")
+        {
+            X = 0,
+            Y = 0,
+            Width = Dim.Fill(),
+            Height = Dim.Fill(),
             ColorScheme = Colors.Dialog
         };
+        _dialog = frame;
+
+        var buttonRow = new View
+        {
+            X = 1,
+            Y = Pos.AnchorEnd(1),
+            Width = Dim.Fill(1),
+            Height = 1,
+            CanFocus = false
+        };
+        saveButton.X = 0;
+        saveButton.Y = 0;
+        resetButton.X = Pos.Right(saveButton) + 1;
+        resetButton.Y = 0;
+        cancelButton.X = Pos.Right(resetButton) + 1;
+        cancelButton.Y = 0;
+        buttonRow.Add(saveButton, resetButton, cancelButton);
 
         BuildLayout();
         RefreshProviderList(keepSelection: false);
         LoadProviderIntoEditor(GetSelectedIndex());
+        frame.Add(buttonRow);
         _nameField?.SetFocus();
 
-        TuiApplication.Run(_dialog);
-        return _saved
-            ? new ProviderSettingsDialogResult(true, CloneConfig(_workingConfig))
-            : new ProviderSettingsDialogResult(false, null);
+        return frame;
     }
 
     private void BuildLayout()
@@ -234,8 +266,8 @@ internal sealed class ProviderSettingsDialog
         }
 
         PersistDraftsToConfig();
-        _saved = true;
-        TuiApplication.RequestStop();
+        Result = new ProviderSettingsDialogResult(true, CloneConfig(_workingConfig));
+        Closed?.Invoke();
     }
 
     private void AddProvider()

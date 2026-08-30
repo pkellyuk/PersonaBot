@@ -682,19 +682,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
         });
     }
 
-    public async Task<ProviderSettingsDialogResult> ShowProviderSettingsAsync(
-        Automaton.Core.Models.AppConfig config,
-        string configPath,
-        bool isInitialSetup,
-        CancellationToken cancellationToken = default)
-    {
-        return await InvokeOnUiThreadAsync(() =>
-        {
-            var dialog = new ProviderSettingsDialog(config, configPath, isInitialSetup);
-            return dialog.Show();
-        }, cancellationToken);
-    }
-
     public async Task<bool> RequestPermissionAsync(string permission)
     {
         lock (_lock)

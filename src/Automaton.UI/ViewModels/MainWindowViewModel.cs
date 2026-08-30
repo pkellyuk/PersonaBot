@@ -53,7 +53,9 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly IServiceProvider? _serviceProvider;
     private readonly LlmConfig? _llmConfig;
     private ConversationCompressionSettings? _compressionSettings;
-    private readonly List<string> _inputHistory = [];
+    // Per-chat up-arrow input history, keyed by ChatSessionState.Key. Each chat gets
+    // its own list so stepping back never surfaces another chat's prompts.
+    private readonly Dictionary<string, InputHistoryStore> _inputHistoryBySession = new(StringComparer.Ordinal);
     private readonly int _maxHistoryEntries = 100;
     private IAIProvider? _aiProvider;
     private IToolRegistry? _toolRegistry;
@@ -132,9 +134,9 @@ public partial class MainWindowViewModel : ViewModelBase
     // UI thread synchronization for voice recognition callbacks
     private readonly SynchronizationContext? _uiSyncContext;
 
-    // Input history navigation state
-    private int _inputHistoryIndex = -1;
-    private string _inputHistoryDraft = string.Empty;
+    // True while InputText is being set by history navigation, so the manual-edit
+    // watcher does not treat the programmatic change as the user typing.
+    private bool _settingInputTextFromHistory;
 
     // Screen viewing state
     [ObservableProperty]
@@ -863,6 +865,9 @@ public partial class MainWindowViewModel : ViewModelBase
         CloneThreadCommand = new AsyncRelayCommand<MenuItemModel>(CloneThreadAsync);
         DeleteThreadCommand = new AsyncRelayCommand<MenuItemModel>(DeleteThreadAsync);
         LoadOlderMessagesCommand = new AsyncRelayCommand(LoadOlderMessagesAsync);
+        // Manual edits to the composer leave input-history navigation (see
+        // OnViewModelPropertyChanged in MainWindowViewModel.History.cs).
+        PropertyChanged += OnViewModelPropertyChanged;
         Automaton.UI.Services.AppErrorReporter.ErrorReported += OnAppErrorReported;
         SystemEvents.OnInboxItemAdded += OnInboxItemAdded;
         IsChatControlsExpanded = false;

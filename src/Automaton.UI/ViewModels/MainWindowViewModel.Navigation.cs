@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -113,11 +113,8 @@ public partial class MainWindowViewModel
             }
         }
 
-        private void ApplyLoadedUiState(AppSettings settings, IReadOnlyList<string> inputHistory)
+        private void ApplyLoadedUiState(AppSettings settings)
         {
-            _inputHistory.Clear();
-            _inputHistory.AddRange(inputHistory);
-
             IsMultiline = settings.IsMultiline;
             _fullPermissionMode = settings.FullPermissionMode;
             OnPropertyChanged(nameof(IsFullPermissionMode));
@@ -240,13 +237,12 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            var settingsTask = Task.Run(() => _settingsService.LoadSettings());
-            var inputHistoryTask = Task.Run(() => Core.Services.ConfigDatabase.Instance.GetInputHistory(_maxHistoryEntries));
+            // Input history is now per-chat and loads lazily with each chat (see
+            // GetInputHistoryStore in MainWindowViewModel.History.cs), so startup only
+            // restores settings.
+            var settings = await Task.Run(() => _settingsService.LoadSettings());
 
-            var settings = await settingsTask;
-            var inputHistory = await inputHistoryTask;
-
-            await Dispatcher.UIThread.InvokeAsync(() => ApplyLoadedUiState(settings, inputHistory));
+            await Dispatcher.UIThread.InvokeAsync(() => ApplyLoadedUiState(settings));
         }
 
         private void InitializeAutomationLoopTimer()

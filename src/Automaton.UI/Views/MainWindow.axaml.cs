@@ -1293,44 +1293,6 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private void OnInputKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (DataContext is not MainWindowViewModel vm)
-            return;
-
-        // Handle input history navigation with arrow keys (only when NOT in multiline mode)
-        if (!vm.IsMultiline)
-        {
-            if (e.Key == Key.Up)
-            {
-                vm.NavigateInputHistory(-1);
-                e.Handled = true;
-                return;
-            }
-
-            if (e.Key == Key.Down)
-            {
-                vm.NavigateInputHistory(1);
-                e.Handled = true;
-                return;
-            }
-        }
-
-        if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control))
-        {
-            // Save conversation
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == Key.L && e.KeyModifiers.HasFlag(KeyModifiers.Control))
-        {
-            // Clear conversation
-            e.Handled = true;
-            return;
-        }
-    }
-
     private void OnMessagesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         // Scrolling is now handled in ChatView

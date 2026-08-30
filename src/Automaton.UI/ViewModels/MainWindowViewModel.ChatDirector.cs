@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.ObjectModel;
 using System.Collections.Generic;
 using System.IO;
@@ -250,7 +250,7 @@ public partial class MainWindowViewModel
         var scopedText = BuildChatDirectorUtterance(userText);
         var voiceWillRenderReply = IsChatDirectorVoiceActive;
 
-        RecordInputHistory(userText);
+        RecordInputHistory(session, userText);
         InputText = string.Empty;
         AppendChatDirectorConversationRecord(session.Key, "You (typed)", userText);
 

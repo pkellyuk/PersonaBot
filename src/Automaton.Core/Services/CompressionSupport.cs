@@ -308,8 +308,23 @@ public static class CompressionSupport
         int estimatedTokens,
         int triggerTokens)
     {
+        if (messages == null)
+        {
+            AutomatonDebug.LogWarning("CompressionSupport.CreateCompressionSlices: Entry - messages is null, nothing to slice");
+            return null;
+        }
+
+        if (settings == null)
+        {
+            AutomatonDebug.LogWarning("CompressionSupport.CreateCompressionSlices: Entry - settings is null, nothing to slice");
+            return null;
+        }
+
+        AutomatonDebug.Log($"CompressionSupport.CreateCompressionSlices: Entry - messageCount={messages.Count}, estimatedTokens={estimatedTokens}, triggerTokens={triggerTokens}");
+
         if (messages.Count <= 2)
         {
+            AutomatonDebug.Log("CompressionSupport.CreateCompressionSlices: Exiting - too few messages to slice");
             return null;
         }
 
@@ -317,6 +332,7 @@ public static class CompressionSupport
         var nonSystemCount = messages.Count - leadingSystemCount;
         if (nonSystemCount <= 1)
         {
+            AutomatonDebug.Log($"CompressionSupport.CreateCompressionSlices: Exiting - nonSystemCount={nonSystemCount} leaves nothing to compress");
             return null;
         }
 
@@ -327,47 +343,53 @@ public static class CompressionSupport
             nonSystemCount,
             estimatedTokens,
             triggerTokens);
-        
-        // Ensure at least one user message is preserved to satisfy AI provider templates
-        // that expect a user query in messages (fixes "No user query found in messages" error)
-        var compressibleCountWithoutUser = nonSystemCount - recentToKeep;
-        var preservedSuffixStart = leadingSystemCount + compressibleCountWithoutUser;
-        var preservedSuffix = messages.Skip(preservedSuffixStart).ToList();
-        
-        if (!preservedSuffix.Any(m => m.Role == "user"))
-        {
-            // Find the most recent user message and include it
-            var nonSystemMessages = messages.Skip(leadingSystemCount).ToList();
-            var lastUserIndex = -1;
-            for (var i = nonSystemMessages.Count - 1; i >= 0; i--)
-            {
-                if (nonSystemMessages[i].Role == "user")
-                {
-                    lastUserIndex = i;
-                    break;
-                }
-            }
-            
-            // If there's a user message in the compressible range, include it
-            // Use <= to ensure the user message itself is preserved (off-by-one fix)
-            if (lastUserIndex >= 0 && lastUserIndex <= compressibleCountWithoutUser)
-            {
-                // Include the user message by reducing compressible count
-                compressibleCountWithoutUser = lastUserIndex;
-                recentToKeep = nonSystemCount - compressibleCountWithoutUser;
-            }
-        }
-        
+
         var compressibleCount = nonSystemCount - recentToKeep;
+        AutomatonDebug.Log($"CompressionSupport.CreateCompressionSlices: leadingSystemCount={leadingSystemCount}, nonSystemCount={nonSystemCount}, recentToKeep={recentToKeep}, compressibleCount={compressibleCount}");
         if (compressibleCount <= 0)
         {
+            AutomatonDebug.Log("CompressionSupport.CreateCompressionSlices: Exiting - token budget keeps every non-system message");
             return null;
         }
 
-        return new CompressionSlices(
-            messages.Take(leadingSystemCount).ToList(),
-            messages.Skip(leadingSystemCount).Take(compressibleCount).ToList(),
-            messages.Skip(leadingSystemCount + compressibleCount).ToList());
+        var preservedPrefix = messages.Take(leadingSystemCount).ToList();
+        var compressible = messages.Skip(leadingSystemCount).Take(compressibleCount).ToList();
+        var preservedSuffix = messages.Skip(leadingSystemCount + compressibleCount).ToList();
+
+        // A tool result whose assistant call has been summarised away is an orphan the provider
+        // rejects, so the boundary walks forward until the kept tail opens on a real turn.
+        while (preservedSuffix.Count > 1 &&
+               string.Equals(preservedSuffix[0].Role, "tool", StringComparison.OrdinalIgnoreCase))
+        {
+            compressible.Add(preservedSuffix[0]);
+            preservedSuffix.RemoveAt(0);
+        }
+
+        // Provider templates expect a user turn in the request, and a long agentic turn ends in
+        // assistant/tool traffic only. Carry the last user message over verbatim - that message
+        // alone, never the whole tail sitting behind it. Preserving the tail is what stopped a
+        // long turn from ever shrinking: everything the turn had produced counted as "recent",
+        // so pass after pass freed nothing and the context ran past the window.
+        if (!preservedSuffix.Any(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase)))
+        {
+            var anchorIndex = compressible.FindLastIndex(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase));
+            if (anchorIndex >= 0)
+            {
+                var anchor = compressible[anchorIndex];
+                compressible.RemoveAt(anchorIndex);
+                preservedSuffix.Insert(0, anchor);
+                AutomatonDebug.Log($"CompressionSupport.CreateCompressionSlices: carried user anchor from compressible index {anchorIndex} into the preserved tail");
+            }
+        }
+
+        if (compressible.Count == 0)
+        {
+            AutomatonDebug.Log("CompressionSupport.CreateCompressionSlices: Exiting - nothing left to compress after boundary adjustments");
+            return null;
+        }
+
+        AutomatonDebug.Log($"CompressionSupport.CreateCompressionSlices: Exiting - prefix={preservedPrefix.Count}, compressible={compressible.Count}, suffix={preservedSuffix.Count}");
+        return new CompressionSlices(preservedPrefix, compressible, preservedSuffix);
     }
 
     private static int DetermineRecentMessagesToKeep(

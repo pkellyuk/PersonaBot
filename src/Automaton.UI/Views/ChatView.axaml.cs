@@ -450,13 +450,23 @@ public partial class ChatView : UserControl
             e.Handled = true;
             Automaton.Core.Services.AutomatonDebug.Log("ChatView.OnInputKeyDown: Exiting - Ctrl+S send dispatched");
         }
-        else if (e.Key == Key.Up && textBox.Text?.Length == 0)
+        else if (e.Key == Key.Up)
         {
-            viewModel.NavigateInputHistory(-1);
-            e.Handled = true;
+            // Step back through this chat's input history. In single-line mode Up has
+            // no caret role, so it always navigates. In multiline mode it must not
+            // hijack caret movement, so it only engages when the caret is at the very
+            // start of the text - or we are already stepping, in which case further
+            // up-presses keep walking back into history.
+            if (!viewModel.IsMultiline || viewModel.IsNavigatingInputHistory || textBox.SelectionStart <= 0)
+            {
+                viewModel.NavigateInputHistory(-1);
+                e.Handled = true;
+            }
         }
-        else if (e.Key == Key.Down && textBox.Text?.Length == 0)
+        else if (e.Key == Key.Down && viewModel.IsNavigatingInputHistory)
         {
+            // Only while stepping: otherwise Down must keep moving the caret in
+            // multiline text.
             viewModel.NavigateInputHistory(1);
             e.Handled = true;
         }

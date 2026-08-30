@@ -66,6 +66,7 @@ public sealed class ConfigDatabase : IDisposable
         EnsureConversationSchema(connection);
         EnsureCalendarWatchColumns(connection);
         EnsureDirectorGoalColumns(connection);
+        EnsureInputHistorySchema(connection);
         AutomatonDebug.Log($"ConfigDatabase: Constructor exit - DatabasePath={DatabasePath}");
     }
 
@@ -239,9 +240,16 @@ public sealed class ConfigDatabase : IDisposable
 
             CREATE TABLE IF NOT EXISTS InputHistory (
                 Id TEXT PRIMARY KEY,
+                ConversationKey TEXT NOT NULL DEFAULT '',
                 Input TEXT NOT NULL,
+                Sequence INTEGER NOT NULL DEFAULT 0,
                 CreatedAt TEXT NOT NULL
             );
+
+            -- The InputHistory(ConversationKey, Sequence) index is created by
+            -- EnsureInputHistorySchema instead: on a database that predates those two
+            -- columns the CREATE TABLE above is a no-op, so an index over those
+            -- columns would fail with a missing-column error before the migration runs.
 
             CREATE TABLE IF NOT EXISTS ProjectFiles (
                 Id TEXT PRIMARY KEY,
@@ -659,6 +667,50 @@ public sealed class ConfigDatabase : IDisposable
     }
 
     /// <summary>
+    /// Migrates InputHistory to the per-chat layout: adds ConversationKey (which
+    /// chat an entry belongs to) and Sequence (position within that chat's history,
+    /// oldest = 0). CreatedAt alone cannot order entries because a save stamps every
+    /// row with the same timestamp. Rows written before this migration carry an empty
+    /// key and are unreachable from the keyed queries - they are left in place, not
+    /// deleted.
+    /// </summary>
+    private static void EnsureInputHistorySchema(SqliteConnection connection)
+    {
+        var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA table_info(InputHistory);";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                existingColumns.Add(reader.GetString(1));
+            }
+        }
+
+        var columnsToAdd = new (string Name, string Definition)[]
+        {
+            ("ConversationKey", "TEXT NOT NULL DEFAULT ''"),
+            ("Sequence", "INTEGER NOT NULL DEFAULT 0")
+        };
+
+        foreach (var (name, definition) in columnsToAdd)
+        {
+            if (existingColumns.Contains(name))
+            {
+                continue;
+            }
+
+            using var alterCommand = connection.CreateCommand();
+            alterCommand.CommandText = $"ALTER TABLE InputHistory ADD COLUMN {name} {definition};";
+            alterCommand.ExecuteNonQuery();
+        }
+
+        using var indexCommand = connection.CreateCommand();
+        indexCommand.CommandText = "CREATE INDEX IF NOT EXISTS idx_inputhistory_conversationkey ON InputHistory(ConversationKey, Sequence);";
+        indexCommand.ExecuteNonQuery();
+    }
+
+    /// <summary>
     /// Executes a SQL query and returns the results as a list of dictionaries.
     /// </summary>
     public List<Dictionary<string, object?>> Query(string sql, params SqliteParameter[] parameters)
@@ -852,26 +904,38 @@ public sealed class ConfigDatabase : IDisposable
     #region InputHistory Table Helpers
 
     /// <summary>
-    /// Gets input history entries ordered by most recent.
+    /// Gets the input history for one conversation, oldest first, keeping only the
+    /// most recent <paramref name="limit"/> entries.
     /// </summary>
-    public List<string> GetInputHistory(int limit = 200)
+    public List<string> GetInputHistory(string conversationKey, int limit = 200)
     {
-        var rows = Query(
-            "SELECT Input FROM InputHistory ORDER BY CreatedAt DESC LIMIT @Limit",
+        var rows = Query(@"
+            SELECT Input FROM (
+                SELECT Input, Sequence FROM InputHistory
+                WHERE ConversationKey = @Key
+                ORDER BY Sequence DESC
+                LIMIT @Limit
+            )
+            ORDER BY Sequence ASC",
+            new SqliteParameter("@Key", conversationKey),
             new SqliteParameter("@Limit", limit));
         return rows.Select(r => r["Input"] as string ?? "").Where(s => !string.IsNullOrEmpty(s)).ToList();
     }
 
     /// <summary>
-    /// Saves the entire input history (replaces all existing entries).
+    /// Saves the entire input history for one conversation, replacing only that
+    /// conversation's rows. Entries are renumbered so Sequence 0 is the oldest.
     /// </summary>
-    public void SaveInputHistory(IEnumerable<string> entries)
+    public void SaveInputHistory(string conversationKey, IEnumerable<string> entries)
     {
         var now = DateTime.UtcNow.ToString("O");
         ExecuteInTransaction((connection, transaction) =>
         {
-            ExecuteNonQuery(connection, transaction, "DELETE FROM InputHistory");
+            ExecuteNonQuery(connection, transaction,
+                "DELETE FROM InputHistory WHERE ConversationKey = @Key",
+                new SqliteParameter("@Key", conversationKey));
 
+            var sequence = 0;
             foreach (var entry in entries)
             {
                 if (string.IsNullOrWhiteSpace(entry))
@@ -880,13 +944,24 @@ public sealed class ConfigDatabase : IDisposable
                 }
 
                 ExecuteNonQuery(connection, transaction, @"
-                    INSERT INTO InputHistory (Id, Input, CreatedAt)
-                    VALUES (@Id, @Input, @CreatedAt)",
+                    INSERT INTO InputHistory (Id, ConversationKey, Input, Sequence, CreatedAt)
+                    VALUES (@Id, @Key, @Input, @Sequence, @CreatedAt)",
                     new SqliteParameter("@Id", Guid.NewGuid().ToString()),
+                    new SqliteParameter("@Key", conversationKey),
                     new SqliteParameter("@Input", entry),
+                    new SqliteParameter("@Sequence", sequence++),
                     new SqliteParameter("@CreatedAt", now));
             }
         });
+    }
+
+    /// <summary>
+    /// Deletes all input history for one conversation (e.g. when its thread is deleted).
+    /// </summary>
+    public void DeleteInputHistory(string conversationKey)
+    {
+        Execute("DELETE FROM InputHistory WHERE ConversationKey = @Key",
+            new SqliteParameter("@Key", conversationKey));
     }
 
     #endregion

@@ -594,6 +594,13 @@ public partial class MainWindowViewModel
 
         private void SetCurrentSession(ChatSessionState session)
         {
+            // A half-stepped history draft belongs to the chat being left, never to the
+            // one being entered - reset it so the next up-press starts fresh here.
+            if (!ReferenceEquals(_currentChatSession, session) && _currentChatSession != null)
+            {
+                ResetInputHistoryNavigation(_currentChatSession.Key);
+            }
+
             _currentChatSession = session;
             _context = session.Context;
             _persistenceService = session.PersistenceService;

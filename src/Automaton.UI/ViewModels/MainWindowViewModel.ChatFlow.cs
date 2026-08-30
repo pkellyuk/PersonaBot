@@ -197,7 +197,7 @@ public partial class MainWindowViewModel
     {
         AutomatonDebug.Log($"[ChatFlow] Enter {nameof(PopPreparedUserMessage)}");
         var userMessage = InputText.Trim();
-        RecordInputHistory(userMessage);
+        RecordInputHistory(session, userMessage);
         InputText = string.Empty;
 
         if (session.IsProcessing)

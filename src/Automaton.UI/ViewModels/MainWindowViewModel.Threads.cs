@@ -481,6 +481,11 @@ public partial class MainWindowViewModel
             project.RemoveThread(thread);
             AutomatonDebug.Log($"[DeleteThreadAsync] After RemoveThread: project.Threads.Count={project.Threads.Count}, remaining threads: [{string.Join(", ", project.Threads.Select(t => t.Id))}]");
 
+            // Drop this thread's up-arrow input history (memory + DB). The conversation
+            // state itself is archived above; the input history is composer state and
+            // has no business outliving the thread.
+            DiscardInputHistory(GetProjectSessionKey(project, thread));
+
             project.LastModifiedAt = DateTime.UtcNow;
 
             // Delete the thread state file
@@ -983,7 +988,7 @@ public partial class MainWindowViewModel
 
             if (!isQueuedMessage)
             {
-                RecordInputHistory(candidate);
+                RecordInputHistory(session, candidate);
                 InputText = string.Empty;
             }
 

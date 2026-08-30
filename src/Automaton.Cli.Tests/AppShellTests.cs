@@ -1,0 +1,362 @@
+﻿using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Automaton.Cli.Pages;
+using Automaton.Cli.Services;
+using Automaton.Cli.Shell;
+using Automaton.Cli.Shell.Navigation;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Terminal.Gui;
+using ShellStatusBar = Automaton.Cli.Shell.StatusBar;
+using TuiApplication = Terminal.Gui.Application;
+using Xunit;
+
+namespace Automaton.Cli.Tests;
+
+/// <summary>
+/// Tests for the AppShell decomposition (Phase 1): layout ownership (tree left,
+/// content host right, status bar bottom), page hosting, navigation, global key
+/// routing and status propagation. Driven headlessly with Terminal.Gui's
+/// FakeDriver.
+/// </summary>
+[Collection("Tui")]
+public sealed class AppShellTests : IDisposable
+{
+    public AppShellTests()
+    {
+        TuiApplication.Init(new FakeDriver());
+    }
+
+    public void Dispose()
+    {
+        TuiApplication.Shutdown();
+    }
+
+    private static AppShell CreateInitializedShell()
+    {
+        var shell = new AppShell();
+        shell.InitializeUi();
+        PumpMainLoop();
+        TuiApplication.Top.LayoutSubviews();
+        return shell;
+    }
+
+    private static void PumpMainLoop(int iterations = 10)
+    {
+        for (var i = 0; i < iterations; i++)
+        {
+            TuiApplication.MainLoop?.MainIteration();
+        }
+    }
+
+    [Fact]
+    public void InitializeUi_builds_shell_layout_tree_left_content_right_status_bottom()
+    {
+        var shell = CreateInitializedShell();
+        var top = TuiApplication.Top;
+
+        var tree = Assert.Single(top.Subviews.OfType<TreePane>());
+        var content = Assert.Single(top.Subviews.OfType<ContentHost>());
+        var status = Assert.Single(top.Subviews.OfType<ShellStatusBar>());
+
+        // Tree on the left at the default width.
+        Assert.Equal(0, tree.Frame.X);
+        Assert.Equal(28, tree.Frame.Width);
+
+        // Content host to the right of the tree.
+        Assert.True(content.Frame.X >= tree.Frame.Width, $"content.X={content.Frame.X} should be >= tree width {tree.Frame.Width}");
+
+        // Status bar pinned to the bottom row.
+        Assert.Equal(top.Frame.Height - 1, status.Frame.Y);
+
+        // The chat page is hosted and initialized.
+        Assert.Same(shell.Chat, content.Current);
+        Assert.Contains(shell.Chat.Root, content.Subviews);
+    }
+
+    [Fact]
+    public void TopLevelKey_minus_adjusts_tree_width_and_raises_event()
+    {
+        var shell = CreateInitializedShell();
+        var top = TuiApplication.Top;
+        var tree = top.Subviews.OfType<TreePane>().Single();
+        int? changed = null;
+        shell.TreePaneWidthChanged += width => changed = width;
+
+        top.ProcessKey(new KeyEvent((Key)'-', new KeyModifiers()));
+        PumpMainLoop();
+        top.LayoutSubviews();
+
+        Assert.Equal(24, changed);
+        Assert.Equal(24, tree.Frame.Width);
+    }
+
+    [Fact]
+    public void TopLevelKey_plus_adjusts_tree_width_up_to_max()
+    {
+        var shell = CreateInitializedShell();
+        var top = TuiApplication.Top;
+        var tree = top.Subviews.OfType<TreePane>().Single();
+
+        // 28 -> 32 -> 36 -> 40 -> 44 -> 48 (clamped)
+        for (var i = 0; i < 6; i++)
+        {
+            top.ProcessKey(new KeyEvent((Key)'+', new KeyModifiers()));
+        }
+
+        PumpMainLoop();
+        top.LayoutSubviews();
+
+        Assert.Equal(48, tree.Frame.Width);
+    }
+
+    [Fact]
+    public void TopLevelKey_t_toggles_tree_visibility_and_expands_content()
+    {
+        var shell = CreateInitializedShell();
+        var top = TuiApplication.Top;
+        var tree = top.Subviews.OfType<TreePane>().Single();
+        var content = top.Subviews.OfType<ContentHost>().Single();
+
+        top.ProcessKey(new KeyEvent(Key.t, new KeyModifiers()));
+        PumpMainLoop();
+        top.LayoutSubviews();
+
+        Assert.False(tree.Visible);
+        Assert.Equal(0, content.Frame.X);
+
+        // Toggling again restores the tree.
+        top.ProcessKey(new KeyEvent(Key.t, new KeyModifiers()));
+        PumpMainLoop();
+        top.LayoutSubviews();
+
+        Assert.True(tree.Visible);
+        Assert.True(content.Frame.X > 0);
+    }
+
+    [Fact]
+    public void SetTreePaneWidth_restores_saved_width_at_startup()
+    {
+        var shell = CreateInitializedShell();
+        var top = TuiApplication.Top;
+        var tree = top.Subviews.OfType<TreePane>().Single();
+
+        shell.SetTreePaneWidth(36);
+        PumpMainLoop();
+        top.LayoutSubviews();
+
+        Assert.Equal(36, tree.Frame.Width);
+    }
+
+    [Fact]
+    public void Chat_status_changes_reach_the_status_bar()
+    {
+        var shell = CreateInitializedShell();
+        var top = TuiApplication.Top;
+        var status = top.Subviews.OfType<ShellStatusBar>().Single();
+        var statusLabel = Assert.Single(status.Subviews.OfType<Label>());
+
+        Assert.Equal("Ready", statusLabel.Text.ToString());
+
+        shell.Chat.SetTransientStatus("running tests");
+        PumpMainLoop();
+
+        Assert.Contains("running tests", statusLabel.Text.ToString());
+    }
+
+    [Fact]
+    public void ContentHost_swaps_pages_and_notifies_lifecycle()
+    {
+        TuiApplication.Shutdown();
+        TuiApplication.Init(new FakeDriver());
+
+        var host = new ContentHost();
+        var pageA = new FakePage("a");
+        var pageB = new FakePage("b");
+
+        host.Show(pageA);
+        Assert.Same(pageA, host.Current);
+        Assert.Equal(1, pageA.NavigatedToCount);
+        Assert.Contains(pageA.Root, host.Subviews);
+
+        host.Show(pageB);
+        Assert.Same(pageB, host.Current);
+        Assert.Equal(1, pageB.NavigatedToCount);
+        Assert.DoesNotContain(pageA.Root, host.Subviews);
+        Assert.Contains(pageB.Root, host.Subviews);
+    }
+
+    [Fact]
+    public void ShellNavigator_routes_registered_pages_and_rejects_unknown()
+    {
+        var navigator = new ShellNavigator();
+        var chat = new FakePage("chat");
+
+        navigator.Register(chat);
+        Assert.Same(chat, navigator.Navigate("chat"));
+        Assert.Contains("chat", navigator.PageIds);
+        Assert.Throws<InvalidOperationException>(() => navigator.Navigate("missing"));
+    }
+
+    [Fact]
+    public void Navigate_swaps_content_host_between_pages()
+    {
+        var shell = CreateInitializedShell();
+        var top = TuiApplication.Top;
+        var content = top.Subviews.OfType<ContentHost>().Single();
+
+        Assert.Same(shell.Chat, content.Current);
+
+        shell.Navigate("inbox");
+        PumpMainLoop();
+        Assert.Same(shell.Inbox, content.Current);
+
+        shell.Navigate("devices");
+        PumpMainLoop();
+        Assert.Same(shell.Devices, content.Current);
+
+        shell.Navigate("chat");
+        PumpMainLoop();
+        Assert.Same(shell.Chat, content.Current);
+    }
+
+    [Fact]
+    public void Alt2_navigates_to_inbox()
+    {
+        var shell = CreateInitializedShell();
+        var top = TuiApplication.Top;
+        var content = top.Subviews.OfType<ContentHost>().Single();
+
+        top.ProcessKey(new KeyEvent(Key.D2 | Key.AltMask, new KeyModifiers { Alt = true }));
+        PumpMainLoop();
+
+        Assert.Same(shell.Inbox, content.Current);
+    }
+
+    [Fact]
+    public void TextPage_refresh_populates_text_view()
+    {
+        var page = new TestTextPage();
+        var textView = Assert.Single(page.Root.Subviews.OfType<TextView>());
+
+        page.Refresh();
+        WaitFor(() => textView.Text.ToString().Contains("Hello page"));
+
+        Assert.Contains("Hello page", textView.Text.ToString());
+    }
+
+    [Fact]
+    public void SettingsPage_hosts_the_settings_form_and_closes_without_applying()
+    {
+        var page = new SettingsPage();
+        SettingsDialogResult? applied = null;
+        page.Configure(
+            () => (new AppConfig(), new ConnectionConfig(), new SyslogConfig(), "test.json"),
+            result =>
+            {
+                applied = result;
+                return Task.CompletedTask;
+            });
+
+        var closed = false;
+        page.CloseRequested += () => closed = true;
+
+        page.OnNavigatedTo();
+
+        // The form (formerly the modal SettingsDialog) is hosted in the page root.
+        var frame = Assert.Single(page.Root.Subviews.OfType<FrameView>());
+        Assert.Equal("Settings", frame.Title.ToString());
+
+        // Pressing Close: nothing is applied, but the page asks to navigate back.
+        var closeButton = AllDescendants(frame)
+            .OfType<Button>()
+            .FirstOrDefault(b => b.Text.ToString() == "Close");
+        Assert.NotNull(closeButton);
+
+        // Button.Clicked is a field-like event in gui.cs v1; invoke its backing
+        // delegate to simulate a click.
+        var clickedField = typeof(Button).GetField(
+            "Clicked",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        Assert.NotNull(clickedField);
+        ((Action?)clickedField!.GetValue(closeButton))?.Invoke();
+
+        Assert.Null(applied);
+        Assert.True(closed);
+    }
+
+    private static void WaitFor(Func<bool> condition, int attempts = 50)
+    {
+        for (var i = 0; i < attempts && !condition(); i++)
+        {
+            PumpMainLoop(2);
+            Thread.Sleep(5);
+        }
+    }
+
+    private static IEnumerable<View> AllDescendants(View root)
+    {
+        foreach (var view in root.Subviews)
+        {
+            yield return view;
+            foreach (var nested in AllDescendants(view))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private sealed class TestTextPage : TextPageBase
+    {
+        public TestTextPage()
+            : base("test", "Test")
+        {
+        }
+
+        protected override Task<string> BuildContentAsync()
+            => Task.FromResult("Hello page\n=========\ncontent");
+    }
+
+    private sealed class FakePage : IShellPage
+    {
+        public FakePage(string id)
+        {
+            Id = id;
+            Root = new View();
+        }
+
+        public string Id { get; }
+
+        public string Title => Id;
+
+        public View Root { get; }
+
+        public int NavigatedToCount { get; private set; }
+
+        public void OnNavigatedTo() => NavigatedToCount++;
+
+        public void OnNavigatedFrom()
+        {
+        }
+
+        public void FocusContent()
+        {
+        }
+
+        public bool HandleDialogKeys(View.KeyEventEventArgs args) => false;
+
+        public void HandleGlobalKeyFallback(View.KeyEventEventArgs args)
+        {
+        }
+
+        public void HandleShellCommand(ShellCommand command)
+        {
+        }
+
+        public void SignalInputLoopEnd()
+        {
+        }
+    }
+}

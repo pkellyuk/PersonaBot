@@ -17,11 +17,25 @@ internal readonly record struct TranscriptRenderEntry(string Role, string Prefix
 /// </summary>
 internal sealed class TranscriptView : View
 {
-    private static readonly TAttribute TranscriptBackgroundAttribute = TAttribute.Make(Color.White, Color.Black);
+    // Re-flipped by Shell.CliTheme.Apply for light themes (dark text on light).
+    internal static TAttribute TranscriptBackgroundAttribute = TAttribute.Make(Color.White, Color.Black);
     private readonly record struct WrappedTranscriptLine(string Prefix, string Text, TAttribute PrefixAttribute, TAttribute TextAttribute, string? ToggleId, bool ToggleOnClick);
 
     private static readonly TAttribute TranscriptSelectionAttribute = TAttribute.Make(Color.Black, Color.Gray);
     private readonly record struct UnicodeTextElement(int Utf16Start, int Utf16Length, global::System.Rune Rune);
+
+    /// <summary>
+    /// Applies the transcript background for the active palette (dark-on-light
+    /// for light themes, light-on-dark otherwise). Called by
+    /// <see cref="Shell.CliTheme.Apply"/>; the attribute is read per frame, so
+    /// the change takes effect on the next redraw.
+    /// </summary>
+    internal static void ApplyTheme(bool isLight)
+    {
+        TranscriptBackgroundAttribute = isLight
+            ? TAttribute.Make(Color.Black, Color.White)
+            : TAttribute.Make(Color.White, Color.Black);
+    }
 
     private List<TranscriptRenderEntry> _entries = [];
     private List<WrappedTranscriptLine> _wrappedLines = [];

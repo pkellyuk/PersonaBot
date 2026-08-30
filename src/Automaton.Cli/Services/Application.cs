@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Automaton.AI.Services;
 using Automaton.AI.Interfaces;
+using Automaton.Cli.Pages;
 using Automaton.Cli.Shell;
 
 using Automaton.Core.Interfaces;
@@ -30,9 +31,16 @@ public class Application
     private readonly bool _configExistedAtStartup;
     private readonly ILogger<Application> _logger;
     private ConversationCompressionMode _compressionMode = ConversationCompressionMode.Summary;
+    private bool _pendingProviderReload;
     private const int MaxToolRoundTripsPerUserMessage = 80;
     private string SystemPrompt => GetSystemPrompt();
     private Core.Services.ConversationPersistenceService? _persistenceService;
+
+    // Per-conversation model/effort (Phase 2): the active reasoning-effort level
+    // (null = provider default) and the labels shown in the chat header.
+    private string? _reasoningEffort;
+    private string _currentThreadLabel = string.Empty;
+    private string _currentProjectLabel = string.Empty;
 
     // Connection-related services for slash commands
     private ConnectionConfigService? _connectionConfigService;
@@ -224,12 +232,17 @@ public class Application
         await coordinator.ApplyCurrentConfigAsync();
 
         var runtimeUiService = _serviceProvider.GetRequiredService<TerminalGuiRuntimeUiService>();
-        using var chatConsole = new TerminalGuiChatConsole();
+        using var shell = new AppShell();
+        var chatConsole = shell.Chat;
         runtimeUiService.Attach(chatConsole);
+
+        // Phase 4: the shell renders with the configured theme (AppConfig.Theme),
+        // applied when the TUI initializes.
+        shell.SetTheme(_appConfig.Theme);
 
         try
         {
-            await chatConsole.RunAsync(() => RunConversationLoopAsync(chatConsole));
+            await shell.RunAsync(() => RunConversationLoopAsync(shell, chatConsole));
         }
         finally
         {
@@ -237,7 +250,7 @@ public class Application
         }
     }
 
-    private async Task RunConversationLoopAsync(TerminalGuiChatConsole chatConsole)
+    private async Task RunConversationLoopAsync(AppShell shell, ChatPage chatConsole)
     {
         var toolRegistry = _serviceProvider.GetRequiredService<IToolRegistry>();
         var automatonControlService = _serviceProvider.GetRequiredService<IAutomatonControlService>();
@@ -281,6 +294,11 @@ public class Application
         // Try to load saved conversation state
         Debug.Log($"[RunConversationLoop] Loading saved state...");
         var savedState = await _persistenceService!.LoadStateAsync();
+
+        // Restore the conversation's own model + effort (if any), recreating the
+        // provider so the restored thread talks to the right backend.
+        aiProvider = ApplyConversationModelAndEffort(savedState, aiProvider);
+
         if (savedState != null && savedState.Messages.Count > 0)
         {
             chatConsole.AddSystemMessage($"💬 Restored conversation from {savedState.LastSavedAt:MMMM dd, yyyy HH:mm}");
@@ -347,38 +365,92 @@ public class Application
             chatConsole.WakeInputLoop();
             return Task.CompletedTask;
         });
-        chatConsole.SetSettingsHandler(async () =>
+        chatConsole.SetSettingsHandler(() =>
         {
-            var saved = await OpenSettingsAsync(chatConsole);
-            if (saved)
-            {
-                aiProvider = CreateAiProvider();
-                UpdateContextUsageIndicator(chatConsole, context);
-                chatConsole.WakeInputLoop();
-            }
+            // The Settings page replaced the modal dialog: navigate to it. Saves
+            // are applied by the page's handler (see shell.Settings.Configure).
+            shell.Navigate("settings");
+            return Task.CompletedTask;
         });
-        chatConsole.SetRemoteSettingsHandler(async () =>
-        {
-            var saved = await OpenRemoteSettingsAsync(chatConsole);
-            if (saved)
-            {
-                chatConsole.WakeInputLoop();
-            }
-        });
-
-        chatConsole.SetProjectsHandler(async () =>
-        {
-            await OpenProjectsDialogAsync(chatConsole, context, aiProvider);
-        });
-
         // The persistent left-hand tree pane activates nodes directly; route them
-        // through the same switch logic the modal projects dialog uses.
-        chatConsole.SetProjectsTreeHandler(async selection =>
+        // through the same switch logic the modal projects dialog used to.
+        shell.SetProjectsTreeHandler(async selection =>
         {
-            await ApplyProjectsSelectionAsync(chatConsole, context, aiProvider, selection);
+            aiProvider = await ApplyProjectsSelectionAsync(shell, chatConsole, context, aiProvider, selection);
         });
 
-        chatConsole.AttachTreeServices(_remoteSessionService, _deviceTopologyService);
+        shell.AttachTreeServices(_remoteSessionService, _deviceTopologyService);
+
+        // Phase 3: wire the shell pages' data sources (Inbox / Goals / Devices / Settings).
+        shell.AttachPageServices(
+            _serviceProvider.GetRequiredService<InboxService>(),
+            _deviceTopologyService);
+
+        // Phase 3: the Settings page loads fresh config on every open and applies
+        // saved results through this handler (no modal dialog anymore).
+        shell.Settings.Configure(
+            () => BuildSettingsSnapshot(),
+            async result =>
+            {
+                var providerChanged = await ApplySettingsResultAsync(chatConsole, result, shell);
+                if (providerChanged)
+                {
+                    _pendingProviderReload = true;
+                    chatConsole.WakeInputLoop();
+                }
+            });
+
+        // Phase 2: model picker (m) — list the configured providers/models and
+        // switch the active backend on selection.
+        chatConsole.SetModelChoices(
+            _appConfig.Providers
+                .Select(kv => (kv.Key, kv.Value.DefaultModel ?? "(default model)"))
+                .ToList());
+
+        chatConsole.SetModelPickerHandler(async providerId =>
+        {
+            if (string.IsNullOrWhiteSpace(providerId) || !_appConfig.Providers.TryGetValue(providerId, out var providerConfig))
+            {
+                chatConsole.AddErrorMessage($"Provider '{providerId}' was not found.");
+                return;
+            }
+
+            _llmConfig.Provider = providerId;
+            _llmConfig.Model = providerConfig.DefaultModel ?? _llmConfig.Model;
+            _configService.SaveConfig(_appConfig);
+
+            aiProvider = CreateAiProviderWithEffort();
+            await SaveConversationStateAsync(context);
+            UpdateContextUsageIndicator(chatConsole, context);
+            chatConsole.SetChatHeader(_currentThreadLabel, _currentProjectLabel, _llmConfig.Model, _reasoningEffort);
+            chatConsole.AddSystemMessage($"Switched model to {providerId} — {_llmConfig.Model}.");
+        });
+
+        // Phase 2: reasoning-effort cycle (e) — low → medium → high → xhigh → off.
+        chatConsole.SetReasoningEffortCycleHandler(async () =>
+        {
+            _reasoningEffort = ReasoningEffortSettings.Next(_reasoningEffort);
+
+            aiProvider = CreateAiProviderWithEffort();
+            await SaveConversationStateAsync(context);
+            UpdateContextUsageIndicator(chatConsole, context);
+            chatConsole.SetChatHeader(_currentThreadLabel, _currentProjectLabel, _llmConfig.Model, _reasoningEffort);
+            chatConsole.AddSystemMessage(
+                _reasoningEffort == ReasoningEffortSettings.None
+                    ? "Reasoning effort: off."
+                    : $"Reasoning effort: {_reasoningEffort}.");
+        });
+
+        // Phase 2: chat header (thread · project · model · effort).
+        chatConsole.SetChatHeader(string.Empty, string.Empty, _llmConfig.Model, _reasoningEffort);
+
+        // Phase 4: persist the tree pane width (- / + to adjust, clamped 20-48).
+        shell.SetTreePaneWidth(_appConfig.TreePaneWidth);
+        shell.TreePaneWidthChanged += width =>
+        {
+            _appConfig.TreePaneWidth = width;
+            _configService.SaveConfig(_appConfig);
+        };
 
         while (true)
         {
@@ -410,14 +482,15 @@ public class Application
 
             if (!nextTurn.IsAutomation)
             {
-                var slashCommandResult = await TryHandleSlashCommandAsync(nextTurn.Text, chatConsole, context, aiProvider);
+                var slashCommandResult = await TryHandleSlashCommandAsync(nextTurn.Text, shell, chatConsole, context, aiProvider);
                 if (slashCommandResult.Result == SlashCommandResult.Exit)
                 {
                     break;
                 }
 
-                if (slashCommandResult.ReloadProvider)
+                if (slashCommandResult.ReloadProvider || _pendingProviderReload)
                 {
+                    _pendingProviderReload = false;
                     aiProvider = CreateAiProvider();
                     UpdateContextUsageIndicator(chatConsole, context);
                 }
@@ -488,10 +561,10 @@ public class Application
         }
 
         chatConsole.AddSystemMessage("Goodbye!");
-        chatConsole.RequestStop();
+        shell.RequestStop();
     }
 
-    private static void ForwardUiMessage(TerminalGuiChatConsole chatConsole, UIMessage message)
+    private static void ForwardUiMessage(ChatPage chatConsole, UIMessage message)
     {
         switch (message.Type)
         {
@@ -522,7 +595,8 @@ public class Application
 
     private async Task<SlashCommandOutcome> TryHandleSlashCommandAsync(
         string userInput,
-        TerminalGuiChatConsole chatConsole,
+        AppShell shell,
+        ChatPage chatConsole,
         ToolContext context,
         IAIProvider aiProvider)
     {
@@ -576,37 +650,15 @@ public class Application
 
         if (trimmed.Equals("/settings", StringComparison.OrdinalIgnoreCase))
         {
-            var saved = await OpenSettingsAsync(chatConsole);
-            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: saved);
+            shell.Navigate("settings");
+            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
         }
 
         // /projects - focus the persistent tree pane (replaces the modal dialog)
         if (trimmed.Equals("/projects", StringComparison.OrdinalIgnoreCase))
         {
-            chatConsole.FocusTreePane();
+            shell.FocusTreePane();
             chatConsole.AddSystemMessage("Projects tree focused. Enter opens a thread, 'n' creates one, 'r' refreshes.");
-            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
-        }
-
-        // /projects focuses the persistent tree pane instead of opening a modal dialog.
-        if (trimmed.Equals("/projects", StringComparison.OrdinalIgnoreCase))
-        {
-            chatConsole.FocusTreePane();
-            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
-        }
-
-        // /projects - focus the persistent tree (replaces the modal projects dialog)
-        if (trimmed.Equals("/projects", StringComparison.OrdinalIgnoreCase))
-        {
-            chatConsole.FocusTreePane();
-            return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
-        }
-
-        // /projects focuses the persistent tree instead of opening a modal dialog.
-        if (trimmed.Equals("/projects", StringComparison.OrdinalIgnoreCase))
-        {
-            chatConsole.FocusTreePane();
-            chatConsole.AddSystemMessage("Focusing project tree (↑/↓ move, Enter open, r refresh, n new thread).");
             return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
         }
 
@@ -642,7 +694,7 @@ public class Application
         return new SlashCommandOutcome(SlashCommandResult.Handled, ReloadProvider: false);
     }
 
-    private async Task HandleConnectionCommandAsync(TerminalGuiChatConsole chatConsole, string command)
+    private async Task HandleConnectionCommandAsync(ChatPage chatConsole, string command)
     {
         if (_connectionConfigService == null || _connectionRuntimeStatusService == null)
         {
@@ -699,7 +751,7 @@ public class Application
         }
     }
 
-    private void ShowConnectionStatus(TerminalGuiChatConsole chatConsole, ConnectionConfig config, ConnectionRuntimeStatus status)
+    private void ShowConnectionStatus(ChatPage chatConsole, ConnectionConfig config, ConnectionRuntimeStatus status)
     {
         chatConsole.AddSystemMessage("Connection Status");
         chatConsole.AddSystemMessage($"  Mode: {status.Mode}");
@@ -724,7 +776,7 @@ public class Application
         chatConsole.AddSystemMessage($"  Has Shared Key: {(string.IsNullOrEmpty(config.Auth.SharedKey) ? "No" : "Yes")}");
     }
 
-    private async Task SetConnectionModeAsync(TerminalGuiChatConsole chatConsole, ConnectionConfig config, ConnectionMode mode)
+    private async Task SetConnectionModeAsync(ChatPage chatConsole, ConnectionConfig config, ConnectionMode mode)
     {
         config.Mode = mode;
         _connectionConfigService?.Save(config);
@@ -738,7 +790,7 @@ public class Application
         }
     }
 
-    private async Task SetSharedKeyAsync(TerminalGuiChatConsole chatConsole, ConnectionConfig config, string key)
+    private async Task SetSharedKeyAsync(ChatPage chatConsole, ConnectionConfig config, string key)
     {
         if (string.IsNullOrWhiteSpace(key))
         {
@@ -756,7 +808,7 @@ public class Application
         }
     }
 
-    private void HandleDevicesCommand(TerminalGuiChatConsole chatConsole)
+    private void HandleDevicesCommand(ChatPage chatConsole)
     {
         if (_deviceTopologyService == null)
         {
@@ -793,7 +845,7 @@ public class Application
         chatConsole.AddSystemMessage("To open a session: /session <deviceId>");
     }
 
-    private async Task HandleSessionCommandAsync(TerminalGuiChatConsole chatConsole, string deviceId)
+    private async Task HandleSessionCommandAsync(ChatPage chatConsole, string deviceId)
     {
         if (_remoteSessionService == null || _deviceTopologyService == null)
         {
@@ -841,7 +893,7 @@ public class Application
     }
 
     private static async Task<AIResponse?> RunModelRequestAsync(
-        TerminalGuiChatConsole chatConsole,
+        ChatPage chatConsole,
         Func<Action<string>, CancellationToken, Task<AIResponse>> operation)
     {
         using var llmCts = new CancellationTokenSource();
@@ -869,7 +921,7 @@ public class Application
     }
 
     private async Task ProcessConversationTurnAsync(
-        TerminalGuiChatConsole chatConsole,
+        ChatPage chatConsole,
         IAIProvider aiProvider,
         IToolRegistry toolRegistry,
         ToolContext context)
@@ -944,7 +996,7 @@ public class Application
     }
 
     private async Task<CompressionOperationResult> ForceCompactConversationAsync(
-        TerminalGuiChatConsole chatConsole,
+        ChatPage chatConsole,
         ToolContext context,
         IAIProvider aiProvider)
     {
@@ -952,7 +1004,7 @@ public class Application
     }
 
     private async Task<CompressionOperationResult> TryCompactConversationAsync(
-        TerminalGuiChatConsole chatConsole,
+        ChatPage chatConsole,
         ToolContext context,
         IAIProvider aiProvider,
         bool force)
@@ -1210,7 +1262,7 @@ public class Application
         return builder.ToString().TrimEnd();
     }
 
-    private static void AppendTurnToConversation(TerminalGuiChatConsole chatConsole, ToolContext context, ConversationTurn turn)
+    private static void AppendTurnToConversation(ChatPage chatConsole, ToolContext context, ConversationTurn turn)
     {
         if (turn.IsAutomation)
         {
@@ -1229,7 +1281,7 @@ public class Application
         });
     }
 
-    private async Task CompressConversationIfNeededAsync(TerminalGuiChatConsole chatConsole, ToolContext context, IAIProvider aiProvider)
+    private async Task CompressConversationIfNeededAsync(ChatPage chatConsole, ToolContext context, IAIProvider aiProvider)
     {
         var result = await TryCompactConversationAsync(chatConsole, context, aiProvider, force: false);
         if (result.Applied)
@@ -1239,20 +1291,20 @@ public class Application
         }
     }
 
-    private void UpdateContextUsageIndicator(TerminalGuiChatConsole chatConsole, ToolContext context)
+    private void UpdateContextUsageIndicator(ChatPage chatConsole, ToolContext context)
     {
         var estimatedTokens = ConversationContextCompressor.EstimateTokens(context.Messages);
         var triggerTokens = _compressionSettings.GetCompressionTriggerTokens();
         chatConsole.SetContextUsage(estimatedTokens, triggerTokens, _compressionSettings.ContextLimitTokens);
     }
 
-    private static void SyncAutomationUiState(TerminalGuiChatConsole chatConsole, IAutomatonControlService automatonControlService)
+    private static void SyncAutomationUiState(ChatPage chatConsole, IAutomatonControlService automatonControlService)
     {
         chatConsole.SetAutomationEnabled(automatonControlService.GetStatus().IsRunning);
     }
 
     private static async Task<ConversationTurn?> WaitForNextTurnAsync(
-        TerminalGuiChatConsole chatConsole,
+        ChatPage chatConsole,
         IAutomatonControlService automatonControlService,
         string directory,
         CancellationToken cancellationToken = default)
@@ -1429,7 +1481,7 @@ public class Application
         }
     }
 
-    private async Task<bool> OpenProviderSettingsAsync(TerminalGuiChatConsole chatConsole, bool isInitialSetup)
+    private async Task<bool> OpenProviderSettingsAsync(ChatPage chatConsole, bool isInitialSetup)
     {
         var result = await chatConsole.ShowProviderSettingsAsync(
             _appConfig,
@@ -1452,38 +1504,7 @@ public class Application
         return true;
     }
 
-    private async Task<bool> OpenRemoteSettingsAsync(TerminalGuiChatConsole chatConsole)
-    {
-        var config = _connectionConfigService!.LoadOrCreate();
-        var result = await chatConsole.ShowRemoteSettingsAsync(config);
-
-        if (!result.Saved || result.Config == null)
-        {
-            return false;
-        }
-
-        // Apply the remote settings
-        _connectionConfigService.Save(result.Config);
-        var modeDescription = result.Config.Mode switch
-        {
-            ConnectionMode.None => "Disabled",
-            ConnectionMode.Master => $"Master (port {result.Config.Master.ListenPort})",
-            ConnectionMode.Slave => $"Slave (connect to {result.Config.Slave.Server}:{result.Config.Slave.Port})",
-            _ => "Unknown"
-        };
-        chatConsole.AddSystemMessage($"Remote settings saved. Mode: {modeDescription}.");
-        chatConsole.AddSystemMessage("Use '/connection start' or '/connection stop' to apply changes.");
-
-        // Notify the coordinator of the config change
-        if (_connectionCoordinator != null)
-        {
-            await _connectionCoordinator.ApplyCurrentConfigAsync();
-        }
-
-        return true;
-    }
-
-    private async Task<bool> OpenSettingsAsync(TerminalGuiChatConsole chatConsole)
+    private (AppConfig Config, ConnectionConfig Connection, SyslogConfig Syslog, string ConfigPath) BuildSettingsSnapshot()
     {
         var connectionConfig = _connectionConfigService!.LoadOrCreate();
         // Load syslog settings from database, or use defaults
@@ -1501,19 +1522,38 @@ public class Application
             SyslogIncludeThreadId = true
         };
 
-        var result = await chatConsole.ShowSettingsDialogAsync(_appConfig, connectionConfig, syslogConfig, _configService.GetConfigPath());
+        return (_appConfig, connectionConfig, syslogConfig, _configService.GetConfigPath());
+    }
 
+    /// <summary>
+    /// Applies a saved settings result (provider config, connection config,
+    /// syslog). Returns true when provider settings changed, so the caller can
+    /// schedule a provider reload before the next turn.
+    /// </summary>
+    private async Task<bool> ApplySettingsResultAsync(ChatPage chatConsole, SettingsDialogResult result, AppShell? shell = null)
+    {
         if (!result.Saved)
         {
             return false;
         }
 
+        var providerChanged = false;
+
         // Apply provider settings
         if (result.Config != null)
         {
+            providerChanged = true;
+            var previousTheme = _appConfig.Theme;
             ApplyUpdatedConfig(result.Config);
             _configService.SaveConfig(_appConfig);
             chatConsole.AddSystemMessage($"Provider settings saved. Active provider: {_appConfig.DefaultProvider}.");
+
+            // Phase 4: a theme change re-paints the whole shell immediately.
+            if (!string.Equals(previousTheme, _appConfig.Theme, StringComparison.OrdinalIgnoreCase))
+            {
+                shell?.ReapplyTheme();
+                chatConsole.AddSystemMessage($"Theme changed to {_appConfig.Theme}.");
+            }
         }
 
         // Apply remote settings
@@ -1550,35 +1590,17 @@ public class Application
             await _connectionCoordinator.ApplyCurrentConfigAsync();
         }
 
-        return true;
-    }
-
-    private async Task OpenProjectsDialogAsync(TerminalGuiChatConsole chatConsole, ToolContext context, IAIProvider aiProvider)
-    {
-        var result = await chatConsole.ShowProjectsDialogAsync(_remoteSessionService, _deviceTopologyService);
-
-        if (!result.Opened)
-        {
-            return;
-        }
-
-        await ApplyProjectsSelectionAsync(chatConsole, context, aiProvider, new ProjectsTreeSelection
-        {
-            ProjectId = result.ProjectId,
-            ThreadId = result.ThreadId,
-            StateFilePath = result.StateFilePath,
-            RemoteDeviceId = result.RemoteDeviceId,
-            RemoteDeviceName = result.RemoteDeviceName,
-            IsCreateNewThread = result.IsCreateNewThread
-        });
+        return providerChanged;
     }
 
     /// <summary>
-    /// Applies a project/thread/device selection, whether it came from the modal
-    /// projects dialog or from the persistent tree pane.
+    /// Applies a project/thread/device selection, whether it came from the modal    /// Applies a project/thread/device selection, whether it came from the modal
+    /// projects dialog or from the persistent tree pane. Top-level selections
+    /// (Inbox / Goals / Devices / Settings) navigate the shell to the page.
     /// </summary>
-    private async Task ApplyProjectsSelectionAsync(
-        TerminalGuiChatConsole chatConsole,
+    private async Task<IAIProvider> ApplyProjectsSelectionAsync(
+        AppShell shell,
+        ChatPage chatConsole,
         ToolContext context,
         IAIProvider aiProvider,
         ProjectsTreeSelection selection)
@@ -1588,22 +1610,32 @@ public class Application
         if (chatConsole == null)
         {
             AutomatonDebug.LogError("[TREE] ApplyProjectsSelectionAsync: chatConsole is null, aborting");
-            return;
+            return aiProvider;
         }
 
         if (selection == null)
         {
             AutomatonDebug.LogError("[TREE] ApplyProjectsSelectionAsync: selection is null, aborting");
-            return;
+            return aiProvider;
+        }
+
+        // Handle top-level page navigation (Inbox / Goals / Devices / Settings).
+        if (selection.IsTopLevel)
+        {
+            AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: opening page '{selection.TopLevelAction}'");
+            shell.Navigate(selection.TopLevelAction!);
+            chatConsole.AddSystemMessage($"Opened {selection.TopLevelAction} page.");
+            AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, page opened");
+            return aiProvider;
         }
 
         // Handle remote session selection
         if (!string.IsNullOrEmpty(selection.RemoteDeviceId))
         {
             AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: switching to remote device {selection.RemoteDeviceId}");
-            await SwitchToRemoteSessionAsync(chatConsole, context, selection.RemoteDeviceId, selection.RemoteDeviceName);
+            aiProvider = await SwitchToRemoteSessionAsync(chatConsole, context, aiProvider, selection.RemoteDeviceId, selection.RemoteDeviceName);
             AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, remote session switched");
-            return;
+            return aiProvider;
         }
 
         // Handle local thread creation
@@ -1612,7 +1644,7 @@ public class Application
             if (string.IsNullOrEmpty(selection.ProjectId))
             {
                 AutomatonDebug.LogError("[TREE] ApplyProjectsSelectionAsync: create-new-thread with no project id, aborting");
-                return;
+                return aiProvider;
             }
 
             var newThreadId = Guid.NewGuid().ToString();
@@ -1625,29 +1657,30 @@ public class Application
             AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: created thread {newThreadId} in project {selection.ProjectId}");
 
             chatConsole.AddSystemMessage($"Created new thread: {newThreadId}");
-            await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, selection.ProjectId, newThreadId, newStateFilePath);
+            aiProvider = await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, selection.ProjectId, newThreadId, newStateFilePath);
             AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, new thread opened");
-            return;
+            return aiProvider;
         }
 
         // Handle existing local thread selection
         if (string.IsNullOrEmpty(selection.StateFilePath) || string.IsNullOrEmpty(selection.ThreadId) || string.IsNullOrEmpty(selection.ProjectId))
         {
             AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: discarding selection, project={selection.ProjectId}, thread={selection.ThreadId}, state={selection.StateFilePath}");
-            return;
+            return aiProvider;
         }
 
         AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: switching to local thread {selection.ThreadId}");
-        await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, selection.ProjectId, selection.ThreadId, selection.StateFilePath);
+        aiProvider = await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, selection.ProjectId, selection.ThreadId, selection.StateFilePath);
         AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, local thread switched");
+        return aiProvider;
     }
 
     /// <summary>
     /// Performs a complete context switch to a local thread.
     /// This clears the current conversation state and loads the target thread.
     /// </summary>
-    private async Task SwitchToLocalThreadAsync(
-        TerminalGuiChatConsole chatConsole,
+    private async Task<IAIProvider> SwitchToLocalThreadAsync(
+        ChatPage chatConsole,
         ToolContext context,
         IAIProvider aiProvider,
         string projectId,
@@ -1668,6 +1701,10 @@ public class Application
 
         // Step 4: Load the conversation state for this thread
         var savedState = await _persistenceService.LoadStateAsync();
+
+        // Restore the thread's own model + effort (if any) and refresh the header.
+        aiProvider = ApplyConversationModelAndEffort(savedState, aiProvider);
+
         if (savedState != null && savedState.Messages.Count > 0)
         {
             chatConsole.AddSystemMessage($"Restored conversation from {savedState.LastSavedAt:MMMM dd, yyyy HH:mm}");
@@ -1688,6 +1725,10 @@ public class Application
             chatConsole.AddSystemMessage("Starting fresh conversation for this thread.");
         }
 
+        _currentProjectLabel = projectId;
+        _currentThreadLabel = threadId;
+        chatConsole.SetChatHeader(threadId, projectId, _llmConfig.Model, _reasoningEffort);
+
         // Step 5: Refresh UI indicators
         UpdateContextUsageIndicator(chatConsole, context);
 
@@ -1695,15 +1736,18 @@ public class Application
         _compressionMode = ConversationCompressionMode.Summary;
         chatConsole.SetCompressionMode(_compressionMode);
         chatConsole.AddSystemMessage($"Context compaction mode: {ContextCompressor.GetDisplayName(_compressionMode)}.");
+
+        return aiProvider;
     }
 
     /// <summary>
     /// Performs a complete context switch to a remote session.
     /// This clears the current conversation state and loads the remote session.
     /// </summary>
-    private async Task SwitchToRemoteSessionAsync(
-        TerminalGuiChatConsole chatConsole,
+    private async Task<IAIProvider> SwitchToRemoteSessionAsync(
+        ChatPage chatConsole,
         ToolContext context,
+        IAIProvider aiProvider,
         string remoteDeviceId,
         string? remoteDeviceName)
     {
@@ -1749,6 +1793,10 @@ public class Application
             chatConsole.AddSystemMessage("Starting fresh conversation for this remote session.");
         }
 
+        _currentProjectLabel = "Remote";
+        _currentThreadLabel = remoteDeviceName ?? remoteDeviceId;
+        chatConsole.SetChatHeader(remoteDeviceName ?? remoteDeviceId, "Remote", _llmConfig.Model, _reasoningEffort);
+
         // Step 4: Refresh UI indicators
         UpdateContextUsageIndicator(chatConsole, context);
 
@@ -1756,9 +1804,20 @@ public class Application
         _compressionMode = ConversationCompressionMode.Summary;
         chatConsole.SetCompressionMode(_compressionMode);
         chatConsole.AddSystemMessage($"Context compaction mode: {ContextCompressor.GetDisplayName(_compressionMode)}.");
+
+        return aiProvider;
     }
 
     private IAIProvider CreateAiProvider()
+    {
+        return CreateAiProviderWithEffort();
+    }
+
+    /// <summary>
+    /// Creates the active AI provider, applying the current per-conversation
+    /// reasoning effort (if any) to the provider's request parameters.
+    /// </summary>
+    private IAIProvider CreateAiProviderWithEffort()
     {
         var providerFactory = _serviceProvider.GetRequiredService<Automaton.AI.Interfaces.IProviderFactory>();
         var providerId = string.IsNullOrWhiteSpace(_llmConfig.Provider)
@@ -1770,7 +1829,47 @@ public class Application
             throw new InvalidOperationException($"Provider '{providerId}' was not found in .automaton/config.json.");
         }
 
-        return providerFactory.CreateProvider(providerId, providerConfig);
+        var effectiveConfig = ReasoningEffortSettings.ApplyTo(providerConfig, _reasoningEffort);
+        return providerFactory.CreateProvider(providerId, effectiveConfig);
+    }
+
+    /// <summary>
+    /// Applies a conversation state's stored provider/model/effort to the active
+    /// configuration. Returns the provider to use - a freshly created one when
+    /// anything changed, otherwise the one passed in.
+    /// </summary>
+    private IAIProvider ApplyConversationModelAndEffort(Core.Models.ConversationState? state, IAIProvider aiProvider)
+    {
+        if (state == null)
+        {
+            return aiProvider;
+        }
+
+        var changed = false;
+
+        if (!string.IsNullOrWhiteSpace(state.SelectedProviderKey) &&
+            _appConfig.Providers.ContainsKey(state.SelectedProviderKey) &&
+            !string.Equals(state.SelectedProviderKey, _llmConfig.Provider, StringComparison.Ordinal))
+        {
+            _llmConfig.Provider = state.SelectedProviderKey;
+            changed = true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(state.SelectedModelId) &&
+            !string.Equals(state.SelectedModelId, _llmConfig.Model, StringComparison.Ordinal))
+        {
+            _llmConfig.Model = state.SelectedModelId;
+            changed = true;
+        }
+
+        var effort = ReasoningEffortSettings.Normalize(state.ReasoningEffort);
+        if (!string.Equals(effort, _reasoningEffort, StringComparison.Ordinal))
+        {
+            _reasoningEffort = effort;
+            changed = true;
+        }
+
+        return changed ? CreateAiProviderWithEffort() : aiProvider;
     }
 
     private void ApplyUpdatedConfig(AppConfig updatedConfig)
@@ -1859,6 +1958,9 @@ public class Application
             Agent = context.Agent,
             Directory = context.Directory,
             Worktree = context.Worktree,
+            SelectedProviderKey = _llmConfig.Provider,
+            SelectedModelId = _llmConfig.Model,
+            ReasoningEffort = _reasoningEffort,
             Messages = context.Messages,
             CompressionSettings = new Core.Services.ConversationCompressionSettings
             {
@@ -1875,7 +1977,7 @@ public class Application
     /// <summary>
     /// Displays restored conversation messages to the user
     /// </summary>
-    private void DisplayRestoredMessages(TerminalGuiChatConsole chatConsole, Core.Models.ConversationState savedState)
+    private void DisplayRestoredMessages(ChatPage chatConsole, Core.Models.ConversationState savedState)
     {
         var restoredCount = 0;
         

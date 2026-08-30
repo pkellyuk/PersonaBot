@@ -8,8 +8,8 @@ namespace Automaton.Cli.Shell;
 
 /// <summary>
 /// The persistent left-hand tree pane: local projects/threads, remote
-/// sessions/devices and top-level items. Replaces the modal ProjectsDialog
-/// as the primary navigation surface.
+/// sessions/devices and top-level items. Replaces the old modal projects
+/// dialog (since deleted) as the primary navigation surface.
 /// </summary>
 internal sealed class TreePane : FrameView
 {
@@ -17,6 +17,7 @@ internal sealed class TreePane : FrameView
     private readonly HashSet<string> _expandedKeys = new(StringComparer.OrdinalIgnoreCase);
     private RemoteSessionService? _remoteSessions;
     private DeviceTopologyService? _topology;
+    private InboxService? _inbox;
     private List<ProjectsTreeItem> _nodes = [];
     private ProjectsTreeItem? _current;
     private bool _hasBuilt;
@@ -54,16 +55,42 @@ internal sealed class TreePane : FrameView
         Refresh();
     }
 
+    /// <summary>
+    /// Supplies the inbox service so the Inbox leaf can carry an unread-count
+    /// badge (spec §3.1: "Inbox (n)"). The count is re-queried on every
+    /// <see cref="Refresh"/>, so the periodic tree-refresh tick keeps it live.
+    /// </summary>
+    public void AttachInbox(InboxService inbox)
+    {
+        _inbox = inbox;
+        Refresh();
+    }
+
     public void Refresh()
     {
         var currentKey = _current?.Key;
+
+        // The unread count is a fast COUNT(*) query; fetch it synchronously like
+        // the rest of the tree data (all DB-backed, called from the UI thread).
+        int? inboxUnreadCount = null;
+        if (_inbox != null)
+        {
+            try
+            {
+                inboxUnreadCount = _inbox.GetUnreadCountAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[TREE] inbox unread count failed: {ex.Message}");
+            }
+        }
 
         // Recapture from scratch: keeping stale keys would make a collapsed node
         // spring back open on the next refresh tick.
         _expandedKeys.Clear();
         CaptureExpandedKeys(_nodes);
 
-        _nodes = ShellTreeModel.Build(_remoteSessions, _topology);
+        _nodes = ShellTreeModel.Build(_remoteSessions, _topology, inboxUnreadCount);
         _tree.ClearObjects();
         _tree.AddObjects(_nodes);
 

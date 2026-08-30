@@ -2,28 +2,24 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using Automaton.Cli.Services;
 using Automaton.Cli.Shell;
 using Automaton.Cli.Widgets;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Services;
-using Microsoft.Extensions.Logging;
 using Terminal.Gui;
 using TAttribute = Terminal.Gui.Attribute;
 using TuiApplication = Terminal.Gui.Application;
 
-namespace Automaton.Cli.Services;
+namespace Automaton.Cli.Pages;
 
-internal sealed class TerminalGuiChatConsole : IDisposable
+internal sealed class ChatPage : IDisposable, IShellPage
 {
-    private static readonly ILoggerFactory LoggerFactory = Microsoft.Extensions.Logging.LoggerFactory.Create(builder => builder.AddConsole().SetMinimumLevel(LogLevel.Debug));
-    private static readonly ILogger Logger = LoggerFactory.CreateLogger<TerminalGuiChatConsole>();
-
     private const int RightPanePercent = 35;
     private const int TranscriptPercent = 100 - RightPanePercent;
     private const int ControlsFrameHeight = 5;
@@ -38,13 +34,13 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private const int MaxPersistedInputHistoryEntries = 200;
     private const int CompactionDialogWidth = 48;
     private const int CompactionDialogHeight = 6;
-    private const int TreePaneWidth = 28;
-    private const int TreeRefreshIntervalMs = 5000;
+    private const int CodePaneSplitPercent = 50;
     private const string DefaultCompactionStatusText = "Compaction in process.";
     private static readonly TimeSpan EscapeCancellationWindow = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan StreamUpdateInterval = TimeSpan.FromMilliseconds(33); // ~30fps
-    private static readonly ColorScheme TextAreaScheme = CreateColorScheme(Color.White, Color.Black, Color.White, Color.Black);
-    private static readonly ColorScheme TranscriptScheme = CreateColorScheme(Color.White, Color.Black, Color.White, Color.Black, Color.White, Color.Black);
+    // Re-themed in place by Shell.CliTheme.Apply (light/dark/default palettes).
+    internal static ColorScheme TextAreaScheme = CreateColorScheme(Color.White, Color.Black, Color.White, Color.Black);
+    internal static ColorScheme TranscriptScheme = CreateColorScheme(Color.White, Color.Black, Color.White, Color.Black, Color.White, Color.Black);
 
     private readonly object _lock = new();
     private readonly Channel<string?> _inputChannel = Channel.CreateUnbounded<string?>();
@@ -64,6 +60,7 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private bool _inputRequestedEnabled = true;
     private string _streamingAssistantText = string.Empty;
     private string? _transientStatus;
+    private string _lastStatusText = string.Empty;
     private string _busyIndicatorText = "LLM busy";
     private string _compactionStatusText = DefaultCompactionStatusText;
     private int _contextEstimatedTokens;
@@ -73,7 +70,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private string? _latestAssistantCodeLanguage;
     private string? _latestAssistantCodeText;
     private CancellationTokenSource? _modelCancellation;
-    private Exception? _backgroundException;
     private object? _busyPulseToken;
     private object? _streamUpdateTimerToken;
     private DateTimeOffset? _lastEscapePressAt;
@@ -94,12 +90,10 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private FrameView? _controlsFrame;
     private Label? _busyLabel;
     private ProgressBar? _busyIndicator;
-    private Label? _statusLabel;
     private Button? _pageUpButton;
     private Button? _pageDownButton;
     private Button? _compressionButton;
     private Button? _settingsButton;
-    private Button? _remoteButton;
     private Button? _projectsButton;
     private View? _compactionOverlay;
     private Dialog? _compactionDialog;
@@ -110,14 +104,8 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     private Func<Task>? _automationToggleHandler;
     private Func<Task>? _compressionModeToggleHandler;
     private Func<Task>? _settingsHandler;
-    private Func<Task>? _remoteSettingsHandler;
-    private Func<Task>? _projectsHandler;
-    private TreePane? _treePane;
     private View? _contentArea;
-    private Func<ProjectsTreeSelection, Task>? _projectsTreeHandler;
-    private Timer? _treeRefreshTimer;
-    private Dialog? _helpDialog;
-    private bool _treeVisible = true;
+    private View? _root;
     private readonly List<(string ProviderId, string Model)> _modelChoices = [];
     private Func<string, Task>? _modelPickerHandler;
     private Func<Task>? _reasoningEffortCycleHandler;
@@ -175,58 +163,88 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         }
     }
 
-    public async Task RunAsync(Func<Task> appLoop)
+    public string Id => "chat";
+
+    public string Title => "Chat";
+
+    public View Root => _root ?? throw new InvalidOperationException("The chat page has not been initialized.");
+
+    /// <summary>Raised when the computed status text changes; the shell mirrors it into the status bar.</summary>
+    public event Action<string>? StatusChanged;
+
+    /// <summary>Raised when the user activates the Projects action (button or /projects); the shell focuses the tree.</summary>
+    public event Action? FocusTreeRequested;
+
+    public void OnNavigatedTo()
     {
-        if (_initialized)
+    }
+
+    public void OnNavigatedFrom()
+    {
+    }
+
+    public bool HandleDialogKeys(View.KeyEventEventArgs args) => TryHandleCompactionDialogKeyPress(args);
+
+    public void HandleGlobalKeyFallback(View.KeyEventEventArgs args)
+    {
+        if (TryHandleTranscriptNavigation(args))
         {
-            throw new InvalidOperationException("The Terminal.Gui chat console is already running.");
+            return;
         }
 
-        LoadPersistedInputHistory();
-        InitializeUi();
-        _initialized = true;
-
-        var workerTask = Task.Run(async () =>
+        if (TryClearInputOnEscape(args))
         {
-            try
-            {
-                await appLoop();
-            }
-            catch (Exception ex)
-            {
-                _backgroundException = ex;
-                AddErrorMessage(ex.Message);
-            }
-            finally
-            {
-                RequestStop();
-            }
-        });
-
-        try
-        {
-            TuiApplication.Run();
-        }
-        finally
-        {
-            _inputChannel.Writer.TryWrite(null);
-            await workerTask;
-
-            try
-            {
-                TuiApplication.Shutdown();
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogError("Exception in RunAsync(): " + ex.Message + ex.InnerException + ex.StackTrace);
-            }
+            return;
         }
 
-        if (_backgroundException != null)
+        if (TryHandleEscapeCancellation(args))
         {
-            ExceptionDispatchInfo.Capture(_backgroundException).Throw();
+            return;
+        }
+
+        if (args.KeyEvent.Key == Key.F4)
+        {
+            DismissCodePreview();
+            args.Handled = true;
+            return;
+        }
+
+        if (args.KeyEvent.Key == Key.F9)
+        {
+            args.Handled = true;
+            ToggleCodePreview();
+            return;
+        }
+
+        TryRedirectTypingToInput(args);
+    }
+
+    public void HandleShellCommand(ShellCommand command)
+    {
+        switch (command)
+        {
+            case ShellCommand.ShowModelPicker:
+                ToggleModelPicker();
+                break;
+            case ShellCommand.CycleReasoningEffort:
+                CycleReasoningEffort();
+                break;
+            case ShellCommand.TogglePermissionMode:
+                TogglePermissionMode();
+                break;
+            case ShellCommand.ToggleAutomationMode:
+                ToggleAutomationMode();
+                break;
+            case ShellCommand.DismissCodePreview:
+                DismissCodePreview();
+                break;
+            case ShellCommand.ToggleCodePreview:
+                ToggleCodePreview();
+                break;
         }
     }
+
+    public void SignalInputLoopEnd() => _inputChannel.Writer.TryWrite(null);
 
     public void AddSystemMessage(string message) => AddLines("System", message);
 
@@ -295,7 +313,10 @@ internal sealed class TerminalGuiChatConsole : IDisposable
             _streamingAssistantText += delta;
             AutomatonDebug.Log($"[STREAM] AppendAssistantStream: delta={delta.Length} chars, total={_streamingAssistantText.Length} chars");
         }
-        // NO UpdateUi() call here - batching via timer
+        // NO UpdateUi() call here - batching via timer.
+        // Re-arm the stream timer if it has stopped (e.g. it fired before the
+        // first delta arrived) so long streams keep rendering (~30fps).
+        StartStreamUpdateTimer();
     }
 
     public void CommitAssistantStream(string? finalText)
@@ -369,13 +390,15 @@ internal sealed class TerminalGuiChatConsole : IDisposable
                 {
                     AutomatonDebug.Log($"[TIMER] Stream update: triggering UI update for {textLength} chars");
                     UpdateUi();
-                }
-                else
-                {
-                    AutomatonDebug.Log("[TIMER] Stream update: no text to display");
+
+                    // Keep the timer running while text is streaming so long
+                    // responses render continuously (~30fps).
+                    return true;
                 }
 
-                // Return false to stop timer (will be restarted on next AppendAssistantStream if needed)
+                // No streaming text: stop the timer. AppendAssistantStream
+                // re-arms it when the next delta arrives.
+                AutomatonDebug.Log("[TIMER] Stream update: no text to display");
                 _streamUpdateTimerToken = null;
                 return false;
             });
@@ -498,66 +521,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         _settingsHandler = handler;
     }
 
-    public void SetRemoteSettingsHandler(Func<Task> handler)
-    {
-        _remoteSettingsHandler = handler;
-    }
-
-    public void SetProjectsHandler(Func<Task> handler)
-    {
-        _projectsHandler = handler;
-    }
-
-    /// <summary>
-    /// Registers the handler invoked when a node is activated in the persistent
-    /// left-hand tree pane (thread, remote device, or "+ New Thread").
-    /// </summary>
-    public void SetProjectsTreeHandler(Func<ProjectsTreeSelection, Task> handler)
-    {
-        AutomatonDebug.Log("[TREE] SetProjectsTreeHandler: entry");
-
-        if (handler == null)
-        {
-            AutomatonDebug.LogError("[TREE] SetProjectsTreeHandler: handler is null, ignoring");
-            return;
-        }
-
-        _projectsTreeHandler = handler;
-        AutomatonDebug.Log("[TREE] SetProjectsTreeHandler: exit, handler registered");
-    }
-
-    /// <summary>
-    /// Supplies the tree pane with the remote/topology services it needs to show
-    /// remote sessions and discovered devices, then performs an initial refresh.
-    /// </summary>
-    public void AttachTreeServices(
-        Core.Services.RemoteSessionService? remoteSessionService,
-        Core.Services.DeviceTopologyService? deviceTopologyService)
-    {
-        AutomatonDebug.Log($"[TREE] AttachTreeServices: entry, remoteSessions={remoteSessionService != null}, topology={deviceTopologyService != null}");
-
-        if (_treePane == null)
-        {
-            AutomatonDebug.Log("[TREE] AttachTreeServices: tree pane not built yet, nothing to attach");
-            return;
-        }
-
-        TuiApplication.MainLoop.Invoke(() =>
-        {
-            try
-            {
-                _treePane.AttachData(remoteSessionService, deviceTopologyService);
-                AutomatonDebug.Log("[TREE] AttachTreeServices: tree data attached and refreshed");
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogError($"[TREE] AttachTreeServices: refresh failed: {ex.Message}");
-            }
-        });
-
-        AutomatonDebug.Log("[TREE] AttachTreeServices: exit");
-    }
-
     /// <summary>
     /// Updates the chat header row (thread · project · model · effort) shown as the
     /// transcript frame title. Called by Application on startup and thread switches.
@@ -572,7 +535,36 @@ internal sealed class TerminalGuiChatConsole : IDisposable
             _headerEffort = effort ?? string.Empty;
         }
 
+        RunOnUiThread(() =>
+        {
+            if (_transcriptFrame != null)
+            {
+                _transcriptFrame.Title = BuildHeaderTitleUnsafe();
+                _transcriptFrame.SetNeedsDisplay();
+            }
+        });
+
         UpdateUi();
+    }
+
+    /// <summary>
+    /// Builds the transcript frame title: thread · project · model · effort.
+    /// Reads the header fields set by <see cref="SetChatHeader"/>.
+    /// </summary>
+    private string BuildHeaderTitleUnsafe()
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_headerThreadName))
+        {
+            parts.Add(_headerThreadName);
+        }
+        if (!string.IsNullOrWhiteSpace(_headerProjectName))
+        {
+            parts.Add(_headerProjectName);
+        }
+        parts.Add(string.IsNullOrWhiteSpace(_headerModel) ? "model:?" : _headerModel);
+        parts.Add($"effort:{(string.IsNullOrWhiteSpace(_headerEffort) ? "default" : _headerEffort)}");
+        return string.Join(" · ", parts);
     }
 
     /// <summary>Supplies the list of selectable provider/model pairs for the model picker.</summary>
@@ -688,45 +680,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
             UpdateSidePaneLayoutUnsafe(ShouldShowCodeUnsafe());
             _top?.SetNeedsDisplay();
         });
-    }
-
-    public async Task<RemoteSettingsDialogResult> ShowRemoteSettingsAsync(
-        Automaton.Core.Models.ConnectionConfig config,
-        CancellationToken cancellationToken = default)
-    {
-        return await InvokeOnUiThreadAsync(() =>
-        {
-            var dialog = new RemoteSettingsDialog(config);
-            return dialog.Show();
-        }, cancellationToken);
-    }
-
-    public async Task<SettingsDialogResult> ShowSettingsDialogAsync(
-        Automaton.Core.Models.AppConfig appConfig,
-        Automaton.Core.Models.ConnectionConfig connectionConfig,
-        Automaton.Core.Services.SyslogConfig syslogConfig,
-        string configPath,
-        CancellationToken cancellationToken = default)
-    {
-        return await InvokeOnUiThreadAsync(() =>
-        {
-            var dialog = new SettingsDialog(appConfig, connectionConfig, syslogConfig, configPath);
-            return dialog.Show();
-        }, cancellationToken);
-    }
-
-    public async Task<ProjectsDialogResult> ShowProjectsDialogAsync(
-        Core.Services.RemoteSessionService? remoteSessionService = null,
-        Core.Services.DeviceTopologyService? deviceTopologyService = null,
-        CancellationToken cancellationToken = default)
-    {
-        return await InvokeOnUiThreadAsync(() =>
-        {
-            var dialog = remoteSessionService != null
-                ? new ProjectsDialog(remoteSessionService, deviceTopologyService)
-                : new ProjectsDialog();
-            return dialog.Show();
-        }, cancellationToken);
     }
 
     public async Task<ProviderSettingsDialogResult> ShowProviderSettingsAsync(
@@ -937,17 +890,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         }, cancellationToken);
     }
 
-    public void RequestStop()
-    {
-        if (_disposed || !_initialized)
-        {
-            return;
-        }
-
-        _inputChannel.Writer.TryWrite(null);
-        RunOnUiThread(() => TuiApplication.RequestStop());
-    }
-
     public void Dispose()
     {
         if (_disposed)
@@ -956,50 +898,35 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         }
 
         StopBusyPulse();
+        StopStreamUpdateTimer();
         _disposed = true;
-        _treeRefreshTimer?.Dispose();
-        _treeRefreshTimer = null;
         _inputChannel.Writer.TryComplete();
         GC.SuppressFinalize(this);
     }
 
-    private void InitializeUi()
+    internal void InitializeUi()
     {
-        // Use the NetDriver on all platforms for better terminal compatibility
-        // Curses driver on Linux can cause terminal corruption issues
-        TuiApplication.UseSystemConsole = true;
+        LoadPersistedInputHistory();
 
-        TuiApplication.Init();
-        ApplyAmberGreenTheme();
         _top = TuiApplication.Top;
-        _top.KeyPress += OnTopLevelKeyPress;
 
-        _statusLabel = new Label("Ready")
+        _root = new View
         {
             X = 0,
             Y = 0,
             Width = Dim.Fill(),
-            ColorScheme = Colors.Menu
+            Height = Dim.Fill(),
+            CanFocus = false
         };
 
         _contentArea = new View
         {
-            X = TreePaneWidth,
-            Y = 1,
+            X = 0,
+            Y = 0,
             Width = Dim.Fill(),
             Height = Dim.Fill(InputFrameHeight),
             CanFocus = false
         };
-
-        _treePane = new TreePane
-        {
-            X = 0,
-            Y = 1,
-            Width = Dim.Sized(TreePaneWidth),
-            Height = Dim.Fill(InputFrameHeight),
-            CanFocus = true
-        };
-        _treePane.NodeActivated += OnProjectsTreeActivated;
 
         _permissionButton = new Button(GetPermissionButtonText())
         {
@@ -1274,18 +1201,16 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         _controlsFrame.Add(_permissionButton, _automationButton, _pageUpButton, _compressionButton, _pageDownButton, _settingsButton, _projectsButton);
         _inputFrame.Add(_busyLabel, _busyIndicator, _inputField);
         _contentArea.Add(_transcriptFrame, _controlsFrame, _codeFrame, _widgetHost);
-        _top.Add(_statusLabel, _treePane, _contentArea, _queueFrame, _inputFrame, _compactionOverlay, _compactionDialog);
+        _root.Add(_contentArea, _queueFrame, _inputFrame, _compactionOverlay);
 
-        _helpDialog = CreateHelpDialog();
-        _top.Add(_helpDialog);
         _modelPickerDialog = CreateModelPickerDialog();
         _top.Add(_modelPickerDialog);
-
-        _treeRefreshTimer = new Timer(OnTreeRefreshTick, null, TreeRefreshIntervalMs, TreeRefreshIntervalMs);
+        _top.Add(_compactionDialog);
 
         UpdateInputFieldHeight();
         UpdateSidePaneLayoutUnsafe(false);
         UpdateUi();
+        _initialized = true;
     }
 
     private static void ApplyAmberGreenTheme()
@@ -1340,45 +1265,14 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         _ = Task.Run(_settingsHandler);
     }
 
-    private void OpenRemoteSettings()
-    {
-        if (_remoteSettingsHandler == null)
-        {
-            return;
-        }
-
-        _ = Task.Run(_remoteSettingsHandler);
-    }
-
     private void OpenProjects()
     {
-        // The persistent left tree replaces the modal Projects dialog: focus it.
-        FocusTreePane();
-    }
-
-    /// <summary>Focuses the persistent tree pane (used by the Projects button and /projects).</summary>
-    public void FocusTreePane()
-    {
-        RunOnUiThread(() =>
-        {
-            if (_treePane == null)
-            {
-                return;
-            }
-
-            if (!_treeVisible)
-            {
-                _treeVisible = true;
-                ApplyTreeVisibilityUnsafe();
-            }
-
-            _treePane.FocusTree();
-            _top?.SetNeedsDisplay();
-        });
+        // The persistent left tree replaces the modal Projects dialog: the shell focuses it.
+        FocusTreeRequested?.Invoke();
     }
 
     /// <summary>Focuses the content pane (chat area).</summary>
-    private void FocusContent()
+    public void FocusContent()
     {
         RunOnUiThread(() =>
         {
@@ -1393,133 +1287,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
 
             _top?.SetNeedsDisplay();
         });
-    }
-
-    /// <summary>Cycles focus between the tree pane and the content area (Tab / F6).</summary>
-    private void CycleFocus()
-    {
-        RunOnUiThread(() =>
-        {
-            if (_treePane == null || _inputField == null)
-            {
-                return;
-            }
-
-            if (_treePane.IsFocused())
-            {
-                FocusContent();
-            }
-            else
-            {
-                FocusTreePane();
-            }
-
-            _top?.SetNeedsDisplay();
-        });
-    }
-
-    /// <summary>Toggles the persistent tree pane visibility (t key, spec §3.1 narrow terminals).</summary>
-    private void ToggleTreeVisibility()
-    {
-        RunOnUiThread(() =>
-        {
-            _treeVisible = !_treeVisible;
-            ApplyTreeVisibilityUnsafe();
-            _top?.SetNeedsDisplay();
-        });
-    }
-
-    private void ApplyTreeVisibilityUnsafe()
-    {
-        if (_treePane == null || _contentArea == null)
-        {
-            return;
-        }
-
-        _treePane.Visible = _treeVisible;
-        // When the tree is hidden, the content area takes the full width.
-        _contentArea.X = _treeVisible ? TreePaneWidth : 0;
-    }
-
-    private void ToggleHelpDialog()
-    {
-        RunOnUiThread(() =>
-        {
-            if (_helpDialog == null)
-            {
-                return;
-            }
-
-            _helpDialog.Visible = !_helpDialog.Visible;
-            if (_helpDialog.Visible)
-            {
-                _top?.BringSubviewToFront(_helpDialog);
-                _helpDialog.SetFocus();
-            }
-            else
-            {
-                FocusContent();
-            }
-
-            _top?.SetNeedsDisplay();
-        });
-    }
-
-    private static Dialog CreateHelpDialog()
-    {
-        var helpText = string.Join(Environment.NewLine,
-            "Automaton CLI — keybindings",
-            "",
-            "Tree pane:",
-            "  ↑/↓            move selection",
-            "  ←/→ or +/-     collapse / expand",
-            "  Enter          open node (thread, device, page)",
-            "  r              refresh tree",
-            "  n              new thread under project",
-            "",
-            "Global:",
-            "  Tab / F6       cycle focus (tree ↔ content)",
-            "  t              toggle tree visibility",
-            "  m              switch model (provider — model)",
-            "  ?              this help",
-            "  Ctrl+Q         quit",
-            "  Esc            cancel current model run / dismiss",
-            "",
-            "Content pane (existing keys unchanged):",
-            "  PgUp/PgDn      scroll transcript",
-            "  Ctrl+C/A/V/X   clipboard",
-            "  F4             dismiss code preview",
-            "",
-            "Slash commands: /clear /compact /showcontext /settings",
-            "  /connection /devices /session /projects /quit");
-
-        var dialog = new Dialog("Help", 72, 20)
-        {
-            ColorScheme = Colors.Dialog,
-            CanFocus = true,
-            Modal = false,
-            Visible = false
-        };
-
-        var label = new Label(helpText)
-        {
-            X = 1,
-            Y = 1,
-            Width = Dim.Fill(1),
-            Height = Dim.Fill(1),
-            ColorScheme = Colors.Dialog
-        };
-        dialog.Add(label);
-        dialog.KeyPress += args =>
-        {
-            if (args.KeyEvent.Key == Key.Esc || args.KeyEvent.Key == Key.Q)
-            {
-                args.Handled = true;
-                dialog.Visible = false;
-                dialog.SuperView?.SetNeedsDisplay();
-            }
-        };
-        return dialog;
     }
 
     private Dialog CreateModelPickerDialog()
@@ -1587,12 +1354,18 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         }
 
         var index = _modelPickerList.SelectedItem;
-        if (index < 0 || index >= _modelChoices.Count)
+
+        string? providerId;
+        lock (_lock)
         {
-            return;
+            if (index < 0 || index >= _modelChoices.Count)
+            {
+                return;
+            }
+
+            providerId = _modelChoices[index].ProviderId;
         }
 
-        var providerId = _modelChoices[index].ProviderId;
         _modelPickerDialog.Visible = false;
         _modelPickerDialog.SuperView?.SetNeedsDisplay();
         FocusContent();
@@ -1607,76 +1380,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
             catch (Exception ex)
             {
                 AddErrorMessage($"Failed to switch model: {ex.Message}");
-            }
-        });
-    }
-
-    /// <summary>
-    /// Handles activation of a node in the persistent tree pane. Runs the
-    /// registered handler off the UI thread so the switch cannot deadlock the
-    /// main loop.
-    /// </summary>
-    private void OnProjectsTreeActivated(ProjectsTreeSelection selection)
-    {
-        AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: entry");
-
-        if (selection == null)
-        {
-            AutomatonDebug.LogError("[TREE] OnProjectsTreeActivated: selection is null, discarding");
-            return;
-        }
-
-        if (_projectsTreeHandler == null)
-        {
-            AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: no handler registered, discarding activation");
-            return;
-        }
-
-        AutomatonDebug.Log($"[TREE] OnProjectsTreeActivated: project={selection.ProjectId}, thread={selection.ThreadId}, device={selection.RemoteDeviceId}, newThread={selection.IsCreateNewThread}, topLevel={selection.TopLevelAction}");
-
-        var handler = _projectsTreeHandler;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await handler(selection);
-                AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: handler completed");
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogError($"[TREE] OnProjectsTreeActivated: handler failed: {ex.Message}");
-            }
-        });
-
-        AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: exit");
-    }
-
-    /// <summary>
-    /// Periodic tree refresh so newly created threads and device
-    /// connect/disconnect events show up without a manual refresh.
-    /// </summary>
-    private void OnTreeRefreshTick(object? state)
-    {
-        if (_treePane == null)
-        {
-            return;
-        }
-
-        if (_disposed || !_initialized)
-        {
-            AutomatonDebug.Log("[TREE] OnTreeRefreshTick: console disposed or not initialized, skipping refresh");
-            return;
-        }
-
-        TuiApplication.MainLoop.Invoke(() =>
-        {
-            try
-            {
-                _treePane.Refresh();
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogError($"[TREE] OnTreeRefreshTick: refresh failed: {ex.Message}");
             }
         });
     }
@@ -1805,88 +1508,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
                     _inputHistoryIndex = -1;
                 }
             }
-        }
-
-        TryRedirectTypingToInput(args);
-    }
-
-    private void OnTopLevelKeyPress(View.KeyEventEventArgs args)
-    {
-        if (TryHandleCompactionDialogKeyPress(args))
-        {
-            return;
-        }
-
-        // Global shell keys (keyboard-first navigation, spec §3.2).
-        if (args.KeyEvent.IsCtrl && (args.KeyEvent.Key & Key.Q) == Key.Q)
-        {
-            args.Handled = true;
-            AddSystemMessage("Quitting...");
-            RequestStop();
-            return;
-        }
-
-        if (MatchesSpecialKey(args.KeyEvent, Key.Tab) || MatchesSpecialKey(args.KeyEvent, Key.F6))
-        {
-            args.Handled = true;
-            CycleFocus();
-            return;
-        }
-
-        if (MatchesSpecialKey(args.KeyEvent, Key.t) || MatchesSpecialKey(args.KeyEvent, Key.T))
-        {
-            args.Handled = true;
-            ToggleTreeVisibility();
-            return;
-        }
-
-        if (MatchesSpecialKey(args.KeyEvent, Key.m) || MatchesSpecialKey(args.KeyEvent, Key.M))
-        {
-            args.Handled = true;
-            ToggleModelPicker();
-            return;
-        }
-
-        if (MatchesSpecialKey(args.KeyEvent, (Key)'?'))
-        {
-            args.Handled = true;
-            ToggleHelpDialog();
-            return;
-        }
-
-        if (args.KeyEvent.IsAlt)
-        {
-            var altKey = (Key)((uint)args.KeyEvent.Key & ~((uint)Key.AltMask | (uint)Key.CtrlMask | (uint)Key.ShiftMask));
-            if (altKey >= Key.D1 && altKey <= Key.D6)
-            {
-                args.Handled = true;
-                // Alt+1..6: page shortcuts. Only the chat page exists today;
-                // route everything to content focus for now (pages arrive in Phase 3).
-                FocusContent();
-                return;
-            }
-        }
-
-        if (TryHandleTranscriptNavigation(args))
-        {
-            return;
-        }
-
-        if (TryClearInputOnEscape(args))
-        {
-            return;
-        }
-
-        if (TryHandleEscapeCancellation(args))
-        {
-            return;
-        }
-
-        if (args.KeyEvent.Key == Key.F4)
-        {
-            DismissCodePreview();
-            args.Handled = true;
-            return;
         }
 
         TryRedirectTypingToInput(args);
@@ -2216,10 +1837,14 @@ internal sealed class TerminalGuiChatConsole : IDisposable
 
         if (hasCode && hasWidgets)
         {
+            // Stack code above the widget host with a fixed vertical split.
+            // Two Dim.Fill() siblings would each claim the full remaining
+            // height and overlap, so the code frame takes a percentage and
+            // the widget host fills what is left below it.
             _codeFrame.X = Pos.Percent(TranscriptPercent);
             _codeFrame.Y = sidePaneTop;
             _codeFrame.Width = Dim.Fill();
-            _codeFrame.Height = Dim.Fill();
+            _codeFrame.Height = Dim.Percent(CodePaneSplitPercent);
 
             _widgetHost.X = Pos.Percent(TranscriptPercent);
             _widgetHost.Y = Pos.Bottom(_codeFrame);
@@ -2486,7 +2111,7 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     {
         RunOnUiThread(() =>
         {
-            if (_transcriptView == null || _statusLabel == null || _codeFrame == null || _codeView == null)
+            if (_transcriptView == null || _codeFrame == null || _codeView == null)
             {
                 return;
             }
@@ -2530,7 +2155,11 @@ internal sealed class TerminalGuiChatConsole : IDisposable
                 _transcriptScrollBar.Position = _transcriptView.TopRow;
             }
             
-            _statusLabel.Text = status;
+            if (!string.Equals(_lastStatusText, status, StringComparison.Ordinal))
+            {
+                _lastStatusText = status;
+                StatusChanged?.Invoke(status);
+            }
             UpdateBusyIndicatorUnsafe();
             UpdateQueueUiUnsafe(queuedInputs);
             if (_automationButton != null)
@@ -2810,6 +2439,22 @@ internal sealed class TerminalGuiChatConsole : IDisposable
 
     private static TranscriptRoleStyle GetTranscriptRoleStyle(string role)
     {
+        // Role accents follow the active palette (CliTheme): bright-on-black for
+        // the default/dark themes, dark-on-light when a light theme is applied.
+        if (CliTheme.IsLight)
+        {
+            return role switch
+            {
+                "You" => new TranscriptRoleStyle("> ", TAttribute.Make(Color.Brown, Color.White), TAttribute.Make(Color.Black, Color.White)),
+                "Assistant" => new TranscriptRoleStyle("AI ", TAttribute.Make(Color.Green, Color.White), TAttribute.Make(Color.Blue, Color.White)),
+                "Thinking" => new TranscriptRoleStyle("[thinking] ", TAttribute.Make(Color.Gray, Color.White), TAttribute.Make(Color.Gray, Color.White)),
+                "Tool" => new TranscriptRoleStyle("[tool] ", TAttribute.Make(Color.Blue, Color.White), TAttribute.Make(Color.Black, Color.White)),
+                "System" => new TranscriptRoleStyle("[system] ", TAttribute.Make(Color.Brown, Color.White), TAttribute.Make(Color.Gray, Color.White)),
+                "Error" => new TranscriptRoleStyle("[error] ", TAttribute.Make(Color.Red, Color.White), TAttribute.Make(Color.Red, Color.White)),
+                _ => new TranscriptRoleStyle(string.Empty, TAttribute.Make(Color.Black, Color.White), TAttribute.Make(Color.Black, Color.White))
+            };
+        }
+
         return role switch
         {
             "You" => new TranscriptRoleStyle("> ", TAttribute.Make(Color.BrightYellow, Color.Black), TAttribute.Make(Color.White, Color.Black)),
@@ -2831,7 +2476,7 @@ internal sealed class TerminalGuiChatConsole : IDisposable
 
         RunOnUiThread(() =>
         {
-            var isCompactionInProgress = IsCompactionInProgressUnsafe();
+            var isCompactionInProgress = IsCompactionInProgress();
             ApplyInputEnabledStateUnsafe(enabled, isCompactionInProgress);
 
             if (isCompactionInProgress)
@@ -3428,10 +3073,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         }
     }
 
-    private void NormalizeInputWrapping()
-    {
-    }
-
     private void ResetInputHistoryNavigationUnsafe()
     {
         _inputHistoryIndex = -1;
@@ -3560,22 +3201,7 @@ internal sealed class TerminalGuiChatConsole : IDisposable
         bool requireCtrl = false,
         bool requireShift = false,
         bool requireAlt = false)
-    {
-        var keyValue = (uint)keyEvent.Key;
-        var normalizedKey = (Key)(keyValue & ~((uint)Key.CtrlMask | (uint)Key.ShiftMask | (uint)Key.AltMask));
-        if (normalizedKey != expectedKey)
-        {
-            return false;
-        }
-
-        var hasCtrl = keyEvent.IsCtrl || (keyValue & (uint)Key.CtrlMask) != 0;
-        var hasShift = keyEvent.IsShift || (keyValue & (uint)Key.ShiftMask) != 0;
-        var hasAlt = keyEvent.IsAlt || (keyValue & (uint)Key.AltMask) != 0;
-
-        return hasCtrl == requireCtrl &&
-               hasShift == requireShift &&
-               hasAlt == requireAlt;
-    }
+        => KeyUtils.MatchesSpecialKey(keyEvent, expectedKey, requireCtrl, requireShift, requireAlt);
 
     private bool IsAssistantBusy()
     {
@@ -3589,7 +3215,7 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     {
         RunOnUiThread(() =>
         {
-            var isCompactionInProgress = IsCompactionInProgressUnsafe();
+            var isCompactionInProgress = IsCompactionInProgress();
             if (isCompactionInProgress)
             {
                 _compactionDialog?.SetFocus();
@@ -3619,7 +3245,7 @@ internal sealed class TerminalGuiChatConsole : IDisposable
 
         if (isCompactionInProgress)
         {
-            _top?.BringSubviewToFront(_compactionOverlay);
+            _root?.BringSubviewToFront(_compactionOverlay);
             _top?.BringSubviewToFront(_compactionDialog);
 
             if (!_compactionDialog.HasFocus)
@@ -3648,14 +3274,6 @@ internal sealed class TerminalGuiChatConsole : IDisposable
     }
 
     private bool IsCompactionInProgress()
-    {
-        lock (_lock)
-        {
-            return _isCompactionInProgress;
-        }
-    }
-
-    private bool IsCompactionInProgressUnsafe()
     {
         lock (_lock)
         {

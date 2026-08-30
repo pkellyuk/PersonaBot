@@ -102,12 +102,14 @@ internal static class ShellTreeModel
 {
     public static List<ProjectsTreeItem> Build(
         RemoteSessionService? remoteSessions,
-        DeviceTopologyService? topology)
+        DeviceTopologyService? topology,
+        int? inboxUnreadCount = null)
     {
         var roots = new List<ProjectsTreeItem>();
 
         try
         {
+            BuildTopLevelRoot(roots, inboxUnreadCount);
             BuildProjectsRoot(roots);
             BuildRemoteSessionsRoot(roots, remoteSessions, topology);
             BuildDiscoveredDevicesRoot(roots, remoteSessions, topology);
@@ -224,6 +226,52 @@ internal static class ShellTreeModel
             },
             _ => null,
         };
+    }
+
+    /// <summary>
+    /// Adds the workspace navigation leaves (Inbox, Goals, Devices, Settings).
+    /// Opening one activates the matching shell page (Phase 3). Always present,
+    /// independent of projects/devices. The Inbox leaf carries an unread-count
+    /// badge (e.g. "Inbox (3)") when <paramref name="inboxUnreadCount"/> &gt; 0.
+    /// </summary>
+    internal static void BuildTopLevelRoot(List<ProjectsTreeItem> roots, int? inboxUnreadCount = null)
+    {
+        var workspace = new ProjectsTreeItem(
+            key: "group:workspace",
+            displayName: "Workspace",
+            nodeType: ProjectsTreeNodeType.Group,
+            expandByDefault: true);
+
+        var inboxLabel = inboxUnreadCount is > 0 ? $"Inbox ({inboxUnreadCount})" : "Inbox";
+        workspace.Children.Add(new ProjectsTreeItem(
+            key: "page:inbox",
+            displayName: inboxLabel,
+            nodeType: ProjectsTreeNodeType.TopLevel,
+            canOpen: true,
+            topLevelAction: "inbox"));
+
+        workspace.Children.Add(new ProjectsTreeItem(
+            key: "page:goals",
+            displayName: "Goals",
+            nodeType: ProjectsTreeNodeType.TopLevel,
+            canOpen: true,
+            topLevelAction: "goals"));
+
+        workspace.Children.Add(new ProjectsTreeItem(
+            key: "page:devices",
+            displayName: "Devices",
+            nodeType: ProjectsTreeNodeType.TopLevel,
+            canOpen: true,
+            topLevelAction: "devices"));
+
+        workspace.Children.Add(new ProjectsTreeItem(
+            key: "page:settings",
+            displayName: "Settings",
+            nodeType: ProjectsTreeNodeType.TopLevel,
+            canOpen: true,
+            topLevelAction: "settings"));
+
+        roots.Insert(0, workspace);
     }
 
     private static void BuildProjectsRoot(List<ProjectsTreeItem> roots)

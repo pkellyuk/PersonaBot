@@ -11,7 +11,7 @@ namespace Automaton.Cli.Services;
 
 internal sealed class SettingsDialog
 {
-    private Dialog? _dialog;
+    private View? _dialog;
     private bool _saved;
 
     // Working configs
@@ -65,7 +65,18 @@ internal sealed class SettingsDialog
         BuildProviders();
     }
 
-    public SettingsDialogResult Show()
+    /// <summary>Raised when the user saves or closes the form (see <see cref="Result"/>).</summary>
+    public event Action? Closed;
+
+    /// <summary>Non-null when the form was closed via Save.</summary>
+    public SettingsDialogResult? Result { get; private set; }
+
+    /// <summary>
+    /// Builds the settings form as a plain view (no modal loop), so it can be
+    /// hosted inline by the shell's Settings page. The former <c>Show()</c>
+    /// modal path is gone — the shell no longer runs modal dialogs for settings.
+    /// </summary>
+    public View BuildView()
     {
         var saveButton = new Button("Save")
         {
@@ -74,28 +85,45 @@ internal sealed class SettingsDialog
         var closeButton = new Button("Close");
 
         saveButton.Clicked += SaveAndClose;
-        closeButton.Clicked += () => TuiApplication.RequestStop();
-
-        var terminalWidth = TuiApplication.Top?.Frame.Width ?? 120;
-        var terminalHeight = TuiApplication.Top?.Frame.Height ?? 40;
-        var dialogWidth = Math.Min(terminalWidth - 4, 110);
-        var dialogHeight = Math.Min(terminalHeight - 4, 50);
-
-        _dialog = new Dialog("Settings", dialogWidth, dialogHeight, saveButton, closeButton)
+        closeButton.Clicked += () =>
         {
+            _saved = false;
+            Result = null;
+            Closed?.Invoke();
+        };
+
+        var frame = new FrameView("Settings")
+        {
+            X = 0,
+            Y = 0,
+            Width = Dim.Fill(),
+            Height = Dim.Fill(),
             ColorScheme = Colors.Dialog
         };
 
+        var buttonRow = new View
+        {
+            X = 1,
+            Y = Pos.AnchorEnd(1),
+            Width = Dim.Fill(1),
+            Height = 1,
+            CanFocus = false
+        };
+        saveButton.X = 0;
+        saveButton.Y = 0;
+        closeButton.X = Pos.Right(saveButton) + 1;
+        closeButton.Y = 0;
+        buttonRow.Add(saveButton, closeButton);
+
+        _dialog = frame;
+
         BuildLayout();
+        frame.Add(buttonRow);
         LoadProviderList();
         LoadRemoteSettings();
         LoadSyslogSettings();
 
-        TuiApplication.Run(_dialog);
-
-        return _saved
-            ? new SettingsDialogResult(true, _workingAppConfig, _workingConnectionConfig, _workingSyslogConfig)
-            : new SettingsDialogResult(false, null, null, null);
+        return frame;
     }
 
     private void BuildLayout()
@@ -934,7 +962,8 @@ internal sealed class SettingsDialog
 
         _saved = true;
         _mainStatusLabel!.Text = "Settings saved. Restart may be required for all changes to take effect.";
-        TuiApplication.RequestStop();
+        Result = new SettingsDialogResult(true, _workingAppConfig, _workingConnectionConfig, _workingSyslogConfig);
+        Closed?.Invoke();
     }
 
     private static AppConfig CloneAppConfig(AppConfig config)

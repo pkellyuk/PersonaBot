@@ -1,3 +1,4 @@
+﻿using Automaton.Cli.Pages;
 using Automaton.Core.Interfaces;
 
 namespace Automaton.Cli.Services;
@@ -5,9 +6,9 @@ namespace Automaton.Cli.Services;
 internal sealed class TerminalGuiRuntimeUiService : IRuntimeUiService
 {
     private readonly object _lock = new();
-    private TerminalGuiChatConsole? _console;
+    private ChatPage? _console;
 
-    public void Attach(TerminalGuiChatConsole console)
+    public void Attach(ChatPage console)
     {
         lock (_lock)
         {
@@ -15,7 +16,7 @@ internal sealed class TerminalGuiRuntimeUiService : IRuntimeUiService
         }
     }
 
-    public void Detach(TerminalGuiChatConsole console)
+    public void Detach(ChatPage console)
     {
         lock (_lock)
         {
@@ -38,7 +39,7 @@ internal sealed class TerminalGuiRuntimeUiService : IRuntimeUiService
     public Task<bool> RemoveWidgetAsync(string widgetId, CancellationToken cancellationToken = default)
         => GetConsole().RemoveRuntimeWidgetAsync(widgetId, cancellationToken);
 
-    private TerminalGuiChatConsole GetConsole()
+    private ChatPage GetConsole()
     {
         lock (_lock)
         {

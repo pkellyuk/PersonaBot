@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Automaton.Core.Models;
@@ -36,6 +36,13 @@ public class AppConfig
 
     [JsonPropertyName("theme")]
     public string Theme { get; set; } = "Light"; // Default, Light, Dark
+
+    /// <summary>
+    /// CLI-only: the persisted width (columns) of the left tree pane, adjusted at
+    /// runtime with - / + (range 20-48, default 28). Ignored by the desktop.
+    /// </summary>
+    [JsonPropertyName("treePaneWidth")]
+    public int TreePaneWidth { get; set; } = 28;
 
     [JsonPropertyName("mcpServers")]
     public List<McpServerConfig> McpServers { get; set; } = new();

@@ -47,7 +47,19 @@ public class Application
     private ConnectionRuntimeStatusService? _connectionRuntimeStatusService;
     private DeviceTopologyService? _deviceTopologyService;
     private RemoteSessionService? _remoteSessionService;
+    private DeviceIdentityService? _deviceIdentityService;
     private IConnectionRuntimeCoordinator? _connectionCoordinator;
+
+    // Active remote conversation (a chat thread living on a connected peer device).
+    // While set, user turns route to IRemoteConversationService instead of the local
+    // LLM loop. Cleared when the user switches to a local thread or a 1:1 remote
+    // session.
+    private (string DeviceId, string StateId, string DisplayName)? _activeRemoteConversation;
+
+    // Transcript fetches in flight: keyed by "{deviceId}|{stateId}" and completed by
+    // OnConversationResponseReceived when the peer answers a get_conversation request.
+    private readonly Dictionary<string, TaskCompletionSource<ConversationResponseEnvelope>> _pendingConversationFetches =
+        new(StringComparer.Ordinal);
 
     private static string GetSystemPrompt()
     {
@@ -97,9 +109,10 @@ public class Application
         var services = new ServiceCollection();
         ConfigureServices(services);
         _serviceProvider = services.BuildServiceProvider();
-        
+
         // Get logger from service provider
         _logger = _serviceProvider.GetRequiredService<ILogger<Application>>();
+        _deviceIdentityService = _serviceProvider.GetService<DeviceIdentityService>();
     }
 
     private void ConfigureServices(IServiceCollection services)
@@ -393,11 +406,20 @@ public class Application
         });
 
         shell.AttachTreeServices(_remoteSessionService, _deviceTopologyService);
+        shell.AttachRemoteEvents(_remoteSessionService, _deviceTopologyService);
 
         // Phase 3: wire the shell pages' data sources (Inbox / Goals / Devices / Settings).
         shell.AttachPageServices(
             _serviceProvider.GetRequiredService<InboxService>(),
-            _deviceTopologyService);
+            _deviceTopologyService,
+            _connectionRuntimeStatusService);
+
+        // Remote chats: answer get_conversation requests so SwitchToRemoteConversationAsync
+        // can load a peer thread's transcript on demand.
+        if (_remoteSessionService != null)
+        {
+            _remoteSessionService.ConversationResponseReceived += OnConversationResponseReceived;
+        }
 
         // Phase 3: the Settings page loads fresh config on every open and applies
         // saved results through this handler (no modal dialog anymore).
@@ -512,6 +534,15 @@ public class Application
                 {
                     continue;
                 }
+            }
+
+            // Remote conversation mode: the active chat lives on a connected peer.
+            // Route the turn to IRemoteConversationService (same client the desktop
+            // uses) instead of the local LLM loop.
+            if (!nextTurn.IsAutomation && _activeRemoteConversation != null)
+            {
+                await ProcessRemoteConversationTurnAsync(chatConsole, nextTurn.Text);
+                continue;
             }
 
             string? automationError = null;
@@ -837,6 +868,13 @@ public class Application
 
         var devices = _deviceTopologyService.Devices;
         var masterId = _deviceTopologyService.MasterDeviceId;
+
+        // Show this machine's identity first so the user can confirm the name peers see.
+        var localIdentity = _deviceIdentityService?.LoadOrCreate();
+        if (localIdentity != null)
+        {
+            chatConsole.AddSystemMessage($"This device: {localIdentity.DeviceName} ({localIdentity.DeviceId})");
+        }
 
         if (devices.Count == 0)
         {
@@ -1535,7 +1573,7 @@ public class Application
         return result is { Saved: true, UpdatedConfig: not null };
     }
 
-    private (AppConfig Config, ConnectionConfig Connection, SyslogConfig Syslog, string ConfigPath) BuildSettingsSnapshot()
+    private (AppConfig Config, ConnectionConfig Connection, SyslogConfig Syslog, string ConfigPath, DeviceIdentity? DeviceIdentity) BuildSettingsSnapshot()
     {
         var connectionConfig = _connectionConfigService!.LoadOrCreate();
         // Load syslog settings from database, or use defaults
@@ -1553,7 +1591,7 @@ public class Application
             SyslogIncludeThreadId = true
         };
 
-        return (_appConfig, connectionConfig, syslogConfig, _configService.GetConfigPath());
+        return (_appConfig, connectionConfig, syslogConfig, _configService.GetConfigPath(), _deviceIdentityService?.LoadOrCreate());
     }
 
     /// <summary>
@@ -1613,6 +1651,21 @@ public class Application
                 : "Syslog disabled.");
         }
 
+        // Apply device identity (the name peers see for this machine). Persisted via
+        // the shared DeviceIdentityService — same mechanism as the desktop Settings.
+        if (result.DeviceIdentity != null && _deviceIdentityService != null)
+        {
+            var current = _deviceIdentityService.LoadOrCreate();
+            var newName = result.DeviceIdentity.DeviceName?.Trim();
+            if (!string.IsNullOrWhiteSpace(newName) &&
+                !string.Equals(current.DeviceName, newName, StringComparison.Ordinal))
+            {
+                current.DeviceName = newName;
+                _deviceIdentityService.Save(current);
+                chatConsole.AddSystemMessage($"Device name set to '{newName}'. Reconnect peers to see the change.");
+            }
+        }
+
         chatConsole.AddSystemMessage("All settings saved. Some changes may require restart to take effect.");
 
         // Notify the coordinator of the config change
@@ -1657,6 +1710,18 @@ public class Application
             shell.Navigate(selection.TopLevelAction!);
             chatConsole.AddSystemMessage($"Opened {selection.TopLevelAction} page.");
             AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, page opened");
+            return aiProvider;
+        }
+
+        // Handle remote conversation selection (a chat thread living on a peer).
+        if (!string.IsNullOrEmpty(selection.RemoteStateId) && !string.IsNullOrEmpty(selection.RemoteDeviceId))
+        {
+            AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: switching to remote conversation {selection.RemoteStateId} on {selection.RemoteDeviceId}");
+            aiProvider = await SwitchToRemoteConversationAsync(
+                chatConsole, context, aiProvider,
+                selection.RemoteDeviceId, selection.RemoteDeviceName,
+                selection.RemoteStateId, selection.RemoteStateName);
+            AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, remote conversation switched");
             return aiProvider;
         }
 
@@ -1718,6 +1783,9 @@ public class Application
         string threadId,
         string stateFilePath)
     {
+        // Leaving any remote conversation mode: the next turns are local again.
+        _activeRemoteConversation = null;
+
         // Step 1: Clear the conversation display
         chatConsole.ClearConversation();
 
@@ -1782,6 +1850,9 @@ public class Application
         string remoteDeviceId,
         string? remoteDeviceName)
     {
+        // Leaving remote-conversation mode: the 1:1 session path takes over.
+        _activeRemoteConversation = null;
+
         // Step 1: Clear the conversation display
         chatConsole.ClearConversation();
 
@@ -1839,11 +1910,218 @@ public class Application
         return aiProvider;
     }
 
+    /// <summary>
+    /// Switches the chat to a specific conversation thread that lives on a
+    /// connected peer device ("remote chat"). Loads the peer's transcript via a
+    /// get_conversation RPC and routes subsequent user turns through
+    /// <see cref="IRemoteConversationService"/> (the same client the desktop
+    /// uses) until the user switches away. The 1:1 remote *session* path
+    /// (<see cref="SwitchToRemoteSessionAsync"/>) is left untouched.
+    /// </summary>
+    private async Task<IAIProvider> SwitchToRemoteConversationAsync(
+        ChatPage chatConsole,
+        ToolContext context,
+        IAIProvider aiProvider,
+        string remoteDeviceId,
+        string? remoteDeviceName,
+        string stateId,
+        string? displayName)
+    {
+        chatConsole.ClearConversation();
+        ResetConversationContext(context);
+        context.SessionId = stateId;
+
+        var threadName = string.IsNullOrWhiteSpace(displayName) ? "Remote chat" : displayName;
+        var deviceLabel = string.IsNullOrWhiteSpace(remoteDeviceName) ? remoteDeviceId : remoteDeviceName;
+
+        // Fetch the peer's transcript for display.
+        var transcript = await FetchRemoteTranscriptAsync(chatConsole, remoteDeviceId, stateId, threadName);
+        if (transcript != null)
+        {
+            chatConsole.AddSystemMessage($"Restored remote conversation from {deviceLabel}: {transcript.DisplayName} ({transcript.Messages?.Count ?? 0} messages)");
+            foreach (var message in transcript.Messages ?? [])
+            {
+                RenderRemoteMessage(chatConsole, message);
+            }
+        }
+        else
+        {
+            chatConsole.AddSystemMessage($"Starting fresh conversation with {deviceLabel}: {threadName}.");
+        }
+
+        _activeRemoteConversation = (remoteDeviceId, stateId, threadName);
+
+        _currentProjectLabel = deviceLabel;
+        _currentThreadLabel = threadName;
+        chatConsole.SetChatHeader(threadName, deviceLabel, _llmConfig.Model, _reasoningEffort);
+
+        UpdateContextUsageIndicator(chatConsole, context);
+        chatConsole.AddSystemMessage("Remote conversation active — messages are sent to the peer device (local tools are not used).");
+        return aiProvider;
+    }
+
+    /// <summary>
+    /// Sends a get_conversation request to the peer and waits for the matching
+    /// response (bounded by a timeout). Returns null when the peer cannot answer.
+    /// </summary>
+    private async Task<ConversationResponseEnvelope?> FetchRemoteTranscriptAsync(
+        ChatPage chatConsole,
+        string remoteDeviceId,
+        string stateId,
+        string threadName)
+    {
+        var remoteSessions = _remoteSessionService;
+        if (remoteSessions == null)
+        {
+            chatConsole.AddErrorMessage("Remote session service not initialized.");
+            return null;
+        }
+
+        var key = $"{remoteDeviceId}|{stateId}";
+        var tcs = new TaskCompletionSource<ConversationResponseEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingConversationFetches[key] = tcs;
+        remoteSessions.SendGetConversationRequest(remoteDeviceId, stateId, 0);
+
+        try
+        {
+            var completed = await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(15)));
+            if (completed != tcs.Task)
+            {
+                chatConsole.AddSystemMessage($"Timed out waiting for the transcript of '{threadName}'; starting fresh.");
+                return null;
+            }
+
+            var envelope = await tcs.Task;
+            return envelope;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[REMOTE] transcript fetch failed: {ex.Message}");
+            chatConsole.AddErrorMessage($"Could not load the remote transcript: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            _pendingConversationFetches.Remove(key);
+        }
+    }
+
+    /// <summary>Completes a pending transcript fetch when the peer answers get_conversation.</summary>
+    private void OnConversationResponseReceived(object? sender, ConversationResponseEnvelope envelope)
+    {
+        if (envelope == null || string.IsNullOrWhiteSpace(envelope.StateId))
+        {
+            return;
+        }
+
+        var key = $"{envelope.SourceDeviceId}|{envelope.StateId}";
+        if (_pendingConversationFetches.TryGetValue(key, out var tcs))
+        {
+            tcs.TrySetResult(envelope);
+        }
+    }
+
+    /// <summary>
+    /// Routes one user turn to the remote conversation: renders the user line and
+    /// streams the peer's assistant reply into the transcript via
+    /// <see cref="IRemoteConversationService.SendMessageWithStreamingAsync"/>.
+    /// </summary>
+    private async Task ProcessRemoteConversationTurnAsync(ChatPage chatConsole, string text)
+    {
+        if (_activeRemoteConversation is not { } remote)
+        {
+            return;
+        }
+
+        chatConsole.AddUserMessage(text);
+
+        var remoteConversationService = _serviceProvider.GetService<IRemoteConversationService>();
+        if (remoteConversationService == null)
+        {
+            chatConsole.AddErrorMessage("Remote conversation service is not available (it failed to initialize).");
+            return;
+        }
+
+        chatConsole.SetAssistantBusy(true, "Remote LLM busy");
+        chatConsole.BeginAssistantStream();
+
+        try
+        {
+            var transcript = await remoteConversationService.SendMessageWithStreamingAsync(
+                remote.StateId,
+                remote.DisplayName,
+                fallbackWorkingDirectory: Environment.CurrentDirectory,
+                text,
+                onTextDelta: delta =>
+                {
+                    if (!string.IsNullOrEmpty(delta))
+                    {
+                        chatConsole.AppendAssistantStream(delta);
+                    }
+                },
+                onStreamEvent: streamEvent =>
+                {
+                    if (streamEvent == null)
+                    {
+                        return;
+                    }
+
+                    // Surface tool activity / errors as transient status lines; text
+                    // deltas arrive separately via onTextDelta.
+                    switch (streamEvent.Kind?.ToLowerInvariant())
+                    {
+                        case "tool_call" when !string.IsNullOrWhiteSpace(streamEvent.ToolName):
+                            chatConsole.SetTransientStatus($"Tool: {streamEvent.ToolName}");
+                            break;
+                        case "tool_result" when !string.IsNullOrWhiteSpace(streamEvent.ToolName):
+                            chatConsole.SetTransientStatus($"Tool finished: {streamEvent.ToolName}");
+                            break;
+                        case "error" when !string.IsNullOrWhiteSpace(streamEvent.ErrorMessage):
+                            chatConsole.SetTransientStatus($"Remote error: {streamEvent.ErrorMessage}");
+                            break;
+                    }
+                });
+
+            var final = transcript?.Messages?.LastOrDefault(m =>
+                string.Equals(m.Role, "assistant", StringComparison.OrdinalIgnoreCase));
+            chatConsole.CommitAssistantStream(final?.Content);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[REMOTE] remote conversation turn failed: {ex.Message}");
+            chatConsole.CommitAssistantStream(null);
+            chatConsole.AddErrorMessage($"Remote conversation failed: {ex.Message}");
+        }
+        finally
+        {
+            chatConsole.SetAssistantBusy(false);
+            chatConsole.SetTransientStatus(null);
+        }
+    }
+
+    /// <summary>Renders one transcript message into the chat page (roles user/assistant).</summary>
+    private static void RenderRemoteMessage(ChatPage chatConsole, Core.Interfaces.Message message)
+    {
+        if (message == null || string.IsNullOrWhiteSpace(message.Content))
+        {
+            return;
+        }
+
+        switch (message.Role?.ToLowerInvariant())
+        {
+            case "user":
+                chatConsole.AddUserMessage(message.Content);
+                break;
+            case "assistant":
+                chatConsole.AddAssistantMessage(message.Content);
+                break;
+        }
+    }
+
     private IAIProvider CreateAiProvider()
     {
         return CreateAiProviderWithEffort();
     }
-
     /// <summary>
     /// Creates the active AI provider, applying the current per-conversation
     /// reasoning effort (if any) to the provider's request parameters.

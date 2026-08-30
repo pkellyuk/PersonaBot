@@ -1,4 +1,8 @@
-﻿using Automaton.Cli.Shell;
+﻿using System.Collections.Generic;
+using System.Linq;
+using Automaton.Cli.Shell;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
 using Xunit;
 
 namespace Automaton.Cli.Tests;
@@ -278,5 +282,130 @@ public class ShellTreeModelTests
         Assert.Contains(pages, p => p.TopLevelAction == "goals");
         Assert.Contains(pages, p => p.TopLevelAction == "devices");
         Assert.Contains(pages, p => p.TopLevelAction == "settings");
+    }
+
+    [Fact]
+    public void BuildTopLevelRoot_workspace_group_has_no_default_expansion()
+    {
+        // Step 1 of the remote plan: the tree must start fully collapsed.
+        var roots = new List<ProjectsTreeItem>();
+        ShellTreeModel.BuildTopLevelRoot(roots);
+
+        Assert.All(Flatten(roots), node => Assert.False(node.ExpandByDefault));
+    }
+
+    [Fact]
+    public void Build_adds_remote_thread_children_under_discovered_device()
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "d1", DeviceName = "Peer" }]);
+
+        using var cache = new RemoteTreeCache(null, topology);
+        cache.ApplySnapshotForTest("d1", new RemoteTreeSnapshot
+        {
+            Projects = [],
+            Threads =
+            [
+                new RemoteTreeThreadItem { Id = "t1", Name = "Chat One", ProjectId = "p1", ProjectName = "Proj" },
+            ]
+        });
+
+        var roots = ShellTreeModel.Build(null, topology, inboxUnreadCount: null, remoteCache: cache);
+        var discovered = Assert.Single(roots.Where(r => r.Key == "group:discovered-devices"));
+        var deviceNode = Assert.Single(discovered.Children.Where(c => c.Key == "device:d1"));
+        var threadNode = Assert.Single(deviceNode.Children.Where(c => c.NodeType == ProjectsTreeNodeType.RemoteThread));
+
+        Assert.Equal("t1", threadNode.RemoteStateId);
+        Assert.Equal("Chat One", threadNode.DisplayName);
+        Assert.True(threadNode.CanOpen);
+
+        var selection = ShellTreeModel.ToSelection(threadNode);
+        Assert.NotNull(selection);
+        Assert.Equal("d1", selection!.RemoteDeviceId);
+        Assert.Equal("t1", selection.RemoteStateId);
+        Assert.Equal("Chat One", selection.RemoteStateName);
+        Assert.False(selection.IsTopLevel);
+    }
+
+    [Fact]
+    public void Build_omits_remote_thread_children_when_cache_is_empty()
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "d1", DeviceName = "Peer" }]);
+
+        using var cache = new RemoteTreeCache(null, topology);
+        var roots = ShellTreeModel.Build(null, topology, inboxUnreadCount: null, remoteCache: cache);
+
+        var discovered = Assert.Single(roots.Where(r => r.Key == "group:discovered-devices"));
+        var deviceNode = Assert.Single(discovered.Children.Where(c => c.Key == "device:d1"));
+        Assert.Empty(deviceNode.Children);
+    }
+
+    [Fact]
+    public void ResolveDeviceDisplayName_keeps_friendly_name_and_falls_back_to_readable_label()
+    {
+        // Friendly name is shown as-is.
+        Assert.Equal("DESKTOP-DEMO", ShellTreeModel.ResolveDeviceDisplayName("DESKTOP-DEMO", "12345678-1234-4123-8123-123456789abc"));
+        Assert.Equal("Android Device", ShellTreeModel.ResolveDeviceDisplayName("Android Device", "12345678"));
+
+        // Blank name → readable fallback, never a bare truncated GUID.
+        var blank = ShellTreeModel.ResolveDeviceDisplayName("", "12345678-1234-4123-8123-123456789abc", "Desktop");
+        Assert.Contains("desktop device", blank);
+        Assert.Contains("12345678", blank);
+        Assert.DoesNotContain("[", blank);
+
+        // A GUID used as a name is treated as missing too.
+        var guidName = ShellTreeModel.ResolveDeviceDisplayName("12345678-1234-4123-8123-123456789abc", "12345678-1234-4123-8123-123456789abc");
+        Assert.StartsWith("Device (", guidName);
+    }
+
+    [Fact]
+    public void Build_uses_readable_fallback_for_device_with_blank_name()
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "12345678-1234-4123-8123-123456789abc", DeviceName = "", Platform = "Desktop" }]);
+
+        var roots = ShellTreeModel.Build(null, topology);
+        var discovered = Assert.Single(roots.Where(r => r.Key == "group:discovered-devices"));
+        var deviceNode = Assert.Single(discovered.Children.Where(c => c.Key.StartsWith("device:", StringComparison.Ordinal)));
+
+        Assert.Contains("desktop device", deviceNode.DisplayName);
+        Assert.Contains("12345678", deviceNode.DisplayName);
+    }
+
+    [Fact]
+    public void Build_orders_remote_thread_children_stably_by_name()
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "d1", DeviceName = "Peer" }]);
+
+        using var cache = new RemoteTreeCache(null, topology);
+        cache.ApplySnapshotForTest("d1", new RemoteTreeSnapshot
+        {
+            Projects = [],
+            Threads =
+            [
+                new RemoteTreeThreadItem { Id = "t2", Name = "Zulu chat" },
+                new RemoteTreeThreadItem { Id = "t1", Name = "Alpha chat" },
+            ]
+        });
+
+        var roots = ShellTreeModel.Build(null, topology, null, cache);
+        var discovered = Assert.Single(roots.Where(r => r.Key == "group:discovered-devices"));
+        var deviceNode = Assert.Single(discovered.Children.Where(c => c.Key == "device:d1"));
+
+        Assert.Equal(["Alpha chat", "Zulu chat"], deviceNode.Children.Select(c => c.DisplayName).ToList());
+    }
+
+    private static IEnumerable<ProjectsTreeItem> Flatten(IEnumerable<ProjectsTreeItem> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            yield return node;
+            foreach (var child in Flatten(node.Children))
+            {
+                yield return child;
+            }
+        }
     }
 }

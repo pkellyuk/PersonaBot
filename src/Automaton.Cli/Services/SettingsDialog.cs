@@ -54,14 +54,27 @@ internal sealed class SettingsDialog
     private CheckBox? _syslogThreadIdCheckBox;
     private Label? _syslogStatusLabel;
 
+    // Device identity fields (the name peers see for this machine)
+    private TextField? _deviceNameField;
+    private Label? _deviceIdLabel;
+    private Label? _devicePlatformLabel;
+    private Label? _deviceOverrideNote;
+    private DeviceIdentity? _workingDeviceIdentity;
+
     private Label? _mainStatusLabel;
 
-    public SettingsDialog(AppConfig appConfig, ConnectionConfig connectionConfig, SyslogConfig syslogConfig, string configPath)
+    public SettingsDialog(
+        AppConfig appConfig,
+        ConnectionConfig connectionConfig,
+        SyslogConfig syslogConfig,
+        string configPath,
+        DeviceIdentity? deviceIdentity = null)
     {
         _workingAppConfig = CloneAppConfig(appConfig);
         _workingConnectionConfig = CloneConnectionConfig(connectionConfig);
         _workingSyslogConfig = CloneSyslogConfig(syslogConfig);
         _configPath = configPath;
+        _workingDeviceIdentity = CloneDeviceIdentity(deviceIdentity);
         BuildProviders();
     }
 
@@ -122,6 +135,7 @@ internal sealed class SettingsDialog
         LoadProviderList();
         LoadRemoteSettings();
         LoadSyslogSettings();
+        LoadDeviceSettings();
 
         return frame;
     }
@@ -143,14 +157,14 @@ internal sealed class SettingsDialog
         };
 
         // Set content size for scrolling
-        scrollView.ContentSize = new Size(108, 55);
+        scrollView.ContentSize = new Size(108, 64);
 
         var contentView = new View()
         {
             X = 0,
             Y = 0,
             Width = 108,
-            Height = 55
+            Height = 64
         };
 
         var y = 0;
@@ -487,6 +501,55 @@ internal sealed class SettingsDialog
             _syslogAsyncCheckBox, _syslogTimestampCheckBox, _syslogSeverityCheckBox,
             _syslogHostnameCheckBox, _syslogThreadIdCheckBox, _syslogStatusLabel);
 
+        // === DEVICE SECTION (stacked below syslog) ===
+        y = 54;
+        var deviceFrame = new FrameView("Device Identity")
+        {
+            X = 1,
+            Y = y,
+            Width = 106,
+            Height = 8
+        };
+
+        var deviceNameLabel = new Label("Name:")
+        {
+            X = 0,
+            Y = 1,
+            Width = 12
+        };
+        _deviceNameField = new TextField("")
+        {
+            X = 13,
+            Y = 1,
+            Width = 40
+        };
+
+        _deviceIdLabel = new Label("")
+        {
+            X = 0,
+            Y = 3,
+            Width = Dim.Fill(),
+            ColorScheme = Colors.Base
+        };
+
+        _devicePlatformLabel = new Label("")
+        {
+            X = 0,
+            Y = 4,
+            Width = Dim.Fill(),
+            ColorScheme = Colors.Base
+        };
+
+        _deviceOverrideNote = new Label("")
+        {
+            X = 0,
+            Y = 6,
+            Width = Dim.Fill(),
+            ColorScheme = Colors.Base
+        };
+
+        deviceFrame.Add(deviceNameLabel, _deviceNameField, _deviceIdLabel, _devicePlatformLabel, _deviceOverrideNote);
+
         // Main status
         y = 37;
         _mainStatusLabel = new Label("Configure settings and press Save, or Close to exit.")
@@ -497,7 +560,7 @@ internal sealed class SettingsDialog
             ColorScheme = Colors.Base
         };
 
-        contentView.Add(providersFrame, editorFrame, _providerStatusLabel, remoteFrame, syslogFrame, _mainStatusLabel);
+        contentView.Add(providersFrame, editorFrame, _providerStatusLabel, remoteFrame, syslogFrame, deviceFrame, _mainStatusLabel);
         scrollView.Add(contentView);
         _dialog.Add(scrollView);
     }
@@ -959,11 +1022,63 @@ internal sealed class SettingsDialog
         SaveProvider();
         SaveRemoteSettings();
         SaveSyslogSettings();
+        SaveDeviceSettings();
 
         _saved = true;
         _mainStatusLabel!.Text = "Settings saved. Restart may be required for all changes to take effect.";
-        Result = new SettingsDialogResult(true, _workingAppConfig, _workingConnectionConfig, _workingSyslogConfig);
+        Result = new SettingsDialogResult(true, _workingAppConfig, _workingConnectionConfig, _workingSyslogConfig, _workingDeviceIdentity);
         Closed?.Invoke();
+    }
+
+    private void LoadDeviceSettings()
+    {
+        if (_workingDeviceIdentity == null)
+        {
+            _deviceNameField!.Text = string.Empty;
+            _deviceIdLabel!.Text = "Device id: unknown";
+            _devicePlatformLabel!.Text = string.Empty;
+            _deviceOverrideNote!.Text = string.Empty;
+            return;
+        }
+
+        _deviceNameField!.Text = _workingDeviceIdentity.DeviceName ?? string.Empty;
+        _deviceIdLabel!.Text = $"Device id: {_workingDeviceIdentity.DeviceId}";
+        _devicePlatformLabel!.Text = $"Platform: {_workingDeviceIdentity.Platform}";
+        _deviceOverrideNote!.Text = DeviceIdentityService.HasIdentityOverride
+            ? "Note: running with an ephemeral identity (AUTOMATON_DEVICE_NAME) — the name is not persisted."
+            : "This name is what peers see for this device.";
+    }
+
+    private void SaveDeviceSettings()
+    {
+        if (_workingDeviceIdentity == null || _deviceNameField == null)
+        {
+            return;
+        }
+
+        var newName = _deviceNameField.Text?.ToString()?.Trim();
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            // Blank falls back to the current (or platform default) name.
+            return;
+        }
+
+        _workingDeviceIdentity.DeviceName = newName;
+    }
+
+    private static DeviceIdentity? CloneDeviceIdentity(DeviceIdentity? identity)
+    {
+        if (identity == null)
+        {
+            return null;
+        }
+
+        return new DeviceIdentity
+        {
+            DeviceId = identity.DeviceId,
+            DeviceName = identity.DeviceName,
+            Platform = identity.Platform
+        };
     }
 
     private static AppConfig CloneAppConfig(AppConfig config)
@@ -1039,4 +1154,9 @@ internal sealed class SettingsDialog
     }
 }
 
-public sealed record SettingsDialogResult(bool Saved, AppConfig? Config, ConnectionConfig? ConnectionConfig, SyslogConfig? SyslogConfig);
+public sealed record SettingsDialogResult(
+    bool Saved,
+    AppConfig? Config,
+    ConnectionConfig? ConnectionConfig,
+    SyslogConfig? SyslogConfig,
+    DeviceIdentity? DeviceIdentity = null);

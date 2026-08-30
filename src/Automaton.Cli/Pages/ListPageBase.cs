@@ -70,15 +70,13 @@ internal abstract class ListPageBase : IShellPage
             Y = Pos.AnchorEnd(1),
             Width = 26,
             Height = 1,
-            ColorScheme = Colors.Base,
-            Visible = false
+            ColorScheme = Colors.Base
         };
         _promptField = new TextField(string.Empty)
         {
             X = 26,
             Y = Pos.AnchorEnd(1),
-            Width = Dim.Fill(1),
-            Visible = false
+            Width = Dim.Fill(1)
         };
         _promptField.KeyPress += OnPromptKeyPress;
 
@@ -90,7 +88,12 @@ internal abstract class ListPageBase : IShellPage
             Height = Dim.Fill(),
             CanFocus = false
         };
-        Root.Add(_listView, _footer, _promptLabel, _promptField);
+
+        // The prompt views are added/removed on demand (PromptForTextAsync /
+        // CompletePrompt). They must not be added here: this constructor runs
+        // before TuiApplication.Init(), and toggling View.Visible pre-init
+        // crashes gui.cs (View.Clear → View.Move against a null driver).
+        Root.Add(_listView, _footer);
     }
 
     public string Id { get; }
@@ -201,8 +204,12 @@ internal abstract class ListPageBase : IShellPage
         _promptTcs = tcs;
         _promptLabel.Text = label;
         _promptField.Text = string.Empty;
-        _promptLabel.Visible = true;
-        _promptField.Visible = true;
+
+        if (_promptLabel.SuperView == null)
+        {
+            Root.Add(_promptLabel, _promptField);
+        }
+
         _promptField.SetFocus();
         return tcs.Task;
     }
@@ -264,8 +271,12 @@ internal abstract class ListPageBase : IShellPage
             _promptTcs = null;
         }
 
-        _promptLabel.Visible = false;
-        _promptField.Visible = false;
+        if (_promptLabel.SuperView != null)
+        {
+            Root.Remove(_promptLabel);
+            Root.Remove(_promptField);
+        }
+
         _listView.SetFocus();
     }
 

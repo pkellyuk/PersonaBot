@@ -35,6 +35,9 @@ internal sealed class AppShell : IDisposable
     private StatusBar? _statusBar;
     private Dialog? _helpDialog;
     private Timer? _treeRefreshTimer;
+    private RemoteTreeCache? _remoteTreeCache;
+    private RemoteSessionService? _eventRemoteSessions;
+    private DeviceTopologyService? _eventTopology;
     private ShellNavigator? _navigator;
     private bool _treeVisible = true;
     private bool _treeAutoHidden;
@@ -80,10 +83,14 @@ internal sealed class AppShell : IDisposable
     /// Wires the page data sources (called by the app once services resolve)
     /// and refreshes every page so content is ready when first shown.
     /// </summary>
-    public void AttachPageServices(InboxService inbox, DeviceTopologyService topology)
+    public void AttachPageServices(
+        InboxService inbox,
+        DeviceTopologyService topology,
+        Core.Services.ConnectionRuntimeStatusService runtimeStatus)
     {
         Inbox.Service = inbox;
         Devices.Topology = topology;
+        Devices.RuntimeStatus = runtimeStatus;
         Inbox.Refresh();
         Goals.Refresh();
         Devices.Refresh();
@@ -92,6 +99,63 @@ internal sealed class AppShell : IDisposable
         // so the periodic refresh keeps it current (marshaled onto the UI thread,
         // this method runs on the conversation-loop worker).
         TuiApplication.MainLoop?.Invoke(() => _treePane?.AttachInbox(inbox));
+    }
+
+    /// <summary>
+    /// Subscribes the shell to topology/session change events so the tree and the
+    /// Devices page update immediately (not just on the 5 s tick). Handlers fire
+    /// on socket threads and are marshaled onto the TUI main loop.
+    /// </summary>
+    public void AttachRemoteEvents(
+        Core.Services.RemoteSessionService? remoteSessions,
+        Core.Services.DeviceTopologyService? topology)
+    {
+        if (_eventRemoteSessions != null)
+        {
+            _eventRemoteSessions.SessionsChanged -= OnRemoteSessionsChanged;
+        }
+
+        if (_eventTopology != null)
+        {
+            _eventTopology.TopologyChanged -= OnRemoteTopologyChanged;
+        }
+
+        _eventRemoteSessions = remoteSessions;
+        _eventTopology = topology;
+
+        if (remoteSessions != null)
+        {
+            remoteSessions.SessionsChanged += OnRemoteSessionsChanged;
+        }
+
+        if (topology != null)
+        {
+            topology.TopologyChanged += OnRemoteTopologyChanged;
+        }
+    }
+
+    private void OnRemoteSessionsChanged(object? sender, EventArgs e)
+    {
+        RunOnUiThread(() => RefreshRemoteUiUnsafe());
+    }
+
+    private void OnRemoteTopologyChanged(object? sender, EventArgs e)
+    {
+        RunOnUiThread(() => RefreshRemoteUiUnsafe());
+    }
+
+    private void RefreshRemoteUiUnsafe()
+    {
+        try
+        {
+            _treePane?.Refresh();
+            Devices.Refresh();
+            _top?.SetNeedsDisplay();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[TREE] event-driven refresh failed: {ex.Message}");
+        }
     }
 
     /// <summary>Navigates the content host to the page registered under <paramref name="pageId"/>.</summary>
@@ -191,6 +255,26 @@ internal sealed class AppShell : IDisposable
 
         _treeRefreshTimer?.Dispose();
         _treeRefreshTimer = null;
+
+        if (_eventRemoteSessions != null)
+        {
+            _eventRemoteSessions.SessionsChanged -= OnRemoteSessionsChanged;
+            _eventRemoteSessions = null;
+        }
+
+        if (_eventTopology != null)
+        {
+            _eventTopology.TopologyChanged -= OnRemoteTopologyChanged;
+            _eventTopology = null;
+        }
+
+        if (_remoteTreeCache != null)
+        {
+            _remoteTreeCache.Changed -= OnRemoteTreeCacheChanged;
+            _remoteTreeCache.Dispose();
+            _remoteTreeCache = null;
+        }
+
         _disposed = true;
         Chat.Dispose();
         GC.SuppressFinalize(this);
@@ -580,6 +664,9 @@ internal sealed class AppShell : IDisposable
         {
             try
             {
+                // Ask every connected peer for tree deltas first, so the rebuild
+                // below renders their latest chats (mirrors the desktop's polling).
+                _remoteTreeCache?.PollConnectedDevices();
                 _treePane.Refresh();
                 CheckNarrowTerminal();
             }
@@ -624,11 +711,19 @@ internal sealed class AppShell : IDisposable
             return;
         }
 
+        // Own the remote tree cache here: it feeds the peer's chat threads into the
+        // tree and must live as long as the shell. Event handlers fire on socket
+        // threads, so the Changed handler marshals the refresh onto the main loop.
+        _remoteTreeCache?.Dispose();
+        _remoteTreeCache = new RemoteTreeCache(remoteSessionService, deviceTopologyService);
+        _remoteTreeCache.Changed += OnRemoteTreeCacheChanged;
+
         TuiApplication.MainLoop.Invoke(() =>
         {
             try
             {
-                _treePane.AttachData(remoteSessionService, deviceTopologyService);
+                _treePane.AttachData(remoteSessionService, deviceTopologyService, _remoteTreeCache);
+                _remoteTreeCache?.PollConnectedDevices();
                 AutomatonDebug.Log("[TREE] AttachTreeServices: tree data attached and refreshed");
             }
             catch (Exception ex)
@@ -638,6 +733,11 @@ internal sealed class AppShell : IDisposable
         });
 
         AutomatonDebug.Log("[TREE] AttachTreeServices: exit");
+    }
+
+    private void OnRemoteTreeCacheChanged()
+    {
+        RunOnUiThread(() => RefreshRemoteUiUnsafe());
     }
 
     /// <summary>Top-level key routing: page dialogs first, then shell global keys, then page fallbacks.</summary>

@@ -18,7 +18,7 @@ namespace Automaton.Cli.Pages;
 internal sealed class SettingsPage : IShellPage
 {
     private SettingsDialog? _form;
-    private Func<(AppConfig Config, ConnectionConfig Connection, SyslogConfig Syslog, string ConfigPath)>? _snapshotProvider;
+    private Func<(AppConfig Config, ConnectionConfig Connection, SyslogConfig Syslog, string ConfigPath, DeviceIdentity? DeviceIdentity)>? _snapshotProvider;
     private Func<SettingsDialogResult, Task>? _applyHandler;
 
     public SettingsPage()
@@ -47,7 +47,7 @@ internal sealed class SettingsPage : IShellPage
     /// the apply handler (persists + applies a saved result).
     /// </summary>
     public void Configure(
-        Func<(AppConfig Config, ConnectionConfig Connection, SyslogConfig Syslog, string ConfigPath)> snapshotProvider,
+        Func<(AppConfig Config, ConnectionConfig Connection, SyslogConfig Syslog, string ConfigPath, DeviceIdentity? DeviceIdentity)> snapshotProvider,
         Func<SettingsDialogResult, Task> applyHandler)
     {
         _snapshotProvider = snapshotProvider;
@@ -93,7 +93,7 @@ internal sealed class SettingsPage : IShellPage
         }
 
         var snapshot = _snapshotProvider();
-        var form = new SettingsDialog(snapshot.Config, snapshot.Connection, snapshot.Syslog, snapshot.ConfigPath);
+        var form = new SettingsDialog(snapshot.Config, snapshot.Connection, snapshot.Syslog, snapshot.ConfigPath, snapshot.DeviceIdentity);
         _form = form;
         form.Closed += HandleFormClosed;
 

@@ -17,6 +17,7 @@ internal sealed class TreePane : FrameView
     private readonly HashSet<string> _expandedKeys = new(StringComparer.OrdinalIgnoreCase);
     private RemoteSessionService? _remoteSessions;
     private DeviceTopologyService? _topology;
+    private RemoteTreeCache? _remoteCache;
     private InboxService? _inbox;
     private List<ProjectsTreeItem> _nodes = [];
     private ProjectsTreeItem? _current;
@@ -48,10 +49,11 @@ internal sealed class TreePane : FrameView
         Add(_tree);
     }
 
-    public void AttachData(RemoteSessionService? remoteSessions, DeviceTopologyService? topology)
+    public void AttachData(RemoteSessionService? remoteSessions, DeviceTopologyService? topology, RemoteTreeCache? remoteCache = null)
     {
         _remoteSessions = remoteSessions;
         _topology = topology;
+        _remoteCache = remoteCache;
         Refresh();
     }
 
@@ -85,12 +87,25 @@ internal sealed class TreePane : FrameView
             }
         }
 
+        var newNodes = ShellTreeModel.Build(_remoteSessions, _topology, inboxUnreadCount, _remoteCache);
+
+        // Desktop-style no-op guard (MainWindowViewModel.MenuBuilder.cs): when the
+        // rebuild would produce exactly the same tree, leave the TreeView alone —
+        // selection, expansion and scroll position all stay put. This is what stops
+        // the tree from visibly re-arranging on every 5 s poll tick when nothing
+        // actually changed.
+        if (_hasBuilt && TreesEquivalent(_nodes, newNodes))
+        {
+            _tree.SetNeedsDisplay();
+            return;
+        }
+
         // Recapture from scratch: keeping stale keys would make a collapsed node
         // spring back open on the next refresh tick.
         _expandedKeys.Clear();
         CaptureExpandedKeys(_nodes);
 
-        _nodes = ShellTreeModel.Build(_remoteSessions, _topology, inboxUnreadCount);
+        _nodes = newNodes;
         _tree.ClearObjects();
         _tree.AddObjects(_nodes);
 
@@ -302,6 +317,32 @@ internal sealed class TreePane : FrameView
 
             CaptureExpandedKeys(node.Children);
         }
+    }
+
+    /// <summary>True when two trees are structurally identical (keys + labels + shape).</summary>
+    private static bool TreesEquivalent(List<ProjectsTreeItem> a, List<ProjectsTreeItem> b)
+    {
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (!NodeEquivalent(a[i], b[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool NodeEquivalent(ProjectsTreeItem a, ProjectsTreeItem b)
+    {
+        return string.Equals(a.Key, b.Key, StringComparison.Ordinal) &&
+               string.Equals(a.DisplayName, b.DisplayName, StringComparison.Ordinal) &&
+               TreesEquivalent(a.Children, b.Children);
     }
 
     private void ExpandDefaultNodes(IEnumerable<ProjectsTreeItem> nodes)

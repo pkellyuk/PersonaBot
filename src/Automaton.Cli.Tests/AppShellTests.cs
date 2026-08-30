@@ -9,6 +9,7 @@ using Automaton.Cli.Shell.Navigation;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Terminal.Gui;
+using Terminal.Gui.Trees;
 using ShellStatusBar = Automaton.Cli.Shell.StatusBar;
 using TuiApplication = Terminal.Gui.Application;
 using Xunit;
@@ -279,7 +280,7 @@ public sealed class AppShellTests : IDisposable
         var page = new SettingsPage();
         SettingsDialogResult? applied = null;
         page.Configure(
-            () => (new AppConfig(), new ConnectionConfig(), new SyslogConfig(), "test.json"),
+            () => (new AppConfig(), new ConnectionConfig(), new SyslogConfig(), "test.json", null),
             result =>
             {
                 applied = result;
@@ -311,6 +312,66 @@ public sealed class AppShellTests : IDisposable
 
         Assert.Null(applied);
         Assert.True(closed);
+    }
+
+    [Fact]
+    public void TreePane_first_build_starts_fully_collapsed()
+    {
+        // Step 1 of the remote plan: no node expands by default on the first build.
+        var pane = new TreePane();
+        TuiApplication.Top.Add(pane);
+        pane.AttachData(null, null); // builds the Workspace root with page children
+        PumpMainLoop();
+
+        var treeView = AllDescendants(pane).OfType<TreeView<ProjectsTreeItem>>().Single();
+        var selected = treeView.SelectedObject;
+        Assert.NotNull(selected);
+        Assert.False(treeView.IsExpanded(selected!), "the tree must start fully collapsed");
+
+        TuiApplication.Top.Remove(pane);
+    }
+
+    [Fact]
+    public void DevicesPage_shows_connection_hint_when_mode_disabled()
+    {
+        var topology = new DeviceTopologyService();
+        var runtime = new ConnectionRuntimeStatusService();
+        runtime.Update(ConnectionMode.None, ConnectionRuntimeState.Idle, "Connection mode is disabled.");
+
+        var page = new DevicePage { Topology = topology, RuntimeStatus = runtime };
+        WaitFor(() => page.Root.Subviews.OfType<ListView>().SingleOrDefault() is { Source.Count: > 0 });
+
+        var list = page.Root.Subviews.OfType<ListView>().Single();
+        var texts = list.Source.ToList()
+            .Cast<object>()
+            .Select(item => item?.ToString() ?? string.Empty)
+            .ToList();
+
+        Assert.Contains(texts, t => t.Contains("Connection mode: None"));
+        Assert.Contains(texts, t => t.Contains("/connection master|slave"));
+    }
+
+    [Fact]
+    public void TreePane_refresh_keeps_selection_object_when_nothing_changed()
+    {
+        // Desktop fix for the "tree re-arranges every few seconds": a refresh that
+        // would produce the same tree must not rebuild the TreeView at all, so the
+        // selected node object stays identical across poll ticks.
+        var pane = new TreePane();
+        TuiApplication.Top.Add(pane);
+        pane.AttachData(null, null); // first build
+        PumpMainLoop();
+
+        var treeView = AllDescendants(pane).OfType<TreeView<ProjectsTreeItem>>().Single();
+        var firstSelected = treeView.SelectedObject;
+        Assert.NotNull(firstSelected);
+
+        pane.Refresh(); // identical rebuild — must be a no-op
+        PumpMainLoop();
+
+        Assert.Same(firstSelected, treeView.SelectedObject);
+
+        TuiApplication.Top.Remove(pane);
     }
 
     private static void WaitFor(Func<bool> condition, int attempts = 50)

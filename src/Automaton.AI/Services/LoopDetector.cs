@@ -127,6 +127,135 @@ public sealed class LoopDetector
     }
 
     /// <summary>
+    /// Consecutive identical tool calls that trigger a nudge.
+    /// </summary>
+    public const int ToolCallRepeatNudgeThreshold = 3;
+
+    /// <summary>
+    /// Consecutive identical tool calls that abandon the turn outright.
+    /// </summary>
+    public const int ToolCallRepeatAbortThreshold = 5;
+
+    /// <summary>
+    /// Counts how many of the most recent assistant messages made the identical tool
+    /// call - same tool, same arguments - ending at the newest one.
+    /// </summary>
+    /// <remarks>
+    /// The text-based checks below are blind to this. A model can repeat one tool call
+    /// indefinitely while emitting no content and no reasoning at all, which scores 0.00
+    /// on every textual metric and reads as "no loop detected". That is not hypothetical:
+    /// it burned an entire 80-round-trip budget on 37 identical glob calls, because the
+    /// provider layer was stripping the model's tool calls out of the request and it
+    /// genuinely could not see that it had already asked.
+    /// </remarks>
+    /// <param name="messages">Conversation messages, oldest first.</param>
+    /// <param name="signature">The repeated call signature, when one was found.</param>
+    /// <returns>Number of consecutive identical calls; 0 or 1 means no repetition.</returns>
+    public int CountRepeatedTrailingToolCalls(List<Message> messages, out string? signature)
+    {
+        signature = null;
+
+        if (messages == null)
+        {
+            throw new ArgumentNullException(nameof(messages));
+        }
+
+        var repeatCount = 0;
+
+        for (var i = messages.Count - 1; i >= 0; i--)
+        {
+            var msg = messages[i];
+            if (msg == null || msg.Role != "assistant")
+            {
+                continue;
+            }
+
+            var current = BuildToolCallSignature(msg);
+
+            // An assistant turn that called nothing breaks the run: the model did
+            // something other than repeat itself.
+            if (current == null)
+            {
+                break;
+            }
+
+            if (signature == null)
+            {
+                signature = current;
+                repeatCount = 1;
+                continue;
+            }
+
+            if (!string.Equals(signature, current, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            repeatCount++;
+        }
+
+        if (repeatCount > 1)
+        {
+            AutomatonDebug.LogWarning($"LoopDetector.CountRepeatedTrailingToolCalls: {repeatCount} consecutive identical tool call(s) - {signature}");
+        }
+
+        return repeatCount;
+    }
+
+    /// <summary>
+    /// Builds a stable signature for every tool call in one assistant message, or null
+    /// when the message made no tool calls.
+    /// </summary>
+    private static string? BuildToolCallSignature(Message message)
+    {
+        if (message.Parts == null || message.Parts.Count == 0)
+        {
+            return null;
+        }
+
+        var signatures = new List<string>();
+
+        foreach (var part in message.Parts)
+        {
+            if (part == null || part.Type != "tool" || string.IsNullOrWhiteSpace(part.Tool))
+            {
+                continue;
+            }
+
+            var arguments = "(no arguments)";
+            var input = part.State?.Input;
+            if (input != null && input.Count > 0)
+            {
+                // Sorted so that key ordering differences do not read as different calls.
+                arguments = string.Join(
+                    "|",
+                    input.OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                         .Select(entry => $"{entry.Key}={entry.Value}"));
+            }
+
+            signatures.Add($"{part.Tool}({arguments})");
+        }
+
+        if (signatures.Count == 0)
+        {
+            return null;
+        }
+
+        return string.Join(";", signatures);
+    }
+
+    /// <summary>
+    /// Nudge text for a model repeating one tool call.
+    /// </summary>
+    public static string BuildToolCallLoopNudge(string? signature, int repeatCount)
+    {
+        return $"You have now made the same tool call {repeatCount} times in a row: {signature ?? "(unknown)"}. " +
+               "The result was already returned each time, so calling it again will not produce new information. " +
+               "If you did not see a result, say so plainly instead of retrying. " +
+               "Otherwise use what you already have and take the next step.";
+    }
+
+    /// <summary>
     /// Analyze the conversation messages and return a nudge message if a loop is detected,
     /// or null if no loop is detected.
     /// </summary>

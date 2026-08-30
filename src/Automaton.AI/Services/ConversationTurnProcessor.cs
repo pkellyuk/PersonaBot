@@ -130,6 +130,35 @@ public sealed class ConversationTurnProcessor
                 AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: Injected pending tool-intent nudge before model request");
             }
 
+            // --- Tool-call loop detection ---
+            // Runs before the text checks and independently of the nudge budget: a model
+            // repeating one tool call emits no text for those checks to score, so they
+            // report "no loop" indefinitely while the round-trip budget drains.
+            if (roundTrip > 0)
+            {
+                var repeatCount = _loopDetector.CountRepeatedTrailingToolCalls(context.Messages!, out var repeatedSignature);
+
+                if (repeatCount >= LoopDetector.ToolCallRepeatAbortThreshold)
+                {
+                    var error = $"The model made the identical tool call {repeatCount} times in a row and made no progress: {repeatedSignature}. " +
+                                "Stopping the turn. This usually means the tool result is not reaching the model - check the provider log for dropped tool calls.";
+                    AutomatonDebug.LogError($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} {error}");
+                    hooks.OnTurnIncomplete?.Invoke(error);
+                    return;
+                }
+
+                if (repeatCount >= LoopDetector.ToolCallRepeatNudgeThreshold)
+                {
+                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} nudging after {repeatCount} identical tool calls: {repeatedSignature}");
+                    context.Messages!.Add(new Message
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        Role = "user",
+                        Content = LoopDetector.BuildToolCallLoopNudge(repeatedSignature, repeatCount)
+                    });
+                }
+            }
+
             // --- Loop detection: check if the model is stuck repeating itself ---
             if (roundTrip > 0) // Skip the first round — nothing to compare yet.
             {

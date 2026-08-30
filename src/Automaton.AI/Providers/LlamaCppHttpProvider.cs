@@ -129,7 +129,7 @@ public class LlamaCppHttpProvider : IAIProvider
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] BuildChatRequestPayload: Entry - {messages?.Count ?? 0} messages, {tools?.Count ?? 0} tools, model={model}");
 
-        var openAiMessages = ConvertMessages(messages);
+        var openAiMessages = ConvertMessages(messages, model);
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] BuildChatRequestPayload: Converted {openAiMessages.Count} messages");
         for (var i = 0; i < openAiMessages.Count; i++)
         {
@@ -367,6 +367,43 @@ public class LlamaCppHttpProvider : IAIProvider
     {
         return Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) &&
                uri.Host.EndsWith("deepseek.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// True only for the DeepSeek models that actually round-trip a reasoning channel
+    /// and reject assistant tool calls that arrive without it.
+    /// </summary>
+    /// <remarks>
+    /// This deliberately keys on the model rather than the endpoint. Gating on the host
+    /// alone caught every model served from deepseek.com, including non-reasoning ones
+    /// such as deepseek-chat and deepseek-v4-flash. Those never emit reasoning content,
+    /// so the "reasoning is missing" guard below stripped every tool call they made,
+    /// the matching tool results were dropped as orphans, and the model was handed a
+    /// history in which it had never called anything - so it called the same tool again,
+    /// every round trip, until it hit the round-trip limit.
+    /// </remarks>
+    private static bool RequiresDeepSeekReasoning(string baseUrl, string? model)
+    {
+        if (!IsDeepSeekEndpoint(baseUrl))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            // Unknown model on a DeepSeek endpoint: assume it does not need the reasoning
+            // channel. Sending a tool call that is not wanted produces a clear API error;
+            // silently deleting one produces an unbreakable loop.
+            AutomatonDebug.LogWarning("[PROVIDERHTTPCHECK] RequiresDeepSeekReasoning: no model name supplied; assuming reasoning is not required");
+            return false;
+        }
+
+        var requires = model.Contains("reasoner", StringComparison.OrdinalIgnoreCase) ||
+                       model.Contains("-r1", StringComparison.OrdinalIgnoreCase) ||
+                       model.StartsWith("r1", StringComparison.OrdinalIgnoreCase);
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] RequiresDeepSeekReasoning: model={model}, requires={requires}");
+        return requires;
     }
 
     private static readonly HashSet<string> ReservedRequestParameterKeys = new(StringComparer.OrdinalIgnoreCase)
@@ -956,11 +993,11 @@ public class LlamaCppHttpProvider : IAIProvider
         };
     }
 
-    private List<OpenAIMessage> ConvertMessages(List<Message> messages)
+    private List<OpenAIMessage> ConvertMessages(List<Message> messages, string? model = null)
     {
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessages: Entry - {messages?.Count ?? 0} messages");
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessages: Entry - {messages?.Count ?? 0} messages, model={model ?? "(none)"}");
         var result = new List<OpenAIMessage>();
-        var requiresDeepSeekReasoning = IsDeepSeekEndpoint(_baseUrl);
+        var requiresDeepSeekReasoning = RequiresDeepSeekReasoning(_baseUrl, model);
         var lastUserMessageIndex = requiresDeepSeekReasoning
             ? messages.FindLastIndex(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))
             : -1;
@@ -1025,7 +1062,9 @@ public class LlamaCppHttpProvider : IAIProvider
 
                 if (skipDeepSeekToolCalls)
                 {
-                    AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CollectValidToolCallIds: Marking DeepSeek tool call as skipped because assistant reasoning is missing - tool={part.Tool}, callId={part.CallId}");
+                    // Warning, not debug: dropping a tool call removes the model's only
+                    // evidence that it already ran that tool, and it will call it again.
+                    AutomatonDebug.LogWarning($"[PROVIDERHTTPCHECK] CollectValidToolCallIds: DROPPING DeepSeek tool call because assistant reasoning is missing - tool={part.Tool}, callId={part.CallId}. The model will not see this call or its result.");
                     skippedDeepSeekToolCallIds.Add(part.CallId!);
                     continue;
                 }
@@ -1033,6 +1072,11 @@ public class LlamaCppHttpProvider : IAIProvider
                 AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CollectValidToolCallIds: Adding valid tool call - tool={part.Tool}, callId={part.CallId}");
                 validToolCallIds.Add(part.CallId!);
             }
+        }
+
+        if (skippedDeepSeekToolCallIds.Count > 0)
+        {
+            AutomatonDebug.LogError($"[PROVIDERHTTPCHECK] CollectValidToolCallIds: {skippedDeepSeekToolCallIds.Count} tool call(s) were dropped from this request while {validToolCallIds.Count} were kept. A model that cannot see its own tool calls will repeat them - if this count climbs each round trip, that is the cause.");
         }
 
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CollectValidToolCallIds: Exit - validCount={validToolCallIds.Count}, skippedCount={skippedDeepSeekToolCallIds.Count}");

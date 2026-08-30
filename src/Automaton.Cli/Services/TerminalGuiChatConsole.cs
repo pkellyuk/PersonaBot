@@ -1840,6 +1840,13 @@ internal sealed class TerminalGuiChatConsole : IDisposable
             return;
         }
 
+        if (MatchesSpecialKey(args.KeyEvent, Key.m) || MatchesSpecialKey(args.KeyEvent, Key.M))
+        {
+            args.Handled = true;
+            ToggleModelPicker();
+            return;
+        }
+
         if (MatchesSpecialKey(args.KeyEvent, (Key)'?'))
         {
             args.Handled = true;

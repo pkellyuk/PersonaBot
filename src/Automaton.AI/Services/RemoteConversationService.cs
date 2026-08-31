@@ -547,11 +547,9 @@ public sealed class RemoteConversationService : IRemoteConversationService
             return;
         }
 
-        // SettingsViewModel reloads config from storage before saving, so its AppConfig
-        // instance is not necessarily the singleton captured by this long-lived host.
         // Read the current config at the point roles run so a newly enabled or edited
         // after_each_turn role takes effect immediately, without restarting Automaton.
-        var currentConfig = _configService?.LoadOrCreateConfig() ?? _appConfig;
+        var currentConfig = CurrentConfig;
         var roleResponses = await RoleExecutionService.RunRolesAsync(
             currentConfig,
             modelSelection.Provider,
@@ -632,8 +630,11 @@ public sealed class RemoteConversationService : IRemoteConversationService
 
     private List<RemoteConversationModelOption> BuildRemoteModelOptions()
     {
+        // Live, so a provider that has been deleted or renamed stops being offered
+        // rather than lingering in every picker until restart.
+        var config = CurrentConfig;
         var options = new List<RemoteConversationModelOption>();
-        var defaultSelection = ResolveDefaultModelSelection();
+        var defaultSelection = ResolveDefaultModelSelection(config);
 
         options.Add(new RemoteConversationModelOption
         {
@@ -643,14 +644,14 @@ public sealed class RemoteConversationService : IRemoteConversationService
             IsDefault = true
         });
 
-        foreach (var provider in _appConfig.Providers)
+        foreach (var provider in config.Providers)
         {
             if (!provider.Value.Enabled)
             {
                 continue;
             }
 
-            var modelId = ResolveProviderModelId(provider.Key, provider.Value);
+            var modelId = ResolveProviderModelId(config, provider.Key, provider.Value);
             if (string.Equals(provider.Key, defaultSelection.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(modelId, defaultSelection.ModelId, StringComparison.OrdinalIgnoreCase))
             {
@@ -669,26 +670,29 @@ public sealed class RemoteConversationService : IRemoteConversationService
         return options;
     }
 
-    private (string ProviderKey, string ModelId) ResolveDefaultModelSelection()
+    private (string ProviderKey, string ModelId) ResolveDefaultModelSelection(AppConfig? appConfig = null)
     {
-        var providerKey = string.IsNullOrWhiteSpace(_appConfig.DefaultProvider)
+        var config = appConfig ?? CurrentConfig;
+
+        var providerKey = string.IsNullOrWhiteSpace(config.DefaultProvider)
             ? _llmConfig.Provider
-            : _appConfig.DefaultProvider;
+            : config.DefaultProvider;
 
         if (!string.IsNullOrWhiteSpace(providerKey) &&
-            _appConfig.Providers.TryGetValue(providerKey, out var providerConfig) &&
+            config.Providers.TryGetValue(providerKey, out var providerConfig) &&
             providerConfig.Enabled)
         {
-            return (providerKey, ResolveProviderModelId(providerKey, providerConfig));
+            return (providerKey, ResolveProviderModelId(config, providerKey, providerConfig));
         }
 
-        var firstEnabled = _appConfig.Providers.FirstOrDefault(provider => provider.Value.Enabled);
+        var firstEnabled = config.Providers.FirstOrDefault(provider => provider.Value.Enabled);
         if (!string.IsNullOrWhiteSpace(firstEnabled.Key))
         {
-            return (firstEnabled.Key, ResolveProviderModelId(firstEnabled.Key, firstEnabled.Value));
+            return (firstEnabled.Key, ResolveProviderModelId(config, firstEnabled.Key, firstEnabled.Value));
         }
 
-        return (string.IsNullOrWhiteSpace(_llmConfig.Provider) ? "unknown" : _llmConfig.Provider, ResolveProviderModelId("unknown", new ProviderConfig()));
+        return (string.IsNullOrWhiteSpace(_llmConfig.Provider) ? "unknown" : _llmConfig.Provider,
+                ResolveProviderModelId(config, "unknown", new ProviderConfig()));
     }
 
     public void ClearConversation(string stateId)
@@ -962,33 +966,56 @@ public sealed class RemoteConversationService : IRemoteConversationService
         return Math.Max(targetCharacters / 4, 100);
     }
 
+    /// <summary>
+    /// The provider configuration as it stands right now, not as it stood when
+    /// this service was built.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="_appConfig"/> is captured once, at construction, and this host
+    /// outlives every settings change made after it. Reading it directly means a
+    /// provider that has since been renamed, disabled, re-pointed or given a
+    /// corrected API key is still resolved from the values it had at startup - so
+    /// an edited key keeps producing 401s, and deleted providers keep appearing
+    /// in the model list, until Automaton is restarted. Reading through the
+    /// config service instead makes an edit take effect on the next turn.
+    /// <para>
+    /// This is the same reasoning already applied to role execution, which reads
+    /// the live config for exactly this reason.
+    /// </para>
+    /// </remarks>
+    private AppConfig CurrentConfig => _configService?.LoadOrCreateConfig() ?? _appConfig;
+
     private ResolvedConversationModelSelection ResolveModelSelection(ConversationState state)
     {
+        // Loaded once per turn and passed down, so a turn resolves against one
+        // consistent view rather than re-reading between decisions.
+        var config = CurrentConfig;
+
         var providerKey = string.IsNullOrWhiteSpace(state.SelectedProviderKey)
-            ? (_llmConfig.Provider ?? _appConfig.DefaultProvider)
+            ? (_llmConfig.Provider ?? config.DefaultProvider)
             : state.SelectedProviderKey.Trim();
 
         AutomatonDebug.Log($"[RemoteConversationService] ResolveModelSelection: state.SelectedProviderKey={state.SelectedProviderKey}, resolved providerKey={providerKey}");
 
-        if (!_appConfig.Providers.TryGetValue(providerKey, out var providerConfig) || !providerConfig.Enabled)
+        if (!config.Providers.TryGetValue(providerKey, out var providerConfig) || !providerConfig.Enabled)
         {
-            providerKey = string.IsNullOrWhiteSpace(_appConfig.DefaultProvider)
+            providerKey = string.IsNullOrWhiteSpace(config.DefaultProvider)
                 ? _llmConfig.Provider
-                : _appConfig.DefaultProvider;
+                : config.DefaultProvider;
 
             if (string.IsNullOrWhiteSpace(providerKey) ||
-                !_appConfig.Providers.TryGetValue(providerKey, out providerConfig) ||
+                !config.Providers.TryGetValue(providerKey, out providerConfig) ||
                 !providerConfig.Enabled)
             {
-                providerConfig = _appConfig.Providers.First(kvp => kvp.Value.Enabled).Value;
-                providerKey = _appConfig.Providers.First(kvp => kvp.Value.Enabled).Key;
+                providerConfig = config.Providers.First(kvp => kvp.Value.Enabled).Value;
+                providerKey = config.Providers.First(kvp => kvp.Value.Enabled).Key;
             }
         }
 
         AutomatonDebug.Log($"[RemoteConversationService] ResolveModelSelection: using provider={providerKey}, MaxContextTokens={providerConfig.MaxContextTokens}");
 
         var modelId = string.IsNullOrWhiteSpace(state.SelectedModelId)
-            ? ResolveProviderModelId(providerKey, providerConfig)
+            ? ResolveProviderModelId(config, providerKey, providerConfig)
             : state.SelectedModelId.Trim();
 
         // The chat's own thinking level rides on a copy of the provider config, so a chat
@@ -1003,17 +1030,17 @@ public sealed class RemoteConversationService : IRemoteConversationService
             BuildCompressionSettings(effectiveConfig));
     }
 
-    private string ResolveProviderModelId(string providerKey, ProviderConfig providerConfig)
+    private string ResolveProviderModelId(AppConfig config, string providerKey, ProviderConfig providerConfig)
     {
         if (!string.IsNullOrWhiteSpace(providerConfig.DefaultModel))
         {
             return providerConfig.DefaultModel.Trim();
         }
 
-        if (string.Equals(providerKey, _appConfig.DefaultProvider, StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrWhiteSpace(_appConfig.Llm.Model))
+        if (string.Equals(providerKey, config.DefaultProvider, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(config.Llm.Model))
         {
-            return _appConfig.Llm.Model.Trim();
+            return config.Llm.Model.Trim();
         }
 
         return string.IsNullOrWhiteSpace(_llmConfig.Model) ? "unknown" : _llmConfig.Model;

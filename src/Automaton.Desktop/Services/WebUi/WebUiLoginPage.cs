@@ -137,12 +137,20 @@ public static class WebUiLoginPage
     setStatus("Asking the desktop…", false);
 
     var pairing;
+    var url = basePath() + "/webui/pair";
     try {
-      var response = await fetch(basePath() + "/webui/pair", { method: "POST" });
-      if (!response.ok) throw new Error("HTTP " + response.status);
+      var response = await fetch(url, { method: "POST" });
+      if (!response.ok) {
+        // Naming the status and the path matters: served behind a reverse proxy
+        // a misrouted request looks identical to a stopped master otherwise, and
+        // "is it running?" sends you looking in the wrong place entirely.
+        reset("Automaton answered " + response.status + " for " + url + ".", true);
+        return;
+      }
       pairing = await response.json();
     } catch (e) {
-      reset("Could not reach the master. Is it still running?", true);
+      // A genuine transport failure - nothing answered at all.
+      reset("Could not reach " + url + ". Is Automaton still running?", true);
       return;
     }
 
@@ -155,6 +163,10 @@ public static class WebUiLoginPage
     try {
       // Held open by the server until someone answers the desktop prompt.
       var waited = await fetch(basePath() + "/webui/wait?id=" + encodeURIComponent(pairing.id));
+      if (!waited.ok) {
+        reset("Automaton answered " + waited.status + " while waiting for approval.", true);
+        return;
+      }
       var result = await waited.json();
 
       if (result.status === "approved") {

@@ -792,6 +792,23 @@
       '</style></head><body>' + svgBody + '</body></html>';
   }
 
+  // A body with no markup in it is text, whatever type the model declared -
+  // and loading text as a document collapses the runs of spaces and newlines
+  // that are the entire content of an ASCII table or bar chart. Serve those as
+  // preformatted text so they survive.
+  function looksLikeMarkup(s) {
+    return /<[a-z!\/][^>]*>/i.test(safeStr(s));
+  }
+
+  function wrapTextContent(text) {
+    return '<!doctype html><html><head><meta charset="utf-8"><style>' +
+      'html,body{margin:0;background:#fff}' +
+      'pre{margin:0;padding:12px 14px;white-space:pre;overflow:auto;' +
+      'font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;' +
+      'color:#16161a}' +
+      '</style></head><body><pre>' + escHtml(text) + '</pre></body></html>';
+  }
+
   function renderArtifactDOM(type, content, title, id) {
     var dispType = type || "html";
     var dispTitle = title || dispType;
@@ -801,7 +818,9 @@
       el("span", { class: "badge", text: "Artifact" }),
       el("span", { class: "title", text: dispTitle + "  -  " + dispId })
     ]);
-    var frameContent = (dispType === "svg") ? wrapSvgContent(content) : content;
+    var frameContent = (dispType === "svg")
+      ? wrapSvgContent(content)
+      : (looksLikeMarkup(content) ? content : wrapTextContent(content));
     var iframe = el("iframe", {
       class: "artifact-frame",
       sandbox: "allow-scripts",

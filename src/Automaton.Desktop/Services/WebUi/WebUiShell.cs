@@ -623,8 +623,7 @@ window.__AUTOMATON_WEBUI__ = true;
   var fullEl = null;
   var effortEl = null;
   var toolsEl = null;
-  var expanded = Object.create(null);   // node key -> user's expand state
-  var seeded = false;
+  var expanded = Object.create(null);   // node key -> this viewer's expand state
 
   function setStatus(text, busy) {
     try {
@@ -1402,8 +1401,11 @@ window.__AUTOMATON_WEBUI__ = true;
   }
 
   function isOpen(node) {
-    if (Object.prototype.hasOwnProperty.call(expanded, node.key)) return !!expanded[node.key];
-    return !!node.expanded || !node.navigable;   // groups start open
+    // Every branch starts closed and stays closed until this viewer opens it.
+    // The desktop's expansion is its own: a tree that arrives fully unfolded is
+    // a long scroll before you can see the shape of it, which a phone-width
+    // drawer feels first.
+    return !!expanded[node.key];
   }
 
   function renderNode(node, depth) {
@@ -1498,18 +1500,10 @@ window.__AUTOMATON_WEBUI__ = true;
   }
 
   function applyTree(nodes) {
-    // Seed expansion from the desktop once, then leave it to this viewer - a
-    // browser collapsing a branch should not be undone by the next push.
-    if (!seeded) {
-      (function walk(list) {
-        for (var i = 0; i < list.length; i++) {
-          var n = list[i];
-          if (n.expanded) expanded[n.key] = true;
-          if (n.children) walk(n.children);
-        }
-      })(nodes || []);
-      seeded = true;
-    }
+    // Expansion belongs to this viewer alone. It is deliberately not seeded
+    // from the desktop and not restored across loads: the tree opens closed
+    // every time, and a branch this browser opened is not undone by the next
+    // push from the master.
     render(nodes);
   }
 

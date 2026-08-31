@@ -504,7 +504,9 @@ public sealed class RemoteConversationService : IRemoteConversationService
                     Id = message.Id ?? string.Empty,
                     Role = message.Role ?? string.Empty,
                     Content = message.Content ?? string.Empty,
-                    Parts = message.Parts ?? []
+                    Parts = message.Parts ?? [],
+                    // Metadata only; the bytes stay in the attachment store.
+                    Attachments = RemoteConversationTranscriptMessage.Describe(message.Attachments)
                 })
                 .ToList()
         };

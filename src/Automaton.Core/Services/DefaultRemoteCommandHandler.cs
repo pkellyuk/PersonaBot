@@ -484,6 +484,29 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
             return Failure($"Failed to parse saved conversation: {ex.Message}");
         }
 
+        // The blob and the normalized message rows are written by different
+        // savers, and only the rows carry attachments - so a conversation read
+        // from the blob alone comes back without its images. The rows are the
+        // richer copy; prefer them when they hold the same conversation.
+        try
+        {
+            // This method is synchronous and already does its database work that
+            // way; the loader is I/O over the same connection.
+            var normalized = new ConversationPersistenceService(target.Value.StateId)
+                .LoadStateAsync().GetAwaiter().GetResult();
+            if (normalized is not null
+                && normalized.Messages.Count == (state?.Messages.Count ?? -1)
+                && normalized.Messages.Any(m => m.Attachments.Count > 0))
+            {
+                state = normalized;
+            }
+        }
+        catch (Exception ex)
+        {
+            // The blob is still perfectly usable; this only adds attachments.
+            AutomatonDebug.LogWarning($"[Conversation] Could not read normalized messages for {target.Value.StateId}: {ex.Message}");
+        }
+
         if (state == null)
         {
             return Failure($"Saved conversation for {target.Value.DisplayName} was empty.");
@@ -520,7 +543,9 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
                         Id = message.Id ?? string.Empty,
                         Role = message.Role ?? string.Empty,
                         Content = message.Content ?? string.Empty,
-                        Parts = message.Parts ?? []
+                        Parts = message.Parts ?? [],
+                        // Metadata only; the bytes stay in the attachment store.
+                        Attachments = RemoteConversationTranscriptMessage.Describe(message.Attachments)
                     })
                     .ToList()
             };

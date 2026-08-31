@@ -1461,6 +1461,47 @@ public partial class MainWindowViewModel
             return new PreparedRemoteTranscript(transcript, uiMessages, contextMessages);
         }
 
+        /// <summary>
+        /// Wraps a transcript message's attachments for display, filling in the
+        /// bytes from the attachment store.
+        /// </summary>
+        /// <remarks>
+        /// A transcript carries metadata only, so the payload is resolved here.
+        /// When the file belongs to another device it will not be found; the
+        /// attachment is still listed, carrying the reason, rather than being
+        /// dropped without explanation.
+        /// </remarks>
+        private static List<ChatAttachmentViewModel>? BuildAttachmentViewsFromTranscript(
+            List<Core.Models.ChatAttachment>? attachments)
+        {
+            if (attachments is null || attachments.Count == 0)
+            {
+                return null;
+            }
+
+            var views = new List<ChatAttachmentViewModel>();
+
+            foreach (var attachment in attachments)
+            {
+                if (string.IsNullOrEmpty(attachment.Base64Data))
+                {
+                    var bytes = AttachmentStore.TryLoad(attachment.Id);
+                    if (bytes is not null)
+                    {
+                        attachment.Base64Data = Convert.ToBase64String(bytes);
+                    }
+                    else
+                    {
+                        attachment.Error ??= "This file is stored on another device.";
+                    }
+                }
+
+                views.Add(new ChatAttachmentViewModel(attachment));
+            }
+
+            return views.Count == 0 ? null : views;
+        }
+
         private void ApplyRemoteTranscriptToSession(
             ChatSessionState session,
             RemoteConversationTranscript transcript,
@@ -2315,7 +2356,12 @@ public partial class MainWindowViewModel
 
                 if (string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))
                 {
-                    var userMsg = ChatMessage.UserMessage(message.Content);
+                    // Carry the files the message was sent with. A local chat is
+                    // answered through this same protocol, so without this every
+                    // conversation loses its images as soon as it is rebuilt.
+                    var userMsg = ChatMessage.UserMessage(
+                        message.Content,
+                        BuildAttachmentViewsFromTranscript(message.Attachments));
                     messages.Add(userMsg);
                     currentAssistantMessage = null;
                     continue;

@@ -326,6 +326,16 @@ window.__AUTOMATON_WEBUI__ = true;
   }
   .webui-dialog input:focus { outline: 0; border-color: var(--accent); }
 
+  /* At desk width the three tools sit inline and the overflow button is absent. */
+  .webui-tools { display: flex; gap: 6px; align-items: center; }
+  .webui-overflow {
+    display: none;
+    background: transparent; border: 1px solid var(--line); cursor: pointer;
+    color: var(--text-dim); border-radius: 8px;
+    padding: 5px 9px; font: inherit; font-size: 13px; line-height: 1.2;
+  }
+  .webui-overflow:hover { color: var(--text); }
+
   .webui-theme, .webui-effort {
     background: var(--bg-elev-2);
     color: var(--text-dim);
@@ -514,6 +524,45 @@ window.__AUTOMATON_WEBUI__ = true;
 
     .webui-menu { min-width: 60vw; }
 
+    /* The role label is a full word in a gutter beside every message, which on a
+       phone costs more width than the conversation can spare. Reduced to an
+       initial in a circle: the side it sits on already says which is which, so
+       the word was carrying almost no information. */
+    .meta {
+      font-size: 0;               /* hides the word without touching the markup */
+      display: flex; align-items: center; gap: 6px;
+      margin: 0 6px 0 0;
+    }
+    .turn.user .meta { margin: 0 0 0 6px; order: 2; }
+    .meta::before {
+      content: "A";
+      flex: 0 0 auto;
+      width: 22px; height: 22px; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 700; letter-spacing: 0;
+      background: var(--accent); color: #fff;
+    }
+    .turn.user .meta::before {
+      content: "Y";
+      background: var(--bg-elev-2); color: var(--text-dim);
+    }
+    .meta .copy-btn { font-size: 11px; margin-left: 0; }
+
+    /* Five separate controls in the top row is more than it can hold. Theme,
+       fullscreen and effort move behind one button; the model picker and Clear
+       stay out, being the two that get used mid-conversation. */
+    .webui-overflow { display: inline-block; }
+    .webui-tools {
+      display: none;
+      position: absolute; right: 10px; top: 46px; z-index: 75;
+      flex-direction: column; gap: 6px;
+      padding: 8px;
+      background: var(--bg-elev); border: 1px solid var(--line);
+      border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.35);
+    }
+    .webui-tools.open { display: flex; }
+    .webui-tools > * { width: 100%; text-align: left; }
+
     /* The drawer covers the burger that opened it, so without these the only
        way out is to pick a chat. */
     .webui-side-close { display: inline-block; }
@@ -556,6 +605,7 @@ window.__AUTOMATON_WEBUI__ = true;
   var scrimEl = null;
   var fullEl = null;
   var effortEl = null;
+  var toolsEl = null;
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -619,6 +669,7 @@ window.__AUTOMATON_WEBUI__ = true;
     var empty = app.querySelector("#empty");
     if (empty) empty.textContent = "Pick a chat on the left to get started.";
 
+    buildToolsTray(app);
     buildModelPicker(app);
     buildEffortButton(app);
     buildFullscreenToggle(app);
@@ -1060,8 +1111,7 @@ window.__AUTOMATON_WEBUI__ = true;
       applyTheme(next);
     });
 
-    var actions = app.querySelector(".topbar .actions");
-    if (actions) actions.insertBefore(themeEl, actions.firstChild);
+    addTool(app, themeEl);
 
     // The head script already set the attribute; this syncs the button label
     // and is the single place the label is derived from the stored value.
@@ -1185,6 +1235,41 @@ window.__AUTOMATON_WEBUI__ = true;
     if (scrimEl) scrimEl.hidden = !open;
   }
 
+  // ---------- Tools tray ----------
+  // Theme, fullscreen and effort share one container: inline at desk width,
+  // behind a single button on a phone where the row cannot hold them all.
+  function buildToolsTray(app) {
+    var actions = app.querySelector(".topbar .actions");
+    if (!actions) return;
+
+    toolsEl = document.createElement("div");
+    toolsEl.className = "webui-tools";
+    actions.insertBefore(toolsEl, actions.firstChild);
+
+    var more = document.createElement("button");
+    more.className = "webui-overflow";
+    more.type = "button";
+    more.title = "More";
+    more.setAttribute("aria-label", "More controls");
+    more.textContent = "\u22EF";
+    more.addEventListener("click", function (e) {
+      e.stopPropagation();
+      toolsEl.classList.toggle("open");
+    });
+    actions.insertBefore(more, toolsEl);
+
+    // Anywhere else closes it, including picking one of the tools inside.
+    document.addEventListener("click", function () { toolsEl.classList.remove("open"); });
+    toolsEl.addEventListener("click", function () { toolsEl.classList.remove("open"); });
+  }
+
+  // Tools go in the tray; anything else stays directly in the top row.
+  function addTool(app, node) {
+    if (toolsEl) { toolsEl.appendChild(node); return; }
+    var actions = app.querySelector(".topbar .actions");
+    if (actions) actions.insertBefore(node, actions.firstChild);
+  }
+
   // ---------- Thinking effort ----------
   // A cycling button, like the desktop's, so a click means the same thing on
   // both. The level belongs to the chat, not the app.
@@ -1198,8 +1283,7 @@ window.__AUTOMATON_WEBUI__ = true;
       setStatus("Changing thinking effort\u2026", true);
     });
 
-    var actions = app.querySelector(".topbar .actions");
-    if (actions) actions.insertBefore(effortEl, actions.firstChild);
+    addTool(app, effortEl);
   }
 
   function applyEffort(e) {
@@ -1230,8 +1314,7 @@ window.__AUTOMATON_WEBUI__ = true;
       }
     });
 
-    var actions = app.querySelector(".topbar .actions");
-    if (actions) actions.insertBefore(fullEl, actions.firstChild);
+    addTool(app, fullEl);
 
     // Driven by the event, not by the click, so leaving fullscreen with Escape
     // or a system gesture still updates the button.

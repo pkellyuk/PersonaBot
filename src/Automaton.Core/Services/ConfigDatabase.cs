@@ -67,6 +67,7 @@ public sealed class ConfigDatabase : IDisposable
         EnsureCalendarWatchColumns(connection);
         EnsureDirectorGoalColumns(connection);
         EnsureInputHistorySchema(connection);
+        EnsureConversationAttachmentColumn(connection);
         AutomatonDebug.Log($"ConfigDatabase: Constructor exit - DatabasePath={DatabasePath}");
     }
 
@@ -688,6 +689,38 @@ public sealed class ConfigDatabase : IDisposable
     /// key and are unreachable from the keyed queries - they are left in place, not
     /// deleted.
     /// </summary>
+    /// <summary>
+    /// Adds the message attachment column to databases created before it existed.
+    /// It holds metadata only - the bytes live under
+    /// <see cref="AttachmentStore.Directory"/> - so it stays small.
+    /// </summary>
+    private static void EnsureConversationAttachmentColumn(SqliteConnection connection)
+    {
+        foreach (var table in new[] { "ConversationMessages", "DreamConversationMessages" })
+        {
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var probe = connection.CreateCommand())
+            {
+                probe.CommandText = $"PRAGMA table_info({table});";
+                using var reader = probe.ExecuteReader();
+                while (reader.Read())
+                {
+                    columns.Add(reader.GetString(1));
+                }
+            }
+
+            if (columns.Count == 0 || columns.Contains("Attachments"))
+            {
+                continue;
+            }
+
+            using var alter = connection.CreateCommand();
+            alter.CommandText = $"ALTER TABLE {table} ADD COLUMN Attachments TEXT;";
+            alter.ExecuteNonQuery();
+            AutomatonDebug.Log($"ConfigDatabase: added {table}.Attachments");
+        }
+    }
+
     private static void EnsureInputHistorySchema(SqliteConnection connection)
     {
         var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1232,8 +1265,8 @@ public sealed class ConfigDatabase : IDisposable
                 AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] InsertConversationMessages: msgId={msgId}, role={role}, parts length={parts?.Length ?? 0}, parts=[{TruncateForLog(parts)}]");
 
                 ExecuteNonQuery(connection, transaction, @"
-                    INSERT INTO ConversationMessages (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, CreatedAt)
-                    VALUES (@Id, @StateId, @MessageIndex, @MessageId, @Role, @Content, @Parts, @CreatedAt)
+                    INSERT INTO ConversationMessages (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, Attachments, CreatedAt)
+                    VALUES (@Id, @StateId, @MessageIndex, @MessageId, @Role, @Content, @Parts, @Attachments, @CreatedAt)
                     ON CONFLICT(StateId, MessageId) DO UPDATE SET
                         Role = excluded.Role,
                         Content = excluded.Content,
@@ -1249,6 +1282,9 @@ public sealed class ConfigDatabase : IDisposable
                     new SqliteParameter("@Role", role ?? (object)DBNull.Value),
                     new SqliteParameter("@Content", content ?? (object)DBNull.Value),
                     new SqliteParameter("@Parts", parts ?? (object)DBNull.Value),
+                    new SqliteParameter("@Attachments",
+                        (msg.TryGetValue("attachments", out var attachmentsValue) ? attachmentsValue as string : null)
+                            ?? (object)DBNull.Value),
                     new SqliteParameter("@CreatedAt", DateTime.UtcNow.ToString("O")));
 
                 nextIndex++;
@@ -1276,8 +1312,8 @@ public sealed class ConfigDatabase : IDisposable
                 var parts = msg.ContainsKey("parts") ? msg["parts"]?.ToString() : msg.ContainsKey("Parts") ? msg["Parts"]?.ToString() : null;
 
                 ExecuteNonQuery(connection, transaction, @"
-                    INSERT INTO ConversationMessages (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, CreatedAt)
-                    VALUES (@Id, @StateId, @MessageIndex, @MessageId, @Role, @Content, @Parts, @CreatedAt)",
+                    INSERT INTO ConversationMessages (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, Attachments, CreatedAt)
+                    VALUES (@Id, @StateId, @MessageIndex, @MessageId, @Role, @Content, @Parts, @Attachments, @CreatedAt)",
                     new SqliteParameter("@Id", Guid.NewGuid().ToString()),
                     new SqliteParameter("@StateId", stateId),
                     new SqliteParameter("@MessageIndex", i),
@@ -1285,6 +1321,9 @@ public sealed class ConfigDatabase : IDisposable
                     new SqliteParameter("@Role", role ?? (object)DBNull.Value),
                     new SqliteParameter("@Content", content ?? (object)DBNull.Value),
                     new SqliteParameter("@Parts", parts ?? (object)DBNull.Value),
+                    new SqliteParameter("@Attachments",
+                        (msg.TryGetValue("attachments", out var attachmentsValue) ? attachmentsValue as string : null)
+                            ?? (object)DBNull.Value),
                     new SqliteParameter("@CreatedAt", DateTime.UtcNow.ToString("O")));
             }
         });
@@ -1332,7 +1371,7 @@ public sealed class ConfigDatabase : IDisposable
     public List<Dictionary<string, object?>> LoadConversationMessages(string stateId)
     {
         var results = Query(@"
-            SELECT MessageId, Role, Content, Parts
+            SELECT MessageId, Role, Content, Parts, Attachments
             FROM ConversationMessages
             WHERE StateId = @StateId
             ORDER BY MessageIndex ASC",

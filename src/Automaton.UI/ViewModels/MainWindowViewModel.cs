@@ -2440,6 +2440,26 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>
     /// Restores messages from saved conversation state to the UI
     /// </summary>
+    /// <summary>
+    /// Wraps a restored message's attachments for display, dropping any whose
+    /// bytes could not be read back.
+    /// </summary>
+    private static List<ChatAttachmentViewModel>? RestoreAttachmentViews(
+        List<Core.Models.ChatAttachment>? attachments)
+    {
+        if (attachments is null || attachments.Count == 0)
+        {
+            return null;
+        }
+
+        var views = attachments
+            .Where(a => !string.IsNullOrEmpty(a.Base64Data) || !string.IsNullOrEmpty(a.TextContent))
+            .Select(a => new ChatAttachmentViewModel(a))
+            .ToList();
+
+        return views.Count == 0 ? null : views;
+    }
+
     private List<ChatMessage> BuildRestoredMessagesFromSavedState(
         Core.Models.ConversationState savedState,
         bool includeRestorationNotice = true)
@@ -2456,8 +2476,12 @@ public partial class MainWindowViewModel : ViewModelBase
 
             if (message.Role == "user")
             {
-                // Add user message to UI
-                var userMsg = ChatMessage.UserMessage(message.Content ?? string.Empty);
+                // Add user message to UI, carrying any files it was sent with.
+                // Without this the images vanish the moment a conversation is
+                // restored or reconciled, which is every save.
+                var userMsg = ChatMessage.UserMessage(
+                    message.Content ?? string.Empty,
+                    RestoreAttachmentViews(message.Attachments));
                 restoredMessages.Add(userMsg);
                 restoredCount++;
                 currentAssistantMessage = null;

@@ -1,4 +1,6 @@
-﻿using Automaton.Core.Interfaces;
+﻿using System.Collections.Generic;
+using System.Linq;
+using Automaton.Core.Interfaces;
 
 using Automaton.Core.Services;
 
@@ -62,8 +64,42 @@ public sealed class RemoteConversationModelOption
 
 public sealed class RemoteConversationTranscriptMessage
 {
+    /// <summary>
+    /// Copies attachments for a transcript, leaving the payload behind. Images
+    /// are a few hundred kilobytes each and a transcript is fetched repeatedly;
+    /// the receiver resolves the bytes from the attachment store by id.
+    /// </summary>
+    public static List<ChatAttachment> Describe(IEnumerable<ChatAttachment>? attachments)
+    {
+        if (attachments is null)
+        {
+            return [];
+        }
+
+        return attachments
+            .Select(a => new ChatAttachment
+            {
+                Id = a.Id,
+                FileName = a.FileName,
+                MediaType = a.MediaType,
+                Kind = a.Kind,
+                ByteSize = a.ByteSize,
+                Error = a.Error,
+                // Base64Data, TextContent and StagedPath are deliberately omitted.
+            })
+            .ToList();
+    }
+
     public string Id { get; set; } = string.Empty;
     public string Role { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
     public List<MessagePart> Parts { get; set; } = [];
+
+    /// <summary>
+    /// Files sent with this message, as metadata only - the bytes stay in the
+    /// attachment store on the device that holds them. Without this a
+    /// conversation rebuilt from a transcript loses its images, which is every
+    /// conversation: a local chat is answered through this same protocol.
+    /// </summary>
+    public List<ChatAttachment> Attachments { get; set; } = [];
 }

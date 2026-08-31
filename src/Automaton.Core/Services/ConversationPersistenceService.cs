@@ -299,11 +299,119 @@ public class ConversationPersistenceService
                 ["messageId"] = msg.Id,
                 ["role"] = msg.Role,
                 ["content"] = msg.Content,
-                ["parts"] = partsJson
+                ["parts"] = partsJson,
+                ["attachments"] = StoreAttachments(msg.Attachments)
             });
         }
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessagesToDictionaries: Exit - {result.Count} dicts");
         return result;
+    }
+
+    /// <summary>
+    /// Moves a message's attachment bytes to the attachment store and returns the
+    /// metadata to save beside the message, or null when there is none.
+    /// </summary>
+    /// <remarks>
+    /// The payload is deliberately not part of what is returned. An image is a
+    /// few hundred kilobytes; carried in the row it would be rewritten on every
+    /// save of the whole conversation, and the database is shared with settings
+    /// and everything else.
+    /// </remarks>
+    private static string? StoreAttachments(List<Models.ChatAttachment>? attachments)
+    {
+        if (attachments is null || attachments.Count == 0)
+        {
+            return null;
+        }
+
+        var saved = new List<Models.ChatAttachment>();
+
+        foreach (var attachment in attachments)
+        {
+            if (!string.IsNullOrEmpty(attachment.Base64Data))
+            {
+                try
+                {
+                    if (!AttachmentStore.Save(attachment.Id, Convert.FromBase64String(attachment.Base64Data!)))
+                    {
+                        // Nothing to point at afterwards, so it is not recorded -
+                        // better than a reference that resolves to nothing.
+                        continue;
+                    }
+                }
+                catch (FormatException ex)
+                {
+                    AutomatonDebug.LogWarning($"[Attachments] '{attachment.Id}' is not valid base64, dropping: {ex.Message}");
+                    continue;
+                }
+            }
+
+            saved.Add(new Models.ChatAttachment
+            {
+                Id = attachment.Id,
+                FileName = attachment.FileName,
+                MediaType = attachment.MediaType,
+                Kind = attachment.Kind,
+                ByteSize = attachment.ByteSize,
+                TextContent = attachment.TextContent,
+                StagedPath = attachment.StagedPath,
+                Error = attachment.Error,
+                // Base64Data is left out on purpose - the bytes are on disk now.
+            });
+        }
+
+        return saved.Count == 0 ? null : JsonSerializer.Serialize(saved, MessagePartsJsonOptions);
+    }
+
+    /// <summary>
+    /// Rebuilds a message's attachments from stored metadata, reading the bytes
+    /// back out of the attachment store.
+    /// </summary>
+    private static List<Models.ChatAttachment> RestoreAttachments(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        List<Models.ChatAttachment>? stored;
+        try
+        {
+            stored = JsonSerializer.Deserialize<List<Models.ChatAttachment>>(json, MessagePartsJsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            AutomatonDebug.LogWarning($"[Attachments] Could not read stored attachments: {ex.Message}");
+            return [];
+        }
+
+        if (stored is null)
+        {
+            return [];
+        }
+
+        foreach (var attachment in stored)
+        {
+            if (!string.IsNullOrEmpty(attachment.Base64Data))
+            {
+                continue;
+            }
+
+            var bytes = AttachmentStore.TryLoad(attachment.Id);
+            if (bytes is not null)
+            {
+                attachment.Base64Data = Convert.ToBase64String(bytes);
+            }
+            else
+            {
+                // The file is gone - pruned, or copied between machines without
+                // it. The attachment still lists, so the loss is visible rather
+                // than silent.
+                attachment.Error ??= "The stored file is no longer available.";
+            }
+        }
+
+        return stored;
     }
 
     private bool WouldOverwriteLargeConversationWithTinyState(ConfigDatabase db, string newStateJson)
@@ -426,6 +534,7 @@ public class ConversationPersistenceService
                             var role = msgDict.ContainsKey("Role") ? msgDict["Role"]?.ToString() ?? "unknown" : "unknown";
                             var content = msgDict.ContainsKey("Content") ? msgDict["Content"]?.ToString() : null;
                             var partsJson = msgDict.ContainsKey("Parts") ? msgDict["Parts"]?.ToString() : null;
+                            var attachmentsJson = msgDict.ContainsKey("Attachments") ? msgDict["Attachments"]?.ToString() : null;
 
                             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] LoadStateAsync: Loading msg - role={role}, contentLen={content?.Length ?? 0}, partsJsonLen={partsJson?.Length ?? 0}");
 
@@ -448,7 +557,8 @@ public class ConversationPersistenceService
                                 Id = msgId,
                                 Role = role,
                                 Content = content ?? string.Empty,
-                                Parts = parts
+                                Parts = parts,
+                                Attachments = RestoreAttachments(attachmentsJson)
                             });
                         }
                     }

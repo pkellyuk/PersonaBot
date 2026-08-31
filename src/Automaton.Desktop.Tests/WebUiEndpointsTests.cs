@@ -283,6 +283,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         Assert.Contains("TranscriptReset", await ReceiveTextAsync(socket));
         Assert.Contains("AttachmentsUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("GenerationStatus", await ReceiveTextAsync(socket));
+        Assert.Contains("PermissionRequest", await ReceiveTextAsync(socket));
     }
 
     [Fact]
@@ -746,10 +747,56 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(request)).StatusCode);
     }
 
+    [Fact]
+    public async Task Socket_SendsAPendingPermissionOnConnect()
+    {
+        _bridge.PermissionPending = true;
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        for (int i = 0; i < 6; i++) await ReceiveTextAsync(socket);
+
+        // A browser joining while consent is being waited on must see it, or the
+        // conversation just appears to have stopped.
+        var frame = await ReceiveTextAsync(socket);
+        Assert.Contains("PermissionRequest", frame);
+        Assert.Contains("\"show\":true", frame);
+        Assert.Contains("computer_use", frame);
+    }
+
+    [Fact]
+    public async Task Socket_AnswersAPermissionFromTheBrowser()
+    {
+        _bridge.PermissionPending = true;
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"answerPermission","text":"allow"}""");
+        await WaitUntilAsync(() => _bridge.PermissionAnswers.Count == 1);
+        Assert.True(_bridge.PermissionAnswers.Single());
+    }
+
+    [Fact]
+    public async Task Socket_TreatsAnythingButAllowAsDeny()
+    {
+        _bridge.PermissionPending = true;
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        // A prompt must never be granted by a malformed or unexpected frame.
+        await SendTextAsync(socket, """{"type":"answerPermission","text":"maybe"}""");
+        await WaitUntilAsync(() => _bridge.PermissionAnswers.Count == 1);
+        Assert.False(_bridge.PermissionAnswers.Single());
+    }
+
     /// <summary>Consumes the frames sent on connect: tree, models, transcript, attachments, status.</summary>
     private static async Task DrainOpeningFramesAsync(System.Net.WebSockets.WebSocket socket)
     {
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < 7; i++)
         {
             await ReceiveTextAsync(socket);
         }
@@ -811,6 +858,11 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public event EventHandler? StatusChanged;
         public event EventHandler? AttachmentsChanged;
         public event EventHandler? EffortChanged;
+        public event EventHandler? PermissionChanged;
+
+        /// <summary>Whether a permission is currently being waited on.</summary>
+        public bool PermissionPending { get; set; }
+        public List<bool> PermissionAnswers { get; } = [];
 
         public List<(string Name, int Size)> Attached { get; } = [];
         public List<string> RemovedAttachments { get; } = [];
@@ -896,6 +948,18 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
             return Task.CompletedTask;
         }
 
+        public string BuildPermissionJson() =>
+            PermissionPending
+                ? """{"event":"PermissionRequest","show":true,"title":"Permission Request: computer_use","message":"DESKTOP-DEMO wants to control the desktop","details":"reason: take a screenshot"}"""
+                : """{"event":"PermissionRequest","show":false,"title":"","message":"","details":""}""";
+
+        public Task RespondToPermissionAsync(bool granted)
+        {
+            PermissionAnswers.Add(granted);
+            PermissionPending = false;
+            return Task.CompletedTask;
+        }
+
         public string BuildEffortJson() =>
             """{"event":"EffortUpdate","label":"Effort high","effort":"high","tooltip":"t","canChange":true}""";
 
@@ -974,6 +1038,8 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public void RaiseAttachmentsChanged() => AttachmentsChanged?.Invoke(this, EventArgs.Empty);
 
         public void RaiseEffortChanged() => EffortChanged?.Invoke(this, EventArgs.Empty);
+
+        public void RaisePermissionChanged() => PermissionChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private sealed class InMemoryStore : IWebUiSessionStore

@@ -112,6 +112,21 @@ public interface IWebUiChatBridge
     void Stop();
 
     /// <summary>
+    /// The permission the master is currently waiting on, as a
+    /// <c>PermissionRequest</c> payload, or a cleared one when there is none.
+    /// </summary>
+    string BuildPermissionJson();
+
+    /// <summary>Raised when a permission is asked for, or stops being asked for.</summary>
+    event EventHandler? PermissionChanged;
+
+    /// <summary>
+    /// Answers the permission the master is waiting on. Whichever surface
+    /// answers first settles it; the other's prompt closes.
+    /// </summary>
+    Task RespondToPermissionAsync(bool granted);
+
+    /// <summary>
     /// Which of the tree actions apply to a node, so the browser's menu offers
     /// only what would actually work.
     /// </summary>

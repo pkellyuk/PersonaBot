@@ -336,6 +336,22 @@ window.__AUTOMATON_WEBUI__ = true;
   }
   .webui-overflow:hover { color: var(--text); }
 
+  /* Permission prompt. Deliberately not styled like the routine confirms: this
+     one is the app asking to do something on the operator's behalf, and it
+     should not be dismissable by a stray tap outside it. */
+  .webui-perm .webui-dialog { max-width: 460px; border-color: var(--warn); }
+  .webui-perm h2 { color: var(--warn); }
+  .webui-perm .detail {
+    margin: 10px 0 2px;
+    max-height: 220px; overflow: auto;
+    padding: 10px 12px;
+    background: var(--code-bg); color: var(--code-text);
+    border: 1px solid var(--line); border-radius: 8px;
+    font-family: var(--mono); font-size: 12px;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .webui-perm .row button.allow { background: var(--ok); border-color: var(--ok); color: #fff; }
+
   .webui-theme, .webui-effort {
     background: var(--bg-elev-2);
     color: var(--text-dim);
@@ -603,6 +619,7 @@ window.__AUTOMATON_WEBUI__ = true;
   var menuEl = null;
   var promptEl = null;
   var scrimEl = null;
+  var permEl = null;
   var fullEl = null;
   var effortEl = null;
   var toolsEl = null;
@@ -1235,6 +1252,53 @@ window.__AUTOMATON_WEBUI__ = true;
     if (scrimEl) scrimEl.hidden = !open;
   }
 
+  // ---------- Permission prompt ----------
+  function ensurePermissionDialog() {
+    if (permEl) return;
+
+    permEl = document.createElement("div");
+    permEl.className = "webui-veil webui-perm";
+    permEl.hidden = true;
+    permEl.innerHTML =
+      '<div class="webui-dialog" role="alertdialog" aria-modal="true" aria-labelledby="webuiPermTitle">' +
+        '<h2 id="webuiPermTitle">Permission request</h2>' +
+        '<p id="webuiPermMessage"></p>' +
+        '<div class="detail" id="webuiPermDetail"></div>' +
+        '<div class="row">' +
+          '<button type="button" id="webuiPermDeny">Deny</button>' +
+          '<button type="button" class="allow" id="webuiPermAllow">Allow</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(permEl);
+
+    permEl.querySelector("#webuiPermAllow").addEventListener("click", function () {
+      post({ type: "answerPermission", text: "allow" });
+    });
+    permEl.querySelector("#webuiPermDeny").addEventListener("click", function () {
+      post({ type: "answerPermission", text: "deny" });
+    });
+
+    // No click-away and no Escape. Every other dialog here can be dismissed
+    // without consequence; this one is a decision, and a stray tap must not
+    // make it. It closes when the master says it has been answered - by this
+    // browser, another one, or the desktop.
+  }
+
+  function applyPermission(p) {
+    ensurePermissionDialog();
+
+    if (!p.show) { permEl.hidden = true; return; }
+
+    permEl.querySelector("#webuiPermTitle").textContent = p.title || "Permission request";
+    permEl.querySelector("#webuiPermMessage").textContent = p.message || "";
+
+    var detail = permEl.querySelector("#webuiPermDetail");
+    detail.textContent = p.detail || p.details || "";
+    detail.hidden = !detail.textContent;
+
+    permEl.hidden = false;
+  }
+
   // ---------- Tools tray ----------
   // Theme, fullscreen and effort share one container: inline at desk width,
   // behind a single button on a phone where the row cannot hold them all.
@@ -1486,6 +1550,7 @@ window.__AUTOMATON_WEBUI__ = true;
       if (evt && evt.event === "AttachmentsUpdate") { applyAttachments(evt.items); return; }
       if (evt && evt.event === "NodeActions") { applyNodeActions(evt); return; }
       if (evt && evt.event === "EffortUpdate") { applyEffort(evt); return; }
+      if (evt && evt.event === "PermissionRequest") { applyPermission(evt); return; }
 
       if (evt && evt.event === "GenerationStatus") {
         lastStatus = evt;

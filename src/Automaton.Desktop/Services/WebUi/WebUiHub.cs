@@ -67,6 +67,10 @@ public sealed class WebUiHub : IAsyncDisposable
             // resets the Shell's status line.
             await connection.SendAsync(_bridge.BuildAttachmentsJson(), cancellationToken);
             await connection.SendAsync(_bridge.BuildStatusJson(), cancellationToken);
+
+            // A browser joining while something is waiting on consent must see
+            // it, not sit in front of a conversation that has silently stopped.
+            await connection.SendAsync(_bridge.BuildPermissionJson(), cancellationToken);
             await PumpInboundAsync(connection, cancellationToken);
         }
         catch (OperationCanceledException)
@@ -187,6 +191,17 @@ public sealed class WebUiHub : IAsyncDisposable
                 await connection.SendAsync(_bridge.BuildModelsJson(), cancellationToken);
                 break;
 
+            case "answerPermission":
+                // "text" is "allow" or "deny"; anything else is treated as deny,
+                // since a prompt must never be granted by a malformed frame.
+                await _bridge.RespondToPermissionAsync(
+                    string.Equals(text, "allow", StringComparison.Ordinal));
+                break;
+
+            case "requestPermission":
+                await connection.SendAsync(_bridge.BuildPermissionJson(), cancellationToken);
+                break;
+
             case "cycleEffort":
                 await _bridge.CycleEffortAsync();
                 break;
@@ -297,6 +312,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.StatusChanged += OnStatusChanged;
             _bridge.AttachmentsChanged += OnAttachmentsChanged;
             _bridge.EffortChanged += OnEffortChanged;
+            _bridge.PermissionChanged += OnPermissionChanged;
         }
     }
 
@@ -341,6 +357,9 @@ public sealed class WebUiHub : IAsyncDisposable
 
     private void OnEffortChanged(object? sender, EventArgs e) =>
         Broadcast(_bridge.BuildEffortJson, "effort");
+
+    private void OnPermissionChanged(object? sender, EventArgs e) =>
+        Broadcast(_bridge.BuildPermissionJson, "permission");
 
     /// <summary>
     /// Stages an uploaded file and tells every browser, so a second one watching
@@ -406,6 +425,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.StatusChanged -= OnStatusChanged;
             _bridge.AttachmentsChanged -= OnAttachmentsChanged;
             _bridge.EffortChanged -= OnEffortChanged;
+            _bridge.PermissionChanged -= OnPermissionChanged;
         }
 
         foreach (var connection in _connections.Values)

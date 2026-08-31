@@ -1485,14 +1485,17 @@ public partial class MainWindowViewModel
             {
                 if (string.IsNullOrEmpty(attachment.Base64Data))
                 {
+                    // Fill in from the store when this device already holds the
+                    // file. Not finding it is not an error: a transcript carries
+                    // metadata only, and an attachment belonging to another
+                    // device is fetched from it on first view. Marking it failed
+                    // here would hide it from the transcript, and something
+                    // hidden is never asked for - which is exactly what stopped
+                    // remote screenshots from ever arriving.
                     var bytes = AttachmentStore.TryLoad(attachment.Id);
                     if (bytes is not null)
                     {
                         attachment.Base64Data = Convert.ToBase64String(bytes);
-                    }
-                    else
-                    {
-                        attachment.Error ??= "This file is stored on another device.";
                     }
                 }
 

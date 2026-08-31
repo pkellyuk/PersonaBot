@@ -51,8 +51,12 @@ public static class WebChatTranscript
                     continue;
                 }
 
+                // Errored attachments are still listed. One whose bytes are not
+                // held here is normal - it belongs to another device and is
+                // fetched on first view - and dropping it would mean nothing
+                // ever asks for it.
                 var images = message.Attachments
-                    .Where(a => a.IsImage && !a.HasError)
+                    .Where(a => a.IsImage)
                     .Select(a => new
                     {
                         id = a.Attachment.Id,

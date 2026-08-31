@@ -1465,6 +1465,16 @@ public sealed class RemoteSessionService
             ? allMessages.Skip(totalCount - maxMessages!.Value)
             : allMessages;
 
+        // Attachments are the part of a transcript most likely to go missing
+        // silently: they are loaded from a separate column, resolved against a
+        // separate store, and dropped rather than errored when either is absent.
+        // Counting them next to the state they came from is what distinguishes
+        // "wrong conversation" from "attachments lost on the way".
+        AutomatonDebug.Log(
+            $"[Transcript] stateId={stateId} messages={totalCount} sending={messagesToSend.Count()} " +
+            $"withAttachments={allMessages.Count(m => m.Attachments.Count > 0)} " +
+            $"attachments={allMessages.Sum(m => m.Attachments.Count)}");
+
         // Overlay live generation status onto the persisted snapshot. The transcript
         // is loaded from disk and the file's IsProcessing/StatusText typically reflect
         // a save point, not the running state. A remote peer rebuilding its view from

@@ -374,6 +374,31 @@ window.__AUTOMATON_WEBUI__ = true;
   }
   .webui-tree { flex: 1 1 auto; overflow-y: auto; padding: 8px 6px 16px; }
 
+  /* Only meaningful while the tree is a drawer, so hidden at desk width where
+     the tree is simply part of the page. */
+  .webui-side-close {
+    display: none;
+    background: transparent; border: 0; cursor: pointer;
+    color: var(--text-faint); font-size: 18px; line-height: 1;
+    padding: 0 2px; border-radius: 6px;
+  }
+  .webui-side-close:hover { color: var(--text); }
+
+  /* Sits under the drawer and over the page, so a tap outside closes it. */
+  .webui-scrim {
+    position: fixed; inset: 0; z-index: 39;
+    background: rgba(0,0,0,.45);
+  }
+  .webui-scrim[hidden] { display: none !important; }
+
+  .webui-full {
+    flex: 0 0 auto;
+    background: transparent; border: 1px solid var(--line); cursor: pointer;
+    color: var(--text-dim); border-radius: 8px;
+    padding: 5px 9px; font: inherit; font-size: 13px; line-height: 1.2;
+  }
+  .webui-full:hover { color: var(--text); }
+
   .webui-node {
     display: flex; align-items: center; gap: 7px;
     padding: 5px 8px; margin: 1px 0;
@@ -486,6 +511,16 @@ window.__AUTOMATON_WEBUI__ = true;
     .webui-activity .tool { margin-left: 0; flex-basis: 100%; max-width: 100%; }
 
     .webui-menu { min-width: 60vw; }
+
+    /* The drawer covers the burger that opened it, so without these the only
+       way out is to pick a chat. */
+    .webui-side-close { display: inline-block; }
+  }
+
+  /* At desk width the tree is part of the page and never covers anything, so
+     there is nothing to dismiss. */
+  @media (min-width: 721px) {
+    .webui-scrim { display: none !important; }
   }
 </style>
 <script>
@@ -509,6 +544,8 @@ window.__AUTOMATON_WEBUI__ = true;
   var dragDepth = 0;       // dragenter/leave fire per element; count them
   var menuEl = null;
   var promptEl = null;
+  var scrimEl = null;
+  var fullEl = null;
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -529,7 +566,10 @@ window.__AUTOMATON_WEBUI__ = true;
     var side = document.createElement("aside");
     side.className = "webui-side";
     side.innerHTML =
-      '<div class="webui-side-head"><span>Chats</span></div>' +
+      '<div class="webui-side-head"><span>Chats</span>' +
+        '<button class="webui-side-close" type="button" id="webuiSideClose" ' +
+                'aria-label="Close chat list">\u00D7</button>' +
+      '</div>' +
       '<div class="webui-tree" id="webuiTree">' +
         '<div class="webui-empty">Loading\u2026</div>' +
       '</div>';
@@ -545,11 +585,23 @@ window.__AUTOMATON_WEBUI__ = true;
     burger.type = "button";
     burger.setAttribute("aria-label", "Toggle chat list");
     burger.textContent = "\u2630";
-    burger.addEventListener("click", function () {
-      shellEl.classList.toggle("drawer-open");
-    });
+    burger.addEventListener("click", function () { setDrawer(!isDrawerOpen()); });
     var brand = app.querySelector(".topbar .brand");
     if (brand && brand.parentNode) brand.parentNode.insertBefore(burger, brand);
+
+    // The drawer covers the burger that opened it, so it needs its own ways out:
+    // the close button in its header, a tap on the page beside it, and Escape.
+    side.querySelector("#webuiSideClose").addEventListener("click", function () { setDrawer(false); });
+
+    scrimEl = document.createElement("div");
+    scrimEl.className = "webui-scrim";
+    scrimEl.hidden = true;
+    scrimEl.addEventListener("click", function () { setDrawer(false); });
+    document.body.appendChild(scrimEl);
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && isDrawerOpen()) setDrawer(false);
+    });
 
     // The Shell's stock empty-state points at a "Run demo" button that hosted
     // mode hides, so it would send a browser user looking for a control that
@@ -558,6 +610,7 @@ window.__AUTOMATON_WEBUI__ = true;
     if (empty) empty.textContent = "Pick a chat on the left to get started.";
 
     buildModelPicker(app);
+    buildFullscreenToggle(app);
     buildThemeToggle(app);
     buildClearButton(app);
     buildActivityBar(app);
@@ -1111,6 +1164,53 @@ window.__AUTOMATON_WEBUI__ = true;
     modelEl.disabled = !payload.canSelect;
   }
 
+  function isDrawerOpen() {
+    return !!(shellEl && shellEl.classList.contains("drawer-open"));
+  }
+
+  function setDrawer(open) {
+    if (!shellEl) return;
+    shellEl.classList.toggle("drawer-open", !!open);
+    if (scrimEl) scrimEl.hidden = !open;
+  }
+
+  // ---------- Fullscreen ----------
+  function buildFullscreenToggle(app) {
+    // Not offered where it cannot work - iPhone Safari has no Fullscreen API,
+    // and a button that does nothing is worse than no button.
+    if (!document.documentElement.requestFullscreen) return;
+
+    fullEl = document.createElement("button");
+    fullEl.className = "webui-full";
+    fullEl.type = "button";
+    fullEl.addEventListener("click", function () {
+      var promise = document.fullscreenElement
+        ? document.exitFullscreen()
+        : document.documentElement.requestFullscreen();
+
+      // Rejected when the gesture is not trusted, or the browser simply refuses.
+      if (promise && promise.catch) {
+        promise.catch(function () { setStatus("Fullscreen was refused by the browser", false); });
+      }
+    });
+
+    var actions = app.querySelector(".topbar .actions");
+    if (actions) actions.insertBefore(fullEl, actions.firstChild);
+
+    // Driven by the event, not by the click, so leaving fullscreen with Escape
+    // or a system gesture still updates the button.
+    document.addEventListener("fullscreenchange", syncFullscreenLabel);
+    syncFullscreenLabel();
+  }
+
+  function syncFullscreenLabel() {
+    if (!fullEl) return;
+    var on = !!document.fullscreenElement;
+    fullEl.textContent = on ? "\u2715" : "\u26F6";
+    fullEl.title = on ? "Leave fullscreen" : "Fullscreen";
+    fullEl.setAttribute("aria-label", fullEl.title);
+  }
+
   function iconFor(kind) {
     if (kind === "thread") return "\u25CB";
     if (kind === "device") return "\u25A3";
@@ -1185,7 +1285,7 @@ window.__AUTOMATON_WEBUI__ = true;
       if (node.navigable) {
         post({ type: "selectNode", key: node.key });
         setStatus("Opening " + (node.label || "chat") + "\u2026", true);
-        if (shellEl) shellEl.classList.remove("drawer-open");
+        setDrawer(false);
       } else if (kids.length) {
         expanded[node.key] = !open;
         render(lastNodes);

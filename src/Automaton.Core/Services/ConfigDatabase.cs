@@ -1271,6 +1271,11 @@ public sealed class ConfigDatabase : IDisposable
                         Role = excluded.Role,
                         Content = excluded.Content,
                         Parts = excluded.Parts,
+                        -- Attachments are only ever added, never blanked. Several
+                        -- writers save the same conversation and not all of them
+                        -- carry attachments; whichever saved last would otherwise
+                        -- erase the reference and orphan the stored file.
+                        Attachments = COALESCE(excluded.Attachments, ConversationMessages.Attachments),
                         MessageIndex = CASE
                             WHEN ConversationMessages.MessageIndex < 0 THEN excluded.MessageIndex
                             ELSE ConversationMessages.MessageIndex
@@ -1299,6 +1304,23 @@ public sealed class ConfigDatabase : IDisposable
     {
         ExecuteInTransaction((connection, transaction) =>
         {
+            // What each message already had attached, kept across the delete.
+            // Several writers save the same conversation and not all of them carry
+            // attachments; without this the first save from an attachment-less copy
+            // erases the reference and orphans the stored file. Attachments are
+            // added by this table, never removed by it.
+            var existingAttachments = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var row in QueryOnConnection(connection, transaction,
+                "SELECT MessageId, Attachments FROM ConversationMessages WHERE StateId = @StateId AND Attachments IS NOT NULL",
+                new SqliteParameter("@StateId", stateId)))
+            {
+                if (row.TryGetValue("MessageId", out var idValue) && idValue is string existingId
+                    && row.TryGetValue("Attachments", out var attValue) && attValue is string existingAtt)
+                {
+                    existingAttachments[existingId] = existingAtt;
+                }
+            }
+
             ExecuteNonQuery(connection, transaction,
                 "DELETE FROM ConversationMessages WHERE StateId = @StateId",
                 new SqliteParameter("@StateId", stateId));
@@ -1323,6 +1345,7 @@ public sealed class ConfigDatabase : IDisposable
                     new SqliteParameter("@Parts", parts ?? (object)DBNull.Value),
                     new SqliteParameter("@Attachments",
                         (msg.TryGetValue("attachments", out var attachmentsValue) ? attachmentsValue as string : null)
+                            ?? (msgId is not null && existingAttachments.TryGetValue(msgId, out var carried) ? carried : null)
                             ?? (object)DBNull.Value),
                     new SqliteParameter("@CreatedAt", DateTime.UtcNow.ToString("O")));
             }

@@ -67,8 +67,27 @@ public static class WebUiShell
     private static string Inject(string html)
     {
         // Ahead of everything: mark the page hosted so the Shell's load handler
-        // skips the demo reel and waits for pushed events.
-        const string hostedFlag = "<script>window.__AUTOMATON_HOSTED__=true;window.__AUTOMATON_WEBUI__=true;</script>";
+        // skips the demo reel and waits for pushed events, and settle the theme
+        // before the first paint. Applying the stored theme from a later script
+        // would show a flash of the wrong one on every load.
+        const string hostedFlag = """
+<script>
+window.__AUTOMATON_HOSTED__ = true;
+window.__AUTOMATON_WEBUI__ = true;
+(function () {
+  try {
+    var t = localStorage.getItem("automaton.theme");
+    // Absent means follow the device, which is the default and needs no attribute.
+    if (t === "light" || t === "dark") {
+      document.documentElement.setAttribute("data-theme", t);
+    }
+  } catch (e) {
+    // Private windows and blocked site data throw on access; the device
+    // preference still applies, so there is nothing to recover.
+  }
+})();
+</script>
+""";
 
         // First "</head>", not any: the Shell's script builds artifact documents
         // out of string literals that contain "</head>" and "</body>" too. The
@@ -92,6 +111,104 @@ public static class WebUiShell
     /// </summary>
     private const string BootstrapScript = """
 <style>
+  /* ---------------------------------------------------------------------
+     Light theme.
+
+     The Shell was written dark-only: its palette lives in :root variables,
+     but a dozen rules also carry literal dark colours, and a few of those are
+     white overlays that invert badly on a pale ground. So this restates the
+     variables AND those specific rules, rather than assuming the variables
+     are the whole palette.
+
+     Kept here rather than in index.html because that file is shared with the
+     in-app WebView embed, which sits inside the desktop window and follows
+     the desktop's own theming.
+
+     Three states: no data-theme attribute follows the device, and an explicit
+     data-theme of light or dark overrides it in both directions.
+     --------------------------------------------------------------------- */
+
+  :root { color-scheme: dark; }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) { color-scheme: light; }
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+
+  /* The palette itself, applied to the device preference and the explicit
+     choice alike. Duplicated rather than nested because a media query cannot
+     be made to lose to an attribute selector otherwise. */
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #ffffff;
+      --bg-elev: #f6f6f9;
+      --bg-elev-2: #ececf1;
+      --line: #e0e0e8;
+      --text: #1a1a22;
+      --text-dim: #55555f;
+      --text-faint: #6e6e7e;
+      --accent: #6338f0;
+      --accent-soft: rgba(99, 56, 240, 0.12);
+      --user-bubble: #f1eefe;
+      --user-border: #ded7fb;
+      --code-bg: #f4f4f8;
+      --code-text: #24243a;
+      --warn: #9a5b00;
+      --ok: #1a7f37;
+      --err: #c0271e;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #ffffff;
+    --bg-elev: #f6f6f9;
+    --bg-elev-2: #ececf1;
+    --line: #e0e0e8;
+    --text: #1a1a22;
+    --text-dim: #55555f;
+    --text-faint: #6e6e7e;
+    --accent: #6338f0;
+    --accent-soft: rgba(99, 56, 240, 0.12);
+    --user-bubble: #f1eefe;
+    --user-border: #ded7fb;
+    --code-bg: #f4f4f8;
+    --code-text: #24243a;
+    --warn: #9a5b00;
+    --ok: #1a7f37;
+    --err: #c0271e;
+  }
+
+  /* The rules the Shell hardcodes. Without these the page is light but keeps
+     dark scrollbars, an invisible spinner ring and a near-black Stop button. */
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) ::-webkit-scrollbar-thumb { background: #d2d2dc; }
+    :root:not([data-theme="dark"]) ::-webkit-scrollbar-thumb:hover { background: #b9b9c8; }
+    :root:not([data-theme="dark"]) .btn:hover { border-color: #d3d3de; }
+    :root:not([data-theme="dark"]) .spinner { border-color: rgba(0, 0, 0, 0.14); border-top-color: var(--accent); }
+    :root:not([data-theme="dark"]) .composer-inner:focus-within { border-color: #c7c7d6; }
+    :root:not([data-theme="dark"]) .composer .send:disabled { background: #dedee7; }
+    :root:not([data-theme="dark"]) .composer .stop { background: #fdeaea; color: #a3231b; border-color: #f3c7c4; }
+    :root:not([data-theme="dark"]) .composer .stop:hover { background: #fbd8d6; }
+  }
+  :root[data-theme="light"] ::-webkit-scrollbar-thumb { background: #d2d2dc; }
+  :root[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: #b9b9c8; }
+  :root[data-theme="light"] .btn:hover { border-color: #d3d3de; }
+  :root[data-theme="light"] .spinner { border-color: rgba(0, 0, 0, 0.14); border-top-color: var(--accent); }
+  :root[data-theme="light"] .composer-inner:focus-within { border-color: #c7c7d6; }
+  :root[data-theme="light"] .composer .send:disabled { background: #dedee7; }
+  :root[data-theme="light"] .composer .stop { background: #fdeaea; color: #a3231b; border-color: #f3c7c4; }
+  :root[data-theme="light"] .composer .stop:hover { background: #fbd8d6; }
+
+  .webui-theme {
+    background: var(--bg-elev-2);
+    color: var(--text-dim);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 5px 9px;
+    font: inherit; font-size: 13px; line-height: 1.2;
+    cursor: pointer;
+  }
+  .webui-theme:hover { color: var(--text); }
+
   /* The Shell is a single chat column; a browser also needs somewhere to pick
      WHICH chat. Injected here rather than in index.html so the in-app embed,
      which sits beside the desktop's own tree, is untouched. */
@@ -208,6 +325,7 @@ public static class WebUiShell
   var shellEl = null;
   var modelEl = null;
   var veilEl = null;
+  var themeEl = null;
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -257,7 +375,61 @@ public static class WebUiShell
     if (empty) empty.textContent = "Pick a chat on the left to get started.";
 
     buildModelPicker(app);
+    buildThemeToggle(app);
     buildClearButton(app);
+  }
+
+  // ---------- Theme ----------
+  // Three states, in this order: follow the device, then force light, then
+  // force dark. "Auto" is first and is the default, so a phone that switches
+  // itself to dark at night carries the page with it unless told otherwise.
+  var THEMES = ["auto", "light", "dark"];
+  var THEME_LABEL = { auto: "\u25D0 Auto", light: "\u2600 Light", dark: "\u263E Dark" };
+
+  function readTheme() {
+    try {
+      var t = localStorage.getItem("automaton.theme");
+      return (t === "light" || t === "dark") ? t : "auto";
+    } catch (e) {
+      return "auto";   // private window, or site data blocked
+    }
+  }
+
+  function applyTheme(theme) {
+    if (theme === "auto") {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+
+    try {
+      if (theme === "auto") { localStorage.removeItem("automaton.theme"); }
+      else { localStorage.setItem("automaton.theme", theme); }
+    } catch (e) {
+      // The choice still applies to this page; it just will not be remembered.
+    }
+
+    if (themeEl) {
+      themeEl.textContent = THEME_LABEL[theme];
+      themeEl.title = "Theme: " + theme + " (click to change)";
+    }
+  }
+
+  function buildThemeToggle(app) {
+    themeEl = document.createElement("button");
+    themeEl.className = "webui-theme";
+    themeEl.type = "button";
+    themeEl.addEventListener("click", function () {
+      var next = THEMES[(THEMES.indexOf(readTheme()) + 1) % THEMES.length];
+      applyTheme(next);
+    });
+
+    var actions = app.querySelector(".topbar .actions");
+    if (actions) actions.insertBefore(themeEl, actions.firstChild);
+
+    // The head script already set the attribute; this syncs the button label
+    // and is the single place the label is derived from the stored value.
+    applyTheme(readTheme());
   }
 
   // ---------- Clear ----------
@@ -466,9 +638,17 @@ public static class WebUiShell
   }
 
   // ---------- Transport ----------
+  // Where this page is mounted. Served straight from the master this is "",
+  // but behind a reverse proxy the page may live under a prefix such as /web,
+  // and every request has to carry that prefix or it lands on whatever else
+  // the proxy serves at the root.
+  function basePath() {
+    return window.location.pathname.replace(/\/(index\.html)?$/, "");
+  }
+
   function connect() {
     var scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-    var url = scheme + "//" + window.location.host + "/webui/ws";
+    var url = scheme + "//" + window.location.host + basePath() + "/webui/ws";
 
     try {
       socket = new WebSocket(url);

@@ -125,13 +125,20 @@ public static class WebUiLoginPage
     setStatus(message, isError);
   }
 
+  // Where this page is mounted: "" when served straight from the master, or a
+  // prefix such as /web behind a reverse proxy. Requests must carry it, or they
+  // land on whatever the proxy serves at the root instead.
+  function basePath() {
+    return window.location.pathname.replace(/\/(index\.html)?$/, "");
+  }
+
   async function start() {
     startBtn.disabled = true;
     setStatus("Asking the desktop…", false);
 
     var pairing;
     try {
-      var response = await fetch("/webui/pair", { method: "POST" });
+      var response = await fetch(basePath() + "/webui/pair", { method: "POST" });
       if (!response.ok) throw new Error("HTTP " + response.status);
       pairing = await response.json();
     } catch (e) {
@@ -147,7 +154,7 @@ public static class WebUiLoginPage
 
     try {
       // Held open by the server until someone answers the desktop prompt.
-      var waited = await fetch("/webui/wait?id=" + encodeURIComponent(pairing.id));
+      var waited = await fetch(basePath() + "/webui/wait?id=" + encodeURIComponent(pairing.id));
       var result = await waited.json();
 
       if (result.status === "approved") {

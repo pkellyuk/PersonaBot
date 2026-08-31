@@ -521,6 +521,13 @@ window.__AUTOMATON_WEBUI__ = true;
      there is nothing to dismiss. */
   @media (min-width: 721px) {
     .webui-scrim { display: none !important; }
+
+    /* The Shell pins its column to 760px, which suits the narrow WebView it was
+       written for and leaves most of a desktop window empty. --col drives both
+       the transcript and the composer, so widening it here keeps the two
+       aligned. Left alone below this width, where 760px already exceeds the
+       viewport and the column fills it. */
+    :root { --col: 90%; }
   }
 </style>
 <script>

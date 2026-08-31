@@ -198,6 +198,40 @@ window.__AUTOMATON_WEBUI__ = true;
   :root[data-theme="light"] .composer .stop { background: #fdeaea; color: #a3231b; border-color: #f3c7c4; }
   :root[data-theme="light"] .composer .stop:hover { background: #fbd8d6; }
 
+  /* Activity bar: what the master is doing, pinned under the transcript.
+     Only visible while a turn is running. */
+  .webui-activity {
+    flex: 0 0 auto;
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 20px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-elev);
+    font-size: 12.5px; color: var(--text-dim);
+    min-height: 34px;
+  }
+  .webui-activity[hidden] { display: none !important; }
+
+  /* The same pulse the tree marks a working chat with, so the two read as one
+     signal rather than two unrelated animations. */
+  .webui-activity .pulse {
+    flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent);
+    animation: webui-pulse 1.1s ease-in-out infinite;
+  }
+  .webui-activity .elapsed {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-faint);
+  }
+  .webui-activity .what { color: var(--text); }
+  .webui-activity .sep { color: var(--text-faint); }
+  .webui-activity .tool {
+    margin-left: auto;
+    max-width: 52%;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: var(--mono); font-size: 11.5px;
+    color: var(--text-faint);
+  }
+
   .webui-theme {
     background: var(--bg-elev-2);
     color: var(--text-dim);
@@ -327,6 +361,10 @@ window.__AUTOMATON_WEBUI__ = true;
   var veilEl = null;
   var themeEl = null;
   var lastStatus = null;   // the master's last reported GenerationStatus
+  var activityEl = null;
+  var busySince = 0;       // ms timestamp the current turn started
+  var tickHandle = null;
+  var lastTool = null;     // {current, count} parsed from the transcript
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -378,6 +416,107 @@ window.__AUTOMATON_WEBUI__ = true;
     buildModelPicker(app);
     buildThemeToggle(app);
     buildClearButton(app);
+    buildActivityBar(app);
+  }
+
+  // ---------- Activity bar ----------
+  function buildActivityBar(app) {
+    activityEl = document.createElement("div");
+    activityEl.className = "webui-activity";
+    activityEl.hidden = true;
+    activityEl.setAttribute("role", "status");
+    activityEl.setAttribute("aria-live", "polite");
+    activityEl.innerHTML =
+      '<span class="pulse"></span>' +
+      '<span class="elapsed" id="webuiElapsed">0s</span>' +
+      '<span class="sep">\u00B7</span>' +
+      '<span class="what" id="webuiWhat">Working\u2026</span>' +
+      '<span class="tool" id="webuiTool"></span>';
+
+    // Between the transcript and the composer, so it reads as a footer to the
+    // conversation rather than part of the input.
+    var composer = app.querySelector(".composer");
+    if (composer && composer.parentNode) {
+      composer.parentNode.insertBefore(activityEl, composer);
+    }
+  }
+
+  function formatElapsed(ms) {
+    var total = Math.floor(ms / 1000);
+    var mins = Math.floor(total / 60);
+    var secs = total % 60;
+    if (mins < 1) return total + "s";
+    return mins + "m " + (secs < 10 ? "0" : "") + secs + "s";
+  }
+
+  function renderActivity() {
+    if (!activityEl) return;
+
+    var busy = !!(lastStatus && lastStatus.isBusy);
+    activityEl.hidden = !busy;
+    if (!busy) return;
+
+    document.getElementById("webuiElapsed").textContent =
+      formatElapsed(Date.now() - busySince);
+
+    var what = (lastStatus && lastStatus.statusText) || "";
+    document.getElementById("webuiWhat").textContent = what || "Working\u2026";
+
+    // The tool line is pinned to the right, the way the desktop keeps the
+    // current call visible rather than letting it scroll away up the
+    // transcript.
+    var toolEl = document.getElementById("webuiTool");
+    if (lastTool && lastTool.current) {
+      toolEl.textContent = lastTool.count > 1
+        ? lastTool.current + "  (" + lastTool.count + " calls)"
+        : lastTool.current;
+    } else if (lastTool && lastTool.count) {
+      toolEl.textContent = lastTool.count + (lastTool.count === 1 ? " tool call" : " tool calls");
+    } else {
+      toolEl.textContent = "";
+    }
+  }
+
+  // Starts and stops the once-a-second clock with the turn, so an idle page
+  // does no work at all.
+  function syncActivityClock() {
+    var busy = !!(lastStatus && lastStatus.isBusy);
+
+    if (busy && !tickHandle) {
+      busySince = Date.now();
+      lastTool = null;              // a new turn has not called anything yet
+      tickHandle = setInterval(renderActivity, 1000);
+    } else if (!busy && tickHandle) {
+      clearInterval(tickHandle);
+      tickHandle = null;
+    }
+
+    renderActivity();
+  }
+
+  // Tool activity rides in the transcript: the assistant message carries
+  // "<toolcall>[called tool(s): N]\ncurrent: ...</toolcall>". Only the newest
+  // assistant message is considered, so a finished turn's calls are not shown
+  // against the next one.
+  function readToolActivity(messages) {
+    if (!messages) return null;
+
+    for (var i = messages.length - 1; i >= 0; i--) {
+      var m = messages[i];
+      if (!m || m.role !== "Assistant" || !m.content) continue;
+
+      var blocks = m.content.match(/<toolcall>[\s\S]*?<\/toolcall>/g);
+      if (!blocks || !blocks.length) return null;
+
+      var inner = blocks[blocks.length - 1].replace(/<\/?toolcall>/g, "");
+      var current = inner.match(/current:\s*([\s\S]+?)\s*$/);
+      var count = inner.match(/called tool\(s\):\s*(\d+)/);
+      return {
+        current: current ? current[1].replace(/\s+/g, " ") : null,
+        count: count ? parseInt(count[1], 10) : null
+      };
+    }
+    return null;
   }
 
   // ---------- Theme ----------
@@ -673,7 +812,14 @@ window.__AUTOMATON_WEBUI__ = true;
       if (evt && evt.event === "ModelsUpdate") { applyModels(evt); return; }
       if (evt && evt.event === "ClearTarget") { applyClearTarget(evt); return; }
 
-      if (evt && evt.event === "GenerationStatus") { lastStatus = evt; }
+      if (evt && evt.event === "GenerationStatus") {
+        lastStatus = evt;
+        syncActivityClock();
+      }
+      if (evt && evt.event === "TranscriptReset") {
+        lastTool = readToolActivity(evt.messages);
+        renderActivity();
+      }
 
       try { window.automaton.applyEvent(evt); } catch (err) {}
 

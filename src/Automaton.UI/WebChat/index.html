@@ -775,6 +775,12 @@
     return out.join("\n");
   }
 
+  function countChar(s, ch) {
+    var n = 0;
+    for (var i = 0; i < s.length; i++) { if (s.charAt(i) === ch) n++; }
+    return n;
+  }
+
   function applyInline(s) {
     // Inline code first (so its content is protected from further transforms).
     var stash = [];
@@ -790,9 +796,43 @@
     s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     // Italic (avoid clashing with bold)
     s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-    // Links [text](url)
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    // Links [text](url). Stashed rather than emitted, so the bare-URL pass
+    // below cannot see the href this just wrote and link it a second time.
+    var anchors = [];
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, function (_, text, url) {
+      anchors.push('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' +
+                   text + '</a>');
+      return "\u0001" + (anchors.length - 1) + "\u0001";
+    });
+
+    // Bare URLs. The text reached here already HTML-escaped, so a query string
+    // arrives as "&amp;" - which is exactly what an href needs, and the browser
+    // hands the real "&" back to the server. Only http(s) is matched, so no
+    // javascript: or data: URL can be manufactured out of model output.
+    s = s.replace(/https?:\/\/[^\s<]+/g, function (url) {
+      // Trailing punctuation belongs to the sentence, not to the address, and a
+      // closing bracket belongs only if this URL opened one: "(see https://x.com)"
+      // must not swallow the paren, while ".../foo_(bar)" must keep it.
+      var trail = "";
+      for (;;) {
+        var ent = /(&(?:amp|lt|gt|quot|#39);|[.,;:!?'"])$/.exec(url);
+        if (ent) { trail = ent[0] + trail; url = url.slice(0, -ent[0].length); continue; }
+        var last = url.charAt(url.length - 1);
+        var opener = last === ")" ? "(" : (last === "]" ? "[" : "");
+        if (opener && countChar(url, last) > countChar(url, opener)) {
+          trail = last + trail; url = url.slice(0, -1); continue;
+        }
+        break;
+      }
+      if (!url) return trail;
+      return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' +
+             url + '</a>' + trail;
+    });
+
+    // Restore markdown links
+    s = s.replace(/\u0001(\d+)\u0001/g, function (_, idx) {
+      return anchors[Number(idx)];
+    });
     // Restore inline code
     s = s.replace(/\u0000(\d+)\u0000/g, function (_, idx) {
       return "<code>" + stash[Number(idx)] + "</code>";

@@ -1612,6 +1612,118 @@ window.__AUTOMATON_WEBUI__ = true;
   // so a browser never ends up showing less than the master has.
   window.automatonReset = function () { post({ type: "requestTranscript" }); };
 
+  // ---------- Composer history ----------
+  // Up and Down recall what was sent from this browser, the way a shell does.
+  // It is deliberately a browser-local log rather than the master's history:
+  // the desktop and each browser keep their own, and nothing about what was
+  // typed here has to travel to be useful.
+  (function () {
+    var KEY = "automaton.history";
+    var LIMIT = 100;
+    // A pasted log recalled by arrow key is nobody's intent, and a few of them
+    // would spend the whole origin quota - after which nothing records at all.
+    var MAX_ENTRY = 10000;
+
+    var input = document.getElementById("input");
+    if (!input) return;
+
+    var browsing = -1;    // -1 while editing a draft, else index back from newest
+    var draft = null;     // what was in the box before Up was first pressed
+    var applying = false; // set while WE write to the box, to tell it from typing
+
+    function read() {
+      try {
+        var raw = JSON.parse(localStorage.getItem(KEY) || "[]");
+        if (!Array.isArray(raw)) return [];
+        return raw.filter(function (s) { return typeof s === "string" && s !== ""; });
+      } catch (e) {
+        return [];        // private window, blocked site data, or a corrupt value
+      }
+    }
+
+    function reset() { browsing = -1; draft = null; }
+
+    function record(text) {
+      if (!text || !text.trim() || text.length > MAX_ENTRY) { reset(); return; }
+      var list = read();
+      // Sending the same thing twice should not cost two Ups to get past it.
+      if (!list.length || list[list.length - 1] !== text) {
+        list.push(text);
+        if (list.length > LIMIT) list = list.slice(list.length - LIMIT);
+        try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) {}
+      }
+      reset();
+    }
+
+    function setValue(text) {
+      applying = true;
+      input.value = text;
+      // The Shell grows the box on input; recalling a long message has to grow
+      // it too, or the text is there but only one line of it is visible.
+      try { input.dispatchEvent(new Event("input", { bubbles: true })); } catch (e) {}
+      applying = false;
+      try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+    }
+
+    // Only step through history when the arrow key had nothing else to do:
+    // inside a multi-line message it still moves the caret, as it should.
+    function caretOnFirstLine() {
+      return input.selectionStart === input.selectionEnd
+        && input.value.lastIndexOf("\n", input.selectionStart - 1) === -1;
+    }
+
+    function caretOnLastLine() {
+      return input.selectionStart === input.selectionEnd
+        && input.value.indexOf("\n", input.selectionStart) === -1;
+    }
+
+    input.addEventListener("keydown", function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+
+      if (e.key === "ArrowUp") {
+        if (!caretOnFirstLine()) return;
+        var older = read();
+        if (browsing >= older.length - 1) return;   // already at the oldest
+        if (browsing === -1) draft = input.value;
+        browsing += 1;
+        e.preventDefault();
+        setValue(older[older.length - 1 - browsing]);
+        return;
+      }
+
+      if (e.key === "ArrowDown") {
+        if (browsing === -1 || !caretOnLastLine()) return;
+        var newer = read();
+        browsing -= 1;
+        e.preventDefault();
+        // Past the newest entry is the draft the recall interrupted.
+        setValue(browsing === -1 ? (draft || "") : newer[newer.length - 1 - browsing]);
+        if (browsing === -1) draft = null;
+        return;
+      }
+
+      if (e.key === "Escape" && browsing !== -1) {
+        e.preventDefault();
+        setValue(draft || "");
+        reset();
+      }
+    });
+
+    // Typing over a recalled message makes it the user's own draft again, so a
+    // later Up starts from the newest entry instead of discarding the edit.
+    input.addEventListener("input", function () {
+      if (!applying) reset();
+    });
+
+    // Recorded here rather than on Enter: the Shell's own key handler runs
+    // first and has already emptied the box by the time ours would see it.
+    var send = window.automatonSend;
+    window.automatonSend = function (text) {
+      record(text);
+      return send.apply(this, arguments);
+    };
+  })();
+
   // Keeps the layout exactly as tall as what is actually visible. The keyboard
   // is the case that matters: where interactive-widget is not supported, dvh
   // still reports the keyboard-less height and the composer ends up floating

@@ -606,6 +606,63 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         await WaitUntilAsync(() => _bridge.ClearAttachmentsCount == 1);
     }
 
+    [Fact]
+    public async Task Socket_DescribesWhichActionsANodeSupports()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"describeNode","key":"selection:thread:p1:t1"}""");
+        var chat = await ReceiveTextAsync(socket);
+        Assert.Contains("NodeActions", chat);
+        Assert.Contains("\"canDelete\":true", chat);
+        Assert.Contains("\"messageCount\":12", chat);
+
+        // A grouping row offers nothing, so the browser shows no menu at all
+        // rather than one where every entry is dead.
+        await SendTextAsync(socket, """{"type":"describeNode","key":"selection:root:Projects"}""");
+        var group = await ReceiveTextAsync(socket);
+        Assert.Contains("\"canDelete\":false", group);
+        Assert.Contains("\"canRename\":false", group);
+    }
+
+    [Fact]
+    public async Task Socket_RoutesChatCreateRenameAndDelete()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"createChat","key":"selection:project:p1:Projects"}""");
+        await WaitUntilAsync(() => _bridge.CreatedChats.Count == 1);
+
+        await SendTextAsync(socket, """{"type":"renameChat","key":"selection:thread:p1:t1","text":"Renamed"}""");
+        await WaitUntilAsync(() => _bridge.RenamedChats.Count == 1);
+        Assert.Equal(("selection:thread:p1:t1", "Renamed"), _bridge.RenamedChats.Single());
+
+        await SendTextAsync(socket, """{"type":"deleteChat","key":"selection:thread:p1:t1"}""");
+        await WaitUntilAsync(() => _bridge.DeletedChats.Count == 1);
+    }
+
+    [Fact]
+    public async Task Socket_ReportsWhenATreeActionFails()
+    {
+        _bridge.FailActionWith = "That chat is no longer in the list.";
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"deleteChat","key":"gone"}""");
+
+        // Silence would look identical to a delete that worked.
+        Assert.Contains("no longer in the list", await ReceiveTextAsync(socket));
+        Assert.Empty(_bridge.DeletedChats);
+    }
+
     /// <summary>Consumes the frames sent on connect: tree, models, transcript, attachments, status.</summary>
     private static async Task DrainOpeningFramesAsync(System.Net.WebSockets.WebSocket socket)
     {
@@ -674,6 +731,12 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public List<(string Name, int Size)> Attached { get; } = [];
         public List<string> RemovedAttachments { get; } = [];
         public int ClearAttachmentsCount { get; private set; }
+        public List<string> CreatedChats { get; } = [];
+        public List<(string Key, string Name)> RenamedChats { get; } = [];
+        public List<string> DeletedChats { get; } = [];
+
+        /// <summary>Set to make the next tree action fail.</summary>
+        public string? FailActionWith { get; set; }
 
         /// <summary>Set to refuse the next upload, as a master with no chat open would.</summary>
         public string? RefuseAttachWith { get; set; }
@@ -743,6 +806,32 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         {
             ClearAttachmentsCount++;
             return Task.CompletedTask;
+        }
+
+        public WebUiNodeActions DescribeNodeActions(string key) =>
+            key.Contains("thread")
+                ? new WebUiNodeActions("Develop", CanCreateChat: true, CanRename: true, CanDelete: true, MessageCount: 12)
+                : new WebUiNodeActions("Projects", CanCreateChat: false, CanRename: false, CanDelete: false, MessageCount: 0);
+
+        public Task<WebUiActionResult> CreateChatAsync(string key)
+        {
+            if (FailActionWith is not null) return Task.FromResult(WebUiActionResult.Failed(FailActionWith));
+            CreatedChats.Add(key);
+            return Task.FromResult(WebUiActionResult.Success());
+        }
+
+        public Task<WebUiActionResult> RenameChatAsync(string key, string newName)
+        {
+            if (FailActionWith is not null) return Task.FromResult(WebUiActionResult.Failed(FailActionWith));
+            RenamedChats.Add((key, newName));
+            return Task.FromResult(WebUiActionResult.Success());
+        }
+
+        public Task<WebUiActionResult> DeleteChatAsync(string key)
+        {
+            if (FailActionWith is not null) return Task.FromResult(WebUiActionResult.Failed(FailActionWith));
+            DeletedChats.Add(key);
+            return Task.FromResult(WebUiActionResult.Success());
         }
 
         public WebUiClearTarget DescribeClearTarget() =>

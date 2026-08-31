@@ -98,6 +98,27 @@ public interface IWebUiChatBridge
     void Stop();
 
     /// <summary>
+    /// Which of the tree actions apply to a node, so the browser's menu offers
+    /// only what would actually work.
+    /// </summary>
+    WebUiNodeActions DescribeNodeActions(string key);
+
+    /// <summary>
+    /// Creates a chat. <paramref name="key"/> may name a project or one of its
+    /// chats; either way the chat is created in that project.
+    /// </summary>
+    Task<WebUiActionResult> CreateChatAsync(string key);
+
+    /// <summary>Renames a chat.</summary>
+    Task<WebUiActionResult> RenameChatAsync(string key, string newName);
+
+    /// <summary>
+    /// Deletes a chat. The caller must have confirmed already - this raises no
+    /// prompt of its own.
+    /// </summary>
+    Task<WebUiActionResult> DeleteChatAsync(string key);
+
+    /// <summary>
     /// The files staged to go with the next message, as an
     /// <c>AttachmentsUpdate</c> payload.
     /// </summary>
@@ -130,6 +151,27 @@ public interface IWebUiChatBridge
     /// raises no prompt of its own.
     /// </summary>
     Task ClearChatAsync();
+}
+
+/// <summary>Which tree actions a node supports, and what to call it in the menu.</summary>
+/// <param name="Label">The node's name, for the menu heading and confirmations.</param>
+/// <param name="CanCreateChat">True for a project, or a chat inside one.</param>
+/// <param name="CanRename">True for a chat.</param>
+/// <param name="CanDelete">True for a chat.</param>
+/// <param name="MessageCount">How many messages a delete would destroy; 0 when unknown.</param>
+public readonly record struct WebUiNodeActions(
+    string Label,
+    bool CanCreateChat,
+    bool CanRename,
+    bool CanDelete,
+    int MessageCount);
+
+/// <summary>The outcome of a tree action.</summary>
+public readonly record struct WebUiActionResult(bool Ok, string? Error)
+{
+    public static WebUiActionResult Success() => new(true, null);
+
+    public static WebUiActionResult Failed(string error) => new(false, error);
 }
 
 /// <summary>The outcome of staging a file uploaded from a browser.</summary>

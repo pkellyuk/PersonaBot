@@ -282,6 +282,38 @@ window.__AUTOMATON_WEBUI__ = true;
   }
   .webui-drop[hidden] { display: none !important; }
 
+  /* Right-click menu on a tree node. */
+  .webui-menu {
+    position: fixed; z-index: 80; min-width: 172px;
+    background: var(--bg-elev); border: 1px solid var(--line);
+    border-radius: 9px; padding: 4px;
+    box-shadow: 0 8px 28px rgba(0,0,0,.35);
+    font-size: 13px;
+  }
+  .webui-menu[hidden] { display: none !important; }
+  .webui-menu .head {
+    padding: 6px 10px 7px; margin-bottom: 3px;
+    border-bottom: 1px solid var(--line);
+    color: var(--text-faint); font-size: 11.5px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .webui-menu button {
+    display: block; width: 100%; text-align: left;
+    background: transparent; border: 0; border-radius: 6px;
+    padding: 7px 10px; font: inherit; color: var(--text-dim); cursor: pointer;
+  }
+  .webui-menu button:hover:enabled { background: var(--bg-elev-2); color: var(--text); }
+  .webui-menu button:disabled { opacity: .38; cursor: default; }
+  .webui-menu button.danger:hover:enabled { background: var(--err); color: #fff; }
+
+  .webui-dialog input {
+    width: 100%; box-sizing: border-box;
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 11px; font: inherit; font-size: 14px;
+  }
+  .webui-dialog input:focus { outline: 0; border-color: var(--accent); }
+
   .webui-theme {
     background: var(--bg-elev-2);
     color: var(--text-dim);
@@ -419,6 +451,8 @@ window.__AUTOMATON_WEBUI__ = true;
   var dropVeil = null;
   var fileInput = null;
   var dragDepth = 0;       // dragenter/leave fire per element; count them
+  var menuEl = null;
+  var promptEl = null;
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -472,6 +506,153 @@ window.__AUTOMATON_WEBUI__ = true;
     buildClearButton(app);
     buildActivityBar(app);
     buildAttachments(app);
+    buildNodeMenu();
+  }
+
+  // ---------- Tree context menu ----------
+  var menuNode = null;   // the node the open menu belongs to
+
+  function buildNodeMenu() {
+    menuEl = document.createElement("div");
+    menuEl.className = "webui-menu";
+    menuEl.hidden = true;
+    menuEl.innerHTML =
+      '<div class="head" id="webuiMenuHead"></div>' +
+      '<button type="button" id="webuiMenuNew">New chat</button>' +
+      '<button type="button" id="webuiMenuRename">Rename\u2026</button>' +
+      '<button type="button" class="danger" id="webuiMenuDelete">Delete\u2026</button>';
+    document.body.appendChild(menuEl);
+
+    menuEl.querySelector("#webuiMenuNew").addEventListener("click", function () {
+      var n = menuNode; hideMenu();
+      if (n) post({ type: "createChat", key: n.key });
+    });
+    menuEl.querySelector("#webuiMenuRename").addEventListener("click", function () {
+      var n = menuNode; hideMenu();
+      if (n) askText("Rename chat", n.label, function (name) {
+        post({ type: "renameChat", key: n.key, text: name });
+      });
+    });
+    menuEl.querySelector("#webuiMenuDelete").addEventListener("click", function () {
+      var n = menuNode; hideMenu();
+      if (!n) return;
+      // Confirmed here, not on the desktop - the same reasoning as Clear.
+      var what = n.messageCount
+        ? "\u201C" + n.label + "\u201D and its " + n.messageCount + " message" + (n.messageCount === 1 ? "" : "s")
+        : "\u201C" + n.label + "\u201D";
+      askConfirm("Delete chat", what + " will be deleted. This cannot be undone.", "Delete chat", function () {
+        post({ type: "deleteChat", key: n.key });
+      });
+    });
+
+    document.addEventListener("click", function (e) {
+      if (menuEl && !menuEl.hidden && !menuEl.contains(e.target)) hideMenu();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") hideMenu();
+    });
+    window.addEventListener("blur", hideMenu);
+  }
+
+  function hideMenu() { if (menuEl) { menuEl.hidden = true; menuNode = null; } }
+
+  function openNodeMenu(node, x, y) {
+    menuNode = { key: node.key, label: node.label, messageCount: 0 };
+    // Ask the master what applies before showing anything, so the menu never
+    // offers an action that would just fail.
+    post({ type: "describeNode", key: node.key });
+    menuEl.dataset.x = x;
+    menuEl.dataset.y = y;
+  }
+
+  function applyNodeActions(a) {
+    if (!menuEl || !menuNode || a.key !== menuNode.key) return;
+
+    menuNode.label = a.label || menuNode.label;
+    menuNode.messageCount = a.messageCount || 0;
+
+    menuEl.querySelector("#webuiMenuHead").textContent = menuNode.label;
+    menuEl.querySelector("#webuiMenuNew").disabled = !a.canCreateChat;
+    menuEl.querySelector("#webuiMenuRename").disabled = !a.canRename;
+    menuEl.querySelector("#webuiMenuDelete").disabled = !a.canDelete;
+
+    if (!a.canCreateChat && !a.canRename && !a.canDelete) { hideMenu(); return; }
+
+    menuEl.hidden = false;
+    // Placed after unhiding so the measured size is real, and kept on screen.
+    var x = parseInt(menuEl.dataset.x, 10) || 0;
+    var y = parseInt(menuEl.dataset.y, 10) || 0;
+    var r = menuEl.getBoundingClientRect();
+    menuEl.style.left = Math.max(4, Math.min(x, window.innerWidth  - r.width  - 6)) + "px";
+    menuEl.style.top  = Math.max(4, Math.min(y, window.innerHeight - r.height - 6)) + "px";
+  }
+
+  // ---------- Small dialogs ----------
+  function ensurePrompt() {
+    if (promptEl) return;
+    promptEl = document.createElement("div");
+    promptEl.className = "webui-veil";
+    promptEl.hidden = true;
+    promptEl.innerHTML =
+      '<div class="webui-dialog" role="dialog" aria-modal="true">' +
+        '<h2 id="webuiPromptTitle"></h2>' +
+        '<p id="webuiPromptBody"></p>' +
+        '<input id="webuiPromptInput" type="text" hidden>' +
+        '<div class="row">' +
+          '<button type="button" id="webuiPromptCancel">Cancel</button>' +
+          '<button type="button" class="danger" id="webuiPromptOk">OK</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(promptEl);
+    promptEl.addEventListener("click", function (e) { if (e.target === promptEl) closePrompt(); });
+  }
+
+  function closePrompt() { if (promptEl) promptEl.hidden = true; }
+
+  function openPrompt(title, body, okLabel, withInput, initial, onOk) {
+    ensurePrompt();
+    promptEl.querySelector("#webuiPromptTitle").textContent = title;
+    var bodyEl = promptEl.querySelector("#webuiPromptBody");
+    bodyEl.textContent = body || "";
+    bodyEl.hidden = !body;
+
+    var input = promptEl.querySelector("#webuiPromptInput");
+    input.hidden = !withInput;
+    input.value = initial || "";
+
+    var ok = promptEl.querySelector("#webuiPromptOk");
+    ok.textContent = okLabel;
+
+    // Replaced rather than added to, so a second open does not stack handlers.
+    var freshOk = ok.cloneNode(true);
+    ok.parentNode.replaceChild(freshOk, ok);
+    freshOk.addEventListener("click", function () {
+      var v = input.value;
+      closePrompt();
+      onOk(v);
+    });
+
+    var cancel = promptEl.querySelector("#webuiPromptCancel");
+    var freshCancel = cancel.cloneNode(true);
+    cancel.parentNode.replaceChild(freshCancel, cancel);
+    freshCancel.addEventListener("click", closePrompt);
+
+    promptEl.hidden = false;
+    if (withInput) {
+      input.focus();
+      input.select();
+      input.onkeydown = function (e) { if (e.key === "Enter") freshOk.click(); };
+    }
+  }
+
+  function askText(title, initial, onOk) {
+    openPrompt(title, "", "Rename", true, initial, function (v) {
+      if (v && v.trim()) onOk(v.trim());
+    });
+  }
+
+  function askConfirm(title, body, okLabel, onOk) {
+    openPrompt(title, body, okLabel, false, "", function () { onOk(); });
   }
 
   // ---------- Attachments ----------
@@ -923,6 +1104,27 @@ window.__AUTOMATON_WEBUI__ = true;
       row.appendChild(dot);
     }
 
+    row.addEventListener("contextmenu", function (e) {
+      e.preventDefault();
+      openNodeMenu(node, e.clientX, e.clientY);
+    });
+
+    // Long-press is the right-click of a touchscreen, and this is meant to be
+    // usable from a phone.
+    var pressTimer = null;
+    row.addEventListener("touchstart", function (e) {
+      var t = e.touches[0];
+      pressTimer = setTimeout(function () {
+        pressTimer = null;
+        openNodeMenu(node, t.clientX, t.clientY);
+      }, 500);
+    }, { passive: true });
+    ["touchend", "touchmove", "touchcancel"].forEach(function (ev) {
+      row.addEventListener(ev, function () {
+        if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+      }, { passive: true });
+    });
+
     row.addEventListener("click", function () {
       if (node.navigable) {
         post({ type: "selectNode", key: node.key });
@@ -1007,6 +1209,7 @@ window.__AUTOMATON_WEBUI__ = true;
       if (evt && evt.event === "ModelsUpdate") { applyModels(evt); return; }
       if (evt && evt.event === "ClearTarget") { applyClearTarget(evt); return; }
       if (evt && evt.event === "AttachmentsUpdate") { applyAttachments(evt.items); return; }
+      if (evt && evt.event === "NodeActions") { applyNodeActions(evt); return; }
 
       if (evt && evt.event === "GenerationStatus") {
         lastStatus = evt;

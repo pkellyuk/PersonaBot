@@ -202,6 +202,39 @@ public sealed class WebUiHub : IAsyncDisposable
                 await _bridge.ClearAttachmentsAsync();
                 break;
 
+            case "describeNode":
+            {
+                // Answers the right-click: the browser builds its menu from what
+                // the master says applies, so it never offers an action that
+                // would simply fail.
+                var actions = _bridge.DescribeNodeActions(key ?? string.Empty);
+                await connection.SendAsync(
+                    JsonSerializer.Serialize(new
+                    {
+                        @event = "NodeActions",
+                        key,
+                        label = actions.Label,
+                        canCreateChat = actions.CanCreateChat,
+                        canRename = actions.CanRename,
+                        canDelete = actions.CanDelete,
+                        messageCount = actions.MessageCount,
+                    }),
+                    cancellationToken);
+                break;
+            }
+
+            case "createChat":
+                await ReportActionAsync(connection, await _bridge.CreateChatAsync(key ?? string.Empty), cancellationToken);
+                break;
+
+            case "renameChat":
+                await ReportActionAsync(connection, await _bridge.RenameChatAsync(key ?? string.Empty, text ?? string.Empty), cancellationToken);
+                break;
+
+            case "deleteChat":
+                await ReportActionAsync(connection, await _bridge.DeleteChatAsync(key ?? string.Empty), cancellationToken);
+                break;
+
             case "describeClear":
             {
                 // The browser asks what a Clear would destroy so it can name the
@@ -268,6 +301,30 @@ public sealed class WebUiHub : IAsyncDisposable
 
     private void OnStatusChanged(object? sender, EventArgs e) =>
         Broadcast(_bridge.BuildStatusJson, "status");
+
+    /// <summary>
+    /// Tells the browser when an action did not work. Success needs no message:
+    /// the tree refresh that follows is the confirmation.
+    /// </summary>
+    private static async Task ReportActionAsync(
+        Connection connection,
+        WebUiActionResult result,
+        CancellationToken cancellationToken)
+    {
+        if (result.Ok)
+        {
+            return;
+        }
+
+        await connection.SendAsync(
+            JsonSerializer.Serialize(new
+            {
+                @event = "GenerationStatus",
+                isBusy = false,
+                statusText = result.Error ?? "That did not work.",
+            }),
+            cancellationToken);
+    }
 
     private void OnAttachmentsChanged(object? sender, EventArgs e) =>
         Broadcast(_bridge.BuildAttachmentsJson, "attachments");

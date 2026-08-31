@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,12 +34,20 @@ public static class WebUiEndpoints
     /// <param name="app">The master's application builder.</param>
     /// <param name="sessions">Issues and validates browser sessions.</param>
     /// <param name="hub">Fans the master's conversation out to connected browsers.</param>
+    /// <summary>
+    /// Ceiling on an uploaded attachment, matching the preparer's own limit.
+    /// Checked before the body is read so an oversized upload is refused rather
+    /// than buffered.
+    /// </summary>
+    private const long MaxUploadBytes = 32L * 1024 * 1024;
+
     public static void Map(IApplicationBuilder app, WebUiSessionService sessions, WebUiHub hub)
     {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(sessions);
         ArgumentNullException.ThrowIfNull(hub);
 
+        app.Map("/webui/attach", branch => branch.Run(context => HandleAttachAsync(context, sessions, hub)));
         app.Map("/webui/pair", branch => branch.Run(context => HandlePairAsync(context, sessions)));
         app.Map("/webui/wait", branch => branch.Run(context => HandleWaitAsync(context, sessions)));
         app.Map("/webui/signout", branch => branch.Run(HandleSignOutAsync));
@@ -147,6 +156,77 @@ public static class WebUiEndpoints
         // separate action taken at the desktop.
         context.Response.Cookies.Delete(CookieName);
         await WriteJsonAsync(context, new { status = "signedOut" });
+    }
+
+    /// <summary>
+    /// Receives one uploaded file and stages it against the current chat.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately HTTP rather than the WebSocket: the socket's inbound frames
+    /// are small by design, and a 32 MB attachment would have to be chunked and
+    /// base64-inflated to travel that way. A plain body streams as-is.
+    /// </remarks>
+    private static async Task HandleAttachAsync(HttpContext context, WebUiSessionService sessions, WebUiHub hub)
+    {
+        if (!IsAuthenticated(context, sessions))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        if (!HttpMethods.IsPost(context.Request.Method))
+        {
+            context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+            return;
+        }
+
+        // Refuse on the declared length before reading anything.
+        if (context.Request.ContentLength is > MaxUploadBytes)
+        {
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            await WriteJsonAsync(context, new
+            {
+                accepted = false,
+                error = $"That file is over the {MaxUploadBytes / (1024 * 1024)} MB attachment limit.",
+            });
+            return;
+        }
+
+        var fileName = context.Request.Query["name"].ToString();
+
+        byte[] bytes;
+        try
+        {
+            using var buffer = new MemoryStream();
+            // A missing or lying Content-Length must not become unbounded memory,
+            // so the copy is capped and one byte over the limit is a refusal.
+            await context.Request.Body.CopyToAsync(buffer, context.RequestAborted);
+            if (buffer.Length > MaxUploadBytes)
+            {
+                context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                await WriteJsonAsync(context, new
+                {
+                    accepted = false,
+                    error = $"That file is over the {MaxUploadBytes / (1024 * 1024)} MB attachment limit.",
+                });
+                return;
+            }
+
+            bytes = buffer.ToArray();
+        }
+        catch (OperationCanceledException)
+        {
+            // The browser navigated away or cancelled mid-upload.
+            return;
+        }
+
+        var result = await hub.AttachAsync(fileName, bytes);
+
+        context.Response.StatusCode = result.Accepted
+            ? StatusCodes.Status200OK
+            : StatusCodes.Status400BadRequest;
+
+        await WriteJsonAsync(context, new { accepted = result.Accepted, error = result.Error });
     }
 
     private static async Task HandleSocketAsync(HttpContext context, WebUiSessionService sessions, WebUiHub hub)

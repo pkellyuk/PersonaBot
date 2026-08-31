@@ -235,6 +235,53 @@ window.__AUTOMATON_WEBUI__ = true;
     color: var(--text-faint);
   }
 
+  /* Staged attachments, shown above the composer the way the desktop shows
+     them: chips you can remove before sending. */
+  .webui-attach-bar {
+    flex: 0 0 auto;
+    display: flex; flex-wrap: wrap; gap: 6px;
+    padding: 8px 20px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-elev);
+  }
+  .webui-attach-bar[hidden] { display: none !important; }
+  .webui-chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    max-width: 260px;
+    padding: 4px 6px 4px 9px;
+    border: 1px solid var(--line); border-radius: 999px;
+    background: var(--bg-elev-2);
+    font-size: 12px; color: var(--text-dim);
+  }
+  .webui-chip.bad { border-color: var(--err); color: var(--err); }
+  .webui-chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .webui-chip .sz { color: var(--text-faint); font-size: 11px; flex: 0 0 auto; }
+  .webui-chip .x {
+    flex: 0 0 auto; cursor: pointer; border: 0; background: transparent;
+    color: var(--text-faint); font: inherit; font-size: 14px; line-height: 1;
+    padding: 0 2px; border-radius: 50%;
+  }
+  .webui-chip .x:hover { color: var(--text); }
+
+  .webui-clip {
+    flex: 0 0 auto;
+    background: transparent; border: 0; cursor: pointer;
+    color: var(--text-faint); font-size: 17px; line-height: 1;
+    padding: 6px 8px; border-radius: 8px;
+  }
+  .webui-clip:hover { color: var(--text); background: var(--bg-elev-2); }
+
+  /* Whole-window drop target, so a file can be dropped anywhere over the chat. */
+  .webui-drop {
+    position: fixed; inset: 0; z-index: 70;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0,0,0,.45);
+    border: 2px dashed var(--accent);
+    color: #fff; font-size: 15px; font-weight: 550;
+    pointer-events: none;
+  }
+  .webui-drop[hidden] { display: none !important; }
+
   .webui-theme {
     background: var(--bg-elev-2);
     color: var(--text-dim);
@@ -368,6 +415,10 @@ window.__AUTOMATON_WEBUI__ = true;
   var busySince = 0;       // ms timestamp the current turn started
   var tickHandle = null;
   var lastTool = null;     // {current, count} parsed from the transcript
+  var attachBar = null;
+  var dropVeil = null;
+  var fileInput = null;
+  var dragDepth = 0;       // dragenter/leave fire per element; count them
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -420,6 +471,147 @@ window.__AUTOMATON_WEBUI__ = true;
     buildThemeToggle(app);
     buildClearButton(app);
     buildActivityBar(app);
+    buildAttachments(app);
+  }
+
+  // ---------- Attachments ----------
+  function buildAttachments(app) {
+    attachBar = document.createElement("div");
+    attachBar.className = "webui-attach-bar";
+    attachBar.hidden = true;
+    var composer = app.querySelector(".composer");
+    if (composer && composer.parentNode) composer.parentNode.insertBefore(attachBar, composer);
+
+    // Hidden input driven by the paperclip; the native picker is the only way a
+    // browser can read a local file.
+    fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.multiple = true;
+    fileInput.style.display = "none";
+    fileInput.addEventListener("change", function () {
+      uploadAll(fileInput.files);
+      fileInput.value = "";       // so re-picking the same file fires again
+    });
+    document.body.appendChild(fileInput);
+
+    var clip = document.createElement("button");
+    clip.className = "webui-clip";
+    clip.type = "button";
+    clip.title = "Attach files";
+    clip.setAttribute("aria-label", "Attach files");
+    clip.textContent = "\uD83D\uDCCE";
+    clip.addEventListener("click", function () { fileInput.click(); });
+    var inner = app.querySelector(".composer-inner");
+    if (inner) inner.insertBefore(clip, inner.firstChild);
+
+    dropVeil = document.createElement("div");
+    dropVeil.className = "webui-drop";
+    dropVeil.hidden = true;
+    dropVeil.textContent = "Drop files to attach";
+    document.body.appendChild(dropVeil);
+
+    // Drag events fire for every element entered, so depth is counted rather
+    // than toggled - otherwise moving over a child hides the overlay.
+    window.addEventListener("dragenter", function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); dragDepth++; dropVeil.hidden = false;
+    });
+    window.addEventListener("dragover", function (e) { if (hasFiles(e)) e.preventDefault(); });
+    window.addEventListener("dragleave", function (e) {
+      if (!hasFiles(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (!dragDepth) dropVeil.hidden = true;
+    });
+    window.addEventListener("drop", function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); dragDepth = 0; dropVeil.hidden = true;
+      uploadAll(e.dataTransfer.files);
+    });
+
+    // Pasted screenshots arrive as files with no name of their own.
+    document.addEventListener("paste", function (e) {
+      if (!e.clipboardData || !e.clipboardData.files || !e.clipboardData.files.length) return;
+      e.preventDefault();
+      uploadAll(e.clipboardData.files);
+    });
+  }
+
+  function hasFiles(e) {
+    var dt = e.dataTransfer;
+    if (!dt) return false;
+    if (dt.types) {
+      for (var i = 0; i < dt.types.length; i++) if (dt.types[i] === "Files") return true;
+    }
+    return false;
+  }
+
+  function uploadAll(files) {
+    if (!files || !files.length) return;
+    for (var i = 0; i < files.length; i++) upload(files[i]);
+  }
+
+  function upload(file) {
+    setStatus("Attaching " + file.name + "\u2026", true);
+
+    // Sent as a plain body over HTTP rather than through the socket: the socket
+    // takes small frames, and a large file would have to be chunked and
+    // base64-inflated to fit.
+    fetch(basePath() + "/webui/attach?name=" + encodeURIComponent(file.name || "attachment"), {
+      method: "POST",
+      body: file
+    }).then(function (r) {
+      return r.json().catch(function () { return { accepted: r.ok }; });
+    }).then(function (res) {
+      if (res && res.accepted) {
+        setStatus("Attached " + file.name, false);
+      } else {
+        setStatus((res && res.error) || ("Could not attach " + file.name), false);
+      }
+    }).catch(function () {
+      setStatus("Could not attach " + file.name + " \u2014 upload failed", false);
+    });
+  }
+
+  function formatSize(n) {
+    if (!n && n !== 0) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return Math.round(n / 1024) + " KB";
+    return (n / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function applyAttachments(items) {
+    if (!attachBar) return;
+    items = items || [];
+    attachBar.textContent = "";
+    attachBar.hidden = !items.length;
+
+    items.forEach(function (it) {
+      var chip = document.createElement("span");
+      chip.className = "webui-chip" + (it.error ? " bad" : "");
+      chip.title = it.error ? (it.name + " \u2014 " + it.error) : it.name;
+
+      var nm = document.createElement("span");
+      nm.className = "nm";
+      nm.textContent = it.name;
+      chip.appendChild(nm);
+
+      var sz = document.createElement("span");
+      sz.className = "sz";
+      sz.textContent = it.error ? "!" : formatSize(it.size);
+      chip.appendChild(sz);
+
+      var x = document.createElement("button");
+      x.className = "x";
+      x.type = "button";
+      x.setAttribute("aria-label", "Remove " + it.name);
+      x.textContent = "\u00D7";
+      x.addEventListener("click", function () {
+        post({ type: "removeAttachment", key: it.id });
+      });
+      chip.appendChild(x);
+
+      attachBar.appendChild(chip);
+    });
   }
 
   // ---------- Activity bar ----------
@@ -814,6 +1006,7 @@ window.__AUTOMATON_WEBUI__ = true;
       if (evt && evt.event === "TreeUpdate") { applyTree(evt.nodes); return; }
       if (evt && evt.event === "ModelsUpdate") { applyModels(evt); return; }
       if (evt && evt.event === "ClearTarget") { applyClearTarget(evt); return; }
+      if (evt && evt.event === "AttachmentsUpdate") { applyAttachments(evt.items); return; }
 
       if (evt && evt.event === "GenerationStatus") {
         lastStatus = evt;

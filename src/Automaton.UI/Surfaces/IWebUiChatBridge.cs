@@ -98,6 +98,28 @@ public interface IWebUiChatBridge
     void Stop();
 
     /// <summary>
+    /// The files staged to go with the next message, as an
+    /// <c>AttachmentsUpdate</c> payload.
+    /// </summary>
+    string BuildAttachmentsJson();
+
+    /// <summary>Raised when a file is staged, removed, or the staging is cleared.</summary>
+    event EventHandler? AttachmentsChanged;
+
+    /// <summary>
+    /// Stages a file uploaded from a browser against the current chat. The bytes
+    /// are validated and prepared by the same code the desktop uses, so an
+    /// oversized or unreadable file is reported the same way.
+    /// </summary>
+    Task<WebUiAttachResult> AttachAsync(string fileName, byte[] bytes);
+
+    /// <summary>Unstages one file by its id.</summary>
+    Task RemoveAttachmentAsync(string id);
+
+    /// <summary>Unstages everything.</summary>
+    Task ClearAttachmentsAsync();
+
+    /// <summary>
     /// What clearing the current chat would destroy, so the browser can name it
     /// in its own confirmation rather than raising one on the desktop.
     /// </summary>
@@ -108,6 +130,16 @@ public interface IWebUiChatBridge
     /// raises no prompt of its own.
     /// </summary>
     Task ClearChatAsync();
+}
+
+/// <summary>The outcome of staging a file uploaded from a browser.</summary>
+/// <param name="Accepted">True when the file was staged, even with a warning.</param>
+/// <param name="Error">Why it was refused, phrased for the person who chose it.</param>
+public readonly record struct WebUiAttachResult(bool Accepted, string? Error)
+{
+    public static WebUiAttachResult Ok() => new(true, null);
+
+    public static WebUiAttachResult Rejected(string error) => new(false, error);
 }
 
 /// <summary>What a Clear would destroy, for the browser's confirmation.</summary>

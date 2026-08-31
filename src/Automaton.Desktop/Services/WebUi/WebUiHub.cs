@@ -64,6 +64,7 @@ public sealed class WebUiHub : IAsyncDisposable
             // Last, so a browser joining mid-reply shows the master working
             // rather than idle. Sent after the transcript because applying one
             // resets the Shell's status line.
+            await connection.SendAsync(_bridge.BuildAttachmentsJson(), cancellationToken);
             await connection.SendAsync(_bridge.BuildStatusJson(), cancellationToken);
             await PumpInboundAsync(connection, cancellationToken);
         }
@@ -189,6 +190,18 @@ public sealed class WebUiHub : IAsyncDisposable
                 await connection.SendAsync(_bridge.BuildStatusJson(), cancellationToken);
                 break;
 
+            case "requestAttachments":
+                await connection.SendAsync(_bridge.BuildAttachmentsJson(), cancellationToken);
+                break;
+
+            case "removeAttachment":
+                await _bridge.RemoveAttachmentAsync(key ?? string.Empty);
+                break;
+
+            case "clearAttachments":
+                await _bridge.ClearAttachmentsAsync();
+                break;
+
             case "describeClear":
             {
                 // The browser asks what a Clear would destroy so it can name the
@@ -240,6 +253,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.TreeChanged += OnTreeChanged;
             _bridge.ModelsChanged += OnModelsChanged;
             _bridge.StatusChanged += OnStatusChanged;
+            _bridge.AttachmentsChanged += OnAttachmentsChanged;
         }
     }
 
@@ -254,6 +268,16 @@ public sealed class WebUiHub : IAsyncDisposable
 
     private void OnStatusChanged(object? sender, EventArgs e) =>
         Broadcast(_bridge.BuildStatusJson, "status");
+
+    private void OnAttachmentsChanged(object? sender, EventArgs e) =>
+        Broadcast(_bridge.BuildAttachmentsJson, "attachments");
+
+    /// <summary>
+    /// Stages an uploaded file and tells every browser, so a second one watching
+    /// the same master sees what was attached.
+    /// </summary>
+    public async Task<WebUiAttachResult> AttachAsync(string fileName, byte[] bytes) =>
+        await _bridge.AttachAsync(fileName, bytes);
 
     /// <summary>
     /// Builds one payload and writes it to every browser - they all watch the
@@ -306,6 +330,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.TreeChanged -= OnTreeChanged;
             _bridge.ModelsChanged -= OnModelsChanged;
             _bridge.StatusChanged -= OnStatusChanged;
+            _bridge.AttachmentsChanged -= OnAttachmentsChanged;
         }
 
         foreach (var connection in _connections.Values)

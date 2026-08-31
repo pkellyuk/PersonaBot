@@ -217,6 +217,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         await ReceiveTextAsync(socket);   // tree
         await ReceiveTextAsync(socket);   // models
         var transcript = await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);   // attachments
         await ReceiveTextAsync(socket);   // status
 
         // A browser joining mid-conversation must not be left staring at a blank
@@ -278,6 +279,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         Assert.Contains("TreeUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("ModelsUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("TranscriptReset", await ReceiveTextAsync(socket));
+        Assert.Contains("AttachmentsUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("GenerationStatus", await ReceiveTextAsync(socket));
     }
 
@@ -452,6 +454,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         await ReceiveTextAsync(socket);   // tree
         await ReceiveTextAsync(socket);   // models
         await ReceiveTextAsync(socket);   // transcript
+        await ReceiveTextAsync(socket);   // attachments
 
         // Status comes last, and it matters that it does: applying a transcript
         // resets the Shell's status line, so a browser joining mid-reply would
@@ -491,13 +494,125 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         Assert.Contains("GenerationStatus", await ReceiveTextAsync(socket));
     }
 
-    /// <summary>Consumes the tree, model, transcript and status frames sent on connect.</summary>
+    [Fact]
+    public async Task Attach_StagesTheUploadedBytes()
+    {
+        using var client = CreateClient();
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/webui/attach?name=report.pdf")
+        {
+            Content = new ByteArrayContent([1, 2, 3, 4, 5]),
+        };
+        request.Headers.Add("Cookie", $"automaton_webui={token}");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var staged = Assert.Single(_bridge.Attached);
+        Assert.Equal("report.pdf", staged.Name);
+        Assert.Equal(5, staged.Size);
+    }
+
+    [Fact]
+    public async Task Attach_IsRefused_WhenUnauthenticated()
+    {
+        using var client = CreateClient();
+
+        var response = await client.PostAsync("/webui/attach?name=x.png", new ByteArrayContent([1]));
+
+        // An upload endpoint that took bytes from anyone would be a way to spend
+        // the master's memory without ever signing in.
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(_bridge.Attached);
+    }
+
+    [Fact]
+    public async Task Attach_RefusesSomethingLargerThanTheLimit()
+    {
+        using var client = CreateClient();
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        var oversized = new ByteArrayContent(new byte[8]);
+        oversized.Headers.ContentLength = 33L * 1024 * 1024;   // over the 32 MB cap
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/webui/attach?name=huge.bin") { Content = oversized };
+        request.Headers.Add("Cookie", $"automaton_webui={token}");
+
+        var response = await client.SendAsync(request);
+
+        // Refused on the declared length, before the body is read.
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Empty(_bridge.Attached);
+    }
+
+    [Fact]
+    public async Task Attach_ReportsWhyAnUploadWasRefused()
+    {
+        _bridge.RefuseAttachWith = "No chat is open. Pick one from the list first.";
+        using var client = CreateClient();
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/webui/attach?name=x.png")
+        {
+            Content = new ByteArrayContent([1, 2, 3]),
+        };
+        request.Headers.Add("Cookie", $"automaton_webui={token}");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("No chat is open", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Attach_RejectsAGetRequest()
+    {
+        using var client = CreateClient();
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/webui/attach?name=x.png");
+        request.Headers.Add("Cookie", $"automaton_webui={token}");
+
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Socket_SendsStagedAttachmentsOnConnect()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);   // tree
+        await ReceiveTextAsync(socket);   // models
+        await ReceiveTextAsync(socket);   // transcript
+
+        Assert.Contains("AttachmentsUpdate", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Socket_RoutesAttachmentRemoval()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"removeAttachment","key":"a1"}""");
+        await WaitUntilAsync(() => _bridge.RemovedAttachments.Count == 1);
+        Assert.Equal("a1", _bridge.RemovedAttachments.Single());
+
+        await SendTextAsync(socket, """{"type":"clearAttachments"}""");
+        await WaitUntilAsync(() => _bridge.ClearAttachmentsCount == 1);
+    }
+
+    /// <summary>Consumes the frames sent on connect: tree, models, transcript, attachments, status.</summary>
     private static async Task DrainOpeningFramesAsync(System.Net.WebSockets.WebSocket socket)
     {
-        await ReceiveTextAsync(socket);
-        await ReceiveTextAsync(socket);
-        await ReceiveTextAsync(socket);
-        await ReceiveTextAsync(socket);
+        for (int i = 0; i < 5; i++)
+        {
+            await ReceiveTextAsync(socket);
+        }
     }
 
     private async Task<System.Net.WebSockets.WebSocket> ConnectAsync(string token)
@@ -554,6 +669,14 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public event EventHandler? TreeChanged;
         public event EventHandler? ModelsChanged;
         public event EventHandler? StatusChanged;
+        public event EventHandler? AttachmentsChanged;
+
+        public List<(string Name, int Size)> Attached { get; } = [];
+        public List<string> RemovedAttachments { get; } = [];
+        public int ClearAttachmentsCount { get; private set; }
+
+        /// <summary>Set to refuse the next upload, as a master with no chat open would.</summary>
+        public string? RefuseAttachWith { get; set; }
 
         /// <summary>Stands in for a turn being in flight.</summary>
         public bool Busy { get; set; }
@@ -596,6 +719,32 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
 
         public void Stop() { }
 
+        public string BuildAttachmentsJson() =>
+            """{"event":"AttachmentsUpdate","items":[{"id":"a1","name":"notes.pdf","kind":"staged","size":2048,"error":null}]}""";
+
+        public Task<WebUiAttachResult> AttachAsync(string fileName, byte[] bytes)
+        {
+            if (RefuseAttachWith is not null)
+            {
+                return Task.FromResult(WebUiAttachResult.Rejected(RefuseAttachWith));
+            }
+
+            Attached.Add((fileName, bytes.Length));
+            return Task.FromResult(WebUiAttachResult.Ok());
+        }
+
+        public Task RemoveAttachmentAsync(string id)
+        {
+            RemovedAttachments.Add(id);
+            return Task.CompletedTask;
+        }
+
+        public Task ClearAttachmentsAsync()
+        {
+            ClearAttachmentsCount++;
+            return Task.CompletedTask;
+        }
+
         public WebUiClearTarget DescribeClearTarget() =>
             NothingToClear
                 ? new WebUiClearTarget(false, string.Empty, 0)
@@ -614,6 +763,8 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public void RaiseModelsChanged() => ModelsChanged?.Invoke(this, EventArgs.Empty);
 
         public void RaiseStatusChanged() => StatusChanged?.Invoke(this, EventArgs.Empty);
+
+        public void RaiseAttachmentsChanged() => AttachmentsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private sealed class InMemoryStore : IWebUiSessionStore

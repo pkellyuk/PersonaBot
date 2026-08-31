@@ -61,6 +61,7 @@ public partial class MainWindowViewModel : IWebUiChatBridge
         StartWebUiTreeWatch();
         StartWebUiModelWatch();
         StartWebUiStatusWatch();
+        StartWebUiAttachmentWatch();
         AutomatonDebug.Log("[WebUi] chat mirror started");
     }
 

@@ -380,6 +380,46 @@ public partial class MainWindowViewModel : IWebUiChatBridge
     }
 
     /// <inheritdoc />
+    public WebUiClearTarget DescribeClearTarget()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            return Dispatcher.UIThread.Invoke(DescribeClearTarget);
+        }
+
+        var session = _currentChatSession;
+        if (session is null || session.IsReadOnly)
+        {
+            return new WebUiClearTarget(false, string.Empty, 0);
+        }
+
+        return new WebUiClearTarget(
+            true,
+            ActiveThreadName ?? "this chat",
+            session.Context?.Messages?.Count ?? session.Messages.Count);
+    }
+
+    /// <inheritdoc />
+    public async Task ClearChatAsync()
+    {
+        await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            var session = _currentChatSession;
+            if (session is null || session.IsReadOnly)
+            {
+                AutomatonDebug.LogWarning("[WebUi] clear ignored - no writable chat is open");
+                return;
+            }
+
+            AutomatonDebug.Log($"[WebUi] browser cleared chat '{ActiveThreadName}'");
+
+            // The browser has already asked; going through ClearConversation()
+            // would raise a second prompt on the desktop.
+            await ClearConversationConfirmedAsync(session);
+        });
+    }
+
+    /// <inheritdoc />
     public void Stop()
     {
         Dispatcher.UIThread.Post(() =>

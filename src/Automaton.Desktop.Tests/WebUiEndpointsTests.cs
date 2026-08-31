@@ -392,6 +392,56 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         Assert.Contains("ModelsUpdate", await ReceiveTextAsync(socket));
     }
 
+    [Fact]
+    public async Task Socket_DescribesWhatAClearWouldDestroy()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"describeClear"}""");
+
+        // The browser names the chat and its size in its own prompt, so the
+        // desktop never has to raise one for someone standing elsewhere.
+        var reply = await ReceiveTextAsync(socket);
+        Assert.Contains("ClearTarget", reply);
+        Assert.Contains("Develop", reply);
+        Assert.Contains("12", reply);
+        Assert.Equal(0, _bridge.ClearCount);
+    }
+
+    [Fact]
+    public async Task Socket_ReportsWhenThereIsNothingToClear()
+    {
+        _bridge.NothingToClear = true;
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"describeClear"}""");
+
+        Assert.Contains("\"canClear\":false", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Socket_ClearsOnlyWhenAsked()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        // Describing must never clear - it is the question, not the answer.
+        await SendTextAsync(socket, """{"type":"describeClear"}""");
+        await ReceiveTextAsync(socket);
+        Assert.Equal(0, _bridge.ClearCount);
+
+        await SendTextAsync(socket, """{"type":"clearChat"}""");
+        await WaitUntilAsync(() => _bridge.ClearCount == 1);
+    }
+
     /// <summary>Consumes the tree, model and transcript frames sent on connect.</summary>
     private static async Task DrainOpeningFramesAsync(System.Net.WebSockets.WebSocket socket)
     {
@@ -442,6 +492,10 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public List<string> Sent { get; } = [];
         public List<string> Selected { get; } = [];
         public List<string> SelectedModels { get; } = [];
+        public int ClearCount { get; private set; }
+
+        /// <summary>Stands in for "no chat open", where Clear must be refused.</summary>
+        public bool NothingToClear { get; set; }
 
         /// <summary>Set to refuse the next send, as a master with no chat open would.</summary>
         public string? RefuseSendWith { get; set; }
@@ -482,6 +536,17 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         }
 
         public void Stop() { }
+
+        public WebUiClearTarget DescribeClearTarget() =>
+            NothingToClear
+                ? new WebUiClearTarget(false, string.Empty, 0)
+                : new WebUiClearTarget(true, "Develop", 12);
+
+        public Task ClearChatAsync()
+        {
+            ClearCount++;
+            return Task.CompletedTask;
+        }
 
         public void RaiseChanged() => TranscriptChanged?.Invoke(this, EventArgs.Empty);
 

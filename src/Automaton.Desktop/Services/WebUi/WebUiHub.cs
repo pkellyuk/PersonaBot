@@ -180,6 +180,28 @@ public sealed class WebUiHub : IAsyncDisposable
                 await connection.SendAsync(_bridge.BuildModelsJson(), cancellationToken);
                 break;
 
+            case "describeClear":
+            {
+                // The browser asks what a Clear would destroy so it can name the
+                // chat in its own confirmation, rather than the desktop raising
+                // a prompt nobody is standing in front of.
+                var target = _bridge.DescribeClearTarget();
+                await connection.SendAsync(
+                    JsonSerializer.Serialize(new
+                    {
+                        @event = "ClearTarget",
+                        canClear = target.CanClear,
+                        chatName = target.ChatName,
+                        messageCount = target.MessageCount,
+                    }),
+                    cancellationToken);
+                break;
+            }
+
+            case "clearChat":
+                await _bridge.ClearChatAsync();
+                break;
+
             case "requestTree":
                 await connection.SendAsync(_bridge.BuildTreeJson(), cancellationToken);
                 break;

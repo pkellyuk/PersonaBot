@@ -878,6 +878,21 @@ public partial class MainWindowViewModel
             return;
         }
 
+        await ClearConversationConfirmedAsync(session);
+    }
+
+    /// <summary>
+    /// Clears <paramref name="session"/> with the confirmation already given.
+    /// </summary>
+    /// <remarks>
+    /// Split out from <see cref="ClearConversation"/> so a caller that has
+    /// already asked - the WebUI, which asks in the browser - does not raise a
+    /// second prompt on the desktop. Someone clearing a chat from their phone
+    /// must not need to walk to the desktop to confirm it, and a dialog opening
+    /// on an unattended machine is worse than useless.
+    /// </remarks>
+    internal async Task ClearConversationConfirmedAsync(ChatSessionState session)
+    {
         if (_serviceProvider != null)
         {
             try

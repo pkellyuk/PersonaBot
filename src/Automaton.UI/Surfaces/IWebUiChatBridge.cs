@@ -85,7 +85,25 @@ public interface IWebUiChatBridge
 
     /// <summary>Cancels generation in progress, as the desktop Stop button would.</summary>
     void Stop();
+
+    /// <summary>
+    /// What clearing the current chat would destroy, so the browser can name it
+    /// in its own confirmation rather than raising one on the desktop.
+    /// </summary>
+    WebUiClearTarget DescribeClearTarget();
+
+    /// <summary>
+    /// Empties the current chat. The caller must have confirmed already - this
+    /// raises no prompt of its own.
+    /// </summary>
+    Task ClearChatAsync();
 }
+
+/// <summary>What a Clear would destroy, for the browser's confirmation.</summary>
+/// <param name="CanClear">False when there is no chat open to clear.</param>
+/// <param name="ChatName">The chat's name, so the prompt names what is at stake.</param>
+/// <param name="MessageCount">How many messages would go.</param>
+public readonly record struct WebUiClearTarget(bool CanClear, string ChatName, int MessageCount);
 
 /// <summary>The outcome of a message sent from a browser.</summary>
 /// <param name="Accepted">True when the message reached the composer.</param>

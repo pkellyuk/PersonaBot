@@ -157,6 +157,31 @@ public static class WebUiShell
   .webui-model:hover:enabled { color: var(--text); }
   .webui-model:disabled { opacity: .5; cursor: not-allowed; }
   .webui-model[hidden] { display: none !important; }
+
+  /* Clear confirmation. Deliberately a real dialog, not a window.confirm():
+     the desktop names the chat and its size before emptying it, and a browser
+     should be no more casual about it. */
+  .webui-veil {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(0,0,0,.62);
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  .webui-veil[hidden] { display: none !important; }
+  .webui-dialog {
+    width: 100%; max-width: 420px;
+    background: var(--bg-elev); border: 1px solid var(--line);
+    border-radius: 12px; padding: 22px;
+  }
+  .webui-dialog h2 { margin: 0 0 8px; font-size: 17px; font-weight: 650; color: var(--text); }
+  .webui-dialog p { margin: 0 0 8px; color: var(--text-dim); font-size: 13.5px; }
+  .webui-dialog .warn { color: var(--text-faint); font-size: 12.5px; }
+  .webui-dialog .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+  .webui-dialog button {
+    font: inherit; font-size: 13px; padding: 8px 16px;
+    border-radius: 8px; border: 1px solid var(--line); cursor: pointer;
+    background: var(--bg-elev-2); color: var(--text-dim);
+  }
+  .webui-dialog button.danger { background: var(--err); border-color: var(--err); color: #fff; }
   .webui-burger {
     display: none;
     background: transparent; border: 1px solid var(--line); color: var(--text-dim);
@@ -182,6 +207,7 @@ public static class WebUiShell
   var treeEl = null;
   var shellEl = null;
   var modelEl = null;
+  var veilEl = null;
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -231,6 +257,66 @@ public static class WebUiShell
     if (empty) empty.textContent = "Pick a chat on the left to get started.";
 
     buildModelPicker(app);
+    buildClearButton(app);
+  }
+
+  // ---------- Clear ----------
+  function buildClearButton(app) {
+    // The Shell's "Reset" only re-drew the page from the master, which in a
+    // browser is indistinguishable from doing nothing. Make it the desktop's
+    // Clear instead: empty this chat, having asked first.
+    var btn = app.querySelector("#resetBtn");
+    if (!btn) return;
+    btn.textContent = "Clear";
+    btn.title = "Empty this chat";
+
+    var clone = btn.cloneNode(true);          // drops the Shell's own handler
+    btn.parentNode.replaceChild(clone, btn);
+    clone.addEventListener("click", function () {
+      post({ type: "describeClear" });        // answered by a ClearTarget event
+    });
+
+    veilEl = document.createElement("div");
+    veilEl.className = "webui-veil";
+    veilEl.hidden = true;
+    veilEl.innerHTML =
+      '<div class="webui-dialog" role="dialog" aria-modal="true" aria-labelledby="webuiClearTitle">' +
+        '<h2 id="webuiClearTitle">Clear chat</h2>' +
+        '<p id="webuiClearWhat"></p>' +
+        '<p class="warn">This empties the whole chat. It is not the button that clears the composer.</p>' +
+        '<div class="row">' +
+          '<button type="button" id="webuiClearCancel">Cancel</button>' +
+          '<button type="button" class="danger" id="webuiClearGo">Clear chat</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(veilEl);
+
+    veilEl.querySelector("#webuiClearCancel").addEventListener("click", hideClear);
+    veilEl.querySelector("#webuiClearGo").addEventListener("click", function () {
+      hideClear();
+      post({ type: "clearChat" });
+    });
+    veilEl.addEventListener("click", function (e) {
+      if (e.target === veilEl) hideClear();   // click-away cancels
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && veilEl && !veilEl.hidden) hideClear();
+    });
+  }
+
+  function hideClear() { if (veilEl) veilEl.hidden = true; }
+
+  function applyClearTarget(t) {
+    if (!veilEl) return;
+    if (!t || !t.canClear) {
+      setStatus("No chat is open to clear.", false);
+      return;
+    }
+    var n = t.messageCount;
+    veilEl.querySelector("#webuiClearWhat").textContent =
+      "\u201C" + (t.chatName || "this chat") + "\u201D will lose " +
+      n + (n === 1 ? " message." : " messages.");
+    veilEl.hidden = false;
   }
 
   // ---------- Model picker ----------
@@ -404,6 +490,7 @@ public static class WebUiShell
       // as unknown events.
       if (evt && evt.event === "TreeUpdate") { applyTree(evt.nodes); return; }
       if (evt && evt.event === "ModelsUpdate") { applyModels(evt); return; }
+      if (evt && evt.event === "ClearTarget") { applyClearTarget(evt); return; }
 
       try { window.automaton.applyEvent(evt); } catch (err) {}
     };
@@ -443,6 +530,8 @@ public static class WebUiShell
     }
   };
   window.automatonStop = function () { post({ type: "stopGeneration" }); };
+  // The Shell still calls this from its own paths; re-sync rather than blank,
+  // so a browser never ends up showing less than the master has.
   window.automatonReset = function () { post({ type: "requestTranscript" }); };
 
   window.addEventListener("beforeunload", function () {

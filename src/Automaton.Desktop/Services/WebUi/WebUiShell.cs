@@ -326,6 +326,7 @@ window.__AUTOMATON_WEBUI__ = true;
   var modelEl = null;
   var veilEl = null;
   var themeEl = null;
+  var lastStatus = null;   // the master's last reported GenerationStatus
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -672,7 +673,18 @@ window.__AUTOMATON_WEBUI__ = true;
       if (evt && evt.event === "ModelsUpdate") { applyModels(evt); return; }
       if (evt && evt.event === "ClearTarget") { applyClearTarget(evt); return; }
 
+      if (evt && evt.event === "GenerationStatus") { lastStatus = evt; }
+
       try { window.automaton.applyEvent(evt); } catch (err) {}
+
+      // Applying a transcript calls the Shell's reset(), which sets the status
+      // line back to "Ready". The master pushes a fresh transcript on every
+      // streamed delta, so without restoring this the busy indicator would be
+      // wiped a few times a second for the whole reply - which is exactly when
+      // it needs to be showing.
+      if (evt && evt.event === "TranscriptReset" && lastStatus) {
+        try { window.automaton.applyEvent(lastStatus); } catch (err) {}
+      }
     };
 
     socket.onclose = function () {

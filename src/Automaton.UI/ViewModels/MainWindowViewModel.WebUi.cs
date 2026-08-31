@@ -60,6 +60,7 @@ public partial class MainWindowViewModel : IWebUiChatBridge
         RebindWebUiSession();
         StartWebUiTreeWatch();
         StartWebUiModelWatch();
+        StartWebUiStatusWatch();
         AutomatonDebug.Log("[WebUi] chat mirror started");
     }
 

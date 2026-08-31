@@ -48,6 +48,17 @@ public interface IWebUiChatBridge
     event EventHandler? TreeChanged;
 
     /// <summary>
+    /// Whether the master is generating, and what it is doing, as a
+    /// <c>GenerationStatus</c> payload.
+    /// </summary>
+    string BuildStatusJson();
+
+    /// <summary>
+    /// Raised when generation starts or stops, or the status line changes.
+    /// </summary>
+    event EventHandler? StatusChanged;
+
+    /// <summary>
     /// The models the active chat can be switched to, as a <c>ModelsUpdate</c>
     /// payload, with the current one marked.
     /// </summary>

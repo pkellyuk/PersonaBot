@@ -217,6 +217,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         await ReceiveTextAsync(socket);   // tree
         await ReceiveTextAsync(socket);   // models
         var transcript = await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);   // status
 
         // A browser joining mid-conversation must not be left staring at a blank
         // page until the next token arrives.
@@ -277,6 +278,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         Assert.Contains("TreeUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("ModelsUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("TranscriptReset", await ReceiveTextAsync(socket));
+        Assert.Contains("GenerationStatus", await ReceiveTextAsync(socket));
     }
 
     [Fact]
@@ -286,9 +288,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
 
         using var socket = await ConnectAsync(token);
-        await ReceiveTextAsync(socket);   // tree
-        await ReceiveTextAsync(socket);   // models
-        await ReceiveTextAsync(socket);   // transcript
+        await DrainOpeningFramesAsync(socket);
 
         await SendTextAsync(socket, """{"type":"sendMessage","text":"hello"}""");
 
@@ -442,9 +442,59 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         await WaitUntilAsync(() => _bridge.ClearCount == 1);
     }
 
-    /// <summary>Consumes the tree, model and transcript frames sent on connect.</summary>
+    [Fact]
+    public async Task Socket_SendsGenerationStatusOnConnect()
+    {
+        _bridge.Busy = true;
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);   // tree
+        await ReceiveTextAsync(socket);   // models
+        await ReceiveTextAsync(socket);   // transcript
+
+        // Status comes last, and it matters that it does: applying a transcript
+        // resets the Shell's status line, so a browser joining mid-reply would
+        // otherwise show the master idle while it was working.
+        var status = await ReceiveTextAsync(socket);
+        Assert.Contains("GenerationStatus", status);
+        Assert.Contains("\"isBusy\":true", status);
+    }
+
+    [Fact]
+    public async Task Socket_BroadcastsWhenGenerationStartsAndStops()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        _bridge.Busy = true;
+        _bridge.RaiseStatusChanged();
+        Assert.Contains("\"isBusy\":true", await ReceiveTextAsync(socket));
+
+        _bridge.Busy = false;
+        _bridge.RaiseStatusChanged();
+        Assert.Contains("\"isBusy\":false", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Socket_ServesTheStatusOnRequest()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"requestStatus"}""");
+
+        Assert.Contains("GenerationStatus", await ReceiveTextAsync(socket));
+    }
+
+    /// <summary>Consumes the tree, model, transcript and status frames sent on connect.</summary>
     private static async Task DrainOpeningFramesAsync(System.Net.WebSockets.WebSocket socket)
     {
+        await ReceiveTextAsync(socket);
         await ReceiveTextAsync(socket);
         await ReceiveTextAsync(socket);
         await ReceiveTextAsync(socket);
@@ -503,6 +553,10 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public event EventHandler? TranscriptChanged;
         public event EventHandler? TreeChanged;
         public event EventHandler? ModelsChanged;
+        public event EventHandler? StatusChanged;
+
+        /// <summary>Stands in for a turn being in flight.</summary>
+        public bool Busy { get; set; }
 
         public string BuildTranscriptJson() => """{"event":"TranscriptReset","messages":[]}""";
 
@@ -529,6 +583,11 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
             return Task.CompletedTask;
         }
 
+        public string BuildStatusJson() =>
+            Busy
+                ? """{"event":"GenerationStatus","isBusy":true,"statusText":"Thinking"}"""
+                : """{"event":"GenerationStatus","isBusy":false,"statusText":"Ready"}""";
+
         public Task SelectModelAsync(string key)
         {
             SelectedModels.Add(key);
@@ -553,6 +612,8 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public void RaiseTreeChanged() => TreeChanged?.Invoke(this, EventArgs.Empty);
 
         public void RaiseModelsChanged() => ModelsChanged?.Invoke(this, EventArgs.Empty);
+
+        public void RaiseStatusChanged() => StatusChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private sealed class InMemoryStore : IWebUiSessionStore

@@ -60,6 +60,11 @@ public sealed class WebUiHub : IAsyncDisposable
             await connection.SendAsync(_bridge.BuildTreeJson(), cancellationToken);
             await connection.SendAsync(_bridge.BuildModelsJson(), cancellationToken);
             await connection.SendAsync(_bridge.BuildTranscriptJson(), cancellationToken);
+
+            // Last, so a browser joining mid-reply shows the master working
+            // rather than idle. Sent after the transcript because applying one
+            // resets the Shell's status line.
+            await connection.SendAsync(_bridge.BuildStatusJson(), cancellationToken);
             await PumpInboundAsync(connection, cancellationToken);
         }
         catch (OperationCanceledException)
@@ -180,6 +185,10 @@ public sealed class WebUiHub : IAsyncDisposable
                 await connection.SendAsync(_bridge.BuildModelsJson(), cancellationToken);
                 break;
 
+            case "requestStatus":
+                await connection.SendAsync(_bridge.BuildStatusJson(), cancellationToken);
+                break;
+
             case "describeClear":
             {
                 // The browser asks what a Clear would destroy so it can name the
@@ -230,6 +239,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.TranscriptChanged += OnTranscriptChanged;
             _bridge.TreeChanged += OnTreeChanged;
             _bridge.ModelsChanged += OnModelsChanged;
+            _bridge.StatusChanged += OnStatusChanged;
         }
     }
 
@@ -241,6 +251,9 @@ public sealed class WebUiHub : IAsyncDisposable
 
     private void OnModelsChanged(object? sender, EventArgs e) =>
         Broadcast(_bridge.BuildModelsJson, "models");
+
+    private void OnStatusChanged(object? sender, EventArgs e) =>
+        Broadcast(_bridge.BuildStatusJson, "status");
 
     /// <summary>
     /// Builds one payload and writes it to every browser - they all watch the
@@ -292,6 +305,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.TranscriptChanged -= OnTranscriptChanged;
             _bridge.TreeChanged -= OnTreeChanged;
             _bridge.ModelsChanged -= OnModelsChanged;
+            _bridge.StatusChanged -= OnStatusChanged;
         }
 
         foreach (var connection in _connections.Values)

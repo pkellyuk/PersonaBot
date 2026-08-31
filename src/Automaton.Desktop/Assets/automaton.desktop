@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Automaton
+Comment=Desktop automation framework
+Exec=env DOTNET_ROOT=/home/developer/.dotnet /home/developer/dev/Automaton/src/Automaton.Desktop/bin/Debug/net10.0/Automaton.Desktop
+Icon=/home/developer/dev/Automaton/src/Automaton.Desktop/Assets/robot_logo.png
+Terminal=false
+Type=Application
+Categories=Utility;Development;
+StartupWMClass=Automaton.Desktop

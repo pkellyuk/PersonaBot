@@ -188,6 +188,8 @@ window.__AUTOMATON_WEBUI__ = true;
     :root:not([data-theme="dark"]) .composer .send:disabled { background: #dedee7; }
     :root:not([data-theme="dark"]) .composer .stop { background: #fdeaea; color: #a3231b; border-color: #f3c7c4; }
     :root:not([data-theme="dark"]) .composer .stop:hover { background: #fbd8d6; }
+    /* Bold text is hardcoded #fff, which is invisible on a pale ground. */
+    :root:not([data-theme="dark"]) .md strong { color: var(--text); }
   }
   :root[data-theme="light"] ::-webkit-scrollbar-thumb { background: #d2d2dc; }
   :root[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: #b9b9c8; }
@@ -197,6 +199,7 @@ window.__AUTOMATON_WEBUI__ = true;
   :root[data-theme="light"] .composer .send:disabled { background: #dedee7; }
   :root[data-theme="light"] .composer .stop { background: #fdeaea; color: #a3231b; border-color: #f3c7c4; }
   :root[data-theme="light"] .composer .stop:hover { background: #fbd8d6; }
+  :root[data-theme="light"] .md strong { color: var(--text); }
 
   /* Activity bar: what the master is doing, pinned under the transcript.
      Only visible while a turn is running. */

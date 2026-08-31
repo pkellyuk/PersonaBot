@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -123,6 +123,7 @@ public partial class SettingsViewModel : ViewModelBase
             _connectionConfig.Master.CertificateThumbprint = string.IsNullOrWhiteSpace(MasterCertificateThumbprint)
                 ? null
                 : MasterCertificateThumbprint.Trim();
+            _connectionConfig.Master.WebUiEnabled = MasterWebUiEnabled;
             _connectionConfig.Slave.Server = string.IsNullOrWhiteSpace(SlaveServer) ? null : SlaveServer.Trim();
             _connectionConfig.Slave.Port = SlavePort;
             CheckSettingsResult(RunSettingsStep("[SETTINGS]->[CONNECTION]->[SAVING]", "Save connection settings", () =>

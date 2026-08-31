@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Automaton.UI.ViewModels"
              xmlns:services="using:Automaton.UI.Services"
@@ -345,6 +345,34 @@
                                         Foreground="{StaticResource WhiteBrush}"
                                         CornerRadius="6"
                                         Padding="12,8"/>
+
+                                <Border Background="{StaticResource BgPrimaryBrush}"
+                                        CornerRadius="6"
+                                        Padding="12"
+                                        Margin="0,8,0,0">
+                                    <StackPanel Spacing="8">
+                                        <CheckBox Content="Serve the web interface to browsers"
+                                                  IsChecked="{Binding MasterWebUiEnabled, Mode=TwoWay}"
+                                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="Browsers on this network can open https://&lt;this machine&gt;:&lt;port&gt; and see this Automaton's chat. Each new browser has to be approved at this desktop first. The certificate is self-signed, so browsers warn before connecting."
+                                                   Foreground="{StaticResource TextDimBrush}"
+                                                   TextWrapping="Wrap"
+                                                   FontSize="11"/>
+                                        <StackPanel Orientation="Horizontal"
+                                                    Spacing="12">
+                                            <Button Content="Sign out all browsers"
+                                                    Command="{Binding RevokeWebUiSessionsCommand}"
+                                                    Background="{StaticResource BgTertiaryBrush}"
+                                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                                    CornerRadius="6"
+                                                    Padding="12,8"/>
+                                            <TextBlock Text="{Binding WebUiSessionSummary}"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{StaticResource TextDimBrush}"
+                                                       FontSize="11"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </Border>
 

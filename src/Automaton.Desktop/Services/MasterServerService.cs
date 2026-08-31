@@ -11,6 +11,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.WebUi;
+using Automaton.Desktop.Services.WebUi;
+using Automaton.UI.Surfaces;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -51,6 +54,18 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
     /// picker that accepts a recording and can do nothing with it.
     /// </summary>
     public Func<bool>? DirectorServiceable { get; set; }
+
+    // The WebUI needs the chat view-model, which is built after this service, so
+    // it is attached rather than injected. Left unattached the WebUI stays off
+    // however the config reads - the endpoints are only mapped when both are here.
+    private WebUiSessionService? _webUiSessionService;
+    private IWebUiChatBridge? _webUiChatBridge;
+
+    // Rebuilt on every start. The config can be re-applied at any time, which
+    // stops and restarts the listener; a hub carried across that boundary would
+    // be holding sockets belonging to a Kestrel host that no longer exists.
+    private WebUiHub? _webUiHub;
+
     private IHost? _host;
     private X509Certificate2? _serverCertificate;
 
@@ -75,6 +90,20 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         _remoteSessionService.OutboundMessageCreated += OnOutboundMessageCreated;
         _screenViewService.FrameReady += OnScreenFrameReady;
         AutomatonDebug.Log("MasterServerService: Constructor exit");
+    }
+
+    /// <summary>
+    /// Supplies the browser WebUI's collaborators. Must be called before
+    /// <see cref="StartAsync"/> for the WebUI to be served; the endpoints are
+    /// mapped once, as the Kestrel pipeline is built.
+    /// </summary>
+    /// <param name="sessionService">Issues and validates browser sessions.</param>
+    /// <param name="chatBridge">The master's chat, as browsers see it.</param>
+    public void AttachWebUi(WebUiSessionService sessionService, IWebUiChatBridge chatBridge)
+    {
+        _webUiSessionService = sessionService;
+        _webUiChatBridge = chatBridge;
+        AutomatonDebug.Log("MasterServerService.AttachWebUi: WebUI collaborators attached");
     }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -117,6 +146,17 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                     app.UseWebSockets();
                     app.Map("/health", health => health.Run(async context => await context.Response.WriteAsync("ok")));
                     app.Map("/ws", ConfigureSocketEndpoint);
+
+                    // The browser WebUI rides the same listener and certificate as
+                    // the slave socket, so turning it on opens no additional port.
+                    // It stays entirely unmapped when disabled - a master with the
+                    // setting off serves nothing a browser could reach.
+                    if (config.Master.WebUiEnabled && _webUiSessionService != null && _webUiChatBridge != null)
+                    {
+                        _webUiHub = new WebUiHub(_webUiChatBridge);
+                        WebUiEndpoints.Map(app, _webUiSessionService, _webUiHub);
+                        AutomatonDebug.Log("MasterServerService.StartAsync: WebUI endpoints mapped");
+                    }
                 });
             });
 
@@ -147,6 +187,15 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         // unmanaged handle is allocated unless AvailableWaitHandle is touched),
         // so the GC will reclaim it once outstanding sends complete.
         _connections.Clear();
+
+        if (_webUiHub != null)
+        {
+            // Closes every browser socket. The hub itself is rebuilt with the
+            // next Start, so a restarted master does not inherit dead sockets.
+            await _webUiHub.DisposeAsync();
+            _webUiHub = null;
+        }
+
         _screenViewService.StopCapture();
         _deviceTopologyService.Clear();
         await host.StopAsync(cancellationToken);

@@ -857,6 +857,82 @@
             </Border>
         </Border>
 
+        <!-- WebUI pairing prompt. The only gate on a browser reaching this
+             master, so it deliberately leads with the code the operator must
+             match against the one on the browser's screen. -->
+        <Border Grid.Row="0" Grid.RowSpan="2" Grid.ColumnSpan="2"
+                IsVisible="{Binding ShowWebUiPairing, FallbackValue=False}"
+                Background="#80000000"
+                Padding="24">
+            <Border IsVisible="{Binding ShowWebUiPairing}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="420"
+                    MaxWidth="640">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <StackPanel Spacing="16">
+                        <TextBlock Text="Allow this browser?"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                        <TextBlock FontSize="14"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap">
+                            <Run Text="A browser at"/>
+                            <Run Text="{Binding WebUiPairingOrigin}" FontWeight="SemiBold"/>
+                            <Run Text="wants to see and use this Automaton's chat."/>
+                        </TextBlock>
+
+                        <Border Background="{StaticResource BgTertiaryBrush}"
+                                CornerRadius="6"
+                                Padding="16,12">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Approve only if the browser shows this code"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBlock Text="{Binding WebUiPairingCode}"
+                                           FontSize="28"
+                                           FontWeight="Bold"
+                                           FontFamily="Consolas,Menlo,monospace"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="{Binding WebUiPairingClient}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"/>
+
+                        <TextBlock Text="Approving signs this browser in until you revoke it in Settings."
+                                   FontSize="13"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"/>
+
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+                            <Button Grid.Column="0"
+                                    Content="Deny"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    Click="OnWebUiPairingDenyClick"/>
+                            <Button Grid.Column="1"
+                                    Content="Approve"
+                                    Background="{StaticResource AccentPrimaryBrush}"
+                                    Foreground="White"
+                                    Padding="20,10"
+                                    CornerRadius="6"
+                                    Margin="10,0,0,0"
+                                    Click="OnWebUiPairingApproveClick"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Border>
+
         <Border Grid.Row="0" Grid.RowSpan="2" Grid.ColumnSpan="2"
                 IsVisible="{Binding ShowPermissionDialog, FallbackValue=False}"
                 Background="#80000000"

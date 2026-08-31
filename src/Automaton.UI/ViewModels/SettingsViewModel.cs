@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -9,6 +9,7 @@ using Avalonia;
 using Avalonia.Styling;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.WebUi;
 using Automaton.UI.Models;
 using Automaton.UI.Services;
 using Automaton.AI.Director;
@@ -202,6 +203,21 @@ public partial class SettingsViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _masterCertificateThumbprint = string.Empty;
+
+    /// <summary>
+    /// Serves the browser WebUI from the master's existing listener. Off by
+    /// default - see <see cref="MasterConnectionSettings.WebUiEnabled"/>.
+    /// </summary>
+    [ObservableProperty]
+    private bool _masterWebUiEnabled;
+
+    /// <summary>Browsers currently signed in, shown next to the revoke button.</summary>
+    [ObservableProperty]
+    private string _webUiSessionSummary = string.Empty;
+
+    // Optional: absent on heads that never serve a WebUI (Android), where the
+    // revoke button simply has nothing to act on.
+    private readonly WebUiSessionService? _webUiSessionService;
 
     [ObservableProperty]
     private string _slaveServer = string.Empty;
@@ -437,7 +453,8 @@ public partial class SettingsViewModel : ViewModelBase
         ConnectionRuntimeStatusService connectionRuntimeStatusService,
         IConnectionRuntimeCoordinator? connectionRuntimeCoordinator,
         IMasterCertificateService? masterCertificateService = null,
-        RemoteSessionService? remoteSessionService = null)
+        RemoteSessionService? remoteSessionService = null,
+        WebUiSessionService? webUiSessionService = null)
     {
         _configService = configService;
         Assertions.AssertNotNull(_configService, "configService");
@@ -448,6 +465,7 @@ public partial class SettingsViewModel : ViewModelBase
         _connectionRuntimeCoordinator = connectionRuntimeCoordinator;
         _masterCertificateService = masterCertificateService;
         _remoteSessionService = remoteSessionService;
+        _webUiSessionService = webUiSessionService;
         _suppressSettingsChangeTracking = true;
         try
         {

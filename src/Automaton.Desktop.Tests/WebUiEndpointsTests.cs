@@ -1,0 +1,450 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json;
+using Automaton.Core.Services.WebUi;
+using Automaton.Desktop.Services.WebUi;
+using Automaton.UI.Surfaces;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Hosting;
+using Xunit;
+
+namespace Automaton.Desktop.Tests;
+
+/// <summary>
+/// The WebUI is reachable from the network, so these cover the boundary itself:
+/// what an unapproved browser can get, and what changes once it is approved.
+/// </summary>
+public sealed class WebUiEndpointsTests : IAsyncLifetime
+{
+    private IHost _host = null!;
+    private WebUiSessionService _sessions = null!;
+    private FakeChatBridge _bridge = null!;
+
+    public async Task InitializeAsync()
+    {
+        _sessions = new WebUiSessionService(new InMemoryStore());
+        _bridge = new FakeChatBridge();
+        var hub = new WebUiHub(_bridge);
+
+        _host = new HostBuilder()
+            .ConfigureWebHost(web => web
+                .UseTestServer()
+                .Configure(app =>
+                {
+                    app.UseWebSockets();
+                    WebUiEndpoints.Map(app, _sessions, hub);
+                }))
+            .Build();
+
+        await _host.StartAsync();
+    }
+
+    public async Task DisposeAsync() => await _host.StopAsync();
+
+    private HttpClient CreateClient() => _host.GetTestClient();
+
+    [Fact]
+    public async Task Root_ServesTheSignInPageNotTheShell_WhenUnauthenticated()
+    {
+        using var client = CreateClient();
+
+        var body = await client.GetStringAsync("/");
+
+        Assert.Contains("Request access", body);
+
+        // The Shell is the master's own view; it must not leak to a browser that
+        // has not been approved.
+        Assert.DoesNotContain("window.automaton", body);
+    }
+
+    [Fact]
+    public async Task Socket_IsRefused_WhenUnauthenticated()
+    {
+        using var client = CreateClient();
+
+        var response = await client.GetAsync("/webui/ws");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Pair_RaisesThePromptAndReturnsACodeButGrantsNothing()
+    {
+        using var client = CreateClient();
+        WebUiPairingRequest? prompted = null;
+        _sessions.PairingRequested += (_, request) => prompted = request;
+
+        var response = await client.PostAsync("/webui/pair", content: null);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotNull(prompted);
+        Assert.Equal(prompted!.Code, payload.RootElement.GetProperty("code").GetString());
+
+        // No cookie until a human answers the desktop prompt.
+        Assert.False(response.Headers.Contains("Set-Cookie"));
+    }
+
+    [Fact]
+    public async Task Pair_RejectsAGetRequest()
+    {
+        using var client = CreateClient();
+
+        var response = await client.GetAsync("/webui/pair");
+
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Wait_SetsTheSessionCookie_OnceApproved()
+    {
+        using var client = CreateClient();
+        WebUiPairingRequest? prompted = null;
+        _sessions.PairingRequested += (_, request) => prompted = request;
+
+        var pairResponse = await client.PostAsync("/webui/pair", content: null);
+        using var pairing = JsonDocument.Parse(await pairResponse.Content.ReadAsStringAsync());
+        var id = pairing.RootElement.GetProperty("id").GetString()!;
+
+        var waiting = client.GetAsync("/webui/wait?id=" + id);
+        _sessions.Approve(prompted!.Id);
+        var response = await waiting;
+
+        using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("approved", result.RootElement.GetProperty("status").GetString());
+
+        var cookie = Assert.Single(response.Headers.GetValues("Set-Cookie"));
+        Assert.Contains("automaton_webui=", cookie);
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Wait_ReportsDenial()
+    {
+        using var client = CreateClient();
+        WebUiPairingRequest? prompted = null;
+        _sessions.PairingRequested += (_, request) => prompted = request;
+
+        var pairResponse = await client.PostAsync("/webui/pair", content: null);
+        using var pairing = JsonDocument.Parse(await pairResponse.Content.ReadAsStringAsync());
+        var id = pairing.RootElement.GetProperty("id").GetString()!;
+
+        var waiting = client.GetAsync("/webui/wait?id=" + id);
+        _sessions.Deny(prompted!.Id);
+
+        using var result = JsonDocument.Parse(await (await waiting).Content.ReadAsStringAsync());
+        Assert.Equal("denied", result.RootElement.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Wait_ReportsExpiredForAnUnknownId()
+    {
+        using var client = CreateClient();
+
+        var response = await client.GetAsync("/webui/wait?id=never-existed");
+        using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        Assert.Equal("expired", result.RootElement.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Root_ServesTheShell_ToAnApprovedBrowser()
+    {
+        using var client = CreateClient();
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Add("Cookie", $"automaton_webui={token}");
+        var response = await client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        // The Shell, plus the bootstrap that turns it into a browser client.
+        Assert.Contains("window.automaton", body);
+        Assert.Contains("__AUTOMATON_HOSTED__", body);
+        Assert.Contains("/webui/ws", body);
+    }
+
+    [Fact]
+    public async Task Root_SendsHardeningHeaders()
+    {
+        using var client = CreateClient();
+
+        var response = await client.GetAsync("/");
+
+        Assert.Contains("frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+    }
+
+    [Fact]
+    public async Task Root_RejectsARevokedCookie()
+    {
+        using var client = CreateClient();
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+        _sessions.RevokeAll();
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Add("Cookie", $"automaton_webui={token}");
+        var body = await (await client.SendAsync(request)).Content.ReadAsStringAsync();
+
+        Assert.Contains("Request access", body);
+        Assert.DoesNotContain("window.automaton", body);
+    }
+
+    [Fact]
+    public async Task SignOut_ClearsTheCookie()
+    {
+        using var client = CreateClient();
+
+        var response = await client.PostAsync("/webui/signout", content: null);
+
+        var cookie = Assert.Single(response.Headers.GetValues("Set-Cookie"));
+        Assert.Contains("automaton_webui=", cookie);
+        Assert.Contains("expires=Thu, 01 Jan 1970", cookie, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Socket_PushesTheCurrentTranscriptOnConnect()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);   // tree
+        var transcript = await ReceiveTextAsync(socket);
+
+        // A browser joining mid-conversation must not be left staring at a blank
+        // page until the next token arrives.
+        Assert.Contains("TranscriptReset", transcript);
+    }
+
+    [Fact]
+    public async Task Socket_RoutesATypedMessageToTheMastersComposer()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"sendMessage","text":"hello from the browser"}""");
+
+        await WaitUntilAsync(() => _bridge.Sent.Count == 1);
+        Assert.Equal("hello from the browser", _bridge.Sent.Single());
+    }
+
+    [Fact]
+    public async Task Socket_IgnoresAMalformedFrameAndStaysOpen()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);
+
+        await SendTextAsync(socket, "this is not json");
+        await SendTextAsync(socket, """{"type":"requestTranscript"}""");
+
+        // The bad frame must not take the connection down with it.
+        Assert.Contains("TranscriptReset", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Socket_BroadcastsWhenTheTranscriptChanges()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);
+
+        _bridge.RaiseChanged();
+
+        Assert.Contains("TranscriptReset", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Socket_PushesTheTreeBeforeTheTranscript()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+
+        // Tree first: there is nothing to say about a transcript until the
+        // browser can see which chats exist.
+        Assert.Contains("TreeUpdate", await ReceiveTextAsync(socket));
+        Assert.Contains("TranscriptReset", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Socket_TellsTheBrowserWhyAMessageWasRefused()
+    {
+        _bridge.RefuseSendWith = "No chat is open. Pick one from the list first.";
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);   // tree
+        await ReceiveTextAsync(socket);   // transcript
+
+        await SendTextAsync(socket, """{"type":"sendMessage","text":"hello"}""");
+
+        // The regression this guards: the message used to vanish with no word
+        // back, which is indistinguishable from a broken feature.
+        var reply = await ReceiveTextAsync(socket);
+        Assert.Contains("No chat is open", reply);
+        Assert.Empty(_bridge.Sent);
+    }
+
+    [Fact]
+    public async Task Socket_RoutesANodeSelectionToTheMaster()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"selectNode","key":"selection:thread:p1:t1"}""");
+
+        await WaitUntilAsync(() => _bridge.Selected.Count == 1);
+        Assert.Equal("selection:thread:p1:t1", _bridge.Selected.Single());
+    }
+
+    [Fact]
+    public async Task Socket_ServesTheTreeOnRequest()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"requestTree"}""");
+
+        Assert.Contains("TreeUpdate", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Socket_BroadcastsWhenTheTreeChanges()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);
+
+        _bridge.RaiseTreeChanged();
+
+        Assert.Contains("TreeUpdate", await ReceiveTextAsync(socket));
+    }
+
+    private async Task<System.Net.WebSockets.WebSocket> ConnectAsync(string token)
+    {
+        var client = _host.GetTestServer().CreateWebSocketClient();
+        client.ConfigureRequest = request => request.Headers["Cookie"] = $"automaton_webui={token}";
+
+        return await client.ConnectAsync(
+            new Uri(_host.GetTestServer().BaseAddress, "/webui/ws"),
+            CancellationToken.None);
+    }
+
+    private static async Task SendTextAsync(System.Net.WebSockets.WebSocket socket, string payload) =>
+        await socket.SendAsync(
+            System.Text.Encoding.UTF8.GetBytes(payload),
+            System.Net.WebSockets.WebSocketMessageType.Text,
+            endOfMessage: true,
+            CancellationToken.None);
+
+    private static async Task<string> ReceiveTextAsync(System.Net.WebSockets.WebSocket socket)
+    {
+        var buffer = new byte[16 * 1024];
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var result = await socket.ReceiveAsync(buffer, timeout.Token);
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, result.Count);
+    }
+
+    /// <summary>Polls a condition the server reaches on its own schedule.</summary>
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition(), "Condition was not reached before the timeout.");
+    }
+
+    private sealed class FakeChatBridge : IWebUiChatBridge
+    {
+        public List<string> Sent { get; } = [];
+        public List<string> Selected { get; } = [];
+
+        /// <summary>Set to refuse the next send, as a master with no chat open would.</summary>
+        public string? RefuseSendWith { get; set; }
+
+        public event EventHandler? TranscriptChanged;
+        public event EventHandler? TreeChanged;
+
+        public string BuildTranscriptJson() => """{"event":"TranscriptReset","messages":[]}""";
+
+        public string BuildTreeJson() =>
+            """{"event":"TreeUpdate","nodes":[{"key":"selection:root:Projects","label":"Projects","kind":"group","navigable":false,"children":[]}]}""";
+
+        public Task<WebUiSendResult> SendAsync(string text)
+        {
+            if (RefuseSendWith is not null)
+            {
+                return Task.FromResult(WebUiSendResult.Rejected(RefuseSendWith));
+            }
+
+            Sent.Add(text);
+            return Task.FromResult(WebUiSendResult.Ok());
+        }
+
+        public Task SelectNodeAsync(string key)
+        {
+            Selected.Add(key);
+            return Task.CompletedTask;
+        }
+
+        public void Stop() { }
+
+        public void RaiseChanged() => TranscriptChanged?.Invoke(this, EventArgs.Empty);
+
+        public void RaiseTreeChanged() => TreeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private sealed class InMemoryStore : IWebUiSessionStore
+    {
+        private readonly ConcurrentDictionary<string, WebUiSessionRecord> _records = new(StringComparer.Ordinal);
+
+        public void Insert(WebUiSessionRecord record) => _records[record.TokenHash] = record;
+
+        public WebUiSessionRecord? Find(string tokenHash) =>
+            _records.TryGetValue(tokenHash, out var record) ? record : null;
+
+        public void Touch(string tokenHash, DateTimeOffset seenAt)
+        {
+            if (_records.TryGetValue(tokenHash, out var record))
+            {
+                _records[tokenHash] = record with { LastSeenAt = seenAt };
+            }
+        }
+
+        public void Delete(string tokenHash) => _records.TryRemove(tokenHash, out _);
+
+        public IReadOnlyList<WebUiSessionRecord> List() => _records.Values.ToList();
+
+        public int DeleteAll()
+        {
+            int count = _records.Count;
+            _records.Clear();
+            return count;
+        }
+    }
+}

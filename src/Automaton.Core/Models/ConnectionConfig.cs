@@ -1,4 +1,4 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace Automaton.Core.Models;
 
@@ -40,6 +40,14 @@ public sealed class MasterConnectionSettings
 
     [JsonPropertyName("certificatePath")]
     public string? CertificatePath { get; set; }
+
+    /// <summary>
+    /// Serves the browser WebUI from the same listener as the slave socket.
+    /// Off by default: turning it on exposes the master's conversation to any
+    /// browser on the LAN that an operator approves at the desktop prompt.
+    /// </summary>
+    [JsonPropertyName("webUiEnabled")]
+    public bool WebUiEnabled { get; set; }
 }
 
 public sealed class SlaveConnectionSettings

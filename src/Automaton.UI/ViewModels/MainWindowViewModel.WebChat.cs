@@ -198,15 +198,7 @@ public partial class MainWindowViewModel
 
         try
         {
-            var messages = new List<object>();
-            foreach (ChatMessage m in session.Messages)
-            {
-                string role = m.Kind == ChatMessage.ChatMessageKind.User ? "User" : "Assistant";
-                messages.Add(new { role, content = m.Content ?? string.Empty });
-            }
-
-            string json = JsonSerializer.Serialize(new { @event = "TranscriptReset", messages });
-            _ = host.PushAsync(json);
+            _ = host.PushAsync(WebChatTranscript.BuildJson(session));
         }
         catch (System.Exception ex)
         {

@@ -39,10 +39,59 @@ public partial class SettingsViewModel : ViewModelBase
             SharedKey = _connectionConfig.Auth.SharedKey ?? string.Empty;
             MasterPort = _connectionConfig.Master.ListenPort;
             MasterCertificateThumbprint = _connectionConfig.Master.CertificateThumbprint ?? string.Empty;
+            MasterWebUiEnabled = _connectionConfig.Master.WebUiEnabled;
+            RefreshWebUiSessionSummary();
             SlaveServer = _connectionConfig.Slave.Server ?? string.Empty;
             SlavePort = _connectionConfig.Slave.Port;
             CheckSettingsResult(RefreshConnectionModeVisibility());
         });
+    }
+
+    /// <summary>
+    /// Restates how many browsers hold a session, so the revoke button says what
+    /// it would actually do.
+    /// </summary>
+    private void RefreshWebUiSessionSummary()
+    {
+        if (_webUiSessionService is null)
+        {
+            WebUiSessionSummary = "Browser sign-in is not available on this device.";
+            return;
+        }
+
+        try
+        {
+            var sessions = _webUiSessionService.ListSessions();
+            WebUiSessionSummary = sessions.Count switch
+            {
+                0 => "No browsers are signed in.",
+                1 => "1 browser is signed in.",
+                _ => $"{sessions.Count} browsers are signed in."
+            };
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[SETTINGS] Could not read WebUI sessions: {ex.Message}");
+            WebUiSessionSummary = "Could not read signed-in browsers.";
+        }
+    }
+
+    /// <summary>
+    /// Signs every browser out at once. Deliberately not tied to Save: revoking
+    /// access is the kind of thing you want to take effect the moment you ask,
+    /// not when you next close the settings page.
+    /// </summary>
+    [RelayCommand]
+    private void RevokeWebUiSessions()
+    {
+        if (_webUiSessionService is null)
+        {
+            return;
+        }
+
+        var revoked = _webUiSessionService.RevokeAll();
+        AutomatonDebug.Log($"[SETTINGS] Revoked {revoked} WebUI session(s)");
+        RefreshWebUiSessionSummary();
     }
 
     private SettingsOperationResult RefreshConnectionModeVisibility()

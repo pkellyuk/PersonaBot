@@ -1,0 +1,396 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using Automaton.Core.Services;
+
+namespace Automaton.Desktop.Services.WebUi;
+
+/// <summary>
+/// Serves the WebChat Shell to real browsers.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The Shell (<c>Automaton.UI/WebChat/index.html</c>, embedded here as
+/// <c>WebChatShell.html</c>) is already a complete browser chat client, and it
+/// needs no modification to run outside a WebView: its host bridge falls back to
+/// <c>window.automatonSend</c> / <c>window.automatonStop</c> /
+/// <c>window.automatonReset</c> whenever <c>window.chrome.webview</c> is absent,
+/// and its copy button falls back to <c>navigator.clipboard</c>. This class just
+/// supplies those three functions, backed by a WebSocket.
+/// </para>
+/// <para>
+/// Two scripts are injected. The first, ahead of the Shell's own script, sets
+/// <c>__AUTOMATON_HOSTED__</c> so the Shell renders live content instead of
+/// starting its demo reel. The second, after it, opens the socket - and restores
+/// the composer, which the Shell hides under the hosted flag because the desktop
+/// window supplies a native one. In a browser there is no native composer, so
+/// the Shell's own is the input.
+/// </para>
+/// </remarks>
+public static class WebUiShell
+{
+    private const string ResourceName = "WebChatShell.html";
+
+    private static string? _cached;
+    private static readonly Lock CacheLock = new();
+
+    /// <summary>
+    /// The Shell HTML with the browser bootstrap injected, or <see langword="null"/>
+    /// if the embedded resource is missing (a broken build, not a runtime condition).
+    /// Cached after the first successful read.
+    /// </summary>
+    public static string? TryGetHtml()
+    {
+        lock (CacheLock)
+        {
+            if (_cached is not null)
+            {
+                return _cached;
+            }
+
+            using var stream = typeof(WebUiShell).Assembly.GetManifestResourceStream(ResourceName);
+            if (stream is null)
+            {
+                AutomatonDebug.LogError($"WebUiShell: embedded resource '{ResourceName}' not found");
+                return null;
+            }
+
+            using var reader = new StreamReader(stream);
+            var html = reader.ReadToEnd();
+
+            _cached = Inject(html);
+            return _cached;
+        }
+    }
+
+    private static string Inject(string html)
+    {
+        // Ahead of everything: mark the page hosted so the Shell's load handler
+        // skips the demo reel and waits for pushed events.
+        const string hostedFlag = "<script>window.__AUTOMATON_HOSTED__=true;window.__AUTOMATON_WEBUI__=true;</script>";
+
+        // First "</head>", not any: the Shell's script builds artifact documents
+        // out of string literals that contain "</head>" and "</body>" too. The
+        // real head close is the first; the real body close is the last.
+        int headEnd = html.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
+        html = headEnd >= 0
+            ? html.Insert(headEnd, hostedFlag)
+            : hostedFlag + html;
+
+        // After the Shell's script, so window.automaton.applyEvent already exists.
+        int bodyEnd = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
+        return bodyEnd >= 0
+            ? html.Insert(bodyEnd, BootstrapScript)
+            : html + BootstrapScript;
+    }
+
+    /// <summary>
+    /// The WebSocket client. Kept deliberately small: the Shell owns all
+    /// rendering, so this only moves JSON in both directions and survives the
+    /// socket dropping.
+    /// </summary>
+    private const string BootstrapScript = """
+<style>
+  /* The Shell is a single chat column; a browser also needs somewhere to pick
+     WHICH chat. Injected here rather than in index.html so the in-app embed,
+     which sits beside the desktop's own tree, is untouched. */
+  .webui-shell { display: flex; height: 100vh; max-height: 100vh; }
+  .webui-shell .app { flex: 1 1 auto; min-width: 0; height: 100%; }
+
+  .webui-side {
+    flex: 0 0 272px;
+    display: flex; flex-direction: column;
+    border-right: 1px solid var(--line);
+    background: var(--bg-elev);
+    overflow: hidden;
+  }
+  .webui-side-head {
+    flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12px; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .webui-tree { flex: 1 1 auto; overflow-y: auto; padding: 8px 6px 16px; }
+
+  .webui-node {
+    display: flex; align-items: center; gap: 7px;
+    padding: 5px 8px; margin: 1px 0;
+    border-radius: 7px;
+    font-size: 13.5px; color: var(--text-dim);
+    cursor: default; user-select: none;
+    white-space: nowrap; overflow: hidden;
+  }
+  .webui-node.is-navigable { cursor: pointer; }
+  .webui-node.is-navigable:hover { background: var(--bg-elev-2); color: var(--text); }
+  .webui-node.is-selected { background: var(--accent-soft); color: var(--text); font-weight: 550; }
+  .webui-node .twisty {
+    flex: 0 0 12px; text-align: center; font-size: 9px;
+    color: var(--text-faint); transition: transform .12s ease;
+  }
+  .webui-node .twisty.open { transform: rotate(90deg); }
+  .webui-node .twisty.leaf { visibility: hidden; }
+  .webui-node .icon { flex: 0 0 auto; font-size: 12px; opacity: .8; }
+  .webui-node .label { overflow: hidden; text-overflow: ellipsis; }
+  .webui-node .busy {
+    flex: 0 0 6px; height: 6px; border-radius: 50%;
+    background: var(--accent); margin-left: auto;
+    animation: webui-pulse 1.1s ease-in-out infinite;
+  }
+  @keyframes webui-pulse { 0%,100% { opacity: .25 } 50% { opacity: 1 } }
+
+  .webui-empty { padding: 14px; color: var(--text-faint); font-size: 12.5px; line-height: 1.5; }
+  .webui-burger {
+    display: none;
+    background: transparent; border: 1px solid var(--line); color: var(--text-dim);
+    border-radius: 8px; padding: 5px 9px; font-size: 14px; cursor: pointer;
+  }
+
+  /* On a phone the tree becomes a drawer over the conversation. */
+  @media (max-width: 720px) {
+    .webui-side {
+      position: fixed; z-index: 40; top: 0; bottom: 0; left: 0;
+      transform: translateX(-100%); transition: transform .18s ease;
+      box-shadow: 0 0 40px rgba(0,0,0,.55);
+    }
+    .webui-shell.drawer-open .webui-side { transform: translateX(0); }
+    .webui-burger { display: inline-block; }
+  }
+</style>
+<script>
+(function () {
+  var socket = null;
+  var retryDelay = 500;
+  var closedByUs = false;
+  var treeEl = null;
+  var shellEl = null;
+  var expanded = Object.create(null);   // node key -> user's expand state
+  var seeded = false;
+
+  function setStatus(text, busy) {
+    try {
+      window.automaton.applyEvent({ event: "GenerationStatus", isBusy: !!busy, statusText: text });
+    } catch (e) {}
+  }
+
+  // ---------- Sidebar construction ----------
+  function buildSidebar() {
+    var app = document.querySelector(".app");
+    if (!app || !app.parentNode) return;
+
+    shellEl = document.createElement("div");
+    shellEl.className = "webui-shell";
+
+    var side = document.createElement("aside");
+    side.className = "webui-side";
+    side.innerHTML =
+      '<div class="webui-side-head"><span>Chats</span></div>' +
+      '<div class="webui-tree" id="webuiTree">' +
+        '<div class="webui-empty">Loading\u2026</div>' +
+      '</div>';
+
+    app.parentNode.insertBefore(shellEl, app);
+    shellEl.appendChild(side);
+    shellEl.appendChild(app);
+    treeEl = side.querySelector("#webuiTree");
+
+    // Drawer toggle, only visible on narrow screens.
+    var burger = document.createElement("button");
+    burger.className = "webui-burger";
+    burger.type = "button";
+    burger.setAttribute("aria-label", "Toggle chat list");
+    burger.textContent = "\u2630";
+    burger.addEventListener("click", function () {
+      shellEl.classList.toggle("drawer-open");
+    });
+    var brand = app.querySelector(".topbar .brand");
+    if (brand && brand.parentNode) brand.parentNode.insertBefore(burger, brand);
+
+    // The Shell's stock empty-state points at a "Run demo" button that hosted
+    // mode hides, so it would send a browser user looking for a control that
+    // is not there.
+    var empty = app.querySelector("#empty");
+    if (empty) empty.textContent = "Pick a chat on the left to get started.";
+  }
+
+  function iconFor(kind) {
+    if (kind === "thread") return "\u25CB";
+    if (kind === "device") return "\u25A3";
+    if (kind === "project") return "\u25B8";
+    return "\u2022";
+  }
+
+  function isOpen(node) {
+    if (Object.prototype.hasOwnProperty.call(expanded, node.key)) return !!expanded[node.key];
+    return !!node.expanded || !node.navigable;   // groups start open
+  }
+
+  function renderNode(node, depth) {
+    var frag = document.createDocumentFragment();
+    var row = document.createElement("div");
+    row.className = "webui-node" + (node.navigable ? " is-navigable" : "") +
+                    (node.selected ? " is-selected" : "");
+    row.style.paddingLeft = (8 + depth * 13) + "px";
+    row.title = node.label;
+
+    var kids = node.children || [];
+    var open = kids.length > 0 && isOpen(node);
+
+    var twisty = document.createElement("span");
+    twisty.className = "twisty" + (kids.length ? (open ? " open" : "") : " leaf");
+    twisty.textContent = "\u25B6";
+    twisty.addEventListener("click", function (e) {
+      e.stopPropagation();
+      expanded[node.key] = !open;
+      render(lastNodes);
+    });
+    row.appendChild(twisty);
+
+    var icon = document.createElement("span");
+    icon.className = "icon";
+    icon.textContent = iconFor(node.kind);
+    row.appendChild(icon);
+
+    var label = document.createElement("span");
+    label.className = "label";
+    label.textContent = node.label || "(untitled)";
+    row.appendChild(label);
+
+    if (node.busy) {
+      var dot = document.createElement("span");
+      dot.className = "busy";
+      row.appendChild(dot);
+    }
+
+    row.addEventListener("click", function () {
+      if (node.navigable) {
+        post({ type: "selectNode", key: node.key });
+        setStatus("Opening " + (node.label || "chat") + "\u2026", true);
+        if (shellEl) shellEl.classList.remove("drawer-open");
+      } else if (kids.length) {
+        expanded[node.key] = !open;
+        render(lastNodes);
+      }
+    });
+
+    frag.appendChild(row);
+    if (open) {
+      for (var i = 0; i < kids.length; i++) frag.appendChild(renderNode(kids[i], depth + 1));
+    }
+    return frag;
+  }
+
+  var lastNodes = [];
+  function render(nodes) {
+    if (!treeEl) return;
+    lastNodes = nodes || [];
+    treeEl.textContent = "";
+    if (!lastNodes.length) {
+      var none = document.createElement("div");
+      none.className = "webui-empty";
+      none.textContent = "No chats yet. Create one in the Automaton desktop window.";
+      treeEl.appendChild(none);
+      return;
+    }
+    for (var i = 0; i < lastNodes.length; i++) treeEl.appendChild(renderNode(lastNodes[i], 0));
+  }
+
+  function applyTree(nodes) {
+    // Seed expansion from the desktop once, then leave it to this viewer - a
+    // browser collapsing a branch should not be undone by the next push.
+    if (!seeded) {
+      (function walk(list) {
+        for (var i = 0; i < list.length; i++) {
+          var n = list[i];
+          if (n.expanded) expanded[n.key] = true;
+          if (n.children) walk(n.children);
+        }
+      })(nodes || []);
+      seeded = true;
+    }
+    render(nodes);
+  }
+
+  // ---------- Transport ----------
+  function connect() {
+    var scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+    var url = scheme + "//" + window.location.host + "/webui/ws";
+
+    try {
+      socket = new WebSocket(url);
+    } catch (e) {
+      scheduleReconnect();
+      return;
+    }
+
+    socket.onopen = function () {
+      retryDelay = 500;
+      setStatus("Connected", false);
+    };
+
+    socket.onmessage = function (e) {
+      var evt;
+      try { evt = JSON.parse(e.data); } catch (err) { return; }
+
+      // The tree is ours, not the Shell's - it would ignore it as unknown.
+      if (evt && evt.event === "TreeUpdate") { applyTree(evt.nodes); return; }
+
+      try { window.automaton.applyEvent(evt); } catch (err) {}
+    };
+
+    socket.onclose = function () {
+      socket = null;
+      if (!closedByUs) {
+        setStatus("Reconnecting\u2026", true);
+        scheduleReconnect();
+      }
+    };
+
+    socket.onerror = function () {
+      try { socket.close(); } catch (e) {}
+    };
+  }
+
+  // Exponential backoff to 10s. The master may simply be closed; a browser left
+  // open overnight must not spin on it.
+  function scheduleReconnect() {
+    setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 10000);
+  }
+
+  function post(obj) {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      try { socket.send(JSON.stringify(obj)); return true; } catch (e) {}
+    }
+    return false;
+  }
+
+  // The three hooks the Shell's postToHost() falls back to when there is no
+  // WebView bridge.
+  window.automatonSend = function (text) {
+    if (!post({ type: "sendMessage", text: text || "" })) {
+      setStatus("Not connected \u2014 message not sent", false);
+    }
+  };
+  window.automatonStop = function () { post({ type: "stopGeneration" }); };
+  window.automatonReset = function () { post({ type: "requestTranscript" }); };
+
+  window.addEventListener("beforeunload", function () {
+    closedByUs = true;
+    if (socket) { try { socket.close(); } catch (e) {} }
+  });
+
+  // Runs after the Shell's own load handler, which hid the composer on the
+  // hosted flag. In a browser the Shell's composer IS the input, so put it back.
+  window.addEventListener("load", function () {
+    var composer = document.querySelector(".composer");
+    if (composer) { composer.style.display = ""; }
+    buildSidebar();
+    connect();
+  });
+})();
+</script>
+""";
+}

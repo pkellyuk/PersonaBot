@@ -1,0 +1,79 @@
+using System;
+using System.Threading.Tasks;
+
+namespace Automaton.UI.Surfaces;
+
+/// <summary>
+/// The master's chat and navigation tree, as seen by browsers on the WebUI.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The WebUI is deliberately a <em>view of the master</em>, not a second client
+/// with its own conversation: a browser sees the session the desktop window is
+/// showing, a message typed in the browser is sent as though it had been typed
+/// into the desktop composer, and picking a chat in the browser moves the
+/// desktop to it. This interface is that whole contract.
+/// </para>
+/// <para>
+/// It lives in <c>Automaton.UI</c> because only the view-model layer owns the
+/// session, the tree and the send path, while the HTTP/WebSocket plumbing that
+/// consumes it lives in <c>Automaton.Desktop</c> - preserving the
+/// Desktop -&gt; UI -&gt; Core layering.
+/// </para>
+/// </remarks>
+public interface IWebUiChatBridge
+{
+    /// <summary>
+    /// The current conversation as a Shell <c>TranscriptReset</c> payload.
+    /// Safe to call from any thread.
+    /// </summary>
+    string BuildTranscriptJson();
+
+    /// <summary>
+    /// The master's navigation tree - local projects and their threads, plus
+    /// connected devices and theirs - as a <c>TreeUpdate</c> payload.
+    /// </summary>
+    string BuildTreeJson();
+
+    /// <summary>
+    /// Raised (debounced) whenever the transcript changes - a new message, a
+    /// streaming delta, or a switch to a different session.
+    /// </summary>
+    event EventHandler? TranscriptChanged;
+
+    /// <summary>
+    /// Raised when the tree's shape or selection changes: a thread added or
+    /// removed, a device connecting, or a different chat becoming current.
+    /// </summary>
+    event EventHandler? TreeChanged;
+
+    /// <summary>
+    /// Sends <paramref name="text"/> as a user message on the master's active
+    /// session, exactly as the desktop composer would.
+    /// </summary>
+    /// <returns>
+    /// Whether the message was accepted, and if not, a reason fit to show the
+    /// person who typed it. A browser must never be left guessing whether its
+    /// message went anywhere.
+    /// </returns>
+    Task<WebUiSendResult> SendAsync(string text);
+
+    /// <summary>
+    /// Navigates the master to a tree node, by the same selection key the
+    /// desktop sidebar uses. The desktop window follows.
+    /// </summary>
+    Task SelectNodeAsync(string key);
+
+    /// <summary>Cancels generation in progress, as the desktop Stop button would.</summary>
+    void Stop();
+}
+
+/// <summary>The outcome of a message sent from a browser.</summary>
+/// <param name="Accepted">True when the message reached the composer.</param>
+/// <param name="Reason">Why it did not, phrased for the person who typed it.</param>
+public readonly record struct WebUiSendResult(bool Accepted, string? Reason)
+{
+    public static WebUiSendResult Ok() => new(true, null);
+
+    public static WebUiSendResult Rejected(string reason) => new(false, reason);
+}

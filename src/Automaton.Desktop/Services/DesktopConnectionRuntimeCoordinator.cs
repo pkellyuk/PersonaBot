@@ -63,6 +63,7 @@ public sealed class DesktopConnectionRuntimeCoordinator : IConnectionRuntimeCoor
             && a.Master.ListenPort == b.Master.ListenPort
             && a.Master.CertificateThumbprint == b.Master.CertificateThumbprint
             && a.Master.CertificatePath == b.Master.CertificatePath
+            && a.Master.WebUiEnabled == b.Master.WebUiEnabled
             && a.Slave.Server == b.Slave.Server
             && a.Slave.Port == b.Slave.Port;
     }
@@ -77,7 +78,8 @@ public sealed class DesktopConnectionRuntimeCoordinator : IConnectionRuntimeCoor
             {
                 ListenPort = source.Master.ListenPort,
                 CertificateThumbprint = source.Master.CertificateThumbprint,
-                CertificatePath = source.Master.CertificatePath
+                CertificatePath = source.Master.CertificatePath,
+                WebUiEnabled = source.Master.WebUiEnabled
             },
             Slave = new SlaveConnectionSettings
             {

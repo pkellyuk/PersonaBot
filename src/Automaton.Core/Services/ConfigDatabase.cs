@@ -325,6 +325,20 @@ public sealed class ConfigDatabase : IDisposable
             CREATE INDEX IF NOT EXISTS idx_inbox_status  ON Inbox(Status);
             CREATE INDEX IF NOT EXISTS idx_inbox_created ON Inbox(CreatedAt);
 
+            -- Browser WebUI sessions. TokenHash is a SHA-256 of the cookie value,
+            -- never the value itself: a stolen config.db must not yield a working
+            -- cookie. The row is the whole grant - deleting it revokes the browser.
+            CREATE TABLE IF NOT EXISTS WebSessions (
+                TokenHash    TEXT PRIMARY KEY,
+                Label        TEXT NOT NULL,
+                RemoteHost   TEXT,
+                CreatedAt    TEXT NOT NULL,
+                ExpiresAt    TEXT NOT NULL,
+                LastSeenAt   TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_websessions_expires ON WebSessions(ExpiresAt);
+
             CREATE TABLE IF NOT EXISTS DirectorGoals (
                 Id               TEXT PRIMARY KEY,
                 Title            TEXT NOT NULL,

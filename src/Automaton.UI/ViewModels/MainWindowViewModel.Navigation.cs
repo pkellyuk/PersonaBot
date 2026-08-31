@@ -473,6 +473,9 @@ public partial class MainWindowViewModel
                 var connectionRuntimeCoordinator = _serviceProvider.GetService<Core.Services.IConnectionRuntimeCoordinator>();
                 var masterCertificateService = _serviceProvider.GetService<Core.Services.IMasterCertificateService>();
                 var remoteSessionService = _serviceProvider.GetService<Core.Services.RemoteSessionService>();
+                // Optional: only the desktop head registers it, and only there can
+                // browsers be signed in to revoke.
+                var webUiSessionService = _serviceProvider.GetService<Core.Services.WebUi.WebUiSessionService>();
                 SettingsViewModel = new SettingsViewModel(
                     configService,
                     settingsService,
@@ -481,7 +484,8 @@ public partial class MainWindowViewModel
                     connectionRuntimeStatusService,
                     connectionRuntimeCoordinator,
                     masterCertificateService,
-                    remoteSessionService);
+                    remoteSessionService,
+                    webUiSessionService);
                 SettingsViewModel.McpConnectionManager = _serviceProvider.GetService<Automaton.Mcp.Integration.McpConnectionManager>();
                 SettingsViewModel.ProviderChanged += OnProviderChanged;
                 SettingsViewModel.McpServersChanged += OnMcpServersChanged;

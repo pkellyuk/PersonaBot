@@ -394,6 +394,7 @@ public partial class MainWindowViewModel
             _activeProject = null;
             _activeChatThread = null;
             _currentChatSession = null;
+            NotifyWebUiSessionChanged();
             _context = null;
             _persistenceService = null;
             _generationCancellation = null;
@@ -654,6 +655,7 @@ public partial class MainWindowViewModel
             }
 
             _currentChatSession = session;
+            NotifyWebUiSessionChanged();
             _context = session.Context;
             _persistenceService = session.PersistenceService;
             _generationCancellation = session.GenerationCancellation;

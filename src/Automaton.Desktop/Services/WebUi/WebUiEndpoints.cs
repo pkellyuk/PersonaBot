@@ -1,0 +1,233 @@
+using System;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Automaton.Core.Services;
+using Automaton.Core.Services.WebUi;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+namespace Automaton.Desktop.Services.WebUi;
+
+/// <summary>
+/// The browser-facing half of the master: a sign-in flow gated on a prompt at
+/// the desktop, and the Shell plus its socket for browsers that have passed it.
+/// </summary>
+/// <remarks>
+/// These endpoints share the master's existing Kestrel listener and certificate,
+/// so enabling the WebUI opens no new port. The routes all sit under
+/// <c>/webui</c> apart from <c>/</c>, keeping them clear of the <c>/ws</c> and
+/// <c>/health</c> endpoints the slave protocol owns.
+/// </remarks>
+public static class WebUiEndpoints
+{
+    /// <summary>
+    /// Name of the session cookie. Changing it signs every browser out, since
+    /// the old cookie simply stops being read.
+    /// </summary>
+    public const string CookieName = "automaton_webui";
+
+    /// <summary>
+    /// Maps the WebUI routes onto <paramref name="app"/>.
+    /// </summary>
+    /// <param name="app">The master's application builder.</param>
+    /// <param name="sessions">Issues and validates browser sessions.</param>
+    /// <param name="hub">Fans the master's conversation out to connected browsers.</param>
+    public static void Map(IApplicationBuilder app, WebUiSessionService sessions, WebUiHub hub)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(sessions);
+        ArgumentNullException.ThrowIfNull(hub);
+
+        app.Map("/webui/pair", branch => branch.Run(context => HandlePairAsync(context, sessions)));
+        app.Map("/webui/wait", branch => branch.Run(context => HandleWaitAsync(context, sessions)));
+        app.Map("/webui/signout", branch => branch.Run(HandleSignOutAsync));
+        app.Map("/webui/ws", branch => branch.Run(context => HandleSocketAsync(context, sessions, hub)));
+
+        // Last, and only for the site root: a bare Map("") would swallow every
+        // path that did not match above.
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path == "/" || context.Request.Path == "/index.html")
+            {
+                await HandleRootAsync(context, sessions);
+                return;
+            }
+
+            await next(context);
+        });
+    }
+
+    /// <summary>
+    /// The Shell for a signed-in browser, the sign-in page otherwise. The Shell
+    /// is never served to an unauthenticated caller - it is the master's view.
+    /// </summary>
+    private static async Task HandleRootAsync(HttpContext context, WebUiSessionService sessions)
+    {
+        if (!IsAuthenticated(context, sessions))
+        {
+            await WriteHtmlAsync(context, WebUiLoginPage.Html);
+            return;
+        }
+
+        var shell = WebUiShell.TryGetHtml();
+        if (shell is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            await context.Response.WriteAsync("Web chat shell is unavailable in this build.");
+            return;
+        }
+
+        await WriteHtmlAsync(context, shell);
+    }
+
+    /// <summary>
+    /// Raises the desktop prompt and hands the browser the code to display while
+    /// it waits. This grants nothing on its own.
+    /// </summary>
+    private static async Task HandlePairAsync(HttpContext context, WebUiSessionService sessions)
+    {
+        if (!HttpMethods.IsPost(context.Request.Method))
+        {
+            context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+            return;
+        }
+
+        var request = sessions.BeginPairing(
+            context.Connection.RemoteIpAddress?.ToString(),
+            DescribeClient(context));
+
+        await WriteJsonAsync(context, new { id = request.Id, code = request.Code });
+    }
+
+    /// <summary>
+    /// Held open until the desktop answers or the attempt lapses. On approval the
+    /// session cookie is set here, on this response.
+    /// </summary>
+    private static async Task HandleWaitAsync(HttpContext context, WebUiSessionService sessions)
+    {
+        var id = context.Request.Query["id"].ToString();
+        if (!sessions.TryGetPending(id, out var request))
+        {
+            // Either never existed or already answered. Both mean "start over".
+            await WriteJsonAsync(context, new { status = "expired" });
+            return;
+        }
+
+        string? token;
+        try
+        {
+            token = await request.Completion.WaitAsync(WebUiSessionService.PairingTimeout, context.RequestAborted);
+        }
+        catch (TimeoutException)
+        {
+            sessions.Deny(id);
+            await WriteJsonAsync(context, new { status = "expired" });
+            return;
+        }
+        catch (OperationCanceledException)
+        {
+            // The browser navigated away mid-wait; nothing to answer.
+            return;
+        }
+
+        if (token is null)
+        {
+            await WriteJsonAsync(context, new { status = "denied" });
+            return;
+        }
+
+        SetSessionCookie(context, token);
+        await WriteJsonAsync(context, new { status = "approved" });
+    }
+
+    private static async Task HandleSignOutAsync(HttpContext context)
+    {
+        // Clears this browser only. Revoking every browser is a deliberate,
+        // separate action taken at the desktop.
+        context.Response.Cookies.Delete(CookieName);
+        await WriteJsonAsync(context, new { status = "signedOut" });
+    }
+
+    private static async Task HandleSocketAsync(HttpContext context, WebUiSessionService sessions, WebUiHub hub)
+    {
+        if (!IsAuthenticated(context, sessions))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        if (!context.WebSockets.IsWebSocketRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        using var socket = await context.WebSockets.AcceptWebSocketAsync();
+        await hub.RunConnectionAsync(
+            socket,
+            context.Connection.RemoteIpAddress?.ToString(),
+            context.RequestAborted);
+    }
+
+    private static bool IsAuthenticated(HttpContext context, WebUiSessionService sessions) =>
+        sessions.TryValidate(context.Request.Cookies[CookieName]);
+
+    private static void SetSessionCookie(HttpContext context, string token)
+    {
+        context.Response.Cookies.Append(CookieName, token, new CookieOptions
+        {
+            // HttpOnly keeps the token away from page script, so an injected
+            // artifact in the transcript cannot read it. Strict blocks it from
+            // riding along on cross-site requests. Secure is safe to require
+            // because the master's listener is HTTPS-only.
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Strict,
+            IsEssential = true,
+            MaxAge = WebUiSessionService.SessionLifetime,
+            Path = "/",
+        });
+    }
+
+    /// <summary>
+    /// A short description of the caller for the desktop prompt. The User-Agent
+    /// is attacker-controlled, so it is truncated here and HTML-escaped when
+    /// shown.
+    /// </summary>
+    private static string DescribeClient(HttpContext context)
+    {
+        var agent = context.Request.Headers.UserAgent.ToString();
+        if (string.IsNullOrWhiteSpace(agent))
+        {
+            return "Unknown browser";
+        }
+
+        const int maxLength = 120;
+        return agent.Length <= maxLength ? agent : agent[..maxLength] + "…";
+    }
+
+    private static async Task WriteHtmlAsync(HttpContext context, string html)
+    {
+        context.Response.ContentType = "text/html; charset=utf-8";
+
+        // The Shell renders model output. Deny it any external origin so a
+        // prompt-injected <img> or <script> tag cannot become an exfiltration
+        // channel, and deny framing so the page cannot be clickjacked.
+        context.Response.Headers["Content-Security-Policy"] =
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        context.Response.Headers.CacheControl = "no-store";
+
+        await context.Response.WriteAsync(html);
+    }
+
+    private static async Task WriteJsonAsync(HttpContext context, object payload)
+    {
+        context.Response.ContentType = "application/json; charset=utf-8";
+        context.Response.Headers.CacheControl = "no-store";
+        await context.Response.WriteAsync(JsonSerializer.Serialize(payload));
+    }
+}

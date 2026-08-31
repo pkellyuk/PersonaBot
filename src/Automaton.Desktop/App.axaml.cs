@@ -14,6 +14,7 @@ using Automaton.AI.Interfaces;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.WebUi;
 using Automaton.Tools.DependencyInjection;
 using Automaton.Tools.Services;
 using Automaton.UI;
@@ -469,6 +470,7 @@ public partial class App : Application
         services.AddSingleton<CertificateService>();
         services.AddSingleton<IMasterCertificateService, DesktopMasterCertificateService>();
         services.AddSingleton<MasterServerService>();
+        services.AddSingleton<WebUiSessionService>(_ => new WebUiSessionService(ConfigDatabase.Instance));
         services.AddSingleton<ScreenViewCoordinator>();
         services.AddSingleton<IScreenViewCoordinator>(sp => sp.GetRequiredService<ScreenViewCoordinator>());
         services.AddSingleton<IConnectionRuntimeCoordinator, DesktopConnectionRuntimeCoordinator>();
@@ -493,6 +495,29 @@ public partial class App : Application
         return serviceProvider;
     }
 
+    /// <summary>
+    /// Hands the master everything the browser WebUI needs, and points the
+    /// desktop pairing prompt at it.
+    /// </summary>
+    /// <remarks>
+    /// Done here rather than through the container because the WebUI's view of
+    /// the chat IS the main view-model, which is built after the master service.
+    /// It must run before the connection config is applied, since the endpoints
+    /// are mapped as Kestrel's pipeline is built inside StartAsync. Attaching
+    /// does not by itself serve anything - the WebUI stays unmapped unless the
+    /// master's WebUiEnabled setting is on.
+    /// </remarks>
+    private static void AttachWebUi(IServiceProvider serviceProvider)
+    {
+        var masterServer = serviceProvider.GetRequiredService<MasterServerService>();
+        var sessions = serviceProvider.GetRequiredService<WebUiSessionService>();
+        var viewModel = serviceProvider.GetRequiredService<MainWindowViewModel>();
+
+        masterServer.AttachWebUi(sessions, viewModel);
+        viewModel.AttachWebUiSessions(sessions);
+        viewModel.StartWebUiMirror();
+    }
+
     private static void StartConnectionServices(IServiceProvider serviceProvider)
     {
         // Before the connection starts, not after: the slave advertises the "director"
@@ -500,6 +525,7 @@ public partial class App : Application
         // them the other way round and the first registration goes out without it, so a
         // phone's picker does not list this machine until it happens to reconnect.
         var serviceability = StartRemoteDirectorHosts(serviceProvider);
+        AttachWebUi(serviceProvider);
         var coordinator = serviceProvider.GetRequiredService<IConnectionRuntimeCoordinator>();
 
         if (serviceability == null)

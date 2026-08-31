@@ -549,6 +549,16 @@ public partial class MainWindow : Window
         _attachedViewModel?.ResolveClearChatConfirmation(confirmed: false);
     }
 
+    private void OnWebUiPairingApproveClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.ApproveWebUiPairing();
+    }
+
+    private void OnWebUiPairingDenyClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.DenyWebUiPairing();
+    }
+
     private void OnDeleteCancelClick(object? sender, RoutedEventArgs e)
     {
         var viewModel = _attachedViewModel;

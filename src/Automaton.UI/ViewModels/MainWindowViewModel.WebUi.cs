@@ -324,6 +324,12 @@ public partial class MainWindowViewModel : IWebUiChatBridge
         var session = _webUiSession ?? _currentChatSession;
         if (session is null || !session.IsRemoteConversation || session.RemoteDevice is null || _serviceProvider is null)
         {
+            // Which of these is false decides whether an image can ever arrive,
+            // and none of them is visible from the browser's 404.
+            AutomatonDebug.Log(
+                $"[WebUi] not fetching '{id}': session={session is not null} " +
+                $"remote={session?.IsRemoteConversation} device={session?.RemoteDevice?.DeviceName ?? "(none)"} " +
+                $"services={_serviceProvider is not null}");
             return null;
         }
 

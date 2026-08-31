@@ -1676,6 +1676,7 @@ public sealed class RemoteSessionService
             SessionInputBody.KindConversationSendStreaming => DescribeUserMessage(input),
             SessionInputBody.KindConversationConfigure => $"conversation:configure {input.DisplayName ?? input.StateId}",
             SessionInputBody.KindConversationClear => $"conversation:clear {input.DisplayName ?? input.StateId}",
+            SessionInputBody.KindAttachmentGet => $"attachment:get {input.AttachmentId}",
             _ => input.Text?.Trim() ?? string.Empty
         };
     }

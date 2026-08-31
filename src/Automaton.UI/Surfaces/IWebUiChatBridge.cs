@@ -48,6 +48,25 @@ public interface IWebUiChatBridge
     event EventHandler? TreeChanged;
 
     /// <summary>
+    /// The models the active chat can be switched to, as a <c>ModelsUpdate</c>
+    /// payload, with the current one marked.
+    /// </summary>
+    string BuildModelsJson();
+
+    /// <summary>
+    /// Raised when the model list or the chosen model changes - including while
+    /// generation starts and stops, which is when switching becomes unavailable.
+    /// </summary>
+    event EventHandler? ModelsChanged;
+
+    /// <summary>
+    /// Switches the active chat to a model, by the key
+    /// <see cref="BuildModelsJson"/> gave it. Scoped to the current chat, exactly
+    /// as the desktop picker is.
+    /// </summary>
+    Task SelectModelAsync(string key);
+
+    /// <summary>
     /// Sends <paramref name="text"/> as a user message on the master's active
     /// session, exactly as the desktop composer would.
     /// </summary>

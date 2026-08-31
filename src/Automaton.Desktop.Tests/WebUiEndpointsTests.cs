@@ -215,6 +215,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
 
         using var socket = await ConnectAsync(token);
         await ReceiveTextAsync(socket);   // tree
+        await ReceiveTextAsync(socket);   // models
         var transcript = await ReceiveTextAsync(socket);
 
         // A browser joining mid-conversation must not be left staring at a blank
@@ -228,8 +229,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
 
         using var socket = await ConnectAsync(token);
-        await ReceiveTextAsync(socket);
-        await ReceiveTextAsync(socket);
+        await DrainOpeningFramesAsync(socket);
 
         await SendTextAsync(socket, """{"type":"sendMessage","text":"hello from the browser"}""");
 
@@ -243,8 +243,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
 
         using var socket = await ConnectAsync(token);
-        await ReceiveTextAsync(socket);
-        await ReceiveTextAsync(socket);
+        await DrainOpeningFramesAsync(socket);
 
         await SendTextAsync(socket, "this is not json");
         await SendTextAsync(socket, """{"type":"requestTranscript"}""");
@@ -259,8 +258,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
 
         using var socket = await ConnectAsync(token);
-        await ReceiveTextAsync(socket);
-        await ReceiveTextAsync(socket);
+        await DrainOpeningFramesAsync(socket);
 
         _bridge.RaiseChanged();
 
@@ -277,6 +275,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         // Tree first: there is nothing to say about a transcript until the
         // browser can see which chats exist.
         Assert.Contains("TreeUpdate", await ReceiveTextAsync(socket));
+        Assert.Contains("ModelsUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("TranscriptReset", await ReceiveTextAsync(socket));
     }
 
@@ -288,6 +287,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
 
         using var socket = await ConnectAsync(token);
         await ReceiveTextAsync(socket);   // tree
+        await ReceiveTextAsync(socket);   // models
         await ReceiveTextAsync(socket);   // transcript
 
         await SendTextAsync(socket, """{"type":"sendMessage","text":"hello"}""");
@@ -305,8 +305,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
 
         using var socket = await ConnectAsync(token);
-        await ReceiveTextAsync(socket);
-        await ReceiveTextAsync(socket);
+        await DrainOpeningFramesAsync(socket);
 
         await SendTextAsync(socket, """{"type":"selectNode","key":"selection:thread:p1:t1"}""");
 
@@ -320,8 +319,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
 
         using var socket = await ConnectAsync(token);
-        await ReceiveTextAsync(socket);
-        await ReceiveTextAsync(socket);
+        await DrainOpeningFramesAsync(socket);
 
         await SendTextAsync(socket, """{"type":"requestTree"}""");
 
@@ -334,12 +332,72 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
 
         using var socket = await ConnectAsync(token);
-        await ReceiveTextAsync(socket);
-        await ReceiveTextAsync(socket);
+        await DrainOpeningFramesAsync(socket);
 
         _bridge.RaiseTreeChanged();
 
         Assert.Contains("TreeUpdate", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Socket_SendsTheModelListOnConnect()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await ReceiveTextAsync(socket);   // tree
+
+        var models = await ReceiveTextAsync(socket);
+        Assert.Contains("ModelsUpdate", models);
+        Assert.Contains("canSelect", models);
+    }
+
+    [Fact]
+    public async Task Socket_RoutesAModelSwitchToTheMaster()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"selectModel","key":"local::qwen"}""");
+
+        await WaitUntilAsync(() => _bridge.SelectedModels.Count == 1);
+        Assert.Equal("local::qwen", _bridge.SelectedModels.Single());
+    }
+
+    [Fact]
+    public async Task Socket_ServesTheModelListOnRequest()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"requestModels"}""");
+
+        Assert.Contains("ModelsUpdate", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Socket_BroadcastsWhenTheModelListChanges()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        _bridge.RaiseModelsChanged();
+
+        Assert.Contains("ModelsUpdate", await ReceiveTextAsync(socket));
+    }
+
+    /// <summary>Consumes the tree, model and transcript frames sent on connect.</summary>
+    private static async Task DrainOpeningFramesAsync(System.Net.WebSockets.WebSocket socket)
+    {
+        await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);
+        await ReceiveTextAsync(socket);
     }
 
     private async Task<System.Net.WebSockets.WebSocket> ConnectAsync(string token)
@@ -383,12 +441,14 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
     {
         public List<string> Sent { get; } = [];
         public List<string> Selected { get; } = [];
+        public List<string> SelectedModels { get; } = [];
 
         /// <summary>Set to refuse the next send, as a master with no chat open would.</summary>
         public string? RefuseSendWith { get; set; }
 
         public event EventHandler? TranscriptChanged;
         public event EventHandler? TreeChanged;
+        public event EventHandler? ModelsChanged;
 
         public string BuildTranscriptJson() => """{"event":"TranscriptReset","messages":[]}""";
 
@@ -406,9 +466,18 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
             return Task.FromResult(WebUiSendResult.Ok());
         }
 
+        public string BuildModelsJson() =>
+            """{"event":"ModelsUpdate","canSelect":true,"models":[{"key":"default","label":"Default","isDefault":true,"selected":true},{"key":"local::qwen","label":"qwen","isDefault":false,"selected":false}]}""";
+
         public Task SelectNodeAsync(string key)
         {
             Selected.Add(key);
+            return Task.CompletedTask;
+        }
+
+        public Task SelectModelAsync(string key)
+        {
+            SelectedModels.Add(key);
             return Task.CompletedTask;
         }
 
@@ -417,6 +486,8 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public void RaiseChanged() => TranscriptChanged?.Invoke(this, EventArgs.Empty);
 
         public void RaiseTreeChanged() => TreeChanged?.Invoke(this, EventArgs.Empty);
+
+        public void RaiseModelsChanged() => ModelsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private sealed class InMemoryStore : IWebUiSessionStore

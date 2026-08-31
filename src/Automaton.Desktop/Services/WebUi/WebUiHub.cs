@@ -58,6 +58,7 @@ public sealed class WebUiHub : IAsyncDisposable
             // Tree first: a browser needs something to pick before a transcript
             // means anything.
             await connection.SendAsync(_bridge.BuildTreeJson(), cancellationToken);
+            await connection.SendAsync(_bridge.BuildModelsJson(), cancellationToken);
             await connection.SendAsync(_bridge.BuildTranscriptJson(), cancellationToken);
             await PumpInboundAsync(connection, cancellationToken);
         }
@@ -171,6 +172,14 @@ public sealed class WebUiHub : IAsyncDisposable
                 await _bridge.SelectNodeAsync(key ?? string.Empty);
                 break;
 
+            case "selectModel":
+                await _bridge.SelectModelAsync(key ?? string.Empty);
+                break;
+
+            case "requestModels":
+                await connection.SendAsync(_bridge.BuildModelsJson(), cancellationToken);
+                break;
+
             case "requestTree":
                 await connection.SendAsync(_bridge.BuildTreeJson(), cancellationToken);
                 break;
@@ -198,6 +207,7 @@ public sealed class WebUiHub : IAsyncDisposable
         {
             _bridge.TranscriptChanged += OnTranscriptChanged;
             _bridge.TreeChanged += OnTreeChanged;
+            _bridge.ModelsChanged += OnModelsChanged;
         }
     }
 
@@ -206,6 +216,9 @@ public sealed class WebUiHub : IAsyncDisposable
 
     private void OnTreeChanged(object? sender, EventArgs e) =>
         Broadcast(_bridge.BuildTreeJson, "tree");
+
+    private void OnModelsChanged(object? sender, EventArgs e) =>
+        Broadcast(_bridge.BuildModelsJson, "models");
 
     /// <summary>
     /// Builds one payload and writes it to every browser - they all watch the
@@ -256,6 +269,7 @@ public sealed class WebUiHub : IAsyncDisposable
         {
             _bridge.TranscriptChanged -= OnTranscriptChanged;
             _bridge.TreeChanged -= OnTreeChanged;
+            _bridge.ModelsChanged -= OnModelsChanged;
         }
 
         foreach (var connection in _connections.Values)

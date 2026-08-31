@@ -59,6 +59,7 @@ public partial class MainWindowViewModel : IWebUiChatBridge
         _webUiWired = true;
         RebindWebUiSession();
         StartWebUiTreeWatch();
+        StartWebUiModelWatch();
         AutomatonDebug.Log("[WebUi] chat mirror started");
     }
 
@@ -79,6 +80,9 @@ public partial class MainWindowViewModel : IWebUiChatBridge
 
         // The selected node moved, so every browser's highlight is now stale.
         RaiseWebUiTreeChanged();
+
+        // A different chat has a different model list and override.
+        RaiseWebUiModelsChanged();
     }
 
     private void RebindWebUiSession()

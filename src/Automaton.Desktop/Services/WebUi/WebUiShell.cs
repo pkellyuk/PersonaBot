@@ -142,6 +142,21 @@ public static class WebUiShell
   @keyframes webui-pulse { 0%,100% { opacity: .25 } 50% { opacity: 1 } }
 
   .webui-empty { padding: 14px; color: var(--text-faint); font-size: 12.5px; line-height: 1.5; }
+
+  /* Model picker, mirroring the desktop's per-chat dropdown. */
+  .webui-model {
+    background: var(--bg-elev-2);
+    color: var(--text-dim);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 5px 8px;
+    font: inherit; font-size: 12.5px;
+    max-width: 230px;
+    cursor: pointer;
+  }
+  .webui-model:hover:enabled { color: var(--text); }
+  .webui-model:disabled { opacity: .5; cursor: not-allowed; }
+  .webui-model[hidden] { display: none !important; }
   .webui-burger {
     display: none;
     background: transparent; border: 1px solid var(--line); color: var(--text-dim);
@@ -166,6 +181,7 @@ public static class WebUiShell
   var closedByUs = false;
   var treeEl = null;
   var shellEl = null;
+  var modelEl = null;
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -213,6 +229,56 @@ public static class WebUiShell
     // is not there.
     var empty = app.querySelector("#empty");
     if (empty) empty.textContent = "Pick a chat on the left to get started.";
+
+    buildModelPicker(app);
+  }
+
+  // ---------- Model picker ----------
+  function buildModelPicker(app) {
+    modelEl = document.createElement("select");
+    modelEl.className = "webui-model";
+    modelEl.id = "webuiModel";
+    modelEl.title = "Model for this chat";
+    modelEl.setAttribute("aria-label", "Model for this chat");
+    modelEl.hidden = true;
+    modelEl.addEventListener("change", function () {
+      if (!modelEl.value) return;
+      post({ type: "selectModel", key: modelEl.value });
+      setStatus("Switching model\u2026", true);
+    });
+
+    // Ahead of the status line, where the desktop keeps its picker.
+    var actions = app.querySelector(".topbar .actions");
+    if (actions) actions.insertBefore(modelEl, actions.firstChild);
+  }
+
+  function applyModels(payload) {
+    if (!modelEl) return;
+    var models = (payload && payload.models) || [];
+
+    if (!models.length) {
+      // No chat open, or a chat with nothing to choose between.
+      modelEl.hidden = true;
+      return;
+    }
+
+    // Rebuilding while the menu is open would snap it shut under the pointer.
+    if (document.activeElement !== modelEl) {
+      modelEl.textContent = "";
+      for (var i = 0; i < models.length; i++) {
+        var m = models[i];
+        var opt = document.createElement("option");
+        opt.value = m.key;
+        opt.textContent = m.label;
+        if (m.selected) opt.selected = true;
+        modelEl.appendChild(opt);
+      }
+    }
+
+    modelEl.hidden = false;
+    // Mirrors CanSelectChatModel: unavailable on a read-only chat, and while a
+    // turn is running.
+    modelEl.disabled = !payload.canSelect;
   }
 
   function iconFor(kind) {
@@ -334,8 +400,10 @@ public static class WebUiShell
       var evt;
       try { evt = JSON.parse(e.data); } catch (err) { return; }
 
-      // The tree is ours, not the Shell's - it would ignore it as unknown.
+      // The tree and picker are ours, not the Shell's - it would ignore both
+      // as unknown events.
       if (evt && evt.event === "TreeUpdate") { applyTree(evt.nodes); return; }
+      if (evt && evt.event === "ModelsUpdate") { applyModels(evt); return; }
 
       try { window.automaton.applyEvent(evt); } catch (err) {}
     };

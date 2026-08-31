@@ -16,6 +16,7 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
     private bool _isLoading;
     private string _readyState = "complete";
     private bool _isOpen;
+    private bool _awaitingFirstPaint;
 
     public async Task<RuntimeWebViewState> OpenAsync(RuntimeWebViewOpenRequest request, CancellationToken cancellationToken = default)
     {
@@ -133,6 +134,16 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
         {
             _isLoading = false;
             _readyState = "complete";
+
+            // Show() usually runs before the page has loaded, so the frame that
+            // comes up black is this one. Nudge once more now there is something
+            // to paint - once per open, so navigating on does not jiggle the
+            // window every time.
+            if (_isOpen && _awaitingFirstPaint)
+            {
+                _awaitingFirstPaint = false;
+                NudgeOffscreenSurface();
+            }
         };
 
         _window = new Window
@@ -159,15 +170,45 @@ public sealed class LinuxWebViewService : IRuntimeWebViewService, IDisposable
 
         _window!.Show();
         _isOpen = true;
+        _awaitingFirstPaint = true;
+        NudgeOffscreenSurface();
+    }
 
-        // Kick the offscreen compositor: without a size change after Show(),
-        // the first frame is sometimes black until the user resizes manually.
+    /// <summary>
+    /// WebKitGTK's offscreen surface paints its first frame only once it is told
+    /// its size changed. Until then the window is black - which is why resizing
+    /// it by hand has always fixed it.
+    /// </summary>
+    /// <remarks>
+    /// The previous version of this set Width to w + 1 and straight back to w
+    /// inside a single callback. Width is a styled property applied at the next
+    /// layout pass, so layout only ever saw w: the size never actually changed
+    /// and no resize reached GTK, making the whole nudge a no-op. The two halves
+    /// have to land in separate dispatcher turns for a real resize to happen.
+    /// </remarks>
+    private void NudgeOffscreenSurface()
+    {
+        var width = _window!.Width;
+        if (double.IsNaN(width) || width <= 0)
+        {
+            width = _window.Bounds.Width;
+        }
+
+        if (double.IsNaN(width) || width <= 0)
+        {
+            return;
+        }
+
         Dispatcher.UIThread.Post(() =>
         {
-            if (_window == null) return;
-            var w = _window.Width;
-            _window.Width = w + 1;
-            _window.Width = w;
+            if (_window == null || !_isOpen) return;
+            _window.Width = width + 1;
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_window == null || !_isOpen) return;
+                _window.Width = width;
+            }, DispatcherPriority.Background);
         }, DispatcherPriority.Loaded);
     }
 

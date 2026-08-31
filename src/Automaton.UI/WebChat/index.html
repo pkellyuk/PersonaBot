@@ -312,6 +312,18 @@
   .md a { color: var(--accent); text-decoration: none; }
   .md a:hover { text-decoration: underline; }
   .md hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+  .md table {
+    /* block + auto so a table wider than the column scrolls inside itself
+       instead of stretching the whole message. */
+    display: block; overflow-x: auto; max-width: 100%;
+    border-collapse: collapse; margin: 10px 0; font-size: 13px;
+  }
+  .md th, .md td {
+    border: 1px solid var(--line);
+    padding: 6px 10px; text-align: left; vertical-align: top;
+    white-space: nowrap;
+  }
+  .md th { background: var(--bg-elev-2); color: var(--text); font-weight: 600; }
   .md blockquote {
     margin: 8px 0; padding: 4px 12px;
     border-left: 3px solid var(--accent-soft);
@@ -599,6 +611,31 @@
     return out.join("\n");
   }
 
+  // "|---|:--:|---:|" - the row that marks the line above as a table header.
+  // Must contain a pipe, so a bare "---" stays a horizontal rule.
+  function isTableDivider(line) {
+    return line.indexOf("|") >= 0 && /^[\s|:-]+$/.test(line) && /-/.test(line);
+  }
+
+  function parseTableAligns(line) {
+    return splitTableRow(line).map(function (cell) {
+      var left = cell.charAt(0) === ":";
+      var right = cell.charAt(cell.length - 1) === ":";
+      if (left && right) return "center";
+      if (right) return "right";
+      return left ? "left" : "";
+    });
+  }
+
+  function alignAttr(a) { return a ? ' style="text-align:' + a + '"' : ""; }
+
+  // Cells between the pipes, with the optional leading and trailing ones
+  // dropped so "| a | b |" and "a | b" both give two cells.
+  function splitTableRow(line) {
+    var t = line.replace(/^\s*\|/, "").replace(/\|\s*$/, "");
+    return t.split("|").map(function (c) { return c.replace(/^\s+|\s+$/g, ""); });
+  }
+
   function renderInlineMarkdown(s) {
     // Block-level transforms on the already-escaped string.
     var lines = s.split(/\r?\n/);
@@ -648,6 +685,36 @@
           i++;
         }
         out.push("<ol>" + items2.join("") + "</ol>");
+        continue;
+      }
+      // Table: a row of pipes followed by a --- separator row. Without this the
+      // rows fall through to the paragraph branch below, which joins them with
+      // spaces and turns a table into one long line of pipes.
+      if (line.indexOf("|") >= 0 && i + 1 < lines.length && isTableDivider(lines[i + 1])) {
+        var aligns = parseTableAligns(lines[i + 1]);
+        var head = splitTableRow(line);
+        i += 2;
+
+        var body = [];
+        while (i < lines.length && lines[i].trim() !== "" && lines[i].indexOf("|") >= 0) {
+          body.push(splitTableRow(lines[i]));
+          i++;
+        }
+
+        var html = "<table><thead><tr>";
+        for (var hc = 0; hc < head.length; hc++) {
+          html += "<th" + alignAttr(aligns[hc]) + ">" + applyInline(head[hc]) + "</th>";
+        }
+        html += "</tr></thead><tbody>";
+        for (var r = 0; r < body.length; r++) {
+          html += "<tr>";
+          for (var cc = 0; cc < body[r].length; cc++) {
+            html += "<td" + alignAttr(aligns[cc]) + ">" + applyInline(body[r][cc]) + "</td>";
+          }
+          html += "</tr>";
+        }
+        html += "</tbody></table>";
+        out.push(html);
         continue;
       }
       // Blank

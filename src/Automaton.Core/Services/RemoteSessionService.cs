@@ -2399,6 +2399,33 @@ public sealed class RemoteSessionService
         AutomatonDebug.LogWarning($"[SESSION_CANCEL] HandleSessionCancel: cancellation issued for requestId={requestId}");
     }
 
+    /// <summary>
+    /// Serves one attachment's bytes to the device asking for it, base64 encoded.
+    /// </summary>
+    /// <remarks>
+    /// Only the attachment store is consulted, and the id has to be one it
+    /// recognises - this answers "send me that image again", not "read me a
+    /// file". Nothing outside the store is reachable through it.
+    /// </remarks>
+    private static RemoteCommandResult ExecuteAttachmentGet(SessionInputBody body)
+    {
+        var id = body.AttachmentId;
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return new RemoteCommandResult { Success = false, Output = "Attachment id is required." };
+        }
+
+        var bytes = AttachmentStore.TryLoad(id);
+        if (bytes is null)
+        {
+            AutomatonDebug.Log($"[Attachments] Asked for '{id}', which this device does not hold");
+            return new RemoteCommandResult { Success = false, Output = "No such attachment on this device." };
+        }
+
+        AutomatonDebug.Log($"[Attachments] Serving '{id}' ({bytes.Length} bytes) to a remote device");
+        return new RemoteCommandResult { Success = true, Output = Convert.ToBase64String(bytes) };
+    }
+
     private async Task<RemoteCommandResult> HandleSessionInputAsync(SessionInputBody body)
     {
         // Route conversation-specific kinds before falling back to text commands
@@ -2425,6 +2452,11 @@ public sealed class RemoteSessionService
         if (string.Equals(body.Kind, SessionInputBody.KindConversationClear, StringComparison.Ordinal))
         {
             return ExecuteConversationClear(body);
+        }
+
+        if (string.Equals(body.Kind, SessionInputBody.KindAttachmentGet, StringComparison.Ordinal))
+        {
+            return ExecuteAttachmentGet(body);
         }
 
         // Fallback to command handler for text commands

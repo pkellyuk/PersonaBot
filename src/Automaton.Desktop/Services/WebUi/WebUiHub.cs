@@ -350,8 +350,8 @@ public sealed class WebUiHub : IAsyncDisposable
         await _bridge.AttachAsync(fileName, bytes);
 
     /// <summary>The bytes behind a transcript image, for the image endpoint.</summary>
-    public bool TryGetImage(string id, out byte[] bytes, out string mediaType) =>
-        _bridge.TryGetTranscriptImage(id, out bytes, out mediaType);
+    public async Task<WebUiImage?> GetImageAsync(string id) =>
+        await _bridge.GetTranscriptImageAsync(id);
 
     /// <summary>
     /// Builds one payload and writes it to every browser - they all watch the

@@ -250,13 +250,17 @@ public static class WebUiEndpoints
         // Everything after /webui/image, without its leading slash.
         var id = context.Request.Path.Value?.Trim('/') ?? string.Empty;
 
-        if (!hub.TryGetImage(id, out var bytes, out var mediaType))
+        // May go out to the owning device when the image belongs to a remote
+        // conversation, which is why this is awaited rather than a lookup.
+        var image = await hub.GetImageAsync(id);
+        if (image is null)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
 
-        context.Response.ContentType = mediaType;
+        var bytes = image.Bytes;
+        context.Response.ContentType = image.MediaType;
         // The id is unique to the attachment and its bytes never change, so this
         // is fetched once however many times the transcript is re-rendered.
         context.Response.Headers.CacheControl = "private, max-age=3600, immutable";

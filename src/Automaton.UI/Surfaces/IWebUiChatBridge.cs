@@ -156,10 +156,15 @@ public interface IWebUiChatBridge
 
     /// <summary>
     /// The bytes behind an image in the transcript, by the id the transcript
-    /// gave it. Serving these on request is what keeps a screenshot out of the
-    /// transcript payload, which is re-sent on every streamed delta.
+    /// gave it, or <see langword="null"/> if it cannot be produced.
     /// </summary>
-    bool TryGetTranscriptImage(string id, out byte[] bytes, out string mediaType);
+    /// <remarks>
+    /// Serving these on request is what keeps a screenshot out of the transcript
+    /// payload, which is re-sent on every streamed delta. When the image belongs
+    /// to a conversation on another device this asks that device for it, so a
+    /// screenshot taken remotely can still be looked at here.
+    /// </remarks>
+    Task<WebUiImage?> GetTranscriptImageAsync(string id);
 
     /// <summary>
     /// What clearing the current chat would destroy, so the browser can name it
@@ -173,6 +178,9 @@ public interface IWebUiChatBridge
     /// </summary>
     Task ClearChatAsync();
 }
+
+/// <summary>An image from the transcript, ready to serve.</summary>
+public sealed record WebUiImage(byte[] Bytes, string MediaType);
 
 /// <summary>Which tree actions a node supports, and what to call it in the menu.</summary>
 /// <param name="Label">The node's name, for the menu heading and confirmations.</param>

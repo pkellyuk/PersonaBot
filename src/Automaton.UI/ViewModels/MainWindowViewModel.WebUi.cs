@@ -8,6 +8,8 @@ using Avalonia.Threading;
 using Automaton.Core.Services;
 using Automaton.Core.Services.WebUi;
 using Automaton.UI.Models;
+using Automaton.Core.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Automaton.UI.Surfaces;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -238,60 +240,126 @@ public partial class MainWindowViewModel : IWebUiChatBridge
     }
 
     /// <inheritdoc />
-    public bool TryGetTranscriptImage(string id, out byte[] bytes, out string mediaType)
+    public async Task<WebUiImage?> GetTranscriptImageAsync(string id)
     {
-        bytes = Array.Empty<byte>();
-        mediaType = "application/octet-stream";
-
         if (string.IsNullOrWhiteSpace(id))
         {
-            return false;
+            return null;
         }
 
-        if (!Dispatcher.UIThread.CheckAccess())
+        var found = Dispatcher.UIThread.CheckAccess()
+            ? FindTranscriptImage(id)
+            : Dispatcher.UIThread.Invoke(() => FindTranscriptImage(id));
+
+        if (found is not null)
         {
-            byte[] found = Array.Empty<byte>();
-            string type = "application/octet-stream";
-            bool ok = Dispatcher.UIThread.Invoke(() => TryGetTranscriptImage(id, out found, out type));
-            bytes = found;
-            mediaType = type;
-            return ok;
+            return found;
         }
 
+        // Not held here. If the conversation belongs to another device, that
+        // device has the bytes: a screenshot it took never travelled, because a
+        // transcript carries only the metadata.
+        return await FetchRemoteImageAsync(id);
+    }
+
+    /// <summary>
+    /// Looks for an image among the messages on screen - in the message itself,
+    /// then in the attachment store.
+    /// </summary>
+    /// <remarks>
+    /// Only images in the conversation being shown are reachable. An id is not a
+    /// capability to read whatever else the master holds.
+    /// </remarks>
+    private WebUiImage? FindTranscriptImage(string id)
+    {
         var session = _webUiSession ?? _currentChatSession;
         if (session is null)
         {
-            return false;
+            return null;
         }
 
-        // Only images in the conversation on screen are reachable. An id is not a
-        // capability to read anything else the master happens to hold.
         foreach (ChatMessage message in session.Messages)
         {
             foreach (var attachment in message.Attachments)
             {
-                if (!attachment.IsImage
-                    || !string.Equals(attachment.Attachment.Id, id, StringComparison.Ordinal)
-                    || string.IsNullOrEmpty(attachment.Attachment.Base64Data))
+                if (!attachment.IsImage || !string.Equals(attachment.Attachment.Id, id, StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                try
+                if (!string.IsNullOrEmpty(attachment.Attachment.Base64Data))
                 {
-                    bytes = Convert.FromBase64String(attachment.Attachment.Base64Data!);
-                    mediaType = attachment.Attachment.MediaType;
-                    return true;
+                    try
+                    {
+                        return new WebUiImage(
+                            Convert.FromBase64String(attachment.Attachment.Base64Data!),
+                            attachment.Attachment.MediaType);
+                    }
+                    catch (FormatException ex)
+                    {
+                        AutomatonDebug.LogWarning($"[WebUi] image '{id}' is not valid base64: {ex.Message}");
+                        return null;
+                    }
                 }
-                catch (FormatException ex)
-                {
-                    AutomatonDebug.LogWarning($"[WebUi] image '{id}' is not valid base64: {ex.Message}");
-                    return false;
-                }
+
+                var stored = AttachmentStore.TryLoad(id);
+                return stored is null ? null : new WebUiImage(stored, attachment.Attachment.MediaType);
             }
         }
 
-        return false;
+        return null;
+    }
+
+    /// <summary>
+    /// Asks the device that owns the current conversation for an attachment, and
+    /// keeps what comes back.
+    /// </summary>
+    /// <remarks>
+    /// Saved to the store on arrival, so this costs one round trip per image
+    /// rather than one per view - and the desktop finds it locally afterwards.
+    /// </remarks>
+    private async Task<WebUiImage?> FetchRemoteImageAsync(string id)
+    {
+        var session = _webUiSession ?? _currentChatSession;
+        if (session is null || !session.IsRemoteConversation || session.RemoteDevice is null || _serviceProvider is null)
+        {
+            return null;
+        }
+
+        var device = session.RemoteDevice;
+        var mediaType = session.Messages
+            .SelectMany(m => m.Attachments)
+            .FirstOrDefault(a => string.Equals(a.Attachment.Id, id, StringComparison.Ordinal))
+            ?.Attachment.MediaType ?? "application/octet-stream";
+
+        try
+        {
+            var result = await _serviceProvider.GetRequiredService<RemoteSessionService>().QueryAsync(
+                device.DeviceId,
+                device.DeviceName,
+                new SessionInputBody
+                {
+                    Kind = SessionInputBody.KindAttachmentGet,
+                    AttachmentId = id,
+                },
+                recordInSession: false);
+
+            if (!result.Success || string.IsNullOrWhiteSpace(result.Output))
+            {
+                AutomatonDebug.Log($"[WebUi] {device.DeviceName} did not return attachment '{id}'");
+                return null;
+            }
+
+            var bytes = Convert.FromBase64String(result.Output.Trim());
+            AttachmentStore.Save(id, bytes);
+            AutomatonDebug.Log($"[WebUi] fetched '{id}' from {device.DeviceName} ({bytes.Length} bytes)");
+            return new WebUiImage(bytes, mediaType);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[WebUi] could not fetch '{id}' from {device.DeviceName}: {ex.Message}");
+            return null;
+        }
     }
 
     /// <inheritdoc />

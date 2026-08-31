@@ -710,6 +710,31 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Image_IsFetchedFromTheOwningDevice_WhenNotHeldLocally()
+    {
+        // A screenshot taken on another device: the transcript names it, but the
+        // bytes are only there if we go and ask for them.
+        _bridge.RemoteImages["remote1"] = [9, 8, 7];
+        using var client = CreateClient();
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/webui/image/remote1");
+        request.Headers.Add("Cookie", $"automaton_webui={token}");
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new byte[] { 9, 8, 7 }, await response.Content.ReadAsByteArrayAsync());
+        Assert.Single(_bridge.RemoteFetches);
+
+        // Second view must not go back to the device - that is the whole point
+        // of keeping what came back.
+        var again = new HttpRequestMessage(HttpMethod.Get, "/webui/image/remote1");
+        again.Headers.Add("Cookie", $"automaton_webui={token}");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(again)).StatusCode);
+        Assert.Single(_bridge.RemoteFetches);
+    }
+
+    [Fact]
     public async Task Image_IsNotFound_ForAnIdNotInTheTranscript()
     {
         using var client = CreateClient();
@@ -880,17 +905,25 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
             return Task.CompletedTask;
         }
 
-        public bool TryGetTranscriptImage(string id, out byte[] bytes, out string mediaType)
+        /// <summary>Ids the fake only produces after a "remote" round trip.</summary>
+        public Dictionary<string, byte[]> RemoteImages { get; } = [];
+        public List<string> RemoteFetches { get; } = [];
+
+        public Task<WebUiImage?> GetTranscriptImageAsync(string id)
         {
-            mediaType = "image/png";
             if (Images.TryGetValue(id, out var found))
             {
-                bytes = found;
-                return true;
+                return Task.FromResult<WebUiImage?>(new WebUiImage(found, "image/png"));
             }
 
-            bytes = [];
-            return false;
+            if (RemoteImages.TryGetValue(id, out var remote))
+            {
+                RemoteFetches.Add(id);
+                Images[id] = remote;     // cached, as the real one saves to the store
+                return Task.FromResult<WebUiImage?>(new WebUiImage(remote, "image/png"));
+            }
+
+            return Task.FromResult<WebUiImage?>(null);
         }
 
         public WebUiNodeActions DescribeNodeActions(string key) =>

@@ -39,6 +39,14 @@ public sealed class SessionInputBody
     public const string KindConversationConfigure = "conversation_configure";
     public const string KindConversationClear = "conversation_clear";
 
+    /// <summary>
+    /// Asks the device that owns a conversation for the bytes behind one of its
+    /// attachments. A transcript carries only the metadata - it is re-fetched on
+    /// every refresh, and shipping a screenshot each time would be absurd - so
+    /// the payload is requested once, by id, when something actually needs it.
+    /// </summary>
+    public const string KindAttachmentGet = "attachment_get";
+
     [JsonPropertyName("kind")]
     public string Kind { get; set; } = KindText;
 
@@ -47,6 +55,10 @@ public sealed class SessionInputBody
 
     [JsonPropertyName("stateId")]
     public string? StateId { get; set; }
+
+    /// <summary>The attachment wanted by <see cref="KindAttachmentGet"/>.</summary>
+    [JsonPropertyName("attachmentId")]
+    public string? AttachmentId { get; set; }
 
     [JsonPropertyName("displayName")]
     public string? DisplayName { get; set; }

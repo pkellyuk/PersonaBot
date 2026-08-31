@@ -328,7 +328,17 @@ window.__AUTOMATON_WEBUI__ = true;
   /* The Shell is a single chat column; a browser also needs somewhere to pick
      WHICH chat. Injected here rather than in index.html so the in-app embed,
      which sits beside the desktop's own tree, is untouched. */
-  .webui-shell { display: flex; height: 100vh; max-height: 100vh; }
+  .webui-shell {
+    display: flex;
+    /* vh is the viewport with the browser chrome hidden, so on a phone the
+       layout is shorter than what is actually on screen and leaves a band of
+       empty page below the composer. dvh tracks the chrome as it comes and
+       goes; vh stays as the fallback for browsers without it. */
+    height: 100vh;
+    max-height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
   .webui-shell .app { flex: 1 1 auto; min-width: 0; height: 100%; }
 
   .webui-side {
@@ -421,15 +431,45 @@ window.__AUTOMATON_WEBUI__ = true;
     border-radius: 8px; padding: 5px 9px; font-size: 14px; cursor: pointer;
   }
 
-  /* On a phone the tree becomes a drawer over the conversation. */
+  /* On a phone the tree becomes a drawer over the conversation, and the
+     furniture around the chat has to give up room to the chat itself. */
   @media (max-width: 720px) {
     .webui-side {
       position: fixed; z-index: 40; top: 0; bottom: 0; left: 0;
+      flex-basis: 82vw; max-width: 320px;
       transform: translateX(-100%); transition: transform .18s ease;
       box-shadow: 0 0 40px rgba(0,0,0,.55);
     }
     .webui-shell.drawer-open .webui-side { transform: translateX(0); }
     .webui-burger { display: inline-block; }
+
+    /* The top row holds a burger, a title, a theme toggle, a model picker, a
+       status line and Clear. At this width they do not fit, and without
+       wrapping the picker simply runs off the right edge. */
+    .topbar { padding: 8px 10px; gap: 8px; flex-wrap: wrap; }
+    .topbar .brand .sub { display: none; }
+    .topbar .actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .webui-model { max-width: 46vw; font-size: 12px; }
+    /* The dot still says whether it is working; the words are what cost room,
+       and the activity bar spells them out anyway. */
+    .statusline #statustext { display: none; }
+
+    /* Give the text box the space back. */
+    .composer { padding: 8px 10px; }
+    .composer-inner { gap: 6px; padding: 8px 8px 8px 10px; }
+    .composer textarea { min-width: 0; }
+    .composer .send, .composer .stop { padding: 8px 12px; }
+    .webui-clip { padding: 6px; font-size: 16px; }
+
+    .webui-attach-bar { padding: 8px 12px; }
+    .webui-chip { max-width: 100%; }
+
+    /* The tool line has no room beside the elapsed time, so it wraps under it
+       rather than being truncated to nothing. */
+    .webui-activity { padding: 7px 12px; flex-wrap: wrap; }
+    .webui-activity .tool { margin-left: 0; flex-basis: 100%; max-width: 100%; }
+
+    .webui-menu { min-width: 60vw; }
   }
 </style>
 <script>

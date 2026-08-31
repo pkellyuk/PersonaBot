@@ -127,6 +127,24 @@
   .turn.assistant { justify-content: flex-start; }
   .turn.system { justify-content: center; }
 
+  /* A long unbroken token - a URL, a hash, a base64 blob - must not be able to
+     widen the column. On a phone that turns the whole transcript into a
+     sideways pan just to read one message.
+
+     `anywhere` rather than `break-word`: only `anywhere` also lowers the
+     element's intrinsic min-content width, and that is what sizes a flex item.
+     With `break-word` the turn still refuses to shrink below its longest word
+     and the column stays too wide however the text is broken. min-width:0 is
+     the other half - a flex item will not shrink past min-content without it. */
+  .turn > * { min-width: 0; max-width: 100%; }
+  .bubble.user, .assistant-body, .md, .thinking-body { overflow-wrap: anywhere; }
+
+  /* Tables and code keep their own horizontal scroll instead of wrapping: the
+     alignment there IS the information, and breaking tokens to fit would cost
+     more than the scroll does. They already scroll inside themselves, so they
+     never widen the column either. */
+  .md pre, .md table, .toolcard pre { overflow-wrap: normal; }
+
   .bubble.user {
     max-width: 78%;
     background: var(--user-bubble);

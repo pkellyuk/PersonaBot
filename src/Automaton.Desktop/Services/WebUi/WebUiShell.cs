@@ -623,7 +623,37 @@ window.__AUTOMATON_WEBUI__ = true;
   var fullEl = null;
   var effortEl = null;
   var toolsEl = null;
-  var expanded = Object.create(null);   // node key -> this viewer's expand state
+  var expanded = readExpanded();        // node key -> this viewer's expand state
+
+  // Which branches this browser has open, remembered per browser. Only the OPEN
+  // keys are stored, so anything unknown - a chat created since, a device that
+  // just appeared - still starts closed.
+  function readExpanded() {
+    var map = Object.create(null);
+    try {
+      var raw = JSON.parse(localStorage.getItem("automaton.tree") || "[]");
+      if (Array.isArray(raw)) {
+        for (var i = 0; i < raw.length; i++) {
+          if (typeof raw[i] === "string") map[raw[i]] = true;
+        }
+      }
+    } catch (e) {
+      // Private window, blocked site data, or a corrupt value: start collapsed.
+    }
+    return map;
+  }
+
+  function saveExpanded() {
+    try {
+      var open = [];
+      for (var k in expanded) {
+        if (Object.prototype.hasOwnProperty.call(expanded, k) && expanded[k]) open.push(k);
+      }
+      localStorage.setItem("automaton.tree", JSON.stringify(open));
+    } catch (e) {
+      // The branch still opens; it just will not be remembered.
+    }
+  }
 
   function setStatus(text, busy) {
     try {
@@ -1425,6 +1455,7 @@ window.__AUTOMATON_WEBUI__ = true;
     twisty.addEventListener("click", function (e) {
       e.stopPropagation();
       expanded[node.key] = !open;
+      saveExpanded();
       render(lastNodes);
     });
     row.appendChild(twisty);
@@ -1473,6 +1504,7 @@ window.__AUTOMATON_WEBUI__ = true;
         setDrawer(false);
       } else if (kids.length) {
         expanded[node.key] = !open;
+        saveExpanded();
         render(lastNodes);
       }
     });
@@ -1500,11 +1532,34 @@ window.__AUTOMATON_WEBUI__ = true;
   }
 
   function applyTree(nodes) {
-    // Expansion belongs to this viewer alone. It is deliberately not seeded
-    // from the desktop and not restored across loads: the tree opens closed
-    // every time, and a branch this browser opened is not undone by the next
-    // push from the master.
+    // Expansion belongs to this viewer alone: remembered in this browser, never
+    // seeded from the desktop, and not undone by the next push from the master.
+    pruneExpanded(nodes);
     render(nodes);
+  }
+
+  // A key kept for a chat that has since been deleted would sit in storage for
+  // good. Drop anything the master no longer sends - but only when it sent a
+  // tree at all, so an empty push cannot wipe what the viewer has open.
+  function pruneExpanded(nodes) {
+    if (!nodes || !nodes.length) return;
+
+    var live = Object.create(null);
+    (function walk(list) {
+      for (var i = 0; i < list.length; i++) {
+        live[list[i].key] = true;
+        if (list[i].children) walk(list[i].children);
+      }
+    })(nodes);
+
+    var changed = false;
+    for (var k in expanded) {
+      if (Object.prototype.hasOwnProperty.call(expanded, k) && !live[k]) {
+        delete expanded[k];
+        changed = true;
+      }
+    }
+    if (changed) saveExpanded();
   }
 
   // ---------- Transport ----------

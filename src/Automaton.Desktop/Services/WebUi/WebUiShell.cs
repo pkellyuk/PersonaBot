@@ -89,6 +89,18 @@ window.__AUTOMATON_WEBUI__ = true;
 </script>
 """;
 
+        // The Shell ships the plain viewport meta. Left alone, opening the
+        // on-screen keyboard shrinks only the visual viewport: dvh keeps
+        // reporting the keyboard-less height, so the layout stays tall and the
+        // keyboard covers its bottom, leaving a band of page below the composer.
+        // resizes-content makes the keyboard shrink the layout viewport too, so
+        // dvh follows it down. Rewritten here rather than in index.html, which
+        // the in-app WebView shares and where no keyboard ever appears.
+        html = html.Replace(
+            """<meta name="viewport" content="width=device-width, initial-scale=1">""",
+            """<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">""",
+            StringComparison.OrdinalIgnoreCase);
+
         // First "</head>", not any: the Shell's script builds artifact documents
         // out of string literals that contain "</head>" and "</body>" too. The
         // real head close is the first; the real body close is the last.
@@ -338,6 +350,10 @@ window.__AUTOMATON_WEBUI__ = true;
     max-height: 100vh;
     height: 100dvh;
     max-height: 100dvh;
+    /* Set from visualViewport where that is available, which covers browsers
+       without interactive-widget support. Falls through to dvh otherwise. */
+    height: var(--webui-vh, 100dvh);
+    max-height: var(--webui-vh, 100dvh);
   }
   .webui-shell .app { flex: 1 1 auto; min-width: 0; height: 100%; }
 
@@ -1311,6 +1327,31 @@ window.__AUTOMATON_WEBUI__ = true;
   // so a browser never ends up showing less than the master has.
   window.automatonReset = function () { post({ type: "requestTranscript" }); };
 
+  // Keeps the layout exactly as tall as what is actually visible. The keyboard
+  // is the case that matters: where interactive-widget is not supported, dvh
+  // still reports the keyboard-less height and the composer ends up floating
+  // above a band of page. visualViewport reports the truth in every browser
+  // that has it.
+  function syncViewportHeight() {
+    var vv = window.visualViewport;
+    if (!vv) return;
+
+    // Only while something is actually eating the viewport. Pinch-zoom also
+    // shrinks visualViewport, and pinning the height then would fight the zoom,
+    // so a small difference is left to dvh.
+    var covered = window.innerHeight - vv.height;
+    if (covered > 120) {
+      document.documentElement.style.setProperty("--webui-vh", vv.height + "px");
+    } else {
+      document.documentElement.style.removeProperty("--webui-vh");
+    }
+  }
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncViewportHeight);
+    window.visualViewport.addEventListener("scroll", syncViewportHeight);
+  }
+
   window.addEventListener("beforeunload", function () {
     closedByUs = true;
     if (socket) { try { socket.close(); } catch (e) {} }
@@ -1322,6 +1363,7 @@ window.__AUTOMATON_WEBUI__ = true;
     var composer = document.querySelector(".composer");
     if (composer) { composer.style.display = ""; }
     buildSidebar();
+    syncViewportHeight();
     connect();
   });
 })();

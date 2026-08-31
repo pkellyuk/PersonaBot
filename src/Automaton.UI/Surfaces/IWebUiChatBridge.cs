@@ -78,6 +78,20 @@ public interface IWebUiChatBridge
     Task SelectModelAsync(string key);
 
     /// <summary>
+    /// The active chat's thinking effort, as an <c>EffortUpdate</c> payload.
+    /// </summary>
+    string BuildEffortJson();
+
+    /// <summary>Raised when the effort level changes, or a different chat becomes current.</summary>
+    event EventHandler? EffortChanged;
+
+    /// <summary>
+    /// Steps the active chat to the next thinking effort, as the desktop's own
+    /// button does. Like that one, the level belongs to the chat.
+    /// </summary>
+    Task CycleEffortAsync();
+
+    /// <summary>
     /// Sends <paramref name="text"/> as a user message on the master's active
     /// session, exactly as the desktop composer would.
     /// </summary>
@@ -139,6 +153,13 @@ public interface IWebUiChatBridge
 
     /// <summary>Unstages everything.</summary>
     Task ClearAttachmentsAsync();
+
+    /// <summary>
+    /// The bytes behind an image in the transcript, by the id the transcript
+    /// gave it. Serving these on request is what keeps a screenshot out of the
+    /// transcript payload, which is re-sent on every streamed delta.
+    /// </summary>
+    bool TryGetTranscriptImage(string id, out byte[] bytes, out string mediaType);
 
     /// <summary>
     /// What clearing the current chat would destroy, so the browser can name it

@@ -326,7 +326,7 @@ window.__AUTOMATON_WEBUI__ = true;
   }
   .webui-dialog input:focus { outline: 0; border-color: var(--accent); }
 
-  .webui-theme {
+  .webui-theme, .webui-effort {
     background: var(--bg-elev-2);
     color: var(--text-dim);
     border: 1px solid var(--line);
@@ -335,7 +335,8 @@ window.__AUTOMATON_WEBUI__ = true;
     font: inherit; font-size: 13px; line-height: 1.2;
     cursor: pointer;
   }
-  .webui-theme:hover { color: var(--text); }
+  .webui-theme:hover, .webui-effort:hover { color: var(--text); }
+  .webui-effort[hidden] { display: none !important; }
 
   /* The Shell is a single chat column; a browser also needs somewhere to pick
      WHICH chat. Injected here rather than in index.html so the in-app embed,
@@ -491,6 +492,7 @@ window.__AUTOMATON_WEBUI__ = true;
     .topbar .brand .sub { display: none; }
     .topbar .actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
     .webui-model { max-width: 46vw; font-size: 12px; }
+    .webui-effort { font-size: 12px; padding: 5px 7px; }
     /* The dot still says whether it is working; the words are what cost room,
        and the activity bar spells them out anyway. */
     .statusline #statustext { display: none; }
@@ -553,6 +555,7 @@ window.__AUTOMATON_WEBUI__ = true;
   var promptEl = null;
   var scrimEl = null;
   var fullEl = null;
+  var effortEl = null;
   var expanded = Object.create(null);   // node key -> user's expand state
   var seeded = false;
 
@@ -617,6 +620,7 @@ window.__AUTOMATON_WEBUI__ = true;
     if (empty) empty.textContent = "Pick a chat on the left to get started.";
 
     buildModelPicker(app);
+    buildEffortButton(app);
     buildFullscreenToggle(app);
     buildThemeToggle(app);
     buildClearButton(app);
@@ -1181,6 +1185,31 @@ window.__AUTOMATON_WEBUI__ = true;
     if (scrimEl) scrimEl.hidden = !open;
   }
 
+  // ---------- Thinking effort ----------
+  // A cycling button, like the desktop's, so a click means the same thing on
+  // both. The level belongs to the chat, not the app.
+  function buildEffortButton(app) {
+    effortEl = document.createElement("button");
+    effortEl.className = "webui-effort";
+    effortEl.type = "button";
+    effortEl.hidden = true;
+    effortEl.addEventListener("click", function () {
+      post({ type: "cycleEffort" });
+      setStatus("Changing thinking effort\u2026", true);
+    });
+
+    var actions = app.querySelector(".topbar .actions");
+    if (actions) actions.insertBefore(effortEl, actions.firstChild);
+  }
+
+  function applyEffort(e) {
+    if (!effortEl) return;
+    // Nothing to show, and nothing a click could do, when no chat is open.
+    effortEl.hidden = !e.canChange;
+    effortEl.textContent = e.label || "Effort auto";
+    effortEl.title = e.tooltip || "";
+  }
+
   // ---------- Fullscreen ----------
   function buildFullscreenToggle(app) {
     // Not offered where it cannot work - iPhone Safari has no Fullscreen API,
@@ -1373,6 +1402,7 @@ window.__AUTOMATON_WEBUI__ = true;
       if (evt && evt.event === "ClearTarget") { applyClearTarget(evt); return; }
       if (evt && evt.event === "AttachmentsUpdate") { applyAttachments(evt.items); return; }
       if (evt && evt.event === "NodeActions") { applyNodeActions(evt); return; }
+      if (evt && evt.event === "EffortUpdate") { applyEffort(evt); return; }
 
       if (evt && evt.event === "GenerationStatus") {
         lastStatus = evt;

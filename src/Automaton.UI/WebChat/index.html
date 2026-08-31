@@ -312,6 +312,26 @@
   .md a { color: var(--accent); text-decoration: none; }
   .md a:hover { text-decoration: underline; }
   .md hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+  .msg-images {
+    display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px;
+  }
+  .msg-images img {
+    max-width: 100%; max-height: 420px;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg-elev-2);
+    cursor: zoom-in; display: block;
+  }
+  /* Clicking one opens it at full size rather than in a new tab, which a
+     sandboxed page cannot always do. */
+  .img-veil {
+    position: fixed; inset: 0; z-index: 90;
+    background: rgba(0,0,0,.85);
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px; cursor: zoom-out;
+  }
+  .img-veil[hidden] { display: none !important; }
+  .img-veil img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
   .md table {
     /* block + auto so a table wider than the column scrolls inside itself
        instead of stretching the whole message. */
@@ -986,6 +1006,49 @@
   //
   // A trailing block with no closing tag is the one still being written, so it
   // reports as open and keeps the panel in its streaming state.
+  function attachMessageImages(m, images) {
+    if (!m || !m.bodyEl) return;
+
+    var wrap = document.createElement("div");
+    wrap.className = "msg-images";
+
+    for (var i = 0; i < images.length; i++) {
+      var spec = images[i] || {};
+      if (!spec.src) continue;
+
+      var img = document.createElement("img");
+      img.src = spec.src;
+      img.alt = safeStr(spec.name) || "image";
+      img.title = img.alt;
+      img.loading = "lazy";
+      img.addEventListener("click", (function (src, alt) {
+        return function () { showImage(src, alt); };
+      })(spec.src, img.alt));
+      wrap.appendChild(img);
+    }
+
+    if (wrap.childNodes.length) m.bodyEl.appendChild(wrap);
+  }
+
+  var imgVeil = null;
+  function showImage(src, alt) {
+    if (!imgVeil) {
+      imgVeil = document.createElement("div");
+      imgVeil.className = "img-veil";
+      imgVeil.hidden = true;
+      imgVeil.appendChild(document.createElement("img"));
+      imgVeil.addEventListener("click", function () { imgVeil.hidden = true; });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && imgVeil && !imgVeil.hidden) imgVeil.hidden = true;
+      });
+      document.body.appendChild(imgVeil);
+    }
+    var el = imgVeil.querySelector("img");
+    el.src = src;
+    el.alt = alt || "";
+    imgVeil.hidden = false;
+  }
+
   function splitThink(raw) {
     var blocks = [];
     var visible = "";
@@ -1225,9 +1288,17 @@
             var mm = msgs[ti] || {};
             var trole = (safeStr(mm.role) === "User") ? "User" : "Assistant";
             var content = renderToolMarkers(safeStr(mm.content));
-            if (!content) continue;
+            // A message can be nothing but a screenshot, so an empty body is
+            // only a reason to skip when there are no images either.
+            if (!content && !(mm.images && mm.images.length)) continue;
             var tm = getOrCreateMessage("t_" + ti, trole);
-            if (tm) { appendAssistantText(tm, content); tm.finished = true; }
+            if (tm) {
+              if (content) { appendAssistantText(tm, content); }
+              // Images are referenced by URL, not carried in the transcript, so
+              // a screenshot is fetched once rather than re-sent per token.
+              if (mm.images && mm.images.length) { attachMessageImages(tm, mm.images); }
+              tm.finished = true;
+            }
           }
           break;
         }

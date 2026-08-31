@@ -216,6 +216,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         using var socket = await ConnectAsync(token);
         await ReceiveTextAsync(socket);   // tree
         await ReceiveTextAsync(socket);   // models
+        await ReceiveTextAsync(socket);   // effort
         var transcript = await ReceiveTextAsync(socket);
         await ReceiveTextAsync(socket);   // attachments
         await ReceiveTextAsync(socket);   // status
@@ -278,6 +279,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         // browser can see which chats exist.
         Assert.Contains("TreeUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("ModelsUpdate", await ReceiveTextAsync(socket));
+        Assert.Contains("EffortUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("TranscriptReset", await ReceiveTextAsync(socket));
         Assert.Contains("AttachmentsUpdate", await ReceiveTextAsync(socket));
         Assert.Contains("GenerationStatus", await ReceiveTextAsync(socket));
@@ -453,6 +455,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         using var socket = await ConnectAsync(token);
         await ReceiveTextAsync(socket);   // tree
         await ReceiveTextAsync(socket);   // models
+        await ReceiveTextAsync(socket);   // effort
         await ReceiveTextAsync(socket);   // transcript
         await ReceiveTextAsync(socket);   // attachments
 
@@ -585,6 +588,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         using var socket = await ConnectAsync(token);
         await ReceiveTextAsync(socket);   // tree
         await ReceiveTextAsync(socket);   // models
+        await ReceiveTextAsync(socket);   // effort
         await ReceiveTextAsync(socket);   // transcript
 
         Assert.Contains("AttachmentsUpdate", await ReceiveTextAsync(socket));
@@ -663,10 +667,64 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         Assert.Empty(_bridge.DeletedChats);
     }
 
+    [Fact]
+    public async Task Socket_CyclesThinkingEffort()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"cycleEffort"}""");
+        await WaitUntilAsync(() => _bridge.EffortCycles == 1);
+
+        _bridge.RaiseEffortChanged();
+        Assert.Contains("EffortUpdate", await ReceiveTextAsync(socket));
+    }
+
+    [Fact]
+    public async Task Image_IsServedToAnApprovedBrowser()
+    {
+        _bridge.Images["shot1"] = [0x89, 0x50, 0x4E, 0x47];
+        using var client = CreateClient();
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/webui/image/shot1");
+        request.Headers.Add("Cookie", $"automaton_webui={token}");
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("image/png", response.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task Image_IsRefused_WhenUnauthenticated()
+    {
+        _bridge.Images["shot1"] = [1, 2, 3];
+        using var client = CreateClient();
+
+        // A screenshot of the operator's desktop must not be readable by anyone
+        // who guesses an id.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/webui/image/shot1")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Image_IsNotFound_ForAnIdNotInTheTranscript()
+    {
+        using var client = CreateClient();
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/webui/image/nope");
+        request.Headers.Add("Cookie", $"automaton_webui={token}");
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(request)).StatusCode);
+    }
+
     /// <summary>Consumes the frames sent on connect: tree, models, transcript, attachments, status.</summary>
     private static async Task DrainOpeningFramesAsync(System.Net.WebSockets.WebSocket socket)
     {
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 6; i++)
         {
             await ReceiveTextAsync(socket);
         }
@@ -727,6 +785,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public event EventHandler? ModelsChanged;
         public event EventHandler? StatusChanged;
         public event EventHandler? AttachmentsChanged;
+        public event EventHandler? EffortChanged;
 
         public List<(string Name, int Size)> Attached { get; } = [];
         public List<string> RemovedAttachments { get; } = [];
@@ -737,6 +796,10 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
 
         /// <summary>Set to make the next tree action fail.</summary>
         public string? FailActionWith { get; set; }
+        public int EffortCycles { get; private set; }
+
+        /// <summary>Image bytes the transcript can reference, keyed by id.</summary>
+        public Dictionary<string, byte[]> Images { get; } = [];
 
         /// <summary>Set to refuse the next upload, as a master with no chat open would.</summary>
         public string? RefuseAttachWith { get; set; }
@@ -808,6 +871,28 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
             return Task.CompletedTask;
         }
 
+        public string BuildEffortJson() =>
+            """{"event":"EffortUpdate","label":"Effort high","effort":"high","tooltip":"t","canChange":true}""";
+
+        public Task CycleEffortAsync()
+        {
+            EffortCycles++;
+            return Task.CompletedTask;
+        }
+
+        public bool TryGetTranscriptImage(string id, out byte[] bytes, out string mediaType)
+        {
+            mediaType = "image/png";
+            if (Images.TryGetValue(id, out var found))
+            {
+                bytes = found;
+                return true;
+            }
+
+            bytes = [];
+            return false;
+        }
+
         public WebUiNodeActions DescribeNodeActions(string key) =>
             key.Contains("thread")
                 ? new WebUiNodeActions("Develop", CanCreateChat: true, CanRename: true, CanDelete: true, MessageCount: 12)
@@ -854,6 +939,8 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public void RaiseStatusChanged() => StatusChanged?.Invoke(this, EventArgs.Empty);
 
         public void RaiseAttachmentsChanged() => AttachmentsChanged?.Invoke(this, EventArgs.Empty);
+
+        public void RaiseEffortChanged() => EffortChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private sealed class InMemoryStore : IWebUiSessionStore

@@ -48,6 +48,7 @@ public static class WebUiEndpoints
         ArgumentNullException.ThrowIfNull(hub);
 
         app.Map("/webui/attach", branch => branch.Run(context => HandleAttachAsync(context, sessions, hub)));
+        app.Map("/webui/image", branch => branch.Run(context => HandleImageAsync(context, sessions, hub)));
         app.Map("/webui/pair", branch => branch.Run(context => HandlePairAsync(context, sessions)));
         app.Map("/webui/wait", branch => branch.Run(context => HandleWaitAsync(context, sessions)));
         app.Map("/webui/signout", branch => branch.Run(HandleSignOutAsync));
@@ -227,6 +228,40 @@ public static class WebUiEndpoints
             : StatusCodes.Status400BadRequest;
 
         await WriteJsonAsync(context, new { accepted = result.Accepted, error = result.Error });
+    }
+
+    /// <summary>
+    /// Serves one image out of the conversation on screen, by the id the
+    /// transcript gave it.
+    /// </summary>
+    /// <remarks>
+    /// Referenced rather than inlined because a transcript is pushed on every
+    /// streamed delta - a screenshot carried in it would be re-sent per token.
+    /// Fetched once and cached by the browser instead.
+    /// </remarks>
+    private static async Task HandleImageAsync(HttpContext context, WebUiSessionService sessions, WebUiHub hub)
+    {
+        if (!IsAuthenticated(context, sessions))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        // Everything after /webui/image, without its leading slash.
+        var id = context.Request.Path.Value?.Trim('/') ?? string.Empty;
+
+        if (!hub.TryGetImage(id, out var bytes, out var mediaType))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        context.Response.ContentType = mediaType;
+        // The id is unique to the attachment and its bytes never change, so this
+        // is fetched once however many times the transcript is re-rendered.
+        context.Response.Headers.CacheControl = "private, max-age=3600, immutable";
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
     }
 
     private static async Task HandleSocketAsync(HttpContext context, WebUiSessionService sessions, WebUiHub hub)

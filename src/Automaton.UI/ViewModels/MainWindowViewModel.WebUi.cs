@@ -62,6 +62,7 @@ public partial class MainWindowViewModel : IWebUiChatBridge
         StartWebUiModelWatch();
         StartWebUiStatusWatch();
         StartWebUiAttachmentWatch();
+        StartWebUiEffortWatch();
         AutomatonDebug.Log("[WebUi] chat mirror started");
     }
 
@@ -85,6 +86,9 @@ public partial class MainWindowViewModel : IWebUiChatBridge
 
         // A different chat has a different model list and override.
         RaiseWebUiModelsChanged();
+
+        // ...and its own thinking effort.
+        RaiseWebUiEffortChanged();
     }
 
     private void RebindWebUiSession()
@@ -223,7 +227,70 @@ public partial class MainWindowViewModel : IWebUiChatBridge
             session = _webUiSession ?? _currentChatSession;
         }
 
-        return WebChatTranscript.BuildJson(session);
+        // Images are referenced, not inlined. A screenshot is a few hundred
+        // kilobytes; carried in the transcript it would be re-sent on every
+        // streamed delta. The path is relative so it resolves correctly whether
+        // the page is served from the master's root or behind a proxy prefix.
+        return WebChatTranscript.BuildJson(
+            session,
+            attachment => "webui/image/" + Uri.EscapeDataString(attachment.Id));
+    }
+
+    /// <inheritdoc />
+    public bool TryGetTranscriptImage(string id, out byte[] bytes, out string mediaType)
+    {
+        bytes = Array.Empty<byte>();
+        mediaType = "application/octet-stream";
+
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            byte[] found = Array.Empty<byte>();
+            string type = "application/octet-stream";
+            bool ok = Dispatcher.UIThread.Invoke(() => TryGetTranscriptImage(id, out found, out type));
+            bytes = found;
+            mediaType = type;
+            return ok;
+        }
+
+        var session = _webUiSession ?? _currentChatSession;
+        if (session is null)
+        {
+            return false;
+        }
+
+        // Only images in the conversation on screen are reachable. An id is not a
+        // capability to read anything else the master happens to hold.
+        foreach (ChatMessage message in session.Messages)
+        {
+            foreach (var attachment in message.Attachments)
+            {
+                if (!attachment.IsImage
+                    || !string.Equals(attachment.Attachment.Id, id, StringComparison.Ordinal)
+                    || string.IsNullOrEmpty(attachment.Attachment.Base64Data))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    bytes = Convert.FromBase64String(attachment.Attachment.Base64Data!);
+                    mediaType = attachment.Attachment.MediaType;
+                    return true;
+                }
+                catch (FormatException ex)
+                {
+                    AutomatonDebug.LogWarning($"[WebUi] image '{id}' is not valid base64: {ex.Message}");
+                    return false;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <inheritdoc />

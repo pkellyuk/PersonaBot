@@ -59,6 +59,7 @@ public sealed class WebUiHub : IAsyncDisposable
             // means anything.
             await connection.SendAsync(_bridge.BuildTreeJson(), cancellationToken);
             await connection.SendAsync(_bridge.BuildModelsJson(), cancellationToken);
+            await connection.SendAsync(_bridge.BuildEffortJson(), cancellationToken);
             await connection.SendAsync(_bridge.BuildTranscriptJson(), cancellationToken);
 
             // Last, so a browser joining mid-reply shows the master working
@@ -186,6 +187,14 @@ public sealed class WebUiHub : IAsyncDisposable
                 await connection.SendAsync(_bridge.BuildModelsJson(), cancellationToken);
                 break;
 
+            case "cycleEffort":
+                await _bridge.CycleEffortAsync();
+                break;
+
+            case "requestEffort":
+                await connection.SendAsync(_bridge.BuildEffortJson(), cancellationToken);
+                break;
+
             case "requestStatus":
                 await connection.SendAsync(_bridge.BuildStatusJson(), cancellationToken);
                 break;
@@ -287,6 +296,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.ModelsChanged += OnModelsChanged;
             _bridge.StatusChanged += OnStatusChanged;
             _bridge.AttachmentsChanged += OnAttachmentsChanged;
+            _bridge.EffortChanged += OnEffortChanged;
         }
     }
 
@@ -329,12 +339,19 @@ public sealed class WebUiHub : IAsyncDisposable
     private void OnAttachmentsChanged(object? sender, EventArgs e) =>
         Broadcast(_bridge.BuildAttachmentsJson, "attachments");
 
+    private void OnEffortChanged(object? sender, EventArgs e) =>
+        Broadcast(_bridge.BuildEffortJson, "effort");
+
     /// <summary>
     /// Stages an uploaded file and tells every browser, so a second one watching
     /// the same master sees what was attached.
     /// </summary>
     public async Task<WebUiAttachResult> AttachAsync(string fileName, byte[] bytes) =>
         await _bridge.AttachAsync(fileName, bytes);
+
+    /// <summary>The bytes behind a transcript image, for the image endpoint.</summary>
+    public bool TryGetImage(string id, out byte[] bytes, out string mediaType) =>
+        _bridge.TryGetTranscriptImage(id, out bytes, out mediaType);
 
     /// <summary>
     /// Builds one payload and writes it to every browser - they all watch the
@@ -388,6 +405,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.ModelsChanged -= OnModelsChanged;
             _bridge.StatusChanged -= OnStatusChanged;
             _bridge.AttachmentsChanged -= OnAttachmentsChanged;
+            _bridge.EffortChanged -= OnEffortChanged;
         }
 
         foreach (var connection in _connections.Values)

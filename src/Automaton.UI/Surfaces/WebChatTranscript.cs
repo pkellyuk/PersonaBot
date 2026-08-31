@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
+using Automaton.Core.Models;
 using Automaton.UI.Models;
 
 namespace Automaton.UI.Surfaces;
@@ -23,7 +26,16 @@ public static class WebChatTranscript
     /// empty transcript rather than null when there is no session, so callers
     /// can always push something.
     /// </summary>
-    public static string BuildJson(ChatSessionState? session)
+    /// <param name="session">The conversation to serialise.</param>
+    /// <param name="imageSource">
+    /// Where the Shell should fetch a message's images. Omit it and images are
+    /// left out entirely, which is what a surface with nothing to serve them
+    /// from wants: a transcript is pushed on every streamed delta, so inlining
+    /// a few hundred kilobytes of screenshot would be sent again per token.
+    /// </param>
+    public static string BuildJson(
+        ChatSessionState? session,
+        Func<ChatAttachment, string>? imageSource = null)
     {
         var messages = new List<object>();
 
@@ -32,7 +44,26 @@ public static class WebChatTranscript
             foreach (ChatMessage message in session.Messages)
             {
                 string role = message.Kind == ChatMessage.ChatMessageKind.User ? "User" : "Assistant";
-                messages.Add(new { role, content = message.Content ?? string.Empty });
+
+                if (imageSource is null)
+                {
+                    messages.Add(new { role, content = message.Content ?? string.Empty });
+                    continue;
+                }
+
+                var images = message.Attachments
+                    .Where(a => a.IsImage && !a.HasError)
+                    .Select(a => new
+                    {
+                        id = a.Attachment.Id,
+                        name = a.FileName,
+                        src = imageSource(a.Attachment),
+                    })
+                    .ToList();
+
+                messages.Add(images.Count == 0
+                    ? new { role, content = message.Content ?? string.Empty }
+                    : (object)new { role, content = message.Content ?? string.Empty, images });
             }
         }
 

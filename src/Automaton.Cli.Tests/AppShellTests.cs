@@ -6,6 +6,7 @@ using Automaton.Cli.Pages;
 using Automaton.Cli.Services;
 using Automaton.Cli.Shell;
 using Automaton.Cli.Shell.Navigation;
+using Automaton.Cli.Widgets;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Terminal.Gui;
@@ -201,6 +202,75 @@ public sealed class AppShellTests : IDisposable
         Assert.DoesNotContain(
             AllDescendants(shell.Chat.Root).OfType<FrameView>(),
             frame => frame.Title?.ToString() is "Controls" or "Queue" or "Code");
+    }
+
+    [Fact]
+    public async Task Chat_send_and_cancel_buttons_drive_the_existing_input_and_cancellation_paths()
+    {
+        var shell = CreateInitializedShell();
+        var composer = Assert.Single(AllDescendants(shell.Chat.Root).OfType<ComposerView>());
+        var buttons = AllDescendants(shell.Chat.Root).OfType<Button>().ToList();
+        var send = Assert.Single(buttons, button => button.Text?.ToString() == "Send");
+        var cancel = Assert.Single(buttons, button => button.Text?.ToString() == "Cancel");
+
+        var readTask = shell.Chat.ReadLineAsync();
+        composer.Text = "send from button";
+        InvokeButtonClick(send);
+        WaitFor(() => readTask.IsCompleted);
+        Assert.True(readTask.IsCompletedSuccessfully);
+        Assert.Equal("send from button", await readTask);
+
+        using var cancellation = new CancellationTokenSource();
+        shell.Chat.SetModelCancellation(cancellation);
+        shell.Chat.SetAssistantBusy(true);
+        PumpMainLoop();
+        Assert.True(cancel.Enabled);
+
+        InvokeButtonClick(cancel);
+        Assert.True(cancellation.IsCancellationRequested);
+        shell.Chat.SetAssistantBusy(false);
+        PumpMainLoop();
+    }
+
+    [Fact]
+    public void Chat_model_selector_uses_the_model_picker_handler()
+    {
+        var shell = CreateInitializedShell();
+        string? selectedProvider = null;
+        shell.Chat.SetModelPickerHandler(provider =>
+        {
+            selectedProvider = provider;
+            return Task.CompletedTask;
+        });
+        shell.Chat.SetModelChoices([("first", "model-a"), ("second", "model-b")], "first");
+        PumpMainLoop();
+
+        var selector = Assert.Single(AllDescendants(shell.Chat.Root).OfType<ComboBox>());
+        Assert.Equal(2, selector.Source.Count);
+        Assert.Contains("first", selector.Text?.ToString() ?? string.Empty);
+
+        var changedField = typeof(ComboBox).GetField(
+            "SelectedItemChanged",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        Assert.NotNull(changedField);
+        ((Action<ListViewItemEventArgs>?)changedField!.GetValue(selector))?.Invoke(
+            new ListViewItemEventArgs(1, "second — model-b"));
+
+        WaitFor(() => selectedProvider == "second");
+        Assert.Equal("second", selectedProvider);
+    }
+
+    [Fact]
+    public void Chat_transcript_fills_its_frame_content_area()
+    {
+        var shell = CreateInitializedShell();
+        TuiApplication.Top.LayoutSubviews();
+        var transcript = Assert.Single(AllDescendants(shell.Chat.Root).OfType<TranscriptView>());
+        var frameContent = Assert.IsAssignableFrom<View>(transcript.SuperView);
+        frameContent.LayoutSubviews();
+
+        Assert.Equal(0, transcript.Frame.Y);
+        Assert.Equal(frameContent.Bounds.Height, transcript.Frame.Height);
     }
 
     [Fact]
@@ -471,6 +541,15 @@ public sealed class AppShellTests : IDisposable
             PumpMainLoop(2);
             Thread.Sleep(5);
         }
+    }
+
+    private static void InvokeButtonClick(Button button)
+    {
+        var clickedField = typeof(Button).GetField(
+            "Clicked",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        Assert.NotNull(clickedField);
+        ((Action?)clickedField!.GetValue(button))?.Invoke();
     }
 
     private static IEnumerable<View> AllDescendants(View root)

@@ -25,6 +25,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private const int InputFrameHeight = 6;
     private const int InputMinVisibleLines = 1;
     private const int InputMaxVisibleLines = 3;
+    private const int ComposerActionsWidth = 22;
     private const int QueueFrameHeight = 6;
     private const int QueueVisibleRows = 3;
     private const int QueueCancelButtonWidth = 10;
@@ -82,6 +83,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private ScrollBarView? _transcriptScrollBar;
     private ComposerView? _inputField;
     private FrameView? _inputFrame;
+    private Button? _sendButton;
+    private Button? _cancelButton;
+    private ComboBox? _modelSelector;
     private QueueStrip? _queueStrip;
     private Label? _busyLabel;
     private ProgressBar? _busyIndicator;
@@ -97,6 +101,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private View? _root;
     private readonly List<(string ProviderId, string Model)> _modelChoices = [];
     private Func<string, Task>? _modelPickerHandler;
+    private bool _suppressModelSelectorChange;
     private Func<Task>? _reasoningEffortCycleHandler;
     private string _headerThreadName = string.Empty;
     private string _headerProjectName = string.Empty;
@@ -257,6 +262,8 @@ internal sealed class ChatPage : IDisposable, IShellPage
         {
             _modelCancellation = modelCancellation;
         }
+
+        UpdateUi();
     }
 
     /// <summary>True while a local or remote assistant turn owns the composer.</summary>
@@ -555,13 +562,34 @@ internal sealed class ChatPage : IDisposable, IShellPage
     }
 
     /// <summary>Supplies the list of selectable provider/model pairs for the model picker.</summary>
-    public void SetModelChoices(IReadOnlyList<(string ProviderId, string Model)> choices)
+    public void SetModelChoices(IReadOnlyList<(string ProviderId, string Model)> choices, string? activeProviderId = null)
     {
+        List<string> labels;
+        var selectedIndex = -1;
         lock (_lock)
         {
             _modelChoices.Clear();
             _modelChoices.AddRange(choices);
+            labels = _modelChoices.Select(choice => $"{choice.ProviderId} — {choice.Model}").ToList();
+            selectedIndex = _modelChoices.FindIndex(choice =>
+                string.Equals(choice.ProviderId, activeProviderId, StringComparison.OrdinalIgnoreCase));
         }
+
+        RunOnUiThread(() => PopulateModelSelectorUnsafe(labels, selectedIndex));
+    }
+
+    public void SetActiveModelProvider(string providerId)
+    {
+        List<string> labels;
+        int selectedIndex;
+        lock (_lock)
+        {
+            labels = _modelChoices.Select(choice => $"{choice.ProviderId} — {choice.Model}").ToList();
+            selectedIndex = _modelChoices.FindIndex(choice =>
+                string.Equals(choice.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        RunOnUiThread(() => PopulateModelSelectorUnsafe(labels, selectedIndex));
     }
 
     /// <summary>Registers the handler invoked when a model is picked (receives the provider id).</summary>
@@ -914,7 +942,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _transcriptView = new TranscriptView
         {
             X = 0,
-            Y = 1,
+            Y = 0,
             Width = Dim.Fill(1),
             Height = Dim.Fill(),
             ColorScheme = TranscriptScheme,
@@ -928,7 +956,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _transcriptScrollBar = new ScrollBarView(_transcriptView, isVertical: true, showBothScrollIndicator: false)
         {
             X = Pos.AnchorEnd(1),
-            Y = 1,
+            Y = 0,
             Width = 1,
             Height = Dim.Fill(),
             Size = 1  // Will be updated in UpdateUi
@@ -986,18 +1014,18 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
         _busyLabel = new Label(_busyIndicatorText)
         {
-            X = 1,
+            X = Pos.AnchorEnd(38),
             Y = 0,
-            Width = 12,
+            Width = 15,
             ColorScheme = Colors.Base,
             Visible = false
         };
 
         _busyIndicator = new ProgressBar
         {
-            X = Pos.Right(_busyLabel) + 1,
+            X = Pos.AnchorEnd(22),
             Y = 0,
-            Width = Dim.Percent(12),
+            Width = 21,
             Height = 1,
             ColorScheme = Colors.Base,
             ProgressBarStyle = ProgressBarStyle.MarqueeContinuous,
@@ -1041,6 +1069,46 @@ internal sealed class ChatPage : IDisposable, IShellPage
             CanFocus = true,
             Visible = false
         };
+
+        var modelLabel = new Label("Model:")
+        {
+            X = 1,
+            Y = 0,
+            Width = 7,
+            Height = 1,
+            ColorScheme = Colors.Base
+        };
+
+        _modelSelector = new ComboBox
+        {
+            X = 8,
+            Y = 0,
+            Width = Dim.Fill(39),
+            Height = 4,
+            ReadOnly = true,
+            ColorScheme = Colors.Base
+        };
+        _modelSelector.SelectedItemChanged += OnModelSelectorChanged;
+
+        _sendButton = new Button("Send")
+        {
+            X = Pos.AnchorEnd(ComposerActionsWidth),
+            Y = 1,
+            Width = 10,
+            ColorScheme = Colors.Base
+        };
+        _sendButton.Clicked += SubmitInput;
+        _sendButton.KeyPress += OnNonInputKeyPress;
+
+        _cancelButton = new Button("Cancel")
+        {
+            X = Pos.AnchorEnd(11),
+            Y = 1,
+            Width = 10,
+            ColorScheme = Colors.Base
+        };
+        _cancelButton.Clicked += CancelCurrentResponse;
+        _cancelButton.KeyPress += OnNonInputKeyPress;
         _compactionOverlay.KeyPress += args => args.Handled = true;
 
         _compactionDialog = new Dialog("Compaction", CompactionDialogWidth, CompactionDialogHeight)
@@ -1055,20 +1123,27 @@ internal sealed class ChatPage : IDisposable, IShellPage
         {
             X = 1,
             Y = 0,
-            Width = Dim.Fill(1),
+            Width = Dim.Fill(ComposerActionsWidth + 1),
             Height = 2,
             ColorScheme = Colors.Dialog,
             CanFocus = false
         };
         _compactionDialog.Add(_compactionDialogLabel);
 
-        _inputFrame.Add(_busyLabel, _busyIndicator, _inputField);
+        _inputFrame.Add(modelLabel, _modelSelector, _busyLabel, _busyIndicator, _inputField, _sendButton, _cancelButton);
         _contentArea.Add(_transcriptFrame, _codePane, _widgetHost);
         _root.Add(_contentArea, _queueStrip, _inputFrame, _compactionOverlay);
 
         _modelPickerDialog = CreateModelPickerDialog();
         _top.Add(_modelPickerDialog);
         _top.Add(_compactionDialog);
+
+        List<string> initialModelLabels;
+        lock (_lock)
+        {
+            initialModelLabels = _modelChoices.Select(choice => $"{choice.ProviderId} — {choice.Model}").ToList();
+        }
+        PopulateModelSelectorUnsafe(initialModelLabels, -1);
 
         UpdateInputFieldHeight();
         UpdateSidePaneLayoutUnsafe(false);
@@ -1245,6 +1320,65 @@ internal sealed class ChatPage : IDisposable, IShellPage
                 AddErrorMessage($"Failed to switch model: {ex.Message}");
             }
         });
+    }
+
+    private void OnModelSelectorChanged(ListViewItemEventArgs args)
+    {
+        if (_suppressModelSelectorChange)
+        {
+            return;
+        }
+
+        SelectModelFromSelector(args.Item);
+    }
+
+    private void SelectModelFromSelector(int index)
+    {
+        Func<string, Task>? handler;
+        string providerId;
+        lock (_lock)
+        {
+            if (index < 0 || index >= _modelChoices.Count || _modelPickerHandler == null)
+            {
+                return;
+            }
+
+            providerId = _modelChoices[index].ProviderId;
+            handler = _modelPickerHandler;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await handler(providerId);
+            }
+            catch (Exception ex)
+            {
+                AddErrorMessage($"Failed to switch model: {ex.Message}");
+            }
+        });
+    }
+
+    private void PopulateModelSelectorUnsafe(List<string> labels, int selectedIndex)
+    {
+        if (_modelSelector == null)
+        {
+            return;
+        }
+
+        _suppressModelSelectorChange = true;
+        try
+        {
+            _modelSelector.SetSource(labels);
+            _modelSelector.Text = selectedIndex >= 0 && selectedIndex < labels.Count
+                ? labels[selectedIndex]
+                : labels.FirstOrDefault() ?? "No models configured";
+        }
+        finally
+        {
+            _suppressModelSelectorChange = false;
+        }
     }
 
     private void OnInputKeyPress(View.KeyEventEventArgs args)
@@ -1476,6 +1610,24 @@ internal sealed class ChatPage : IDisposable, IShellPage
         FocusInput();
     }
 
+    private void CancelCurrentResponse()
+    {
+        CancellationTokenSource? cancellation;
+        lock (_lock)
+        {
+            cancellation = _isAssistantBusy ? _modelCancellation : null;
+        }
+
+        if (cancellation == null)
+        {
+            SetTransientStatus("No model response is running.");
+            return;
+        }
+
+        cancellation.Cancel();
+        SetTransientStatus("Cancelling model response…");
+    }
+
     private void AddLines(string role, string message)
     {
         lock (_lock)
@@ -1682,7 +1834,11 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
         _transcriptFrame.Width = hasSidePane ? Dim.Percent(TranscriptPercent) : Dim.Fill();
         _transcriptView.Width = Dim.Fill(1);
-        _transcriptView.Height = Dim.Fill(bottomReservedHeight);
+        _transcriptView.Height = Dim.Fill();
+        if (_contentArea != null)
+        {
+            _contentArea.Height = Dim.Fill(bottomReservedHeight);
+        }
         _codePane.Visible = hasCode;
         _widgetHost.Visible = hasWidgets;
         _queueStrip.Visible = _queuedInputs.Count > 0;
@@ -3115,6 +3271,16 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _inputField.DesiredCursorVisibility = isEnabled
             ? CursorVisibility.Default
             : CursorVisibility.Invisible;
+
+        if (_sendButton is not null)
+        {
+            _sendButton.Enabled = isEnabled;
+        }
+
+        if (_modelSelector is not null)
+        {
+            _modelSelector.Enabled = !isCompactionInProgress;
+        }
     }
 
     private bool IsCompactionInProgress()
@@ -3206,6 +3372,10 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _busyLabel.Text = _busyIndicatorText;
         _busyLabel.Visible = _isAssistantBusy;
         _busyIndicator.Visible = _isAssistantBusy;
+        if (_cancelButton != null)
+        {
+            _cancelButton.Enabled = _isAssistantBusy && _modelCancellation != null;
+        }
     }
 
     private void RunOnUiThread(Action action)

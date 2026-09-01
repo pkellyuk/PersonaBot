@@ -461,7 +461,8 @@ public class Application
         chatConsole.SetModelChoices(
             _appConfig.Providers
                 .Select(kv => (kv.Key, kv.Value.DefaultModel ?? "(default model)"))
-                .ToList());
+                .ToList(),
+            _llmConfig.Provider);
 
         async Task SelectProviderAsync(string providerId)
         {
@@ -479,6 +480,7 @@ public class Application
             await SaveConversationStateAsync(context);
             UpdateContextUsageIndicator(chatConsole, context);
             chatConsole.SetChatHeader(_currentThreadLabel, _currentProjectLabel, _llmConfig.Model, _reasoningEffort);
+            chatConsole.SetActiveModelProvider(providerId);
             chatConsole.AddSystemMessage($"Switched model to {providerId} — {_llmConfig.Model}.");
         }
 

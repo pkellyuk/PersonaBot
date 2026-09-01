@@ -794,9 +794,62 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
     }
 
     /// <summary>Consumes the frames sent on connect: tree, models, transcript, attachments, status.</summary>
+    [Fact]
+    public async Task Socket_SendsAPendingQuestionOnConnect()
+    {
+        _bridge.QuestionPending = true;
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        for (int i = 0; i < 7; i++) await ReceiveTextAsync(socket);
+
+        // A question blocks the turn just as consent does. A browser joining
+        // while one is outstanding has to see it, or the chat looks hung.
+        var frame = await ReceiveTextAsync(socket);
+        Assert.Contains("QuestionRequest", frame);
+        Assert.Contains("\"show\":true", frame);
+        Assert.Contains("Which branch?", frame);
+    }
+
+    [Fact]
+    public async Task Socket_AnswersAQuestionFromTheBrowser()
+    {
+        _bridge.QuestionPending = true;
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"answerQuestion","text":"","options":["dev"]}""");
+        await WaitUntilAsync(() => _bridge.QuestionAnswers.Count == 1);
+
+        var answer = _bridge.QuestionAnswers.Single();
+        Assert.Equal(["dev"], answer.Options);
+        Assert.Equal(string.Empty, answer.Text);
+    }
+
+    [Fact]
+    public async Task Socket_CarriesTypedQuestionAnswersWithNoOptions()
+    {
+        _bridge.QuestionPending = true;
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        // A question need not offer options at all, and a typed answer has to
+        // survive the frame intact.
+        await SendTextAsync(socket, """{"type":"answerQuestion","text":"neither, use a worktree"}""");
+        await WaitUntilAsync(() => _bridge.QuestionAnswers.Count == 1);
+
+        var answer = _bridge.QuestionAnswers.Single();
+        Assert.Empty(answer.Options);
+        Assert.Equal("neither, use a worktree", answer.Text);
+    }
+
     private static async Task DrainOpeningFramesAsync(System.Net.WebSockets.WebSocket socket)
     {
-        for (int i = 0; i < 7; i++)
+        for (int i = 0; i < 8; i++)
         {
             await ReceiveTextAsync(socket);
         }
@@ -859,10 +912,15 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public event EventHandler? AttachmentsChanged;
         public event EventHandler? EffortChanged;
         public event EventHandler? PermissionChanged;
+        public event EventHandler? QuestionChanged;
 
         /// <summary>Whether a permission is currently being waited on.</summary>
         public bool PermissionPending { get; set; }
         public List<bool> PermissionAnswers { get; } = [];
+
+        /// <summary>Whether a question is currently being waited on.</summary>
+        public bool QuestionPending { get; set; }
+        public List<(IReadOnlyList<string> Options, string Text)> QuestionAnswers { get; } = [];
 
         public List<(string Name, int Size)> Attached { get; } = [];
         public List<string> RemovedAttachments { get; } = [];
@@ -957,6 +1015,18 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         {
             PermissionAnswers.Add(granted);
             PermissionPending = false;
+            return Task.CompletedTask;
+        }
+
+        public string BuildQuestionJson() =>
+            QuestionPending
+                ? """{"event":"QuestionRequest","show":true,"title":"Question","message":"Which branch?","multiSelect":false,"options":[{"label":"dev","description":""}]}"""
+                : """{"event":"QuestionRequest","show":false,"title":"Question","message":"","multiSelect":false,"options":[]}""";
+
+        public Task AnswerQuestionAsync(IReadOnlyList<string> selectedOptions, string freeText)
+        {
+            QuestionAnswers.Add((selectedOptions, freeText));
+            QuestionPending = false;
             return Task.CompletedTask;
         }
 

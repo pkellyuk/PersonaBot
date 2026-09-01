@@ -101,13 +101,19 @@ window.__AUTOMATON_WEBUI__ = true;
             """<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">""",
             StringComparison.OrdinalIgnoreCase);
 
+        // The tab icon, and the mark in the Shell's own header. Both are here
+        // rather than in index.html because that file is shared with the in-app
+        // WebView embed, which sits in a desktop window that already carries the
+        // application icon and has no tab to name.
+        const string branding = WebUiBranding.FaviconLink + WebUiBranding.HeaderMarkStyle;
+
         // First "</head>", not any: the Shell's script builds artifact documents
         // out of string literals that contain "</head>" and "</body>" too. The
         // real head close is the first; the real body close is the last.
         int headEnd = html.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
         html = headEnd >= 0
-            ? html.Insert(headEnd, hostedFlag)
-            : hostedFlag + html;
+            ? html.Insert(headEnd, hostedFlag + branding)
+            : hostedFlag + branding + html;
 
         // After the Shell's script, so window.automaton.applyEvent already exists.
         int bodyEnd = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);

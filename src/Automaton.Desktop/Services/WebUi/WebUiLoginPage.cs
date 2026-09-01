@@ -18,6 +18,7 @@ public static class WebUiLoginPage
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Automaton — Sign in</title>
+""" + WebUiBranding.FaviconLink + """
 <style>
   :root {
     color-scheme: light dark;

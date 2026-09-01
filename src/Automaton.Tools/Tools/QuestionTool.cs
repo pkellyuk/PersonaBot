@@ -100,7 +100,46 @@ public class QuestionTool : BaseTool<QuestionToolParameters>
                 .ToList() ?? new List<QuestionChoice>()
         };
 
-        var response = await context.AskQuestionCallback(questionRequest);
+        // A blocking question is invisible to anyone not looking at the surface it
+        // opened on, and it holds the turn while they are not looking. Escalate to
+        // the Inbox if it goes unanswered, which reaches every device rather than
+        // the one that happened to be asked.
+        using var answered = new CancellationTokenSource();
+        var escalation = EscalateToInboxIfUnansweredAsync(parameters, context, answered.Token);
+
+        QuestionResponse response;
+        try
+        {
+            response = await context.AskQuestionCallback(questionRequest);
+        }
+        finally
+        {
+            answered.Cancel();
+        }
+
+        await escalation.ConfigureAwait(false);
+
+        // Nobody answered in the time the waiter allows. Say so plainly rather
+        // than handing back a blank that reads as "the user said nothing".
+        if (response.TimedOut)
+        {
+            Debug.Log(Debug.DEBUG_WARNING, $"[QuestionTool.ExecuteInternalAsync] No answer within the timeout for: {parameters.Question}");
+            return new ToolResult
+            {
+                Title = "User Question",
+                Output = $"Question: {parameters.Question}"
+                    + Environment.NewLine + Environment.NewLine
+                    + "Nobody answered this within " + $"{QuestionRequest.AnswerTimeout.TotalMinutes:F0} minutes, so the turn stopped waiting. "
+                    + "An alert was posted to the Inbox. Do not assume any particular answer - either continue with "
+                    + "work that does not depend on it, or stop and explain what you need.",
+                Metadata = new Dictionary<string, object>
+                {
+                    ["question"] = parameters.Question,
+                    ["timedOut"] = true
+                }
+            };
+        }
+
         var selectedOptions = response.SelectedOptions.Count > 0
             ? response.SelectedOptions
             : !string.IsNullOrWhiteSpace(response.Answer)
@@ -154,6 +193,70 @@ public class QuestionTool : BaseTool<QuestionToolParameters>
                 ["multiSelect"] = parameters.MultiSelect
             }
         };
+    }
+
+    /// <summary>
+    /// Posts an inbox alert if a blocking question is still unanswered after
+    /// <see cref="QuestionRequest.EscalationDelay"/>, then returns.
+    /// </summary>
+    /// <param name="answered">
+    /// Cancelled as soon as the question is answered, which is the normal case -
+    /// the delay passes without an alert and this does nothing.
+    /// </param>
+    private async Task EscalateToInboxIfUnansweredAsync(
+        QuestionToolParameters parameters,
+        ToolContext context,
+        CancellationToken answered)
+    {
+        if (parameters == null || context == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(QuestionRequest.EscalationDelay, answered).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Answered in time, which is what should normally happen.
+            return;
+        }
+
+        Debug.Log(Debug.DEBUG_WARNING, $"[QuestionTool.EscalateToInboxIfUnansweredAsync] Unanswered after {QuestionRequest.EscalationDelay.TotalMinutes:F0} minutes, alerting the Inbox: {parameters.Question}");
+
+        try
+        {
+            var item = new InboxItem
+            {
+                SourceSessionId = string.IsNullOrWhiteSpace(context.SessionId) ? null : context.SessionId,
+                SourceTaskId = string.IsNullOrWhiteSpace(context.CalendarTaskId) ? null : context.CalendarTaskId,
+                Title = "A chat is waiting on an answer",
+                Message = parameters.Question,
+                Options = parameters.Options?.Select(option => option.Label).ToList() ?? new List<string>()
+            };
+
+            await _inboxService.AddAsync(item).ConfigureAwait(false);
+
+            // Best effort: the local item is the part that matters, and a peer that
+            // is not connected is exactly the situation this alert exists for.
+            try
+            {
+                RemoteSessionService.Current?.BroadcastInboxAlert(item);
+            }
+            catch (Exception ex)
+            {
+                Debug.Log(Debug.DEBUG_ERROR, $"[QuestionTool.EscalateToInboxIfUnansweredAsync] Failed to broadcast: {ex.Message}");
+            }
+
+            Debug.Log(Debug.DEBUG_INFO, $"[QuestionTool.EscalateToInboxIfUnansweredAsync] Posted inbox alert id={item.Id}");
+        }
+        catch (Exception ex)
+        {
+            // The question is still live and still answerable; failing to raise the
+            // alert must not take the turn down with it.
+            Debug.Log(Debug.DEBUG_ERROR, $"[QuestionTool.EscalateToInboxIfUnansweredAsync] Failed to post inbox alert: {ex.Message}");
+        }
     }
 
     private async Task<ToolResult> BroadcastAsync(QuestionToolParameters parameters, ToolContext context)

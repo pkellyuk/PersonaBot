@@ -67,6 +67,7 @@ public partial class MainWindowViewModel : IWebUiChatBridge
         StartWebUiAttachmentWatch();
         StartWebUiEffortWatch();
         StartWebUiPermissionWatch();
+        StartWebUiQuestionWatch();
         AutomatonDebug.Log("[WebUi] chat mirror started");
     }
 
@@ -93,6 +94,10 @@ public partial class MainWindowViewModel : IWebUiChatBridge
 
         // ...and its own thinking effort.
         RaiseWebUiEffortChanged();
+
+        // A question belongs to whichever chat raised it, so a browser that
+        // follows the desktop somewhere else must stop showing the old one.
+        RaiseWebUiQuestionChanged();
     }
 
     private void RebindWebUiSession()

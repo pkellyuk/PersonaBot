@@ -346,6 +346,23 @@ window.__AUTOMATON_WEBUI__ = true;
      one is the app asking to do something on the operator's behalf, and it
      should not be dismissable by a stray tap outside it. */
   .webui-perm .webui-dialog { max-width: 460px; border-color: var(--warn); }
+
+  /* Question prompt. Same "you must answer this" weight as the permission
+     prompt - it is holding the turn open - but the accent colour rather than
+     the warning one, because being asked something is not a hazard. */
+  .webui-question .webui-dialog { max-width: 460px; border-color: var(--accent); }
+  .webui-question h2 { color: var(--accent); }
+  .webui-question .opts { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 4px; }
+  .webui-question .opt {
+    display: flex; gap: 10px; align-items: flex-start;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--bg-elev-2); color: var(--text);
+    font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; width: 100%;
+  }
+  .webui-question .opt:hover { border-color: var(--accent); }
+  .webui-question .opt.picked { border-color: var(--accent); background: var(--accent-soft); }
+  .webui-question .opt .desc { display: block; color: var(--text-faint); font-size: 12.5px; margin-top: 3px; }
+  .webui-question .typed { width: 100%; margin-top: 6px; }
   .webui-perm h2 { color: var(--warn); }
   .webui-perm .detail {
     margin: 10px 0 2px;
@@ -626,6 +643,7 @@ window.__AUTOMATON_WEBUI__ = true;
   var promptEl = null;
   var scrimEl = null;
   var permEl = null;
+  var questionEl = null;
   var fullEl = null;
   var effortEl = null;
   var toolsEl = null;
@@ -1363,6 +1381,109 @@ window.__AUTOMATON_WEBUI__ = true;
     permEl.hidden = false;
   }
 
+  // ---------- Question prompt ----------
+  // A tool asking the person something. Like the permission prompt it holds the
+  // turn open, so it cannot be dismissed by tapping away - it closes when the
+  // master says it has been answered, whether that was here, at the desktop, or
+  // in another browser.
+  var questionPicked = [];
+
+  function ensureQuestionDialog() {
+    if (questionEl) return;
+
+    questionEl = document.createElement("div");
+    questionEl.className = "webui-veil webui-question";
+    questionEl.hidden = true;
+    questionEl.innerHTML =
+      '<div class="webui-dialog" role="alertdialog" aria-modal="true" aria-labelledby="webuiQTitle">' +
+        '<h2 id="webuiQTitle">Question</h2>' +
+        '<p id="webuiQMessage"></p>' +
+        '<div class="opts" id="webuiQOptions"></div>' +
+        '<input class="typed" id="webuiQTyped" type="text" autocomplete="off" placeholder="Or type an answer">' +
+        '<div class="row">' +
+          '<button type="button" class="allow" id="webuiQSend">Answer</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(questionEl);
+
+    questionEl.querySelector("#webuiQSend").addEventListener("click", submitQuestion);
+    questionEl.querySelector("#webuiQTyped").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); submitQuestion(); }
+    });
+  }
+
+  function submitQuestion() {
+    var typed = questionEl.querySelector("#webuiQTyped").value || "";
+
+    // Nothing picked and nothing typed is not an answer. The master ignores it
+    // anyway; not sending spares the round trip.
+    if (!questionPicked.length && !typed.trim()) return;
+
+    post({ type: "answerQuestion", text: typed, options: questionPicked.slice() });
+  }
+
+  function applyQuestion(q) {
+    ensureQuestionDialog();
+
+    if (!q.show) {
+      questionEl.hidden = true;
+      questionPicked = [];
+      questionEl.querySelector("#webuiQTyped").value = "";
+      questionEl.dataset.signature = "";
+      return;
+    }
+
+    // Only rebuild when the question itself changes. Redrawing on every update
+    // would wipe a half-typed answer and drop selections under the pointer.
+    var labels = (q.options || []).map(function (o) { return o.label; });
+    var signature = (q.message || "") + "|" + labels.join("|");
+
+    if (questionEl.dataset.signature !== signature) {
+      questionEl.dataset.signature = signature;
+      questionPicked = [];
+      questionEl.querySelector("#webuiQTyped").value = "";
+      questionEl.querySelector("#webuiQTitle").textContent = q.title || "Question";
+      questionEl.querySelector("#webuiQMessage").textContent = q.message || "";
+
+      var box = questionEl.querySelector("#webuiQOptions");
+      box.textContent = "";
+
+      (q.options || []).forEach(function (option) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "opt";
+        button.textContent = option.label || "";
+
+        if (option.description) {
+          var desc = document.createElement("span");
+          desc.className = "desc";
+          desc.textContent = option.description;
+          button.appendChild(desc);
+        }
+
+        button.addEventListener("click", function () {
+          if (!q.multiSelect) {
+            // A single-choice question is answered by the tap, exactly as it is
+            // on the desktop - there is nothing left to decide afterwards.
+            questionPicked = [option.label];
+            post({ type: "answerQuestion", text: "", options: questionPicked.slice() });
+            return;
+          }
+
+          var at = questionPicked.indexOf(option.label);
+          if (at === -1) { questionPicked.push(option.label); } else { questionPicked.splice(at, 1); }
+          button.classList.toggle("picked", at === -1);
+        });
+
+        box.appendChild(button);
+      });
+
+      box.hidden = labels.length === 0;
+    }
+
+    questionEl.hidden = false;
+  }
+
   // ---------- Tools tray ----------
   // Theme, fullscreen and effort share one container: inline at desk width,
   // behind a single button on a phone where the row cannot hold them all.
@@ -1635,6 +1756,7 @@ window.__AUTOMATON_WEBUI__ = true;
       if (evt && evt.event === "NodeActions") { applyNodeActions(evt); return; }
       if (evt && evt.event === "EffortUpdate") { applyEffort(evt); return; }
       if (evt && evt.event === "PermissionRequest") { applyPermission(evt); return; }
+      if (evt && evt.event === "QuestionRequest") { applyQuestion(evt); return; }
 
       if (evt && evt.event === "GenerationStatus") {
         lastStatus = evt;

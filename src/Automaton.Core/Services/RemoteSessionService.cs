@@ -72,6 +72,7 @@ public sealed class RemoteSessionService
     private readonly Dictionary<string, TaskCompletionSource<RememberGetResponseBody>> _pendingRememberGets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource<ToolInvokeResponseBody>> _pendingToolInvokes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource<bool>> _pendingPermissionResponses = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<QuestionResponse>> _pendingQuestionResponses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _activeSessionInputCancellations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, byte> _activeGenerationStateIds = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<ConnectionEnvelope> _inboundStateUpdates = new();
@@ -207,6 +208,12 @@ public sealed class RemoteSessionService
     /// show a permission dialog and call SendRemotePermissionResponse with the result.
     /// </summary>
     public event EventHandler<RemotePermissionRequestEventArgs>? RemotePermissionRequestReceived;
+
+    /// <summary>
+    /// Raised when a remote turn needs a question answered here. Without a
+    /// handler the question is dropped and the far side waits out its timeout.
+    /// </summary>
+    public event EventHandler<RemoteQuestionRequestEventArgs>? RemoteQuestionRequestReceived;
 
     public IReadOnlyList<RemoteDeviceSession> Sessions
     {
@@ -504,7 +511,7 @@ public sealed class RemoteSessionService
         if (string.Equals(remoteDeviceId, identity.DeviceId, StringComparison.Ordinal))
         {
             // Local loopback - use streaming
-            return await ExecuteConversationSendStreamingAsync(input, onTextDelta, onStreamEvent, null, null, cancellationToken).ConfigureAwait(false);
+            return await ExecuteConversationSendStreamingAsync(input, onTextDelta, onStreamEvent, null, null, null, cancellationToken).ConfigureAwait(false);
         }
 
         // For remote devices, use streaming via SessionEvent chunks
@@ -775,6 +782,41 @@ public sealed class RemoteSessionService
             },
             targetDeviceId: remoteDeviceId,
             replyTo: requestId));
+    }
+
+    /// <summary>
+    /// Answers a question a remote device is waiting on. Safe to call for a
+    /// question that has already been answered or timed out - the far side
+    /// simply finds nothing pending and drops it.
+    /// </summary>
+    public void SendRemoteQuestionResponse(string remoteDeviceId, string requestId, QuestionResponse response)
+    {
+        AutomatonDebug.Log($"[RemoteSessionService] Enter {nameof(SendRemoteQuestionResponse)} - device={remoteDeviceId}, requestId={requestId}, timedOut={response?.TimedOut}");
+
+        if (string.IsNullOrWhiteSpace(remoteDeviceId) || string.IsNullOrWhiteSpace(requestId))
+        {
+            AutomatonDebug.LogWarning($"[RemoteSessionService] Exit {nameof(SendRemoteQuestionResponse)} - missing device or request id");
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionEvent,
+            identity.DeviceId,
+            new SessionEventBody
+            {
+                Kind = "question_response",
+                Stream = "question_response",
+                Chunk = JsonSerializer.Serialize(new RemoteQuestionResponseBody
+                {
+                    RequestId = requestId,
+                    Response = response ?? QuestionResponse.Unanswered()
+                })
+            },
+            targetDeviceId: remoteDeviceId,
+            replyTo: requestId));
+
+        AutomatonDebug.Log($"[RemoteSessionService] Exit {nameof(SendRemoteQuestionResponse)} - sent");
     }
 
     public void SendGoalAdd(string projectId, string goalId, string description, string? workingFolder, List<string>? successCriteria, List<GoalMilestoneBody>? milestones, List<string>? plan, List<GoalDownloadedDocBody>? downloadedDocs = null)
@@ -1152,6 +1194,7 @@ public sealed class RemoteSessionService
         Action<string>? onTextDelta,
         Action<RemoteConversationStreamEvent>? onStreamEvent,
         Func<PermissionRequest, Task>? askPermission,
+        Func<QuestionRequest, Task<QuestionResponse>>? askQuestion,
         RawStreamRecorder? rawStreamRecorder,
         CancellationToken cancellationToken)
     {
@@ -1217,6 +1260,7 @@ public sealed class RemoteSessionService
                     onStreamEvent?.Invoke(streamEvent);
                 },
                 askPermission: askPermission,
+                askQuestion: askQuestion,
                 rawStreamRecorder: rawStreamRecorder,
                 attachments: input.Attachments,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -1242,6 +1286,86 @@ public sealed class RemoteSessionService
                 false,
                 "Ready"));
         }
+    }
+
+    /// <summary>
+    /// Asks the device driving this conversation to answer a question, and waits.
+    ///
+    /// Bounded by <see cref="QuestionRequest.AnswerTimeout"/>: the far side may be
+    /// a phone in a pocket, and a turn that waits forever on it looks exactly like
+    /// a crash from every other surface.
+    /// </summary>
+    private async Task<QuestionResponse> RequestQuestionFromRemoteAsync(
+        string remoteDeviceId,
+        string sessionRequestId,
+        QuestionRequest request,
+        CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[RemoteSessionService] Enter {nameof(RequestQuestionFromRemoteAsync)} - device={remoteDeviceId}, question='{request?.Question}'");
+
+        if (request == null)
+        {
+            throw new ArgumentNullException(nameof(request));
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        var questionRequestId = Guid.NewGuid().ToString();
+        var completion = new TaskCompletionSource<QuestionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        lock (_lock)
+        {
+            _pendingQuestionResponses[questionRequestId] = completion;
+        }
+
+        AutomatonDebug.Log($"[RemoteSessionService] Forwarding question to remote device {remoteDeviceId}: requestId={questionRequestId}, options={request.Options?.Count ?? 0}");
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionEvent,
+            identity.DeviceId,
+            new SessionEventBody
+            {
+                Kind = "question_request",
+                Stream = "question_request",
+                Chunk = JsonSerializer.Serialize(new RemoteQuestionRequestBody
+                {
+                    RequestId = questionRequestId,
+                    Request = request
+                }),
+                Seq = NextSequence(remoteDeviceId)
+            },
+            targetDeviceId: remoteDeviceId,
+            replyTo: sessionRequestId));
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(QuestionRequest.AnswerTimeout);
+
+        using var registration = timeout.Token.Register(() =>
+        {
+            TaskCompletionSource<QuestionResponse>? pending;
+            lock (_lock)
+            {
+                if (!_pendingQuestionResponses.TryGetValue(questionRequestId, out pending))
+                {
+                    return;
+                }
+
+                _pendingQuestionResponses.Remove(questionRequestId);
+            }
+
+            // Cancelling the turn is a different thing from nobody answering, and
+            // the tool reports them differently.
+            if (cancellationToken.IsCancellationRequested)
+            {
+                pending.TrySetCanceled(cancellationToken);
+                return;
+            }
+
+            AutomatonDebug.LogWarning($"[RemoteSessionService] {nameof(RequestQuestionFromRemoteAsync)}: no answer from {remoteDeviceId} within {QuestionRequest.AnswerTimeout.TotalMinutes:F0} minutes, giving up on requestId={questionRequestId}");
+            pending.TrySetResult(QuestionResponse.Unanswered());
+        });
+
+        var response = await completion.Task.ConfigureAwait(false);
+        AutomatonDebug.Log($"[RemoteSessionService] Exit {nameof(RequestQuestionFromRemoteAsync)} - requestId={questionRequestId}, timedOut={response.TimedOut}, answerLength={response.Answer?.Length ?? 0}");
+        return response;
     }
 
     private async Task RequestPermissionFromRemoteAsync(
@@ -2231,6 +2355,11 @@ public sealed class RemoteSessionService
                         envelope.Id,
                         request,
                         inputCancellation.Token),
+                    request => RequestQuestionFromRemoteAsync(
+                        envelope.SourceDeviceId,
+                        envelope.Id,
+                        request,
+                        inputCancellation.Token),
                     rawStreamRecorder,
                     inputCancellation.Token).ConfigureAwait(false);
 
@@ -2420,7 +2549,7 @@ public sealed class RemoteSessionService
 
         if (string.Equals(body.Kind, SessionInputBody.KindConversationSendStreaming, StringComparison.Ordinal))
         {
-            return await ExecuteConversationSendStreamingAsync(body, null, null, null, null, CancellationToken.None).ConfigureAwait(false);
+            return await ExecuteConversationSendStreamingAsync(body, null, null, null, null, null, CancellationToken.None).ConfigureAwait(false);
         }
 
         if (string.Equals(body.Kind, SessionInputBody.KindConversationConfigure, StringComparison.Ordinal))
@@ -2507,6 +2636,64 @@ public sealed class RemoteSessionService
                     return;
                 }
             }
+        }
+
+        if (string.Equals(body.Stream, "question_response", StringComparison.OrdinalIgnoreCase))
+        {
+            RemoteQuestionResponseBody? questionResponse = null;
+            if (!string.IsNullOrWhiteSpace(body.Chunk))
+            {
+                try
+                {
+                    questionResponse = JsonSerializer.Deserialize<RemoteQuestionResponseBody>(body.Chunk);
+                }
+                catch (JsonException ex)
+                {
+                    AutomatonDebug.LogError($"[RemoteSessionService] Failed to parse question response: {ex.Message}");
+                }
+            }
+
+            var questionRequestId = questionResponse?.RequestId;
+            if (string.IsNullOrWhiteSpace(questionRequestId))
+            {
+                questionRequestId = envelope.ReplyTo;
+            }
+
+            if (!string.IsNullOrWhiteSpace(questionRequestId))
+            {
+                TaskCompletionSource<QuestionResponse>? pendingQuestion = null;
+                lock (_lock)
+                {
+                    if (_pendingQuestionResponses.TryGetValue(questionRequestId, out pendingQuestion))
+                    {
+                        _pendingQuestionResponses.Remove(questionRequestId);
+                    }
+                }
+
+                if (pendingQuestion != null)
+                {
+                    AutomatonDebug.Log($"[RemoteSessionService] Received question response: requestId={questionRequestId}, timedOut={questionResponse?.Response?.TimedOut == true}");
+                    pendingQuestion.TrySetResult(questionResponse?.Response ?? QuestionResponse.Unanswered());
+                    return;
+                }
+
+                // Answered twice, or answered after the wait gave up. Not an error:
+                // two surfaces can both be showing the same question.
+                AutomatonDebug.Log($"[RemoteSessionService] Question response for {questionRequestId} arrived with nothing waiting - ignoring");
+            }
+        }
+
+        // Forward question_request events the same way permission requests go, so
+        // whichever device is driving the chat is the one that gets asked.
+        if (string.Equals(body.Stream, "question_request", StringComparison.OrdinalIgnoreCase))
+        {
+            AutomatonDebug.Log($"[RemoteSessionService] Question request received from {envelope.SourceDeviceId}");
+            RemoteQuestionRequestReceived?.Invoke(this, new RemoteQuestionRequestEventArgs
+            {
+                SourceDeviceId = envelope.SourceDeviceId,
+                Body = body
+            });
+            return;
         }
 
         // Forward permission_request events to the UI so the user can grant/deny.

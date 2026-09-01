@@ -880,6 +880,8 @@ public partial class MainWindowViewModel : ViewModelBase
             remoteSessionService.ConversationStopRequested += OnRemoteConversationStopRequested;
             remoteSessionService.RemotePermissionRequestReceived += (_, args) =>
                 _ = HandleRemotePermissionRequestAsync(args.SourceDeviceId, args.Body);
+            remoteSessionService.RemoteQuestionRequestReceived += (_, args) =>
+                _ = HandleRemoteQuestionRequestAsync(args.SourceDeviceId, args.Body);
             serviceProvider.GetRequiredService<ConnectionRuntimeStatusService>().StatusChanged += OnConnectionRuntimeStatusChanged;
             SystemEvents.OnApplicationResumed += OnApplicationResumed;
             
@@ -1348,7 +1350,36 @@ public partial class MainWindowViewModel : ViewModelBase
             ShowQuestionDialog = true;
         });
 
-        return await completion.Task.ConfigureAwait(false);
+        // Bounded, because this dialog blocks the turn. The person it opened in
+        // front of may be somewhere else entirely, and a chat parked forever on an
+        // unanswered question is indistinguishable from a crash on every other
+        // device watching it.
+        var completed = await Task.WhenAny(
+            completion.Task,
+            Task.Delay(QuestionRequest.AnswerTimeout)).ConfigureAwait(false);
+
+        if (!ReferenceEquals(completed, completion.Task))
+        {
+            AutomatonDebug.LogWarning($"[MainWindowViewModel] {nameof(RequestQuestionAsync)} - no answer within {QuestionRequest.AnswerTimeout.TotalMinutes:F0} minutes, closing the question");
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                // Only if this is still the question on screen: another may have
+                // replaced it while this one was waiting.
+                if (ReferenceEquals(_pendingQuestionRequest, completion))
+                {
+                    ResolvePendingQuestion(QuestionResponse.Unanswered());
+                }
+                else
+                {
+                    completion.TrySetResult(QuestionResponse.Unanswered());
+                }
+            });
+        }
+
+        var response = await completion.Task.ConfigureAwait(false);
+        AutomatonDebug.Log($"[MainWindowViewModel] {nameof(RequestQuestionAsync)} - answered, timedOut={response.TimedOut}, answerLength={response.Answer?.Length ?? 0}");
+        return response;
     }
 
 

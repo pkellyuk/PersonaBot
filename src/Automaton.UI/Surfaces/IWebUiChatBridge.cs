@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace Automaton.UI.Surfaces;
@@ -125,6 +126,22 @@ public interface IWebUiChatBridge
     /// answers first settles it; the other's prompt closes.
     /// </summary>
     Task RespondToPermissionAsync(bool granted);
+
+    /// <summary>
+    /// The question the master is currently waiting on, as a
+    /// <c>QuestionRequest</c> payload, or a cleared one when there is none.
+    /// </summary>
+    string BuildQuestionJson();
+
+    /// <summary>Raised when a question is asked, or stops being asked.</summary>
+    event EventHandler? QuestionChanged;
+
+    /// <summary>
+    /// Answers the question the master is waiting on.
+    /// </summary>
+    /// <param name="selectedOptions">Labels the person picked, if any.</param>
+    /// <param name="freeText">What they typed, if anything.</param>
+    Task AnswerQuestionAsync(IReadOnlyList<string> selectedOptions, string freeText);
 
     /// <summary>
     /// Which of the tree actions apply to a node, so the browser's menu offers

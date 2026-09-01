@@ -314,6 +314,23 @@ public class PermissionRequest
 
 public class QuestionRequest
 {
+    /// <summary>
+    /// How long a blocking question waits for an answer before giving up.
+    ///
+    /// Without a bound the turn parks forever on an unanswered dialog, which is
+    /// indistinguishable from a hang for anyone watching from another device.
+    /// Generous, because a real person may well be away from the screen - the
+    /// inbox escalation is what reaches them in the meantime.
+    /// </summary>
+    public static readonly TimeSpan AnswerTimeout = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// How long to wait before posting an inbox alert about a question nobody
+    /// has answered. Short enough to still be useful, long enough not to fire
+    /// for a question answered at the screen a few seconds later.
+    /// </summary>
+    public static readonly TimeSpan EscalationDelay = TimeSpan.FromMinutes(2);
+
     [JsonPropertyName("question")]
     public string Question { get; set; } = string.Empty;
 
@@ -343,6 +360,17 @@ public class QuestionResponse
 
     [JsonPropertyName("selectedOptions")]
     public List<string> SelectedOptions { get; set; } = new();
+
+    /// <summary>
+    /// True when nobody answered in time. Distinct from an empty answer, which
+    /// is a person choosing to say nothing - the model should be told which of
+    /// the two happened rather than being handed a blank either way.
+    /// </summary>
+    [JsonPropertyName("timedOut")]
+    public bool TimedOut { get; set; }
+
+    /// <summary>An answer nobody gave, for the waiters that ran out of time.</summary>
+    public static QuestionResponse Unanswered() => new() { TimedOut = true };
 }
 
 /// <summary>

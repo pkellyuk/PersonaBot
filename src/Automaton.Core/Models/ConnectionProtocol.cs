@@ -324,6 +324,32 @@ public sealed class RemotePermissionRequestBody
     public Automaton.Core.Interfaces.PermissionRequest Request { get; set; } = new();
 }
 
+/// <summary>
+/// A question a remote turn needs answered, forwarded to the device that is
+/// driving the conversation.
+///
+/// Questions used to have no wire form at all: the host answered them on its
+/// own screen, so a chat driven from anywhere else waited on a dialog nobody
+/// was looking at. This is the permission round-trip applied to questions.
+/// </summary>
+public sealed class RemoteQuestionRequestBody
+{
+    [JsonPropertyName("requestId")]
+    public string RequestId { get; set; } = string.Empty;
+
+    [JsonPropertyName("request")]
+    public Automaton.Core.Interfaces.QuestionRequest Request { get; set; } = new();
+}
+
+public sealed class RemoteQuestionResponseBody
+{
+    [JsonPropertyName("requestId")]
+    public string RequestId { get; set; } = string.Empty;
+
+    [JsonPropertyName("response")]
+    public Automaton.Core.Interfaces.QuestionResponse Response { get; set; } = new();
+}
+
 public sealed class RemotePermissionResponseBody
 {
     [JsonPropertyName("requestId")]
@@ -816,6 +842,17 @@ public sealed class ProviderShareReceivedEventArgs : EventArgs
 /// The handler should show a permission dialog and call
 /// RemoteSessionService.SendRemotePermissionResponse with the result.
 /// </summary>
+/// <summary>
+/// Raised when a remote device needs a question answered during a remote
+/// conversation. The handler should show the question and call
+/// RemoteSessionService.SendRemoteQuestionResponse with the answer.
+/// </summary>
+public sealed class RemoteQuestionRequestEventArgs : EventArgs
+{
+    public string SourceDeviceId { get; init; } = string.Empty;
+    public SessionEventBody Body { get; init; } = new();
+}
+
 public sealed class RemotePermissionRequestEventArgs : EventArgs
 {
     public string SourceDeviceId { get; init; } = string.Empty;

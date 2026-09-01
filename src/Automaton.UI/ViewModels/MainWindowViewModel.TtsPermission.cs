@@ -135,6 +135,73 @@ public partial class MainWindowViewModel
 
 
 
+    /// <summary>
+    /// Shows a question raised by a turn running on another device, and sends the
+    /// answer back to it.
+    /// </summary>
+    /// <remarks>
+    /// The counterpart of <see cref="HandleRemotePermissionRequestAsync"/>. Until
+    /// this existed a question from a remote chat was answerable only at the host's
+    /// own screen, so driving a chat from anywhere else meant the turn stopped on a
+    /// dialog you could not see and had no way to reach.
+    /// </remarks>
+    private async Task HandleRemoteQuestionRequestAsync(string remoteDeviceId, SessionEventBody sessionEvent)
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] Enter {nameof(HandleRemoteQuestionRequestAsync)} - device={remoteDeviceId}");
+
+        if (sessionEvent == null)
+        {
+            AutomatonDebug.LogWarning($"[MainWindowViewModel] Exit {nameof(HandleRemoteQuestionRequestAsync)} - no session event");
+            return;
+        }
+
+        RemoteQuestionRequestBody? remoteRequest = null;
+        if (!string.IsNullOrWhiteSpace(sessionEvent.Chunk))
+        {
+            try
+            {
+                remoteRequest = JsonSerializer.Deserialize<RemoteQuestionRequestBody>(sessionEvent.Chunk);
+            }
+            catch (JsonException ex)
+            {
+                AutomatonDebug.LogError($"[MainWindowViewModel] Failed to parse remote question request: {ex.Message}");
+            }
+        }
+
+        if (remoteRequest == null || string.IsNullOrWhiteSpace(remoteRequest.RequestId))
+        {
+            AutomatonDebug.LogWarning($"[MainWindowViewModel] Exit {nameof(HandleRemoteQuestionRequestAsync)} - unusable request");
+            return;
+        }
+
+        var response = QuestionResponse.Unanswered();
+        try
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] Showing remote question: requestId={remoteRequest.RequestId}, options={remoteRequest.Request?.Options?.Count ?? 0}");
+            response = await RequestQuestionAsync(remoteRequest.Request ?? new QuestionRequest()).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The far side is waiting on this; a failure here must still send
+            // something back rather than leaving it to time out.
+            AutomatonDebug.LogError($"[MainWindowViewModel] Remote question failed: {ex.Message}");
+            response = QuestionResponse.Unanswered();
+        }
+        finally
+        {
+            try
+            {
+                var remoteSessionService = _serviceProvider?.GetService(typeof(RemoteSessionService)) as RemoteSessionService;
+                remoteSessionService?.SendRemoteQuestionResponse(remoteDeviceId, remoteRequest.RequestId, response);
+                AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(HandleRemoteQuestionRequestAsync)} - answered requestId={remoteRequest.RequestId}, timedOut={response.TimedOut}");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[MainWindowViewModel] Failed to send remote question response: {ex.Message}");
+            }
+        }
+    }
+
     private async Task GenerateAndSpeakSummaryAsync()
     {
         AutomatonDebug.Log($"[TTS Summary] Checking conditions - Service: {_textToSpeechService != null}, Enabled: {IsTtsEnabled}, SummaryMode: {IsTtsSummaryModeEnabled}, Provider: {_aiProvider != null}");

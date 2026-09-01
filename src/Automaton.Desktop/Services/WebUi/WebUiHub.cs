@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -71,6 +72,7 @@ public sealed class WebUiHub : IAsyncDisposable
             // A browser joining while something is waiting on consent must see
             // it, not sit in front of a conversation that has silently stopped.
             await connection.SendAsync(_bridge.BuildPermissionJson(), cancellationToken);
+            await connection.SendAsync(_bridge.BuildQuestionJson(), cancellationToken);
             await PumpInboundAsync(connection, cancellationToken);
         }
         catch (OperationCanceledException)
@@ -138,6 +140,7 @@ public sealed class WebUiHub : IAsyncDisposable
         string? type;
         string? text;
         string? key;
+        List<string> options = [];
 
         try
         {
@@ -146,6 +149,20 @@ public sealed class WebUiHub : IAsyncDisposable
             type = root.TryGetProperty("type", out var typeElement) ? typeElement.GetString() : null;
             text = root.TryGetProperty("text", out var textElement) ? textElement.GetString() : null;
             key = root.TryGetProperty("key", out var keyElement) ? keyElement.GetString() : null;
+
+            // Only questions send this: the option labels a person picked.
+            if (root.TryGetProperty("options", out var optionsElement)
+                && optionsElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var option in optionsElement.EnumerateArray())
+                {
+                    var label = option.ValueKind == JsonValueKind.String ? option.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(label))
+                    {
+                        options.Add(label);
+                    }
+                }
+            }
         }
         catch (JsonException ex)
         {
@@ -196,6 +213,16 @@ public sealed class WebUiHub : IAsyncDisposable
                 // since a prompt must never be granted by a malformed frame.
                 await _bridge.RespondToPermissionAsync(
                     string.Equals(text, "allow", StringComparison.Ordinal));
+                break;
+
+            case "answerQuestion":
+                // "text" is anything typed, "options" the labels picked. The
+                // bridge drops labels the question never offered.
+                await _bridge.AnswerQuestionAsync(options, text ?? string.Empty);
+                break;
+
+            case "requestQuestion":
+                await connection.SendAsync(_bridge.BuildQuestionJson(), cancellationToken);
                 break;
 
             case "requestPermission":
@@ -313,6 +340,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.AttachmentsChanged += OnAttachmentsChanged;
             _bridge.EffortChanged += OnEffortChanged;
             _bridge.PermissionChanged += OnPermissionChanged;
+            _bridge.QuestionChanged += OnQuestionChanged;
         }
     }
 
@@ -360,6 +388,9 @@ public sealed class WebUiHub : IAsyncDisposable
 
     private void OnPermissionChanged(object? sender, EventArgs e) =>
         Broadcast(_bridge.BuildPermissionJson, "permission");
+
+    private void OnQuestionChanged(object? sender, EventArgs e) =>
+        Broadcast(_bridge.BuildQuestionJson, "question");
 
     /// <summary>
     /// Stages an uploaded file and tells every browser, so a second one watching
@@ -426,6 +457,7 @@ public sealed class WebUiHub : IAsyncDisposable
             _bridge.AttachmentsChanged -= OnAttachmentsChanged;
             _bridge.EffortChanged -= OnEffortChanged;
             _bridge.PermissionChanged -= OnPermissionChanged;
+            _bridge.QuestionChanged -= OnQuestionChanged;
         }
 
         foreach (var connection in _connections.Values)

@@ -235,7 +235,8 @@ internal sealed class TreePane : FrameView
             NodeActivated?.Invoke(new ProjectsTreeSelection
             {
                 IsCreateNewThread = true,
-                ProjectId = node.ProjectId
+                ProjectId = node.ProjectId,
+                ProjectName = node.ProjectName,
             });
             return;
         }
@@ -280,7 +281,8 @@ internal sealed class TreePane : FrameView
             return new ProjectsTreeSelection
             {
                 IsCreateNewThread = true,
-                ProjectId = selected.ProjectId
+                ProjectId = selected.ProjectId,
+                ProjectName = selected.ProjectName,
             };
         }
 
@@ -289,7 +291,8 @@ internal sealed class TreePane : FrameView
             return new ProjectsTreeSelection
             {
                 IsCreateNewThread = true,
-                ProjectId = selected.ProjectId
+                ProjectId = selected.ProjectId,
+                ProjectName = selected.ProjectName,
             };
         }
 
@@ -299,7 +302,8 @@ internal sealed class TreePane : FrameView
             return new ProjectsTreeSelection
             {
                 IsCreateNewThread = true,
-                ProjectId = selected.ProjectId
+                ProjectId = selected.ProjectId,
+                ProjectName = selected.ProjectName,
             };
         }
 

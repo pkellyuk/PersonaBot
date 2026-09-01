@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -51,14 +52,21 @@ public class Application
     private IConnectionRuntimeCoordinator? _connectionCoordinator;
 
     // Active remote conversation (a chat thread living on a connected peer device).
-    // While set, user turns route to IRemoteConversationService instead of the local
-    // LLM loop. Cleared when the user switches to a local thread or a 1:1 remote
-    // session.
-    private (string DeviceId, string StateId, string DisplayName)? _activeRemoteConversation;
+    // While set, user turns route to RemoteSessionService.QueryStreamingAsync for the
+    // selected device instead of the local LLM loop. Cleared when the user switches
+    // to a local thread or a 1:1 remote session.
+    private sealed record ActiveRemoteConversation(
+        string DeviceId,
+        string DeviceName,
+        string StateId,
+        string DisplayName);
+
+    private ActiveRemoteConversation? _activeRemoteConversation;
+    private readonly SemaphoreSlim _conversationSwitchGate = new(1, 1);
 
     // Transcript fetches in flight: keyed by "{deviceId}|{stateId}" and completed by
     // OnConversationResponseReceived when the peer answers a get_conversation request.
-    private readonly Dictionary<string, TaskCompletionSource<ConversationResponseEnvelope>> _pendingConversationFetches =
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<ConversationResponseEnvelope>> _pendingConversationFetches =
         new(StringComparer.Ordinal);
 
     private static string GetSystemPrompt()
@@ -123,9 +131,12 @@ public class Application
         services.AddSingleton(_compressionSettings);
         services.AddSingleton<IConfigService>(_configService);
         services.AddSingleton<DeviceIdentityService>();
-        services.AddSingleton<ConnectionConfigService>();
-        services.AddSingleton<ConnectionRuntimeStatusService>();
-        services.AddSingleton<DeviceTopologyService>();
+        // These instances are also held by Application and passed into AppShell.
+        // Register those exact objects so the connection coordinator, remote
+        // sessions, tree and Devices page all observe one shared state graph.
+        services.AddSingleton(_connectionConfigService!);
+        services.AddSingleton(_connectionRuntimeStatusService!);
+        services.AddSingleton(_deviceTopologyService!);
         services.AddSingleton<IRemoteConversationService>(provider =>
         {
             try
@@ -271,6 +282,9 @@ public class Application
         // Initialize connection-related services from ServiceProvider
         _remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
         _connectionCoordinator = _serviceProvider.GetRequiredService<IConnectionRuntimeCoordinator>();
+        _connectionConfigService = _serviceProvider.GetRequiredService<ConnectionConfigService>();
+        _connectionRuntimeStatusService = _serviceProvider.GetRequiredService<ConnectionRuntimeStatusService>();
+        _deviceTopologyService = _serviceProvider.GetRequiredService<DeviceTopologyService>();
 
         // Initialize conversation search service to enable automatic indexing
         ConversationSearchService.Initialize();
@@ -391,7 +405,10 @@ public class Application
         // through the same switch logic the modal projects dialog used to.
         shell.SetProjectsTreeHandler(async selection =>
         {
-            aiProvider = await ApplyProjectsSelectionAsync(shell, chatConsole, context, aiProvider, selection);
+            await RunConversationSwitchAsync(chatConsole, async () =>
+            {
+                aiProvider = await ApplyProjectsSelectionAsync(shell, chatConsole, context, aiProvider, selection);
+            });
         });
 
         // Phase 3: connecting to a device from the Devices page (press 'c') switches
@@ -400,8 +417,11 @@ public class Application
         {
             _ = Task.Run(async () =>
             {
-                aiProvider = await SwitchToRemoteSessionAsync(chatConsole, context, aiProvider, deviceId, deviceName);
-                shell.Navigate("chat");
+                await RunConversationSwitchAsync(chatConsole, async () =>
+                {
+                    aiProvider = await SwitchToRemoteSessionAsync(chatConsole, context, aiProvider, deviceId, deviceName);
+                    shell.Navigate("chat");
+                });
             });
         });
 
@@ -411,6 +431,7 @@ public class Application
         // Phase 3: wire the shell pages' data sources (Inbox / Goals / Devices / Settings).
         shell.AttachPageServices(
             _serviceProvider.GetRequiredService<InboxService>(),
+            _serviceProvider.GetRequiredService<CalendarService>(),
             _deviceTopologyService,
             _connectionRuntimeStatusService);
 
@@ -442,7 +463,7 @@ public class Application
                 .Select(kv => (kv.Key, kv.Value.DefaultModel ?? "(default model)"))
                 .ToList());
 
-        chatConsole.SetModelPickerHandler(async providerId =>
+        async Task SelectProviderAsync(string providerId)
         {
             if (string.IsNullOrWhiteSpace(providerId) || !_appConfig.Providers.TryGetValue(providerId, out var providerConfig))
             {
@@ -459,7 +480,10 @@ public class Application
             UpdateContextUsageIndicator(chatConsole, context);
             chatConsole.SetChatHeader(_currentThreadLabel, _currentProjectLabel, _llmConfig.Model, _reasoningEffort);
             chatConsole.AddSystemMessage($"Switched model to {providerId} — {_llmConfig.Model}.");
-        });
+        }
+
+        chatConsole.SetModelPickerHandler(SelectProviderAsync);
+        shell.Models.Configure(() => _appConfig, SelectProviderAsync);
 
         // Phase 2: reasoning-effort cycle (e) — low → medium → high → xhigh → off.
         chatConsole.SetReasoningEffortCycleHandler(async () =>
@@ -1620,7 +1644,7 @@ public class Application
             // Phase 4: a theme change re-paints the whole shell immediately.
             if (!string.Equals(previousTheme, _appConfig.Theme, StringComparison.OrdinalIgnoreCase))
             {
-                shell?.ReapplyTheme();
+                shell?.ReapplyTheme(_appConfig.Theme);
                 chatConsole.AddSystemMessage($"Theme changed to {_appConfig.Theme}.");
             }
         }
@@ -1678,9 +1702,43 @@ public class Application
     }
 
     /// <summary>
-    /// Applies a project/thread/device selection, whether it came from the modal    /// Applies a project/thread/device selection, whether it came from the modal
-    /// projects dialog or from the persistent tree pane. Top-level selections
-    /// (Inbox / Goals / Devices / Settings) navigate the shell to the page.
+    /// Runs a local/remote conversation switch without allowing two tree/device
+    /// activations to mutate the shared context at the same time. Switching while a
+    /// turn is active is refused; the user can cancel the turn and retry.
+    /// </summary>
+    private async Task RunConversationSwitchAsync(ChatPage chatConsole, Func<Task> operation)
+    {
+        if (chatConsole.AssistantBusy)
+        {
+            chatConsole.AddSystemMessage("A response is still running. Stop it before switching chats.");
+            return;
+        }
+
+        if (!await _conversationSwitchGate.WaitAsync(0))
+        {
+            chatConsole.AddSystemMessage("Another chat switch is already in progress.");
+            return;
+        }
+
+        try
+        {
+            if (chatConsole.AssistantBusy)
+            {
+                chatConsole.AddSystemMessage("A response started before the switch could run. Stop it and retry.");
+                return;
+            }
+
+            await operation();
+        }
+        finally
+        {
+            _conversationSwitchGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Applies a project/thread/device selection from the persistent tree pane.
+    /// Top-level selections navigate the shell to the corresponding page.
     /// </summary>
     private async Task<IAIProvider> ApplyProjectsSelectionAsync(
         AppShell shell,
@@ -1753,7 +1811,15 @@ public class Application
             AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: created thread {newThreadId} in project {selection.ProjectId}");
 
             chatConsole.AddSystemMessage($"Created new thread: {newThreadId}");
-            aiProvider = await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, selection.ProjectId, newThreadId, newStateFilePath);
+            aiProvider = await SwitchToLocalThreadAsync(
+                chatConsole,
+                context,
+                aiProvider,
+                selection.ProjectId,
+                newThreadId,
+                newStateFilePath,
+                selection.ProjectName,
+                "New Chat");
             AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, new thread opened");
             return aiProvider;
         }
@@ -1766,7 +1832,15 @@ public class Application
         }
 
         AutomatonDebug.Log($"[TREE] ApplyProjectsSelectionAsync: switching to local thread {selection.ThreadId}");
-        aiProvider = await SwitchToLocalThreadAsync(chatConsole, context, aiProvider, selection.ProjectId, selection.ThreadId, selection.StateFilePath);
+        aiProvider = await SwitchToLocalThreadAsync(
+            chatConsole,
+            context,
+            aiProvider,
+            selection.ProjectId,
+            selection.ThreadId,
+            selection.StateFilePath,
+            selection.ProjectName,
+            selection.ThreadName);
         AutomatonDebug.Log("[TREE] ApplyProjectsSelectionAsync: exit, local thread switched");
         return aiProvider;
     }
@@ -1781,7 +1855,9 @@ public class Application
         IAIProvider aiProvider,
         string projectId,
         string threadId,
-        string stateFilePath)
+        string stateFilePath,
+        string? projectName = null,
+        string? threadName = null)
     {
         // Leaving any remote conversation mode: the next turns are local again.
         _activeRemoteConversation = null;
@@ -1824,9 +1900,9 @@ public class Application
             chatConsole.AddSystemMessage("Starting fresh conversation for this thread.");
         }
 
-        _currentProjectLabel = projectId;
-        _currentThreadLabel = threadId;
-        chatConsole.SetChatHeader(threadId, projectId, _llmConfig.Model, _reasoningEffort);
+        _currentProjectLabel = string.IsNullOrWhiteSpace(projectName) ? projectId : projectName;
+        _currentThreadLabel = string.IsNullOrWhiteSpace(threadName) ? threadId : threadName;
+        chatConsole.SetChatHeader(_currentThreadLabel, _currentProjectLabel, _llmConfig.Model, _reasoningEffort);
 
         // Step 5: Refresh UI indicators
         UpdateContextUsageIndicator(chatConsole, context);
@@ -1949,7 +2025,11 @@ public class Application
             chatConsole.AddSystemMessage($"Starting fresh conversation with {deviceLabel}: {threadName}.");
         }
 
-        _activeRemoteConversation = (remoteDeviceId, stateId, threadName);
+        _activeRemoteConversation = new ActiveRemoteConversation(
+            remoteDeviceId,
+            deviceLabel,
+            stateId,
+            threadName);
 
         _currentProjectLabel = deviceLabel;
         _currentThreadLabel = threadName;
@@ -2002,7 +2082,7 @@ public class Application
         }
         finally
         {
-            _pendingConversationFetches.Remove(key);
+            _pendingConversationFetches.TryRemove(key, out _);
         }
     }
 
@@ -2022,9 +2102,8 @@ public class Application
     }
 
     /// <summary>
-    /// Routes one user turn to the remote conversation: renders the user line and
-    /// streams the peer's assistant reply into the transcript via
-    /// <see cref="IRemoteConversationService.SendMessageWithStreamingAsync"/>.
+    /// Routes one user turn to the selected peer through the existing remote-session
+    /// streaming protocol. This must never fall back to the local conversation engine.
     /// </summary>
     private async Task ProcessRemoteConversationTurnAsync(ChatPage chatConsole, string text)
     {
@@ -2035,23 +2114,31 @@ public class Application
 
         chatConsole.AddUserMessage(text);
 
-        var remoteConversationService = _serviceProvider.GetService<IRemoteConversationService>();
-        if (remoteConversationService == null)
+        var remoteSessions = _remoteSessionService;
+        if (remoteSessions == null)
         {
-            chatConsole.AddErrorMessage("Remote conversation service is not available (it failed to initialize).");
+            chatConsole.AddErrorMessage("Remote session service is not available.");
             return;
         }
 
+        using var remoteCts = new CancellationTokenSource();
+        chatConsole.SetModelCancellation(remoteCts);
         chatConsole.SetAssistantBusy(true, "Remote LLM busy");
         chatConsole.BeginAssistantStream();
 
         try
         {
-            var transcript = await remoteConversationService.SendMessageWithStreamingAsync(
+            var input = RemoteConversationRequestFactory.CreateStreamingSend(
                 remote.StateId,
                 remote.DisplayName,
-                fallbackWorkingDirectory: Environment.CurrentDirectory,
+                Environment.CurrentDirectory,
                 text,
+                SystemPrompt);
+
+            var result = await remoteSessions.QueryStreamingAsync(
+                remote.DeviceId,
+                remote.DeviceName,
+                input,
                 onTextDelta: delta =>
                 {
                     if (!string.IsNullOrEmpty(delta))
@@ -2070,21 +2157,41 @@ public class Application
                     // deltas arrive separately via onTextDelta.
                     switch (streamEvent.Kind?.ToLowerInvariant())
                     {
-                        case "tool_call" when !string.IsNullOrWhiteSpace(streamEvent.ToolName):
+                        case "tool_call":
+                        case "tool_call_started" when !string.IsNullOrWhiteSpace(streamEvent.ToolName):
                             chatConsole.SetTransientStatus($"Tool: {streamEvent.ToolName}");
                             break;
-                        case "tool_result" when !string.IsNullOrWhiteSpace(streamEvent.ToolName):
+                        case "tool_result":
+                        case "tool_call_completed" when !string.IsNullOrWhiteSpace(streamEvent.ToolName):
                             chatConsole.SetTransientStatus($"Tool finished: {streamEvent.ToolName}");
                             break;
-                        case "error" when !string.IsNullOrWhiteSpace(streamEvent.ErrorMessage):
+                        case "error":
+                        case "tool_call_failed" when !string.IsNullOrWhiteSpace(streamEvent.ErrorMessage):
                             chatConsole.SetTransientStatus($"Remote error: {streamEvent.ErrorMessage}");
                             break;
                     }
-                });
+                },
+                recordInSession: false,
+                cancellationToken: remoteCts.Token);
 
+            if (!result.Success)
+            {
+                chatConsole.CommitAssistantStream(null);
+                chatConsole.AddErrorMessage($"Remote conversation failed: {result.Output}");
+                return;
+            }
+
+            var transcript = JsonSerializer.Deserialize<RemoteConversationTranscript>(
+                result.Output,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             var final = transcript?.Messages?.LastOrDefault(m =>
                 string.Equals(m.Role, "assistant", StringComparison.OrdinalIgnoreCase));
             chatConsole.CommitAssistantStream(final?.Content);
+        }
+        catch (OperationCanceledException)
+        {
+            chatConsole.CommitAssistantStream(null);
+            chatConsole.AddSystemMessage("Remote generation cancelled.");
         }
         catch (Exception ex)
         {
@@ -2094,6 +2201,7 @@ public class Application
         }
         finally
         {
+            chatConsole.SetModelCancellation(null);
             chatConsole.SetAssistantBusy(false);
             chatConsole.SetTransientStatus(null);
         }

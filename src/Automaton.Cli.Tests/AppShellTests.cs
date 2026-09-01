@@ -168,6 +168,56 @@ public sealed class AppShellTests : IDisposable
     }
 
     [Fact]
+    public void StatusBar_exposes_interactive_permission_and_automation_cells()
+    {
+        var status = new ShellStatusBar();
+        var permissionRequested = false;
+        var automationRequested = false;
+        status.PermissionToggleRequested += () => permissionRequested = true;
+        status.AutomationToggleRequested += () => automationRequested = true;
+
+        status.SetModes(fullPermission: true, automationEnabled: true);
+        var buttons = status.Subviews.OfType<Button>().ToList();
+        Assert.Contains(buttons, button => (button.Text?.ToString() ?? string.Empty).Contains("FULL"));
+        Assert.Contains(buttons, button => (button.Text?.ToString() ?? string.Empty).Contains("ON"));
+
+        foreach (var button in buttons)
+        {
+            var clickedField = typeof(Button).GetField(
+                "Clicked",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            ((Action?)clickedField?.GetValue(button))?.Invoke();
+        }
+
+        Assert.True(permissionRequested);
+        Assert.True(automationRequested);
+    }
+
+    [Fact]
+    public void Chat_layout_has_no_legacy_controls_queue_or_code_frames()
+    {
+        var shell = CreateInitializedShell();
+
+        Assert.DoesNotContain(
+            AllDescendants(shell.Chat.Root).OfType<FrameView>(),
+            frame => frame.Title?.ToString() is "Controls" or "Queue" or "Code");
+    }
+
+    [Fact]
+    public void ReapplyTheme_uses_the_new_theme_name()
+    {
+        var shell = CreateInitializedShell();
+
+        shell.ReapplyTheme("Light");
+        PumpMainLoop();
+
+        Assert.Equal("Light", CliTheme.Name);
+        Assert.True(CliTheme.IsLight);
+        Assert.Equal(Color.Black, Colors.Base.Normal.Foreground);
+        Assert.Equal(Color.White, Colors.Base.Normal.Background);
+    }
+
+    [Fact]
     public void ContentHost_swaps_pages_and_notifies_lifecycle()
     {
         TuiApplication.Shutdown();
@@ -218,6 +268,14 @@ public sealed class AppShellTests : IDisposable
         PumpMainLoop();
         Assert.Same(shell.Devices, content.Current);
 
+        shell.Navigate("calendar");
+        PumpMainLoop();
+        Assert.Same(shell.Calendar, content.Current);
+
+        shell.Navigate("models");
+        PumpMainLoop();
+        Assert.Same(shell.Models, content.Current);
+
         shell.Navigate("chat");
         PumpMainLoop();
         Assert.Same(shell.Chat, content.Current);
@@ -234,6 +292,38 @@ public sealed class AppShellTests : IDisposable
         PumpMainLoop();
 
         Assert.Same(shell.Inbox, content.Current);
+    }
+
+    [Fact]
+    public void Alt4_and_Alt5_navigate_to_calendar_and_models()
+    {
+        var shell = CreateInitializedShell();
+        var top = TuiApplication.Top;
+        var content = top.Subviews.OfType<ContentHost>().Single();
+
+        top.ProcessKey(new KeyEvent(Key.D4 | Key.AltMask, new KeyModifiers { Alt = true }));
+        PumpMainLoop();
+        Assert.Same(shell.Calendar, content.Current);
+
+        top.ProcessKey(new KeyEvent(Key.D5 | Key.AltMask, new KeyModifiers { Alt = true }));
+        PumpMainLoop();
+        Assert.Same(shell.Models, content.Current);
+    }
+
+    [Fact]
+    public void Workspace_tree_activation_navigates_without_conversation_switch_handler()
+    {
+        var shell = CreateInitializedShell();
+        var content = TuiApplication.Top.Subviews.OfType<ContentHost>().Single();
+        var activation = typeof(AppShell).GetMethod(
+            "OnProjectsTreeActivated",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(activation);
+
+        activation!.Invoke(shell, [new ProjectsTreeSelection { TopLevelAction = "devices" }]);
+        PumpMainLoop();
+
+        Assert.Same(shell.Devices, content.Current);
     }
 
     [Fact]

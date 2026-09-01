@@ -271,16 +271,18 @@ public class ShellTreeModelTests
         Assert.Equal(5, pages.Count);
         Assert.All(pages, p => Assert.True(p.CanOpen));
 
-        // Inbox / Goals / Devices / Settings / Providers map to shell pages.
+        // Inbox / Goals / Calendar / Models / Settings map to workspace pages. Devices has
+        // its own top-level branch in the full tree.
         var actions = pages.Select(p => p.TopLevelAction).ToList();
         Assert.Contains("inbox", actions);
         Assert.Contains("goals", actions);
-        Assert.Contains("devices", actions);
+        Assert.Contains("calendar", actions);
+        Assert.Contains("models", actions);
         Assert.Contains("settings", actions);
-        Assert.Contains("providers", actions);
         Assert.Contains(pages, p => p.TopLevelAction == "inbox");
         Assert.Contains(pages, p => p.TopLevelAction == "goals");
-        Assert.Contains(pages, p => p.TopLevelAction == "devices");
+        Assert.Contains(pages, p => p.TopLevelAction == "calendar");
+        Assert.Contains(pages, p => p.TopLevelAction == "models");
         Assert.Contains(pages, p => p.TopLevelAction == "settings");
     }
 
@@ -292,6 +294,23 @@ public class ShellTreeModelTests
         ShellTreeModel.BuildTopLevelRoot(roots);
 
         Assert.All(Flatten(roots), node => Assert.False(node.ExpandByDefault));
+    }
+
+    [Fact]
+    public void Build_adds_one_desktop_style_devices_branch_with_overview()
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "d1", DeviceName = "Peer" }]);
+
+        var roots = ShellTreeModel.Build(null, topology);
+
+        var devices = Assert.Single(roots, root => root.Key == "group:devices");
+        var overview = Assert.Single(devices.Children, child => child.Key == "page:devices");
+        var peer = Assert.Single(devices.Children, child => child.Key == "device:d1");
+        Assert.Equal("devices", overview.TopLevelAction);
+        Assert.True(overview.CanOpen);
+        Assert.False(peer.CanOpen);
+        Assert.DoesNotContain(roots, root => root.Key is "group:remote-sessions" or "group:discovered-devices");
     }
 
     [Fact]
@@ -311,9 +330,10 @@ public class ShellTreeModelTests
         });
 
         var roots = ShellTreeModel.Build(null, topology, inboxUnreadCount: null, remoteCache: cache);
-        var discovered = Assert.Single(roots.Where(r => r.Key == "group:discovered-devices"));
-        var deviceNode = Assert.Single(discovered.Children.Where(c => c.Key == "device:d1"));
-        var threadNode = Assert.Single(deviceNode.Children.Where(c => c.NodeType == ProjectsTreeNodeType.RemoteThread));
+        var devices = Assert.Single(roots.Where(r => r.Key == "group:devices"));
+        var deviceNode = Assert.Single(devices.Children.Where(c => c.Key == "device:d1"));
+        var projectNode = Assert.Single(deviceNode.Children.Where(c => c.NodeType == ProjectsTreeNodeType.RemoteProject));
+        var threadNode = Assert.Single(projectNode.Children.Where(c => c.NodeType == ProjectsTreeNodeType.RemoteThread));
 
         Assert.Equal("t1", threadNode.RemoteStateId);
         Assert.Equal("Chat One", threadNode.DisplayName);
@@ -336,8 +356,8 @@ public class ShellTreeModelTests
         using var cache = new RemoteTreeCache(null, topology);
         var roots = ShellTreeModel.Build(null, topology, inboxUnreadCount: null, remoteCache: cache);
 
-        var discovered = Assert.Single(roots.Where(r => r.Key == "group:discovered-devices"));
-        var deviceNode = Assert.Single(discovered.Children.Where(c => c.Key == "device:d1"));
+        var devices = Assert.Single(roots.Where(r => r.Key == "group:devices"));
+        var deviceNode = Assert.Single(devices.Children.Where(c => c.Key == "device:d1"));
         Assert.Empty(deviceNode.Children);
     }
 
@@ -366,8 +386,8 @@ public class ShellTreeModelTests
         topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "12345678-1234-4123-8123-123456789abc", DeviceName = "", Platform = "Desktop" }]);
 
         var roots = ShellTreeModel.Build(null, topology);
-        var discovered = Assert.Single(roots.Where(r => r.Key == "group:discovered-devices"));
-        var deviceNode = Assert.Single(discovered.Children.Where(c => c.Key.StartsWith("device:", StringComparison.Ordinal)));
+        var devices = Assert.Single(roots.Where(r => r.Key == "group:devices"));
+        var deviceNode = Assert.Single(devices.Children.Where(c => c.Key.StartsWith("device:", StringComparison.Ordinal)));
 
         Assert.Contains("desktop device", deviceNode.DisplayName);
         Assert.Contains("12345678", deviceNode.DisplayName);
@@ -391,10 +411,64 @@ public class ShellTreeModelTests
         });
 
         var roots = ShellTreeModel.Build(null, topology, null, cache);
-        var discovered = Assert.Single(roots.Where(r => r.Key == "group:discovered-devices"));
-        var deviceNode = Assert.Single(discovered.Children.Where(c => c.Key == "device:d1"));
+        var devices = Assert.Single(roots.Where(r => r.Key == "group:devices"));
+        var deviceNode = Assert.Single(devices.Children.Where(c => c.Key == "device:d1"));
 
-        Assert.Equal(["Alpha chat", "Zulu chat"], deviceNode.Children.Select(c => c.DisplayName).ToList());
+        var projectNode = Assert.Single(deviceNode.Children);
+        Assert.Equal(["Alpha chat", "Zulu chat"], projectNode.Children.Select(c => c.DisplayName).ToList());
+    }
+
+    [Fact]
+    public void Build_groups_remote_threads_under_snapshot_projects_like_desktop()
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "d1", DeviceName = "Peer" }]);
+
+        using var cache = new RemoteTreeCache(null, topology);
+        cache.ApplySnapshotForTest("d1", new RemoteTreeSnapshot
+        {
+            Projects =
+            [
+                new RemoteTreeProjectItem { Id = "p2", Name = "Zulu", Path = "/work/Zulu", ThreadCount = 1 },
+                new RemoteTreeProjectItem { Id = "p1", Name = "Alpha", Path = "/work/Alpha", ThreadCount = 2 },
+            ],
+            Threads =
+            [
+                new RemoteTreeThreadItem { Id = "t2", Name = "Second", ProjectId = "p1", ProjectName = "Alpha", LastModifiedAt = "2026-09-01T11:00:00Z" },
+                new RemoteTreeThreadItem { Id = "t1", Name = "First", ProjectId = "p1", ProjectName = "Alpha", LastModifiedAt = "2026-09-01T12:00:00Z" },
+                new RemoteTreeThreadItem { Id = "t3", Name = "Other", ProjectId = "p2", ProjectName = "Zulu" },
+            ]
+        });
+
+        var roots = ShellTreeModel.Build(null, topology, null, cache);
+        var devices = Assert.Single(roots, root => root.Key == "group:devices");
+        var device = Assert.Single(devices.Children, child => child.Key == "device:d1");
+
+        Assert.Equal(["Alpha", "Zulu"], device.Children.Select(child => child.DisplayName).ToList());
+        Assert.Equal(["First", "Second"], device.Children[0].Children.Select(child => child.DisplayName).ToList());
+        Assert.All(device.Children, project => Assert.Equal(ProjectsTreeNodeType.RemoteProject, project.NodeType));
+        Assert.All(device.Children.SelectMany(project => project.Children), thread => Assert.Equal(ProjectsTreeNodeType.RemoteThread, thread.NodeType));
+    }
+
+    [Fact]
+    public void Build_keeps_remote_projects_that_currently_have_no_threads()
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "d1", DeviceName = "Peer" }]);
+        using var cache = new RemoteTreeCache(null, topology);
+        cache.ApplySnapshotForTest("d1", new RemoteTreeSnapshot
+        {
+            Projects = [new RemoteTreeProjectItem { Id = "p1", Name = "Empty project" }],
+            Threads = []
+        });
+
+        var roots = ShellTreeModel.Build(null, topology, null, cache);
+        var devices = Assert.Single(roots, root => root.Key == "group:devices");
+        var device = Assert.Single(devices.Children, child => child.Key == "device:d1");
+        var project = Assert.Single(device.Children);
+
+        Assert.Equal("Empty project", project.DisplayName);
+        Assert.Empty(project.Children);
     }
 
     private static IEnumerable<ProjectsTreeItem> Flatten(IEnumerable<ProjectsTreeItem> nodes)

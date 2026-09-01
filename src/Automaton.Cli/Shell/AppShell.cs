@@ -57,6 +57,12 @@ internal sealed class AppShell : IDisposable
     /// <summary>Goals page (per-project goals stored via set_goals).</summary>
     public GoalsPage Goals { get; }
 
+    /// <summary>Calendar page (pending tasks and watches).</summary>
+    public CalendarPage Calendar { get; }
+
+    /// <summary>Models page (provider/model overview and active selection).</summary>
+    public ModelsPage Models { get; }
+
     /// <summary>Devices page (discovered/connected peers).</summary>
     public DevicePage Devices { get; }
 
@@ -74,6 +80,8 @@ internal sealed class AppShell : IDisposable
         Chat = new ChatPage();
         Inbox = new InboxPage();
         Goals = new GoalsPage();
+        Calendar = new CalendarPage();
+        Models = new ModelsPage();
         Devices = new DevicePage();
         Settings = new SettingsPage();
         Provider = new ProviderPage();
@@ -85,14 +93,17 @@ internal sealed class AppShell : IDisposable
     /// </summary>
     public void AttachPageServices(
         InboxService inbox,
+        CalendarService calendar,
         DeviceTopologyService topology,
         Core.Services.ConnectionRuntimeStatusService runtimeStatus)
     {
         Inbox.Service = inbox;
+        Calendar.Service = calendar;
         Devices.Topology = topology;
         Devices.RuntimeStatus = runtimeStatus;
         Inbox.Refresh();
         Goals.Refresh();
+        Calendar.Refresh();
         Devices.Refresh();
 
         // The tree's Inbox leaf carries an unread-count badge; attach the service
@@ -303,6 +314,8 @@ internal sealed class AppShell : IDisposable
             Width = Dim.Fill(),
             Height = 1
         };
+        _statusBar.PermissionToggleRequested += () => Chat.HandleShellCommand(ShellCommand.TogglePermissionMode);
+        _statusBar.AutomationToggleRequested += () => Chat.HandleShellCommand(ShellCommand.ToggleAutomationMode);
 
         _contentHost = new ContentHost
         {
@@ -329,6 +342,8 @@ internal sealed class AppShell : IDisposable
         _navigator.Register(Chat);
         _navigator.Register(Inbox);
         _navigator.Register(Goals);
+        _navigator.Register(Calendar);
+        _navigator.Register(Models);
         _navigator.Register(Devices);
         _navigator.Register(Settings);
         _navigator.Register(Provider);
@@ -336,13 +351,20 @@ internal sealed class AppShell : IDisposable
         Chat.InitializeUi();
         _contentHost.Show(_navigator.Navigate("chat"));
 
-        Chat.StatusChanged += status => RunOnUiThread(() => _statusBar?.SetStatus(status));
+        Chat.StatusChanged += status => RunOnUiThread(() =>
+        {
+            _statusBar?.SetStatus(status);
+            _statusBar?.SetModes(Chat.FullPermissionMode, Chat.AutomationEnabled);
+        });
         Chat.FocusTreeRequested += FocusTreePane;
         Settings.CloseRequested += () => Navigate("chat");
         Provider.CloseRequested += () => Navigate("chat");
         Inbox.CloseRequested += () => Navigate("chat");
         Goals.CloseRequested += () => Navigate("chat");
+        Calendar.CloseRequested += () => Navigate("chat");
+        Models.CloseRequested += () => Navigate("chat");
         Devices.CloseRequested += () => Navigate("chat");
+        Models.ConfigureRequested += () => Navigate("providers");
 
         _top.Add(_statusBar, _treePane, _contentHost, _helpDialog);
 
@@ -556,13 +578,15 @@ internal sealed class AppShell : IDisposable
             "  a              toggle automation (start / stop)",
             "  ?              this help",
             "  Ctrl+Q         quit",
-            "  Alt+1..7       open page (1 chat, 2 inbox, 3 goals, 4 devices, 5 settings, 6 providers)",
+            "  Alt+1..7       pages: chat, inbox, goals, calendar, models, devices, settings",
             "  Esc            cancel current model run / dismiss",
             "",
             "Workspace pages:",
             "  Esc            back to chat   r refresh",
             "  Inbox:   m mark read   a archive",
             "  Goals:   c complete   x cancel   d delete   n new goal",
+            "  Calendar:c complete   x cancel",
+            "  Models:  s set active c configure provider",
             "  Devices: c connect to the selected device",
             "",
             "Content pane (existing keys unchanged):",
@@ -615,6 +639,16 @@ internal sealed class AppShell : IDisposable
         if (selection == null)
         {
             AutomatonDebug.LogError("[TREE] OnProjectsTreeActivated: selection is null, discarding");
+            return;
+        }
+
+        // Workspace pages are shell navigation, not conversation switches. Keep
+        // this on the shell path so an active/busy chat or switch gate cannot block
+        // opening Devices -> Overview / Connect (or any other workspace page).
+        if (selection.IsTopLevel && !string.IsNullOrWhiteSpace(selection.TopLevelAction))
+        {
+            Navigate(selection.TopLevelAction);
+            AutomatonDebug.Log($"[TREE] OnProjectsTreeActivated: opened page {selection.TopLevelAction}");
             return;
         }
 
@@ -828,16 +862,17 @@ internal sealed class AppShell : IDisposable
             if (altKey >= Key.D1 && altKey <= Key.D7)
             {
                 args.Handled = true;
-                // Alt+1..7: page shortcuts (chat, inbox, goals, devices, settings, providers).
+                // Alt+1..7: desktop-parity workspace page shortcuts.
                 var pageId = altKey switch
                 {
                     Key.D1 => "chat",
                     Key.D2 => "inbox",
                     Key.D3 => "goals",
-                    Key.D4 => "devices",
-                    Key.D5 => "settings",
-                    Key.D6 => "providers",
-                    _ => "chat",
+                    Key.D4 => "calendar",
+                    Key.D5 => "models",
+                    Key.D6 => "devices",
+                    Key.D7 => "settings",
+                    _ => "chat"
                 };
                 Navigate(pageId);
                 return;
@@ -861,8 +896,13 @@ internal sealed class AppShell : IDisposable
     /// Re-applies the current theme (used after a settings save changed it) and
     /// redraws the whole shell.
     /// </summary>
-    public void ReapplyTheme()
+    public void ReapplyTheme(string? themeName = null)
     {
+        if (themeName != null)
+        {
+            _themeName = themeName;
+        }
+
         RunOnUiThread(() =>
         {
             ApplyTheme();

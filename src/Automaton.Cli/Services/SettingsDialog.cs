@@ -1042,6 +1042,7 @@ internal sealed class SettingsDialog
         }
 
         _deviceNameField!.Text = _workingDeviceIdentity.DeviceName ?? string.Empty;
+        _deviceNameField.ReadOnly = DeviceIdentityService.HasIdentityOverride;
         _deviceIdLabel!.Text = $"Device id: {_workingDeviceIdentity.DeviceId}";
         _devicePlatformLabel!.Text = $"Platform: {_workingDeviceIdentity.Platform}";
         _deviceOverrideNote!.Text = DeviceIdentityService.HasIdentityOverride
@@ -1051,7 +1052,7 @@ internal sealed class SettingsDialog
 
     private void SaveDeviceSettings()
     {
-        if (_workingDeviceIdentity == null || _deviceNameField == null)
+        if (_workingDeviceIdentity == null || _deviceNameField == null || DeviceIdentityService.HasIdentityOverride)
         {
             return;
         }
@@ -1059,8 +1060,7 @@ internal sealed class SettingsDialog
         var newName = _deviceNameField.Text?.ToString()?.Trim();
         if (string.IsNullOrWhiteSpace(newName))
         {
-            // Blank falls back to the current (or platform default) name.
-            return;
+            newName = new DeviceIdentityService().CreateDefault().DeviceName;
         }
 
         _workingDeviceIdentity.DeviceName = newName;

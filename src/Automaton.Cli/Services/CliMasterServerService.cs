@@ -232,7 +232,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
             {
                 var duplicateMessage =
                     $"Duplicate device identity detected for '{helloBody.DeviceName}' ({authenticatedDeviceId}). " +
-                    "Another connected device is already using this deviceId. Reset one device identity in settings/config.db and reconnect.";
+                    "Another connected device is already using this deviceId. Reset one device identity in settings/configcli.db and reconnect.";
 
                 _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Error, duplicateMessage);
                 await SendErrorAsync(socket, duplicateMessage, cancellationToken);

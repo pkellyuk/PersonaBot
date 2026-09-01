@@ -232,7 +232,21 @@ internal abstract class ListPageBase : IShellPage
             : null;
 
     /// <summary>Sets the footer text (used for status messages after an action).</summary>
-    protected void SetFooter(string text) => _footer.Text = text;
+    protected void SetFooter(string text)
+    {
+        var mainLoop = TuiApplication.MainLoop;
+        if (mainLoop == null)
+        {
+            _footer.Text = text;
+            return;
+        }
+
+        mainLoop.Invoke(() =>
+        {
+            _footer.Text = text;
+            _footer.SetNeedsDisplay();
+        });
+    }
 
     protected static string Truncate(string? text, int maxLength)
     {

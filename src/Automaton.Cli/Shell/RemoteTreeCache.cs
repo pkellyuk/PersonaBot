@@ -10,7 +10,16 @@ namespace Automaton.Cli.Shell;
 /// A remote conversation (chat thread) advertised by a connected peer device
 /// via its tree snapshot. Thread id == the conversation state id on the peer.
 /// </summary>
-internal sealed record RemoteThreadInfo(string StateId, string Name, string ProjectId, string ProjectName);
+internal sealed record RemoteProjectInfo(string ProjectId, string Name, string Path, int ThreadCount);
+
+internal sealed record RemoteThreadInfo(
+    string StateId,
+    string Name,
+    string ProjectId,
+    string ProjectName,
+    string ProjectPath,
+    bool AutomationEnabled,
+    string LastModifiedAt);
 
 /// <summary>
 /// CLI-side cache of every connected peer's project/thread tree, fed the same
@@ -32,24 +41,33 @@ internal sealed class RemoteTreeCache : IDisposable
     private readonly object _lock = new();
     private readonly RemoteSessionService? _remoteSessions;
     private readonly DeviceTopologyService? _topology;
+    private readonly Action<string, long>? _sendTreeRequest;
     private readonly string _localDeviceId;
     private readonly Dictionary<string, DeviceTreeState> _byDevice = new(StringComparer.Ordinal);
     private bool _disposed;
 
     private sealed class DeviceTreeState
     {
+        public string? SessionId;
         public long Revision;
         public string? Fingerprint;
+        public List<RemoteProjectInfo> Projects = [];
         public List<RemoteThreadInfo> Threads = [];
     }
 
     /// <summary>Raised (on a socket thread) when the cached tree changed or was pruned.</summary>
     public event Action? Changed;
 
-    public RemoteTreeCache(RemoteSessionService? remoteSessions, DeviceTopologyService? topology)
+    public RemoteTreeCache(
+        RemoteSessionService? remoteSessions,
+        DeviceTopologyService? topology,
+        Action<string, long>? sendTreeRequest = null)
     {
         _remoteSessions = remoteSessions;
         _topology = topology;
+        _sendTreeRequest = sendTreeRequest ?? (remoteSessions == null
+            ? null
+            : (deviceId, revision) => remoteSessions.SendGetTreeRequest(deviceId, revision));
         _localDeviceId = remoteSessions?.LocalDeviceId ?? string.Empty;
 
         if (remoteSessions != null)
@@ -102,6 +120,16 @@ internal sealed class RemoteTreeCache : IDisposable
         }
     }
 
+    public IReadOnlyList<RemoteProjectInfo> GetProjects(string deviceId)
+    {
+        lock (_lock)
+        {
+            return _byDevice.TryGetValue(deviceId, out var state)
+                ? state.Projects.ToList()
+                : [];
+        }
+    }
+
     /// <summary>Finds one advertised thread by state id, or null.</summary>
     public RemoteThreadInfo? GetThread(string deviceId, string stateId)
     {
@@ -123,6 +151,9 @@ internal sealed class RemoteTreeCache : IDisposable
         ApplySnapshot(deviceId, 1, snapshot, updateTrackedRevision: true);
     }
 
+    /// <summary>Test hook: applies a request/response envelope.</summary>
+    internal void ApplyTreeResponseForTest(TreeResponseEnvelope envelope) => OnTreeResponseReceived(this, envelope);
+
     /// <summary>
     /// Sends a <c>get_tree</c> request to every connected non-self device,
     /// carrying the last revision we know so the peer can answer with only the
@@ -131,9 +162,9 @@ internal sealed class RemoteTreeCache : IDisposable
     /// </summary>
     public void PollConnectedDevices()
     {
-        var remoteSessions = _remoteSessions;
         var topology = _topology;
-        if (remoteSessions == null || topology == null)
+        var sendTreeRequest = _sendTreeRequest;
+        if (sendTreeRequest == null || topology == null)
         {
             return;
         }
@@ -151,7 +182,7 @@ internal sealed class RemoteTreeCache : IDisposable
                 revision = state?.Revision ?? 0;
             }
 
-            remoteSessions.SendGetTreeRequest(device.DeviceId, revision);
+            sendTreeRequest(device.DeviceId, revision);
         }
     }
 
@@ -166,6 +197,37 @@ internal sealed class RemoteTreeCache : IDisposable
     {
         if (envelope == null || envelope.Snapshot == null)
         {
+            return;
+        }
+
+        var sessionChanged = false;
+        var cacheMissingAtTrackedRevision = false;
+        lock (_lock)
+        {
+            if (!_byDevice.TryGetValue(envelope.SourceDeviceId, out var state))
+            {
+                state = new DeviceTreeState();
+                _byDevice[envelope.SourceDeviceId] = state;
+            }
+
+            if (!string.IsNullOrWhiteSpace(envelope.SessionId) &&
+                !string.Equals(state.SessionId, envelope.SessionId, StringComparison.Ordinal))
+            {
+                state.SessionId = envelope.SessionId;
+                state.Revision = 0;
+                sessionChanged = true;
+            }
+
+            cacheMissingAtTrackedRevision = state.Threads.Count == 0 && state.Revision > 0;
+        }
+
+        if (envelope.IsEmpty)
+        {
+            if (sessionChanged || cacheMissingAtTrackedRevision)
+            {
+                _sendTreeRequest?.Invoke(envelope.SourceDeviceId, 0);
+            }
+
             return;
         }
 
@@ -222,9 +284,25 @@ internal sealed class RemoteTreeCache : IDisposable
             return;
         }
 
+        var projects = snapshot.Projects
+            .Where(project => !string.IsNullOrWhiteSpace(project.Id))
+            .Select(project => new RemoteProjectInfo(
+                project.Id,
+                project.Name,
+                project.Path,
+                project.ThreadCount))
+            .ToList();
+
         var threads = snapshot.Threads
             .Where(t => !string.IsNullOrWhiteSpace(t.Id))
-            .Select(t => new RemoteThreadInfo(t.Id, string.IsNullOrWhiteSpace(t.Name) ? "Untitled" : t.Name, t.ProjectId, t.ProjectName))
+            .Select(t => new RemoteThreadInfo(
+                t.Id,
+                string.IsNullOrWhiteSpace(t.Name) ? "Untitled" : t.Name,
+                t.ProjectId,
+                t.ProjectName,
+                t.ProjectPath,
+                t.AutomationEnabled,
+                t.LastModifiedAt))
             .ToList();
 
         // Guard against an incomplete snapshot (projects advertise threads but the
@@ -249,13 +327,15 @@ internal sealed class RemoteTreeCache : IDisposable
                 state.Revision = revision;
             }
 
-            var fingerprint = ComputeFingerprint(threads);
-            if (string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal) && state.Threads.Count == threads.Count)
+            var fingerprint = ComputeFingerprint(projects, threads);
+            if (string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal) &&
+                state.Projects.Count == projects.Count && state.Threads.Count == threads.Count)
             {
                 return;
             }
 
             state.Fingerprint = fingerprint;
+            state.Projects = projects;
             state.Threads = threads;
         }
 
@@ -279,10 +359,14 @@ internal sealed class RemoteTreeCache : IDisposable
         }
     }
 
-    private static string ComputeFingerprint(List<RemoteThreadInfo> threads)
+    private static string ComputeFingerprint(List<RemoteProjectInfo> projects, List<RemoteThreadInfo> threads)
     {
-        return string.Join(';', threads
-            .OrderBy(t => t.StateId, StringComparer.Ordinal)
-            .Select(t => $"{t.StateId}|{t.Name}|{t.ProjectId}"));
+        var projectPart = string.Join(';', projects
+            .OrderBy(project => project.ProjectId, StringComparer.Ordinal)
+            .Select(project => $"P:{project.ProjectId}|{project.Name}|{project.Path}|{project.ThreadCount}"));
+        var threadPart = string.Join(';', threads
+            .OrderBy(thread => thread.StateId, StringComparer.Ordinal)
+            .Select(thread => $"T:{thread.StateId}|{thread.Name}|{thread.ProjectId}|{thread.ProjectName}|{thread.ProjectPath}|{thread.AutomationEnabled}|{thread.LastModifiedAt}"));
+        return $"{projectPart}#{threadPart}";
     }
 }

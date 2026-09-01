@@ -9,6 +9,10 @@ class Program
     {
         try
         {
+            // Must happen before Application constructs any service that accesses
+            // ConfigDatabase.Instance. Desktop retains Core's config.db default.
+            CliDatabaseBootstrap.Configure();
+
             Console.InputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 

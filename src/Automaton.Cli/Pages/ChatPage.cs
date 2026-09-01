@@ -22,7 +22,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
 {
     private const int RightPanePercent = 35;
     private const int TranscriptPercent = 100 - RightPanePercent;
-    private const int ControlsFrameHeight = 5;
     private const int InputFrameHeight = 6;
     private const int InputMinVisibleLines = 1;
     private const int InputMaxVisibleLines = 3;
@@ -83,23 +82,13 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private ScrollBarView? _transcriptScrollBar;
     private ComposerView? _inputField;
     private FrameView? _inputFrame;
-    private FrameView? _queueFrame;
-    private View? _queueHost;
-    private Button? _automationButton;
-    private Button? _permissionButton;
-    private FrameView? _controlsFrame;
+    private QueueStrip? _queueStrip;
     private Label? _busyLabel;
     private ProgressBar? _busyIndicator;
-    private Button? _pageUpButton;
-    private Button? _pageDownButton;
-    private Button? _compressionButton;
-    private Button? _settingsButton;
-    private Button? _projectsButton;
     private View? _compactionOverlay;
     private Dialog? _compactionDialog;
     private Label? _compactionDialogLabel;
-    private FrameView? _codeFrame;
-    private TextView? _codeView;
+    private CodePreviewPane? _codePane;
     private View? _widgetHost;
     private Func<Task>? _automationToggleHandler;
     private Func<Task>? _compressionModeToggleHandler;
@@ -139,30 +128,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
         public DateTimeOffset? LastEventAt { get; set; }
     }
 
-    private sealed class BlockingOverlayView : View
-    {
-        public BlockingOverlayView()
-        {
-            CanFocus = true;
-            WantMousePositionReports = true;
-            WantContinuousButtonPressed = true;
-        }
-
-        public override void Redraw(Rect bounds)
-        {
-        }
-
-        public override void PositionCursor()
-        {
-            TuiApplication.Driver?.SetCursorVisibility(CursorVisibility.Invisible);
-        }
-
-        public override bool MouseEvent(MouseEvent mouseEvent)
-        {
-            return true;
-        }
-    }
-
     public string Id => "chat";
 
     public string Title => "Chat";
@@ -171,6 +136,16 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     /// <summary>Raised when the computed status text changes; the shell mirrors it into the status bar.</summary>
     public event Action<string>? StatusChanged;
+
+    public bool FullPermissionMode
+    {
+        get { lock (_lock) { return _fullPermissionMode; } }
+    }
+
+    public bool AutomationEnabled
+    {
+        get { lock (_lock) { return _automationEnabled; } }
+    }
 
     /// <summary>Raised when the user activates the Projects action (button or /projects); the shell focuses the tree.</summary>
     public event Action? FocusTreeRequested;
@@ -281,6 +256,18 @@ internal sealed class ChatPage : IDisposable, IShellPage
         lock (_lock)
         {
             _modelCancellation = modelCancellation;
+        }
+    }
+
+    /// <summary>True while a local or remote assistant turn owns the composer.</summary>
+    public bool AssistantBusy
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _isAssistantBusy;
+            }
         }
     }
 
@@ -661,20 +648,20 @@ internal sealed class ChatPage : IDisposable, IShellPage
     {
         RunOnUiThread(() =>
         {
-            if (_codeFrame == null)
+            if (_codePane == null)
             {
                 return;
             }
 
-            if (_codeFrame.Visible)
+            if (_codePane.Visible)
             {
                 _isCodePreviewDismissed = true;
-                _codeFrame.Visible = false;
+                _codePane.Visible = false;
             }
             else
             {
                 _isCodePreviewDismissed = false;
-                _codeFrame.Visible = ShouldShowCodeUnsafe();
+                _codePane.Visible = ShouldShowCodeUnsafe();
             }
 
             UpdateSidePaneLayoutUnsafe(ShouldShowCodeUnsafe());
@@ -915,35 +902,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
             CanFocus = false
         };
 
-        _permissionButton = new Button(GetPermissionButtonText())
-        {
-            X = 1,
-            Y = 0,
-            Width = 14,
-            ColorScheme = Colors.Base
-        };
-        _permissionButton.Clicked += TogglePermissionMode;
-        _permissionButton.KeyPress += OnNonInputKeyPress;
-
-        _automationButton = new Button(GetAutomationButtonText())
-        {
-            X = Pos.Right(_permissionButton) + 1,
-            Y = 0,
-            Width = 12,
-            ColorScheme = Colors.Base
-        };
-        _automationButton.Clicked += ToggleAutomationMode;
-        _automationButton.KeyPress += OnNonInputKeyPress;
-
-        _controlsFrame = new FrameView("Controls")
-        {
-            X = Pos.Percent(TranscriptPercent),
-            Y = 0,
-            Width = Dim.Fill(),
-            Height = ControlsFrameHeight,
-            ColorScheme = Colors.Base
-        };
-
         _transcriptFrame = new FrameView("Chat")
         {
             X = 0,
@@ -984,7 +942,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         };
         _transcriptFrame.Add(_transcriptScrollBar);
 
-        _codeFrame = new FrameView("Code")
+        _codePane = new CodePreviewPane
         {
             X = Pos.Percent(65),
             Y = 0,
@@ -994,20 +952,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
             Visible = false
         };
 
-        _codeView = new TextView
-        {
-            X = 0,
-            Y = 0,
-            Width = Dim.Fill(),
-            Height = Dim.Fill(),
-            ReadOnly = true,
-            WordWrap = false,
-            ColorScheme = TextAreaScheme,
-            WantMousePositionReports = true,
-            WantContinuousButtonPressed = true
-        };
-        _codeView.KeyPress += OnNonInputKeyPress;
-        _codeFrame.Add(_codeView);
+        _codePane.Content.KeyPress += OnNonInputKeyPress;
 
         _widgetHost = new View
         {
@@ -1020,7 +965,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
             Visible = false
         };
 
-        _queueFrame = new FrameView("Queue")
+        _queueStrip = new QueueStrip
         {
             X = 0,
             Y = Pos.AnchorEnd(InputFrameHeight + QueueFrameHeight),
@@ -1029,17 +974,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
             ColorScheme = Colors.Base,
             Visible = false
         };
-
-        _queueHost = new View
-        {
-            X = 0,
-            Y = 0,
-            Width = Dim.Fill(),
-            Height = Dim.Fill(),
-            ColorScheme = TranscriptScheme,
-            CanFocus = false
-        };
-        _queueFrame.Add(_queueHost);
 
         _inputFrame = new FrameView
         {
@@ -1097,13 +1031,14 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _inputField.KeyPress += OnInputKeyPress;
         _inputField.TextChanged += UpdateInputFieldHeight;
 
-        _compactionOverlay = new BlockingOverlayView
+        _compactionOverlay = new View
         {
             X = 0,
             Y = 0,
             Width = Dim.Fill(),
             Height = Dim.Fill(),
             ColorScheme = Colors.Dialog,
+            CanFocus = true,
             Visible = false
         };
         _compactionOverlay.KeyPress += args => args.Handled = true;
@@ -1127,68 +1062,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
         };
         _compactionDialog.Add(_compactionDialogLabel);
 
-        _pageUpButton = new Button("PgUp")
-        {
-            X = 1,
-            Y = 1,
-            Width = 8,
-            ColorScheme = Colors.Base
-        };
-        _pageUpButton.Clicked += () =>
-        {
-            PageTranscript(-1);
-            FocusInput();
-        };
-        _pageUpButton.KeyPress += OnNonInputKeyPress;
-
-        _compressionButton = new Button(GetCompressionButtonText())
-        {
-            X = Pos.Right(_pageUpButton) + 1,
-            Y = 1,
-            Width = 11,
-            ColorScheme = Colors.Base
-        };
-        _compressionButton.Clicked += ToggleCompressionMode;
-        _compressionButton.KeyPress += OnNonInputKeyPress;
-
-        _pageDownButton = new Button("PgDown")
-        {
-            X = Pos.Right(_compressionButton) + 1,
-            Y = 1,
-            Width = 10,
-            ColorScheme = Colors.Base
-        };
-        _pageDownButton.Clicked += () =>
-        {
-            PageTranscript(1);
-            FocusInput();
-        };
-        _pageDownButton.KeyPress += OnNonInputKeyPress;
-
-        _settingsButton = new Button("Settings")
-        {
-            X = 1,
-            Y = 2,
-            Width = 10,
-            ColorScheme = Colors.Base
-        };
-        _settingsButton.Clicked += OpenSettings;
-        _settingsButton.KeyPress += OnNonInputKeyPress;
-
-        _projectsButton = new Button("Projects")
-        {
-            X = Pos.Right(_settingsButton) + 1,
-            Y = 2,
-            Width = 10,
-            ColorScheme = Colors.Base
-        };
-        _projectsButton.Clicked += OpenProjects;
-        _projectsButton.KeyPress += OnNonInputKeyPress;
-
-        _controlsFrame.Add(_permissionButton, _automationButton, _pageUpButton, _compressionButton, _pageDownButton, _settingsButton, _projectsButton);
         _inputFrame.Add(_busyLabel, _busyIndicator, _inputField);
-        _contentArea.Add(_transcriptFrame, _controlsFrame, _codeFrame, _widgetHost);
-        _root.Add(_contentArea, _queueFrame, _inputFrame, _compactionOverlay);
+        _contentArea.Add(_transcriptFrame, _codePane, _widgetHost);
+        _root.Add(_contentArea, _queueStrip, _inputFrame, _compactionOverlay);
 
         _modelPickerDialog = CreateModelPickerDialog();
         _top.Add(_modelPickerDialog);
@@ -1794,7 +1670,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private void UpdateSidePaneLayoutUnsafe(bool hasCode)
     {
-        if (_transcriptView == null || _widgetHost == null || _codeFrame == null || _inputFrame == null || _queueFrame == null || _controlsFrame == null)
+        if (_transcriptFrame == null || _transcriptView == null || _widgetHost == null || _codePane == null || _inputFrame == null || _queueStrip == null)
         {
             return;
         }
@@ -1802,18 +1678,15 @@ internal sealed class ChatPage : IDisposable, IShellPage
         var hasWidgets = _runtimeWidgets.Count > 0;
         var bottomReservedHeight = GetBottomReservedHeightUnsafe();
         var hasSidePane = hasCode || hasWidgets;
-        var sidePaneTop = Pos.Bottom(_controlsFrame);
+        var sidePaneTop = 0;
 
-        _transcriptView.Width = Dim.Percent(TranscriptPercent);
+        _transcriptFrame.Width = hasSidePane ? Dim.Percent(TranscriptPercent) : Dim.Fill();
+        _transcriptView.Width = Dim.Fill(1);
         _transcriptView.Height = Dim.Fill(bottomReservedHeight);
-        _controlsFrame.X = Pos.Percent(TranscriptPercent);
-        _controlsFrame.Y = 0;
-        _controlsFrame.Width = Dim.Fill();
-        _controlsFrame.Height = ControlsFrameHeight;
-        _codeFrame.Visible = hasCode;
+        _codePane.Visible = hasCode;
         _widgetHost.Visible = hasWidgets;
-        _queueFrame.Visible = _queuedInputs.Count > 0;
-        _queueFrame.Y = Pos.AnchorEnd(bottomReservedHeight);
+        _queueStrip.Visible = _queuedInputs.Count > 0;
+        _queueStrip.Y = Pos.AnchorEnd(bottomReservedHeight);
         _inputFrame.Y = Pos.AnchorEnd(InputFrameHeight);
 
         if (!hasSidePane)
@@ -1828,22 +1701,22 @@ internal sealed class ChatPage : IDisposable, IShellPage
             // Two Dim.Fill() siblings would each claim the full remaining
             // height and overlap, so the code frame takes a percentage and
             // the widget host fills what is left below it.
-            _codeFrame.X = Pos.Percent(TranscriptPercent);
-            _codeFrame.Y = sidePaneTop;
-            _codeFrame.Width = Dim.Fill();
-            _codeFrame.Height = Dim.Percent(CodePaneSplitPercent);
+            _codePane.X = Pos.Percent(TranscriptPercent);
+            _codePane.Y = sidePaneTop;
+            _codePane.Width = Dim.Fill();
+            _codePane.Height = Dim.Percent(CodePaneSplitPercent);
 
             _widgetHost.X = Pos.Percent(TranscriptPercent);
-            _widgetHost.Y = Pos.Bottom(_codeFrame);
+            _widgetHost.Y = Pos.Bottom(_codePane);
             _widgetHost.Width = Dim.Fill();
             _widgetHost.Height = Dim.Fill();
         }
         else if (hasCode)
         {
-            _codeFrame.X = Pos.Percent(TranscriptPercent);
-            _codeFrame.Y = sidePaneTop;
-            _codeFrame.Width = Dim.Fill();
-            _codeFrame.Height = Dim.Fill();
+            _codePane.X = Pos.Percent(TranscriptPercent);
+            _codePane.Y = sidePaneTop;
+            _codePane.Width = Dim.Fill();
+            _codePane.Height = Dim.Fill();
         }
         else
         {
@@ -1858,14 +1731,14 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private void UpdateQueueUiUnsafe(IReadOnlyList<QueuedInputItem> queuedInputs)
     {
-        if (_queueFrame == null || _queueHost == null)
+        if (_queueStrip == null)
         {
             return;
         }
 
-        _queueFrame.Title = queuedInputs.Count == 0 ? "Queue" : $"Queue ({queuedInputs.Count})";
-        _queueFrame.Visible = queuedInputs.Count > 0;
-        _queueHost.RemoveAll();
+        _queueStrip.SetCount(queuedInputs.Count);
+        _queueStrip.Visible = queuedInputs.Count > 0;
+        _queueStrip.Items.RemoveAll();
 
         var visibleItems = queuedInputs.Take(QueueVisibleRows).ToList();
         for (var index = 0; index < visibleItems.Count; index++)
@@ -1902,12 +1775,12 @@ internal sealed class ChatPage : IDisposable, IShellPage
             immediateButton.Clicked += () => MakeQueuedInputImmediate(queuedItem.Id);
             immediateButton.KeyPress += OnNonInputKeyPress;
 
-            _queueHost.Add(label, cancelButton, immediateButton);
+            _queueStrip.Items.Add(label, cancelButton, immediateButton);
         }
 
         if (queuedInputs.Count > QueueVisibleRows)
         {
-            _queueHost.Add(new Label($"... {queuedInputs.Count - QueueVisibleRows} more queued")
+            _queueStrip.Items.Add(new Label($"... {queuedInputs.Count - QueueVisibleRows} more queued")
             {
                 X = 0,
                 Y = QueueVisibleRows,
@@ -2098,7 +1971,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
     {
         RunOnUiThread(() =>
         {
-            if (_transcriptView == null || _codeFrame == null || _codeView == null)
+            if (_transcriptView == null || _codePane == null)
             {
                 return;
             }
@@ -2149,23 +2022,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
             }
             UpdateBusyIndicatorUnsafe();
             UpdateQueueUiUnsafe(queuedInputs);
-            if (_automationButton != null)
-            {
-                _automationButton.Text = GetAutomationButtonText();
-            }
-            if (_compressionButton != null)
-            {
-                _compressionButton.Text = GetCompressionButtonText();
-            }
-            if (_permissionButton != null)
-            {
-                _permissionButton.Text = GetPermissionButtonText();
-            }
-            _codeFrame.Title = string.IsNullOrWhiteSpace(codeBlock?.Language)
-                ? "Code"
-                : $"Code ({codeBlock.Value.Language})";
-            _codeView.Text = codeBlock?.Code ?? string.Empty;
-            _codeView.MoveHome();
+            _codePane.SetContent(codeBlock?.Language, codeBlock?.Code ?? string.Empty);
             UpdateSidePaneLayoutUnsafe(ShouldShowCodeUnsafe());
             UpdateCompactionDialogUnsafe(isCompactionInProgress, compactionStatusText, inputRequestedEnabled);
             _top?.SetNeedsDisplay();

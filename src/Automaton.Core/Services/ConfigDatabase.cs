@@ -6,12 +6,14 @@ namespace Automaton.Core.Services;
 
 /// <summary>
 /// Centralized SQLite database for all Automaton configuration and state.
-/// Single file: %USERPROFILE%\.automaton\config.db
+/// Defaults to %USERPROFILE%\.automaton\config.db. Applications may select a
+/// different filename before the singleton is first accessed.
 /// </summary>
 public sealed class ConfigDatabase : IDisposable
 {
     private static readonly object _lock = new();
     private static ConfigDatabase? _instance;
+    private static string _databaseFileName = "config.db";
     private readonly string _connectionString;
     private bool _disposed;
 
@@ -34,6 +36,43 @@ public sealed class ConfigDatabase : IDisposable
     }
 
     /// <summary>
+    /// Selects the database filename for this process. This must be called before
+    /// <see cref="Instance"/> is first accessed. Only a filename is accepted so all
+    /// Automaton databases remain inside <see cref="AutomatonPaths.HomeDirectory"/>.
+    /// Applications which do not call this method continue to use <c>config.db</c>.
+    /// </summary>
+    public static void ConfigureDatabaseFileName(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            throw new ArgumentException("A database filename is required.", nameof(fileName));
+        }
+
+        if (fileName.Contains('/') || fileName.Contains('\\') ||
+            !string.Equals(fileName, Path.GetFileName(fileName), StringComparison.Ordinal) ||
+            !string.Equals(Path.GetExtension(fileName), ".db", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("The database must be a .db filename without a directory path.", nameof(fileName));
+        }
+
+        lock (_lock)
+        {
+            if (_instance != null)
+            {
+                var requestedPath = Path.Combine(AutomatonPaths.HomeDirectory, fileName);
+                if (string.Equals(_instance.DatabasePath, requestedPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                throw new InvalidOperationException("The configuration database has already been initialized.");
+            }
+
+            _databaseFileName = fileName;
+        }
+    }
+
+    /// <summary>
     /// Gets the database file path.
     /// </summary>
     public string DatabasePath { get; }
@@ -44,7 +83,7 @@ public sealed class ConfigDatabase : IDisposable
         // Ensure directory exists
         Directory.CreateDirectory(AutomatonPaths.HomeDirectory);
 
-        DatabasePath = Path.Combine(AutomatonPaths.HomeDirectory, "config.db");
+        DatabasePath = Path.Combine(AutomatonPaths.HomeDirectory, _databaseFileName);
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = DatabasePath,

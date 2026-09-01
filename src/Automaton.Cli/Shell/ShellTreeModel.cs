@@ -15,6 +15,7 @@ internal enum ProjectsTreeNodeType
     LocalThread,
     NewThread,
     RemoteDevice,
+    RemoteProject,
     RemoteThread,
     Info,
     TopLevel,
@@ -32,7 +33,9 @@ internal sealed class ProjectsTreeItem
         string displayName,
         ProjectsTreeNodeType nodeType,
         string? projectId = null,
+        string? projectName = null,
         string? threadId = null,
+        string? threadName = null,
         string? stateFilePath = null,
         string? remoteDeviceId = null,
         string? remoteDeviceName = null,
@@ -47,7 +50,9 @@ internal sealed class ProjectsTreeItem
         DisplayName = displayName;
         NodeType = nodeType;
         ProjectId = projectId;
+        ProjectName = projectName;
         ThreadId = threadId;
+        ThreadName = threadName;
         StateFilePath = stateFilePath;
         RemoteDeviceId = remoteDeviceId;
         RemoteDeviceName = remoteDeviceName;
@@ -63,7 +68,9 @@ internal sealed class ProjectsTreeItem
     public string DisplayName { get; }
     public ProjectsTreeNodeType NodeType { get; }
     public string? ProjectId { get; }
+    public string? ProjectName { get; }
     public string? ThreadId { get; }
+    public string? ThreadName { get; }
     public string? StateFilePath { get; }
     public string? RemoteDeviceId { get; }
     public string? RemoteDeviceName { get; }
@@ -89,7 +96,9 @@ internal sealed class ProjectsTreeItem
 internal sealed record ProjectsTreeSelection
 {
     public string? ProjectId { get; init; }
+    public string? ProjectName { get; init; }
     public string? ThreadId { get; init; }
+    public string? ThreadName { get; init; }
     public string? StateFilePath { get; init; }
     public string? RemoteDeviceId { get; init; }
     public string? RemoteDeviceName { get; init; }
@@ -121,8 +130,7 @@ internal static class ShellTreeModel
         {
             BuildTopLevelRoot(roots, inboxUnreadCount);
             BuildProjectsRoot(roots);
-            BuildRemoteSessionsRoot(roots, remoteSessions, topology, remoteCache);
-            BuildDiscoveredDevicesRoot(roots, remoteSessions, topology, remoteCache);
+            BuildDevicesRoot(roots, remoteSessions, topology, remoteCache);
         }
         catch (Exception ex)
         {
@@ -222,7 +230,9 @@ internal static class ShellTreeModel
             ProjectsTreeNodeType.LocalThread => new ProjectsTreeSelection
             {
                 ProjectId = node.ProjectId,
+                ProjectName = node.ProjectName,
                 ThreadId = node.ThreadId,
+                ThreadName = node.ThreadName,
                 StateFilePath = node.StateFilePath,
             },
             ProjectsTreeNodeType.RemoteDevice => new ProjectsTreeSelection
@@ -246,7 +256,7 @@ internal static class ShellTreeModel
     }
 
     /// <summary>
-    /// Adds the workspace navigation leaves (Inbox, Goals, Devices, Settings).
+    /// Adds the workspace navigation leaves (Inbox, Goals, Calendar, Models, Settings).
     /// Opening one activates the matching shell page (Phase 3). Always present,
     /// independent of projects/devices. The Inbox leaf carries an unread-count
     /// badge (e.g. "Inbox (3)") when <paramref name="inboxUnreadCount"/> &gt; 0.
@@ -274,11 +284,18 @@ internal static class ShellTreeModel
             topLevelAction: "goals"));
 
         workspace.Children.Add(new ProjectsTreeItem(
-            key: "page:devices",
-            displayName: "Devices",
+            key: "page:calendar",
+            displayName: "Calendar",
             nodeType: ProjectsTreeNodeType.TopLevel,
             canOpen: true,
-            topLevelAction: "devices"));
+            topLevelAction: "calendar"));
+
+        workspace.Children.Add(new ProjectsTreeItem(
+            key: "page:models",
+            displayName: "Models",
+            nodeType: ProjectsTreeNodeType.TopLevel,
+            canOpen: true,
+            topLevelAction: "models"));
 
         workspace.Children.Add(new ProjectsTreeItem(
             key: "page:settings",
@@ -286,13 +303,6 @@ internal static class ShellTreeModel
             nodeType: ProjectsTreeNodeType.TopLevel,
             canOpen: true,
             topLevelAction: "settings"));
-
-        workspace.Children.Add(new ProjectsTreeItem(
-            key: "page:providers",
-            displayName: "Providers",
-            nodeType: ProjectsTreeNodeType.TopLevel,
-            canOpen: true,
-            topLevelAction: "providers"));
 
         roots.Insert(0, workspace);
     }
@@ -312,7 +322,9 @@ internal static class ShellTreeModel
             nodeType: ProjectsTreeNodeType.Group);
         roots.Add(projectsRoot);
 
-        foreach (var row in projectRows)
+        foreach (var row in projectRows
+            .OrderBy(row => row["Name"] as string ?? row["Path"] as string ?? row["Id"] as string,
+                StringComparer.OrdinalIgnoreCase))
         {
             var projectId = row["Id"] as string;
             var projectName = row["Name"] as string;
@@ -328,20 +340,23 @@ internal static class ShellTreeModel
             var displayName = !string.IsNullOrWhiteSpace(projectName)
                 ? projectName
                 : (!string.IsNullOrWhiteSpace(projectPath)
-                    ? Path.GetFileName(projectPath) ?? projectId[..8]
-                    : projectId[..8]);
+                    ? Path.GetFileName(projectPath) ?? projectId[..Math.Min(8, projectId.Length)]
+                    : projectId[..Math.Min(8, projectId.Length)]);
 
             var projectNode = new ProjectsTreeItem(
                 key: $"project:{projectId}",
                 displayName: displayName,
                 nodeType: ProjectsTreeNodeType.Project,
-                projectId: projectId);
+                projectId: projectId,
+                projectName: displayName);
             projectsRoot.Children.Add(projectNode);
 
             var threadRows = db.GetThreadsForProject(projectId);
             if (threadRows.Count > 0)
             {
-                foreach (var threadRow in threadRows)
+                foreach (var threadRow in threadRows
+                    .OrderBy(threadRow => threadRow["Name"] as string ?? threadRow["Id"] as string,
+                        StringComparer.OrdinalIgnoreCase))
                 {
                     var threadId = threadRow["Id"] as string;
                     if (string.IsNullOrWhiteSpace(threadId))
@@ -357,101 +372,99 @@ internal static class ShellTreeModel
                         displayName: threadName,
                         nodeType: ProjectsTreeNodeType.LocalThread,
                         projectId: projectId,
+                        projectName: displayName,
                         threadId: threadId,
+                        threadName: threadName,
                         stateFilePath: stateFilePath,
                         canOpen: true));
                 }
             }
-            else
+
+            projectNode.Children.Add(new ProjectsTreeItem(
+                key: $"new-thread:{projectId}",
+                displayName: "+ New Chat",
+                nodeType: ProjectsTreeNodeType.NewThread,
+                projectId: projectId,
+                projectName: displayName,
+                canOpen: true,
+                isCreateNewThread: true));
+        }
+    }
+
+    private sealed class DeviceTreeEntry
+    {
+        public required string DeviceId { get; init; }
+        public string DeviceName { get; set; } = string.Empty;
+        public string Platform { get; set; } = string.Empty;
+        public string Status { get; set; } = "offline";
+    }
+
+    /// <summary>
+    /// Builds one desktop-style Devices branch. Topology and 1:1 session records are
+    /// merged by device id; transport/session concepts are not exposed as separate
+    /// top-level groups. The Overview leaf opens the actionable Devices page.
+    /// </summary>
+    private static void BuildDevicesRoot(
+        List<ProjectsTreeItem> roots,
+        RemoteSessionService? remoteSessions,
+        DeviceTopologyService? topology,
+        RemoteTreeCache? remoteCache = null)
+    {
+        var devicesRoot = new ProjectsTreeItem(
+            key: "group:devices",
+            displayName: "Devices",
+            nodeType: ProjectsTreeNodeType.Group);
+        devicesRoot.Children.Add(new ProjectsTreeItem(
+            key: "page:devices",
+            displayName: "Overview / Connect",
+            nodeType: ProjectsTreeNodeType.TopLevel,
+            canOpen: true,
+            topLevelAction: "devices"));
+        roots.Add(devicesRoot);
+
+        var devices = new Dictionary<string, DeviceTreeEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var device in topology?.Devices ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(device.DeviceId))
             {
-                projectNode.Children.Add(new ProjectsTreeItem(
-                    key: $"new-thread:{projectId}",
-                    displayName: "+ New Thread",
-                    nodeType: ProjectsTreeNodeType.NewThread,
-                    projectId: projectId,
-                    canOpen: true,
-                    isCreateNewThread: true));
+                continue;
             }
-        }
-    }
 
-    private static void BuildRemoteSessionsRoot(
-        List<ProjectsTreeItem> roots,
-        RemoteSessionService? remoteSessions,
-        DeviceTopologyService? topology,
-        RemoteTreeCache? remoteCache = null)
-    {
-        if (remoteSessions == null)
+            devices[device.DeviceId] = new DeviceTreeEntry
+            {
+                DeviceId = device.DeviceId,
+                DeviceName = device.DeviceName,
+                Platform = device.Platform,
+                Status = device.Status,
+            };
+        }
+
+        foreach (var session in remoteSessions?.Sessions ?? [])
         {
-            return;
+            if (string.IsNullOrWhiteSpace(session.RemoteDeviceId))
+            {
+                continue;
+            }
+
+            if (!devices.TryGetValue(session.RemoteDeviceId, out var entry))
+            {
+                entry = new DeviceTreeEntry { DeviceId = session.RemoteDeviceId };
+                devices[session.RemoteDeviceId] = entry;
+            }
+
+            if (string.IsNullOrWhiteSpace(entry.DeviceName))
+            {
+                entry.DeviceName = session.RemoteDeviceName;
+            }
+
+            entry.Status = "connected";
         }
 
-        var sessions = remoteSessions.Sessions
-            .OrderBy(session => ResolveDeviceDisplayName(
-                GetDeviceNameFromTopology(topology, session.RemoteDeviceId) ?? session.RemoteDeviceName,
-                session.RemoteDeviceId), StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (sessions.Count == 0)
-        {
-            return;
-        }
-
-        var remoteRoot = new ProjectsTreeItem(
-            key: "group:remote-sessions",
-            displayName: "Remote Sessions",
-            nodeType: ProjectsTreeNodeType.Group);
-        roots.Add(remoteRoot);
-
-        foreach (var session in sessions)
-        {
-            var topologyName = GetDeviceNameFromTopology(topology, session.RemoteDeviceId);
-            var displayName = ResolveDeviceDisplayName(
-                topologyName ?? session.RemoteDeviceName,
-                session.RemoteDeviceId);
-
-            var deviceNode = new ProjectsTreeItem(
-                key: $"remote-session:{session.RemoteDeviceId}",
-                displayName: displayName,
-                nodeType: ProjectsTreeNodeType.RemoteDevice,
-                remoteDeviceId: session.RemoteDeviceId,
-                remoteDeviceName: session.RemoteDeviceName,
-                canOpen: true);
-            AddRemoteThreadChildren(deviceNode, session.RemoteDeviceId, displayName, remoteCache);
-            remoteRoot.Children.Add(deviceNode);
-        }
-    }
-
-    private static void BuildDiscoveredDevicesRoot(
-        List<ProjectsTreeItem> roots,
-        RemoteSessionService? remoteSessions,
-        DeviceTopologyService? topology,
-        RemoteTreeCache? remoteCache = null)
-    {
-        if (topology == null)
-        {
-            return;
-        }
-
-        var connectedDeviceIds = remoteSessions?.Sessions
-            .Select(session => session.RemoteDeviceId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        var discoveredDevices = topology.Devices
-            .Where(device => !connectedDeviceIds.Contains(device.DeviceId))
-            .ToList();
-
-        if (discoveredDevices.Count == 0)
-        {
-            return;
-        }
-
-        var discoveredRoot = new ProjectsTreeItem(
-            key: "group:discovered-devices",
-            displayName: "Discovered Devices",
-            nodeType: ProjectsTreeNodeType.Group);
-        roots.Add(discoveredRoot);
-
-        foreach (var device in discoveredDevices)
+        var localDeviceId = remoteSessions?.LocalDeviceId;
+        foreach (var device in devices.Values
+            .Where(device => !string.Equals(device.DeviceId, localDeviceId, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(device => ResolveDeviceDisplayName(device.DeviceName, device.DeviceId, device.Platform),
+                StringComparer.OrdinalIgnoreCase))
         {
             var status = device.Status?.ToLowerInvariant() switch
             {
@@ -467,16 +480,16 @@ internal static class ShellTreeModel
                 displayName: $"{statusIndicator} {deviceName} ({status})",
                 nodeType: ProjectsTreeNodeType.RemoteDevice,
                 remoteDeviceId: device.DeviceId,
-                remoteDeviceName: device.DeviceName,
-                canOpen: true);
+                remoteDeviceName: deviceName);
             AddRemoteThreadChildren(deviceNode, device.DeviceId, deviceName, remoteCache);
-            discoveredRoot.Children.Add(deviceNode);
+            devicesRoot.Children.Add(deviceNode);
         }
     }
 
     /// <summary>
-    /// Adds the peer's advertised chat threads (from the <see cref="RemoteTreeCache"/>)
-    /// as openable children of a remote device node, so remote chats show in the tree.
+    /// Adds the peer's advertised project/chat hierarchy, matching Desktop's
+    /// device -> project -> chat model. Older snapshots without project records
+    /// are grouped from the project fields carried by each thread.
     /// </summary>
     private static void AddRemoteThreadChildren(
         ProjectsTreeItem deviceNode,
@@ -489,38 +502,84 @@ internal static class ShellTreeModel
             return;
         }
 
-        var threads = remoteCache.GetThreads(deviceId)
-            .OrderBy(thread => thread.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (threads.Count == 0)
+        var threads = remoteCache.GetThreads(deviceId).ToList();
+        var projects = remoteCache.GetProjects(deviceId).ToList();
+        if (threads.Count == 0 && projects.Count == 0)
         {
             return;
         }
 
-        foreach (var thread in threads)
+        if (projects.Count == 0)
         {
-            deviceNode.Children.Add(new ProjectsTreeItem(
-                key: $"remote-thread:{deviceId}:{thread.StateId}",
-                displayName: thread.Name,
-                nodeType: ProjectsTreeNodeType.RemoteThread,
+            projects = threads
+                .GroupBy(thread => string.IsNullOrWhiteSpace(thread.ProjectId) ? "__unassigned__" : thread.ProjectId)
+                .Select(group => new RemoteProjectInfo(
+                    group.Key,
+                    ResolveRemoteProjectName(group.First().ProjectName, group.First().ProjectPath, group.Key),
+                    group.First().ProjectPath,
+                    group.Count()))
+                .ToList();
+        }
+
+        foreach (var project in projects.OrderBy(project =>
+                     ResolveRemoteProjectName(project.Name, project.Path, project.ProjectId),
+                     StringComparer.OrdinalIgnoreCase))
+        {
+            var projectName = ResolveRemoteProjectName(project.Name, project.Path, project.ProjectId);
+            var projectNode = new ProjectsTreeItem(
+                key: $"remote-project:{deviceId}:{project.ProjectId}",
+                displayName: projectName,
+                nodeType: ProjectsTreeNodeType.RemoteProject,
+                projectId: project.ProjectId,
+                projectName: projectName,
                 remoteDeviceId: deviceId,
-                remoteDeviceName: deviceName,
-                remoteStateId: thread.StateId,
-                remoteStateName: thread.Name,
-                canOpen: true));
+                remoteDeviceName: deviceName);
+
+            foreach (var thread in threads
+                         .Where(thread => string.Equals(
+                             string.IsNullOrWhiteSpace(thread.ProjectId) ? "__unassigned__" : thread.ProjectId,
+                             project.ProjectId,
+                             StringComparison.Ordinal))
+                         .OrderByDescending(thread => thread.LastModifiedAt, StringComparer.Ordinal)
+                         .ThenBy(thread => thread.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var label = thread.AutomationEnabled ? $"{thread.Name} [auto]" : thread.Name;
+                projectNode.Children.Add(new ProjectsTreeItem(
+                    key: $"remote-thread:{deviceId}:{thread.StateId}",
+                    displayName: label,
+                    nodeType: ProjectsTreeNodeType.RemoteThread,
+                    projectId: project.ProjectId,
+                    projectName: projectName,
+                    remoteDeviceId: deviceId,
+                    remoteDeviceName: deviceName,
+                    remoteStateId: thread.StateId,
+                    remoteStateName: thread.Name,
+                    canOpen: true));
+            }
+
+            deviceNode.Children.Add(projectNode);
         }
     }
 
-    private static string? GetDeviceNameFromTopology(DeviceTopologyService? topology, string? deviceId)
+    private static string ResolveRemoteProjectName(string? name, string? path, string? projectId)
     {
-        if (topology == null || string.IsNullOrEmpty(deviceId))
+        if (!string.IsNullOrWhiteSpace(name))
         {
-            return null;
+            return name;
         }
 
-        var device = topology.Devices.FirstOrDefault(
-            d => d.DeviceId.Equals(deviceId, StringComparison.OrdinalIgnoreCase));
-        return string.IsNullOrWhiteSpace(device?.DeviceName) ? null : device.DeviceName;
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            var pathName = Path.GetFileName(path.TrimEnd('\\', '/'));
+            if (!string.IsNullOrWhiteSpace(pathName))
+            {
+                return pathName;
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(projectId) || projectId == "__unassigned__"
+            ? "Unassigned"
+            : $"Project {projectId[..Math.Min(8, projectId.Length)]}";
     }
 
     /// <summary>

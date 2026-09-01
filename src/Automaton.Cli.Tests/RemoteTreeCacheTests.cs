@@ -41,6 +41,23 @@ public sealed class RemoteTreeCacheTests
     }
 
     [Fact]
+    public void ApplySnapshot_preserves_remote_project_metadata()
+    {
+        using var cache = new RemoteTreeCache(null, null);
+        cache.ApplySnapshotForTest("d1", new RemoteTreeSnapshot
+        {
+            Projects = [new RemoteTreeProjectItem { Id = "p1", Name = "Source", Path = "D:/dev/Source", ThreadCount = 2 }],
+            Threads = []
+        });
+
+        var project = Assert.Single(cache.GetProjects("d1"));
+        Assert.Equal("p1", project.ProjectId);
+        Assert.Equal("Source", project.Name);
+        Assert.Equal("D:/dev/Source", project.Path);
+        Assert.Equal(2, project.ThreadCount);
+    }
+
+    [Fact]
     public void ApplySnapshot_skips_reapply_when_nothing_changed()
     {
         using var cache = new RemoteTreeCache(null, null);
@@ -96,5 +113,76 @@ public sealed class RemoteTreeCacheTests
         // Disconnecting prunes the stale entry.
         topology.Clear();
         Assert.Empty(cache.GetThreads("d1"));
+    }
+
+    [Fact]
+    public void TreeResponse_new_peer_session_resets_revision_and_requests_full_tree()
+    {
+        var requests = new List<(string DeviceId, long Revision)>();
+        using var cache = new RemoteTreeCache(
+            null,
+            null,
+            (deviceId, revision) => requests.Add((deviceId, revision)));
+
+        cache.ApplyTreeResponseForTest(new TreeResponseEnvelope
+        {
+            SourceDeviceId = "d1",
+            SessionId = "session-a",
+            Revision = 7,
+            Snapshot = SnapshotWith(new RemoteTreeThreadItem { Id = "t1", Name = "Old chat" })
+        });
+
+        cache.ApplyTreeResponseForTest(new TreeResponseEnvelope
+        {
+            SourceDeviceId = "d1",
+            SessionId = "session-b",
+            Revision = 1,
+            IsEmpty = true,
+            Snapshot = new RemoteTreeSnapshot()
+        });
+
+        Assert.Contains(("d1", 0L), requests);
+        Assert.Equal("t1", Assert.Single(cache.GetThreads("d1")).StateId);
+
+        cache.ApplyTreeResponseForTest(new TreeResponseEnvelope
+        {
+            SourceDeviceId = "d1",
+            SessionId = "session-b",
+            Revision = 1,
+            Snapshot = SnapshotWith(new RemoteTreeThreadItem { Id = "t2", Name = "New chat" })
+        });
+
+        Assert.Equal("t2", Assert.Single(cache.GetThreads("d1")).StateId);
+    }
+
+    [Fact]
+    public void TreeResponse_unchanged_same_session_does_not_force_refetch()
+    {
+        var requests = new List<(string DeviceId, long Revision)>();
+        using var cache = new RemoteTreeCache(
+            null,
+            null,
+            (deviceId, revision) => requests.Add((deviceId, revision)));
+
+        cache.ApplyTreeResponseForTest(new TreeResponseEnvelope
+        {
+            SourceDeviceId = "d1",
+            SessionId = "session-a",
+            Revision = 4,
+            Snapshot = SnapshotWith(new RemoteTreeThreadItem { Id = "t1", Name = "Chat" })
+        });
+        requests.Clear();
+
+        cache.ApplyTreeResponseForTest(new TreeResponseEnvelope
+        {
+            SourceDeviceId = "d1",
+            SessionId = "session-a",
+            Revision = 4,
+            IsEmpty = true,
+            Snapshot = new RemoteTreeSnapshot()
+        });
+
+        Assert.Empty(requests);
+        Assert.Single(cache.GetThreads("d1"));
     }
 }

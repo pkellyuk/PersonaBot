@@ -78,11 +78,11 @@ public sealed class TreeActivationTests : IDisposable
     }
 
     /// <summary>
-    /// Full path: pressing Enter on a project node in the real <see cref="TreePane"/>
-    /// must raise <see cref="TreePane.NodeActivated"/> with that project.
+    /// Full path: a real project is a branch rather than an openable selection.
+    /// Pressing Enter must expand it without raising <see cref="TreePane.NodeActivated"/>.
     /// </summary>
     [Fact]
-    public void TreePane_enter_on_project_fires_node_activated()
+    public void TreePane_enter_on_project_expands_branch_without_activation()
     {
         var top = TuiApplication.Top;
         var pane = new TreePane();
@@ -91,7 +91,7 @@ public sealed class TreeActivationTests : IDisposable
 
         var tree = GetPrivateTree(pane);
 
-        var project = new ProjectsTreeItem("proj:1", "My Project", ProjectsTreeNodeType.Project, projectId: "p1", canOpen: true);
+        var project = new ProjectsTreeItem("proj:1", "My Project", ProjectsTreeNodeType.Project, projectId: "p1");
         var thread = new ProjectsTreeItem("thread:1", "Thread 1", ProjectsTreeNodeType.LocalThread, projectId: "p1", threadId: "t1", canOpen: true);
         project.Children.Add(thread);
 
@@ -114,9 +114,8 @@ public sealed class TreeActivationTests : IDisposable
         Pump();
 
         Assert.True(handled, "Enter should be handled by the focused tree");
-        Assert.True(ReferenceEquals(project, objectActivated), "ObjectActivated should fire with the project");
-        Assert.NotNull(nodeActivated);
-        Assert.Equal("p1", nodeActivated!.ProjectId);
-        Assert.False(nodeActivated.IsCreateNewThread);
+        Assert.True(ReferenceEquals(project, objectActivated), "ObjectActivated should fire with the project branch");
+        Assert.Null(nodeActivated);
+        Assert.True(tree.IsExpanded(project), "Enter should expand a project branch");
     }
 }

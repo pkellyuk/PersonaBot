@@ -511,13 +511,14 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["region"] = Property("string", "\"screen\", \"monitor:N\", or two labels of the current view like \"B2:C4\". Defaults to the current view's region.")
+                ["region"] = Property("string", "\"screen\", \"monitor:N\", or two labels of the current view like \"B2:C4\". Defaults to the current view's region."),
+                ["showPointer"] = Property("boolean", "Draw a crosshair where the mouse pointer is. Use after cu_move to check an aim before clicking. Default: false.")
             });
     }
 
     public override string Id => "cu_screenshot";
 
-    public override string Description => "Screenshot without the grid drawn on it. Use when the grid labels are covering the thing you are trying to identify. You cannot click from this view — call cu_grid to get labels back.";
+    public override string Description => "Screenshot without the grid drawn on it. Use when the grid labels are covering the thing you are trying to identify. You cannot click from this view — call cu_grid to get labels back. Set showPointer=true after cu_move to see where the pointer actually landed: cu_move resolves a label to the same point cu_click would use, so a crosshair sitting on your target means the click will hit it. Worth the extra step when a target is small or you have lost track of where a zoom left you; skip it when a marker is plainly on the thing already.";
 
     public override JsonSchema Parameters { get; }
 
@@ -533,7 +534,7 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
             ? null
             : _session.ParseRegion(parameters.Region);
 
-        var (bytes, mediaType, captured) = _session.Screenshot(region);
+        var (bytes, mediaType, captured) = _session.Screenshot(region, parameters.ShowPointer);
 
         // A screenshot deliberately does not become the current view: it has no
         // labels of its own. Saying so matters, because the labels still in play
@@ -550,7 +551,11 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
         return Task.FromResult(new ToolResult
         {
             Title = "Screenshot",
-            Output = $"Unannotated view of {GridOverlayRenderer.DescribePosition(captured, _session.DesktopBounds)}.{Environment.NewLine}{caveat}",
+            Output = $"Unannotated view of {GridOverlayRenderer.DescribePosition(captured, _session.DesktopBounds)}."
+                + (parameters.ShowPointer
+                    ? $"{Environment.NewLine}The red crosshair is where the mouse pointer actually is - that is the point a click would land on."
+                    : string.Empty)
+                + $"{Environment.NewLine}{caveat}",
             Metadata = new Dictionary<string, object>
             {
                 ["region"] = captured.ToString()

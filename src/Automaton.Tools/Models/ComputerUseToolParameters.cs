@@ -54,6 +54,13 @@ public class ComputerUseScreenshotParameters
 {
     [JsonPropertyName("region")]
     public string? Region { get; set; }
+
+    /// <summary>
+    /// Marks where the pointer actually is, for checking an aim before committing
+    /// to it. Off unless asked for.
+    /// </summary>
+    [JsonPropertyName("showPointer")]
+    public bool ShowPointer { get; set; }
 }
 
 public class ComputerUseClickParameters

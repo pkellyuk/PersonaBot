@@ -84,7 +84,8 @@ public sealed class GridOverlayRenderer
         int rows = DefaultRows,
         int columns = DefaultColumns,
         int targetPixels = DefaultTargetPixels,
-        GridImageEncoding encoding = GridImageEncoding.Jpeg)
+        GridImageEncoding encoding = GridImageEncoding.Jpeg,
+        ScreenPoint? pointer = null)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] Render: Entry - region={region}, rows={rows}, columns={columns}, targetPixels={targetPixels}");
 
@@ -158,6 +159,14 @@ public sealed class GridOverlayRenderer
             BuildLabels(view, scale);
             DrawGridLines(graphics, view, scale, imageWidth, imageHeight);
             DrawLabelChips(graphics, view, scale, imageWidth, imageHeight);
+
+            // Off unless a caller asks. The grid descent never does: an arrow in
+            // those images is noise in exactly the picture whose whole job is
+            // "which marker is on the target".
+            if (pointer.HasValue)
+            {
+                DrawPointerMarker(graphics, region, scale, pointer.Value);
+            }
         }
 
         view.ImageBytes = Encode(canvas, encoding);
@@ -348,6 +357,60 @@ public sealed class GridOverlayRenderer
             var y = ToImageY(view, row * view.ScreenPitchY, scale, imageHeight);
             graphics.DrawLine(pen, 0, y, imageWidth, y);
         }
+    }
+
+    /// <summary>
+    /// Draws a crosshair where the mouse pointer actually is.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Deliberately a fixed size in output pixels rather than a scaled one. The
+    /// crop is magnified by the column count at every descent step, so a marker
+    /// sized in screen pixels would be several times larger after two zooms and
+    /// would cover the very thing it is meant to help you judge.
+    /// </para>
+    /// <para>
+    /// The position comes from the OS, not from the label arithmetic, which is
+    /// what makes it worth drawing at all: it is evidence about where the pointer
+    /// really ended up, including any DPI or multi-monitor origin error in the
+    /// chain that put it there. A marker derived from the same maths as the click
+    /// would only ever agree with itself.
+    /// </para>
+    /// </remarks>
+    private static void DrawPointerMarker(Graphics graphics, ScreenRect region, double scale, ScreenPoint pointer)
+    {
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] DrawPointerMarker: Entry - pointer=({pointer.X},{pointer.Y}), region={region}");
+
+        if (pointer.X < region.X || pointer.Y < region.Y ||
+            pointer.X >= region.X + region.Width || pointer.Y >= region.Y + region.Height)
+        {
+            // Outside the captured region, so there is nothing honest to draw. Say
+            // so in the log rather than clamping it to an edge, which would put a
+            // marker somewhere the pointer is not.
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[GridOverlayRenderer] DrawPointerMarker: Exit - pointer is outside this region, nothing drawn");
+            return;
+        }
+
+        var x = (float)((pointer.X - region.X) * scale);
+        var y = (float)((pointer.Y - region.Y) * scale);
+
+        const float arm = 11f;
+        const float gap = 3f;
+
+        // Black underneath, colour on top: the marker has to stay visible over a
+        // white dialog and a dark toolbar alike.
+        using var halo = new Pen(Color.FromArgb(190, 0, 0, 0), 3.4f);
+        using var ink = new Pen(Color.FromArgb(235, 255, 40, 90), 1.6f);
+
+        foreach (var pen in new[] { halo, ink })
+        {
+            graphics.DrawLine(pen, x - arm, y, x - gap, y);
+            graphics.DrawLine(pen, x + gap, y, x + arm, y);
+            graphics.DrawLine(pen, x, y - arm, x, y - gap);
+            graphics.DrawLine(pen, x, y + gap, x, y + arm);
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] DrawPointerMarker: Exit - drawn at image ({x:0.#},{y:0.#})");
     }
 
     private static void DrawLabelChips(Graphics graphics, GridView view, double scale, int imageWidth, int imageHeight)

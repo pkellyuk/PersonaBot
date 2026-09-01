@@ -263,9 +263,15 @@ public sealed class ComputerUseSession : IDisposable
     /// Captures a region with no grid drawn on it, for when the chips are covering
     /// the thing the model is trying to identify.
     /// </summary>
-    public (byte[] Bytes, string MediaType, ScreenRect Region) Screenshot(ScreenRect? region)
+    /// <param name="showPointer">
+    /// Marks where the mouse pointer actually is. Off by default, and never set by
+    /// the grid path: this exists to close the aim loop after <c>cu_move</c>, which
+    /// resolves a label to a point exactly as <c>cu_click</c> does, so what the
+    /// marker confirms is the real click target.
+    /// </param>
+    public (byte[] Bytes, string MediaType, ScreenRect Region) Screenshot(ScreenRect? region, bool showPointer = false)
     {
-        AutomatonDebug.Log($"ComputerUseSession.Screenshot: Entry - region={region?.ToString() ?? "current"}");
+        AutomatonDebug.Log($"ComputerUseSession.Screenshot: Entry - region={region?.ToString() ?? "current"}, showPointer={showPointer}");
 
         EnsureUsable();
 
@@ -277,7 +283,14 @@ public sealed class ComputerUseSession : IDisposable
         // Rendering a 1x1 grid gives the same crop, scaling and encoding path as a
         // normal view; the only difference is that the four labels sit on the corners
         // where they cover nothing interesting.
-        var view = _renderer.Render(bitmap, clamped, 1, 1);
+        ScreenPoint? pointer = null;
+        if (showPointer)
+        {
+            pointer = _input.GetCursorPosition();
+            AutomatonDebug.Log($"ComputerUseSession.Screenshot: pointer is at ({pointer.Value.X},{pointer.Value.Y})");
+        }
+
+        var view = _renderer.Render(bitmap, clamped, 1, 1, pointer: pointer);
         Touch();
 
         PublishView(view, "screenshot");

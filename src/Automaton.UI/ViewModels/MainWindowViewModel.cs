@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -89,16 +90,27 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly MenuItemModel _projectsMenuItem;
     private readonly MenuItemModel _devicesMenuItem;
     private readonly string? _localDeviceId;
-    private readonly Dictionary<string, IReadOnlyList<RemoteThreadTreeItem>> _remoteDeviceThreads = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, IReadOnlyList<RemoteProjectTreeItem>> _remoteDeviceProjects = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _remoteDeviceTreeFingerprints = new(StringComparer.Ordinal);
+    // Concurrent, because these five are written from the protocol thread as tree
+    // responses arrive and read on the UI thread by the pruner and the browsers.
+    // A plain Dictionary crashed the app outright: enumerating Keys to prune stale
+    // devices while a response was writing to it throws "collection was modified",
+    // and that is an unhandled exception on the dispatcher, not a dropped update.
+    // Each entry is a whole value replaced per device, so per-key atomicity is all
+    // this needs.
+    private readonly ConcurrentDictionary<string, IReadOnlyList<RemoteThreadTreeItem>> _remoteDeviceThreads = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, IReadOnlyList<RemoteProjectTreeItem>> _remoteDeviceProjects = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _remoteDeviceTreeFingerprints = new(StringComparer.Ordinal);
     // Tracking for request/response style polling
-    private readonly Dictionary<string, long> _remoteDeviceTreeRevisions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _remoteDeviceTreeRevisions = new(StringComparer.Ordinal);
     // Per-remote-device tree session id last observed. When a remote restarts it
     // sends a new session id; we then drop our revision tracking and request a
     // full snapshot rather than trusting a now-stale revision number.
-    private readonly Dictionary<string, string> _remoteDeviceTreeSessions = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, long> _remoteConversationRevisions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _remoteDeviceTreeSessions = new(StringComparer.Ordinal);
+    // Written from the protocol thread as conversation responses land, read from
+    // the UI thread. Never enumerated, so it could not throw the way the tree
+    // caches did - but concurrent writes to a plain Dictionary corrupt it, which
+    // is the harder failure to recognise of the two.
+    private readonly ConcurrentDictionary<string, long> _remoteConversationRevisions = new(StringComparer.Ordinal);
 
     // Authoritative live busy state for remote conversations, keyed on
     // "deviceId|stateId". Written only when a peer sends an explicit

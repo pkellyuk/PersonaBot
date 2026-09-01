@@ -19,6 +19,15 @@ public partial class MainWindowViewModel
     // REMOTE DEVICE TREE POLLING (Request/Response Protocol)
     // ============================================================================
 
+    /// <summary>
+    /// Drops cached tree state for devices that are no longer connected.
+    /// </summary>
+    /// <remarks>
+    /// Runs on the UI thread while tree responses are still arriving on the
+    /// protocol thread, which is why those caches are concurrent: enumerating a
+    /// plain Dictionary here while a response wrote to it threw "collection was
+    /// modified" straight onto the dispatcher and took the whole app down.
+    /// </remarks>
     private void PruneDisconnectedRemoteCaches()
     {
         if (_deviceTopologyService == null)
@@ -38,27 +47,27 @@ public partial class MainWindowViewModel
 
         foreach (var staleDeviceId in _remoteDeviceProjects.Keys.Where(id => !connectedDeviceIds.Contains(id)).ToList())
         {
-            _remoteDeviceProjects.Remove(staleDeviceId);
+            _remoteDeviceProjects.TryRemove(staleDeviceId, out _);
         }
 
         foreach (var staleDeviceId in _remoteDeviceThreads.Keys.Where(id => !connectedDeviceIds.Contains(id)).ToList())
         {
-            _remoteDeviceThreads.Remove(staleDeviceId);
+            _remoteDeviceThreads.TryRemove(staleDeviceId, out _);
         }
 
         foreach (var staleDeviceId in _remoteDeviceTreeRevisions.Keys.Where(id => !connectedDeviceIds.Contains(id)).ToList())
         {
-            _remoteDeviceTreeRevisions.Remove(staleDeviceId);
+            _remoteDeviceTreeRevisions.TryRemove(staleDeviceId, out _);
         }
 
         foreach (var staleDeviceId in _remoteDeviceTreeSessions.Keys.Where(id => !connectedDeviceIds.Contains(id)).ToList())
         {
-            _remoteDeviceTreeSessions.Remove(staleDeviceId);
+            _remoteDeviceTreeSessions.TryRemove(staleDeviceId, out _);
         }
 
         foreach (var staleDeviceId in _remoteDeviceTreeFingerprints.Keys.Where(id => !connectedDeviceIds.Contains(id)).ToList())
         {
-            _remoteDeviceTreeFingerprints.Remove(staleDeviceId);
+            _remoteDeviceTreeFingerprints.TryRemove(staleDeviceId, out _);
         }
 
         RefreshActiveRemoteProjectBrowser();

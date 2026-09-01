@@ -412,6 +412,18 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private string _appErrorDialogDetails = string.Empty;
 
+    [ObservableProperty]
+    private string _appErrorDialogCountdownText = string.Empty;
+
+    /// <summary>
+    /// How long the application error overlay stays on screen before it
+    /// dismisses itself. Long enough that Operator can walk away, read it later
+    /// and still copy the stack trace out of it.
+    /// </summary>
+    private const int AppErrorDialogCountdownSeconds = 300;
+
+    private CancellationTokenSource? _appErrorDialogCountdownCts;
+
     // Sidebar navigation properties
     [ObservableProperty]
     private bool _isPaneOpen = true;
@@ -1495,6 +1507,14 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void OnAppErrorReported(object? sender, Automaton.UI.Services.AppErrorReport report)
     {
+        AutomatonDebug.Log($"[MainWindowViewModel] Enter {nameof(OnAppErrorReported)} - report={(report == null ? "<null>" : report.Title)}");
+
+        if (report == null)
+        {
+            AutomatonDebug.LogError($"[MainWindowViewModel] Exit {nameof(OnAppErrorReported)} - null report, nothing to show");
+            return;
+        }
+
         Dispatcher.UIThread.Post(() =>
         {
             AppErrorDialogTitle = report.Title;
@@ -1502,15 +1522,105 @@ public partial class MainWindowViewModel : ViewModelBase
             AppErrorDialogDetails = report.Details;
             ShowAppErrorDialog = true;
             StatusText = report.Title;
+            StartAppErrorDialogCountdown();
         });
+
+        AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(OnAppErrorReported)} - overlay queued for '{report.Title}'");
+    }
+
+    /// <summary>
+    /// Restarts the auto-dismiss countdown for the application error overlay.
+    /// A fresh error replaces whatever was on screen, so it also replaces the
+    /// timer rather than inheriting the remainder of the previous one.
+    /// </summary>
+    private void StartAppErrorDialogCountdown()
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] Enter {nameof(StartAppErrorDialogCountdown)} - seconds={AppErrorDialogCountdownSeconds}");
+
+        CancelAppErrorDialogCountdown();
+
+        var cts = new CancellationTokenSource();
+        _appErrorDialogCountdownCts = cts;
+        var token = cts.Token;
+        var remaining = AppErrorDialogCountdownSeconds;
+        AppErrorDialogCountdownText = FormatAppErrorCountdown(remaining);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (remaining > 0 && !token.IsCancellationRequested)
+                {
+                    await Task.Delay(1000, token);
+                    remaining--;
+
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (token.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
+                        AppErrorDialogCountdownText = FormatAppErrorCountdown(remaining);
+
+                        if (remaining <= 0)
+                        {
+                            AutomatonDebug.Log("[MainWindowViewModel] App error overlay countdown expired - auto dismissing");
+                            DismissAppErrorDialog();
+                        }
+                    });
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                AutomatonDebug.Log("[MainWindowViewModel] App error overlay countdown cancelled");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[MainWindowViewModel] App error overlay countdown failed: {ex.Message}");
+            }
+        }, token);
+
+        AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(StartAppErrorDialogCountdown)} - timer running");
+    }
+
+    private void CancelAppErrorDialogCountdown()
+    {
+        var cts = _appErrorDialogCountdownCts;
+        if (cts == null)
+        {
+            return;
+        }
+
+        _appErrorDialogCountdownCts = null;
+        cts.Cancel();
+        cts.Dispose();
+        AutomatonDebug.Log($"[MainWindowViewModel] {nameof(CancelAppErrorDialogCountdown)} - previous countdown stopped");
+    }
+
+    private static string FormatAppErrorCountdown(int secondsRemaining)
+    {
+        if (secondsRemaining <= 0)
+        {
+            return "Closing...";
+        }
+
+        var span = TimeSpan.FromSeconds(secondsRemaining);
+        return $"Closing in {span.Minutes}:{span.Seconds:D2}";
     }
 
     public void DismissAppErrorDialog()
     {
+        AutomatonDebug.Log($"[MainWindowViewModel] Enter {nameof(DismissAppErrorDialog)} - wasVisible={ShowAppErrorDialog}");
+
+        CancelAppErrorDialogCountdown();
         ShowAppErrorDialog = false;
         AppErrorDialogTitle = "Application Error";
         AppErrorDialogMessage = string.Empty;
         AppErrorDialogDetails = string.Empty;
+        AppErrorDialogCountdownText = string.Empty;
+
+        AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(DismissAppErrorDialog)} - overlay hidden");
     }
 
     private void TogglePermissionMode()

@@ -729,13 +729,18 @@
                             </ScrollViewer>
                         </Border>
 
-                        <Grid ColumnDefinitions="*,Auto">
+                        <Grid ColumnDefinitions="*,Auto,Auto">
                             <TextBlock Grid.Column="0"
                                        Text="This is an application error, not a permission request."
                                        VerticalAlignment="Center"
                                        Foreground="{StaticResource TextTertiaryBrush}"
                                        TextWrapping="Wrap"/>
-                            <Button Grid.Column="1"
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding AppErrorDialogCountdownText}"
+                                       VerticalAlignment="Center"
+                                       Margin="10,0,0,0"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <Button Grid.Column="2"
                                     Content="Close"
                                     Background="{StaticResource AccentPrimaryBrush}"
                                     Foreground="White"

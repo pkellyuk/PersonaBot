@@ -1291,10 +1291,8 @@ window.__AUTOMATON_WEBUI__ = true;
     }
 
     var detail = "Running: " + resolved;
-    if (payload.resolvedBaseUrl) detail += "
-Endpoint: " + payload.resolvedBaseUrl;
-    if (reason) detail += "
-Substituted: " + reason;
+    if (payload.resolvedBaseUrl) detail += "\nEndpoint: " + payload.resolvedBaseUrl;
+    if (reason) detail += "\nSubstituted: " + reason;
     modelEl.title = detail;
 
     // Only shout when the two disagree - matching them is the normal case and

@@ -23,6 +23,31 @@ public sealed class RemoteConversationTranscript
     public string? SelectedProviderKey { get; set; }
     public string? SelectedModelId { get; set; }
     public string? ReasoningEffort { get; set; }
+
+    /// <summary>
+    /// The provider that actually serves this conversation on the host, which is
+    /// not always <see cref="SelectedProviderKey"/>: that field is what the client
+    /// asked for, and the host substitutes when the request names a provider it
+    /// does not have. Reporting only the request is how a chat could sit there
+    /// labelled with a model that had never answered a single turn.
+    /// </summary>
+    public string? ResolvedProviderKey { get; set; }
+
+    /// <summary>The model id actually sent to that provider.</summary>
+    public string? ResolvedModelId { get; set; }
+
+    /// <summary>
+    /// The endpoint the turn is sent to. A provider's name says nothing about
+    /// where it points, so the URL is the only thing that distinguishes a local
+    /// server from a public one.
+    /// </summary>
+    public string? ResolvedBaseUrl { get; set; }
+
+    /// <summary>
+    /// Set when the host could not honour the requested provider and chose another.
+    /// Surfaced in the UI rather than only logged.
+    /// </summary>
+    public string? ModelSubstitutionReason { get; set; }
     public bool IsProcessing { get; set; }
     public string? StatusText { get; set; }
     public string? ContextUsage { get; set; }

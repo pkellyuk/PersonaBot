@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -1269,6 +1269,37 @@ window.__AUTOMATON_WEBUI__ = true;
     // Mirrors CanSelectChatModel: unavailable on a read-only chat, and while a
     // turn is running.
     modelEl.disabled = !payload.canSelect;
+
+    // What the host actually ran. The picker alone only ever echoed the request
+    // back, so a chat could name a model that had never answered a turn.
+    var resolved = payload.resolved || "";
+    var reason = payload.substitutionReason || "";
+    var selectedLabel = "";
+    for (var j = 0; j < models.length; j++) {
+      if (models[j].selected) { selectedLabel = models[j].label || ""; break; }
+    }
+
+    if (!resolved) {
+      modelEl.title = selectedLabel;
+      return;
+    }
+
+    var detail = "Running: " + resolved;
+    if (payload.resolvedBaseUrl) detail += "
+Endpoint: " + payload.resolvedBaseUrl;
+    if (reason) detail += "
+Substituted: " + reason;
+    modelEl.title = detail;
+
+    // Only shout when the two disagree - matching them is the normal case and
+    // does not need decorating.
+    var mismatch = reason || (selectedLabel.indexOf(resolved) === -1);
+    if (mismatch && modelEl.selectedIndex >= 0 && document.activeElement !== modelEl) {
+      var opt = modelEl.options[modelEl.selectedIndex];
+      if (opt && opt.textContent.indexOf(" → ") === -1) {
+        opt.textContent = opt.textContent + " → running " + resolved;
+      }
+    }
   }
 
   function isDrawerOpen() {

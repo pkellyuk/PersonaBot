@@ -98,6 +98,23 @@ public class ChatSessionState
     public string? SelectedModelId { get; set; }
 
     /// <summary>
+    /// The provider that actually served this conversation, as reported by whoever
+    /// ran the turn. Not the same thing as <see cref="SelectedProviderKey"/>, which
+    /// is only what this side asked for - the host substitutes when it cannot honour
+    /// the request, and for a long time said nothing about having done so.
+    /// </summary>
+    public string? ResolvedProviderKey { get; set; }
+
+    /// <summary>The model id actually sent to that provider.</summary>
+    public string? ResolvedModelId { get; set; }
+
+    /// <summary>The endpoint the turn was sent to.</summary>
+    public string? ResolvedBaseUrl { get; set; }
+
+    /// <summary>Why the host could not honour the requested provider, when it could not.</summary>
+    public string? ModelSubstitutionReason { get; set; }
+
+    /// <summary>
     /// True when this side's copy of the conversation is behind the host's - set when a turn
     /// is stopped part-way, because the host keeps the partial reply and this copy was last
     /// reconciled before the turn began. While set, saves from here must not rewrite the

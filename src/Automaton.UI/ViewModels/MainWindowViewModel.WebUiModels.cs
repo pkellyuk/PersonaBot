@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
@@ -116,11 +116,24 @@ public partial class MainWindowViewModel
                 })
                 .ToList();
 
+            // The picker lists what can be chosen; these say what is actually
+            // answering. A browser showed only the former, so it repeated the
+            // request back rather than reporting the turn.
+            var session = _currentChatSession;
+            var resolved = session == null || string.IsNullOrWhiteSpace(session.ResolvedModelId)
+                ? null
+                : string.IsNullOrWhiteSpace(session.ResolvedProviderKey)
+                    ? session.ResolvedModelId
+                    : ConversationModelResolver.FormatProviderLabel(session.ResolvedProviderKey!, session.ResolvedModelId!);
+
             return JsonSerializer.Serialize(new
             {
                 @event = "ModelsUpdate",
                 canSelect = CanSelectChatModel,
                 models,
+                resolved,
+                resolvedBaseUrl = session?.ResolvedBaseUrl,
+                substitutionReason = session?.ModelSubstitutionReason,
             });
         }
         catch (Exception ex)

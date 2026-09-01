@@ -1537,7 +1537,17 @@ public partial class MainWindowViewModel
             session.ShowToolCallsEnabled = transcript.ShowToolCallsEnabled;
             session.SelectedProviderKey = string.IsNullOrWhiteSpace(transcript.SelectedProviderKey) ? null : transcript.SelectedProviderKey;
             session.SelectedModelId = string.IsNullOrWhiteSpace(transcript.SelectedModelId) ? null : transcript.SelectedModelId;
+            session.ResolvedProviderKey = string.IsNullOrWhiteSpace(transcript.ResolvedProviderKey) ? null : transcript.ResolvedProviderKey;
+            session.ResolvedModelId = string.IsNullOrWhiteSpace(transcript.ResolvedModelId) ? null : transcript.ResolvedModelId;
+            session.ResolvedBaseUrl = string.IsNullOrWhiteSpace(transcript.ResolvedBaseUrl) ? null : transcript.ResolvedBaseUrl;
+            session.ModelSubstitutionReason = string.IsNullOrWhiteSpace(transcript.ModelSubstitutionReason) ? null : transcript.ModelSubstitutionReason;
             session.ReasoningEffort = ReasoningEffortSettings.Normalize(transcript.ReasoningEffort);
+
+            if (!string.IsNullOrWhiteSpace(session.ResolvedModelId))
+            {
+                AutomatonDebug.Log(
+                    $"[MainWindowViewModel] ApplyRemoteTranscriptToSession: host reports requested={session.SelectedProviderKey ?? "(default)"}:{session.SelectedModelId ?? "(default)"}, resolved={session.ResolvedProviderKey}:{session.ResolvedModelId} at {session.ResolvedBaseUrl ?? "(no base url)"}{(session.ModelSubstitutionReason == null ? string.Empty : $", substituted because {session.ModelSubstitutionReason}")}");
+            }
 
             // Prefer the live busy cache over the transcript's persisted IsProcessing field.
             // The transcript is a snapshot of the conversation state file and its IsProcessing

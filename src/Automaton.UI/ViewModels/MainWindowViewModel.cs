@@ -749,37 +749,15 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private static List<ChatModelOption> BuildChatModelOptions(AppConfig config)
     {
-        var options = new List<ChatModelOption>();
-        var defaultSelection = ResolveDefaultChatModelSelection(config);
-
-        options.Add(new ChatModelOption(
-            null,
-            null,
-            $"Default ({defaultSelection.ProviderKey}: {defaultSelection.ModelId})",
-            true));
-
-        foreach (var provider in config.Providers)
-        {
-            if (!provider.Value.Enabled)
-            {
-                continue;
-            }
-
-            var modelId = ResolveProviderModelId(config, provider.Key, provider.Value);
-            if (string.Equals(provider.Key, defaultSelection.ProviderKey, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(modelId, defaultSelection.ModelId, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            options.Add(new ChatModelOption(
-                provider.Key,
-                modelId,
-                $"{provider.Key}: {modelId}",
-                false));
-        }
-
-        return options;
+        // Shared with the hosts that actually run the turns, so the picker cannot
+        // offer a pair the turn runner would resolve differently.
+        return ConversationModelResolver.BuildModelOptions(config)
+            .Select(option => new ChatModelOption(
+                option.ProviderKey,
+                option.ModelId,
+                option.Label,
+                option.IsDefault))
+            .ToList();
     }
 
 

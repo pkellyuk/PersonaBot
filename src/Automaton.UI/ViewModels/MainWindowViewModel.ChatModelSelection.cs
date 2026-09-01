@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -53,7 +53,19 @@ public partial class MainWindowViewModel
 
     private static ResolvedChatModelSelection ResolveSessionChatModelSelection(AppConfig config, ChatSessionState session, out bool fellBackToDefault)
     {
+        AutomatonDebug.Log($"[MainWindowViewModel] Enter {nameof(ResolveSessionChatModelSelection)} - sessionKey={session?.Key}, selectedProvider='{session?.SelectedProviderKey}', selectedModel='{session?.SelectedModelId}'");
+
         fellBackToDefault = false;
+
+        if (config == null)
+        {
+            throw new ArgumentNullException(nameof(config));
+        }
+
+        if (session == null)
+        {
+            throw new ArgumentNullException(nameof(session));
+        }
 
         if (!string.IsNullOrWhiteSpace(session.SelectedProviderKey)
         && config.Providers.TryGetValue(session.SelectedProviderKey, out var selectedProviderConfig)
@@ -68,20 +80,29 @@ public partial class MainWindowViewModel
             // updated provider config takes effect.
             if (!string.IsNullOrWhiteSpace(session.SelectedModelId))
             {
-                var currentProviderModel = ResolveProviderModelId(config, session.SelectedProviderKey, selectedProviderConfig);
+                var currentProviderModel = ConversationModelResolver.ResolveProviderModelId(config, session.SelectedProviderKey, selectedProviderConfig);
                 if (!string.Equals(session.SelectedModelId!.Trim(), currentProviderModel, StringComparison.OrdinalIgnoreCase))
                 {
                     // The provider's model has changed since this override was saved.
                     // Clear the stale override and fall back to the (updated) default.
                     fellBackToDefault = true;
-                    return ResolveDefaultChatModelSelection(config);
+                    var replacement = ResolveDefaultChatModelSelection(config);
+
+                    // This used to happen in silence. It is the single event that changes
+                    // which model answers, and nothing anywhere recorded it - which is why
+                    // a chat could quietly move off the model its label still showed.
+                    AutomatonDebug.LogWarning(
+                        $"[MainWindowViewModel] {nameof(ResolveSessionChatModelSelection)}: DROPPING stale override {session.SelectedProviderKey}:{session.SelectedModelId} for {session.Key} - provider '{session.SelectedProviderKey}' now resolves to '{currentProviderModel}'; falling back to default {replacement.ProviderKey}:{replacement.ModelId}");
+
+                    return replacement;
                 }
             }
 
             var selectedModelId = string.IsNullOrWhiteSpace(session.SelectedModelId)
-            ? ResolveProviderModelId(config, session.SelectedProviderKey, selectedProviderConfig)
+            ? ConversationModelResolver.ResolveProviderModelId(config, session.SelectedProviderKey, selectedProviderConfig)
             : session.SelectedModelId!.Trim();
 
+            AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(ResolveSessionChatModelSelection)} - honouring override {session.SelectedProviderKey}:{selectedModelId}");
             return new ResolvedChatModelSelection(
             session.SelectedProviderKey,
             selectedModelId,
@@ -90,7 +111,16 @@ public partial class MainWindowViewModel
         }
 
         fellBackToDefault = !string.IsNullOrWhiteSpace(session.SelectedProviderKey) || !string.IsNullOrWhiteSpace(session.SelectedModelId);
-        return ResolveDefaultChatModelSelection(config);
+        var fallback = ResolveDefaultChatModelSelection(config);
+
+        if (fellBackToDefault)
+        {
+            AutomatonDebug.LogWarning(
+                $"[MainWindowViewModel] {nameof(ResolveSessionChatModelSelection)}: DROPPING override {session.SelectedProviderKey ?? "(none)"}:{session.SelectedModelId ?? "(none)"} for {session.Key} - that provider is missing or disabled here; falling back to default {fallback.ProviderKey}:{fallback.ModelId}");
+        }
+
+        AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(ResolveSessionChatModelSelection)} - using default {fallback.ProviderKey}:{fallback.ModelId}, fellBackToDefault={fellBackToDefault}");
+        return fallback;
     }
 
 
@@ -98,30 +128,22 @@ public partial class MainWindowViewModel
 
     private static ResolvedChatModelSelection ResolveDefaultChatModelSelection(AppConfig config)
     {
-        if (config.Providers.TryGetValue(config.DefaultProvider, out var defaultProviderConfig) && defaultProviderConfig.Enabled)
+        if (config == null)
         {
-            return new ResolvedChatModelSelection(
-            config.DefaultProvider,
-            ResolveProviderModelId(config, config.DefaultProvider, defaultProviderConfig),
-            defaultProviderConfig,
-            true);
+            throw new ArgumentNullException(nameof(config));
         }
 
-        foreach (var provider in config.Providers)
+        var resolution = ConversationModelResolver.ResolveDefault(config);
+        if (string.Equals(resolution.ProviderKey, ConversationModelResolver.UnknownProviderKey, StringComparison.Ordinal))
         {
-            if (!provider.Value.Enabled)
-            {
-                continue;
-            }
-
-            return new ResolvedChatModelSelection(
-            provider.Key,
-            ResolveProviderModelId(config, provider.Key, provider.Value),
-            provider.Value,
-            true);
+            throw new InvalidOperationException("No enabled LLM providers are configured.");
         }
 
-        throw new InvalidOperationException("No enabled LLM providers are configured.");
+        return new ResolvedChatModelSelection(
+        resolution.ProviderKey,
+        resolution.ModelId,
+        resolution.ProviderConfig,
+        true);
     }
 
 }

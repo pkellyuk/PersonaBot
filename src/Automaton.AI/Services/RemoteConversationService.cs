@@ -491,6 +491,10 @@ public sealed class RemoteConversationService : IRemoteConversationService
             CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
             SelectedProviderKey = state.SelectedProviderKey,
             SelectedModelId = state.SelectedModelId,
+            ResolvedProviderKey = modelSelection.Resolution.ProviderKey,
+            ResolvedModelId = modelSelection.Resolution.ModelId,
+            ResolvedBaseUrl = modelSelection.Resolution.BaseUrl,
+            ModelSubstitutionReason = modelSelection.Resolution.SubstitutionReason,
             ReasoningEffort = state.ReasoningEffort,
             IsProcessing = state.IsProcessing,
             StatusText = state.StatusText,
@@ -634,67 +638,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
     {
         // Live, so a provider that has been deleted or renamed stops being offered
         // rather than lingering in every picker until restart.
-        var config = CurrentConfig;
-        var options = new List<RemoteConversationModelOption>();
-        var defaultSelection = ResolveDefaultModelSelection(config);
-
-        options.Add(new RemoteConversationModelOption
-        {
-            ProviderKey = null,
-            ModelId = null,
-            Label = $"Default ({defaultSelection.ProviderKey}: {defaultSelection.ModelId})",
-            IsDefault = true
-        });
-
-        foreach (var provider in config.Providers)
-        {
-            if (!provider.Value.Enabled)
-            {
-                continue;
-            }
-
-            var modelId = ResolveProviderModelId(config, provider.Key, provider.Value);
-            if (string.Equals(provider.Key, defaultSelection.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(modelId, defaultSelection.ModelId, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            options.Add(new RemoteConversationModelOption
-            {
-                ProviderKey = provider.Key,
-                ModelId = modelId,
-                Label = $"{provider.Key}: {modelId}",
-                IsDefault = false
-            });
-        }
-
-        return options;
-    }
-
-    private (string ProviderKey, string ModelId) ResolveDefaultModelSelection(AppConfig? appConfig = null)
-    {
-        var config = appConfig ?? CurrentConfig;
-
-        var providerKey = string.IsNullOrWhiteSpace(config.DefaultProvider)
-            ? _llmConfig.Provider
-            : config.DefaultProvider;
-
-        if (!string.IsNullOrWhiteSpace(providerKey) &&
-            config.Providers.TryGetValue(providerKey, out var providerConfig) &&
-            providerConfig.Enabled)
-        {
-            return (providerKey, ResolveProviderModelId(config, providerKey, providerConfig));
-        }
-
-        var firstEnabled = config.Providers.FirstOrDefault(provider => provider.Value.Enabled);
-        if (!string.IsNullOrWhiteSpace(firstEnabled.Key))
-        {
-            return (firstEnabled.Key, ResolveProviderModelId(config, firstEnabled.Key, firstEnabled.Value));
-        }
-
-        return (string.IsNullOrWhiteSpace(_llmConfig.Provider) ? "unknown" : _llmConfig.Provider,
-                ResolveProviderModelId(config, "unknown", new ProviderConfig()));
+        return ConversationModelResolver.BuildModelOptions(CurrentConfig);
     }
 
     public void ClearConversation(string stateId)
@@ -989,63 +933,41 @@ public sealed class RemoteConversationService : IRemoteConversationService
 
     private ResolvedConversationModelSelection ResolveModelSelection(ConversationState state)
     {
+        AutomatonDebug.Log($"[RemoteConversationService] Enter {nameof(ResolveModelSelection)} - selectedProviderKey='{state?.SelectedProviderKey}', selectedModelId='{state?.SelectedModelId}'");
+
+        if (state == null)
+        {
+            throw new ArgumentNullException(nameof(state));
+        }
+
         // Loaded once per turn and passed down, so a turn resolves against one
         // consistent view rather than re-reading between decisions.
         var config = CurrentConfig;
 
-        var providerKey = string.IsNullOrWhiteSpace(state.SelectedProviderKey)
-            ? (_llmConfig.Provider ?? config.DefaultProvider)
-            : state.SelectedProviderKey.Trim();
+        // The picker's labels come from this same resolver. That is the point: the
+        // two used to disagree, and the legacy Llm.Provider field quietly won here
+        // while the Settings screen's "Default" tick won there.
+        var resolution = ConversationModelResolver.Resolve(config, state.SelectedProviderKey, state.SelectedModelId);
 
-        AutomatonDebug.Log($"[RemoteConversationService] ResolveModelSelection: state.SelectedProviderKey={state.SelectedProviderKey}, resolved providerKey={providerKey}");
-
-        if (!config.Providers.TryGetValue(providerKey, out var providerConfig) || !providerConfig.Enabled)
+        if (resolution.Substituted)
         {
-            providerKey = string.IsNullOrWhiteSpace(config.DefaultProvider)
-                ? _llmConfig.Provider
-                : config.DefaultProvider;
-
-            if (string.IsNullOrWhiteSpace(providerKey) ||
-                !config.Providers.TryGetValue(providerKey, out providerConfig) ||
-                !providerConfig.Enabled)
-            {
-                providerConfig = config.Providers.First(kvp => kvp.Value.Enabled).Value;
-                providerKey = config.Providers.First(kvp => kvp.Value.Enabled).Key;
-            }
+            AutomatonDebug.LogWarning(
+                $"[RemoteConversationService] {nameof(ResolveModelSelection)}: SUBSTITUTED - {resolution.SubstitutionReason}; running {resolution.ProviderKey}:{resolution.ModelId} at {resolution.BaseUrl ?? "(no base url)"}");
         }
-
-        AutomatonDebug.Log($"[RemoteConversationService] ResolveModelSelection: using provider={providerKey}, MaxContextTokens={providerConfig.MaxContextTokens}");
-
-        var modelId = string.IsNullOrWhiteSpace(state.SelectedModelId)
-            ? ResolveProviderModelId(config, providerKey, providerConfig)
-            : state.SelectedModelId.Trim();
 
         // The chat's own thinking level rides on a copy of the provider config, so a chat
         // that was set to think hard keeps doing so when it is driven from another device.
-        var effectiveConfig = ReasoningEffortSettings.ApplyTo(providerConfig, state.ReasoningEffort);
-        AutomatonDebug.Log($"[RemoteConversationService] ResolveModelSelection: model={modelId}, reasoningEffort={state.ReasoningEffort ?? "(provider default)"}");
+        var effectiveConfig = ReasoningEffortSettings.ApplyTo(resolution.ProviderConfig, state.ReasoningEffort);
+
+        AutomatonDebug.Log(
+            $"[RemoteConversationService] Exit {nameof(ResolveModelSelection)} - {resolution.Describe()}, maxContextTokens={resolution.ProviderConfig.MaxContextTokens}, reasoningEffort={state.ReasoningEffort ?? "(provider default)"}");
 
         return new ResolvedConversationModelSelection(
-            providerKey,
-            modelId,
-            _providerFactory.CreateProvider(providerKey, effectiveConfig),
-            BuildCompressionSettings(effectiveConfig));
-    }
-
-    private string ResolveProviderModelId(AppConfig config, string providerKey, ProviderConfig providerConfig)
-    {
-        if (!string.IsNullOrWhiteSpace(providerConfig.DefaultModel))
-        {
-            return providerConfig.DefaultModel.Trim();
-        }
-
-        if (string.Equals(providerKey, config.DefaultProvider, StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrWhiteSpace(config.Llm.Model))
-        {
-            return config.Llm.Model.Trim();
-        }
-
-        return string.IsNullOrWhiteSpace(_llmConfig.Model) ? "unknown" : _llmConfig.Model;
+            resolution.ProviderKey,
+            resolution.ModelId,
+            _providerFactory.CreateProvider(resolution.ProviderKey, effectiveConfig),
+            BuildCompressionSettings(effectiveConfig),
+            resolution);
     }
 
     private static void NormalizeConversationMessages(List<Message> messages)
@@ -1187,5 +1109,6 @@ public sealed class RemoteConversationService : IRemoteConversationService
         string ProviderKey,
         string ModelId,
         AI.Interfaces.IAIProvider Provider,
-        ConversationCompressionSettings CompressionSettings);
+        ConversationCompressionSettings CompressionSettings,
+        ConversationModelResolution Resolution);
 }

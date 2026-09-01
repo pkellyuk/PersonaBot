@@ -317,17 +317,38 @@ public partial class MainWindowViewModel
                 return;
             }
 
+            // What actually answered wins over what was asked for. Without this the
+            // label is only ever a readback of the request, which is how a chat sat
+            // there reading "llamacpp: qwen3.6" while another provider served it.
+            if (!string.IsNullOrWhiteSpace(session.ResolvedModelId))
+            {
+                var resolved = string.IsNullOrWhiteSpace(session.ResolvedProviderKey)
+                    ? session.ResolvedModelId
+                    : ConversationModelResolver.FormatProviderLabel(session.ResolvedProviderKey!, session.ResolvedModelId!);
+
+                ModelName = string.IsNullOrWhiteSpace(session.ModelSubstitutionReason)
+                    ? $"Model: {resolved}"
+                    : $"Model: {resolved} (substituted)";
+
+                AutomatonDebug.Log($"[MainWindowViewModel] {nameof(UpdateDisplayedModelName)}: showing host-resolved {resolved}{(session.ModelSubstitutionReason == null ? string.Empty : $" - {session.ModelSubstitutionReason}")}");
+                return;
+            }
+
             var effectiveOptions = options ?? AvailableChatModels.ToList();
             var selectedOption = ResolveSelectedChatModelOption(session, effectiveOptions);
             if (selectedOption != null)
             {
-                ModelName = $"Model: {(selectedOption.IsDefault ? selectedOption.Label.Replace("Default (", string.Empty).TrimEnd(')') : selectedOption.ModelId)}";
+                // The default entry keeps its "Default (...)" wrapper. Stripping it
+                // rendered the default identically to a pinned choice of the same
+                // provider, so a chat following the default looked pinned to whatever
+                // the default happened to be when you last looked.
+                ModelName = $"Model: {(selectedOption.IsDefault ? selectedOption.Label : selectedOption.ModelId)}";
                 return;
             }
 
             if (!string.IsNullOrWhiteSpace(session.SelectedModelId))
             {
-                ModelName = $"Model: {session.SelectedModelId}";
+                ModelName = $"Model: {session.SelectedModelId} (requested; not yet confirmed by the host)";
             }
         }
 
@@ -351,12 +372,20 @@ public partial class MainWindowViewModel
                 }
                 else if (session.IsRemoteConversation && !string.IsNullOrWhiteSpace(session.SelectedModelId))
                 {
+                    // The host has not sent its model list yet, so this is the stored
+                    // request and nothing more. Labelled as such: it is not known to
+                    // exist on the host, and presenting it as a live option is how a
+                    // chat offered a model the host had never heard of.
+                    AutomatonDebug.LogWarning(
+                        $"[MainWindowViewModel] {nameof(RefreshChatModelOptions)}: no model list from the host yet for {session.Key}; showing the stored request {session.SelectedProviderKey ?? "(default)"}:{session.SelectedModelId} unconfirmed");
+
                     options.Add(new ChatModelOption(
                         string.IsNullOrWhiteSpace(session.SelectedProviderKey) ? null : session.SelectedProviderKey,
                         session.SelectedModelId,
-                        string.IsNullOrWhiteSpace(session.SelectedProviderKey)
+                        (string.IsNullOrWhiteSpace(session.SelectedProviderKey)
                             ? session.SelectedModelId
-                            : $"{session.SelectedProviderKey}: {session.SelectedModelId}",
+                            : ConversationModelResolver.FormatProviderLabel(session.SelectedProviderKey!, session.SelectedModelId!))
+                        + " (unconfirmed)",
                         string.IsNullOrWhiteSpace(session.SelectedProviderKey)));
                 }
                 else
@@ -387,18 +416,7 @@ public partial class MainWindowViewModel
 
         private static string ResolveProviderModelId(AppConfig config, string providerKey, ProviderConfig providerConfig)
         {
-            if (!string.IsNullOrWhiteSpace(providerConfig.DefaultModel))
-            {
-                return providerConfig.DefaultModel.Trim();
-            }
-
-            if (string.Equals(providerKey, config.DefaultProvider, StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(config.Llm.Model))
-            {
-                return config.Llm.Model.Trim();
-            }
-
-            return "llama2";
+            return ConversationModelResolver.ResolveProviderModelId(config, providerKey, providerConfig);
         }
 
         private async void OnRemoteProjectThreadSelected(object? sender, ProjectThreadSelectionEventArgs e)

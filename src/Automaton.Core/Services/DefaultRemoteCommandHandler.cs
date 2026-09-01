@@ -514,6 +514,7 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
 
         if (jsonOutput)
         {
+            var resolvedModel = TryResolveConversationModel(state);
             var transcript = new RemoteConversationTranscript
             {
                 DisplayName = target.Value.DisplayName,
@@ -530,6 +531,10 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
                 CollapseToolCallsEnabled = state.CollapseToolCallsEnabled,
                 SelectedProviderKey = state.SelectedProviderKey,
                 SelectedModelId = state.SelectedModelId,
+                ResolvedProviderKey = resolvedModel?.ProviderKey,
+                ResolvedModelId = resolvedModel?.ModelId,
+                ResolvedBaseUrl = resolvedModel?.BaseUrl,
+                ModelSubstitutionReason = resolvedModel?.SubstitutionReason,
                 ReasoningEffort = state.ReasoningEffort,
                 IsProcessing = state.IsProcessing,
                 StatusText = state.StatusText,
@@ -594,42 +599,7 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
                 return [];
             }
 
-            var defaultSelection = ResolveDefaultModelSelection(config);
-            var options = new List<RemoteConversationModelOption>
-            {
-                new()
-                {
-                    ProviderKey = null,
-                    ModelId = null,
-                    Label = $"Default ({defaultSelection.ProviderKey}: {defaultSelection.ModelId})",
-                    IsDefault = true
-                }
-            };
-
-            foreach (var provider in config.Providers)
-            {
-                if (!provider.Value.Enabled)
-                {
-                    continue;
-                }
-
-                var modelId = ResolveProviderModelId(config, provider.Key, provider.Value);
-                if (string.Equals(provider.Key, defaultSelection.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(modelId, defaultSelection.ModelId, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                options.Add(new RemoteConversationModelOption
-                {
-                    ProviderKey = provider.Key,
-                    ModelId = modelId,
-                    Label = $"{provider.Key}: {modelId}",
-                    IsDefault = false
-                });
-            }
-
-            return options;
+            return ConversationModelResolver.BuildModelOptions(config);
         }
         catch (Exception ex)
         {
@@ -638,33 +608,28 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
         }
     }
 
-    private static (string ProviderKey, string ModelId) ResolveDefaultModelSelection(AppConfig config)
+    /// <summary>
+    /// Resolves what this device would actually run the conversation on, so a
+    /// transcript fetched over the CLI reports the provider that would answer
+    /// rather than the one that was asked for.
+    /// </summary>
+    private static ConversationModelResolution? TryResolveConversationModel(ConversationState state)
     {
-        if (!string.IsNullOrWhiteSpace(config.DefaultProvider) &&
-            config.Providers.TryGetValue(config.DefaultProvider, out var defaultProviderConfig) &&
-            defaultProviderConfig.Enabled)
+        if (state == null)
         {
-            return (config.DefaultProvider, ResolveProviderModelId(config, config.DefaultProvider, defaultProviderConfig));
+            return null;
         }
 
-        var firstEnabled = config.Providers.First(provider => provider.Value.Enabled);
-        return (firstEnabled.Key, ResolveProviderModelId(config, firstEnabled.Key, firstEnabled.Value));
-    }
-
-    private static string ResolveProviderModelId(AppConfig config, string providerKey, ProviderConfig providerConfig)
-    {
-        if (!string.IsNullOrWhiteSpace(providerConfig.DefaultModel))
+        try
         {
-            return providerConfig.DefaultModel.Trim();
+            var config = new ConfigService().LoadOrCreateConfig();
+            return ConversationModelResolver.Resolve(config, state.SelectedProviderKey, state.SelectedModelId);
         }
-
-        if (string.Equals(providerKey, config.DefaultProvider, StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrWhiteSpace(config.Llm.Model))
+        catch (Exception ex)
         {
-            return config.Llm.Model.Trim();
+            AutomatonDebug.LogWarning($"DefaultRemoteCommandHandler.TryResolveConversationModel: failed to resolve - {ex.Message}");
+            return null;
         }
-
-        return "unknown";
     }
 
     private async Task<RemoteCommandResult> SendConversationMessageAsync(string argument, CancellationToken cancellationToken)

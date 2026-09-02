@@ -226,6 +226,18 @@
     white-space: pre-wrap;
   }
 
+  /* Tool activity reuses the thinking widget: it rolls up and expands the same
+     way, and stays inline in sequence with the text around it rather than
+     collecting at the top. Only the accents differ. */
+  .toolrollup .thinking-head .dot { background: var(--accent); opacity: 0.75; }
+  .toolrollup .thinking-head .label {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .toolrollup .thinking-body {
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.55;
+    color: var(--code-text);
+  }
+
   /* --- Tool call card --------------------------------------------------- */
   .toolcard {
     margin: 10px 0;
@@ -1068,10 +1080,54 @@
   // blocks. Render them as a visible blockquote line (so tool activity still
   // shows in the mirrored transcript) rather than dropping them.
   function renderToolMarkers(s) {
+    _toolStore = [];
     return safeStr(s).replace(/<toolcall>([\s\S]*?)<\/toolcall>/g, function (_, inner) {
-      var line = safeStr(inner).replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
-      return line ? ("\n\n" + line + "\n\n") : "";
+      var text = safeStr(inner).replace(/^\s+|\s+$/g, "");
+      if (!text) return "";
+      // A sentinel rather than the text itself: the marker has to survive
+      // escaping and markdown intact so it can become a real element after
+      // rendering. \u0000 and \u0001 are already spoken for by the inline code
+      // and link stashes.
+      _toolStore.push(text);
+      return "\n\n\u0002" + (_toolStore.length - 1) + "\u0002\n\n";
     }).replace(/^\s+|\s+$/g, "");
+  }
+
+  // Filled by renderToolMarkers, then copied onto the message before it renders
+  // so a later re-render (a streamed delta) can still resolve its sentinels.
+  var _toolStore = [];
+
+  // "[called tool(s): 4]\ncurrent: read -> C:\path\file.cs" collapsed to one
+  // line. The count is what you scan for; the current call says which one it is.
+  function toolRollupSummary(text) {
+    var count = /called tool\(s\):\s*(\d+)/.exec(text);
+    var current = /current:\s*([\s\S]+)$/.exec(text);
+    var label = count
+      ? (count[1] + " tool call" + (count[1] === "1" ? "" : "s"))
+      : "tool call";
+    if (current) {
+      var what = current[1].replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
+      if (what.length > 72) what = what.slice(0, 71) + "\u2026";
+      if (what) label += " \u00B7 " + what;
+    }
+    return label;
+  }
+
+  function renderToolRollupDOM(text) {
+    var wrap = el("div", { class: "thinking toolrollup collapsed" });
+    var head = el("div", { class: "thinking-head" }, [
+      el("span", { class: "dot" }),
+      el("span", { class: "label", text: toolRollupSummary(text) }),
+      el("span", { class: "chev" })
+    ]);
+    head.addEventListener("click", function () {
+      wrap.classList.toggle("collapsed");
+    });
+    var body = el("div", { class: "thinking-body" });
+    body.textContent = text;
+    wrap.appendChild(head);
+    wrap.appendChild(body);
+    return wrap;
   }
 
   // Pulls every <think> block out of a message, not just the first.
@@ -1180,6 +1236,20 @@
         }
       }
       _artifactStore = [];
+
+      // Resolve tool markers. renderToolMarkers isolates each sentinel with
+      // blank lines, so markdown leaves it alone in a paragraph of its own.
+      var toolTexts = m.toolTexts || [];
+      if (toolTexts.length) {
+        var paras = m.mdEl.querySelectorAll("p");
+        for (var pi = paras.length - 1; pi >= 0; pi--) {
+          var hit = /^\u0002(\d+)\u0002$/.exec(paras[pi].textContent || "");
+          if (!hit) continue;
+          var toolText = toolTexts[Number(hit[1])];
+          if (toolText === undefined) continue;
+          paras[pi].parentNode.replaceChild(renderToolRollupDOM(toolText), paras[pi]);
+        }
+      }
     }
     autoscroll();
   }
@@ -1370,6 +1440,9 @@
             if (!content && !(mm.images && mm.images.length)) continue;
             var tm = getOrCreateMessage("t_" + ti, trole);
             if (tm) {
+              // Snapshot now: the next message's renderToolMarkers resets the
+              // shared store, and this message may re-render after that.
+              tm.toolTexts = _toolStore.slice();
               if (content) { appendAssistantText(tm, content); }
               // Images are referenced by URL, not carried in the transcript, so
               // a screenshot is fetched once rather than re-sent per token.

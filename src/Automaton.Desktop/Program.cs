@@ -41,6 +41,9 @@ sealed class Program
             .WithInterFont()
             .LogToTrace();
 
+    // Registered here rather than in App, and before Avalonia starts, so a fault
+    // during startup is still reported. App used to register the same two events
+    // a second time, which produced two crash dialogs for every one fault.
     private static void RegisterGlobalExceptionHandlers()
     {
         AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
@@ -51,13 +54,17 @@ sealed class Program
             }
             else
             {
-                ReportFatalMessage($"Unhandled non-exception object: {eventArgs.ExceptionObject}");
+                ReportMessage($"Unhandled non-exception object: {eventArgs.ExceptionObject}");
             }
         };
 
+        // A task faulted with nobody awaiting it. Worth surfacing - it is how the
+        // remote memory lookup failure showed up - but the process is not dying,
+        // so it is reported rather than treated as fatal.
         TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
         {
-            ReportFatalException("Unobserved task exception", eventArgs.Exception);
+            AppErrorReporter.Report("Unobserved task exception", eventArgs.Exception);
+            ReportMessage($"Unobserved task exception:{Environment.NewLine}{eventArgs.Exception}");
             eventArgs.SetObserved();
         };
     }
@@ -65,22 +72,21 @@ sealed class Program
     private static void ReportFatalException(string title, Exception exception)
     {
         AppErrorReporter.Report(title, exception);
-        ReportFatalMessage($"{title}:{Environment.NewLine}{exception}");
+        ReportMessage($"{title}:{Environment.NewLine}{exception}");
     }
 
-    private static void ReportFatalMessage(string message)
+    private static void ReportMessage(string message)
     {
         Console.Error.WriteLine();
         Console.Error.WriteLine("========================================");
         Console.Error.WriteLine(message);
         Console.Error.WriteLine("========================================");
 
-#if DEBUG
-        if (!Debugger.IsAttached)
-        {
-            Console.Error.WriteLine("Debug build crash captured. Press Enter to close the console...");
-            Console.ReadLine();
-        }
-#endif
+        // Nothing here may block. This runs on whatever thread raised the
+        // exception, and for an unobserved task exception that is the FINALIZER
+        // thread: a Console.ReadLine() waiting on a terminal nobody is watching
+        // stopped finalization process-wide and froze the whole app until a
+        // newline happened to arrive. AppErrorReporter.Report has already raised
+        // the event the UI shows its crash dialog from, and that is not blocking.
     }
 }

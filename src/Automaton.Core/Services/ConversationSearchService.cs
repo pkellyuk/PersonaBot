@@ -1,5 +1,7 @@
-﻿using System.Text.Json;
+﻿using System.Diagnostics;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 using Automaton.Core.Models;
@@ -261,7 +263,7 @@ public sealed class ConversationSearchService : IDisposable
             return;
         }
 
-        lock (_lock)
+        using (EnterLock("IndexConversation"))
         {
             IndexConversationLocked(state, dream: false);
         }
@@ -277,7 +279,7 @@ public sealed class ConversationSearchService : IDisposable
             return;
         }
 
-        lock (_lock)
+        using (EnterLock("IndexDreamConversation"))
         {
             IndexConversationLocked(state, dream: true);
         }
@@ -451,6 +453,58 @@ public sealed class ConversationSearchService : IDisposable
     /// Searches conversation history for matching text. By default searches normal chats only;
     /// pass <paramref name="source"/> to target dream mirrors or both pools.
     /// </summary>
+    // ---- Index lock instrumentation ------------------------------------
+    //
+    // Search and indexing share _lock, so a search cannot begin until any
+    // in-flight index write has finished. This records who waited, for how
+    // long, and how long the holder kept it. It logs ONLY when something is
+    // actually slow, so it adds nothing to ordinary log volume - the last
+    // investigation drowned in 100 lines/second of routine tracing.
+    private const int SlowLockMs = 200;
+
+    private static string DescribeCaller()
+    {
+        var t = Thread.CurrentThread;
+        var kind = t.IsThreadPoolThread ? "pool" : (t.ManagedThreadId == 1 ? "MAIN/UI" : "dedicated");
+        return $"{kind} thread #{t.ManagedThreadId}";
+    }
+
+    private static TimedLock EnterLock(string what) => new(what);
+
+    private readonly struct TimedLock : IDisposable
+    {
+        private readonly string _what;
+        private readonly long _acquired;
+
+        public TimedLock(string what)
+        {
+            _what = what;
+            var start = Stopwatch.GetTimestamp();
+            Monitor.Enter(_lock);
+            _acquired = Stopwatch.GetTimestamp();
+
+            var waited = Ms(start, _acquired);
+            if (waited >= SlowLockMs)
+            {
+                AutomatonDebug.LogWarning(
+                    $"[IndexLock] {what} BLOCKED {waited}ms waiting for the index lock, on {DescribeCaller()}");
+            }
+        }
+
+        public void Dispose()
+        {
+            var held = Ms(_acquired, Stopwatch.GetTimestamp());
+            Monitor.Exit(_lock);
+            if (held >= SlowLockMs)
+            {
+                AutomatonDebug.LogWarning(
+                    $"[IndexLock] {_what} HELD the index lock {held}ms, on {DescribeCaller()}");
+            }
+        }
+
+        private static long Ms(long from, long to) => (to - from) * 1000 / Stopwatch.Frequency;
+    }
+
     public List<ConversationSearchResult> Search(string query, int maxResults = 10, string? projectId = null, SearchSource source = SearchSource.Chats)
     {
         if (string.IsNullOrWhiteSpace(query))
@@ -461,7 +515,7 @@ public sealed class ConversationSearchService : IDisposable
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO,
             $"[ConversationSearchService] Search: query='{query}', max={maxResults}, projectId='{projectId ?? "null"}', source={source}");
 
-        lock (_lock)
+        using (EnterLock("Search"))
         {
             var db = ConfigDatabase.Instance;
             var results = new List<ConversationSearchResult>();
@@ -521,7 +575,7 @@ public sealed class ConversationSearchService : IDisposable
             return [];
         }
 
-        lock (_lock)
+        using (EnterLock("SearchMessages"))
         {
             var db = ConfigDatabase.Instance;
             var hits = new List<ConversationMessageHit>();
@@ -1118,7 +1172,7 @@ public sealed class ConversationSearchService : IDisposable
     /// </summary>
     public void RebuildIndex()
     {
-        lock (_lock)
+        using (EnterLock("RebuildIndex"))
         {
             RebuildIndexLocked();
         }
@@ -1177,7 +1231,7 @@ public sealed class ConversationSearchService : IDisposable
     /// </summary>
     public void RemoveFromIndex(string conversationId)
     {
-        lock (_lock)
+        using (EnterLock("RemoveFromIndex"))
         {
             var db = ConfigDatabase.Instance;
             db.Execute(

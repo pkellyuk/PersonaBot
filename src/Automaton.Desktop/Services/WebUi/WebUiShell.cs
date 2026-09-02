@@ -1070,7 +1070,23 @@ window.__AUTOMATON_WEBUI__ = true;
     if (!activityEl) return;
 
     var busy = !!(lastStatus && lastStatus.isBusy);
+    var wasHidden = activityEl.hidden;
     activityEl.hidden = !busy;
+
+    // Showing the bar takes height away from the transcript. That happens right
+    // after a message is sent, so without re-pinning here the message the
+    // person just sent ends up half-hidden behind the bar - the scroll ran
+    // while the transcript was still the taller size.
+    if (wasHidden !== activityEl.hidden) {
+      requestAnimationFrame(function () {
+        try {
+          if (window.automaton && typeof window.automaton.keepPinned === "function") {
+            window.automaton.keepPinned();
+          }
+        } catch (e) {}
+      });
+    }
+
     if (!busy) return;
 
     document.getElementById("webuiElapsed").textContent =

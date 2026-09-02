@@ -1523,7 +1523,14 @@
   // ---------- Bridge ----------
   window.automaton = {
     applyEvent: applyEvent,
-    reset: reset
+    reset: reset,
+    // A host that changes the transcript's height - the web shell shows an
+    // activity bar above the composer for the duration of a turn - has to say
+    // so, or the view keeps the scroll position it had while the box was
+    // taller and the newest message sits behind the bar. Honours the same
+    // stick-to-bottom rule as everything else, so a reader who has scrolled up
+    // is left where they are.
+    keepPinned: autoscroll
   };
 
   // ---------- Demo ----------

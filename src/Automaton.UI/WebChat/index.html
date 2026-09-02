@@ -1098,6 +1098,14 @@
       img.alt = safeStr(spec.name) || "image";
       img.title = img.alt;
       img.loading = "lazy";
+
+      // An image is the one thing in a message whose height arrives late. The
+      // transcript is scrolled when the message is added, the picture is still
+      // a zero-height box at that point, and it then loads and pushes
+      // everything it was supposed to be at the bottom of out of sight.
+      // autoscroll() honours stickToBottom, so a reader who has scrolled up to
+      // look at something is not yanked back down when an old image loads.
+      img.addEventListener("load", autoscroll);
       img.addEventListener("click", (function (src, alt) {
         return function () { showImage(src, alt); };
       })(spec.src, img.alt));

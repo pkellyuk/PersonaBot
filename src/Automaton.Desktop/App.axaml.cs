@@ -34,7 +34,6 @@ namespace Automaton.Desktop;
 public partial class App : Application
 {
     private IServiceProvider? _serviceProvider;
-    private static bool _exceptionHandlersRegistered;
 
     /// <summary>Remote Director hosts, kept alive for the process lifetime. See StartRemoteDirectorHosts.</summary>
     private static readonly List<Automaton.UI.Services.RemoteDirectorHost> _remoteDirectorHosts = new();
@@ -64,7 +63,6 @@ public partial class App : Application
             _ = _serviceProvider.GetRequiredService<DirectorGoalService>().ReconcileInterruptedAsync();
 
             var mainViewModel = _serviceProvider.GetRequiredService<MainWindowViewModel>();
-            RegisterInAppExceptionHandlers();
 
             var mainWindow = new MainWindow
             {
@@ -646,31 +644,4 @@ public partial class App : Application
         // The validation behavior has been updated in Avalonia 12.
     }
 
-    private static void RegisterInAppExceptionHandlers()
-    {
-        if (_exceptionHandlersRegistered)
-        {
-            return;
-        }
-
-        _exceptionHandlersRegistered = true;
-
-        AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
-        {
-            if (eventArgs.ExceptionObject is Exception exception)
-            {
-                AppErrorReporter.Report("Unhandled App Exception", exception);
-            }
-            else
-            {
-                AppErrorReporter.ReportMessage("Unhandled App Exception", "A non-exception object was thrown.", eventArgs.ExceptionObject?.ToString());
-            }
-        };
-
-        TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
-        {
-            AppErrorReporter.Report("Unobserved Task Exception", eventArgs.Exception);
-            eventArgs.SetObserved();
-        };
-    }
 }

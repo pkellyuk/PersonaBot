@@ -75,12 +75,11 @@ sealed class Program
         Console.Error.WriteLine(message);
         Console.Error.WriteLine("========================================");
 
-#if DEBUG
-        if (!Debugger.IsAttached)
-        {
-            Console.Error.WriteLine("Debug build crash captured. Press Enter to close the console...");
-            Console.ReadLine();
-        }
-#endif
+        // Nothing here may block. This runs on whatever thread raised the
+        // exception, and for an unobserved task exception that is the FINALIZER
+        // thread: a Console.ReadLine() waiting on a terminal nobody is watching
+        // stopped finalization process-wide and froze the whole app until a
+        // newline happened to arrive. AppErrorReporter.Report has already raised
+        // the event the UI shows its crash dialog from, and that is not blocking.
     }
 }

@@ -88,6 +88,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
 
             // Remote scope intentionally ignores the local project filter — projects are
             // local to each device's tree and won't match cross-device.
+            var remoteWatch = System.Diagnostics.Stopwatch.StartNew();
             var response = await rpc.SearchRemoteMemoryAsync(
                 remoteDeviceId,
                 parameters.Query!,
@@ -117,16 +118,34 @@ public class RememberTool : BaseTool<RememberToolParameters>
             totalConversations = response.IndexedConversations;
 
             AutomatonDebug.Log($"RememberTool: Remote search returned {results.Count} results");
+            AutomatonDebug.Log(
+                $"[RememberTiming] remote search to '{remoteDeviceId}' took {remoteWatch.ElapsedMilliseconds}ms, " +
+                $"thread #{System.Threading.Thread.CurrentThread.ManagedThreadId}" +
+                $"{(System.Threading.Thread.CurrentThread.IsThreadPoolThread ? " (pool)" : " (NOT pool)")}");
         }
         else
         {
             // DEBUG: Log the search parameters
             AutomatonDebug.Log($"RememberTool: Search - query='{parameters.Query}', maxResults={maxResults}, projectFilter='{projectFilter ?? "null"}', source={source}");
 
-            // Perform the search with project filter (can be null for workspace-level chat)
+            // Perform the search with project filter (can be null for workspace-level chat).
+            // Timed separately from the counts that follow: the search shares a lock
+            // with the FTS indexer, so a fast query can still wait a long time to
+            // start, and only the split tells the two apart.
+            var searchWatch = System.Diagnostics.Stopwatch.StartNew();
             results = searchService.Search(parameters.Query!, maxResults, projectFilter, source);
+            searchWatch.Stop();
+
+            var countsWatch = System.Diagnostics.Stopwatch.StartNew();
             totalIndexed = searchService.GetTotalMessagesIndexed();
             totalConversations = searchService.GetIndexedCount();
+            countsWatch.Stop();
+
+            AutomatonDebug.Log(
+                $"[RememberTiming] local search took {searchWatch.ElapsedMilliseconds}ms, " +
+                $"index counts took {countsWatch.ElapsedMilliseconds}ms, " +
+                $"thread #{System.Threading.Thread.CurrentThread.ManagedThreadId}" +
+                $"{(System.Threading.Thread.CurrentThread.IsThreadPoolThread ? " (pool)" : " (NOT pool)")}");
         }
         
         // DEBUG: Log the result count

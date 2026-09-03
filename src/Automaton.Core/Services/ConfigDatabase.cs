@@ -262,6 +262,14 @@ public sealed class ConfigDatabase : IDisposable
                 UpdatedAt TEXT NOT NULL
             );
 
+            -- Global search correlates every FTS hit back to this table to honour
+            -- ExcludeFromDream. Without this index that subquery scans the whole
+            -- table once per matched row, reading every State blob each time:
+            -- measured at ~14.5s for a single search against a 472-row database
+            -- whose blobs average 142KB. With it, the planner does an index
+            -- lookup instead - SCAN cs becomes SEARCH cs USING INDEX.
+            CREATE INDEX IF NOT EXISTS idx_conversationstate_sessionid ON ConversationState(SessionId);
+
             CREATE TABLE IF NOT EXISTS ConversationMessages (
                 Id TEXT PRIMARY KEY,
                 StateId TEXT NOT NULL,

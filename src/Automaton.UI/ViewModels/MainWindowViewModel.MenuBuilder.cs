@@ -153,7 +153,7 @@ public partial class MainWindowViewModel
         // most-recently-modified-first order below - that ordering is useful
         // because a project's own threads are what you were just working on.
         foreach (var project in ProjectsViewModel.Projects
-                     .OrderByDescending(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
                      .ToList())
         {
             AutomatonDebug.Log($"[RebuildMenu] Processing project: {project.Name}, Threads.Count={project.Threads.Count}");

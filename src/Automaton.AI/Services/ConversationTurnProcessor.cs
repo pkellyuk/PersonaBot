@@ -17,6 +17,7 @@ public sealed class ConversationTurnProcessor
     private int _toolOrderingRecoveryCount;
     private int _transientRetryCount;
     private int _truncationRecoveryCount;
+    private int _autoContinueCount;
     private int _contextOverflowRecoveryCount;
     private int _streamingLoopAbortCount;
 
@@ -27,6 +28,7 @@ public sealed class ConversationTurnProcessor
     // generation, and a model that burns its whole budget twice running will
     // keep doing so until the budget itself is raised.
     private const int MaxTruncationRecoveries = 2;
+    private const int MaxAutoContinues = 2;
 
     // Each context-overflow recovery runs a full summarization pass, so this is
     // capped tightly. Two failures mean the pinned recent tail alone overflows
@@ -105,6 +107,7 @@ public sealed class ConversationTurnProcessor
         _toolOrderingRecoveryCount = 0;
         _transientRetryCount = 0;
         _truncationRecoveryCount = 0;
+        _autoContinueCount = 0;
         _contextOverflowRecoveryCount = 0;
         _streamingLoopAbortCount = 0;
 
@@ -238,9 +241,14 @@ public sealed class ConversationTurnProcessor
             if (response.Truncated)
             {
                 AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} response truncated at the token limit (maxTokens={_llmConfig.MaxTokens}), textChars={response.Text?.Length ?? 0}, reasoningChars={response.Reasoning?.Length ?? 0}, toolCalls={response.ToolCalls.Count}");
-                hooks.OnTurnIncomplete?.Invoke(
-                    $"The model reached its output token limit ({_llmConfig.MaxTokens} tokens) before finishing this response. " +
-                    "The reply above is cut short — send \"continue\" to carry on, or raise the max tokens setting if this keeps happening.");
+                // Asking the person to type "continue" is only worth doing when
+                // the turn is genuinely over. A response with no tool calls is
+                // picked up below and continued automatically instead.
+                var willAutoContinue = response.ToolCalls.Count == 0 && _autoContinueCount < MaxAutoContinues;
+                hooks.OnTurnIncomplete?.Invoke(willAutoContinue
+                    ? $"Output limit reached ({_llmConfig.MaxTokens} tokens) — continuing automatically ({_autoContinueCount + 1}/{MaxAutoContinues})."
+                    : $"The model reached its output token limit ({_llmConfig.MaxTokens} tokens) before finishing this response. " +
+                      "The reply above is cut short — send \"continue\" to carry on, or raise the max tokens setting if this keeps happening.");
             }
 
             var hasToolCalls = response.ToolCalls.Count > 0;
@@ -286,6 +294,29 @@ public sealed class ConversationTurnProcessor
 
             if (!hasToolCalls)
             {
+                // A truncated response with nothing further to do is a sentence
+                // stopped mid-flight, and it used to be the person's job to type
+                // "continue". Ask for the rest of it instead.
+                //
+                // This appends rather than retries. The visible text has already
+                // been streamed and committed to the transcript, which is exactly
+                // why GenerateResponseWithRecoveryAsync leaves this case alone -
+                // regenerating would stack a second attempt on top of the first.
+                if (response.Truncated && _autoContinueCount < MaxAutoContinues)
+                {
+                    _autoContinueCount++;
+                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} response truncated with no tool calls, continuing automatically ({_autoContinueCount}/{MaxAutoContinues})");
+
+                    context.Messages.Add(new Message
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        Role = "user",
+                        Content = BuildAutoContinueNudge()
+                    });
+
+                    continue;
+                }
+
                 AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: No tool calls, breaking");
                 break;
             }
@@ -571,6 +602,25 @@ public sealed class ConversationTurnProcessor
         }
 
         return string.IsNullOrWhiteSpace(response.Text);
+    }
+
+    /// <summary>
+    /// Asks for the remainder of a reply that was cut off mid-flight.
+    /// </summary>
+    /// <remarks>
+    /// The wording matters more than it looks. What the model already wrote has
+    /// been delivered and will be joined directly onto whatever comes next, so a
+    /// continuation that re-introduces itself, restates the plan, or restarts the
+    /// code block produces a visibly broken splice - which is the usual failure of
+    /// typing "continue" by hand.
+    /// </remarks>
+    private static string BuildAutoContinueNudge()
+    {
+        return "[SYSTEM] Your previous message stopped because it hit the output token limit, not because it was " +
+               "finished. Continue from exactly where it stopped, in the same format and mid-structure if that is " +
+               "where it ended. Do not repeat, summarise or re-introduce anything you have already written, and do " +
+               "not start the response again: what you wrote has already been shown and the next part will be " +
+               "joined directly onto it.";
     }
 
     private static string BuildTruncationRecoveryNudge()

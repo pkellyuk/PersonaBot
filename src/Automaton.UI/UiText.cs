@@ -1,9 +1,55 @@
-﻿namespace Automaton.UI;
+﻿using System.Reflection;
+
+namespace Automaton.UI;
 
 public static class UiText
 {
     public const string AppTitle = "Automaton";
-    public const string AppVersion = "v0.7.0";
+    /// <summary>
+    /// The commit this build came from, rather than a version nobody remembers to
+    /// bump. The SDK already stamps AssemblyInformationalVersion as
+    /// "0.7.0+&lt;full sha&gt;" from the repo at build time, so there is nothing to
+    /// maintain by hand - this only has to read it back.
+    /// </summary>
+    /// <remarks>
+    /// static readonly rather than const: a const is baked in at compile time and
+    /// x:Static binds to either, but only a field can be computed at startup.
+    ///
+    /// The sha is HEAD when the build ran. It says nothing about uncommitted
+    /// changes, so a build made from a dirty tree still reports the last commit.
+    /// </remarks>
+    public static readonly string AppVersion = BuildShortCommit();
+
+    /// <summary>Full "0.7.0+sha" string, shown on hover.</summary>
+    public static readonly string AppVersionDetail = BuildInformationalVersion();
+
+    private static string BuildInformationalVersion()
+    {
+        var assembly = Assembly.GetEntryAssembly() ?? typeof(UiText).Assembly;
+        var informational = assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion;
+
+        return string.IsNullOrWhiteSpace(informational)
+            ? assembly.GetName().Version?.ToString(3) ?? "unknown"
+            : informational;
+    }
+
+    private static string BuildShortCommit()
+    {
+        var informational = BuildInformationalVersion();
+
+        // "0.7.0+5513a9ac0dc1..." - everything after '+' is the commit. A build
+        // outside a repo has no '+' at all, so fall back to the plain version.
+        var plus = informational.IndexOf('+');
+        if (plus < 0 || plus == informational.Length - 1)
+        {
+            return "v" + informational;
+        }
+
+        var sha = informational[(plus + 1)..];
+        return sha.Length > 7 ? sha[..7] : sha;
+    }
     public const string SettingsTitle = "Settings";
     public const string SaveChanges = "Save Changes";
     public const string ResetChanges = "Reset Changes";

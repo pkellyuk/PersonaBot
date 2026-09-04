@@ -59,6 +59,7 @@
                                VerticalAlignment="Center"
                                Foreground="{StaticResource TextPrimaryBrush}"/>
                     <TextBlock Text="{x:Static shared:UiText.AppVersion}"
+                               ToolTip.Tip="{x:Static shared:UiText.AppVersionDetail}"
                                FontSize="12"
                                FontStyle="Italic"
                                VerticalAlignment="Center"

@@ -1,9 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq;
-using System.Threading.Tasks;
-using System.Windows.Input;
+using System.Globalization;
+using System.Text.Json;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Avalonia.Threading;
@@ -12,273 +9,238 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Automaton.UI.ViewModels;
 
-public partial class CalendarViewModel : ViewModelBase
+/// <summary>
+/// The Calendar screen: an agenda (or month grid) of every schedule, a details pane with run history
+/// and controls, and one editor shared by human-created and LLM-created tasks. All scheduling maths
+/// comes from <see cref="CalendarSchedule"/> so the screen never disagrees with the scheduler.
+/// </summary>
+public partial class CalendarViewModel : ViewModelBase, IDisposable
 {
-    private CalendarService? _calendarService;
+    private const string KindOnce = "Once";
+    private const string KindRepeating = "Repeating";
+    private const string KindCheck = "Periodic check";
+    private const string EndNever = "Never";
+    private const string EndAfterRuns = "After runs";
+    private const string EndOnDate = "On date";
+    private const string NotifyChanges = "Meaningful changes";
+    private const string NotifyAll = "Every result";
+    private const string NotifyFailures = "Failures only";
+    private const string NotifyCustom = "Custom criteria";
+    private const string MissedRunOnce = "Run once on return";
+    private const string MissedSkip = "Skip missed runs";
+
+    private static readonly string[] EditorDerivedProperties =
+    [
+        nameof(IsRepeating), nameof(IsCheck), nameof(ShowInterval), nameof(CanUseWeekdays), nameof(EndByCount), nameof(EndByDate), nameof(CustomNotifications)
+    ];
+
+    private static readonly string[] SelectionDerivedProperties =
+    [
+        nameof(HasSelection), nameof(PauseLabel), nameof(SelectedInstructions), nameof(SelectedBaseline), nameof(SelectedNotification),
+        nameof(SelectedStop), nameof(IsRunning), nameof(CanPause), nameof(CanSkip)
+    ];
+
+    private readonly CalendarService _calendar = new();
+    private readonly DispatcherTimer _timer;
     private CalendarSchedulerService? _scheduler;
-    // Live execution state keyed by task id (id present => running). Survives list reloads so a
-    // re-bound row keeps its busy indicator. Mutated only on the UI thread.
-    private readonly Dictionary<string, string> _runningStatus = new();
-    private string? _projectId;
-    private readonly DispatcherTimer _clockTimer;
-    private List<CalendarTask> _scheduledTasks = new();
-    private bool _taskChatReturnsToExecuted;
+    private List<CalendarTask> _all = new();
+    private Dictionary<string, string?> _targets = new();
+    private bool _refreshing;
+    private bool _refreshAgain;
+    private bool _active;
+    private CalendarTask? _editing;
+    private string? _defaultThread;
 
-    [ObservableProperty]
-    private DateTime? _selectedDate = DateTime.Today;
-
-    [ObservableProperty]
-    private ObservableCollection<CalendarTaskItemViewModel> _tasksForSelectedDate = new();
-
-    [ObservableProperty]
-    private ObservableCollection<CalendarTask> _upcomingTasks = new();
-
-    [ObservableProperty]
-    private ObservableCollection<CalendarTask> _watches = new();
-
-    [ObservableProperty]
-    private ObservableCollection<CalendarTask> _executedTasks = new();
-
-    [ObservableProperty]
-    private bool _showExecutedTasksPanel;
-
-    [ObservableProperty]
-    private bool _showTaskChat;
-
-    [ObservableProperty]
-    private string _currentTaskSessionId = string.Empty;
-
-    [ObservableProperty]
-    private string _currentTaskChatTitle = string.Empty;
-
-    [ObservableProperty]
-    private ObservableCollection<CalendarChatEntry> _taskChatEntries = new();
-
-    [ObservableProperty]
-    private bool _isTaskChatLoading;
-
-    [ObservableProperty]
-    private bool _taskChatIsEmpty;
-
-    [ObservableProperty]
-    private bool _showUpcomingPanel;
-
-    [ObservableProperty]
-    private int _totalTasks;
-
-    [ObservableProperty]
-    private string _clockText = string.Empty;
-
-    [ObservableProperty]
-    private string _clockDateText = string.Empty;
-
-    [ObservableProperty]
-    private string _nextFireTitle = "No scheduled watch";
-
-    [ObservableProperty]
-    private string _nextFireTimeText = string.Empty;
-
-    [ObservableProperty]
-    private string _nextFireCountdownText = "No pending fires";
-
-    [ObservableProperty]
-    private bool _hasNextFire;
-
-    [ObservableProperty]
-    private bool _isLoading;
-
-    [ObservableProperty]
-    private string _errorMessage = string.Empty;
-
-    [ObservableProperty]
-    private bool _hasError;
-
-    // Dialog state
-    [ObservableProperty]
-    private bool _showTaskEditor;
-
-    [ObservableProperty]
-    private bool _showDeleteConfirm;
-
-    [ObservableProperty]
-    private CalendarTask? _editingTask;     // existing task being edited, null = new task
-
-    public string EditorDialogTitle => EditingTask == null ? "New Task" : "Edit Task";
-
-    partial void OnEditingTaskChanged(CalendarTask? value)
-    {
-        OnPropertyChanged(nameof(EditorDialogTitle));
-    }
-
-    [ObservableProperty]
-    private CalendarTask? _deletingTask;
-
-    // Editor bindings
-    [ObservableProperty]
-    private string _editorTitle = string.Empty;
-
-    [ObservableProperty]
-    private string _editorDescription = string.Empty;
-
-    [ObservableProperty]
-    private DateTimeOffset? _editorDueDate = DateTimeOffset.Now;
-
-    [ObservableProperty]
-    private TimeSpan? _editorDueTime = TimeSpan.FromHours(9);
-
-    [ObservableProperty]
-    private bool _editorIsRecurring;
-
-    [ObservableProperty]
-    private int _editorRecurrenceIndex = 2;  // 0=Minutes, 1=Hours, 2=Daily, 3=Weekly, 4=Monthly (matches RecurrenceType)
-
-    [ObservableProperty]
-    private int _editorRecurrenceInterval = 1;
-
-    [ObservableProperty]
-    private string _editorEndAfterText = string.Empty;
-
-    [ObservableProperty]
-    private DateTimeOffset? _editorEndDate;
-
-    // Validation highlight flags for required editor fields.
-    [ObservableProperty]
-    private bool _titleInvalid;
-
-    [ObservableProperty]
-    private bool _descriptionInvalid;
-
-    [ObservableProperty]
-    private bool _dueDateInvalid;
-
-    [ObservableProperty]
-    private bool _dueTimeInvalid;
-
-    partial void OnEditorTitleChanged(string value)
-    {
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            TitleInvalid = false;
-        }
-    }
-
-    partial void OnEditorDescriptionChanged(string value)
-    {
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            DescriptionInvalid = false;
-        }
-    }
-
-    partial void OnEditorDueDateChanged(DateTimeOffset? value)
-    {
-        if (value.HasValue)
-        {
-            DueDateInvalid = false;
-        }
-    }
-
-    partial void OnEditorDueTimeChanged(TimeSpan? value)
-    {
-        if (value.HasValue)
-        {
-            DueTimeInvalid = false;
-        }
-    }
-
-    /// <summary>
-    /// Gets or sets the project ID this CalendarViewModel is associated with.
-    /// </summary>
-    public string? ProjectId
-    {
-        get => _projectId;
-        set
-        {
-            if (SetProperty(ref _projectId, value))
-            {
-                _ = LoadTasksAsync();
-            }
-        }
-    }
-
-    public string? ProjectName { get; private set; }
-
-    /// <summary>
-    /// Raised when the user asks to open a watch's execution conversation. The argument is
-    /// the watch's WatchSessionId. Handled by the host.
-    /// </summary>
     public event Action<string>? OpenWatchSessionRequested;
-
-    /// <summary>
-    /// Raised when the user asks to open a task's execution conversation. The argument is
-    /// the task's TaskSessionId. Handled by the host.
-    /// </summary>
     public event Action<string>? OpenTaskSessionRequested;
 
-    public ICommand RefreshCommand { get; }
-    public ICommand OpenWatchSessionCommand { get; }
-    public ICommand OpenTaskSessionCommand { get; }
-    public ICommand ShowExecutedTasksCommand { get; }
-    public ICommand OpenExecutedTaskChatCommand { get; }
-    public ICommand BackToExecutedTasksCommand { get; }
-    public ICommand CloseExecutedTasksCommand { get; }
-    public ICommand ShowUpcomingCommand { get; }
-    public ICommand BackFromUpcomingCommand { get; }
-    public ICommand AddTaskCommand { get; }
-    public ICommand EditTaskCommand { get; }
-    public ICommand RunTaskCommand { get; }
-    public ICommand DeleteTaskCommand { get; }
-    public ICommand CompleteTaskCommand { get; }
-    public ICommand CancelTaskCommand { get; }
-    public ICommand SaveTaskCommand { get; }
-    public ICommand CancelEditorCommand { get; }
-    public ICommand ConfirmDeleteCommand { get; }
-    public ICommand CancelDeleteCommand { get; }
+    [ObservableProperty] private ObservableCollection<CalendarTaskItemViewModel> _tasks = new();
+    [ObservableProperty] private CalendarTaskItemViewModel? _selectedTask;
+    [ObservableProperty] private ObservableCollection<CalendarRun> _runs = new();
+    [ObservableProperty] private ObservableCollection<CalendarThreadChoice> _threads = new();
+    [ObservableProperty] private ObservableCollection<CalendarThreadChoice> _filteredThreads = new();
+    [ObservableProperty] private CalendarThreadChoice? _threadFilter;
+    [ObservableProperty] private string _searchText = string.Empty;
+    [ObservableProperty] private string _statusFilter = "Active";
+    [ObservableProperty] private bool _monthMode;
+    [ObservableProperty] private DateTime _selectedDate = DateTime.Today;
+    [ObservableProperty] private ObservableCollection<CalendarDay> _monthDays = new();
+    [ObservableProperty] private bool _isLoading;
+    [ObservableProperty] private string _errorMessage = string.Empty;
+    [ObservableProperty] private bool _showTaskEditor;
+    [ObservableProperty] private string _editorTitle = string.Empty;
+    [ObservableProperty] private string _editorDescription = string.Empty;
+    [ObservableProperty] private CalendarThreadChoice? _editorThread;
+    [ObservableProperty] private string _threadSearch = string.Empty;
+    [ObservableProperty] private DateTimeOffset? _editorDueDate = DateTimeOffset.Now;
+    [ObservableProperty] private TimeSpan? _editorDueTime = TimeSpan.FromHours(9);
+    [ObservableProperty] private string _editorTimeZone = TimeZoneInfo.Local.Id;
+    [ObservableProperty] private string _editorKind = KindOnce;
+    [ObservableProperty] private string _editorRecurrence = "Daily";
+    [ObservableProperty] private int _editorInterval = 1;
+    [ObservableProperty] private bool _editorWeekdays;
+    [ObservableProperty] private string _editorEndMode = EndNever;
+    [ObservableProperty] private int _editorEndCount = 10;
+    [ObservableProperty] private DateTimeOffset? _editorEndDate;
+    [ObservableProperty] private string _editorStopCondition = string.Empty;
+    [ObservableProperty] private string _editorNotify = NotifyChanges;
+    [ObservableProperty] private string _editorNotifyCriteria = string.Empty;
+    [ObservableProperty] private string _editorBaseline = string.Empty;
+    [ObservableProperty] private string _editorMissed = MissedRunOnce;
+    [ObservableProperty] private string _editorError = string.Empty;
+    [ObservableProperty] private string _previewText = string.Empty;
+    [ObservableProperty] private bool _isSaving;
+    [ObservableProperty] private bool _showNextEditor;
+    [ObservableProperty] private DateTimeOffset? _nextDate = DateTimeOffset.Now;
+    [ObservableProperty] private TimeSpan? _nextTime = TimeSpan.FromHours(9);
+
+    public string[] StatusFilters { get; } = ["Active", "All", "Needs attention", "Paused", "Finished", "Cancelled"];
+    public string[] Kinds { get; } = [KindOnce, KindRepeating, KindCheck];
+    public string[] Recurrences { get; } = ["Minutely", "Hourly", "Daily", "Weekly", "Monthly"];
+    public string[] EndModes { get; } = [EndNever, EndAfterRuns, EndOnDate];
+    public string[] Notifications { get; } = [NotifyChanges, NotifyAll, NotifyFailures, NotifyCustom];
+    public string[] MissedPolicies { get; } = [MissedRunOnce, MissedSkip];
+    public string[] TimeZones { get; } = TimeZoneInfo.GetSystemTimeZones().Select(z => z.Id).ToArray();
+
+    public bool HasSelection => SelectedTask != null;
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool HasEditorError => !string.IsNullOrWhiteSpace(EditorError);
+    public bool IsEmpty => Tasks.Count == 0;
+    public bool HistoryEmpty => Runs.Count == 0;
+    public bool IsRepeating => EditorKind == KindRepeating;
+    public bool IsCheck => EditorKind == KindCheck;
+    public bool ShowInterval => EditorKind != KindOnce;
+    public bool CanUseWeekdays => IsRepeating && EditorRecurrence == "Daily";
+    public bool EndByCount => EditorEndMode == EndAfterRuns;
+    public bool EndByDate => EditorEndMode == EndOnDate;
+    public bool CustomNotifications => EditorNotify == NotifyCustom;
+    public string EditorHeading => _editing == null ? "Schedule a task" : "Edit schedule";
+    public string MonthTitle => SelectedDate.ToString("MMMM yyyy");
+    public string PauseLabel => SelectedTask?.Task.Status == CalendarTaskStatus.Paused ? "Resume" : "Pause";
+
+    public string SchedulerText => _scheduler?.IsRunning == true
+        ? "Scheduler running · Tasks run while this host is awake"
+        : "Scheduler unavailable · Scheduled work will not run";
+
+    public string SummaryText =>
+        $"{_all.Count(t => t.Status == CalendarTaskStatus.Pending)} active · {_all.Count(t => t.Status == CalendarTaskStatus.Paused)} paused · {Tasks.Count} shown";
+
+    public string SelectedInstructions
+    {
+        get
+        {
+            if (SelectedTask == null)
+            {
+                return string.Empty;
+            }
+
+            return SelectedTask.Task.IsWatch ? SelectedTask.Task.Objective ?? string.Empty : SelectedTask.Task.Description ?? string.Empty;
+        }
+    }
+
+    public string SelectedBaseline => SelectedTask?.Task.LastObservation ?? "No observation recorded yet.";
+
+    public string SelectedNotification
+    {
+        get
+        {
+            if (SelectedTask == null)
+            {
+                return NotifyChanges;
+            }
+
+            return SelectedTask.Task.Schedule.NotificationPolicy switch
+            {
+                "all" => NotifyAll,
+                "failures" => NotifyFailures,
+                "custom" => SelectedTask.Task.NotifyCriteria ?? NotifyCustom,
+                _ => NotifyChanges
+            };
+        }
+    }
+
+    public string SelectedStop => SelectedTask?.Task.StopCondition ?? "No conditional stop";
+    public bool IsRunning => SelectedTask?.IsBusy == true;
+    public bool CanPause => SelectedTask?.Task.Status is CalendarTaskStatus.Pending or CalendarTaskStatus.Paused;
+    public bool CanSkip => SelectedTask?.Task.Status == CalendarTaskStatus.Pending && !IsRunning;
 
     public CalendarViewModel()
     {
-        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _clockTimer.Tick += (_, _) => UpdateClockAndCountdown();
-        _clockTimer.Start();
-        UpdateClockAndCountdown();
-
-        RefreshCommand = new AsyncRelayCommand(LoadTasksAsync);
-        OpenWatchSessionCommand = new RelayCommand<CalendarTask>(OnOpenWatchSession);
-        OpenTaskSessionCommand = new RelayCommand<CalendarTask>(OnOpenTaskSession);
-        ShowExecutedTasksCommand = new RelayCommand(OnShowExecutedTasks);
-        OpenExecutedTaskChatCommand = new RelayCommand<CalendarTask>(OnOpenExecutedTaskChat);
-        BackToExecutedTasksCommand = new RelayCommand(OnBackToExecutedTasks);
-        CloseExecutedTasksCommand = new RelayCommand(OnCloseExecutedTasks);
-        ShowUpcomingCommand = new RelayCommand(OnShowUpcoming);
-        BackFromUpcomingCommand = new RelayCommand(OnBackFromUpcoming);
-        AddTaskCommand = new RelayCommand(OnAddTask);
-        EditTaskCommand = new RelayCommand<CalendarTask>(OnEditTask);
-        RunTaskCommand = new AsyncRelayCommand<CalendarTaskItemViewModel>(OnRunTaskNowAsync);
-        DeleteTaskCommand = new RelayCommand<CalendarTask>(OnDeleteTask);
-        CompleteTaskCommand = new AsyncRelayCommand<CalendarTask>(CompleteTaskAsync);
-        CancelTaskCommand = new AsyncRelayCommand<CalendarTask>(CancelTaskAsync);
-        SaveTaskCommand = new AsyncRelayCommand(SaveTaskAsync);
-        CancelEditorCommand = new RelayCommand(CancelEditor);
-        ConfirmDeleteCommand = new AsyncRelayCommand(ConfirmDeleteAsync);
-        CancelDeleteCommand = new RelayCommand(CancelDelete);
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _timer.Tick += OnTimerTick;
+        PropertyChanged += OnOwnPropertyChanged;
     }
 
-    partial void OnWatchesChanged(ObservableCollection<CalendarTask> value)
+    private async void OnTimerTick(object? sender, EventArgs e)
     {
-        UpdateClockAndCountdown();
+        if (!_active)
+        {
+            return;
+        }
+
+        await RefreshAsync();
     }
 
-    partial void OnUpcomingTasksChanged(ObservableCollection<CalendarTask> value)
+    private void OnOwnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        UpdateClockAndCountdown();
+        if (e.PropertyName == null || !e.PropertyName.StartsWith("Editor", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (e.PropertyName is nameof(EditorError) or nameof(EditorHeading))
+        {
+            return;
+        }
+
+        UpdatePreview();
     }
 
-    /// <summary>
-    /// Gives the calendar a handle to the background scheduler so the "Run Now" action can fire a
-    /// task immediately. Optional — when null, Run Now reports that the scheduler is unavailable.
-    /// </summary>
+    // ── Lifecycle ─────────────────────────────────────────────────────
+
+    public void Activate()
+    {
+        if (_active)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log("CalendarViewModel.Activate: Entry");
+        _active = true;
+        CalendarService.Changed += OnCalendarChanged;
+        _timer.Start();
+        RefreshAsync().FireAndForget();
+        AutomatonDebug.Log("CalendarViewModel.Activate: Exit");
+    }
+
+    public void Deactivate()
+    {
+        if (!_active)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log("CalendarViewModel.Deactivate: Entry");
+        _active = false;
+        CalendarService.Changed -= OnCalendarChanged;
+        _timer.Stop();
+        AutomatonDebug.Log("CalendarViewModel.Deactivate: Exit");
+    }
+
+    public void Dispose()
+    {
+        Deactivate();
+        AttachScheduler(null);
+    }
+
+    private void OnCalendarChanged()
+    {
+        Dispatcher.UIThread.Post(() => RefreshAsync().FireAndForget());
+    }
+
     public void AttachScheduler(CalendarSchedulerService? scheduler)
     {
+        AutomatonDebug.Log($"CalendarViewModel.AttachScheduler: Entry - hasScheduler={scheduler != null}");
         if (_scheduler != null)
         {
             _scheduler.TaskRunningChanged -= OnTaskRunningChanged;
@@ -286,737 +248,743 @@ public partial class CalendarViewModel : ViewModelBase
         }
 
         _scheduler = scheduler;
-
         if (_scheduler != null)
         {
             _scheduler.TaskRunningChanged += OnTaskRunningChanged;
             _scheduler.TaskStatusChanged += OnTaskStatusChanged;
         }
+
+        OnPropertyChanged(nameof(SchedulerText));
+        AutomatonDebug.Log("CalendarViewModel.AttachScheduler: Exit");
     }
 
-    private void OnTaskRunningChanged(string taskId, bool isRunning)
+    private void OnTaskRunningChanged(string id, bool running)
     {
-        if (string.IsNullOrWhiteSpace(taskId)) return;
-
         Dispatcher.UIThread.Post(() =>
         {
-            if (isRunning)
+            var row = Tasks.FirstOrDefault(t => t.Task.Id == id);
+            if (row != null)
             {
-                if (!_runningStatus.ContainsKey(taskId))
-                {
-                    _runningStatus[taskId] = "Starting…";
-                }
-                ApplyExecutionStateToRow(taskId);
+                row.IsExecuting = running;
             }
-            else
-            {
-                _runningStatus.Remove(taskId);
-                var row = FindRow(taskId);
-                if (row != null)
-                {
-                    row.IsExecuting = false;
-                    row.ExecutionStatus = string.Empty;
-                }
-                // The run finished — refresh just the day list so a new "View Chat" surfaces
-                // (lighter than a full calendar reload, which matters for short recurring intervals).
-                _ = LoadTasksForDateAsync();
-            }
+
+            NotifySelection();
         });
     }
 
-    private void OnTaskStatusChanged(string taskId, string status)
+    private void OnTaskStatusChanged(string id, string status)
     {
-        if (string.IsNullOrWhiteSpace(taskId)) return;
-
         Dispatcher.UIThread.Post(() =>
         {
-            // Ignore late events for a task that already finished.
-            if (!_runningStatus.ContainsKey(taskId)) return;
-            _runningStatus[taskId] = status ?? string.Empty;
-            ApplyExecutionStateToRow(taskId);
+            var row = Tasks.FirstOrDefault(t => t.Task.Id == id);
+            if (row != null)
+            {
+                row.ExecutionStatus = status;
+            }
         });
     }
-
-    private void ApplyExecutionStateToRow(string taskId)
-    {
-        var row = FindRow(taskId);
-        if (row == null) return;
-        row.IsExecuting = _runningStatus.TryGetValue(taskId, out var status);
-        row.ExecutionStatus = row.IsExecuting ? status! : string.Empty;
-    }
-
-    private CalendarTaskItemViewModel? FindRow(string taskId) =>
-        TasksForSelectedDate.FirstOrDefault(r => r.Task.Id == taskId);
 
     public async Task InitializeForProjectAsync(string workingDirectory, string projectId, string projectName)
     {
-        ProjectName = projectName;
-        _projectId = projectId;
-        _calendarService = new CalendarService();
-        await LoadTasksAsync();
+        AutomatonDebug.Log($"CalendarViewModel.InitializeForProjectAsync: Entry - project={projectName}");
+        await RefreshAsync();
+        ThreadFilter = null;
+        AutomatonDebug.Log("CalendarViewModel.InitializeForProjectAsync: Exit");
     }
 
-    partial void OnSelectedDateChanged(DateTime? value)
+    /// <summary>Clears filters so the task is visible, selects it, and optionally opens the editor.</summary>
+    public async Task SelectTaskAsync(string taskId, bool edit = false)
     {
-        _ = LoadTasksForDateAsync();
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"CalendarViewModel.SelectTaskAsync: Entry - taskId={taskId}, edit={edit}");
+        StatusFilter = "All";
+        ThreadFilter = null;
+        SearchText = string.Empty;
+        MonthMode = false;
+        await RefreshAsync();
+        SelectedTask = Tasks.FirstOrDefault(t => t.Task.Id == taskId);
+        if (SelectedTask == null)
+        {
+            AutomatonDebug.LogWarning($"CalendarViewModel.SelectTaskAsync: Exit - taskId={taskId} not in list");
+            return;
+        }
+
+        if (edit)
+        {
+            EditTask();
+        }
+
+        AutomatonDebug.Log($"CalendarViewModel.SelectTaskAsync: Exit - taskId={taskId} selected");
     }
 
-    private async Task LoadTasksAsync()
+    /// <summary>The chat a new task targets by default: whichever chat was open when Calendar was opened.</summary>
+    public void SetDefaultThread(string? stateId)
     {
-        if (_calendarService == null) return;
+        _defaultThread = stateId;
+    }
 
+    // ── Loading and filtering ─────────────────────────────────────────
+
+    [RelayCommand]
+    public async Task RefreshAsync()
+    {
+        if (_refreshing)
+        {
+            _refreshAgain = true;
+            return;
+        }
+
+        AutomatonDebug.Log("CalendarViewModel.RefreshAsync: Entry");
+        _refreshing = true;
         IsLoading = true;
-        HasError = false;
         try
         {
-            await LoadTasksForDateAsync();
+            do
+            {
+                _refreshAgain = false;
+                _all = await _calendar.ListAllAsync();
+                _targets = _all.ToDictionary(t => t.Id, ResolveTarget);
+                var threads = await _calendar.ListThreadsAsync();
+                if (!Threads.Select(t => t.StateId).SequenceEqual(threads.Select(t => t.StateId)))
+                {
+                    Threads = new(threads);
+                    FilterThreads();
+                }
 
-            // Load upcoming tasks (next 30 days)
-            var upcoming = await _calendarService.ListTasksAsync(
-                DateTime.Today, DateTime.Today.AddDays(30), "pending");
-            UpcomingTasks = new ObservableCollection<CalendarTask>(upcoming);
+                ApplyFilters();
+                await LoadRunsAsync();
+            }
+            while (_refreshAgain);
 
-            // Keep the header countdown independent from the side panel's
-            // 30-day display range and selected-day refresh.
-            _scheduledTasks = (await _calendarService.ListTasksAsync(
-                    DateTime.Today, DateTime.Today.AddYears(1), "pending"))
-                .Where(t => !t.IsWatch)
-                .ToList();
-
-            TotalTasks = TasksForSelectedDate.Count;
-
-            // Load AI watches via a raw query (no recurrence expansion — see ListWatchesAsync).
-            var watches = await _calendarService.ListWatchesAsync();
-            Watches = new ObservableCollection<CalendarTask>(watches);
-            UpdateClockAndCountdown();
+            ErrorMessage = string.Empty;
+            AutomatonDebug.Log($"CalendarViewModel.RefreshAsync: Exit - {_all.Count} tasks, {Tasks.Count} shown");
         }
         catch (Exception ex)
         {
+            AutomatonDebug.LogError($"CalendarViewModel.RefreshAsync: {ex.Message}");
             ErrorMessage = ex.Message;
-            HasError = true;
         }
         finally
         {
+            _refreshing = false;
             IsLoading = false;
+            OnPropertyChanged(nameof(SchedulerText));
         }
     }
 
-    private async Task LoadTasksForDateAsync()
+    private void ApplyFilters()
     {
-        if (_calendarService == null || !SelectedDate.HasValue) return;
+        var source = _all.Where(MatchesStatusFilter);
+        if (ThreadFilter != null)
+        {
+            source = source.Where(t => Target(t) == ThreadFilter.StateId);
+        }
 
-        var date = SelectedDate.Value.Date;
-        var tasks = await _calendarService.ListTasksAsync(date, date, "pending");
-        TasksForSelectedDate = new ObservableCollection<CalendarTaskItemViewModel>(
-            tasks.Select(t =>
+        if (!string.IsNullOrWhiteSpace(SearchText))
+        {
+            source = source.Where(t => $"{t.Title} {t.Description} {ThreadLabel(t)}".Contains(SearchText, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (MonthMode)
+        {
+            source = source.Where(t => OccursOn(t, SelectedDate));
+        }
+
+        var sorted = source
+            .OrderBy(SortRank)
+            .ThenBy(t => SafeNext(t) ?? DateTime.MaxValue)
+            .ToList();
+
+        // Reconcile in place so selection and scroll position survive a refresh.
+        var selectedId = SelectedTask?.Task.Id;
+        foreach (var stale in Tasks.Where(r => sorted.All(t => t.Id != r.Task.Id)).ToList())
+        {
+            Tasks.Remove(stale);
+        }
+
+        for (var i = 0; i < sorted.Count; i++)
+        {
+            var task = sorted[i];
+            var row = Tasks.FirstOrDefault(r => r.Task.Id == task.Id);
+            if (row == null)
             {
-                var running = _runningStatus.TryGetValue(t.Id, out var status);
-                return new CalendarTaskItemViewModel(t)
-                {
-                    IsExecuting = running,
-                    ExecutionStatus = running ? status! : string.Empty,
-                };
-            }));
-        TotalTasks = tasks.Count;
-    }
-
-    private void OnOpenWatchSession(CalendarTask? watch)
-    {
-        if (watch == null || string.IsNullOrWhiteSpace(watch.WatchSessionId))
-        {
-            return;
-        }
-
-        OpenWatchSessionRequested?.Invoke(watch.WatchSessionId);
-    }
-
-    private void OnOpenTaskSession(CalendarTask? task)
-    {
-        if (task == null || string.IsNullOrWhiteSpace(task.TaskSessionId))
-        {
-            return;
-        }
-
-        _taskChatReturnsToExecuted = false;
-        CurrentTaskChatTitle = string.IsNullOrWhiteSpace(task.Title) ? "Task Chat" : task.Title;
-        CurrentTaskSessionId = task.TaskSessionId;
-        ShowExecutedTasksPanel = false;
-        ShowTaskChat = true;
-        _ = LoadTaskChatAsync(task.TaskSessionId);
-    }
-
-    private async void OnShowExecutedTasks()
-    {
-        if (_calendarService == null) return;
-
-        IsLoading = true;
-        try
-        {
-            // Load executed tasks from past 30 days
-            var executed = await _calendarService.ListExecutedTasksAsync(
-                DateTime.Today.AddDays(-30), DateTime.Today);
-            ExecutedTasks = new ObservableCollection<CalendarTask>(executed);
-            ShowExecutedTasksPanel = true;
-            ShowTaskChat = false;
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
-
-    private void OnOpenExecutedTaskChat(CalendarTask? task)
-    {
-        if (task == null || string.IsNullOrWhiteSpace(task.TaskSessionId))
-        {
-            return;
-        }
-
-        _taskChatReturnsToExecuted = true;
-        CurrentTaskChatTitle = string.IsNullOrWhiteSpace(task.Title) ? "Task Chat" : task.Title;
-        CurrentTaskSessionId = task.TaskSessionId;
-        ShowExecutedTasksPanel = false;
-        ShowTaskChat = true;
-        _ = LoadTaskChatAsync(task.TaskSessionId);
-    }
-
-    private void OnBackToExecutedTasks()
-    {
-        ShowTaskChat = false;
-        CurrentTaskSessionId = string.Empty;
-        CurrentTaskChatTitle = string.Empty;
-        TaskChatEntries = new ObservableCollection<CalendarChatEntry>();
-        TaskChatIsEmpty = false;
-
-        // Return to the executed-tasks list only if the chat was opened from there;
-        // when opened from a day's task card we close back to the calendar instead.
-        ShowExecutedTasksPanel = _taskChatReturnsToExecuted;
-    }
-
-    private void OnCloseExecutedTasks()
-    {
-        ShowExecutedTasksPanel = false;
-        ShowTaskChat = false;
-        CurrentTaskSessionId = string.Empty;
-        CurrentTaskChatTitle = string.Empty;
-        TaskChatEntries = new ObservableCollection<CalendarChatEntry>();
-        TaskChatIsEmpty = false;
-    }
-
-    private void OnShowUpcoming()
-    {
-        ShowUpcomingPanel = true;
-        ShowExecutedTasksPanel = false;
-        ShowTaskChat = false;
-    }
-
-    private void OnBackFromUpcoming()
-    {
-        ShowUpcomingPanel = false;
-    }
-
-    /// <summary>
-    /// Loads the persisted conversation for a task/watch session and projects it into a
-    /// read-only transcript for display inside the Calendar's Task Chat panel.
-    /// </summary>
-    private async Task LoadTaskChatAsync(string sessionId)
-    {
-        AutomatonDebug.Log($"[CalendarVM] LoadTaskChatAsync: Entry - sessionId={sessionId}");
-
-        if (string.IsNullOrWhiteSpace(sessionId))
-        {
-            AutomatonDebug.Log("[CalendarVM] LoadTaskChatAsync: Exit - sessionId is empty");
-            TaskChatIsEmpty = true;
-            return;
-        }
-
-        IsTaskChatLoading = true;
-        TaskChatIsEmpty = false;
-        TaskChatEntries = new ObservableCollection<CalendarChatEntry>();
-
-        try
-        {
-            var persistence = new ConversationPersistenceService(sessionId, _projectId);
-            var state = await persistence.LoadStateAsync();
-
-            if (state == null || state.Messages == null || state.Messages.Count == 0)
-            {
-                AutomatonDebug.Log($"[CalendarVM] LoadTaskChatAsync: No saved messages for sessionId={sessionId}");
-                TaskChatIsEmpty = true;
-                return;
+                row = new CalendarTaskItemViewModel(task);
+                Tasks.Insert(i, row);
             }
-
-            AutomatonDebug.Log($"[CalendarVM] LoadTaskChatAsync: Loaded {state.Messages.Count} messages for sessionId={sessionId}");
-            var entries = BuildTranscript(state);
-            TaskChatEntries = new ObservableCollection<CalendarChatEntry>(entries);
-            TaskChatIsEmpty = entries.Count == 0;
-            AutomatonDebug.Log($"[CalendarVM] LoadTaskChatAsync: Exit - rendered {entries.Count} entries");
-        }
-        catch (Exception ex)
-        {
-            AutomatonDebug.LogError($"[CalendarVM] LoadTaskChatAsync failed: {ex}");
-            TaskChatEntries = new ObservableCollection<CalendarChatEntry>
+            else
             {
-                new CalendarChatEntry
+                row.Task = task;
+                var current = Tasks.IndexOf(row);
+                if (current != i)
                 {
-                    IsSystem = true,
-                    RoleLabel = "Error",
-                    Text = $"Failed to load chat: {ex.Message}"
+                    Tasks.Move(current, i);
                 }
-            };
-            TaskChatIsEmpty = false;
+            }
+
+            row.ThreadLabel = ThreadLabel(task);
+            row.IsExecuting = _scheduler?.IsTaskRunning(task.Id) == true;
         }
-        finally
-        {
-            IsTaskChatLoading = false;
-        }
+
+        SelectedTask = Tasks.FirstOrDefault(t => t.Task.Id == selectedId);
+        BuildMonth();
+        NotifySelection();
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(SummaryText));
     }
 
-    private static List<CalendarChatEntry> BuildTranscript(Core.Models.ConversationState state)
+    private bool MatchesStatusFilter(CalendarTask task)
     {
-        var entries = new List<CalendarChatEntry>();
-
-        foreach (var message in state.Messages)
+        return StatusFilter switch
         {
-            if (message == null)
-            {
-                continue;
-            }
-
-            var role = message.Role ?? string.Empty;
-
-            if (role == "system")
-            {
-                continue;
-            }
-
-            if (role == "user")
-            {
-                if (!string.IsNullOrWhiteSpace(message.Content))
-                {
-                    entries.Add(new CalendarChatEntry
-                    {
-                        IsUser = true,
-                        RoleLabel = "You",
-                        Text = message.Content.Trim()
-                    });
-                }
-
-                continue;
-            }
-
-            if (role == "assistant")
-            {
-                if (!string.IsNullOrWhiteSpace(message.Content))
-                {
-                    entries.Add(new CalendarChatEntry
-                    {
-                        IsAssistant = true,
-                        RoleLabel = "Automaton",
-                        Text = message.Content.Trim()
-                    });
-                }
-
-                foreach (var part in message.Parts ?? new List<Core.Interfaces.MessagePart>())
-                {
-                    if (part.Type == "tool" && !string.IsNullOrWhiteSpace(part.Tool))
-                    {
-                        entries.Add(new CalendarChatEntry
-                        {
-                            IsTool = true,
-                            RoleLabel = "Tool",
-                            Text = $"→ {part.Tool}"
-                        });
-                    }
-                }
-
-                continue;
-            }
-
-            if (role == "tool")
-            {
-                var toolName = message.Parts?.FirstOrDefault()?.Tool ?? "tool";
-                var output = message.Content ?? string.Empty;
-                entries.Add(new CalendarChatEntry
-                {
-                    IsTool = true,
-                    RoleLabel = toolName,
-                    Text = Truncate(output.Trim(), 600)
-                });
-            }
-        }
-
-        return entries;
-    }
-
-    private static string Truncate(string value, int max)
-    {
-        if (string.IsNullOrEmpty(value) || value.Length <= max)
-        {
-            return value;
-        }
-
-        return value.Substring(0, max) + "…";
-    }
-
-    private void UpdateClockAndCountdown()
-    {
-        var nowLocal = DateTime.Now;
-        var nowUtc = DateTime.UtcNow;
-
-        ClockText = nowLocal.ToString("HH:mm:ss");
-        ClockDateText = nowLocal.ToString("dddd, MMMM d");
-
-        var nextWatch = Watches
-            .Where(w => w.Status == CalendarTaskStatus.Pending && w.NextRunAt.HasValue)
-            .Select(w => new
-            {
-                Title = string.IsNullOrWhiteSpace(w.Title) ? "Untitled watch" : w.Title,
-                Kind = "AI watch",
-                TimeLabel = "fires at",
-                OccursAtUtc = NormalizeUtc(w.NextRunAt!.Value)
-            })
-            .Where(x => x.OccursAtUtc > nowUtc.AddSeconds(-30));
-
-        var scheduledTasks = _scheduledTasks.Count > 0
-            ? _scheduledTasks
-            : UpcomingTasks.Where(t => !t.IsWatch);
-
-        var nextTask = scheduledTasks
-            .Where(t => t.Status == CalendarTaskStatus.Pending)
-            .Select(t => new
-            {
-                Title = string.IsNullOrWhiteSpace(t.Title) ? "Untitled task" : t.Title,
-                Kind = "Task",
-                TimeLabel = "due at",
-                OccursAtUtc = GetTaskDueLocal(t).ToUniversalTime()
-            })
-            .Where(x => x.OccursAtUtc > nowUtc.AddSeconds(-30));
-
-        var next = nextWatch
-            .Concat(nextTask)
-            .OrderBy(x => x.OccursAtUtc)
-            .FirstOrDefault();
-
-        if (next == null)
-        {
-            HasNextFire = false;
-            NextFireTitle = "No scheduled item";
-            NextFireTimeText = string.Empty;
-            NextFireCountdownText = "No pending schedule";
-            return;
-        }
-
-        HasNextFire = true;
-        NextFireTitle = $"{next.Kind}: {next.Title}";
-
-        var localFireTime = next.OccursAtUtc.ToLocalTime();
-        NextFireTimeText = $"{next.TimeLabel} {localFireTime:HH:mm:ss}";
-
-        var remaining = next.OccursAtUtc - nowUtc;
-        if (remaining <= TimeSpan.Zero)
-        {
-            NextFireCountdownText = "Due now";
-            return;
-        }
-
-        NextFireCountdownText = FormatCountdown(remaining);
-    }
-
-    private static DateTime NormalizeUtc(DateTime value)
-    {
-        return value.Kind switch
-        {
-            DateTimeKind.Utc => value,
-            DateTimeKind.Local => value.ToUniversalTime(),
-            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+            "Active" => task.Status == CalendarTaskStatus.Pending,
+            "Paused" => task.Status == CalendarTaskStatus.Paused,
+            "Finished" => task.Status == CalendarTaskStatus.Completed,
+            "Cancelled" => task.Status == CalendarTaskStatus.Cancelled,
+            "Needs attention" => task.LastRunError != null,
+            _ => true
         };
     }
 
-    private static string FormatCountdown(TimeSpan remaining)
+    private int SortRank(CalendarTask task)
     {
-        if (remaining.TotalDays >= 1)
+        if (task.IsClaimed || _scheduler?.IsTaskRunning(task.Id) == true)
         {
-            return $"{(int)remaining.TotalDays}d {remaining.Hours:D2}h {remaining.Minutes:D2}m";
+            return 0;
         }
 
-        if (remaining.TotalHours >= 1)
+        return task.LastRunError != null ? 1 : 2;
+    }
+
+    private static DateTime? SafeNext(CalendarTask task)
+    {
+        try
         {
-            return $"{(int)remaining.TotalHours}h {remaining.Minutes:D2}m {remaining.Seconds:D2}s";
+            return CalendarSchedule.NextRunUtc(task);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"CalendarViewModel.SafeNext: task {task.Id} has an invalid schedule: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static bool OccursOn(CalendarTask task, DateTime date)
+    {
+        if (task.IsWatch || task.Recurrence is RecurrenceType.Minutely or RecurrenceType.Hourly)
+        {
+            return SafeNext(task)?.ToLocalTime().Date == date.Date;
         }
 
-        return $"{remaining.Minutes:D2}m {remaining.Seconds:D2}s";
-    }
-
-    private static DateTime GetTaskDueLocal(CalendarTask task)
-    {
-        var due = task.DueDate.Date;
-        if (!string.IsNullOrWhiteSpace(task.DueTime) &&
-            TimeSpan.TryParse(task.DueTime, out var dueTime))
+        if (task.TaskType == CalendarTaskType.Recurring)
         {
-            due = due.Add(dueTime);
+            return CalendarService.ComputeOccurrences(task, date.Date, date.Date).Count > 0;
         }
 
-        return DateTime.SpecifyKind(due, DateTimeKind.Local);
+        return task.DueDate.Date == date.Date;
     }
 
-    private void OnAddTask()
+    private void BuildMonth()
     {
-        EditingTask = null;
-        EditorTitle = string.Empty;
-        EditorDescription = string.Empty;
-        EditorDueDate = SelectedDate.HasValue
-            ? new DateTimeOffset(SelectedDate.Value)
-            : DateTimeOffset.Now;
-        EditorDueTime = TimeSpan.FromHours(9);
-        EditorIsRecurring = false;
-        EditorRecurrenceIndex = 2;  // Daily
-        EditorRecurrenceInterval = 1;
-        EditorEndAfterText = string.Empty;
-        EditorEndDate = null;
-        ClearValidation();
-        ShowTaskEditor = true;
-    }
-
-    private void ClearValidation()
-    {
-        TitleInvalid = false;
-        DescriptionInvalid = false;
-        DueDateInvalid = false;
-        DueTimeInvalid = false;
-        HasError = false;
-        ErrorMessage = string.Empty;
-    }
-
-    private void OnEditTask(CalendarTask? task)
-    {
-        if (task == null) return;
-        EditingTask = task;
-        EditorTitle = task.Title;
-        EditorDescription = task.Description ?? string.Empty;
-        EditorDueDate = new DateTimeOffset(task.DueDate);
-        EditorDueTime = string.IsNullOrEmpty(task.DueTime)
-            ? TimeSpan.FromHours(9)
-            : TimeSpan.Parse(task.DueTime);
-        // Treat the task as recurring if either its type says so or it carries a recurrence rule,
-        // so the editor always reflects an existing recurrence even if the two ever disagree.
-        EditorIsRecurring = task.TaskType == CalendarTaskType.Recurring || task.Recurrence.HasValue;
-        // RecurrenceType enum order matches the dropdown indices, so the cast maps directly.
-        EditorRecurrenceIndex = task.Recurrence.HasValue ? (int)task.Recurrence.Value : 2;
-        EditorRecurrenceInterval = task.RecurrenceInterval < 1 ? 1 : task.RecurrenceInterval;
-        EditorEndAfterText = task.EndAfter?.ToString() ?? string.Empty;
-        EditorEndDate = task.EndDate.HasValue
-            ? new DateTimeOffset(task.EndDate.Value)
-            : null;
-        ClearValidation();
-        ShowTaskEditor = true;
-    }
-
-    private void OnDeleteTask(CalendarTask? task)
-    {
-        if (task == null) return;
-        DeletingTask = task;
-        ShowDeleteConfirm = true;
-    }
-
-    private async Task OnRunTaskNowAsync(CalendarTaskItemViewModel? item)
-    {
-        if (item == null) return;
-        var task = item.Task;
-
-        AutomatonDebug.Log($"[CalendarVM] OnRunTaskNowAsync: Entry - taskId={task.Id}, title={task.Title}");
-
-        if (_scheduler == null)
+        var start = new DateTime(SelectedDate.Year, SelectedDate.Month, 1);
+        // Back up to the Monday on or before the first of the month.
+        start = start.AddDays(-((int)start.DayOfWeek + 6) % 7);
+        var days = Enumerable.Range(0, 42).Select(offset =>
         {
-            ErrorMessage = "The task scheduler isn't available, so this task can't be run right now.";
-            HasError = true;
-            AutomatonDebug.LogWarning("[CalendarVM] OnRunTaskNowAsync: scheduler not attached");
+            var day = start.AddDays(offset);
+            var count = _all.Count(t => t.Status == CalendarTaskStatus.Pending && OccursOn(t, day));
+            return new CalendarDay(day, day.Day.ToString(CultureInfo.InvariantCulture), count == 0 ? string.Empty : $"{count} scheduled", day.Month == SelectedDate.Month);
+        });
+        MonthDays = new(days);
+        OnPropertyChanged(nameof(MonthTitle));
+    }
+
+    private string? ResolveTarget(CalendarTask task)
+    {
+        return task.Schedule.TargetSessionId
+            ?? _calendar.ResolveStateId(task.SourceSessionId)
+            ?? task.TaskSessionId
+            ?? task.WatchSessionId;
+    }
+
+    private string? Target(CalendarTask task)
+    {
+        return _targets.TryGetValue(task.Id, out var target) ? target : ResolveTarget(task);
+    }
+
+    private string ThreadLabel(CalendarTask task)
+    {
+        var target = Target(task);
+        var known = Threads.FirstOrDefault(x => x.StateId == target);
+        if (known != null)
+        {
+            return known.Label;
+        }
+
+        return target == null ? "Choose a chat" : "Previous execution chat";
+    }
+
+    partial void OnSearchTextChanged(string value)
+    {
+        ApplyFilters();
+    }
+
+    partial void OnStatusFilterChanged(string value)
+    {
+        ApplyFilters();
+    }
+
+    partial void OnThreadFilterChanged(CalendarThreadChoice? value)
+    {
+        ApplyFilters();
+    }
+
+    partial void OnMonthModeChanged(bool value)
+    {
+        ApplyFilters();
+    }
+
+    partial void OnSelectedDateChanged(DateTime value)
+    {
+        ApplyFilters();
+    }
+
+    partial void OnSelectedTaskChanged(CalendarTaskItemViewModel? value)
+    {
+        NotifySelection();
+        LoadRunsAsync().FireAndForget();
+    }
+
+    partial void OnErrorMessageChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasError));
+    }
+
+    partial void OnEditorErrorChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasEditorError));
+    }
+
+    partial void OnThreadSearchChanged(string value)
+    {
+        FilterThreads();
+    }
+
+    private void NotifySelection()
+    {
+        foreach (var name in SelectionDerivedProperties)
+        {
+            OnPropertyChanged(name);
+        }
+    }
+
+    private async Task LoadRunsAsync()
+    {
+        var id = SelectedTask?.Task.Id;
+        try
+        {
+            var runs = id == null ? new List<CalendarRun>() : await _calendar.ListRunsAsync(id);
+            if (SelectedTask?.Task.Id == id)
+            {
+                Runs = new(runs);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"CalendarViewModel.LoadRunsAsync: {ex.Message}");
+            ErrorMessage = ex.Message;
+        }
+
+        OnPropertyChanged(nameof(HistoryEmpty));
+    }
+
+    private void FilterThreads()
+    {
+        FilteredThreads = new(Threads.Where(t => t.Label.Contains(ThreadSearch, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    // ── Navigation commands ───────────────────────────────────────────
+
+    [RelayCommand]
+    private void ClearFilters()
+    {
+        ThreadFilter = null;
+        SearchText = string.Empty;
+        StatusFilter = "All";
+    }
+
+    [RelayCommand]
+    private void SelectDay(CalendarDay day)
+    {
+        if (day == null)
+        {
             return;
         }
 
+        SelectedDate = day.Date;
+    }
+
+    [RelayCommand]
+    private void PreviousMonth()
+    {
+        SelectedDate = SelectedDate.AddMonths(-1);
+    }
+
+    [RelayCommand]
+    private void NextMonth()
+    {
+        SelectedDate = SelectedDate.AddMonths(1);
+    }
+
+    [RelayCommand]
+    private void Today()
+    {
+        SelectedDate = DateTime.Today;
+    }
+
+    [RelayCommand]
+    private void CloseDetails()
+    {
+        SelectedTask = null;
+    }
+
+    [RelayCommand]
+    private void OpenChat()
+    {
+        if (SelectedTask == null)
+        {
+            return;
+        }
+
+        var target = Target(SelectedTask.Task);
+        if (target == null)
+        {
+            AutomatonDebug.LogWarning($"CalendarViewModel.OpenChat: task {SelectedTask.Task.Id} has no target chat");
+            return;
+        }
+
+        AutomatonDebug.Log($"CalendarViewModel.OpenChat: task {SelectedTask.Task.Id} -> {target}");
+        OpenTaskSessionRequested?.Invoke(target);
+    }
+
+    [RelayCommand]
+    private void OpenRunChat(CalendarRun run)
+    {
+        if (run?.SessionId == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"CalendarViewModel.OpenRunChat: run {run.Id} -> {run.SessionId}");
+        OpenTaskSessionRequested?.Invoke(run.SessionId);
+    }
+
+    // ── Schedule control commands ─────────────────────────────────────
+
+    private async Task ActAsync(string name, Func<CalendarTask, Task> action)
+    {
+        if (SelectedTask == null)
+        {
+            return;
+        }
+
+        var task = SelectedTask.Task;
+        AutomatonDebug.Log($"CalendarViewModel.{name}: Entry - taskId={task.Id}");
         try
         {
-            HasError = false;
-            ErrorMessage = string.Empty;
+            await action(task);
+            await RefreshAsync();
+            AutomatonDebug.Log($"CalendarViewModel.{name}: Exit - taskId={task.Id}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"CalendarViewModel.{name}: taskId={task.Id} failed: {ex.Message}");
+            ErrorMessage = ex.Message;
+        }
+    }
 
-            // Instant feedback before the first scheduler event arrives.
-            _runningStatus[task.Id] = "Starting…";
-            item.ExecutionStatus = "Starting…";
-            item.IsExecuting = true;
-
-            // Returns quickly; the run continues in the background and reports via scheduler events.
-            var started = await _scheduler.RunNowAsync(task.Id);
-            if (!started)
+    [RelayCommand]
+    private Task RunNowAsync()
+    {
+        return ActAsync(nameof(RunNowAsync), async t =>
+        {
+            if (_scheduler == null || !await _scheduler.RunNowAsync(t.Id))
             {
-                _runningStatus.Remove(task.Id);
-                item.IsExecuting = false;
-                item.ExecutionStatus = string.Empty;
-                ErrorMessage = "This task couldn't be started.";
-                HasError = true;
-                AutomatonDebug.LogWarning($"[CalendarVM] OnRunTaskNowAsync: scheduler reported task {task.Id} did not start");
+                throw new InvalidOperationException("Scheduler unavailable or the task is already running.");
+            }
+        });
+    }
+
+    [RelayCommand]
+    private Task PauseAsync()
+    {
+        return ActAsync(nameof(PauseAsync), async t =>
+        {
+            var resume = t.Status == CalendarTaskStatus.Paused;
+            if (resume)
+            {
+                await _calendar.SetNextAsync(t.Id, CalendarSchedule.NextAfter(t, DateTime.UtcNow) ?? DateTime.UtcNow);
+            }
+
+            await _calendar.SetStatusAsync(t.Id, resume ? CalendarTaskStatus.Pending : CalendarTaskStatus.Paused);
+        });
+    }
+
+    [RelayCommand]
+    private Task SkipNextAsync()
+    {
+        return ActAsync(nameof(SkipNextAsync), t => _calendar.SkipNextAsync(t.Id));
+    }
+
+    [RelayCommand]
+    private Task CancelScheduleAsync()
+    {
+        return ActAsync(nameof(CancelScheduleAsync), t => _calendar.SetStatusAsync(t.Id, CalendarTaskStatus.Cancelled));
+    }
+
+    [RelayCommand]
+    private void StopRun()
+    {
+        if (SelectedTask == null)
+        {
+            return;
+        }
+
+        _scheduler?.StopRun(SelectedTask.Task.Id);
+    }
+
+    [RelayCommand]
+    private void RescheduleNext()
+    {
+        NextDate = DateTimeOffset.Now;
+        NextTime = DateTime.Now.AddHours(1).TimeOfDay;
+        ShowNextEditor = true;
+    }
+
+    [RelayCommand]
+    private void CloseNextEditor()
+    {
+        ShowNextEditor = false;
+    }
+
+    [RelayCommand]
+    private Task SaveNextAsync()
+    {
+        return ActAsync(nameof(SaveNextAsync), async t =>
+        {
+            if (!NextDate.HasValue || !NextTime.HasValue)
+            {
+                throw new ArgumentException("Choose a date and time.");
+            }
+
+            var utc = CalendarSchedule.ToUtc(NextDate.Value.Date.Add(NextTime.Value), t.Schedule.TimeZoneId);
+            if (utc <= DateTime.UtcNow)
+            {
+                throw new ArgumentException("Choose a future time.");
+            }
+
+            await _calendar.SetNextAsync(t.Id, utc);
+            ShowNextEditor = false;
+        });
+    }
+
+    // ── Editor ────────────────────────────────────────────────────────
+
+    [RelayCommand]
+    private void AddTask()
+    {
+        _editing = null;
+        LoadEditor(new CalendarTask { Schedule = new() { TargetSessionId = _defaultThread } });
+    }
+
+    [RelayCommand]
+    private void EditTask()
+    {
+        if (SelectedTask == null)
+        {
+            return;
+        }
+
+        _editing = SelectedTask.Task;
+        LoadEditor(_editing);
+    }
+
+    private void LoadEditor(CalendarTask task)
+    {
+        AutomatonDebug.Log($"CalendarViewModel.LoadEditor: Entry - taskId={task.Id}, editing={_editing != null}");
+        EditorTitle = task.Title;
+        EditorDescription = task.IsWatch ? task.Objective ?? string.Empty : task.Description ?? string.Empty;
+        EditorThread = Threads.FirstOrDefault(x => x.StateId == Target(task));
+        ThreadSearch = string.Empty;
+        EditorDueDate = new DateTimeOffset(task.DueDate);
+        EditorDueTime = TimeSpan.TryParse(task.DueTime, CultureInfo.InvariantCulture, out var time) ? time : DateTime.Now.AddHours(1).TimeOfDay;
+        EditorKind = task.IsWatch ? KindCheck : task.TaskType == CalendarTaskType.Recurring ? KindRepeating : KindOnce;
+        EditorRecurrence = (task.Recurrence ?? RecurrenceType.Daily).ToString();
+        EditorInterval = task.IsWatch ? task.IntervalMinutes ?? 60 : task.RecurrenceInterval;
+        EditorTimeZone = task.Schedule.TimeZoneId;
+        EditorWeekdays = task.Schedule.WeekdaysOnly;
+        EditorEndMode = task.EndAfter.HasValue ? EndAfterRuns : task.EndDate.HasValue ? EndOnDate : EndNever;
+        EditorEndCount = task.EndAfter ?? 10;
+        EditorEndDate = task.EndDate.HasValue ? new DateTimeOffset(task.EndDate.Value) : null;
+        EditorStopCondition = task.StopCondition ?? string.Empty;
+        EditorNotifyCriteria = task.NotifyCriteria ?? string.Empty;
+        EditorBaseline = task.LastObservation ?? string.Empty;
+        EditorNotify = task.Schedule.NotificationPolicy switch
+        {
+            "all" => NotifyAll,
+            "failures" => NotifyFailures,
+            "custom" => NotifyCustom,
+            _ => NotifyChanges
+        };
+        EditorMissed = task.Schedule.MissedRunPolicy == "skip" ? MissedSkip : MissedRunOnce;
+        EditorError = string.Empty;
+        ShowTaskEditor = true;
+        OnPropertyChanged(nameof(EditorHeading));
+        UpdatePreview();
+        AutomatonDebug.Log("CalendarViewModel.LoadEditor: Exit");
+    }
+
+    /// <summary>Builds the task the editor currently describes, starting from a copy of the task being edited.</summary>
+    private CalendarTask EditorTask()
+    {
+        var task = _editing == null
+            ? new CalendarTask()
+            : JsonSerializer.Deserialize<CalendarTask>(JsonSerializer.Serialize(_editing)) ?? new CalendarTask();
+
+        task.Title = EditorTitle.Trim();
+        task.Description = EditorDescription.Trim();
+        task.IsWatch = IsCheck;
+        task.Objective = IsCheck ? EditorDescription.Trim() : null;
+        task.TaskType = EditorKind == KindOnce ? CalendarTaskType.OneOff : CalendarTaskType.Recurring;
+        task.DueDate = EditorDueDate?.Date ?? DateTime.Today;
+        task.DueTime = EditorDueTime?.ToString(@"hh\:mm");
+        task.Recurrence = IsRepeating ? Enum.Parse<RecurrenceType>(EditorRecurrence) : null;
+        task.RecurrenceInterval = EditorInterval;
+        task.IntervalMinutes = IsCheck ? EditorInterval : null;
+        task.EndAfter = EndByCount ? EditorEndCount : null;
+        task.EndDate = EndByDate ? EditorEndDate?.Date : null;
+        task.Schedule.TargetSessionId = EditorThread?.StateId;
+        task.Schedule.TimeZoneId = EditorTimeZone;
+        task.Schedule.WeekdaysOnly = CanUseWeekdays && EditorWeekdays;
+        task.Schedule.NotificationPolicy = EditorNotify switch
+        {
+            NotifyAll => "all",
+            NotifyFailures => "failures",
+            NotifyCustom => "custom",
+            _ => "changes"
+        };
+        task.Schedule.MissedRunPolicy = EditorMissed == MissedSkip ? "skip" : "run_once";
+        task.StopCondition = string.IsNullOrWhiteSpace(EditorStopCondition) ? null : EditorStopCondition.Trim();
+        task.NotifyCriteria = EditorNotifyCriteria;
+        task.LastObservation = EditorBaseline;
+        return task;
+    }
+
+    private void UpdatePreview()
+    {
+        foreach (var name in EditorDerivedProperties)
+        {
+            OnPropertyChanged(name);
+        }
+
+        try
+        {
+            var task = EditorTask();
+            CalendarSchedule.Validate(task);
+            var initial = CalendarSchedule.InitialNextRunUtc(task, DateTime.UtcNow);
+            if (initial == null)
+            {
+                PreviewText = CalendarSchedule.Describe(task) + "\nNo runs remain for this schedule.";
                 return;
             }
-            AutomatonDebug.Log($"[CalendarVM] OnRunTaskNowAsync: started run for taskId={task.Id}");
+
+            var next = initial.Value;
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(task.Schedule.TimeZoneId);
+            var times = new List<string>();
+            var limit = Math.Min(3, task.EndAfter ?? 3);
+            for (var i = 0; i < limit; i++)
+            {
+                if (!CalendarSchedule.WithinEnd(task, next))
+                {
+                    break;
+                }
+
+                times.Add(TimeZoneInfo.ConvertTimeFromUtc(next, zone).ToString("ddd dd MMM HH:mm"));
+                var following = CalendarSchedule.NextAfter(task, next);
+                if (following == null)
+                {
+                    break;
+                }
+
+                next = following.Value;
+            }
+
+            PreviewText = CalendarSchedule.Describe(task) + "\nNext runs: " + string.Join(" · ", times);
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogError($"[CalendarVM] OnRunTaskNowAsync failed: {ex}");
-            _runningStatus.Remove(task.Id);
-            item.IsExecuting = false;
-            item.ExecutionStatus = string.Empty;
-            ErrorMessage = ex.Message;
-            HasError = true;
+            PreviewText = ex.Message;
         }
     }
 
-    private async Task CompleteTaskAsync(CalendarTask? task)
+    [RelayCommand]
+    private void CloseEditor()
     {
-        if (task == null || _calendarService == null) return;
-        try
-        {
-            if (task.TaskType == CalendarTaskType.Recurring)
-                await _calendarService.CompleteTaskAsync(task.Id, task.DueDate);
-            else
-                await _calendarService.CompleteTaskAsync(task.Id);
-            await LoadTasksAsync();
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            HasError = true;
-        }
+        ShowTaskEditor = false;
     }
 
-    private async Task CancelTaskAsync(CalendarTask? task)
-    {
-        if (task == null || _calendarService == null) return;
-        try
-        {
-            await _calendarService.CancelTaskAsync(task.Id);
-            await LoadTasksAsync();
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            HasError = true;
-        }
-    }
-
+    [RelayCommand]
     private async Task SaveTaskAsync()
     {
-        if (_calendarService == null)
-        {
-            AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: _calendarService is null!");
-            ErrorMessage = "Calendar service not initialized. Please try again.";
-            HasError = true;
-            return;
-        }
+        AutomatonDebug.Log($"CalendarViewModel.SaveTaskAsync: Entry - editing={_editing?.Id}");
+        IsSaving = true;
+        EditorError = string.Empty;
         try
         {
-            HasError = false;
-            ErrorMessage = string.Empty;
-            AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: EditorTitle='{EditorTitle}', EditingTask={EditingTask?.Id}");
-            TitleInvalid = string.IsNullOrWhiteSpace(EditorTitle);
-            DescriptionInvalid = string.IsNullOrWhiteSpace(EditorDescription);
-            DueDateInvalid = !EditorDueDate.HasValue;
-            DueTimeInvalid = !EditorDueTime.HasValue;
-
-            if (TitleInvalid || DescriptionInvalid || DueDateInvalid || DueTimeInvalid)
+            if (EditorThread == null)
             {
-                ErrorMessage = "Please complete all required fields (highlighted in red).";
-                HasError = true;
-                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: validation failed - title={!TitleInvalid}, desc={!DescriptionInvalid}, date={!DueDateInvalid}, time={!DueTimeInvalid}");
-                return;
+                throw new ArgumentException("Choose the chat where the assistant should run.");
             }
 
-            // EditorRecurrenceIndex matches the RecurrenceType enum order directly.
-            RecurrenceType? recurrence = EditorIsRecurring
-                ? (RecurrenceType)EditorRecurrenceIndex
-                : null;
-            var recurrenceInterval = EditorRecurrenceInterval < 1 ? 1 : EditorRecurrenceInterval;
-
-            int? endAfter = null;
-            if (!string.IsNullOrWhiteSpace(EditorEndAfterText) && int.TryParse(EditorEndAfterText, out var ea))
-                endAfter = ea;
-
-            if (EditingTask != null)
+            if (!IsCheck && (!EditorDueDate.HasValue || !EditorDueTime.HasValue))
             {
-                // Update existing — full editor write (honours nulls so recurrence can be cleared).
-                var updates = new CalendarTask
-                {
-                    Id = EditingTask.Id,
-                    TaskType = EditorIsRecurring ? CalendarTaskType.Recurring : CalendarTaskType.OneOff,
-                    Title = EditorTitle,
-                    Description = EditorDescription,
-                    DueDate = EditorDueDate.Value.Date,
-                    DueTime = EditorDueTime?.ToString(@"hh\:mm"),
-                    Recurrence = recurrence,
-                    RecurrenceInterval = recurrenceInterval,
-                    EndAfter = endAfter,
-                    EndDate = EditorEndDate?.Date
-                };
-                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Updating task {updates.Id}: {updates.Title}, DueDate={updates.DueDate:yyyy-MM-dd}, recurring={EditorIsRecurring}, recurrence={recurrence}, interval={recurrenceInterval}");
-                await _calendarService.UpdateTaskFromEditorAsync(updates);
+                throw new ArgumentException("Choose a start date and time.");
+            }
+
+            if (EndByDate && !EditorEndDate.HasValue)
+            {
+                throw new ArgumentException("Choose an end date.");
+            }
+
+            var task = EditorTask();
+            CalendarSchedule.Validate(task);
+            if (_editing == null)
+            {
+                task.SourceSessionId = task.Schedule.TargetSessionId;
+                task.NextRunAt = CalendarSchedule.InitialNextRunUtc(task, DateTime.UtcNow);
+                await _calendar.CreateTaskAsync(task);
             }
             else
             {
-                // Create new
-                var task = new CalendarTask
-                {
-                    TaskType = EditorIsRecurring ? CalendarTaskType.Recurring : CalendarTaskType.OneOff,
-                    Title = EditorTitle,
-                    Description = EditorDescription,
-                    DueDate = EditorDueDate.Value.Date,
-                    DueTime = EditorDueTime?.ToString(@"hh\:mm"),
-                    Recurrence = recurrence,
-                    RecurrenceInterval = recurrenceInterval,
-                    EndAfter = endAfter,
-                    EndDate = EditorEndDate?.Date
-                };
-                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Creating task: {task.Title}, DueDate={task.DueDate:yyyy-MM-dd}, Type={task.TaskType}");
-                await _calendarService.CreateTaskAsync(task);
-                AutomatonDebug.Log($"[CalendarVM] SaveTaskAsync: Task created with Id={task.Id}");
+                await _calendar.SaveDefinitionAsync(task);
             }
 
             ShowTaskEditor = false;
-            AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: Refreshing tasks...");
-            await LoadTasksAsync();
-            AutomatonDebug.Log("[CalendarVM] SaveTaskAsync: Done, tasks count=" + TasksForSelectedDate.Count);
+            await RefreshAsync();
+            SelectedTask = Tasks.FirstOrDefault(t => t.Task.Id == task.Id);
+            AutomatonDebug.Log($"CalendarViewModel.SaveTaskAsync: Exit - taskId={task.Id} nextRunAt={task.NextRunAt:O}");
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogError($"[CalendarVM] SaveTaskAsync failed: {ex}");
-            ErrorMessage = ex.Message;
-            HasError = true;
+            AutomatonDebug.LogWarning($"CalendarViewModel.SaveTaskAsync: rejected: {ex.Message}");
+            EditorError = ex.Message;
         }
-    }
-
-    private void CancelEditor()
-    {
-        ShowTaskEditor = false;
-        EditingTask = null;
-    }
-
-    private async Task ConfirmDeleteAsync()
-    {
-        if (DeletingTask == null || _calendarService == null) return;
-        try
+        finally
         {
-            await _calendarService.DeleteTaskAsync(DeletingTask.Id);
-            ShowDeleteConfirm = false;
-            DeletingTask = null;
-            await LoadTasksAsync();
+            IsSaving = false;
         }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            HasError = true;
-        }
-    }
-
-    private void CancelDelete()
-    {
-        ShowDeleteConfirm = false;
-        DeletingTask = null;
     }
 }

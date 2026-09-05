@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -924,6 +924,7 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             SystemEvents.OnConversationSavedDetailed += OnConversationStateSavedDetailed;
+            CalendarService.Changed += OnChatCalendarChanged;
             SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
             SystemEvents.OnConversationStreamEvent += OnConversationStreamEvent;
             SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;

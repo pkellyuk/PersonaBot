@@ -113,6 +113,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
             throw new InvalidOperationException("Message is empty.");
         }
 
+        using var turnLease = await ConversationExecutionGate.EnterAsync(stateId, cancellationToken).ConfigureAwait(false);
         var persistence = new ConversationPersistenceService(stateId);
         var state = await persistence.LoadStateAsync().ConfigureAwait(false);
         if (state == null)
@@ -129,6 +130,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
             state.Worktree = string.IsNullOrWhiteSpace(state.Worktree) ? state.Directory : state.Worktree;
         }
         state.Messages ??= [];
+        persistence = new ConversationPersistenceService(stateId, state.ProjectId);
         NormalizeConversationMessages(state.Messages);
 
         var modelSelection = ResolveModelSelection(state);

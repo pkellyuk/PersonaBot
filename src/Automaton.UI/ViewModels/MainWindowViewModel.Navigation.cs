@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -614,6 +614,7 @@ public partial class MainWindowViewModel
                         CalendarViewModel.AttachScheduler(
                             _serviceProvider?.GetService<CalendarSchedulerService>());
                     }
+                    CalendarViewModel.SetDefaultThread(_currentChatSession?.PersistencePath);
                     // Calendar is workspace-wide; project is optional (legacy path).
                     CalendarViewModel.InitializeForProjectAsync(
                         _workingDirectory,
@@ -795,12 +796,45 @@ public partial class MainWindowViewModel
                 _inboxMenuItem.Label = count > 0 ? $"Inbox ({count})" : "Inbox");
         }
 
+        /// <summary>
+        /// Opens the conversation behind a calendar task, run or inbox alert. A thread in the
+        /// project tree is selected normally; the workspace chat goes to Welcome; anything else
+        /// (a legacy task/watch child session) opens in the read-only worker viewer.
+        /// </summary>
         private void OnInboxOpenSourceRequested(string stateId)
         {
-            // Opening an arbitrary watch/source conversation transiently (a session not in
-            // the project tree) needs a dedicated viewer — that's a follow-up. For now,
-            // surface the source stateId so the user knows where the alert came from.
-            Dispatcher.UIThread.Post(() => StatusText = $"Alert source: {stateId}");
+            if (string.IsNullOrWhiteSpace(stateId))
+            {
+                return;
+            }
+
+            Dispatcher.UIThread.Post(() => OpenConversationByStateIdAsync(stateId).FireAndForget());
+        }
+
+        private async Task OpenConversationByStateIdAsync(string stateId)
+        {
+            AutomatonDebug.Log($"MainWindowViewModel.OpenConversationByStateIdAsync: Entry - stateId={stateId}");
+            var item = EnumerateMenuItems(MenuItems).FirstOrDefault(i =>
+                i.ViewType == "ProjectThread" &&
+                i.Thread != null &&
+                string.Equals(i.Thread.StateFilePath, stateId, StringComparison.OrdinalIgnoreCase));
+            if (item != null)
+            {
+                SelectMenuItem(item, suppressNavigation: true);
+                await HandleSelectedMenuItemChangedAsync(item);
+                AutomatonDebug.Log($"MainWindowViewModel.OpenConversationByStateIdAsync: Exit - opened tree thread {item.Label}");
+                return;
+            }
+
+            if (string.Equals(stateId, "desktop_default", StringComparison.OrdinalIgnoreCase))
+            {
+                await SwitchToWelcomeAsync(selectMenuItem: true);
+                AutomatonDebug.Log("MainWindowViewModel.OpenConversationByStateIdAsync: Exit - opened workspace chat");
+                return;
+            }
+
+            await OpenWorkerConversationAsync(stateId);
+            AutomatonDebug.Log($"MainWindowViewModel.OpenConversationByStateIdAsync: Exit - opened {stateId} read-only");
         }
 
         private async Task OpenWorkerConversationAsync(string stateId)

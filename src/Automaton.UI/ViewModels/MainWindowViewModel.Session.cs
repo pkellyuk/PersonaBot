@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -394,6 +394,7 @@ public partial class MainWindowViewModel
             _activeProject = null;
             _activeChatThread = null;
             _currentChatSession = null;
+            _ = RefreshChatCalendarAsync();
             NotifyWebUiSessionChanged();
             _context = null;
             _persistenceService = null;
@@ -655,6 +656,7 @@ public partial class MainWindowViewModel
             }
 
             _currentChatSession = session;
+            _ = RefreshChatCalendarAsync();
             NotifyWebUiSessionChanged();
             _context = session.Context;
             _persistenceService = session.PersistenceService;

@@ -1,944 +1,168 @@
-﻿<UserControl xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:shared="using:Automaton.UI"
-             xmlns:vm="using:Automaton.UI.ViewModels"
-             xmlns:models="using:Automaton.Core.Models"
-             xmlns:converters="using:Automaton.UI.Converters"
-             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="600"
-             x:Class="Automaton.UI.Views.CalendarView"
-             x:Name="CalendarRoot"
-             x:DataType="vm:CalendarViewModel">
-
-    <UserControl.Resources>
-        <converters:StringNotEmptyConverter x:Key="StringNotEmptyConverter"/>
-    </UserControl.Resources>
-
-    <UserControl.Styles>
-        <Style Selector="TextBox.field-invalid">
-            <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
-            <Setter Property="BorderThickness" Value="2"/>
-        </Style>
-        <Style Selector="Border.field-invalid">
-            <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
-            <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="CornerRadius" Value="4"/>
-        </Style>
-    </UserControl.Styles>
-
-    <Grid RowDefinitions="Auto,*">
-        <!-- Header -->
-        <Border Grid.Row="0"
-                Background="{StaticResource BgSecondaryBrush}"
-                BorderBrush="{StaticResource BorderPrimaryBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="20,15">
-            <Grid ColumnDefinitions="*">
-                <WrapPanel x:Name="HeaderPanel"
-                           Grid.Column="0"
-                           Orientation="Horizontal">
-                    <PathIcon Data="{x:Static shared:UiIcons.Calendar}"
-                              Width="24"
-                              Height="24"
-                              Foreground="{StaticResource AccentPrimaryBrush}"
-                              Margin="0,0,15,0"/>
-                    <TextBlock Text="Calendar"
-                               FontSize="20"
-                               FontWeight="Bold"
-                               VerticalAlignment="Center"
-                               Foreground="{StaticResource TextPrimaryBrush}"
-                               Margin="0,0,15,0"/>
-                    <Border Background="{StaticResource BgTertiaryBrush}"
-                            CornerRadius="12"
-                            Padding="10,4"
-                            VerticalAlignment="Center"
-                            Margin="0,0,10,8">
-                        <TextBlock Text="{Binding TotalTasks, StringFormat='{}{0} tasks'}"
-                                   FontSize="12"
-                                   Foreground="{StaticResource TextSecondaryBrush}"/>
-                    </Border>
-                    <Border Background="{StaticResource BgTertiaryBrush}"
-                            BorderBrush="{StaticResource BorderPrimaryBrush}"
-                            BorderThickness="1"
-                            CornerRadius="6"
-                            Padding="10,5"
-                            VerticalAlignment="Center"
-                            Margin="0,0,10,8">
-                        <StackPanel Spacing="1">
-                            <TextBlock Text="{Binding ClockText}"
-                                       FontSize="14"
-                                       FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextPrimaryBrush}"/>
-                            <TextBlock Text="{Binding ClockDateText}"
-                                       FontSize="10"
-                                       Foreground="{StaticResource TextTertiaryBrush}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Background="{StaticResource BgTertiaryBrush}"
-                            BorderBrush="{StaticResource BorderPrimaryBrush}"
-                            BorderThickness="1"
-                            CornerRadius="6"
-                            Padding="10,5"
-                            VerticalAlignment="Center"
-                            Margin="0,0,10,8">
-                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                            <PathIcon Grid.Column="0"
-                                      Data="{x:Static shared:UiIcons.Active}"
-                                      Width="14"
-                                      Height="14"
-                                      VerticalAlignment="Center"
-                                      Foreground="{StaticResource AccentPrimaryBrush}"/>
-                            <StackPanel Grid.Column="1" Spacing="1">
-                                <TextBlock Text="{Binding NextFireCountdownText}"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           Foreground="{StaticResource TextPrimaryBrush}"/>
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <TextBlock Text="{Binding NextFireTitle}"
-                                               FontSize="10"
-                                               MaxWidth="180"
-                                               TextTrimming="CharacterEllipsis"
-                                               Foreground="{StaticResource TextTertiaryBrush}"/>
-                                    <TextBlock Text="{Binding NextFireTimeText}"
-                                               FontSize="10"
-                                               Foreground="{StaticResource TextDim}"
-                                               IsVisible="{Binding HasNextFire}"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-                    <StackPanel x:Name="HeaderActionsPanel"
-                                Orientation="Horizontal"
-                                Spacing="10"
-                                Margin="0,0,0,8">
-                    <Button Command="{Binding AddTaskCommand}"
-                            Background="{StaticResource AccentPrimaryBrush}"
-                            Padding="12,8"
-                            CornerRadius="6">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <PathIcon Data="{x:Static shared:UiIcons.Add}"
-                                      Width="14"
-                                      Height="14"
-                                      Foreground="White"/>
-                            <TextBlock Text="Add Task"
-                                       FontSize="13"
-                                       Foreground="White"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Command="{Binding RefreshCommand}"
-                            Background="{StaticResource BgTertiaryBrush}"
-                            Padding="12,8"
-                            CornerRadius="6">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <PathIcon Data="{x:Static shared:UiIcons.Refresh}"
-                                      Width="14"
-                                      Height="14"
-                                      Foreground="{StaticResource TextSecondaryBrush}"/>
-                            <TextBlock Text="Refresh"
-                                       FontSize="13"
-                                       Foreground="{StaticResource TextSecondaryBrush}"/>
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </WrapPanel>
-            </Grid>
-        </Border>
-
-        <!-- Main content -->
-        <ScrollViewer Grid.Row="1"
-                      HorizontalScrollBarVisibility="Disabled"
-                      VerticalScrollBarVisibility="Auto">
-            <Grid x:Name="MainContentGrid"
-                  ColumnDefinitions="*"
-                  Margin="15"
-                  RowDefinitions="Auto,Auto,Auto">
-            <!-- Error banner -->
-            <Border Grid.ColumnSpan="2"
-                    Background="{StaticResource ErrorBrush}"
-                    CornerRadius="4"
-                    Padding="10,6"
-                    Margin="0,0,0,8"
-                    IsVisible="{Binding HasError}">
-                <TextBlock Text="{Binding ErrorMessage}"
-                           Foreground="White"
-                           FontSize="12"
-                           TextWrapping="Wrap"/>
-            </Border>
-
-            <!-- Left panel: Calendar + Upcoming + Watches -->
-            <Grid x:Name="LeftPanelGrid"
-                  Grid.Column="0"
-                  RowDefinitions="Auto,Auto,Auto,Auto"
-                  Grid.Row="1">
-                <!-- Avalonia Calendar control -->
-                <Border Grid.Row="0"
-                        Background="{StaticResource BgSecondaryBrush}"
-                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="10"
-                        Margin="0,0,0,10">
-                    <Calendar SelectedDate="{Binding SelectedDate}"
-                              Name="CalendarControl"/>
-                </Border>
-
-                <!-- Upcoming tasks list -->
-                <Border x:Name="UpcomingSummaryBorder"
-                        Grid.Row="1"
-                        Background="{StaticResource BgSecondaryBrush}"
-                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="12">
-                    <Grid RowDefinitions="Auto,*">
-                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-                            <TextBlock Grid.Column="0"
-                                       Text="Upcoming (30 days)"
-                                       FontSize="13"
-                                       FontWeight="SemiBold"
-                                       VerticalAlignment="Center"
-                                       Foreground="{StaticResource TextPrimaryBrush}"/>
-                            <Button Grid.Column="1"
-                                    Command="{Binding ShowUpcomingCommand}"
-                                    Background="Transparent"
-                                    Padding="4"
-                                    ToolTip.Tip="View details of pending tasks">
-                                <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"
-                                          Width="13" Height="13"
-                                          Foreground="{StaticResource AccentPrimaryBrush}"/>
-                            </Button>
-                        </Grid>
-                        <ScrollViewer Grid.Row="1">
-                            <ItemsControl ItemsSource="{Binding UpcomingTasks}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{StaticResource BgCardBrush}"
-                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                                BorderThickness="1"
-                                                CornerRadius="4"
-                                                Padding="8,6"
-                                                Margin="0,0,0,4">
-                                            <StackPanel Spacing="2">
-                                                <TextBlock Text="{Binding Title}"
-                                                           FontSize="12"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                                           TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock FontSize="11"
-                                                           Foreground="{StaticResource TextSecondaryBrush}">
-                                                    <Run Text="{Binding DueDate, StringFormat='{}{0:MMM dd}'}"/>
-                                                </TextBlock>
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Grid>
-                </Border>
-
-                <!-- AI Watches list (hidden) -->
-                <Border Grid.Row="2"
-                        Background="{StaticResource BgSecondaryBrush}"
-                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="12"
-                        Margin="0,10,0,0"
-                        IsVisible="False">
-                    <Grid RowDefinitions="Auto,Auto">
-                        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
-                            <PathIcon Data="{x:Static shared:UiIcons.Active}"
-                                      Width="14" Height="14"
-                                      Foreground="{StaticResource AccentPrimaryBrush}"/>
-                            <TextBlock Text="AI Watches"
-                                       FontSize="13" FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextPrimaryBrush}"/>
-                            <TextBlock Text="{Binding Watches.Count, StringFormat='({0})'}"
-                                       FontSize="12"
-                                       Foreground="{StaticResource TextTertiaryBrush}"/>
-                        </StackPanel>
-                        <ScrollViewer Grid.Row="1" MaxHeight="220">
-                            <ItemsControl ItemsSource="{Binding Watches}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate DataType="{x:Type models:CalendarTask}">
-                                        <Border Background="{StaticResource BgCardBrush}"
-                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                                BorderThickness="1"
-                                                CornerRadius="4"
-                                                Padding="8,6"
-                                                Margin="0,0,0,4">
-                                            <Grid ColumnDefinitions="*,Auto">
-                                                <StackPanel Grid.Column="0" Spacing="2">
-                                                    <TextBlock Text="{Binding Title}"
-                                                               FontSize="12" FontWeight="SemiBold"
-                                                               Foreground="{StaticResource TextPrimaryBrush}"
-                                                               TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding Objective}"
-                                                               FontSize="11"
-                                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               MaxLines="2"
-                                                               TextWrapping="Wrap"
-                                                               IsVisible="{Binding Objective, Converter={StaticResource StringNotEmptyConverter}}"/>
-                                                    <TextBlock FontSize="10"
-                                                               Foreground="{StaticResource TextTertiaryBrush}">
-                                                        <Run Text="every"/>
-                                                        <Run Text="{Binding IntervalMinutes}"/>
-                                                        <Run Text="min ·"/>
-                                                        <Run Text="{Binding Status}"/>
-                                                    </TextBlock>
-                                                    <TextBlock FontSize="10"
-                                                               Foreground="{StaticResource TextDim}"
-                                                               IsVisible="{Binding NextRunAt, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                                        <Run Text="next:"/>
-                                                        <Run Text="{Binding NextRunAt, Converter={x:Static converters:UtcToLocalDateTimeConverter.Instance}}"/>
-                                                    </TextBlock>
-                                                    <TextBlock Text="{Binding LastRunError}"
-                                                               FontSize="10"
-                                                               Foreground="{StaticResource ErrorBrush}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               IsVisible="{Binding LastRunError, Converter={StaticResource StringNotEmptyConverter}}"/>
-                                                </StackPanel>
-                                                <Button Grid.Column="1"
-                                                        Command="{Binding $parent[UserControl].DataContext.OpenWatchSessionCommand}"
-                                                        CommandParameter="{Binding}"
-                                                        Background="Transparent" Padding="4"
-                                                        VerticalAlignment="Top"
-                                                        ToolTip.Tip="Open watch run">
-                                                    <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"
-                                                              Width="13" Height="13"
-                                                              Foreground="{StaticResource AccentPrimaryBrush}"/>
-                                                </Button>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Grid>
-                </Border>
-
-                <!-- Past executed tasks button -->
-                <Button Grid.Row="3"
-                        Command="{Binding ShowExecutedTasksCommand}"
-                        Background="{StaticResource BgTertiaryBrush}"
-                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                        BorderThickness="1"
-                        CornerRadius="6"
-                        Padding="12,8"
-                        Margin="0,10,0,0">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <PathIcon Data="{x:Static shared:UiIcons.Flag}"
-                                  Width="14" Height="14"
-                                  Foreground="{StaticResource TextSecondaryBrush}"/>
-                        <TextBlock Text="Past 30 Days (Executed)"
-                                   FontSize="12"
-                                   Foreground="{StaticResource TextSecondaryBrush}"/>
-                    </StackPanel>
-                </Button>
-            </Grid>
-
-            <!-- Right panel: Tasks for selected date -->
-            <Border x:Name="SelectedDateTasksPanel"
-                    Grid.Column="0"
-                    Grid.Row="2"
-                    Background="{StaticResource BgSecondaryBrush}"
-                    BorderBrush="{StaticResource BorderPrimaryBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="15"
-                    Margin="0,10,0,0">
-                <Grid RowDefinitions="Auto,*">
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                        <TextBlock Grid.Column="0"
-                                   Text="{Binding SelectedDate, StringFormat='Tasks for {0:dddd, MMMM dd, yyyy}'}"
-                                   FontSize="15"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimaryBrush}"/>
-                        <Button Grid.Column="1"
-                                Command="{Binding AddTaskCommand}"
-                                Background="Transparent"
-                                Padding="6">
-                            <PathIcon Data="{x:Static shared:UiIcons.Add}"
-                                      Width="16"
-                                      Height="16"
-                                      Foreground="{StaticResource AccentPrimaryBrush}"/>
-                        </Button>
-                    </Grid>
-
-                    <ScrollViewer Grid.Row="1">
-                        <ItemsControl ItemsSource="{Binding TasksForSelectedDate}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="{StaticResource BgCardBrush}"
-                                            BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="6"
-                                            Padding="12"
-                                            Margin="0,0,0,8">
-                                        <Grid ColumnDefinitions="Auto,*,Auto">
-                                            <!-- Checkbox for completion -->
-                                            <Button Grid.Column="0"
-                                                    Command="{Binding $parent[UserControl].DataContext.CompleteTaskCommand}"
-                                                    CommandParameter="{Binding Task}"
-                                                    Background="Transparent"
-                                                    Padding="0"
-                                                    Margin="0,0,10,0"
-                                                    VerticalAlignment="Center">
-                                                <PathIcon Data="{x:Static shared:UiIcons.Check}"
-                                                          Width="18"
-                                                          Height="18"
-                                                          Foreground="{StaticResource TextTertiaryBrush}"/>
-                                            </Button>
-
-                                            <!-- Task details -->
-                                            <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <TextBlock Text="{Binding Task.Title}"
-                                                               FontSize="13"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{StaticResource TextPrimaryBrush}"
-                                                               TextTrimming="CharacterEllipsis"/>
-                                                </StackPanel>
-                                                <TextBlock Text="{Binding Task.Description}"
-                                                           FontSize="12"
-                                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           MaxLines="2"
-                                                           IsVisible="{Binding Task.Description, Converter={StaticResource StringNotEmptyConverter}}"/>
-                                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                                    <TextBlock Text="{Binding Task.DueTime}"
-                                                               FontSize="11"
-                                                               Foreground="{StaticResource TextTertiaryBrush}"
-                                                               IsVisible="{Binding Task.DueTime, Converter={StaticResource StringNotEmptyConverter}}"/>
-                                                    <Border Background="{StaticResource BgTertiaryBrush}"
-                                                             CornerRadius="8"
-                                                             Padding="6,1"
-                                                             IsVisible="{Binding Task.Recurrence, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                                        <TextBlock Text="Recurring"
-                                                                   FontSize="10"
-                                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                    </Border>
-                                                </StackPanel>
-
-                                                <!-- Execution status (shown while the task is running) -->
-                                                <StackPanel Orientation="Horizontal" Spacing="8"
-                                                            Margin="0,4,0,0"
-                                                            VerticalAlignment="Center"
-                                                            IsVisible="{Binding IsExecuting}">
-                                                    <ProgressBar IsIndeterminate="True"
-                                                                 Width="90" Height="3"
-                                                                 VerticalAlignment="Center"
-                                                                 Foreground="{StaticResource AccentPrimaryBrush}"/>
-                                                    <TextBlock Text="{Binding ExecutionStatus}"
-                                                               FontSize="11"
-                                                               Foreground="{StaticResource AccentPrimaryBrush}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </StackPanel>
-
-                                            <!-- Actions -->
-                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"
-                                                        VerticalAlignment="Center">
-                                                <!-- View Task Chat button (only for tasks that have run) -->
-                                                <Button Command="{Binding $parent[UserControl].DataContext.OpenTaskSessionCommand}"
-                                                        CommandParameter="{Binding Task}"
-                                                        Background="{StaticResource BgTertiaryBrush}"
-                                                        Padding="10,6"
-                                                        CornerRadius="6"
-                                                        ToolTip.Tip="View task execution chat"
-                                                        IsVisible="{Binding Task.TaskSessionId, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"
-                                                                  Width="13" Height="13"
-                                                                  Foreground="{StaticResource AccentPrimaryBrush}"/>
-                                                        <TextBlock Text="View Chat"
-                                                                   FontSize="12"
-                                                                   Foreground="{StaticResource AccentPrimaryBrush}"/>
-                                                    </StackPanel>
-                                                </Button>
-                                                <Button Command="{Binding $parent[UserControl].DataContext.RunTaskCommand}"
-                                                        CommandParameter="{Binding}"
-                                                        Background="{StaticResource BgTertiaryBrush}"
-                                                        Padding="10,6"
-                                                        CornerRadius="6"
-                                                        ToolTip.Tip="Run this task now">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <PathIcon Data="{x:Static shared:UiIcons.Active}"
-                                                                  Width="13" Height="13"
-                                                                  Foreground="{StaticResource AccentPrimaryBrush}"/>
-                                                        <TextBlock Text="Run Now"
-                                                                   FontSize="12"
-                                                                   Foreground="{StaticResource AccentPrimaryBrush}"/>
-                                                    </StackPanel>
-                                                </Button>
-                                                <Button Command="{Binding $parent[UserControl].DataContext.EditTaskCommand}"
-                                                        CommandParameter="{Binding Task}"
-                                                        Background="{StaticResource BgTertiaryBrush}"
-                                                        Padding="10,6"
-                                                        CornerRadius="6">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <PathIcon Data="{x:Static shared:UiIcons.Settings}"
-                                                                  Width="13" Height="13"
-                                                                  Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                        <TextBlock Text="Edit"
-                                                                   FontSize="12"
-                                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                    </StackPanel>
-                                                </Button>
-                                                <Button Command="{Binding $parent[UserControl].DataContext.DeleteTaskCommand}"
-                                                        CommandParameter="{Binding Task}"
-                                                        Background="{StaticResource BgTertiaryBrush}"
-                                                        Padding="10,6"
-                                                        CornerRadius="6"
-                                                        ToolTip.Tip="Delete task">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <PathIcon Data="{x:Static shared:UiIcons.Delete}"
-                                                                  Width="13"
-                                                                  Height="13"
-                                                                  Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                        <TextBlock Text="Delete"
-                                                                   FontSize="12"
-                                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                    </StackPanel>
-                                                </Button>
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </Grid>
-            </Border>
-            </Grid>
-        </ScrollViewer>
-
-        <!-- Executed Tasks List Panel -->
-        <Border Grid.Row="1"
-                Background="{StaticResource BgSecondaryBrush}"
-                BorderBrush="{StaticResource BorderPrimaryBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="15"
-                Margin="15"
-                IsVisible="{Binding ShowExecutedTasksPanel}">
-            <StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
-                    <Button Command="{Binding CloseExecutedTasksCommand}"
-                            Background="{StaticResource BgTertiaryBrush}"
-                            Padding="6" CornerRadius="4" VerticalAlignment="Center">
-                        <PathIcon Data="{x:Static shared:UiIcons.Back}" Width="16" Height="16"
-                                  Foreground="{StaticResource TextSecondaryBrush}"/>
-                    </Button>
-                    <PathIcon Data="{x:Static shared:UiIcons.Flag}" Width="18" Height="18"
-                              Foreground="{StaticResource AccentPrimaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Text="Past 30 Days - Executed Task Chats" FontSize="16" FontWeight="SemiBold"
-                               Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding ExecutedTasks.Count, StringFormat='({0})'}" FontSize="13"
-                               Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center"/>
-                </StackPanel>
-                <Border Background="{StaticResource BgTertiaryBrush}" CornerRadius="6" Padding="16" 
-                        IsVisible="{Binding !ExecutedTasks.Count}">
-                    <TextBlock Text="No executed tasks in the past 30 days. Tasks that have run will appear here."
-                               FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-                </Border>
-                <ScrollViewer>
-                    <ItemsControl ItemsSource="{Binding ExecutedTasks}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type models:CalendarTask}">
-                                <Border Background="{StaticResource BgCardBrush}"
-                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                        BorderThickness="1" CornerRadius="6"
-                                        Padding="12" Margin="0,0,0,8">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <StackPanel Grid.Column="0" Spacing="4">
-                                            <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
-                                                       Foreground="{StaticResource TextPrimaryBrush}"
-                                                       TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding Description}" FontSize="12"
-                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                       TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"
-                                                       IsVisible="{Binding Description, Converter={StaticResource StringNotEmptyConverter}}"/>
-                                            <StackPanel Orientation="Horizontal" Spacing="12">
-                                                <TextBlock FontSize="11" Foreground="{StaticResource TextTertiaryBrush}">
-                                                    <Run Text="Due:"/>
-                                                    <Run Text="{Binding DueDate, StringFormat='{}{0:MMM dd, yyyy}'}"/>
-                                                </TextBlock>
-                                                <TextBlock FontSize="11" Foreground="{StaticResource AccentPrimaryBrush}"
-                                                           IsVisible="{Binding TaskSessionId, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                                    <Run Text="● Has chat log"/>
-                                                </TextBlock>
-                                            </StackPanel>
-                                        </StackPanel>
-                                        <Button Grid.Column="1"
-                                                Command="{Binding $parent[UserControl].DataContext.OpenExecutedTaskChatCommand}"
-                                                CommandParameter="{Binding}"
-                                                Background="{StaticResource AccentPrimaryBrush}"
-                                                Padding="12,8" CornerRadius="6" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <PathIcon Data="{x:Static shared:UiIcons.OpenLink}" Width="13" Height="13" Foreground="White"/>
-                                                <TextBlock Text="View Chat" FontSize="12" Foreground="White"/>
-                                            </StackPanel>
-                                        </Button>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </StackPanel>
-        </Border>
-
-        <!-- Upcoming (Pending) Tasks Detail Panel -->
-        <Border Grid.Row="1"
-                Background="{StaticResource BgSecondaryBrush}"
-                BorderBrush="{StaticResource BorderPrimaryBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="15"
-                Margin="15"
-                IsVisible="{Binding ShowUpcomingPanel}">
-            <StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
-                    <Button Command="{Binding BackFromUpcomingCommand}"
-                            Background="{StaticResource BgTertiaryBrush}"
-                            Padding="6" CornerRadius="4" VerticalAlignment="Center">
-                        <PathIcon Data="{x:Static shared:UiIcons.Back}" Width="16" Height="16"
-                                  Foreground="{StaticResource TextSecondaryBrush}"/>
-                    </Button>
-                    <PathIcon Data="{x:Static shared:UiIcons.Active}" Width="18" Height="18"
-                              Foreground="{StaticResource AccentPrimaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Text="Next 30 Days - Pending Tasks" FontSize="16" FontWeight="SemiBold"
-                               Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding UpcomingTasks.Count, StringFormat='({0})'}" FontSize="13"
-                               Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center"/>
-                </StackPanel>
-                <Border Background="{StaticResource BgTertiaryBrush}" CornerRadius="6" Padding="16"
-                        IsVisible="{Binding !UpcomingTasks.Count}">
-                    <TextBlock Text="No pending tasks in the next 30 days. Scheduled tasks will appear here."
-                               FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-                </Border>
-                <ScrollViewer>
-                    <ItemsControl ItemsSource="{Binding UpcomingTasks}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type models:CalendarTask}">
-                                <Border Background="{StaticResource BgCardBrush}"
-                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                        BorderThickness="1" CornerRadius="6"
-                                        Padding="12" Margin="0,0,0,8">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <StackPanel Grid.Column="0" Spacing="4">
-                                            <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
-                                                       Foreground="{StaticResource TextPrimaryBrush}"
-                                                       TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding Description}" FontSize="12"
-                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                       TextTrimming="CharacterEllipsis" MaxLines="3" TextWrapping="Wrap"
-                                                       IsVisible="{Binding Description, Converter={StaticResource StringNotEmptyConverter}}"/>
-                                            <StackPanel Orientation="Horizontal" Spacing="12">
-                                                <TextBlock FontSize="11" Foreground="{StaticResource TextTertiaryBrush}">
-                                                    <Run Text="Due:"/>
-                                                    <Run Text="{Binding DueDate, StringFormat='{}{0:MMM dd, yyyy}'}"/>
-                                                </TextBlock>
-                                                <TextBlock Text="{Binding DueTime}" FontSize="11"
-                                                           Foreground="{StaticResource TextTertiaryBrush}"
-                                                           IsVisible="{Binding DueTime, Converter={StaticResource StringNotEmptyConverter}}"/>
-                                                <Border Background="{StaticResource BgTertiaryBrush}"
-                                                        CornerRadius="8" Padding="6,1"
-                                                        IsVisible="{Binding Recurrence, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                                    <TextBlock Text="Recurring" FontSize="10"
-                                                               Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                </Border>
-                                                <TextBlock FontSize="11" Foreground="{StaticResource AccentPrimaryBrush}"
-                                                           IsVisible="{Binding TaskSessionId, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                                    <Run Text="● Has chat log"/>
-                                                </TextBlock>
-                                            </StackPanel>
-                                        </StackPanel>
-                                        <Button Grid.Column="1"
-                                                Command="{Binding $parent[UserControl].DataContext.OpenTaskSessionCommand}"
-                                                CommandParameter="{Binding}"
-                                                Background="{StaticResource AccentPrimaryBrush}"
-                                                Padding="12,8" CornerRadius="6" VerticalAlignment="Center"
-                                                IsVisible="{Binding TaskSessionId, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <PathIcon Data="{x:Static shared:UiIcons.OpenLink}" Width="13" Height="13" Foreground="White"/>
-                                                <TextBlock Text="View Chat" FontSize="12" Foreground="White"/>
-                                            </StackPanel>
-                                        </Button>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </StackPanel>
-        </Border>
-
-        <!-- Task Chat Viewer -->
-        <Border Grid.Row="1"
-                Background="{StaticResource BgSecondaryBrush}"
-                BorderBrush="{StaticResource BorderPrimaryBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="15"
-                Margin="15"
-                IsVisible="{Binding ShowTaskChat}">
-            <Grid RowDefinitions="Auto,*">
-                <Grid Grid.Row="0" ColumnDefinitions="Auto,*" Margin="0,0,0,12">
-                    <Button Grid.Column="0" Command="{Binding BackToExecutedTasksCommand}"
-                            Background="{StaticResource BgTertiaryBrush}"
-                            Padding="10,6" CornerRadius="6" Margin="0,0,15,0" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <PathIcon Data="{x:Static shared:UiIcons.Back}" Width="14" Height="14"
-                                      Foreground="{StaticResource TextSecondaryBrush}"/>
-                            <TextBlock Text="Back" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
-                        </StackPanel>
-                    </Button>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
-                        <PathIcon Data="{x:Static shared:UiIcons.Chat}" Width="18" Height="18"
-                                  Foreground="{StaticResource AccentPrimaryBrush}"/>
-                        <TextBlock Text="{Binding CurrentTaskChatTitle}" FontSize="16" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" MaxWidth="360"/>
-                        <TextBlock Text="{Binding CurrentTaskSessionId}" FontSize="11"
-                                   Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </Grid>
-                <Border Grid.Row="1" Background="{StaticResource BgCardBrush}"
-                        CornerRadius="6" Padding="4">
-                    <Grid>
-                        <!-- Loading state -->
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10"
-                                    IsVisible="{Binding IsTaskChatLoading}">
-                            <PathIcon Data="{x:Static shared:UiIcons.Refresh}" Width="32" Height="32"
-                                      Foreground="{StaticResource TextTertiaryBrush}"/>
-                            <TextBlock Text="Loading chat…" FontSize="13"
-                                       Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
-                        </StackPanel>
-
-                        <!-- Empty state -->
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10"
-                                    IsVisible="{Binding TaskChatIsEmpty}">
-                            <PathIcon Data="{x:Static shared:UiIcons.Chat}" Width="48" Height="48"
-                                      Foreground="{StaticResource TextTertiaryBrush}"/>
-                            <TextBlock Text="No chat log found for this task." FontSize="14" FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center"/>
-                            <TextBlock Text="The task may not have executed yet, or its conversation was cleared."
-                                       FontSize="12" Foreground="{StaticResource TextTertiaryBrush}"
-                                       HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="420"
-                                       TextAlignment="Center"/>
-                        </StackPanel>
-
-                        <!-- Transcript -->
-                        <ScrollViewer>
-                            <ItemsControl ItemsSource="{Binding TaskChatEntries}" Margin="8">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate DataType="{x:Type vm:CalendarChatEntry}">
-                                        <Border CornerRadius="6" Padding="10,8" Margin="0,0,0,8"
-                                                Background="{StaticResource BgSecondaryBrush}"
-                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                                BorderThickness="1">
-                                            <StackPanel Spacing="3">
-                                                <TextBlock Text="{Binding RoleLabel}"
-                                                           FontSize="10" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
-                                                <SelectableTextBlock Text="{Binding Text}"
-                                                           FontSize="12" TextWrapping="Wrap"
-                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Grid>
-                </Border>
-            </Grid>
-        </Border>
-
-        <!-- Task Editor Dialog (embedded overlay) -->
-        <Border Grid.Row="1"
-                Background="#80000000"
-                IsVisible="{Binding ShowTaskEditor}"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch">
-            <ScrollViewer x:Name="EditorScrollViewer"
-                          HorizontalScrollBarVisibility="Disabled"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalAlignment="Stretch"
-                          VerticalAlignment="Center"
-                          Margin="12">
-                <Border x:Name="EditorCard"
-                        Background="{StaticResource BgSecondaryBrush}"
-                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="24"
-                        MaxWidth="720"
-                        HorizontalAlignment="Stretch"
-                        VerticalAlignment="Top">
-                <StackPanel Spacing="12">
-                    <TextBlock Text="{Binding EditorDialogTitle}" FontSize="18" FontWeight="Bold"
-                               Foreground="{StaticResource TextPrimaryBrush}"/>
-
-                    <Border Background="{StaticResource ErrorBrush}"
-                            CornerRadius="4" Padding="10,6"
-                            IsVisible="{Binding HasError}">
-                        <TextBlock Text="{Binding ErrorMessage}"
-                                   Foreground="White" FontSize="12" TextWrapping="Wrap"/>
-                    </Border>
-
-                    <TextBlock Text="* required" FontSize="11"
-                               Foreground="{StaticResource TextTertiaryBrush}"/>
-
-                    <TextBlock Text="Title *" FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}"/>
-                    <TextBox Text="{Binding EditorTitle}" Watermark="Task title"
-                             Classes.field-invalid="{Binding TitleInvalid}"
-                             FontSize="13"/>
-
-                    <TextBlock Text="Description *" FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}"/>
-                    <TextBox Text="{Binding EditorDescription}" Watermark="Required description"
-                             Classes.field-invalid="{Binding DescriptionInvalid}"
-                             FontSize="13" Height="60" TextWrapping="Wrap"
-                             AcceptsReturn="True"/>
-
-                    <Grid x:Name="EditorDateTimeGrid"
-                          ColumnDefinitions="*"
-                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
-                          ColumnSpacing="0"
-                          RowSpacing="8">
-                        <TextBlock x:Name="EditorDateLabel"
-                                   Grid.Row="0" Grid.Column="0" Text="Date *" FontSize="12"
-                                   Foreground="{StaticResource TextSecondaryBrush}"/>
-                        <TextBlock x:Name="EditorTimeLabel"
-                                   Grid.Row="2" Grid.Column="0" Text="Time *" FontSize="12"
-                                   Foreground="{StaticResource TextSecondaryBrush}"/>
-                        <Border x:Name="EditorDatePickerBorder"
-                                Grid.Row="1" Grid.Column="0" BorderThickness="0"
-                                Classes.field-invalid="{Binding DueDateInvalid}">
-                            <DatePicker HorizontalAlignment="Stretch"
-                                        MinWidth="260"
-                                        SelectedDate="{Binding EditorDueDate}"/>
-                        </Border>
-                        <Border x:Name="EditorTimePickerBorder"
-                                Grid.Row="3" Grid.Column="0" BorderThickness="0"
-                                Classes.field-invalid="{Binding DueTimeInvalid}">
-                            <TimePicker HorizontalAlignment="Stretch"
-                                        MinWidth="150"
-                                        SelectedTime="{Binding EditorDueTime}"/>
-                        </Border>
-
-                        <CheckBox x:Name="EditorRecurringCheckBox"
-                                  Grid.Row="4" Grid.ColumnSpan="1"
-                                  IsChecked="{Binding EditorIsRecurring}"
-                                  Margin="0,4,0,0">
-                            <TextBlock Text="Recurring" FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}"/>
-                        </CheckBox>
-
-                        <StackPanel x:Name="EditorRepeatPanel"
-                                    Grid.Row="5"
-                                    Grid.Column="0"
-                                    IsVisible="{Binding EditorIsRecurring}"
-                                    Spacing="4">
-                            <TextBlock Text="Repeat every" FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}"/>
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <NumericUpDown Value="{Binding EditorRecurrenceInterval}"
-                                               Minimum="1" Maximum="100000" Increment="1"
-                                               FormatString="0"
-                                               Width="120"
-                                               VerticalAlignment="Center"/>
-                                <ComboBox SelectedIndex="{Binding EditorRecurrenceIndex}"
-                                          MinWidth="120"
-                                          VerticalAlignment="Center">
-                                    <ComboBoxItem Content="Minutes"/>
-                                    <ComboBoxItem Content="Hours"/>
-                                    <ComboBoxItem Content="Days"/>
-                                    <ComboBoxItem Content="Weeks"/>
-                                    <ComboBoxItem Content="Months"/>
-                                </ComboBox>
-                            </StackPanel>
-                        </StackPanel>
-
-                        <StackPanel x:Name="EditorEndPanel"
-                                    Grid.Row="6"
-                                    Grid.Column="0"
-                                    IsVisible="{Binding EditorIsRecurring}"
-                                    Spacing="4">
-                            <TextBlock Text="End after (times) or End date" FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}"/>
-                            <TextBox Text="{Binding EditorEndAfterText}"
-                                     Watermark="# times or date"
-                                     FontSize="12"/>
-                        </StackPanel>
-                    </Grid>
-
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12" Margin="0,12,0,0">
-                        <Button Command="{Binding CancelEditorCommand}"
-                                Background="Transparent"
-                                Padding="16,8"
-                                CornerRadius="6">
-                            <TextBlock Text="Cancel" FontSize="13"
-                                       Foreground="{StaticResource TextSecondaryBrush}"/>
-                        </Button>
-                        <Button Command="{Binding SaveTaskCommand}"
-                                Background="{StaticResource AccentPrimaryBrush}"
-                                Padding="16,8"
-                                CornerRadius="6">
-                            <TextBlock Text="Save" FontSize="13" Foreground="White"/>
-                        </Button>
-                    </StackPanel>
-                </StackPanel>
-                </Border>
-            </ScrollViewer>
-        </Border>
-
-        <!-- Delete Confirmation Dialog -->
-        <Border Grid.Row="1"
-                Background="#80000000"
-                IsVisible="{Binding ShowDeleteConfirm}"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch">
-            <Border Background="{StaticResource BgSecondaryBrush}"
-                    BorderBrush="{StaticResource BorderPrimaryBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="24"
-                    Width="400"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center">
-                <StackPanel Spacing="12">
-                    <TextBlock Text="Delete Task?" FontSize="18" FontWeight="Bold"
-                               Foreground="{StaticResource TextPrimaryBrush}"/>
-                    <TextBlock Text="{Binding DeletingTask.Title, StringFormat='Are you sure you want to delete &quot;{0}&quot;?'}"
-                               FontSize="13"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               TextWrapping="Wrap"/>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12" Margin="0,8,0,0">
-                        <Button Command="{Binding CancelDeleteCommand}"
-                                Background="Transparent"
-                                Padding="16,8"
-                                CornerRadius="6">
-                            <TextBlock Text="Cancel" FontSize="13"
-                                       Foreground="{StaticResource TextSecondaryBrush}"/>
-                        </Button>
-                        <Button Command="{Binding ConfirmDeleteCommand}"
-                                Background="{StaticResource ErrorBrush}"
-                                Padding="16,8"
-                                CornerRadius="6">
-                            <TextBlock Text="Delete" FontSize="13" Foreground="White"/>
-                        </Button>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-        </Border>
+<UserControl xmlns="https://github.com/avaloniaui"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:vm="using:Automaton.UI.ViewModels" xmlns:models="using:Automaton.Core.Models"
+ x:Class="Automaton.UI.Views.CalendarView" x:Name="CalendarRoot" x:DataType="vm:CalendarViewModel">
+ <UserControl.Styles>
+  <Style Selector="TextBlock"><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/></Style>
+  <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/><Setter Property="FontSize" Value="12"/></Style>
+  <Style Selector="TextBlock.label"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,8,0,0"/></Style>
+  <Style Selector="Border.card"><Setter Property="Background" Value="{DynamicResource BgSecondaryBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderPrimaryBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Padding" Value="16"/></Style>
+  <Style Selector="Button"><Setter Property="MinHeight" Value="34"/><Setter Property="Padding" Value="12,6"/></Style>
+  <Style Selector="Button.primary"><Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}"/><Setter Property="Foreground" Value="White"/></Style>
+  <Style Selector="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
+  <Style Selector="TextBox"><Setter Property="MinHeight" Value="36"/></Style>
+  <Style Selector="ComboBox"><Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="36"/></Style>
+ </UserControl.Styles>
+ <Grid RowDefinitions="Auto,Auto,*" Margin="20" RowSpacing="12">
+  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+   <StackPanel Spacing="4"><TextBlock Text="Calendar" FontSize="24" FontWeight="SemiBold"/><TextBlock Classes="muted" Text="Scheduled work, connected to your conversations."/></StackPanel>
+   <Button Grid.Column="1" Content="New task" Classes="primary" Command="{Binding AddTaskCommand}" VerticalAlignment="Center"/>
+  </Grid>
+  <StackPanel Grid.Row="1" Spacing="8">
+   <WrapPanel><TextBlock Text="{Binding SchedulerText}" Classes="muted" Margin="0,0,18,6"/><TextBlock Text="{Binding SummaryText}" Classes="muted"/></WrapPanel>
+   <Border Background="{DynamicResource BgTertiaryBrush}" Padding="10" CornerRadius="6" IsVisible="{Binding HasError}"><SelectableTextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}"/></Border>
+   <ProgressBar IsIndeterminate="True" Height="2" IsVisible="{Binding IsLoading}"/>
+  </StackPanel>
+  <Grid Grid.Row="2" x:Name="WorkspaceGrid" ColumnDefinitions="*,420" ColumnSpacing="16">
+   <Grid x:Name="AgendaPane" RowDefinitions="Auto,Auto,*" RowSpacing="10">
+    <StackPanel Spacing="8">
+     <TextBox Text="{Binding SearchText}" PlaceholderText="Search tasks, instructions, projects or chats" AutomationProperties.Name="Search scheduled tasks"/>
+     <WrapPanel>
+      <ComboBox ItemsSource="{Binding StatusFilters}" SelectedItem="{Binding StatusFilter}" Width="150" Margin="0,0,8,8" AutomationProperties.Name="Task status filter"/>
+      <ComboBox ItemsSource="{Binding Threads}" SelectedItem="{Binding ThreadFilter}" PlaceholderText="All chats" MaxWidth="280" MinWidth="150" Margin="0,0,8,8" AutomationProperties.Name="Filter by chat"/>
+      <Button Content="Clear filters" Command="{Binding ClearFiltersCommand}" Margin="0,0,8,8"/>
+      <ToggleButton Content="Month view" IsChecked="{Binding MonthMode}" Padding="12,6" Margin="0,0,8,8"/>
+      <Button Content="Refresh" Command="{Binding RefreshCommand}" Margin="0,0,0,8"/>
+     </WrapPanel>
+    </StackPanel>
+    <Border Grid.Row="1" Classes="card" IsVisible="{Binding MonthMode}">
+     <StackPanel Spacing="8">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+       <Button Content="‹" Command="{Binding PreviousMonthCommand}" AutomationProperties.Name="Previous month"/>
+       <TextBlock Grid.Column="1" Text="{Binding MonthTitle}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       <Button Grid.Column="2" Content="Today" Command="{Binding TodayCommand}"/>
+       <Button Grid.Column="3" Content="›" Command="{Binding NextMonthCommand}" AutomationProperties.Name="Next month"/>
+      </Grid>
+      <UniformGrid Columns="7"><TextBlock Text="Mon"/><TextBlock Text="Tue"/><TextBlock Text="Wed"/><TextBlock Text="Thu"/><TextBlock Text="Fri"/><TextBlock Text="Sat"/><TextBlock Text="Sun"/></UniformGrid>
+      <ItemsControl ItemsSource="{Binding MonthDays}">
+       <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="7"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+       <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:CalendarDay">
+        <Button Command="{Binding #CalendarRoot.DataContext.SelectDayCommand}" CommandParameter="{Binding}" HorizontalAlignment="Stretch" Margin="1" Padding="4" MinHeight="46" ToolTip.Tip="{Binding Date}">
+         <StackPanel><TextBlock Text="{Binding Label}"/><TextBlock Text="{Binding CountText}" FontSize="9" Foreground="{DynamicResource AccentPrimaryBrush}" TextTrimming="CharacterEllipsis"/></StackPanel>
+        </Button>
+       </DataTemplate></ItemsControl.ItemTemplate>
+      </ItemsControl>
+     </StackPanel>
+    </Border>
+    <Grid Grid.Row="2">
+     <ListBox ItemsSource="{Binding Tasks}" SelectedItem="{Binding SelectedTask}" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Scheduled tasks">
+      <ListBox.ItemTemplate><DataTemplate x:DataType="vm:CalendarTaskItemViewModel">
+       <Border Classes="card" Margin="0,0,0,8">
+        <StackPanel Spacing="6">
+         <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding Group}" FontSize="11" Foreground="{DynamicResource AccentPrimaryBrush}"/><TextBlock Grid.Column="1" Text="{Binding StateText}" Classes="muted"/></Grid>
+         <TextBlock Text="{Binding Task.Title}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+         <TextBlock Text="{Binding ThreadLabel}" Classes="muted" TextTrimming="CharacterEllipsis"/>
+         <TextBlock Text="{Binding ScheduleText}" Classes="muted" TextWrapping="Wrap"/>
+         <TextBlock Text="{Binding NextText}" FontWeight="SemiBold" FontSize="12"/>
+         <TextBlock Text="{Binding LastResult}" Classes="muted" TextTrimming="CharacterEllipsis"/>
+         <StackPanel IsVisible="{Binding IsBusy}" Spacing="4"><ProgressBar IsIndeterminate="True" Height="2"/><TextBlock Text="{Binding ExecutionStatus}" Classes="muted"/></StackPanel>
+        </StackPanel>
+       </Border>
+      </DataTemplate></ListBox.ItemTemplate>
+     </ListBox>
+     <StackPanel IsVisible="{Binding IsEmpty}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" MaxWidth="360">
+      <TextBlock Text="No schedules here yet" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+      <TextBlock Text="Ask in a chat: “Check this every morning and tell me when something changes.” You can also create a task here." TextWrapping="Wrap" TextAlignment="Center" Classes="muted"/>
+      <Button Content="Create a task" Command="{Binding AddTaskCommand}" HorizontalAlignment="Center"/>
+     </StackPanel>
     </Grid>
+   </Grid>
+   <Border Grid.Column="1" x:Name="DetailsPane" Classes="card" IsVisible="{Binding HasSelection}" Padding="18">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+     <StackPanel Spacing="12">
+      <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Task details" Classes="muted" VerticalAlignment="Center"/><Button Grid.Column="1" Content="Close" Command="{Binding CloseDetailsCommand}"/></Grid>
+      <TextBlock Text="{Binding SelectedTask.Task.Title}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBlock Text="{Binding SelectedTask.ThreadLabel}" Classes="muted" TextWrapping="Wrap"/>
+      <Button Content="Open chat" Command="{Binding OpenChatCommand}" HorizontalAlignment="Left"/>
+      <TextBlock Text="Instructions" Classes="label"/><SelectableTextBlock Text="{Binding SelectedInstructions}" TextWrapping="Wrap"/>
+      <TextBlock Text="Schedule" Classes="label"/><TextBlock Text="{Binding SelectedTask.ScheduleText}" TextWrapping="Wrap" Classes="muted"/><TextBlock Text="{Binding SelectedTask.NextText}"/>
+      <WrapPanel>
+       <Button Content="Edit schedule" Command="{Binding EditTaskCommand}" Margin="0,0,6,6"/>
+       <Button Content="Run now" Command="{Binding RunNowCommand}" IsEnabled="{Binding !IsRunning}" Margin="0,0,6,6"/>
+       <Button Content="{Binding PauseLabel}" Command="{Binding PauseCommand}" IsEnabled="{Binding CanPause}" ToolTip.Tip="Pause prevents future runs; it does not stop the current run." Margin="0,0,6,6"/>
+       <Button Content="Stop run" Command="{Binding StopRunCommand}" IsVisible="{Binding IsRunning}" Margin="0,0,6,6"/>
+       <Button Content="Skip next" Command="{Binding SkipNextCommand}" IsEnabled="{Binding CanSkip}" Margin="0,0,6,6"/>
+       <Button Content="Move next run" Command="{Binding RescheduleNextCommand}" IsEnabled="{Binding CanSkip}" Margin="0,0,6,6"/>
+       <Button Content="Cancel schedule" Command="{Binding CancelScheduleCommand}" IsEnabled="{Binding CanPause}" Margin="0,0,6,6"/>
+      </WrapPanel>
+      <TextBlock Text="Notifications" Classes="label"/><TextBlock Text="{Binding SelectedNotification}" TextWrapping="Wrap" Classes="muted"/>
+      <TextBlock Text="Stop condition" Classes="label"/><TextBlock Text="{Binding SelectedStop}" Classes="muted" TextWrapping="Wrap"/>
+      <Expander Header="Last observation"><SelectableTextBlock Text="{Binding SelectedBaseline}" TextWrapping="Wrap"/></Expander>
+      <TextBlock Text="Run history" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
+      <TextBlock Text="No runs yet. Each execution will appear here with its result and a link to the chat." IsVisible="{Binding HistoryEmpty}" Classes="muted" TextWrapping="Wrap"/>
+      <ItemsControl ItemsSource="{Binding Runs}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="models:CalendarRun">
+       <Border BorderBrush="{DynamicResource BorderPrimaryBrush}" BorderThickness="0,1,0,0" Padding="0,12" Margin="0,4">
+        <StackPanel Spacing="6">
+         <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding Outcome}" FontWeight="SemiBold"/><TextBlock Grid.Column="1" Text="{Binding DurationText}" Classes="muted"/></Grid>
+         <TextBlock Text="{Binding StartedText}" Classes="muted"/>
+         <SelectableTextBlock Text="{Binding Summary}" TextWrapping="Wrap" MaxHeight="180"/>
+         <Button Content="Open run chat" Command="{Binding #CalendarRoot.DataContext.OpenRunChatCommand}" CommandParameter="{Binding}" HorizontalAlignment="Left"/>
+        </StackPanel>
+       </Border>
+      </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+     </StackPanel>
+    </ScrollViewer>
+   </Border>
+  </Grid>
+  <Border Grid.RowSpan="3" Background="#B0000000" IsVisible="{Binding ShowTaskEditor}" CornerRadius="10">
+   <Border Classes="card" MaxWidth="680" Margin="12" Padding="0" HorizontalAlignment="Stretch">
+    <Grid RowDefinitions="Auto,*,Auto">
+     <Grid ColumnDefinitions="*,Auto" Margin="20,16"><TextBlock Text="{Binding EditorHeading}" FontSize="22" FontWeight="SemiBold"/><Button Grid.Column="1" Content="Close" Command="{Binding CloseEditorCommand}"/></Grid>
+     <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="20,0,20,16" Spacing="8">
+       <TextBlock Text="{Binding EditorError}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" IsVisible="{Binding HasEditorError}"/>
+       <TextBlock Text="Title" Classes="label"/><TextBox x:Name="TitleField" Text="{Binding EditorTitle}" PlaceholderText="A short name for this task" AutomationProperties.Name="Task title"/>
+       <TextBlock Text="What should the assistant do?" Classes="label"/><TextBox Text="{Binding EditorDescription}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="100" AutomationProperties.Name="Execution instructions"/>
+       <TextBlock Text="Run in chat" Classes="label"/><TextBox Text="{Binding ThreadSearch}" PlaceholderText="Find a project or chat" AutomationProperties.Name="Search target chats"/>
+       <ComboBox ItemsSource="{Binding FilteredThreads}" SelectedItem="{Binding EditorThread}" PlaceholderText="Choose an existing chat" AutomationProperties.Name="Target chat"/>
+       <TextBlock Text="The task uses this chat’s context, model and permissions." Classes="muted" TextWrapping="Wrap"/>
+       <TextBlock Text="Schedule" Classes="label"/><ComboBox ItemsSource="{Binding Kinds}" SelectedItem="{Binding EditorKind}" AutomationProperties.Name="Schedule type"/>
+       <WrapPanel IsVisible="{Binding !IsCheck}">
+        <StackPanel Margin="0,0,12,8"><TextBlock Text="Start date" Classes="muted"/><DatePicker SelectedDate="{Binding EditorDueDate}" AutomationProperties.Name="Start date"/></StackPanel>
+        <StackPanel Margin="0,0,0,8"><TextBlock Text="Time" Classes="muted"/><TimePicker SelectedTime="{Binding EditorDueTime}" ClockIdentifier="24HourClock" AutomationProperties.Name="Start time"/></StackPanel>
+       </WrapPanel>
+       <TextBlock Text="Timezone" Classes="label"/><ComboBox ItemsSource="{Binding TimeZones}" SelectedItem="{Binding EditorTimeZone}" AutomationProperties.Name="Schedule timezone"/>
+       <StackPanel Spacing="6" IsVisible="{Binding ShowInterval}">
+        <TextBlock Text="Repeat every" Classes="label"/><NumericUpDown Value="{Binding EditorInterval}" Minimum="1" Maximum="100000" FormatString="0" AutomationProperties.Name="Repeat interval"/>
+        <ComboBox ItemsSource="{Binding Recurrences}" SelectedItem="{Binding EditorRecurrence}" IsVisible="{Binding IsRepeating}" AutomationProperties.Name="Repeat unit"/>
+        <TextBlock Text="Minutes between checks. The first check runs after one interval." IsVisible="{Binding IsCheck}" Classes="muted" TextWrapping="Wrap"/>
+        <CheckBox Content="Weekdays only" IsChecked="{Binding EditorWeekdays}" IsVisible="{Binding CanUseWeekdays}"/>
+       </StackPanel>
+       <TextBlock Text="End schedule" Classes="label"/><ComboBox ItemsSource="{Binding EndModes}" SelectedItem="{Binding EditorEndMode}" AutomationProperties.Name="End schedule"/>
+       <NumericUpDown Value="{Binding EditorEndCount}" Minimum="1" Maximum="100000" FormatString="0" IsVisible="{Binding EndByCount}" AutomationProperties.Name="Number of runs"/>
+       <DatePicker SelectedDate="{Binding EditorEndDate}" IsVisible="{Binding EndByDate}" AutomationProperties.Name="End date"/>
+       <TextBox Text="{Binding EditorStopCondition}" PlaceholderText="Or stop when… (optional condition)" TextWrapping="Wrap" AutomationProperties.Name="Stop condition"/>
+       <TextBlock Text="Notify me" Classes="label"/><ComboBox ItemsSource="{Binding Notifications}" SelectedItem="{Binding EditorNotify}" AutomationProperties.Name="Notification policy"/>
+       <TextBox Text="{Binding EditorNotifyCriteria}" PlaceholderText="What changes should trigger an alert?" TextWrapping="Wrap" IsVisible="{Binding CustomNotifications}" AutomationProperties.Name="Notification criteria"/>
+       <TextBlock Text="If a run is missed" Classes="label"/><ComboBox ItemsSource="{Binding MissedPolicies}" SelectedItem="{Binding EditorMissed}" AutomationProperties.Name="Missed run policy"/>
+       <Expander Header="Current observation / baseline" IsVisible="{Binding IsCheck}"><TextBox Text="{Binding EditorBaseline}" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="70"/></Expander>
+       <Border Classes="card" Background="{DynamicResource BgTertiaryBrush}" Margin="0,12,0,0"><TextBlock Text="{Binding PreviewText}" TextWrapping="Wrap"/></Border>
+      </StackPanel>
+     </ScrollViewer>
+     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="20,12" Spacing="8">
+      <Button Content="Cancel" Command="{Binding CloseEditorCommand}"/><Button Content="Save schedule" Classes="primary" Command="{Binding SaveTaskCommand}" IsEnabled="{Binding !IsSaving}"/>
+     </StackPanel>
+    </Grid>
+   </Border>
+  </Border>
+  <Border Grid.RowSpan="3" Background="#B0000000" IsVisible="{Binding ShowNextEditor}">
+   <Border Classes="card" MaxWidth="450" Margin="12" VerticalAlignment="Center">
+    <StackPanel Spacing="12"><TextBlock Text="Move the next run" FontSize="20" FontWeight="SemiBold"/><TextBlock Text="Only the next run changes. Uses the schedule’s timezone." TextWrapping="Wrap" Classes="muted"/>
+     <DatePicker SelectedDate="{Binding NextDate}"/><TimePicker SelectedTime="{Binding NextTime}" ClockIdentifier="24HourClock"/>
+     <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"/>
+     <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Cancel" Command="{Binding CloseNextEditorCommand}"/><Button Content="Save" Command="{Binding SaveNextCommand}"/></StackPanel>
+    </StackPanel>
+   </Border>
+  </Border>
+ </Grid>
 </UserControl>

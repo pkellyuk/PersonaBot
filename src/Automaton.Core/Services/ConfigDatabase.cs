@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
@@ -77,13 +77,14 @@ public sealed class ConfigDatabase : IDisposable
     /// </summary>
     public string DatabasePath { get; }
 
-    private ConfigDatabase()
+    private ConfigDatabase() : this(Path.Combine(AutomatonPaths.HomeDirectory, _databaseFileName)) { }
+
+    public ConfigDatabase(string databasePath)
     {
         AutomatonDebug.Log("ConfigDatabase: Constructor entry");
         // Ensure directory exists
-        Directory.CreateDirectory(AutomatonPaths.HomeDirectory);
-
-        DatabasePath = Path.Combine(AutomatonPaths.HomeDirectory, _databaseFileName);
+        DatabasePath = Path.GetFullPath(databasePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath)!);
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = DatabasePath,
@@ -587,7 +588,11 @@ public sealed class ConfigDatabase : IDisposable
             ("RunCount", "INTEGER NOT NULL DEFAULT 0"),
             ("LastRunError", "TEXT"),
             ("TaskSessionId", "TEXT"),
-            ("RecurrenceInterval", "INTEGER NOT NULL DEFAULT 1")
+            ("RecurrenceInterval", "INTEGER NOT NULL DEFAULT 1"),
+            ("ScheduleJson", "TEXT"),
+            ("ClaimedRunId", "TEXT"),
+            ("ClaimedBy", "TEXT"),
+            ("ClaimedAt", "TEXT")
         };
 
         foreach (var (name, definition) in columnsToAdd)
@@ -608,6 +613,14 @@ public sealed class ConfigDatabase : IDisposable
             "CREATE INDEX IF NOT EXISTS idx_cal_tasks_nextrun ON CalendarTasks(IsWatch, NextRunAt);";
         indexCommand.ExecuteNonQuery();
 
+        using var runsCommand = connection.CreateCommand();
+        runsCommand.CommandText = @"CREATE TABLE IF NOT EXISTS CalendarRuns (
+            Id TEXT PRIMARY KEY, TaskId TEXT NOT NULL, SessionId TEXT,
+            ScheduledAt TEXT NOT NULL, StartedAt TEXT NOT NULL, FinishedAt TEXT,
+            Outcome TEXT NOT NULL, Summary TEXT NOT NULL, MessageId TEXT,
+            FOREIGN KEY(TaskId) REFERENCES CalendarTasks(Id) ON DELETE CASCADE);
+            CREATE INDEX IF NOT EXISTS idx_calendar_runs_task ON CalendarRuns(TaskId, StartedAt);";
+        runsCommand.ExecuteNonQuery();
         AutomatonDebug.Log("ConfigDatabase.EnsureCalendarWatchColumns: Exit");
     }
 

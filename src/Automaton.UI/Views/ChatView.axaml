@@ -1,4 +1,4 @@
-﻿<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:shared="using:Automaton.UI"
              xmlns:vm="using:Automaton.UI.ViewModels"
@@ -328,6 +328,28 @@
                         </StackPanel>
                     </StackPanel>
                 </Border>
+                <Expander Header="Scheduled tasks in this chat" IsVisible="{Binding HasChatCalendarTasks}">
+                    <ScrollViewer MaxHeight="200">
+                        <ItemsControl ItemsSource="{Binding ChatCalendarTasks}">
+                            <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:CalendarTaskItemViewModel">
+                                <Border Background="{DynamicResource BgTertiaryBrush}" CornerRadius="8" Padding="12" Margin="0,4">
+                                    <StackPanel Spacing="5">
+                                        <TextBlock Text="{Binding Task.Title}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding ScheduleText}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        <TextBlock Text="{Binding NextText}" FontSize="11" Foreground="{DynamicResource AccentPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding StateText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        <TextBlock Text="Runs in this chat" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        <WrapPanel>
+                                            <Button Content="Open in Calendar" Command="{Binding #ChatRoot.DataContext.OpenChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}" Margin="0,0,6,0"/>
+                                            <Button Content="Edit" Command="{Binding #ChatRoot.DataContext.EditChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}" Margin="0,0,6,0"/>
+                                            <Button Content="Pause / resume" Command="{Binding #ChatRoot.DataContext.PauseChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Expander>
             </StackPanel>
         </Border>
 

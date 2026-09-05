@@ -11,7 +11,8 @@ public enum CalendarTaskStatus
 {
     Pending,
     Completed,
-    Cancelled
+    Cancelled,
+    Paused
 }
 
 /// <summary>
@@ -184,6 +185,59 @@ public class CalendarTask
     /// </summary>
     [JsonPropertyName("lastRunError")]
     public string? LastRunError { get; set; }
+
+    [JsonPropertyName("schedule")]
+    public CalendarScheduleOptions Schedule { get; set; } = new();
+
+    /// <summary>
+    /// Id of the <see cref="CalendarRun"/> currently executing this task, or null when idle.
+    /// The claim is taken atomically in the database so that two scheduler processes sharing
+    /// config.db (the desktop and its headless child, or the CLI) never run the same task twice.
+    /// </summary>
+    [JsonPropertyName("claimedRunId")]
+    public string? ClaimedRunId { get; set; }
+
+    /// <summary>"machine:pid" of the process holding <see cref="ClaimedRunId"/>.</summary>
+    [JsonPropertyName("claimedBy")]
+    public string? ClaimedBy { get; set; }
+
+    [JsonPropertyName("claimedAt")]
+    public DateTime? ClaimedAt { get; set; }
+
+    /// <summary>True while some scheduler process holds a run claim on this task.</summary>
+    [JsonIgnore]
+    public bool IsClaimed => !string.IsNullOrWhiteSpace(ClaimedRunId);
+}
+
+public class CalendarScheduleOptions
+{
+    public string? TargetSessionId { get; set; }
+    public string TimeZoneId { get; set; } = TimeZoneInfo.Local.Id;
+    public bool WeekdaysOnly { get; set; }
+    public string MissedRunPolicy { get; set; } = "run_once";
+    public string NotificationPolicy { get; set; } = "changes";
+    public DateTime? NextOverrideUtc { get; set; }
+}
+
+public class CalendarRun
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string TaskId { get; set; } = "";
+    public string? SessionId { get; set; }
+    public DateTime ScheduledAt { get; set; }
+    public DateTime StartedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? FinishedAt { get; set; }
+    public string Outcome { get; set; } = "Running";
+    public string Summary { get; set; } = "";
+    public string? MessageId { get; set; }
+    public string DurationText => FinishedAt.HasValue ? $"{(FinishedAt.Value - StartedAt).TotalSeconds:0}s" : "In progress";
+    public string StartedText => StartedAt.ToLocalTime().ToString("dd MMM HH:mm");
+}
+
+public record CalendarThreadChoice(string StateId, string Name, string ProjectName)
+{
+    public string Label => string.IsNullOrWhiteSpace(ProjectName) ? Name : $"{ProjectName} / {Name}";
+    public override string ToString() => Label;
 }
 
 /// <summary>

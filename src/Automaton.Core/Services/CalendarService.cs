@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -13,8 +13,11 @@ namespace Automaton.Core.Services;
 /// Service for calendar task CRUD and recurrence computation.
 /// Backed by CalendarTasks and CalendarTaskOccurrences tables in config.db.
 /// </summary>
-public class CalendarService
+public partial class CalendarService
 {
+    private readonly ConfigDatabase? _database;
+    private ConfigDatabase Database => _database ?? ConfigDatabase.Instance;
+    public CalendarService(ConfigDatabase? database = null) { _database = database; }
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = false,
@@ -27,7 +30,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var now = DateTime.UtcNow;
 
             if (string.IsNullOrWhiteSpace(task.Id))
@@ -41,12 +44,12 @@ public class CalendarService
                     Recurrence, RecurrenceInterval, EndAfter, EndDate, Tags, Status, CreatedAt, UpdatedAt,
                     TaskSessionId, IsWatch, SourceSessionId, WatchSessionId, Objective, IntervalMinutes,
                     NotifyCriteria, StopCondition, LastObservation, NextRunAt, LastRunAt,
-                    RunCount, LastRunError)
+                    RunCount, LastRunError, ScheduleJson)
                 VALUES (@Id, @TaskType, @Title, @Description, @DueDate, @DueTime,
                     @Recurrence, @RecurrenceInterval, @EndAfter, @EndDate, @Tags, @Status, @CreatedAt, @UpdatedAt,
                     @TaskSessionId, @IsWatch, @SourceSessionId, @WatchSessionId, @Objective, @IntervalMinutes,
                     @NotifyCriteria, @StopCondition, @LastObservation, @NextRunAt, @LastRunAt,
-                    @RunCount, @LastRunError)",
+                    @RunCount, @LastRunError, @ScheduleJson)",
                 new SqliteParameter("@Id", task.Id),
                 new SqliteParameter("@TaskType", task.TaskType.ToString()),
                 new SqliteParameter("@Title", task.Title),
@@ -73,9 +76,11 @@ public class CalendarService
                 new SqliteParameter("@NextRunAt", (object?)task.NextRunAt?.ToString("O") ?? DBNull.Value),
                 new SqliteParameter("@LastRunAt", (object?)task.LastRunAt?.ToString("O") ?? DBNull.Value),
                 new SqliteParameter("@RunCount", task.RunCount),
-                new SqliteParameter("@LastRunError", (object?)task.LastRunError ?? DBNull.Value)
+                new SqliteParameter("@LastRunError", (object?)task.LastRunError ?? DBNull.Value),
+                new SqliteParameter("@ScheduleJson", JsonSerializer.Serialize(task.Schedule))
             );
 
+            RaiseChanged();
             return task;
         });
     }
@@ -85,7 +90,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var results = new List<CalendarTask>();
 
             var sql = "SELECT * FROM CalendarTasks WHERE 1=1";
@@ -93,7 +98,7 @@ public class CalendarService
 
             if (from.HasValue)
             {
-                sql += " AND DueDate >= @From";
+                sql += " AND (DueDate >= @From OR TaskType = 'Recurring')";
                 parameters.Add(new SqliteParameter("@From", from.Value.ToString("yyyy-MM-dd")));
             }
             if (to.HasValue)
@@ -141,8 +146,8 @@ public class CalendarService
                     && task.Recurrence.HasValue
                     && IsDateBasedRecurrence(task.Recurrence.Value))
                 {
-                    var occurrences = ComputeOccurrences(task, from ?? DateTime.MinValue,
-                        to ?? DateTime.MaxValue);
+                    var occurrences = ComputeOccurrences(task, from ?? DateTime.Today,
+                        to ?? (from ?? DateTime.Today).AddDays(30));
                     foreach (var occDate in occurrences)
                     {
                         var occTask = CloneForOccurrence(task, occDate);
@@ -163,7 +168,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var rows = db.Query("SELECT * FROM CalendarTasks WHERE Id = @Id",
                 new SqliteParameter("@Id", taskId));
 
@@ -174,121 +179,15 @@ public class CalendarService
         });
     }
 
-    public Task UpdateTaskAsync(CalendarTask updates)
-    {
-        return Task.Run(() =>
-        {
-            var db = ConfigDatabase.Instance;
-            var now = DateTime.UtcNow;
-
-            var sets = new List<string> { "UpdatedAt = @UpdatedAt" };
-            var parameters = new List<SqliteParameter>
-            {
-                new("@Id", updates.Id),
-                new("@UpdatedAt", now.ToString("O"))
-            };
-
-            if (updates.Title != null)
-            {
-                sets.Add("Title = @Title");
-                parameters.Add(new SqliteParameter("@Title", updates.Title));
-            }
-            if (updates.Description != null)
-            {
-                sets.Add("Description = @Description");
-                parameters.Add(new SqliteParameter("@Description", updates.Description));
-            }
-            if (updates.DueDate != default)
-            {
-                sets.Add("DueDate = @DueDate");
-                parameters.Add(new SqliteParameter("@DueDate", updates.DueDate.ToString("yyyy-MM-dd")));
-            }
-            if (updates.DueTime != null)
-            {
-                sets.Add("DueTime = @DueTime");
-                parameters.Add(new SqliteParameter("@DueTime", updates.DueTime));
-            }
-            if (updates.Recurrence.HasValue)
-            {
-                sets.Add("Recurrence = @Recurrence");
-                parameters.Add(new SqliteParameter("@Recurrence", updates.Recurrence.ToString()));
-            }
-            if (updates.EndAfter.HasValue)
-            {
-                sets.Add("EndAfter = @EndAfter");
-                parameters.Add(new SqliteParameter("@EndAfter", updates.EndAfter.Value));
-            }
-            if (updates.EndDate.HasValue)
-            {
-                sets.Add("EndDate = @EndDate");
-                parameters.Add(new SqliteParameter("@EndDate", updates.EndDate.Value.ToString("yyyy-MM-dd")));
-            }
-            if (updates.Tags.Count > 0)
-            {
-                sets.Add("Tags = @Tags");
-                parameters.Add(new SqliteParameter("@Tags", JsonSerializer.Serialize(updates.Tags, JsonOptions)));
-            }
-            if (updates.SourceSessionId != null)
-            {
-                sets.Add("SourceSessionId = @SourceSessionId");
-                parameters.Add(new SqliteParameter("@SourceSessionId", updates.SourceSessionId));
-            }
-            if (updates.TaskSessionId != null)
-            {
-                sets.Add("TaskSessionId = @TaskSessionId");
-                parameters.Add(new SqliteParameter("@TaskSessionId", updates.TaskSessionId));
-            }
-            if (updates.WatchSessionId != null)
-            {
-                sets.Add("WatchSessionId = @WatchSessionId");
-                parameters.Add(new SqliteParameter("@WatchSessionId", updates.WatchSessionId));
-            }
-            if (updates.Objective != null)
-            {
-                sets.Add("Objective = @Objective");
-                parameters.Add(new SqliteParameter("@Objective", updates.Objective));
-            }
-            if (updates.IntervalMinutes.HasValue)
-            {
-                sets.Add("IntervalMinutes = @IntervalMinutes");
-                parameters.Add(new SqliteParameter("@IntervalMinutes", updates.IntervalMinutes.Value));
-            }
-            if (updates.NotifyCriteria != null)
-            {
-                sets.Add("NotifyCriteria = @NotifyCriteria");
-                parameters.Add(new SqliteParameter("@NotifyCriteria", updates.NotifyCriteria));
-            }
-            if (updates.StopCondition != null)
-            {
-                sets.Add("StopCondition = @StopCondition");
-                parameters.Add(new SqliteParameter("@StopCondition", updates.StopCondition));
-            }
-            if (updates.LastObservation != null)
-            {
-                sets.Add("LastObservation = @LastObservation");
-                parameters.Add(new SqliteParameter("@LastObservation", updates.LastObservation));
-            }
-            if (updates.NextRunAt.HasValue)
-            {
-                sets.Add("NextRunAt = @NextRunAt");
-                parameters.Add(new SqliteParameter("@NextRunAt", updates.NextRunAt.Value.ToString("O")));
-            }
-
-            if (sets.Count <= 1) return; // nothing to update besides timestamp
-
-            var sql = $"UPDATE CalendarTasks SET {string.Join(", ", sets)} WHERE Id = @Id";
-            db.Execute(sql, parameters.ToArray());
-        });
-    }
-
     public Task DeleteTaskAsync(string taskId)
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             // Occurrences cascade-delete via FK
             db.Execute("DELETE FROM CalendarTasks WHERE Id = @Id",
                 new SqliteParameter("@Id", taskId));
+            RaiseChanged();
         });
     }
 
@@ -296,7 +195,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var now = DateTime.UtcNow;
 
             var task = GetTaskAsync(taskId).Result;
@@ -329,7 +228,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var now = DateTime.UtcNow;
 
             db.Execute("UPDATE CalendarTasks SET Status = @Status, UpdatedAt = @UpdatedAt WHERE Id = @Id",
@@ -350,7 +249,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var rows = db.Query(@"
                 SELECT * FROM CalendarTasks
                 WHERE IsWatch = 1
@@ -374,7 +273,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var rows = db.Query(
                 "SELECT * FROM CalendarTasks WHERE IsWatch = 1 ORDER BY NextRunAt ASC, UpdatedAt DESC");
             return rows.Select(RowToTask).ToList();
@@ -389,7 +288,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             // Filter for non-watch tasks that have executed at least once
             var sql = "SELECT * FROM CalendarTasks WHERE TaskSessionId IS NOT NULL AND TaskSessionId != '' AND IsWatch = 0";
             var parameters = new List<SqliteParameter>();
@@ -426,7 +325,7 @@ public class CalendarService
 
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var now = DateTime.UtcNow;
 
             db.Execute(@"
@@ -454,7 +353,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var rows = db.Query(@"
                 SELECT * FROM CalendarTasks
                 WHERE IsWatch = 0
@@ -482,7 +381,7 @@ public class CalendarService
 
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var now = DateTime.UtcNow;
 
             db.Execute(@"
@@ -518,7 +417,7 @@ public class CalendarService
 
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var now = DateTime.UtcNow;
 
             db.Execute(@"
@@ -552,7 +451,7 @@ public class CalendarService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var rows = db.Query(
                 "SELECT * FROM CalendarTaskOccurrences WHERE TaskId = @TaskId ORDER BY OccurrenceDate ASC",
                 new SqliteParameter("@TaskId", taskId));
@@ -572,33 +471,25 @@ public class CalendarService
     public static List<DateTime> ComputeOccurrences(CalendarTask template, DateTime from, DateTime to)
     {
         var results = new List<DateTime>();
-        if (!template.Recurrence.HasValue) return results;
-        if (!IsDateBasedRecurrence(template.Recurrence.Value)) return results;
-
-        var interval = template.RecurrenceInterval < 1 ? 1 : template.RecurrenceInterval;
-        var current = template.DueDate.Date;
-        int count = 0;
-
-        while (current <= to && current <= (template.EndDate ?? DateTime.MaxValue))
+        if (!template.Recurrence.HasValue || !IsDateBasedRecurrence(template.Recurrence.Value)) return results;
+        var step = Math.Max(1, template.RecurrenceInterval);
+        for (int n = 0; n < (template.EndAfter ?? int.MaxValue); n++)
         {
-            if (template.EndAfter.HasValue && count >= template.EndAfter.Value)
-                break;
-
-            if (current >= from)
+            DateTime date;
+            try
             {
-                results.Add(current);
-                count++;
+                date = template.Recurrence.Value switch
+                {
+                    RecurrenceType.Daily => template.DueDate.Date.AddDays((long)n * step),
+                    RecurrenceType.Weekly => template.DueDate.Date.AddDays((long)n * 7 * step),
+                    _ => template.DueDate.Date.AddMonths(checked(n * step))
+                };
             }
-
-            current = template.Recurrence.Value switch
-            {
-                RecurrenceType.Daily => current.AddDays(interval),
-                RecurrenceType.Weekly => current.AddDays(7 * interval),
-                RecurrenceType.Monthly => current.AddMonths(interval),
-                _ => current.AddDays(interval)
-            };
+            catch (ArgumentOutOfRangeException) { break; }
+            catch (OverflowException) { break; }
+            if (date > to || date > (template.EndDate ?? DateTime.MaxValue)) break;
+            if (date >= from && (!template.Schedule.WeekdaysOnly || date.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday))) results.Add(date);
         }
-
         return results;
     }
 
@@ -658,8 +549,17 @@ public class CalendarService
             NextRunAt = row.TryGetValue("NextRunAt", out var nra) && nra is string nras ? ParseTimestamp(nras) : null,
             LastRunAt = row.TryGetValue("LastRunAt", out var lra) && lra is string lras ? ParseTimestamp(lras) : null,
             RunCount = row.TryGetValue("RunCount", out var rcv) && rcv is long rcl ? (int)rcl : 0,
-            LastRunError = row.TryGetValue("LastRunError", out var lre) ? lre as string : null
+            LastRunError = row.TryGetValue("LastRunError", out var lre) ? lre as string : null,
+            ClaimedRunId = row.TryGetValue("ClaimedRunId", out var cri) ? cri as string : null,
+            ClaimedBy = row.TryGetValue("ClaimedBy", out var cby) ? cby as string : null,
+            ClaimedAt = row.TryGetValue("ClaimedAt", out var cat) && cat is string cats ? ParseTimestamp(cats) : null
         };
+
+        if (row.TryGetValue("ScheduleJson", out var settings) && settings is string settingsJson)
+        {
+            try { task.Schedule = JsonSerializer.Deserialize<CalendarScheduleOptions>(settingsJson) ?? new(); }
+            catch (JsonException) { task.Schedule = new(); }
+        }
 
         if (row["Tags"] is string tagsJson && !string.IsNullOrEmpty(tagsJson))
         {
@@ -732,6 +632,10 @@ public class CalendarService
             EndDate = template.EndDate,
             Status = template.Status,
             Tags = template.Tags,
+            Schedule = template.Schedule,
+            IsWatch = template.IsWatch,
+            NextRunAt = template.NextRunAt,
+            LastRunError = template.LastRunError,
             TaskSessionId = template.TaskSessionId,
             SourceSessionId = template.SourceSessionId,
             LastRunAt = template.LastRunAt,

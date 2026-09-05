@@ -1,8 +1,7 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Globalization;
 using System.Text.Json;
-using System.Threading.Tasks;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Automaton.Core.Abstracts;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
@@ -12,357 +11,428 @@ using Automaton.Tools.Models;
 namespace Automaton.Tools.Tools;
 
 /// <summary>
-/// Single unified calendar tool with an operation parameter for full CRUD control.
-/// Operations: create, list, update, delete, complete, cancel.
+/// The LLM's single entry point to the calendar: schedule work in an existing chat thread and
+/// manage it afterwards. Shares <see cref="CalendarSchedule"/> and <see cref="CalendarService"/>
+/// with the UI so both see identical validation and next-run times.
 /// </summary>
 public class CalendarControlTool : BaseTool<CalendarControlToolParameters>
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+    private static readonly Regex OffsetSuffix = new(@"[+-]\d{2}:\d{2}$", RegexOptions.Compiled);
 
-    private readonly CalendarService _calendarService;
+    private readonly CalendarService _calendar;
+    private readonly IServiceProvider? _services;
 
-    public CalendarControlTool(CalendarService calendarService)
+    public CalendarControlTool(CalendarService calendarService, IServiceProvider? services = null)
     {
-        _calendarService = calendarService;
+        _calendar = calendarService ?? throw new ArgumentNullException(nameof(calendarService));
+        _services = services;
     }
 
     public override string Id => "calendar_control";
 
     public override string Description =>
-        "Single tool for full calendar task management. Supports one-off tasks, recurring tasks, and AI-managed 'watches'. " +
-        "Operations: create, list, update, delete, complete, cancel. " +
-        "For 'create' (non-watch), ALL of these are required: taskType (one_off|recurring), title, description, " +
-        "dueDate (yyyy-MM-dd), dueTime (HH:mm); for recurring tasks recurrence (daily|weekly|monthly) is also required. " +
-        "Optionally provide endAfter (int), endDate (yyyy-MM-dd), tags (string[]). " +
-        "For 'list', optionally provide from, to (yyyy-MM-dd), status (pending|completed|cancelled), " +
-        "and taskType filter. " +
-        "For 'update', provide taskId and any fields to change. " +
-        "For 'delete', 'complete', or 'cancel', provide taskId. " +
-        "For 'complete' on a recurring task, also provide occurrenceDate (yyyy-MM-dd). " +
-        "WATCHES: to schedule a recurring autonomous check (e.g. 'check this order every 4h and alert me on a state change'), " +
-        "create with isWatch=true, an objective (what to check + what completing looks like), intervalMinutes (e.g. 240 for 4h), " +
-        "notifyCriteria (when to raise an inbox alert), and stopCondition (when to stop, in plain language). " +
-        "sourceSessionId defaults to the current conversation so the watch can pull deeper context later. " +
-        "Optionally seed lastObservation with the current state you just checked, so the first scheduled run has a baseline to compare against. " +
-        "The watch runs headlessly on its interval; it should read freely but broadcast an inbox alert before any state-changing action.";
+        "Schedule assistant tasks in existing chat threads and manage them. The current chat is the default target. " +
+        "Operations: create, list, get, update, delete, complete, cancel, pause, resume, skip_next, run_now, stop_run, history, threads. " +
+        "Create requires title, description (the execution instructions), dueDate yyyy-MM-dd and dueTime HH:mm; " +
+        "taskType defaults to one_off. Repeating tasks use taskType=recurring, recurrence=minutely|hourly|daily|weekly|monthly and recurrenceInterval>=1. " +
+        "For periodic checks use isWatch=true, objective and intervalMinutes. " +
+        "Set targetSessionId to a persistent state ID from threads; otherwise the current conversation is used. " +
+        "Optional timeZoneId, weekdaysOnly (daily schedules), endAfter, endDate, notificationPolicy=changes|all|failures|custom, " +
+        "notifyCriteria, stopCondition, missedRunPolicy=run_once|skip. Defaults: local timezone, changes only, run missed work once. " +
+        "The scheduler records success and finishes one-off tasks; do not rely on the executing LLM to mark success. " +
+        "Update only supplied fields. clearEnd=true removes end constraints; nextRunAt is an ISO timestamp with offset to move just the next run. " +
+        "Failures pause the schedule and surface in the inbox. Use get/history to inspect results. List returns schedules, not unlimited expanded occurrences.";
 
-    public override JsonSchema Parameters { get; } = CreateSchema(
-        new Dictionary<string, JsonSchemaProperty>
-        {
-            ["operation"] = Property("string", "Calendar operation to perform.",
-                new List<string> { "create", "list", "update", "delete", "complete", "cancel" }),
-
-            // ── create / update ──
-            ["taskType"] = Property("string", "Task type: 'one_off' for single tasks, 'recurring' for repeating tasks.",
-                new List<string> { "one_off", "recurring" }),
-            ["title"] = Property("string", "Task title. Required for create."),
-            ["description"] = Property("string", "Task description. Required for create (non-watch)."),
-            ["dueDate"] = Property("string", "Due date in ISO 8601 format (yyyy-MM-dd). For recurring tasks, the first occurrence date. Required for create (non-watch)."),
-            ["dueTime"] = Property("string", "Time in HH:mm format. Required for create (non-watch)."),
-            ["recurrence"] = Property("string", "Recurrence rule: 'daily', 'weekly', or 'monthly'. Required when taskType=recurring.",
-                new List<string> { "daily", "weekly", "monthly" }),
-            ["endAfter"] = new JsonSchemaProperty
-            {
-                Type = "integer",
-                Description = "Maximum number of occurrences for a recurring task.",
-                Minimum = 1
-            },
-            ["endDate"] = Property("string", "Hard end date for a recurring task (yyyy-MM-dd)."),
-            ["tags"] = new JsonSchemaProperty
-            {
-                Type = "array",
-                Description = "Optional tags for the task.",
-                Items = new JsonSchema { Type = "string" }
-            },
-
-            // ── update / delete / complete / cancel ──
-            ["taskId"] = Property("string", "The ID of the task to update, delete, complete, or cancel."),
-
-            // ── complete (recurring occurrence) ──
-            ["occurrenceDate"] = Property("string", "For recurring tasks, the specific occurrence date to complete (yyyy-MM-dd)."),
-
-            // ── list filters ──
-            ["from"] = Property("string", "Filter tasks from this date (yyyy-MM-dd). Only used with 'list' operation."),
-            ["to"] = Property("string", "Filter tasks up to this date (yyyy-MM-dd). Only used with 'list' operation."),
-            ["status"] = Property("string", "Filter by status: 'pending', 'completed', or 'cancelled'. Only used with 'list' operation.",
-                new List<string> { "pending", "completed", "cancelled" }),
-
-            // ── watch fields ──
-            ["isWatch"] = Property("boolean", "Set true to create an AI-managed watch that the scheduler fires on an interval."),
-            ["sourceSessionId"] = Property("string", "The originating conversation for a watch's context. Defaults to the current conversation when omitted."),
-            ["objective"] = Property("string", "What the watch is trying to accomplish — the instruction the executing AI follows each fire."),
-            ["intervalMinutes"] = new JsonSchemaProperty
-            {
-                Type = "integer",
-                Description = "Watch fire interval in minutes (e.g. 240 = every 4 hours).",
-                Minimum = 1
-            },
-            ["notifyCriteria"] = Property("string", "Natural-language condition that, when met, should raise an inbox alert."),
-            ["stopCondition"] = Property("string", "Natural-language condition that, when met, should stop the watch (mark it complete)."),
-            ["lastObservation"] = Property("string", "Snapshot of the current observed state. Seed at create time for a baseline; the running watch updates it each fire.")
-        },
-        new List<string> { "operation" });
-
-    protected override async Task<ToolResult> ExecuteInternalAsync(
-        CalendarControlToolParameters parameters, ToolContext context)
+    public override JsonSchema Parameters { get; } = CreateSchema(new Dictionary<string, JsonSchemaProperty>
     {
-        AutomatonDebug.Log($"CalendarControlTool.ExecuteInternalAsync: operation={parameters.Operation}");
+        ["operation"] = Property("string", "Operation.", new() { "create", "list", "get", "update", "delete", "complete", "cancel", "pause", "resume", "skip_next", "run_now", "stop_run", "history", "threads" }),
+        ["taskId"] = Property("string", "Task ID for an existing task."),
+        ["title"] = Property("string", "Short title."),
+        ["description"] = Property("string", "Instructions the scheduled assistant executes."),
+        ["taskType"] = Property("string", "Schedule type.", new() { "one_off", "recurring" }),
+        ["dueDate"] = Property("string", "Start date yyyy-MM-dd."),
+        ["dueTime"] = Property("string", "Time HH:mm in the schedule timezone."),
+        ["recurrence"] = Property("string", "Repeat unit.", new() { "minutely", "hourly", "daily", "weekly", "monthly" }),
+        ["recurrenceInterval"] = new() { Type = "integer", Minimum = 1, Description = "Number of repeat units." },
+        ["weekdaysOnly"] = Property("boolean", "Only Monday-Friday, for daily repeating schedules."),
+        ["endAfter"] = new() { Type = "integer", Minimum = 1, Description = "Stop after this many runs." },
+        ["endDate"] = Property("string", "Last allowed date yyyy-MM-dd."),
+        ["clearEnd"] = Property("boolean", "Remove both end constraints."),
+        ["targetSessionId"] = Property("string", "Persistent chat state ID. Defaults to this chat on create."),
+        ["sourceSessionId"] = Property("string", "Originating chat, for compatibility. Prefer targetSessionId."),
+        ["timeZoneId"] = Property("string", "Timezone ID, e.g. Europe/London."),
+        ["notificationPolicy"] = Property("string", "When to notify.", new() { "changes", "all", "failures", "custom" }),
+        ["missedRunPolicy"] = Property("string", "After downtime, run once or skip missed work.", new() { "run_once", "skip" }),
+        ["nextRunAt"] = Property("string", "Move the next run only; ISO timestamp with offset or Z."),
+        ["isWatch"] = Property("boolean", "Periodic check using objective and intervalMinutes."),
+        ["objective"] = Property("string", "What to check."),
+        ["intervalMinutes"] = new() { Type = "integer", Minimum = 1, Description = "Minutes between checks." },
+        ["notifyCriteria"] = Property("string", "What changes deserve an inbox alert."),
+        ["stopCondition"] = Property("string", "Natural-language condition for completing the schedule."),
+        ["lastObservation"] = Property("string", "Latest observation, used as a baseline."),
+        ["tags"] = new() { Type = "array", Items = new JsonSchema { Type = "string" }, Description = "Task labels." },
+        ["from"] = Property("string", "Filter by next run, from yyyy-MM-dd."),
+        ["to"] = Property("string", "Filter by next run, through yyyy-MM-dd."),
+        ["status"] = Property("string", "Filter pending, paused, completed or cancelled."),
+        ["occurrenceDate"] = Property("string", "Complete a particular recurring occurrence yyyy-MM-dd.")
+    }, new() { "operation" });
 
-        return parameters.Operation switch
-        {
-            "create" => await CreateAsync(parameters, context),
-            "list" => await ListAsync(parameters),
-            "update" => await UpdateAsync(parameters),
-            "delete" => await DeleteAsync(parameters),
-            "complete" => await CompleteAsync(parameters),
-            "cancel" => await CancelAsync(parameters),
-            _ => throw new ArgumentException($"Unknown operation: {parameters.Operation}")
-        };
-    }
-
-    private async Task<ToolResult> CreateAsync(CalendarControlToolParameters p, ToolContext context)
+    protected override async Task<ToolResult> ExecuteInternalAsync(CalendarControlToolParameters p, ToolContext context)
     {
-        if (string.IsNullOrWhiteSpace(p.Title))
-            throw new ArgumentException("title is required for create");
-
-        var isWatch = p.IsWatch == true;
-
-        // Ordinary tasks must be fully specified. Watches schedule by interval and have their
-        // own required set (objective, intervalMinutes) validated below.
-        if (!isWatch)
+        if (p == null)
         {
-            if (string.IsNullOrWhiteSpace(p.Description))
-                throw new ArgumentException("description is required for create");
-            if (string.IsNullOrWhiteSpace(p.DueDate))
-                throw new ArgumentException("dueDate is required for create");
-            if (string.IsNullOrWhiteSpace(p.DueTime))
-                throw new ArgumentException("dueTime (HH:mm) is required for create");
-            if (p.TaskType == "recurring" && string.IsNullOrWhiteSpace(p.Recurrence))
-                throw new ArgumentException("recurrence (daily|weekly|monthly) is required for a recurring task");
+            throw new ArgumentNullException(nameof(p));
         }
 
-        var taskType = p.TaskType == "recurring"
-            ? CalendarTaskType.Recurring
-            : CalendarTaskType.OneOff;
-
-        CalendarTask task = new()
+        if (context == null)
         {
-            TaskType = taskType,
-            Title = p.Title,
-            Description = p.Description,
-            DueDate = !string.IsNullOrWhiteSpace(p.DueDate) ? DateTime.Parse(p.DueDate) : DateTime.Today,
-            DueTime = p.DueTime,
-            Tags = p.Tags ?? new(),
-            SourceSessionId = !string.IsNullOrWhiteSpace(p.SourceSessionId)
-                ? p.SourceSessionId
-                : (string.IsNullOrWhiteSpace(context.SessionId) ? null : context.SessionId)
-        };
-
-        if (taskType == CalendarTaskType.Recurring)
-        {
-            if (!string.IsNullOrWhiteSpace(p.Recurrence))
-                task.Recurrence = Enum.Parse<RecurrenceType>(p.Recurrence, ignoreCase: true);
-            task.EndAfter = p.EndAfter;
-            if (!string.IsNullOrWhiteSpace(p.EndDate))
-                task.EndDate = DateTime.Parse(p.EndDate);
+            throw new ArgumentNullException(nameof(context));
         }
 
-        if (isWatch)
+        AutomatonDebug.Log($"CalendarControlTool.ExecuteInternalAsync: Entry - operation={p.Operation}, taskId={p.TaskId}, session={context.SessionId}");
+
+        ToolResult result;
+        switch (p.Operation)
         {
-            if (string.IsNullOrWhiteSpace(p.Objective))
-                throw new ArgumentException("objective is required when isWatch=true");
-            if (!p.IntervalMinutes.HasValue || p.IntervalMinutes.Value < 1)
-                throw new ArgumentException("intervalMinutes (>= 1) is required when isWatch=true");
-
-            task.IsWatch = true;
-            task.Objective = p.Objective;
-            task.IntervalMinutes = p.IntervalMinutes;
-            task.NotifyCriteria = p.NotifyCriteria;
-            task.StopCondition = p.StopCondition;
-            task.LastObservation = p.LastObservation;
-            task.EndAfter = p.EndAfter;
-            if (!string.IsNullOrWhiteSpace(p.EndDate))
-                task.EndDate = DateTime.Parse(p.EndDate);
-
-            // First fire happens one interval from now, so we don't immediately re-check
-            // state the AI just observed when creating the watch.
-            task.NextRunAt = DateTime.UtcNow.AddMinutes(p.IntervalMinutes.Value);
-
-            // Seed the dedicated child conversation this watch's checks execute against,
-            // capturing the creating context's working directory/project. It is never
-            // registered in the project thread tree, so it stays out of the chat tree
-            // and surfaces only in the calendar.
-            task.WatchSessionId = await SeedWatchSessionAsync(task, context);
+            case "threads":
+                result = Result("Available chats", await _calendar.ListThreadsAsync().ConfigureAwait(false));
+                break;
+            case "list":
+                result = await ListAsync(p).ConfigureAwait(false);
+                break;
+            case "create":
+                result = await CreateAsync(p, context).ConfigureAwait(false);
+                break;
+            default:
+                result = await ManageAsync(p).ConfigureAwait(false);
+                break;
         }
 
-        var created = await _calendarService.CreateTaskAsync(task);
-
-        return new ToolResult
-        {
-            Title = $"Task created: {created.Title}",
-            Output = JsonSerializer.Serialize(created, JsonOptions),
-            Metadata = new Dictionary<string, object>
-            {
-                ["taskId"] = created.Id,
-                ["dueDate"] = created.DueDate.ToString("yyyy-MM-dd"),
-                ["isWatch"] = created.IsWatch,
-                ["watchSessionId"] = created.WatchSessionId ?? "",
-                ["nextRunAt"] = created.NextRunAt?.ToString("O") ?? ""
-            }
-        };
-    }
-
-    private static async Task<string> SeedWatchSessionAsync(CalendarTask task, ToolContext context)
-    {
-        var childStateId = $"watch/{task.Id}";
-
-        var directory = context.Directory ?? string.Empty;
-        var worktree = string.IsNullOrWhiteSpace(context.Worktree) ? directory : context.Worktree;
-
-        var systemMessage =
-            "You are an autonomous calendar watch running headlessly on a schedule — there is no human present in this " +
-            "conversation. Each turn you are asked to perform a check, compare it against the last observed state, and " +
-            "raise an inbox alert (the question tool with broadcast=true) only when the notify criteria is met. " +
-            "Read and inspect freely. Before any write, update, exec, or otherwise state-changing action, broadcast an " +
-            "alert describing what you found and the action you propose, then stop and leave the action for the human.";
-
-        var childState = new ConversationState
-        {
-            SessionId = Guid.NewGuid().ToString(),
-            Agent = "watch",
-            Directory = directory,
-            Worktree = worktree,
-            ProjectId = context.ProjectId,
-            FullPermissionMode = true,
-            Messages = new List<Message>
-            {
-                new()
-                {
-                    Id = Guid.NewGuid().ToString(),
-                    Role = "system",
-                    Content = systemMessage
-                }
-            }
-        };
-
-        var persistence = new ConversationPersistenceService(childStateId, context.ProjectId);
-        await persistence.SaveStateAsync(childState);
-
-        AutomatonDebug.Log($"CalendarControlTool.SeedWatchSessionAsync: seeded child session {childStateId} for watch {task.Id}");
-        return childStateId;
+        AutomatonDebug.Log($"CalendarControlTool.ExecuteInternalAsync: Exit - operation={p.Operation} title={result.Title}");
+        return result;
     }
 
     private async Task<ToolResult> ListAsync(CalendarControlToolParameters p)
     {
-        DateTime? from = !string.IsNullOrWhiteSpace(p.From) ? DateTime.Parse(p.From) : null;
-        DateTime? to = !string.IsNullOrWhiteSpace(p.To) ? DateTime.Parse(p.To) : null;
+        AutomatonDebug.Log($"CalendarControlTool.ListAsync: Entry - status={p.Status}, taskType={p.TaskType}, from={p.From}, to={p.To}");
+        var tasks = (await _calendar.ListAllAsync().ConfigureAwait(false)).AsEnumerable();
+        if (p.Status != null)
+        {
+            tasks = tasks.Where(t => t.Status.ToString().Equals(p.Status, StringComparison.OrdinalIgnoreCase));
+        }
 
-        var tasks = await _calendarService.ListTasksAsync(from, to, p.Status, p.TaskType);
+        if (p.TaskType != null)
+        {
+            var type = ParseTaskType(p.TaskType);
+            tasks = tasks.Where(t => t.TaskType == type);
+        }
 
-        var output = JsonSerializer.Serialize(new { tasks }, JsonOptions);
+        if (p.From != null)
+        {
+            var from = Date(p.From);
+            tasks = tasks.Where(t => SafeNext(t)?.Date >= from);
+        }
+
+        if (p.To != null)
+        {
+            var to = Date(p.To);
+            tasks = tasks.Where(t => SafeNext(t)?.Date <= to);
+        }
+
+        var snapshots = tasks.Select(Snapshot).ToList();
+        AutomatonDebug.Log($"CalendarControlTool.ListAsync: Exit - {snapshots.Count} schedules");
+        return Result("Calendar schedules", snapshots);
+    }
+
+    private async Task<ToolResult> CreateAsync(CalendarControlToolParameters p, ToolContext context)
+    {
+        AutomatonDebug.Log($"CalendarControlTool.CreateAsync: Entry - title={p.Title}, isWatch={p.IsWatch}, target={p.TargetSessionId}");
+        var task = new CalendarTask();
+        Apply(task, p);
+
+        var requestedTarget = p.TargetSessionId ?? p.SourceSessionId ?? context.SessionId;
+        var target = _calendar.ResolveStateId(requestedTarget);
+        if (target == null)
+        {
+            throw new ArgumentException("Could not find the target chat. Use threads to select a saved conversation.");
+        }
+
+        task.Schedule.TargetSessionId = target;
+        task.SourceSessionId = target;
+
+        if (!task.IsWatch && (p.DueDate == null || p.DueTime == null))
+        {
+            throw new ArgumentException("dueDate and dueTime are required.");
+        }
+
+        CalendarSchedule.Validate(task);
+        task.NextRunAt = CalendarSchedule.InitialNextRunUtc(task, DateTime.UtcNow);
+        await _calendar.CreateTaskAsync(task).ConfigureAwait(false);
+        AutomatonDebug.Log($"CalendarControlTool.CreateAsync: Exit - id={task.Id} target={target} nextRunAt={task.NextRunAt:O}");
+        return TaskResult("Scheduled", task);
+    }
+
+    private async Task<ToolResult> ManageAsync(CalendarControlToolParameters p)
+    {
+        if (string.IsNullOrWhiteSpace(p.TaskId))
+        {
+            throw new ArgumentException("taskId is required.");
+        }
+
+        AutomatonDebug.Log($"CalendarControlTool.ManageAsync: Entry - operation={p.Operation}, taskId={p.TaskId}");
+        var existing = await _calendar.GetTaskAsync(p.TaskId).ConfigureAwait(false);
+        if (existing == null)
+        {
+            throw new ArgumentException("Task not found.");
+        }
+
+        switch (p.Operation)
+        {
+            case "get":
+                return TaskResult("Task", existing);
+            case "history":
+                return Result("Run history", await _calendar.ListRunsAsync(existing.Id).ConfigureAwait(false));
+            case "update":
+                Apply(existing, p);
+                var scheduleChanged = p.DueDate != null || p.DueTime != null || p.Recurrence != null || p.RecurrenceInterval != null ||
+                    p.IntervalMinutes != null || p.TimeZoneId != null || p.WeekdaysOnly != null || p.TaskType != null || p.IsWatch != null;
+                await _calendar.SaveDefinitionAsync(existing, scheduleChanged).ConfigureAwait(false);
+                break;
+            case "delete":
+                await _calendar.DeleteTaskAsync(existing.Id).ConfigureAwait(false);
+                AutomatonDebug.Log($"CalendarControlTool.ManageAsync: Exit - deleted {existing.Id}");
+                return Result("Task deleted", new { taskId = existing.Id });
+            case "complete":
+                await _calendar.CompleteTaskAsync(existing.Id, p.OccurrenceDate == null ? null : Date(p.OccurrenceDate)).ConfigureAwait(false);
+                CalendarService.RaiseChanged();
+                break;
+            case "cancel":
+                await _calendar.SetStatusAsync(existing.Id, CalendarTaskStatus.Cancelled).ConfigureAwait(false);
+                break;
+            case "pause":
+                await _calendar.SetStatusAsync(existing.Id, CalendarTaskStatus.Paused).ConfigureAwait(false);
+                break;
+            case "resume":
+                if (existing.Status != CalendarTaskStatus.Paused)
+                {
+                    throw new ArgumentException("Only paused schedules can be resumed.");
+                }
+
+                await _calendar.SetStatusAsync(existing.Id, CalendarTaskStatus.Pending).ConfigureAwait(false);
+                await _calendar.SetNextAsync(existing.Id, CalendarSchedule.NextAfter(existing, DateTime.UtcNow) ?? DateTime.UtcNow).ConfigureAwait(false);
+                break;
+            case "skip_next":
+                await _calendar.SkipNextAsync(existing.Id).ConfigureAwait(false);
+                break;
+            case "run_now":
+                var scheduler = Scheduler();
+                if (scheduler == null || !await scheduler.RunNowAsync(existing.Id).ConfigureAwait(false))
+                {
+                    throw new InvalidOperationException("Scheduler unavailable or the task is already running.");
+                }
+
+                break;
+            case "stop_run":
+                Scheduler()?.StopRun(existing.Id);
+                break;
+            default:
+                throw new ArgumentException("Unknown operation.");
+        }
+
+        var updated = await _calendar.GetTaskAsync(existing.Id).ConfigureAwait(false) ?? existing;
+        AutomatonDebug.Log($"CalendarControlTool.ManageAsync: Exit - operation={p.Operation} taskId={updated.Id} status={updated.Status} nextRunAt={updated.NextRunAt:O}");
+        return TaskResult("Task updated", updated);
+    }
+
+    private CalendarSchedulerService? Scheduler()
+    {
+        return _services?.GetService(typeof(CalendarSchedulerService)) as CalendarSchedulerService;
+    }
+
+    /// <summary>Copies every supplied parameter onto the task; unsupplied ones are left alone.</summary>
+    private void Apply(CalendarTask task, CalendarControlToolParameters p)
+    {
+        if (p.Title != null)
+        {
+            task.Title = p.Title;
+        }
+
+        if (p.Description != null)
+        {
+            task.Description = p.Description;
+        }
+
+        if (p.TaskType != null)
+        {
+            task.TaskType = ParseTaskType(p.TaskType);
+        }
+
+        if (p.DueDate != null)
+        {
+            task.DueDate = Date(p.DueDate);
+        }
+
+        if (p.DueTime != null)
+        {
+            task.DueTime = p.DueTime;
+        }
+
+        if (p.Recurrence != null)
+        {
+            task.Recurrence = Enum.Parse<RecurrenceType>(p.Recurrence, true);
+        }
+
+        if (p.RecurrenceInterval.HasValue)
+        {
+            task.RecurrenceInterval = p.RecurrenceInterval.Value;
+        }
+
+        if (p.ClearEnd == true)
+        {
+            task.EndAfter = null;
+            task.EndDate = null;
+        }
+
+        if (p.EndAfter.HasValue)
+        {
+            task.EndAfter = p.EndAfter;
+        }
+
+        if (p.EndDate != null)
+        {
+            task.EndDate = Date(p.EndDate);
+        }
+
+        if (p.Tags != null)
+        {
+            task.Tags = p.Tags;
+        }
+
+        if (p.IsWatch.HasValue)
+        {
+            task.IsWatch = p.IsWatch.Value;
+        }
+
+        if (p.Objective != null)
+        {
+            task.Objective = p.Objective;
+        }
+
+        if (p.IntervalMinutes.HasValue)
+        {
+            task.IntervalMinutes = p.IntervalMinutes;
+        }
+
+        if (p.NotifyCriteria != null)
+        {
+            task.NotifyCriteria = p.NotifyCriteria;
+        }
+
+        if (p.StopCondition != null)
+        {
+            task.StopCondition = p.StopCondition;
+        }
+
+        if (p.LastObservation != null)
+        {
+            task.LastObservation = p.LastObservation;
+        }
+
+        if (p.TargetSessionId != null)
+        {
+            var resolved = _calendar.ResolveStateId(p.TargetSessionId);
+            if (resolved == null)
+            {
+                throw new ArgumentException("Target chat not found.");
+            }
+
+            task.Schedule.TargetSessionId = resolved;
+        }
+
+        if (p.TimeZoneId != null)
+        {
+            task.Schedule.TimeZoneId = p.TimeZoneId;
+        }
+
+        if (p.WeekdaysOnly.HasValue)
+        {
+            task.Schedule.WeekdaysOnly = p.WeekdaysOnly.Value;
+        }
+
+        if (p.NotificationPolicy != null)
+        {
+            task.Schedule.NotificationPolicy = p.NotificationPolicy;
+        }
+
+        if (p.MissedRunPolicy != null)
+        {
+            task.Schedule.MissedRunPolicy = p.MissedRunPolicy;
+        }
+
+        if (p.NextRunAt != null)
+        {
+            var hasOffset = p.NextRunAt.EndsWith("Z", StringComparison.OrdinalIgnoreCase) || OffsetSuffix.IsMatch(p.NextRunAt);
+            if (!hasOffset)
+            {
+                throw new ArgumentException("nextRunAt must include a timezone offset.");
+            }
+
+            task.NextRunAt = DateTimeOffset.Parse(p.NextRunAt, CultureInfo.InvariantCulture).UtcDateTime;
+        }
+    }
+
+    private static CalendarTaskType ParseTaskType(string value)
+    {
+        return value switch
+        {
+            "one_off" => CalendarTaskType.OneOff,
+            "recurring" => CalendarTaskType.Recurring,
+            _ => throw new ArgumentException("Unknown taskType.")
+        };
+    }
+
+    private static DateTime Date(string value)
+    {
+        return DateTime.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+    }
+
+    private static DateTime? SafeNext(CalendarTask task)
+    {
+        try
+        {
+            return CalendarSchedule.NextRunUtc(task);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"CalendarControlTool.SafeNext: task {task.Id} has an invalid schedule: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static object Snapshot(CalendarTask task)
+    {
+        return new { task, scheduleSummary = CalendarSchedule.Describe(task), nextRunAt = SafeNext(task) };
+    }
+
+    private static ToolResult TaskResult(string title, CalendarTask task)
+    {
         return new ToolResult
         {
-            Title = $"Calendar tasks ({tasks.Count})",
-            Output = output,
-            Metadata = new Dictionary<string, object>
+            Title = $"{title}: {task.Title}",
+            Output = JsonSerializer.Serialize(Snapshot(task), JsonOptions),
+            Metadata = new()
             {
-                ["count"] = tasks.Count,
-                ["from"] = from?.ToString("yyyy-MM-dd") ?? "any",
-                ["to"] = to?.ToString("yyyy-MM-dd") ?? "any"
+                ["calendarTaskId"] = task.Id,
+                ["taskId"] = task.Id,
+                ["targetSessionId"] = task.Schedule.TargetSessionId ?? string.Empty,
+                ["scheduleSummary"] = CalendarSchedule.Describe(task)
             }
         };
     }
 
-    private async Task<ToolResult> UpdateAsync(CalendarControlToolParameters p)
+    private static ToolResult Result(string title, object value)
     {
-        if (string.IsNullOrWhiteSpace(p.TaskId))
-            throw new ArgumentException("taskId is required for update");
-
-        var updates = new CalendarTask { Id = p.TaskId };
-
-        if (p.Title != null) updates.Title = p.Title;
-        if (p.Description != null) updates.Description = p.Description;
-        if (p.DueDate != null) updates.DueDate = DateTime.Parse(p.DueDate);
-        if (p.DueTime != null) updates.DueTime = p.DueTime;
-        if (p.Recurrence != null) updates.Recurrence = Enum.Parse<RecurrenceType>(p.Recurrence, ignoreCase: true);
-        if (p.EndAfter.HasValue) updates.EndAfter = p.EndAfter;
-        if (p.EndDate != null) updates.EndDate = DateTime.Parse(p.EndDate);
-        if (p.Tags != null) updates.Tags = p.Tags;
-        if (p.SourceSessionId != null) updates.SourceSessionId = p.SourceSessionId;
-        if (p.Objective != null) updates.Objective = p.Objective;
-        if (p.IntervalMinutes.HasValue) updates.IntervalMinutes = p.IntervalMinutes;
-        if (p.NotifyCriteria != null) updates.NotifyCriteria = p.NotifyCriteria;
-        if (p.StopCondition != null) updates.StopCondition = p.StopCondition;
-        if (p.LastObservation != null) updates.LastObservation = p.LastObservation;
-
-        await _calendarService.UpdateTaskAsync(updates);
-
-        var updated = await _calendarService.GetTaskAsync(p.TaskId);
-        return new ToolResult
-        {
-            Title = $"Task updated: {updated?.Title ?? p.TaskId}",
-            Output = JsonSerializer.Serialize(updated, JsonOptions),
-            Metadata = new Dictionary<string, object> { ["taskId"] = p.TaskId }
-        };
-    }
-
-    private async Task<ToolResult> DeleteAsync(CalendarControlToolParameters p)
-    {
-        if (string.IsNullOrWhiteSpace(p.TaskId))
-            throw new ArgumentException("taskId is required for delete");
-
-        var task = await _calendarService.GetTaskAsync(p.TaskId);
-        await _calendarService.DeleteTaskAsync(p.TaskId);
-
-        return new ToolResult
-        {
-            Title = $"Task deleted: {task?.Title ?? p.TaskId}",
-            Output = $"Deleted task '{task?.Title ?? p.TaskId}' ({p.TaskId})",
-            Metadata = new Dictionary<string, object> { ["taskId"] = p.TaskId }
-        };
-    }
-
-    private async Task<ToolResult> CompleteAsync(CalendarControlToolParameters p)
-    {
-        if (string.IsNullOrWhiteSpace(p.TaskId))
-            throw new ArgumentException("taskId is required for complete");
-
-        DateTime? occurrenceDate = !string.IsNullOrWhiteSpace(p.OccurrenceDate)
-            ? DateTime.Parse(p.OccurrenceDate)
-            : null;
-
-        var task = await _calendarService.GetTaskAsync(p.TaskId);
-        await _calendarService.CompleteTaskAsync(p.TaskId, occurrenceDate);
-
-        var suffix = occurrenceDate.HasValue
-            ? $" (occurrence: {occurrenceDate:yyyy-MM-dd})"
-            : "";
-
-        return new ToolResult
-        {
-            Title = $"Task completed: {task?.Title ?? p.TaskId}{suffix}",
-            Output = $"Completed task '{task?.Title ?? p.TaskId}'{suffix}",
-            Metadata = new Dictionary<string, object>
-            {
-                ["taskId"] = p.TaskId,
-                ["occurrenceDate"] = occurrenceDate?.ToString("yyyy-MM-dd") ?? "all"
-            }
-        };
-    }
-
-    private async Task<ToolResult> CancelAsync(CalendarControlToolParameters p)
-    {
-        if (string.IsNullOrWhiteSpace(p.TaskId))
-            throw new ArgumentException("taskId is required for cancel");
-
-        var task = await _calendarService.GetTaskAsync(p.TaskId);
-        await _calendarService.CancelTaskAsync(p.TaskId);
-
-        return new ToolResult
-        {
-            Title = $"Task cancelled: {task?.Title ?? p.TaskId}",
-            Output = $"Cancelled task '{task?.Title ?? p.TaskId}'",
-            Metadata = new Dictionary<string, object> { ["taskId"] = p.TaskId }
-        };
+        return new ToolResult { Title = title, Output = JsonSerializer.Serialize(value, JsonOptions) };
     }
 }

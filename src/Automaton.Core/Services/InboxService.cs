@@ -17,6 +17,16 @@ namespace Automaton.Core.Services;
 /// </summary>
 public class InboxService
 {
+    private readonly ConfigDatabase? _database;
+
+    /// <summary>Uses the shared config.db unless a specific database is supplied (tests).</summary>
+    public InboxService(ConfigDatabase? database = null)
+    {
+        _database = database;
+    }
+
+    private ConfigDatabase Database => _database ?? ConfigDatabase.Instance;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = false,
@@ -34,7 +44,7 @@ public class InboxService
         {
             AutomatonDebug.Log($"InboxService.AddAsync: Entry - sourceSessionId={item.SourceSessionId}, sourceTaskId={item.SourceTaskId}");
 
-            var db = ConfigDatabase.Instance;
+            var db = Database;
 
             if (string.IsNullOrWhiteSpace(item.Id))
             {
@@ -70,7 +80,7 @@ public class InboxService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var sql = "SELECT * FROM Inbox WHERE 1=1";
             var parameters = new List<SqliteParameter>();
 
@@ -97,7 +107,7 @@ public class InboxService
 
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             var rows = db.Query("SELECT * FROM Inbox WHERE Id = @Id", new SqliteParameter("@Id", id));
             return rows.Count == 0 ? null : RowToItem(rows[0]);
         });
@@ -112,7 +122,7 @@ public class InboxService
 
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             db.Execute("UPDATE Inbox SET Status = @Status, ReadAt = @ReadAt WHERE Id = @Id",
                 new SqliteParameter("@Id", id),
                 new SqliteParameter("@Status", InboxItemStatus.Read.ToString()),
@@ -129,7 +139,7 @@ public class InboxService
 
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             db.Execute("UPDATE Inbox SET Status = @Status WHERE Id = @Id",
                 new SqliteParameter("@Id", id),
                 new SqliteParameter("@Status", InboxItemStatus.Archived.ToString()));
@@ -140,7 +150,7 @@ public class InboxService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = Database;
             return (int)db.ExecuteScalar<long>(
                 "SELECT COUNT(*) FROM Inbox WHERE Status = @Status COLLATE NOCASE",
                 new SqliteParameter("@Status", InboxItemStatus.Unread.ToString()));

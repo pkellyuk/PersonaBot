@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
 namespace Automaton.Tools.Models;
@@ -75,4 +75,20 @@ public class CalendarControlToolParameters
 
     [JsonPropertyName("lastObservation")]
     public string? LastObservation { get; set; }
+    [JsonPropertyName("targetSessionId")]
+    public string? TargetSessionId { get; set; }
+    [JsonPropertyName("timeZoneId")]
+    public string? TimeZoneId { get; set; }
+    [JsonPropertyName("recurrenceInterval")]
+    public int? RecurrenceInterval { get; set; }
+    [JsonPropertyName("weekdaysOnly")]
+    public bool? WeekdaysOnly { get; set; }
+    [JsonPropertyName("notificationPolicy")]
+    public string? NotificationPolicy { get; set; }
+    [JsonPropertyName("missedRunPolicy")]
+    public string? MissedRunPolicy { get; set; }
+    [JsonPropertyName("nextRunAt")]
+    public string? NextRunAt { get; set; }
+    [JsonPropertyName("clearEnd")]
+    public bool? ClearEnd { get; set; }
 }

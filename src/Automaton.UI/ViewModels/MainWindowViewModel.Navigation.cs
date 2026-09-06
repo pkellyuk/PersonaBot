@@ -788,6 +788,10 @@ public partial class MainWindowViewModel
             // The scan walks the whole model root, so it runs off the UI thread and the
             // section appears immediately showing "Scanning...".
             ModelStudioViewModel.Launch.LoadModelsAsync().FireAndForget();
+
+            // Same for the Images tab, which additionally shells out to sd-cli to ask
+            // what the installed build supports.
+            ModelStudioViewModel.Images.LoadAsync().FireAndForget();
         }
 
         private void OnInboxUnreadCountChanged(int count)

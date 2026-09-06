@@ -390,6 +390,328 @@
                     </Grid>
                 </Grid>
             </TabItem>
+
+            <!-- ==================================================== IMAGES -->
+            <TabItem Header="Images">
+                <Grid Margin="16" RowDefinitions="Auto,*" DataContext="{Binding Images}">
+
+                    <!-- Where the binary and the weights live -->
+                    <StackPanel Grid.Row="0" Spacing="6" Margin="0,0,0,12">
+                        <TextBlock Text="stable-diffusion.cpp executable" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <Grid ColumnDefinitions="*,Auto,Auto">
+                            <TextBox Grid.Column="0" Text="{Binding SdCliPath}"
+                                     Watermark="path to sd-cli (sd-cli.exe on Windows)"/>
+                            <Button Grid.Column="1" Content="Browse" Margin="6,0,0,0"
+                                    Command="{Binding BrowseSdCliCommand}"/>
+                            <Button Grid.Column="2" Content="Auto-detect" Margin="6,0,0,0"
+                                    Command="{Binding AutoDetectCommand}"
+                                    ToolTip.Tip="Look for sd-cli beside llama-server and on PATH"/>
+                        </Grid>
+
+                        <TextBlock Text="{Binding CapabilityText}" FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextDimBrush}"/>
+
+                        <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
+                            <StackPanel Grid.Column="0" Spacing="6">
+                                <TextBlock Text="Diffusion model root" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding ModelRoot}"
+                                             Watermark="folder holding diffusion_models/, vae/, text_encoders/"/>
+                                    <Button Grid.Column="1" Content="Browse" Margin="6,0,0,0"
+                                            Command="{Binding BrowseModelRootCommand}"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Spacing="6">
+                                <TextBlock Text="Output folder" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding OutputDir}"
+                                             Watermark="default: ~/Automaton/Generated"/>
+                                    <Button Grid.Column="1" Content="Browse" Margin="6,0,0,0"
+                                            Command="{Binding BrowseOutputDirCommand}"/>
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+
+                    <Grid Grid.Row="1" ColumnDefinitions="1*,8,1.3*,8,1.2*">
+
+                        <!-- Models found under the root -->
+                        <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto,Auto">
+                            <TextBlock Grid.Row="0" Text="Diffusion models"
+                                       FontWeight="SemiBold" Margin="0,0,0,6"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                            <Border Grid.Row="1"
+                                    Background="{StaticResource BgPrimaryBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1" CornerRadius="4">
+                                <ListBox ItemsSource="{Binding Models}"
+                                         SelectedItem="{Binding SelectedModel}"
+                                         Background="Transparent">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="ms:DiffusionModelEntry">
+                                            <StackPanel Margin="0,3">
+                                                <TextBlock Text="{Binding Display}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{Binding FamilyDisplay}" FontSize="11"
+                                                               Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                    <TextBlock Text="{Binding SizeDisplay}" FontSize="11"
+                                                               Foreground="{StaticResource TextDimBrush}"/>
+                                                    <!-- An incomplete bundle stays listed and says so, rather
+                                                         than vanishing with no explanation. -->
+                                                    <TextBlock Text="incomplete" FontSize="11"
+                                                               IsVisible="{Binding !IsRunnable}"
+                                                               Foreground="{StaticResource WarningBrush}"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Border>
+
+                            <TextBox Grid.Row="2" Margin="0,8,0,0"
+                                     Text="{Binding ComponentsText}"
+                                     IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                                     MaxHeight="130"
+                                     FontFamily="Consolas" FontSize="11"/>
+
+                            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                                <Button Content="Rescan" Command="{Binding RescanCommand}"/>
+                                <Button Content="Open output" Command="{Binding OpenOutputFolderCommand}"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <GridSplitter Grid.Column="1" Background="Transparent"/>
+
+                        <!-- Prompt and generation settings -->
+                        <ScrollViewer Grid.Column="2">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Prompt" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBox Text="{Binding Prompt}" AcceptsReturn="True"
+                                         MinHeight="70" TextWrapping="Wrap"
+                                         Watermark="a lovely cat"/>
+
+                                <TextBlock Text="Negative prompt" FontWeight="SemiBold" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBox Text="{Binding NegativePrompt}" AcceptsReturn="True"
+                                         MinHeight="50" TextWrapping="Wrap"/>
+
+                                <TextBlock Text="{Binding MissingText}"
+                                           IsVisible="{Binding MissingText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                           TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0"
+                                           Foreground="{StaticResource WarningBrush}"/>
+
+                                <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="Steps" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <NumericUpDown Value="{Binding Steps}" Minimum="1" Maximum="200"
+                                                       Increment="1" FormatString="0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="4">
+                                        <TextBlock Text="CFG scale" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <NumericUpDown Value="{Binding CfgScale}" Minimum="0" Maximum="30"
+                                                       Increment="0.5" FormatString="0.0"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,8,*">
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="Width" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <NumericUpDown Value="{Binding Width}" Minimum="64" Maximum="4096"
+                                                       Increment="64" FormatString="0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="4">
+                                        <TextBlock Text="Height" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <NumericUpDown Value="{Binding Height}" Minimum="64" Maximum="4096"
+                                                       Increment="64" FormatString="0"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,8,*">
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="Sampler" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <!-- Filled from the binary's own help text, so it can
+                                             never offer a sampler this build would reject. -->
+                                        <ComboBox ItemsSource="{Binding Samplers}"
+                                                  SelectedItem="{Binding SamplingMethod}"
+                                                  HorizontalAlignment="Stretch"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="4">
+                                        <TextBlock Text="Scheduler" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <ComboBox ItemsSource="{Binding Schedulers}"
+                                                  SelectedItem="{Binding Scheduler}"
+                                                  HorizontalAlignment="Stretch"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,8,*">
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="Seed (-1 for random)" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <NumericUpDown Value="{Binding Seed}" Minimum="-1"
+                                                       Increment="1" FormatString="0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="4">
+                                        <TextBlock Text="Batch count" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <NumericUpDown Value="{Binding BatchCount}" Minimum="1" Maximum="16"
+                                                       Increment="1" FormatString="0"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="Init image (img2img, or first frame for image-to-video)"
+                                           FontSize="11" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding InitImagePath}"/>
+                                    <Button Grid.Column="1" Content="Browse" Margin="6,0,0,0"
+                                            Command="{Binding BrowseInitImageCommand}"/>
+                                    <Button Grid.Column="2" Content="Clear" Margin="6,0,0,0"
+                                            Command="{Binding ClearInitImageCommand}"/>
+                                </Grid>
+
+                                <!-- Video, shown only for a family that can produce it -->
+                                <Border IsVisible="{Binding CanGenerateVideo}"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1" CornerRadius="4"
+                                        Padding="10" Margin="0,10,0,0">
+                                    <StackPanel Spacing="6">
+                                        <CheckBox IsChecked="{Binding GenerateVideo}"
+                                                  Content="Generate video instead of a still"/>
+                                        <Grid ColumnDefinitions="*,8,*,8,*">
+                                            <StackPanel Grid.Column="0" Spacing="4">
+                                                <TextBlock Text="Frames" FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                                <NumericUpDown Value="{Binding VideoFrames}" Minimum="1"
+                                                               Maximum="513" Increment="4" FormatString="0"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Spacing="4">
+                                                <TextBlock Text="FPS" FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                                <NumericUpDown Value="{Binding Fps}" Minimum="1" Maximum="60"
+                                                               Increment="1" FormatString="0"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="4" Spacing="4">
+                                                <TextBlock Text="Flow shift" FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                                <NumericUpDown Value="{Binding FlowShift}" Minimum="0"
+                                                               Maximum="20" Increment="0.5" FormatString="0.0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="Video is written as .avi and transcoded to .mp4 with ffmpeg where available."
+                                                   FontSize="11" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Expander Header="Memory and advanced" Margin="0,10,0,0">
+                                    <StackPanel Spacing="6" Margin="0,6,0,0">
+                                        <CheckBox IsChecked="{Binding DiffusionFlashAttention}"
+                                                  Content="Flash attention (--diffusion-fa)"/>
+                                        <CheckBox IsChecked="{Binding OffloadToCpu}"
+                                                  Content="Offload weights to CPU (--offload-to-cpu)"
+                                                  ToolTip.Tip="Needed to fit large video models on a consumer card"/>
+                                        <CheckBox IsChecked="{Binding VaeTiling}"
+                                                  Content="VAE tiling (--vae-tiling)"/>
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Threads (0 = auto)" FontSize="11"
+                                                       Foreground="{StaticResource TextDimBrush}"/>
+                                            <NumericUpDown Value="{Binding Threads}" Minimum="0" Maximum="256"
+                                                           Increment="1" FormatString="0"/>
+                                        </StackPanel>
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Extra arguments" FontSize="11"
+                                                       Foreground="{StaticResource TextDimBrush}"/>
+                                            <TextBox Text="{Binding ExtraArgs}" AcceptsReturn="True"
+                                                     MinHeight="50" FontFamily="Consolas" FontSize="11"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Expander>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+                                    <Button Content="Generate" Command="{Binding GenerateCommand}"/>
+                                    <Button Content="Cancel" Command="{Binding CancelGenerateCommand}"
+                                            IsEnabled="{Binding IsGenerating}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <GridSplitter Grid.Column="3" Background="Transparent"/>
+
+                        <!-- Result, progress and log -->
+                        <Grid Grid.Column="4" RowDefinitions="Auto,Auto,*,Auto,Auto,*">
+                            <TextBlock Grid.Row="0" Text="Result" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                            <ProgressBar Grid.Row="1" Margin="0,8,0,6"
+                                         Minimum="0" Maximum="100"
+                                         Value="{Binding ProgressValue}"
+                                         IsVisible="{Binding IsGenerating}"/>
+
+                            <Border Grid.Row="2"
+                                    Background="{StaticResource BgPrimaryBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1" CornerRadius="4"
+                                    Padding="4">
+                                <Grid>
+                                    <Image Source="{Binding SelectedResult.FullImage}"
+                                           Stretch="Uniform"/>
+                                    <!-- Video has no still to show, and Avalonia has no
+                                         player, so the file is offered to the OS instead. -->
+                                    <TextBlock Text="{Binding SelectedResult.FileName}"
+                                               IsVisible="{Binding SelectedResult.IsVideo, FallbackValue=False}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextDimBrush}"/>
+                                </Grid>
+                            </Border>
+
+                            <ListBox Grid.Row="3" ItemsSource="{Binding Results}"
+                                     SelectedItem="{Binding SelectedResult}"
+                                     MaxHeight="90" Margin="0,6,0,0"
+                                     Background="Transparent">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:GeneratedItem">
+                                        <Image Source="{Binding Thumbnail}" Width="64" Height="64"
+                                               Stretch="UniformToFill"
+                                               ToolTip.Tip="{Binding FileName}"/>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+
+                            <TextBlock Grid.Row="4" Text="{Binding StatusText}" Margin="0,8,0,6"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextDimBrush}"/>
+
+                            <TextBox Grid.Row="5"
+                                     Text="{Binding LogText}"
+                                     IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                                     FontFamily="Consolas" FontSize="11"/>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
         </TabControl>
     </Grid>
 </UserControl>

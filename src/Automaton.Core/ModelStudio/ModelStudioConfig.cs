@@ -151,6 +151,43 @@ public sealed class ModelStudioConfig
     [JsonPropertyName("director_context")]
     public int DirectorContext { get; set; } = 65536;
 
+    // ---- stable-diffusion.cpp (the Images tab) ----
+    //
+    // Kept in this file, and so in the same config.json, because the Images tab is part
+    // of Model Studio and shares its "where are my models" question. The keys are
+    // prefixed "sd_" so they are obviously a separate section to anyone reading the file,
+    // and so they cannot collide with a llama.cpp key added later.
+
+    /// <summary>Path to the <c>sd-cli</c> executable. Named <c>sd</c> before 2026.</summary>
+    [JsonPropertyName("sd_cli")]
+    public string SdCli { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Where diffusion weights live. Separate from <see cref="ModelRoot"/> because
+    /// diffusion bundles are tens of gigabytes and usually sit on a different disk from
+    /// the language models.
+    /// </summary>
+    [JsonPropertyName("sd_model_root")]
+    public string SdModelRoot { get; set; } = string.Empty;
+
+    /// <summary>Where generated images and videos are written. Empty means a default under the user profile.</summary>
+    [JsonPropertyName("sd_output_dir")]
+    public string SdOutputDir { get; set; } = string.Empty;
+
+    [JsonPropertyName("sd_last_model_key")]
+    public string SdLastModelKey { get; set; } = string.Empty;
+
+    /// <summary>Per-model generation settings, keyed by <see cref="DiffusionModelEntry.Key"/>.</summary>
+    [JsonPropertyName("sd_generation_configs")]
+    public Dictionary<string, DiffusionGenerationConfig> SdGenerationConfigs { get; set; } = [];
+
+    /// <summary>Keeps the ffmpeg transcode of generated video, so it can play in the app.</summary>
+    [JsonPropertyName("sd_transcode_video")]
+    public bool SdTranscodeVideo { get; set; } = true;
+
+    [JsonPropertyName("sd_ffmpeg")]
+    public string SdFfmpeg { get; set; } = string.Empty;
+
     /// <summary>Keys this type does not model, so they round-trip untouched.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
@@ -192,6 +229,13 @@ public sealed class ModelStudioConfig
         DirectorModel = other.DirectorModel;
         DirectorPort = other.DirectorPort;
         DirectorContext = other.DirectorContext;
+        SdCli = other.SdCli;
+        SdModelRoot = other.SdModelRoot;
+        SdOutputDir = other.SdOutputDir;
+        SdLastModelKey = other.SdLastModelKey;
+        SdGenerationConfigs = other.SdGenerationConfigs ?? [];
+        SdTranscodeVideo = other.SdTranscodeVideo;
+        SdFfmpeg = other.SdFfmpeg;
         Extra = other.Extra;
     }
 }

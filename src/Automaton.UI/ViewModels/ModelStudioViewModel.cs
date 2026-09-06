@@ -8,7 +8,8 @@ using CommunityToolkit.Mvvm.Input;
 namespace Automaton.UI.ViewModels;
 
 /// <summary>
-/// The Models section: launch a local GGUF model, or download one from Hugging Face.
+/// The Models section: launch a local GGUF model, download one from Hugging Face, or
+/// generate images and video with stable-diffusion.cpp.
 ///
 /// Both tabs share one config instance, so a setting changed on either is the setting the
 /// other sees, and one file is written. That sharing is also why the config file can be
@@ -51,6 +52,7 @@ public sealed partial class ModelStudioViewModel : ObservableObject, IDisposable
 
         Launch = new ModelLaunchViewModel(_configService, _config, appConfig, appConfigService);
         Download = new ModelDownloadViewModel(_configService, _config, Launch);
+        Images = new DiffusionViewModel(_configService, _config);
 
         AutomatonDebug.LogInfo($"ModelStudioViewModel: Constructor exit - config {_configService.ConfigPath}");
     }
@@ -58,6 +60,9 @@ public sealed partial class ModelStudioViewModel : ObservableObject, IDisposable
     public ModelLaunchViewModel Launch { get; }
 
     public ModelDownloadViewModel Download { get; }
+
+    /// <summary>The Images tab: stable-diffusion.cpp image and video generation.</summary>
+    public DiffusionViewModel Images { get; }
 
     /// <summary>The file both tabs read and write. Shown in the UI because it is not obvious.</summary>
     public string ConfigPath => _configService.ConfigPath;
@@ -120,6 +125,7 @@ public sealed partial class ModelStudioViewModel : ObservableObject, IDisposable
 
         Launch.ReloadConfigAsync().FireAndForget();
         Download.ReloadConfig();
+        Images.ReloadFromConfig();
 
         OnPropertyChanged(nameof(ConfigPath));
         OnPropertyChanged(nameof(IsConfigInBuildOutput));
@@ -171,6 +177,7 @@ public sealed partial class ModelStudioViewModel : ObservableObject, IDisposable
 
         Launch.Dispose();
         Download.Dispose();
+        Images.Dispose();
 
         AutomatonDebug.LogInfo("ModelStudioViewModel.Dispose: Exit");
     }

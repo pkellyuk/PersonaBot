@@ -144,6 +144,11 @@ public sealed class LlamaServerLauncher : IDisposable
             }
 
             process.Start();
+
+            // Tied to this process's life, so a hard kill of the app - Task Manager, a crash -
+            // takes the server with it rather than leaving it holding its port and its VRAM.
+            ChildProcessJob.Shared.TryAssign(process);
+
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 

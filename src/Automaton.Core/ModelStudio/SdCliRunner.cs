@@ -180,6 +180,10 @@ public sealed partial class SdCliRunner : IDisposable
 
             process.Start();
             _current = process;
+
+            // A generation run holds the GPU; tie it to this process so a hard kill of the
+            // app takes it with us rather than leaving it grinding with nobody watching.
+            ChildProcessJob.Shared.TryAssign(process);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
@@ -379,6 +383,7 @@ public sealed partial class SdCliRunner : IDisposable
 
             using var process = new Process { StartInfo = startInfo };
             process.Start();
+            ChildProcessJob.Shared.TryAssign(process);
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromMinutes(5));

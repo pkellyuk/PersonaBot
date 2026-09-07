@@ -108,6 +108,10 @@ public sealed class HeadlessHostSupervisor : IHeadlessHostSupervisor, IDisposabl
             return null;
         }
 
+        // A host dies with the desktop however the desktop dies. Kill covers a clean close;
+        // the job object covers Task Manager and crashes.
+        ChildProcessJob.Shared.TryAssign(process);
+
         // Draining the pipes matters: a host that fills its stdout buffer blocks forever,
         // which would look exactly like the wedge this whole design exists to remove.
         DrainAsync(process.StandardOutput, deviceName, isError: false);

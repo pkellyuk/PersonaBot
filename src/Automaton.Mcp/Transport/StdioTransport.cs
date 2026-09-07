@@ -92,6 +92,10 @@ public sealed class StdioTransport : IMcpTransport
             {
                 throw new InvalidOperationException($"Failed to start MCP server process '{_command}'.");
             }
+
+            // An MCP server is ours for as long as we live and useless after; a hard kill of
+            // the app should not leave one behind holding whatever it opened.
+            ChildProcessJob.Shared.TryAssign(process);
         }
         catch (Exception ex)
         {

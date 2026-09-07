@@ -408,6 +408,9 @@ internal sealed class KittenTextToSpeechService : ITextToSpeechService, ISpeechR
             throw new InvalidOperationException("Could not start the Kitten TTS Python runtime.");
         }
 
+        // The bridge is a long-lived Python process; it dies with us however we die.
+        ChildProcessJob.Shared.TryAssign(process);
+
         lock (_stateLock)
         {
             _bridge = process;

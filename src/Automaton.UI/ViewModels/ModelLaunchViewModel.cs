@@ -5,6 +5,7 @@ using System.Text;
 using Automaton.Core.ModelStudio;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.Search;
 using Automaton.UI.Services;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -44,6 +45,18 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     private readonly LlamaServerLauncher _whisperLauncher = new("automaton-whisper");
     private readonly LlamaServerLauncher _directorLauncher = new("automaton-director");
 
+    /// <summary>
+    /// The embedding server that backs semantic search.
+    /// </summary>
+    /// <remarks>
+    /// Named differently from another application's "automaton-embedding" on purpose. The instance
+    /// lock a launcher takes is machine-wide, so sharing the name would make one application
+    /// believe it owned the other's process and stop it. With distinct names the port check
+    /// does the right thing instead: whichever starts first serves both, and the second
+    /// declines and says so.
+    /// </remarks>
+    private readonly LlamaServerLauncher _embeddingLauncher = new("automaton-embedding-search");
+
     /// <summary>The settings a newly discovered model starts from.</summary>
     private readonly ModelLaunchConfig _defaultLaunchConfig;
 
@@ -64,6 +77,7 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string logText = string.Empty;
     [ObservableProperty] private string statusText = "Idle";
     [ObservableProperty] private string voiceStatusText = "Voice services idle";
+    [ObservableProperty] private string embeddingStatusText = "Embedding server idle";
     [ObservableProperty] private bool isServerRunning;
 
     [ObservableProperty] private string modelRoot = string.Empty;
@@ -93,6 +107,14 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string whisperModel = string.Empty;
     [ObservableProperty] private string whisperVadModel = string.Empty;
 
+    /// <summary>
+    /// The embedding model, the port it serves on and the width vectors are stored at. Shared
+    /// with another application through the same config.json, so setting them in either configures both.
+    /// </summary>
+    [ObservableProperty] private string embeddingModel = string.Empty;
+    [ObservableProperty] private string embeddingPort = string.Empty;
+    [ObservableProperty] private string embeddingDimension = string.Empty;
+
     public ModelLaunchViewModel(
         ModelStudioConfigService configService,
         ModelStudioConfig config,
@@ -121,6 +143,8 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         _whisperLauncher.Exited += code => OnVoiceExited("Whisper", code);
         _directorLauncher.OutputReceived += line => PostLog($"[Director] {line}");
         _directorLauncher.Exited += code => OnVoiceExited("Director", code);
+        _embeddingLauncher.OutputReceived += line => PostLog($"[Embedding] {line}");
+        _embeddingLauncher.Exited += OnEmbeddingExited;
 
         // Deliberately no scan here. See LoadModelsAsync.
         AutomatonDebug.LogInfo("ModelLaunchViewModel: Constructor exit");
@@ -153,6 +177,9 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         whisperServer = _config.WhisperServer;
         whisperModel = _config.WhisperModel;
         whisperVadModel = _config.WhisperVadModel;
+        embeddingModel = _config.EmbeddingModel;
+        embeddingPort = _config.EmbeddingPort.ToString();
+        embeddingDimension = _config.EmbeddingDimension.ToString();
 
         OnPropertyChanged(string.Empty);
     }
@@ -703,6 +730,138 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         VoiceStatusText = "Voice services idle";
     }
 
+    // ---------------------------------------------------------- semantic search
+
+    /// <summary>
+    /// Starts the embedding server that turns transcripts into vectors.
+    /// </summary>
+    /// <remarks>
+    /// The pooling flag comes from <see cref="EmbeddingContract.Pooling"/> rather than being
+    /// typed here, so the value the server runs with and the value hashed into the vector
+    /// fingerprint cannot drift apart. Getting it wrong produces vectors that are all subtly
+    /// wrong in a way no test notices - the reason it is a shared constant and not a literal.
+    /// </remarks>
+    [RelayCommand]
+    private void StartEmbeddingServer()
+    {
+        AutomatonDebug.LogInfo("ModelLaunchViewModel.StartEmbeddingServer: Entry");
+        SaveSettings();
+
+        if (_embeddingLauncher.IsRunning)
+        {
+            Log("The embedding server is already running from here.");
+            EmbeddingStatusText = $"Embedding server on {_config.EmbeddingPort}";
+            AutomatonDebug.LogInfo("ModelLaunchViewModel.StartEmbeddingServer: Exit - already running");
+            return;
+        }
+
+        var exe = LlamaServer.Trim();
+        var model = EmbeddingModel.Trim();
+
+        if (!IsWhisperPathUsable(exe, "llama-server executable") || !IsWhisperPathUsable(model, "embedding model"))
+        {
+            EmbeddingStatusText = "Embedding server not configured";
+            AutomatonDebug.LogWarning("ModelLaunchViewModel.StartEmbeddingServer: Exit - a path is missing");
+            return;
+        }
+
+        List<string> args =
+        [
+            "-m", model,
+            "--embedding",
+            "--pooling", EmbeddingContract.Pooling,
+            "--host", "127.0.0.1",
+            "--port", _config.EmbeddingPort.ToString(),
+
+            // Batch sizes match the context so one long chunk embeds in a single pass.
+            "-c", "8192",
+            "-b", "8192",
+            "-ub", "8192",
+            "-ngl", "999",
+            "--parallel", "1",
+            "--no-webui"
+        ];
+
+        Log("Starting the embedding server...");
+        Log(LlamaCommandBuilder.Render(exe, args));
+
+        try
+        {
+            var started = _embeddingLauncher.Start(
+                exe, args, Path.GetDirectoryName(model) ?? string.Empty, CudaBin.Trim(), _config.EmbeddingPort);
+
+            if (!started)
+            {
+                Log($"The embedding server was not started here: port {_config.EmbeddingPort} is already serving, or another instance owns it.");
+            }
+
+            // Something already listening on the port is a working embedding server as far as
+            // search is concerned - very likely a shared server running in another application.
+            var ready = started || LlamaServerLauncher.IsPortInUse(_config.EmbeddingPort);
+            EmbeddingStatusText = ready
+                ? $"Embedding server on {_config.EmbeddingPort} ({_config.EmbeddingDimension} dims)"
+                : "Embedding server did not start - see the log";
+
+            AutomatonDebug.LogInfo($"ModelLaunchViewModel.StartEmbeddingServer: Exit - started={started}, ready={ready}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ModelLaunchViewModel.StartEmbeddingServer: {ex.GetType().Name}: {ex.Message}");
+            Log($"The embedding server failed to start: {ex.Message}");
+            EmbeddingStatusText = "Embedding server failed - see the log";
+        }
+    }
+
+    /// <summary>
+    /// Stops the embedding server, if this application started it.
+    /// </summary>
+    /// <remarks>
+    /// Scoped to this launcher's own process, so pressing Stop here cannot take down a server
+    /// the other application started and is still using.
+    /// </remarks>
+    [RelayCommand]
+    private void StopEmbeddingServer()
+    {
+        AutomatonDebug.LogInfo("ModelLaunchViewModel.StopEmbeddingServer: Entry");
+
+        if (!_embeddingLauncher.IsRunning)
+        {
+            Log("No embedding server was started from here; nothing to stop.");
+            AutomatonDebug.LogInfo("ModelLaunchViewModel.StopEmbeddingServer: Exit - not ours to stop");
+            return;
+        }
+
+        Log("Stopping the embedding server started from here...");
+        _embeddingLauncher.Stop();
+        EmbeddingStatusText = "Embedding server idle";
+        AutomatonDebug.LogInfo("ModelLaunchViewModel.StopEmbeddingServer: Exit");
+    }
+
+    [RelayCommand]
+    private async Task BrowseEmbeddingModel()
+    {
+        var file = await StoragePickers.PickFileAsync(
+            "Choose the embedding model", "GGUF model", ".gguf",
+            string.IsNullOrWhiteSpace(EmbeddingModel) ? ModelRoot : EmbeddingModel);
+
+        if (file == null)
+        {
+            return;
+        }
+
+        EmbeddingModel = file;
+        SaveSettings();
+    }
+
+    private void OnEmbeddingExited(int code)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            Log($"The embedding server exited with code {code}");
+            EmbeddingStatusText = "Embedding server stopped";
+        });
+    }
+
     [RelayCommand]
     private void ClearLog()
     {
@@ -741,6 +900,12 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         _config.WhisperServer = WhisperServer.Trim();
         _config.WhisperModel = WhisperModel.Trim();
         _config.WhisperVadModel = WhisperVadModel.Trim();
+
+        _config.EmbeddingModel = EmbeddingModel.Trim();
+        _config.EmbeddingPort = ParsePositiveInt(EmbeddingPort, 8083);
+        EmbeddingPort = _config.EmbeddingPort.ToString();
+        _config.EmbeddingDimension = ParsePositiveInt(EmbeddingDimension, 1024);
+        EmbeddingDimension = _config.EmbeddingDimension.ToString();
 
         _configService.Save(_config);
     }
@@ -1257,6 +1422,7 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         _launcher.Dispose();
         _whisperLauncher.Dispose();
         _directorLauncher.Dispose();
+        _embeddingLauncher.Dispose();
 
         AutomatonDebug.LogInfo("ModelLaunchViewModel.Dispose: Exit");
     }

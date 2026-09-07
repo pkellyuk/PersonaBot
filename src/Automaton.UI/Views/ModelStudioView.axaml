@@ -287,6 +287,41 @@
                                 </StackPanel>
                                 <TextBlock Text="{Binding VoiceStatusText}" FontSize="11"
                                            Foreground="{StaticResource TextDimBrush}"/>
+
+                                <!-- Semantic search: the embedding server the search index reads -->
+                                <TextBlock Text="Semantic search" FontWeight="SemiBold" Margin="0,14,0,0"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="An embedding model, served by the llama-server above, that lets search find a conversation by what it meant rather than the words it used. Leave the model blank and search stays keyword-only."
+                                           FontSize="11" TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+
+                                <TextBlock Text="Embedding model (.gguf)" FontSize="11" Margin="0,6,0,0"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Text="{Binding EmbeddingModel}"/>
+                                    <Button Grid.Column="1" Content="..." Margin="6,0,0,0"
+                                            Command="{Binding BrowseEmbeddingModelCommand}"/>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,*" Margin="0,4,0,0">
+                                    <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,4,0">
+                                        <TextBlock Text="Port" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding EmbeddingPort}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="2" Margin="4,0,0,0">
+                                        <TextBlock Text="Vector width" FontSize="11"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBox Text="{Binding EmbeddingDimension}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                                    <Button Content="Start embedding" Command="{Binding StartEmbeddingServerCommand}"/>
+                                    <Button Content="Stop embedding" Command="{Binding StopEmbeddingServerCommand}"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding EmbeddingStatusText}" FontSize="11"
+                                           Foreground="{StaticResource TextDimBrush}"/>
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>

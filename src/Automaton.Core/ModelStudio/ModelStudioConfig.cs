@@ -151,6 +151,30 @@ public sealed class ModelStudioConfig
     [JsonPropertyName("director_context")]
     public int DirectorContext { get; set; } = 65536;
 
+    // ---- the embedding server (semantic search) ----
+    //
+    // These three keys are shared with another application, which writes the same config.json and
+    // uses the same names and types. Deliberately: one embedding server on one port serves
+    // both applications, and choosing a model in either configures both. Renaming these would
+    // mean two servers competing for the port and the VRAM to say the same thing twice.
+    //
+    // An empty model means no semantic search: the vector worker never starts, and search is
+    // lexical, which is what a machine with no embedding model set should do.
+
+    [JsonPropertyName("embedding_model")]
+    public string EmbeddingModel { get; set; } = string.Empty;
+
+    [JsonPropertyName("embedding_port")]
+    public int EmbeddingPort { get; set; } = 8083;
+
+    /// <summary>
+    /// The width vectors are stored at. Qwen3-Embedding serves 1024 natively and is Matryoshka
+    /// capable, so a smaller value truncates deliberately; a value larger than the model serves
+    /// is a mistake the vector worker refuses rather than retries.
+    /// </summary>
+    [JsonPropertyName("embedding_dimension")]
+    public int EmbeddingDimension { get; set; } = 1024;
+
     // ---- stable-diffusion.cpp (the Images tab) ----
     //
     // Kept in this file, and so in the same config.json, because the Images tab is part
@@ -229,6 +253,9 @@ public sealed class ModelStudioConfig
         DirectorModel = other.DirectorModel;
         DirectorPort = other.DirectorPort;
         DirectorContext = other.DirectorContext;
+        EmbeddingModel = other.EmbeddingModel;
+        EmbeddingPort = other.EmbeddingPort;
+        EmbeddingDimension = other.EmbeddingDimension;
         SdCli = other.SdCli;
         SdModelRoot = other.SdModelRoot;
         SdOutputDir = other.SdOutputDir;

@@ -294,7 +294,7 @@ public class Application
         if (_connectionConfigService.LoadOrCreate().Mode == ConnectionMode.Master)
         {
             SearchDatabase.ConfigureWritable();
-            var indexer = SearchIndexer.StartInThisProcess();
+            var indexer = SearchIndexer.StartInThisProcess(null, SemanticSearchSetup.TryCreateClient());
             chatConsole.AddSystemMessage(indexer != null
                 ? "🔍 Search index maintained by this process."
                 : "🔍 Another process holds the search index; this one only reads it.");

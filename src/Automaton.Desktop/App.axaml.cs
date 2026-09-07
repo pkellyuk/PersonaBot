@@ -535,9 +535,15 @@ public partial class App : Application
         {
             SearchDatabase.ConfigureWritable();
             var db = SearchDatabase.Instance;
-            var indexer = SearchIndexer.StartInThisProcess();
-            AutomatonDebug.Log($"App.StartSearchIndexer: Exit - indexing={indexer != null}, db={db.DatabasePath}");
-            WriteSearchIndexerStatus($"indexing={indexer != null} db={db.DatabasePath}");
+
+            // Null when no embedding model is set in Model Studio, which is the ordinary case on
+            // a fresh machine: the vector worker never starts and search stays lexical.
+            var embeddings = SemanticSearchSetup.TryCreateClient();
+            var indexer = SearchIndexer.StartInThisProcess(null, embeddings);
+            var generation = indexer?.Vectors?.Generation ?? 0;
+
+            AutomatonDebug.Log($"App.StartSearchIndexer: Exit - indexing={indexer != null}, vectors={indexer?.Vectors != null}, db={db.DatabasePath}");
+            WriteSearchIndexerStatus($"indexing={indexer != null} vectors={indexer?.Vectors != null} generation={generation} embeddings={embeddings != null} db={db.DatabasePath}");
         }
         catch (Exception ex)
         {

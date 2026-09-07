@@ -77,16 +77,10 @@ public partial class MainWindowViewModel
                 _toolRegistry = _serviceProvider!.GetRequiredService<IToolRegistry>();
                 _automatonControlService = _serviceProvider!.GetRequiredService<IAutomatonControlService>();
                 _dreamControlService = _serviceProvider!.GetRequiredService<IDreamControlService>();
-                // Initialize conversation search service to enable automatic indexing
+                // Search indexing is started by the desktop application itself
+                // (App.StartSearchIndexer), where the first reconciliation pass replaces the old
+                // empty-index rebuild. The service here is only for reads.
                 ConversationSearchService.Initialize();
-
-                // Rebuild index on startup if it's empty (handles first run or missed updates)
-                var searchService = ConversationSearchService.Instance;
-                if (searchService.GetIndexedCount() == 0)
-                {
-                    AutomatonDebug.Log("[InitializeServices] Search index is empty, queuing background rebuild from conversation history...");
-                    searchService.RebuildIndexInBackground();
-                }
 
                 await RegisterToolsAsync();
 

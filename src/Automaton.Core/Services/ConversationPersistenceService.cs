@@ -101,7 +101,7 @@ public class ConversationPersistenceService
                         ProjectId = excluded.ProjectId,
                         ThreadId = excluded.ThreadId,
                         State = excluded.State,
-                        Revision = excluded.Revision,
+                        Revision = MAX(ConversationState.Revision + 1, excluded.Revision),
                         UpdatedAt = excluded.UpdatedAt",
                     new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId),
                     new Microsoft.Data.Sqlite.SqliteParameter("@ProjectId", _projectId ?? (object)DBNull.Value),

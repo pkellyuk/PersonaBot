@@ -14,6 +14,7 @@ using Automaton.Cli.Shell;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.Search;
 using Automaton.Tools.Services;
 using Automaton.Tools.Tools;
 using Microsoft.Extensions.DependencyInjection;
@@ -286,18 +287,20 @@ public class Application
         _connectionRuntimeStatusService = _serviceProvider.GetRequiredService<ConnectionRuntimeStatusService>();
         _deviceTopologyService = _serviceProvider.GetRequiredService<DeviceTopologyService>();
 
-        // Initialize conversation search service to enable automatic indexing
-        ConversationSearchService.Initialize();
-
-        // Rebuild index on startup if it's empty (handles first run or missed updates)
-        var searchService = ConversationSearchService.Instance;
-        if (searchService.GetIndexedCount() == 0)
+        // One process per machine writes search.db, and it is whichever one holds the indexer
+        // lock. When this CLI is the master it takes that lock and reconciles the index against
+        // config.db on a timer, which is what replaces the old empty-index rebuild. Otherwise it
+        // only reads. See SEARCH.md.
+        if (_connectionConfigService.LoadOrCreate().Mode == ConnectionMode.Master)
         {
-            chatConsole.AddSystemMessage("🔍 Search index is empty, rebuilding from conversation history...");
-            searchService.RebuildIndex();
-            var count = searchService.GetIndexedCount();
-            chatConsole.AddSystemMessage($"   Indexed {count} conversations.");
+            SearchDatabase.ConfigureWritable();
+            var indexer = SearchIndexer.StartInThisProcess();
+            chatConsole.AddSystemMessage(indexer != null
+                ? "🔍 Search index maintained by this process."
+                : "🔍 Another process holds the search index; this one only reads it.");
         }
+
+        ConversationSearchService.Initialize();
         
         var tools = _serviceProvider.GetServices<ITool>();
         foreach (var tool in tools)

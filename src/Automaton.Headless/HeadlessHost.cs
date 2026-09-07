@@ -164,7 +164,9 @@ internal sealed class HeadlessHost : IAsyncDisposable
         Console.WriteLine($"Registered {registered} tools.");
 
         // Conversations are looked up by state id, and the search index backs that lookup.
-        ConversationSearchService.Initialize();
+        // No search initialisation here. The index lives in search.db and is written by the
+        // one process that holds the indexer lock; a host only reads it, and opens it read-only
+        // the first time a tool searches. See SEARCH.md.
 
         // Program forces the role override to Slave before we get here, so this is only
         // read to report the target the connection will actually use.

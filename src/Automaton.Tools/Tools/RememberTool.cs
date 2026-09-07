@@ -297,7 +297,23 @@ public class RebuildSearchIndexTool : BaseTool<RebuildSearchIndexToolParameters>
         }
 
         var searchService = ConversationSearchService.Instance;
-        var countBefore = searchService.GetIndexedCount();
+
+        // The index is written by one process per machine. Anywhere else a rebuild is not
+        // refused, it simply does not happen - so say that rather than report a rebuild that
+        // did not occur. See SEARCH.md.
+        if (!searchService.CanIndex)
+        {
+            return Task.FromResult(new ToolResult
+            {
+                Title = "Index not rebuilt here",
+                Output = "The search index is maintained by another process on this machine, which reconciles it against the stored conversations on a timer. Nothing was rebuilt from here.",
+                Metadata = new Dictionary<string, object>
+                {
+                    ["conversationsIndexed"] = searchService.GetIndexedCount(),
+                    ["messagesIndexed"] = searchService.GetTotalMessagesIndexed()
+                }
+            });
+        }
 
         searchService.RebuildIndex();
 

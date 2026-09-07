@@ -108,6 +108,7 @@ public sealed class ConfigDatabase : IDisposable
         EnsureDirectorGoalColumns(connection);
         EnsureInputHistorySchema(connection);
         EnsureConversationAttachmentColumn(connection);
+        DropLegacySearchTables(connection);
         AutomatonDebug.Log($"ConfigDatabase: Constructor exit - DatabasePath={DatabasePath}");
     }
 
@@ -754,6 +755,35 @@ public sealed class ConfigDatabase : IDisposable
     /// It holds metadata only - the bytes live under
     /// <see cref="AttachmentStore.Directory"/> - so it stays small.
     /// </summary>
+    /// <summary>
+    /// Removes the FTS5 tables that lived in this file before the search index moved to
+    /// search.db. Nothing reads them any more; leaving them would keep every transcript stored
+    /// twice and keep this file paying for index writes it no longer receives. Idempotent.
+    /// </summary>
+    private static void DropLegacySearchTables(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("ConfigDatabase.DropLegacySearchTables: Entry");
+
+        if (connection == null)
+        {
+            AutomatonDebug.LogWarning("ConfigDatabase.DropLegacySearchTables: Exit - no connection");
+            return;
+        }
+
+        try
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "DROP TABLE IF EXISTS ConversationSearch; DROP TABLE IF EXISTS DreamConversationSearch;";
+            command.ExecuteNonQuery();
+            AutomatonDebug.Log("ConfigDatabase.DropLegacySearchTables: Exit - dropped");
+        }
+        catch (Exception ex)
+        {
+            // Another process may hold the write lock right now; the next start tries again.
+            AutomatonDebug.LogWarning($"ConfigDatabase.DropLegacySearchTables: Exit - {ex.Message}");
+        }
+    }
+
     private static void EnsureConversationAttachmentColumn(SqliteConnection connection)
     {
         foreach (var table in new[] { "ConversationMessages", "DreamConversationMessages" })

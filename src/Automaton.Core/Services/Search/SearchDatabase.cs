@@ -1,0 +1,398 @@
+using System.IO;
+using Microsoft.Data.Sqlite;
+
+namespace Automaton.Core.Services.Search;
+
+/// <summary>
+/// The derived search database, <c>search.db</c>, beside <c>config.db</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Everything in here is rebuilt from <c>config.db</c>: the FTS5 tables over transcripts and
+/// the progress rows that say which stored content each index row was built from. Deleting the file loses nothing. It exists as its own file because SQLite serialises
+/// writers per file, and indexing - a delete and re-insert of a whole transcript - used to sit in
+/// the same file as the inbox, the calendar and the grants, so a host re-indexing a long chat
+/// could stall a calendar write for as long as the busy timeout allowed. See SEARCH.md.
+/// </para>
+/// <para>
+/// One process writes this file: the one that holds the indexer lock (<see cref="SearchIndexer"/>).
+/// Every other process opens it for reads only, enforced here by <see cref="Writable"/> - a
+/// write from a process that was not told it may write is a bug, and throws. The source
+/// database is attached read-only as <c>src</c> on every connection so a search can still
+/// consult source rows (which chats are excluded from dreaming, for instance) in one statement.
+/// </para>
+/// <para>
+/// This file holds every indexed transcript's text in its FTS tables. It is conversation data
+/// and is handled as <c>config.db</c> is.
+/// </para>
+/// </remarks>
+public sealed class SearchDatabase : IDisposable
+{
+    /// <summary>The alias the source database is attached under on every connection.</summary>
+    public const string SourceAlias = "src";
+
+    private static readonly object InstanceLock = new();
+    private static SearchDatabase? _instance;
+    private static bool _instanceWritable;
+
+    private readonly string _connectionString;
+    private readonly string _sourcePath;
+    private bool _disposed;
+
+    /// <summary>
+    /// The shared instance for this process. Read-only unless <see cref="ConfigureWritable"/> was
+    /// called first, which only the process that will own the indexer does.
+    /// </summary>
+    public static SearchDatabase Instance
+    {
+        get
+        {
+            if (_instance != null)
+            {
+                return _instance;
+            }
+
+            lock (InstanceLock)
+            {
+                _instance ??= new SearchDatabase(
+                    PathFor(ConfigDatabase.Instance.DatabasePath),
+                    ConfigDatabase.Instance.DatabasePath,
+                    _instanceWritable);
+                return _instance;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Says that this process is the one that writes the index. Must be called before the first
+    /// use of <see cref="Instance"/>; afterwards it is too late and an exception says so, because
+    /// a process that silently kept a read-only handle would index nothing and report nothing.
+    /// </summary>
+    public static void ConfigureWritable()
+    {
+        lock (InstanceLock)
+        {
+            if (_instance != null && !_instance.Writable)
+            {
+                // Something searched before the master declared itself. A read-only handle has
+                // written nothing, so it is safe to replace it with a writable one now.
+                AutomatonDebug.LogWarning("SearchDatabase.ConfigureWritable: replacing a read-only instance opened before the indexer declared itself");
+                _instance.Dispose();
+                _instance = null;
+            }
+
+            _instanceWritable = true;
+        }
+    }
+
+    /// <summary>Where the search database lives for a given config database: same folder, derived name.</summary>
+    public static string PathFor(string configDatabasePath)
+    {
+        if (string.IsNullOrWhiteSpace(configDatabasePath))
+        {
+            throw new ArgumentException("A config database path is required.", nameof(configDatabasePath));
+        }
+
+        var directory = Path.GetDirectoryName(Path.GetFullPath(configDatabasePath)) ?? string.Empty;
+        var stem = Path.GetFileNameWithoutExtension(configDatabasePath);
+        var name = string.Equals(stem, "config", StringComparison.OrdinalIgnoreCase) ? "search.db" : stem + ".search.db";
+        return Path.Combine(directory, name);
+    }
+
+    /// <summary>
+    /// Opens (creating, when writable) the search database at <paramref name="databasePath"/>
+    /// with <paramref name="sourceDatabasePath"/> attached as <c>src</c>.
+    /// </summary>
+    public SearchDatabase(string databasePath, string sourceDatabasePath, bool writable)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath))
+        {
+            throw new ArgumentException("A search database path is required.", nameof(databasePath));
+        }
+
+        if (string.IsNullOrWhiteSpace(sourceDatabasePath))
+        {
+            throw new ArgumentException("A source database path is required.", nameof(sourceDatabasePath));
+        }
+
+        AutomatonDebug.Log($"SearchDatabase: Constructor entry - path={databasePath}, writable={writable}");
+        DatabasePath = Path.GetFullPath(databasePath);
+        _sourcePath = Path.GetFullPath(sourceDatabasePath);
+        Writable = writable;
+
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = DatabasePath,
+            Mode = writable ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite,
+
+            // Private, not shared: shared-cache connections in one process take table locks that
+            // busy_timeout does not wait on, so a reader on the reconciliation thread could fail
+            // the worker's write with "database table is locked". WAL gives the concurrency.
+            Cache = SqliteCacheMode.Private,
+            Pooling = true,
+            DefaultTimeout = 30
+        }.ToString();
+
+        if (!writable && !File.Exists(DatabasePath))
+        {
+            // The master has not built it yet. Searches answer empty rather than this process
+            // creating an empty file the master would then find and trust.
+            IsAvailable = false;
+            AutomatonDebug.LogWarning($"SearchDatabase: {DatabasePath} does not exist and this process may not create it; search is unavailable here");
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath)!);
+
+        using var connection = CreateOpenConnection();
+        if (writable)
+        {
+            using var wal = connection.CreateCommand();
+            wal.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
+            wal.ExecuteNonQuery();
+            CreateTables(connection);
+        }
+
+        IsAvailable = true;
+        AutomatonDebug.Log($"SearchDatabase: Constructor exit - path={DatabasePath}, writable={writable}");
+    }
+
+    public string DatabasePath { get; }
+
+    /// <summary>The lock file the indexer takes to become the one writer.</summary>
+    public string LockPath => DatabasePath + ".lock";
+
+    /// <summary>Whether this process may write. False in conversation hosts.</summary>
+    public bool Writable { get; }
+
+    /// <summary>False when the file does not exist and this process may not create it.</summary>
+    public bool IsAvailable { get; }
+
+    private static void CreateTables(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("SearchDatabase.CreateTables: Entry");
+        using var command = connection.CreateCommand();
+
+        // FTS5 keeps its own shadow tables; no explicit indexes on the virtual tables.
+        // StateId is the source row's key (ConversationState.Id / DreamConversationState.Id);
+        // ConversationId is the SessionId the rest of the app has always keyed hits by.
+        command.CommandText = @"
+            CREATE VIRTUAL TABLE IF NOT EXISTS ConversationSearch USING fts5(
+                StateId UNINDEXED,
+                ConversationId,
+                SessionId,
+                ThreadId,
+                ProjectId,
+                Role,
+                Content,
+                Timestamp,
+                tokenize='porter unicode61'
+            );
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS DreamConversationSearch USING fts5(
+                StateId UNINDEXED,
+                ConversationId,
+                SessionId,
+                ThreadId,
+                ProjectId,
+                Role,
+                Content,
+                Timestamp,
+                tokenize='porter unicode61'
+            );
+
+            -- One row per source row. FtsRevision is a content fingerprint of what was
+            -- actually indexed, so a change is detected however the source's revision number
+            -- was assigned. The three Source* columns are the cheap pre-filter that decides
+            -- whether the stored JSON is worth re-hashing at all.
+            CREATE TABLE IF NOT EXISTS IndexProgress (
+                Source           TEXT NOT NULL,
+                Id               TEXT NOT NULL,
+                FtsRevision      TEXT,
+                SourceUpdatedAt  TEXT,
+                SourceRevision   INTEGER,
+                SourceLength     INTEGER,
+                IndexedAt        TEXT,
+                PRIMARY KEY (Source, Id)
+            );";
+        command.ExecuteNonQuery();
+        AutomatonDebug.Log("SearchDatabase.CreateTables: Exit");
+    }
+
+    private SqliteConnection CreateOpenConnection()
+    {
+        var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+
+        using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA busy_timeout=30000;";
+        pragma.ExecuteNonQuery();
+
+
+        // The source, for predicates that need it. Attached rather than copied: which chats
+        // are excluded from dreaming is a fact about the source, and copying it into the index
+        // would let the two disagree. Only ever read through this alias.
+        if (File.Exists(_sourcePath) && !IsAttached(connection))
+        {
+            using var attach = connection.CreateCommand();
+            attach.CommandText = $"ATTACH DATABASE @path AS {SourceAlias};";
+            attach.Parameters.AddWithValue("@path", _sourcePath);
+            attach.ExecuteNonQuery();
+        }
+
+        return connection;
+    }
+
+    /// <summary>
+    /// Pooled connections come back with the source still attached; attaching twice is an error.
+    /// </summary>
+    private static bool IsAttached(SqliteConnection connection)
+    {
+        using var list = connection.CreateCommand();
+        list.CommandText = "PRAGMA database_list;";
+        using var reader = list.ExecuteReader();
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), SourceAlias, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void ThrowIfUnavailable()
+    {
+        if (_disposed)
+        {
+            throw new ObjectDisposedException(nameof(SearchDatabase));
+        }
+
+        if (!IsAvailable)
+        {
+            throw new InvalidOperationException("The search database is not available in this process.");
+        }
+    }
+
+    private void ThrowIfReadOnly()
+    {
+        if (!Writable)
+        {
+            throw new InvalidOperationException("This process may only read the search database; the indexer lives in the master.");
+        }
+    }
+
+    public List<Dictionary<string, object?>> Query(string sql, params SqliteParameter[] parameters)
+    {
+        ThrowIfUnavailable();
+        using var connection = CreateOpenConnection();
+        return ExecuteQuery(connection, null, sql, parameters);
+    }
+
+    public int Execute(string sql, params SqliteParameter[] parameters)
+    {
+        ThrowIfUnavailable();
+        ThrowIfReadOnly();
+        using var connection = CreateOpenConnection();
+        using var command = CreateCommand(connection, null, sql, parameters);
+        return command.ExecuteNonQuery();
+    }
+
+    public T? ExecuteScalar<T>(string sql, params SqliteParameter[] parameters)
+    {
+        ThrowIfUnavailable();
+        using var connection = CreateOpenConnection();
+        using var command = CreateCommand(connection, null, sql, parameters);
+        var result = command.ExecuteScalar();
+        if (result == null || result == DBNull.Value)
+        {
+            return default;
+        }
+
+        return (T)Convert.ChangeType(result, typeof(T));
+    }
+
+    /// <summary>Runs <paramref name="work"/> inside one transaction; rows and progress commit together or not at all.</summary>
+    public void ExecuteInTransaction(Action<SearchTransaction> work)
+    {
+        if (work == null)
+        {
+            throw new ArgumentNullException(nameof(work));
+        }
+
+        ThrowIfUnavailable();
+        ThrowIfReadOnly();
+        using var connection = CreateOpenConnection();
+        using var transaction = connection.BeginTransaction();
+        work(new SearchTransaction(connection, transaction));
+        transaction.Commit();
+    }
+
+    private static SqliteCommand CreateCommand(SqliteConnection connection, SqliteTransaction? transaction, string sql, params SqliteParameter[] parameters)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var parameter in parameters)
+        {
+            command.Parameters.Add(parameter);
+        }
+
+        return command;
+    }
+
+    private static List<Dictionary<string, object?>> ExecuteQuery(SqliteConnection connection, SqliteTransaction? transaction, string sql, params SqliteParameter[] parameters)
+    {
+        var results = new List<Dictionary<string, object?>>();
+        using var command = CreateCommand(connection, transaction, sql, parameters);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var row = new Dictionary<string, object?>();
+            for (var i = 0; i < reader.FieldCount; i++)
+            {
+                row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+            }
+
+            results.Add(row);
+        }
+
+        return results;
+    }
+
+    /// <summary>The connection and transaction handed to <see cref="ExecuteInTransaction"/> work.</summary>
+    public sealed class SearchTransaction
+    {
+        private readonly SqliteConnection _connection;
+        private readonly SqliteTransaction _transaction;
+
+        internal SearchTransaction(SqliteConnection connection, SqliteTransaction transaction)
+        {
+            _connection = connection;
+            _transaction = transaction;
+        }
+
+        public int Execute(string sql, params SqliteParameter[] parameters)
+        {
+            using var command = CreateCommand(_connection, _transaction, sql, parameters);
+            return command.ExecuteNonQuery();
+        }
+
+        public List<Dictionary<string, object?>> Query(string sql, params SqliteParameter[] parameters)
+        {
+            return ExecuteQuery(_connection, _transaction, sql, parameters);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        AutomatonDebug.Log($"SearchDatabase.Dispose: {DatabasePath}");
+    }
+}

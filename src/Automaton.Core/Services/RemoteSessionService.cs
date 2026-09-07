@@ -1989,6 +1989,13 @@ public sealed class RemoteSessionService
                             UserMessage = body.UserMessage,
                             StreamEvent = body.StreamEvent
                         });
+
+                        // A host saved a conversation into the shared config.db. The indexer
+                        // only hears its own process's save event, so this is how a host's turn
+                        // reaches the index without waiting for the reconciliation poll. The
+                        // quiet period absorbs the stream of saves a single turn produces, and a
+                        // state id this machine does not have is a no-op. See SEARCH.md.
+                        Search.SearchIndexer.Current?.QueueConversation(body.StateId);
                     }
 
                     UpdateStateUpdateStatus(envelope.Id, "Processed");

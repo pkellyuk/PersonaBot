@@ -14,6 +14,7 @@ using Automaton.AI.Interfaces;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.Search;
 using Automaton.Core.Services.WebUi;
 using Automaton.Tools.DependencyInjection;
 using Automaton.Tools.Services;
@@ -56,6 +57,7 @@ public partial class App : Application
             _serviceProvider = ConfigureServices();
             ApplyConfiguredTheme(_serviceProvider.GetRequiredService<AppConfig>());
             StartConnectionServices(_serviceProvider);
+            StartSearchIndexer();
             _serviceProvider.GetRequiredService<CalendarSchedulerService>().Start();
 
             // A goal stored as Running is a lie at startup - nothing is executing yet.
@@ -514,6 +516,57 @@ public partial class App : Application
         masterServer.AttachWebUi(sessions, viewModel);
         viewModel.AttachWebUiSessions(sessions);
         viewModel.StartWebUiMirror();
+    }
+
+    /// <summary>
+    /// Makes this process the one writer of search.db.
+    /// </summary>
+    /// <remarks>
+    /// The desktop is the master, so it indexes: it hears its own chats save, it is told when a
+    /// host finishes a turn, and it reconciles the index against config.db on a timer for
+    /// everything else. Hosts and the CLI only read. If another process already holds the
+    /// indexer lock this one does not index and says so - it never writes without the lock.
+    /// See SEARCH.md.
+    /// </remarks>
+    private static void StartSearchIndexer()
+    {
+        AutomatonDebug.Log("App.StartSearchIndexer: Entry");
+        try
+        {
+            SearchDatabase.ConfigureWritable();
+            var db = SearchDatabase.Instance;
+            var indexer = SearchIndexer.StartInThisProcess();
+            AutomatonDebug.Log($"App.StartSearchIndexer: Exit - indexing={indexer != null}, db={db.DatabasePath}");
+            WriteSearchIndexerStatus($"indexing={indexer != null} db={db.DatabasePath}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"App.StartSearchIndexer: Exit - failed: {ex.Message}");
+            WriteSearchIndexerStatus($"indexing=false error={ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Leaves a one-line note of how the last indexer start went, beside the databases. "Is this
+    /// process indexing, and if not why not" is the first question when search looks stale, and
+    /// a process that decided not to index should say so somewhere that outlives its log.
+    /// </summary>
+    private static void WriteSearchIndexerStatus(string status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return;
+        }
+
+        try
+        {
+            var path = Path.Combine(AutomatonPaths.HomeDirectory, "search-indexer.status");
+            File.WriteAllText(path, $"{DateTime.UtcNow:O} {status}{Environment.NewLine}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"App.WriteSearchIndexerStatus: {ex.Message}");
+        }
     }
 
     private static void StartConnectionServices(IServiceProvider serviceProvider)

@@ -214,7 +214,37 @@ public sealed class SearchDatabase : IDisposable
                 SourceLength     INTEGER,
                 IndexedAt        TEXT,
                 PRIMARY KEY (Source, Id)
+            );
+
+            -- Vector generations. A generation is one embedding contract's worth of vectors:
+            -- change the model, the dimension, the instruction or any chunking constant and the
+            -- fingerprint moves, a new generation is built beside the live one, and the swap is
+            -- one transaction. State is 'building' then 'active'; queries only ever read the
+            -- active one, so a half-built generation is never visible.
+            CREATE TABLE IF NOT EXISTS IndexGenerations (
+                Generation   INTEGER PRIMARY KEY,
+                Fingerprint  TEXT NOT NULL,
+                Dims         INTEGER NOT NULL,
+                State        TEXT NOT NULL,
+                CreatedAt    TEXT
+            );
+
+            -- Vector progress, deliberately its own table rather than columns on IndexProgress:
+            -- the generation is part of the key, and a fingerprint change has to invalidate
+            -- vectors without touching the FTS rows. VecRevision holds the FtsRevision the
+            -- chunks were cut from, which is how the vector worker finds its work without ever
+            -- reading config.db.
+            CREATE TABLE IF NOT EXISTS VectorProgress (
+                Source         TEXT NOT NULL,
+                Id             TEXT NOT NULL,
+                Generation     INTEGER NOT NULL,
+                VecRevision    TEXT,
+                VecFingerprint TEXT,
+                ChunkCount     INTEGER,
+                IndexedAt      TEXT,
+                PRIMARY KEY (Source, Id, Generation)
             );";
+
         command.ExecuteNonQuery();
         AutomatonDebug.Log("SearchDatabase.CreateTables: Exit");
     }

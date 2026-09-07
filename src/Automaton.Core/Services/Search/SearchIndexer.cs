@@ -18,6 +18,9 @@ public sealed record SearchIndexerOptions
 
     /// <summary>Whether to hook this process's own save events. Off in tests that drive the queue directly.</summary>
     public bool HookSystemEvents { get; init; } = true;
+
+    /// <summary>Tuning for the vector worker, when one runs.</summary>
+    public VectorWorkerOptions? VectorOptions { get; init; }
 }
 
 /// <summary>
@@ -56,6 +59,7 @@ public sealed class SearchIndexer : IDisposable
     private readonly CancellationTokenSource _lifetime = new();
 
     private FileStream? _lock;
+    private VectorWorker? _vectors;
     private Task? _ftsWorker;
     private Timer? _reconcileTimer;
     private int _reconciling;
@@ -69,6 +73,9 @@ public sealed class SearchIndexer : IDisposable
 
     /// <summary>(source, id) after each row is indexed or removed.</summary>
     public event Action<string, string>? Indexed;
+
+    /// <summary>The vector worker, when an embedding client was given; null otherwise.</summary>
+    public VectorWorker? Vectors => _vectors;
     public SearchIndexer(ConversationSearchService search, SearchDatabase db, ConfigDatabase source, SearchIndexerOptions? options = null)
     {
         _search = search ?? throw new ArgumentNullException(nameof(search));
@@ -95,9 +102,9 @@ public sealed class SearchIndexer : IDisposable
     /// Makes this process the indexer, using the shared database instances. Returns null - and
     /// logs why - when the lock could not be taken or the database is not writable.
     /// </summary>
-    public static SearchIndexer? StartInThisProcess(SearchIndexerOptions? options = null)
+    public static SearchIndexer? StartInThisProcess(SearchIndexerOptions? options = null, IEmbeddingClient? embeddings = null)
     {
-        AutomatonDebug.Log("SearchIndexer.StartInThisProcess: Entry");
+        AutomatonDebug.Log($"SearchIndexer.StartInThisProcess: Entry - embeddings={embeddings != null}");
         lock (CurrentLock)
         {
             if (Current != null)
@@ -110,7 +117,7 @@ public sealed class SearchIndexer : IDisposable
             try
             {
                 indexer = new SearchIndexer(ConversationSearchService.Instance, SearchDatabase.Instance, ConfigDatabase.Instance, options);
-                if (!indexer.TryStart())
+                if (!indexer.TryStart(embeddings))
                 {
                     indexer.Dispose();
                     AutomatonDebug.LogWarning("SearchIndexer.StartInThisProcess: Exit - this process will not index");
@@ -131,10 +138,11 @@ public sealed class SearchIndexer : IDisposable
     }
 
     /// <summary>
-    /// Takes the lock and starts the FTS worker and the reconciliation timer. False, with a
-    /// reason logged, when it cannot.
+    /// Takes the lock and starts the workers and the reconciliation timer. False, with a
+    /// reason logged, when it cannot. The vector worker starts only when an embedding client is
+    /// given; without one the FTS worker runs alone and search stays lexical.
     /// </summary>
-    public bool TryStart()
+    public bool TryStart(IEmbeddingClient? embeddings = null)
     {
         AutomatonDebug.Log($"SearchIndexer.TryStart: Entry - lock={_db.LockPath}");
         if (_disposed)
@@ -171,6 +179,7 @@ public sealed class SearchIndexer : IDisposable
         }
 
         _ftsWorker = Task.Run(() => FtsWorkerAsync(_lifetime.Token));
+        StartVectors(embeddings);
 
         if (_options.HookSystemEvents)
         {
@@ -185,6 +194,34 @@ public sealed class SearchIndexer : IDisposable
         AutomatonDebug.Log("SearchIndexer.TryStart: Exit - lock taken, worker and timer started");
         return true;
     }
+    /// <summary>
+    /// Starts the vector worker, or explains in the log why semantic search is off. A failure
+    /// here never stops the FTS worker: keyword search working is the floor this feature sits
+    /// on, and it must not depend on a model being configured or a server being up.
+    /// </summary>
+    private void StartVectors(IEmbeddingClient? embeddings)
+    {
+        if (embeddings == null)
+        {
+            AutomatonDebug.Log("SearchIndexer.StartVectors: no embedding client configured; semantic search is off and search is lexical");
+            return;
+        }
+
+        try
+        {
+            var index = new VectorIndex(_db);
+            _vectors = new VectorWorker(_db, _search, index, embeddings, _options.VectorOptions);
+            _vectors.Start();
+            AutomatonDebug.Log($"SearchIndexer.StartVectors: vector worker running on generation {_vectors.Generation}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"SearchIndexer.StartVectors: could not start the vector worker: {ex.Message}");
+            _vectors?.Dispose();
+            _vectors = null;
+        }
+    }
+
     private void OnConversationSaved(ConversationSavedEventInfo info)
     {
         if (info == null || string.IsNullOrWhiteSpace(info.StateId))
@@ -293,6 +330,15 @@ public sealed class SearchIndexer : IDisposable
                 var removed = 0;
                 queued += ReconcileSource(ConversationSearchService.ChatSource, "ConversationState", ref removed);
                 queued += ReconcileSource(ConversationSearchService.DreamSource, "DreamConversationState", ref removed);
+
+                // Off this thread: a first pass queues every conversation in the database, and
+                // the reconcile timer should not be held while that happens.
+                var vectors = _vectors;
+                if (vectors != null)
+                {
+                    _ = Task.Run(() => vectors.Reconcile());
+                }
+
                 AutomatonDebug.Log($"SearchIndexer.ReconcileAsync: Exit - queued {queued}, removed {removed}");
             }
             while (!token.IsCancellationRequested && Interlocked.Exchange(ref _reconcileAgain, 0) == 1);
@@ -381,6 +427,12 @@ public sealed class SearchIndexer : IDisposable
                     var changed = _search.IndexStoredConversation(work.Source, work.Id);
                     AutomatonDebug.Log($"SearchIndexer.FtsWorkerAsync: {key} {(changed ? "indexed" : "unchanged")}");
                     Indexed?.Invoke(work.Source, work.Id);
+
+                    // Unconditionally, not only when the FTS row changed: a conversation can be
+                    // current in FTS and absent from a newly created vector generation. The
+                    // vector worker re-checks before it embeds, so a redundant queue costs a
+                    // lookup.
+                    _vectors?.Queue(work.Source, work.Id);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -451,6 +503,7 @@ public sealed class SearchIndexer : IDisposable
             SystemEvents.OnDreamConversationSaved -= OnDreamSaved;
         }
 
+        _vectors?.Dispose();
         _reconcileTimer?.Dispose();
         _lifetime.Cancel();
         _ftsQueue.Writer.TryComplete();

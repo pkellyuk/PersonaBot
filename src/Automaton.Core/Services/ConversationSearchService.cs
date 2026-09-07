@@ -136,72 +136,34 @@ public sealed class ConversationSearchService : IDisposable
             return false;
         }
 
-        var dream = source == DreamSource;
-        var table = dream ? "DreamConversationState" : "ConversationState";
-        var row = _source.Query(
-            $"SELECT Id, ProjectId, State, Revision, UpdatedAt FROM {table} WHERE Id = @Id",
-            new SqliteParameter("@Id", id)).FirstOrDefault();
-
-        if (row == null)
+        var loaded = LoadForIndexing(source, id);
+        if (loaded == null)
         {
             RemoveStateFromIndex(source, id);
             AutomatonDebug.Log($"ConversationSearchService.IndexStoredConversation: Exit - {source}:{id} gone from source; removed");
             return true;
         }
 
-        var json = row["State"] as string ?? string.Empty;
-
-        // A conversation saved through UpdateStateAsync has fresh rows in ConversationMessages and
-        // a stale State column, so the messages are read from the normalized table when it has
-        // them and the fingerprint covers what is actually indexed - not the JSON alone.
-        var normalized = dream ? new List<Message>() : LoadNormalizedMessages(id);
-        var fingerprint = Fingerprint(json, normalized);
-        var updatedAt = row["UpdatedAt"] as string;
-        var revision = row["Revision"] == null ? 0L : Convert.ToInt64(row["Revision"]);
-
         var progress = _db.Query(
             "SELECT FtsRevision FROM IndexProgress WHERE Source = @Source AND Id = @Id",
             new SqliteParameter("@Source", source), new SqliteParameter("@Id", id)).FirstOrDefault();
 
-        if (progress != null && string.Equals(progress["FtsRevision"] as string, fingerprint, StringComparison.Ordinal))
+        if (progress != null && string.Equals(progress["FtsRevision"] as string, loaded.Fingerprint, StringComparison.Ordinal))
         {
             // Same content; only the cheap columns moved. Record them so the next poll skips this row.
             _db.Execute(
                 "UPDATE IndexProgress SET SourceUpdatedAt = @Updated, SourceRevision = @Revision, SourceLength = @Len WHERE Source = @Source AND Id = @Id",
-                new SqliteParameter("@Updated", (object?)updatedAt ?? DBNull.Value),
-                new SqliteParameter("@Revision", revision),
-                new SqliteParameter("@Len", (long)json.Length),
+                new SqliteParameter("@Updated", (object?)loaded.UpdatedAt ?? DBNull.Value),
+                new SqliteParameter("@Revision", loaded.Revision),
+                new SqliteParameter("@Len", (long)loaded.JsonLength),
                 new SqliteParameter("@Source", source),
                 new SqliteParameter("@Id", id));
             AutomatonDebug.Log($"ConversationSearchService.IndexStoredConversation: Exit - {source}:{id} unchanged");
             return false;
         }
 
-        ConversationState? state = null;
-        try
-        {
-            state = string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<ConversationState>(json, ReadOptions);
-        }
-        catch (JsonException ex)
-        {
-            AutomatonDebug.LogWarning($"ConversationSearchService.IndexStoredConversation: {source}:{id} has unreadable state: {ex.Message}");
-        }
-
-        state ??= new ConversationState();
-        if (normalized.Count > 0)
-        {
-            state.Messages = normalized;
-        }
-
-        if (dream && (state.Messages == null || state.Messages.Count == 0))
-        {
-            state.Messages = LoadDreamMessages(id);
-        }
-
-        state.SessionId = string.IsNullOrWhiteSpace(state.SessionId) ? id : state.SessionId;
-        state.ProjectId ??= row["ProjectId"] as string;
-
-        WriteIndex(source, id, state, fingerprint, updatedAt, revision, json.Length);
+        var state = loaded.State;
+        WriteIndex(source, id, state, loaded.Fingerprint, loaded.UpdatedAt, loaded.Revision, loaded.JsonLength);
         AutomatonDebug.Log($"ConversationSearchService.IndexStoredConversation: Exit - {source}:{id} indexed {state.Messages?.Count ?? 0} message(s)");
         return true;
     }
@@ -347,6 +309,99 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         OnConversationIndexed?.Invoke(conversationId, now);
+    }
+
+    /// <summary>
+    /// One stored conversation, loaded the way the index sees it.
+    /// </summary>
+    /// <param name="Fingerprint">
+    /// A hash of exactly what is in <paramref name="State"/>, which is what
+    /// <c>IndexProgress.FtsRevision</c> records. Both workers compare against this, so neither
+    /// can believe it is current when the other indexed different content.
+    /// </param>
+    public sealed record IndexableConversation(
+        string Source,
+        string Id,
+        string Fingerprint,
+        ConversationState State,
+        string? UpdatedAt,
+        long Revision,
+        int JsonLength);
+
+    /// <summary>
+    /// Reads one source row and assembles the state both the FTS worker and the vector worker
+    /// index. Null when the row is gone.
+    /// </summary>
+    /// <remarks>
+    /// Shared deliberately rather than duplicated. The two workers have to agree on which
+    /// messages a conversation contains and in what order: the vector worker records a message's
+    /// position so the search dialog can scroll to it, and a second loader that assembled the
+    /// list differently would put chunks against the wrong messages without anything failing.
+    /// </remarks>
+    public IndexableConversation? LoadForIndexing(string source, string id)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            throw new ArgumentException("source is required", nameof(source));
+        }
+
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            throw new ArgumentException("id is required", nameof(id));
+        }
+
+        var dream = source == DreamSource;
+        var table = dream ? "DreamConversationState" : "ConversationState";
+        var row = _source.Query(
+            $"SELECT Id, ProjectId, State, Revision, UpdatedAt FROM {table} WHERE Id = @Id",
+            new SqliteParameter("@Id", id)).FirstOrDefault();
+
+        if (row == null)
+        {
+            AutomatonDebug.Log($"ConversationSearchService.LoadForIndexing: {source}:{id} is not in the source");
+            return null;
+        }
+
+        var json = row["State"] as string ?? string.Empty;
+
+        // A conversation saved through UpdateStateAsync has fresh rows in ConversationMessages and
+        // a stale State column, so the messages are read from the normalized table when it has
+        // them and the fingerprint covers what is actually indexed - not the JSON alone.
+        var normalized = dream ? new List<Message>() : LoadNormalizedMessages(id);
+        var fingerprint = Fingerprint(json, normalized);
+
+        ConversationState? state = null;
+        try
+        {
+            state = string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<ConversationState>(json, ReadOptions);
+        }
+        catch (JsonException ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchService.LoadForIndexing: {source}:{id} has unreadable state: {ex.Message}");
+        }
+
+        state ??= new ConversationState();
+        if (normalized.Count > 0)
+        {
+            state.Messages = normalized;
+        }
+
+        if (dream && (state.Messages == null || state.Messages.Count == 0))
+        {
+            state.Messages = LoadDreamMessages(id);
+        }
+
+        state.SessionId = string.IsNullOrWhiteSpace(state.SessionId) ? id : state.SessionId;
+        state.ProjectId ??= row["ProjectId"] as string;
+
+        return new IndexableConversation(
+            source,
+            id,
+            fingerprint,
+            state,
+            row["UpdatedAt"] as string,
+            row["Revision"] == null ? 0L : Convert.ToInt64(row["Revision"]),
+            json.Length);
     }
 
     private List<Message> LoadNormalizedMessages(string stateId)

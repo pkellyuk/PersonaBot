@@ -454,6 +454,89 @@ public sealed class VectorSearchTests : IDisposable
         Assert.Null(new VectorIndex(_search).ActiveGeneration());
     }
 
+
+    // ── The hybrid query path ─────────────────────────────────────────────
+
+    /// <summary>
+    /// The whole point: a conversation that shares no word with the query is still found.
+    /// </summary>
+    [Fact]
+    public async Task SearchAsync_FindsAConversationThatSharesNoWordWithTheQuery()
+    {
+        var embeddings = new FakeEmbeddings();
+        SaveConversation("state-1", "session-1", 1, "user", "the search index lives in its own database file beside config");
+        SaveConversation("state-2", "session-2", 1, "user", "bananas grow on trees in warm places a long way away");
+
+        using var indexer = await BackfillAsync(embeddings, keepRunning: true);
+        ConversationSearchService.ConfigureSemanticSearch(embeddings, new ManagedVectorScan(_search));
+
+        try
+        {
+            // No word of this query appears in either conversation, so FTS finds nothing.
+            const string query = "lookup store record";
+            Assert.Empty(_service.Search(query));
+
+            var hybrid = await _service.SearchAsync(query);
+
+            Assert.NotEmpty(hybrid);
+            Assert.Equal("session-1", hybrid[0].ConversationId);
+            Assert.Equal(MatchKinds.Semantic, hybrid[0].MatchKind);
+            Assert.NotNull(hybrid[0].Distance);
+        }
+        finally
+        {
+            ConversationSearchService.ConfigureSemanticSearch(null);
+        }
+    }
+
+    /// <summary>
+    /// With semantic search unconfigured - no model, no server, no generation - every caller has
+    /// to see exactly what it saw before this feature existed.
+    /// </summary>
+    [Fact]
+    public async Task SearchAsync_WithoutSemanticSearchConfigured_MatchesTheLexicalResultExactly()
+    {
+        ConversationSearchService.ConfigureSemanticSearch(null);
+        SaveConversation("state-1", "session-1", 1, "user", "a conversation about the search index and its database");
+
+        using var indexer = NewIndexer();
+        Assert.True(indexer.TryStart());
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => _service.Search("index").Count > 0, "the conversation was not indexed");
+
+        var lexical = _service.Search("index");
+        var hybrid = await _service.SearchAsync("index");
+
+        Assert.Equal(lexical.Select(r => r.ConversationId), hybrid.Select(r => r.ConversationId));
+        Assert.All(hybrid, r => Assert.Equal(MatchKinds.Lexical, r.MatchKind));
+    }
+
+    [Fact]
+    public async Task SearchMessagesAsync_CarriesTheNavigationDetailsForASemanticHit()
+    {
+        var embeddings = new FakeEmbeddings();
+        SaveConversation("state-1", "session-1", 1,
+            "user", "an opening question that is long enough to be embedded on its own",
+            "assistant", "the search index lives in its own database file beside the config");
+
+        using var indexer = await BackfillAsync(embeddings, keepRunning: true);
+        ConversationSearchService.ConfigureSemanticSearch(embeddings, new ManagedVectorScan(_search));
+
+        try
+        {
+            var hits = await _service.SearchMessagesAsync("lookup store record");
+
+            var semantic = hits.FirstOrDefault(h => h.MatchKind == MatchKinds.Semantic);
+            Assert.NotNull(semantic);
+            Assert.Equal("state-1", semantic!.StateId);
+            Assert.True(semantic.MessageIndex >= 0, "a semantic hit must know which message it came from");
+            Assert.False(string.IsNullOrEmpty(semantic.MessageId), "a semantic hit should carry the message id");
+        }
+        finally
+        {
+            ConversationSearchService.ConfigureSemanticSearch(null);
+        }
+    }
     // ── Harness ───────────────────────────────────────────────────────────
 
     private SearchIndexer NewIndexer()
@@ -473,6 +556,20 @@ public sealed class VectorSearchTests : IDisposable
         var indexer = NewIndexer();
         Assert.True(indexer.TryStart(embeddings));
         await indexer.ReconcileAsync(CancellationToken.None);
+
+        // Every indexed conversation must have been embedded, not merely enough of them for the
+        // generation to go live. The generation activates as soon as the queue drains, which can
+        // be after the first conversation and before the second has been queued at all - so
+        // waiting on activation alone leaves the test racing the worker.
+        await WaitForAsync(
+            () =>
+            {
+                var indexed = _search.Query("SELECT Id FROM IndexProgress WHERE FtsRevision IS NOT NULL").Count;
+                var embedded = _search.Query("SELECT Id FROM VectorProgress").Count;
+                return indexed > 0 && embedded >= indexed;
+            },
+            "not every indexed conversation was embedded");
+
         await WaitForAsync(() => new VectorIndex(_search).ActiveGeneration() != null, "the generation was never activated");
 
         if (!keepRunning)
@@ -580,13 +677,29 @@ public sealed class VectorSearchTests : IDisposable
             return Task.FromResult<IReadOnlyList<float[]>>(texts.Select(Vector).ToList());
         }
 
+        /// <summary>
+        /// A handful of synonyms, folded together before hashing. This is the only way a
+        /// bag-of-words stand-in can express the property the real model has and this whole
+        /// feature exists for: that two texts can mean the same thing while sharing no word.
+        /// It lets the tests exercise the plumbing that carries such a hit out to a caller.
+        /// Whether the real model actually has that property is not something a unit test can
+        /// know - see the recall smoke test in SEARCH.md.
+        /// </summary>
+        private static readonly Dictionary<string, string> Synonyms = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["lookup"] = "search",
+            ["store"] = "database",
+            ["record"] = "file",
+        };
+
         /// <summary>The vector a text embeds to. Public so a test can build a query vector.</summary>
         public float[] Vector(string text)
         {
             var vector = new float[Dimensions];
-            foreach (var word in (text ?? string.Empty).Split(new[] { ' ', '\n', '\r', '\t', ':', '.', ',' }, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var raw in (text ?? string.Empty).Split(new[] { ' ', '\n', '\r', '\t', ':', '.', ',' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                var bucket = Math.Abs(word.ToLowerInvariant().GetHashCode()) % Dimensions;
+                var word = Synonyms.TryGetValue(raw, out var canonical) ? canonical : raw;
+                var bucket = (int)(Hash(word.ToLowerInvariant()) % Dimensions);
                 vector[bucket] += 1f;
             }
 
@@ -596,6 +709,22 @@ public sealed class VectorSearchTests : IDisposable
             }
 
             return LlamaEmbeddingClient.Normalise(vector);
+        }
+
+        /// <summary>
+        /// FNV-1a, and deliberately not <c>string.GetHashCode</c>: that is randomised per process
+        /// in .NET, so the same word would land in a different bucket on every run and any test
+        /// asserting which of two similar conversations comes first would pass or fail by luck.
+        /// </summary>
+        private static uint Hash(string text)
+        {
+            var hash = 2166136261u;
+            foreach (var c in text)
+            {
+                hash = (hash ^ c) * 16777619u;
+            }
+
+            return hash;
         }
     }
 }

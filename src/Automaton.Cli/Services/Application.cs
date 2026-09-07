@@ -301,6 +301,7 @@ public class Application
         }
 
         ConversationSearchService.Initialize();
+        ConversationSearchService.ConfigureSemanticSearch(SemanticSearchSetup.TryCreateClient());
         
         var tools = _serviceProvider.GetServices<ITool>();
         foreach (var tool in tools)

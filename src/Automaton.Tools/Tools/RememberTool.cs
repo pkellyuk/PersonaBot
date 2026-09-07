@@ -4,6 +4,7 @@ using Automaton.Core.Abstracts;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.Search;
 using Automaton.Tools.Models;
 
 namespace Automaton.Tools.Tools;
@@ -16,10 +17,12 @@ public class RememberTool : BaseTool<RememberToolParameters>
 {
     public override string Id => "remember";
 
-    public override string Description => "Search through all past conversation history using full-text search. " +
-        "Returns relevant conversations with snippets showing where the search terms appear. " +
-        "Use this when the user asks about something that was discussed in a previous session " +
-        "or when historical context might help answer a question.";
+    public override string Description => "Search past conversation history, both by keyword and by meaning. " +
+        "Keyword search takes FTS5 syntax; alongside it, a plain-English description of what was discussed " +
+        "will find the conversation even when it uses none of the same words. Each result says how it matched, " +
+        "so a snippet containing none of your search terms is a genuine match by meaning rather than a mistake. " +
+        "Use this when the user asks about something discussed in a previous session, or when historical " +
+        "context might help answer a question.";
 
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
@@ -133,7 +136,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
             // with the FTS indexer, so a fast query can still wait a long time to
             // start, and only the split tells the two apart.
             var searchWatch = System.Diagnostics.Stopwatch.StartNew();
-            results = searchService.Search(parameters.Query!, maxResults, projectFilter, source);
+            results = await searchService.SearchAsync(parameters.Query!, maxResults, projectFilter, source, cancellationToken: context.CancellationToken);
             searchWatch.Stop();
 
             var countsWatch = System.Diagnostics.Stopwatch.StartNew();
@@ -188,7 +191,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 }
 
                 output.AppendLine($"Role: {result.Role}");
-                output.AppendLine($"Relevance: {FormatRelevance(result.Rank)}");
+                output.AppendLine($"Relevance: {FormatRelevance(result)}");
                 output.AppendLine();
                 output.AppendLine("Snippet:");
                 output.AppendLine(result.Snippet);
@@ -237,6 +240,61 @@ public class RememberTool : BaseTool<RememberToolParameters>
             Metadata = metadata
         };
     }
+
+    /// <summary>
+    /// How good a match this is, in words, taking the kind of match into account.
+    /// </summary>
+    /// <remarks>
+    /// A keyword hit carries a bm25 rank, which is negative and better the more negative it is.
+    /// A hit found by meaning carries a cosine distance, which is between 0 and 2 and better the
+    /// smaller it is. Passing one through the other's bands is not a rounding error: every cosine
+    /// distance is greater than -1, so a semantic hit scored as bm25 reads "Very High" no matter
+    /// how distant it actually was.
+    ///
+    /// The distance bands below are a first estimate and want calibrating against real queries -
+    /// see SEARCH.md. They affect what the model is told about a result, not which results it is
+    /// given.
+    /// </remarks>
+    internal static string FormatRelevance(ConversationSearchResult result)
+    {
+        if (result == null)
+        {
+            return "Unknown";
+        }
+
+        if (result.Distance == null)
+        {
+            return FormatRelevance(result.Rank);
+        }
+
+        var semantic = FormatDistance(result.Distance.Value);
+        if (result.MatchKind != MatchKinds.Both)
+        {
+            return semantic + " (by meaning)";
+        }
+
+        // Found both ways, so report the better of the two readings and say so.
+        var lexical = FormatRelevance(result.Rank);
+        var better = Strength(lexical) >= Strength(semantic) ? lexical : semantic;
+        return better + " (keyword and meaning)";
+    }
+
+    /// <summary>Cosine distance to words. Lower is nearer.</summary>
+    internal static string FormatDistance(double distance)
+    {
+        if (distance < 0.35) return "Very High";
+        if (distance < 0.50) return "High";
+        if (distance < 0.65) return "Medium";
+        return "Low";
+    }
+
+    private static int Strength(string relevance) => relevance switch
+    {
+        "Very High" => 3,
+        "High" => 2,
+        "Medium" => 1,
+        _ => 0
+    };
 
     /// <summary>
     /// Formats bm25 rank score to a human-readable relevance string.
@@ -354,9 +412,10 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
 {
     public override string Id => "remember_global";
 
-    public override string Description => "Search through ALL conversation history across ALL projects and threads using full-text search. " +
-        "Unlike 'remember' which is scoped to the current project, this searches the global index. " +
-        "Returns relevant conversations with snippets showing where the search terms appear.";
+    public override string Description => "Search ALL conversation history across ALL projects and threads, both by keyword and by meaning. " +
+        "Unlike 'remember', which is scoped to the current project, this searches the global index. " +
+        "Each result says how it matched, so a snippet containing none of your search terms is a genuine " +
+        "match by meaning rather than a mistake.";
 
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
@@ -438,7 +497,7 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
         else
         {
             // Search without project filter for global results
-            results = searchService.Search(parameters.Query, maxResults, projectId: null, source);
+            results = await searchService.SearchAsync(parameters.Query, maxResults, projectId: null, source, cancellationToken: context.CancellationToken);
             totalIndexed = searchService.GetTotalMessagesIndexed();
             totalConversations = searchService.GetIndexedCount();
         }

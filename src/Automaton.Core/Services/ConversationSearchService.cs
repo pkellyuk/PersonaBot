@@ -80,6 +80,32 @@ public sealed class ConversationSearchService : IDisposable
         AutomatonDebug.Log($"ConversationSearchService: constructed - available={_db.IsAvailable}, writable={_db.Writable}");
     }
 
+    private static IEmbeddingClient? _embeddings;
+    private static INearestNeighbours? _neighbours;
+    private INearestNeighbours? _defaultScan;
+
+    /// <summary>
+    /// Points this process's searches at an embedding server and a vector index.
+    /// </summary>
+    /// <remarks>
+    /// Called in every process that searches, not only the one that indexes: a conversation host
+    /// runs the <c>remember</c> tool, and semantic recall is worth most exactly there. Hosts read
+    /// the vectors and never write them, which the read-only search database already enforces.
+    /// Passing a null client turns semantic search off again. The index defaults to a managed
+    /// scan over whichever search database this service already holds, which is deliberately not
+    /// built here: a host opens search.db on its first search, and constructing one at startup
+    /// would move that decision earlier for no gain.
+    /// </remarks>
+    public static void ConfigureSemanticSearch(IEmbeddingClient? client, INearestNeighbours? neighbours = null)
+    {
+        _embeddings = client;
+        _neighbours = neighbours;
+        AutomatonDebug.Log($"ConversationSearchService.ConfigureSemanticSearch: embeddings={client != null}, index={neighbours != null}");
+    }
+
+    /// <summary>Whether a search here can also match by meaning.</summary>
+    public bool SemanticAvailable => _embeddings != null && _db.IsAvailable;
+
     /// <summary>Raised when a conversation is indexed: (conversation id, indexed-at).</summary>
     public event Action<string, string>? OnConversationIndexed;
 
@@ -679,6 +705,213 @@ public sealed class ConversationSearchService : IDisposable
         return hits;
     }
 
+
+    // ── Semantic search ───────────────────────────────────────────────────
+
+    /// <summary>How long a query embedding may take before the search gives up and stays lexical.</summary>
+    private static readonly TimeSpan QueryEmbeddingTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Keyword search, plus conversations that mean what was asked, merged into one order.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The lexical half is exactly <see cref="Search(string, int, string?, SearchSource)"/> and is
+    /// never degraded by this: when no model is configured, no server is answering, or no vector
+    /// generation is live, the semantic list is empty and the fusion reproduces the lexical order
+    /// unchanged.
+    /// </para>
+    /// <para>
+    /// The query is embedded with a short timeout - shorter than the indexer's - so a server busy
+    /// with a backfill batch costs a lexical answer rather than a stalled tool call.
+    /// </para>
+    /// </remarks>
+    public async Task<List<ConversationSearchResult>> SearchAsync(
+        string query,
+        int maxResults = 10,
+        string? projectId = null,
+        SearchSource source = SearchSource.Chats,
+        bool semantic = true,
+        CancellationToken cancellationToken = default)
+    {
+        var lexical = Search(query, maxResults, projectId, source);
+        if (!semantic || string.IsNullOrWhiteSpace(query))
+        {
+            return lexical;
+        }
+
+        var neighbours = await NearestAsync(query, projectId, source, maxResults * 4, cancellationToken).ConfigureAwait(false);
+        if (neighbours.Count == 0)
+        {
+            return lexical;
+        }
+
+        // One result per conversation, keeping its nearest chunk - the same shape the lexical
+        // half returns, so the two lists are comparable at all.
+        var best = new Dictionary<string, ChunkNeighbour>(StringComparer.Ordinal);
+        foreach (var neighbour in neighbours)
+        {
+            if (!best.TryGetValue(neighbour.ConversationId, out var existing) || neighbour.Distance < existing.Distance)
+            {
+                best[neighbour.ConversationId] = neighbour;
+            }
+        }
+
+        var semanticResults = best.Values
+            .OrderBy(n => n.Distance)
+            .Select(n => new ConversationSearchResult
+            {
+                ConversationId = n.ConversationId,
+                SessionId = n.ConversationId,
+                ProjectId = n.ProjectId,
+                Role = n.Role,
+                Content = n.Text,
+                Snippet = Excerpt(n.Text),
+                Source = n.Source,
+                MatchKind = MatchKinds.Semantic,
+                Distance = n.Distance,
+            })
+            .ToList();
+
+        var fused = HybridRanker.Fuse(lexical, semanticResults, r => r.ConversationId, maxResults);
+        var merged = new List<ConversationSearchResult>(fused.Count);
+        foreach (var hit in fused)
+        {
+            hit.Item.MatchKind = hit.MatchKind;
+            if (hit.SemanticRank.HasValue && best.TryGetValue(hit.Item.ConversationId, out var neighbour))
+            {
+                hit.Item.Distance = neighbour.Distance;
+            }
+
+            merged.Add(hit.Item);
+        }
+
+        AutomatonDebug.Log($"ConversationSearchService.SearchAsync: '{query}' - {lexical.Count} lexical, {semanticResults.Count} semantic, {merged.Count} merged");
+        return merged;
+    }
+
+    /// <summary>
+    /// Message-level search, with chunks that mean what was asked merged into the same order.
+    /// </summary>
+    public async Task<List<ConversationMessageHit>> SearchMessagesAsync(
+        string query,
+        int maxHits = 500,
+        string? projectId = null,
+        bool semantic = true,
+        CancellationToken cancellationToken = default)
+    {
+        var lexical = SearchMessages(query, maxHits, projectId);
+        if (!semantic || string.IsNullOrWhiteSpace(query) || maxHits <= 0)
+        {
+            return lexical;
+        }
+
+        var neighbours = await NearestAsync(query, projectId, SearchSource.Chats, Math.Min(maxHits, 50), cancellationToken).ConfigureAwait(false);
+        if (neighbours.Count == 0)
+        {
+            return lexical;
+        }
+
+        var semanticHits = neighbours
+            .Select(n => new ConversationMessageHit
+            {
+                ConversationId = n.ConversationId,
+                ProjectId = n.ProjectId,
+                Role = n.Role,
+                MarkedSnippet = Excerpt(n.Text),
+                MatchKind = MatchKinds.Semantic,
+                Distance = n.Distance,
+                StateId = n.StateId,
+                MessageIndex = n.MessageIndex,
+                MessageId = n.MessageId,
+            })
+            .ToList();
+
+        // Keyed by conversation and message, so a keyword hit and a semantic hit on the same
+        // message are one row rather than two saying the same thing.
+        var fused = HybridRanker.Fuse(
+            lexical,
+            semanticHits,
+            h => h.MessageIndex >= 0 ? $"{h.ConversationId}#{h.MessageIndex}" : $"{h.ConversationId}#{h.MarkedSnippet}",
+            maxHits);
+
+        var merged = fused.Select(h =>
+        {
+            h.Item.MatchKind = h.MatchKind;
+            return h.Item;
+        }).ToList();
+
+        AutomatonDebug.Log($"ConversationSearchService.SearchMessagesAsync: '{query}' - {lexical.Count} lexical, {semanticHits.Count} semantic, {merged.Count} merged");
+        return merged;
+    }
+
+    /// <summary>
+    /// Embeds the query and asks the index for its nearest chunks. Empty - never an exception -
+    /// whenever semantic search cannot answer, so a caller's lexical results always stand.
+    /// </summary>
+    private async Task<IReadOnlyList<ChunkNeighbour>> NearestAsync(
+        string query,
+        string? projectId,
+        SearchSource source,
+        int k,
+        CancellationToken cancellationToken)
+    {
+        var client = _embeddings;
+        if (client == null || !_db.IsAvailable)
+        {
+            return Array.Empty<ChunkNeighbour>();
+        }
+
+        var index = _neighbours ?? (_defaultScan ??= new ManagedVectorScan(_db));
+
+        try
+        {
+            var generation = new VectorIndex(_db).ActiveGeneration();
+            if (generation == null)
+            {
+                AutomatonDebug.Log("ConversationSearchService.NearestAsync: no vector generation is active yet; lexical only");
+                return Array.Empty<ChunkNeighbour>();
+            }
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(QueryEmbeddingTimeout);
+
+            if (!await client.IsAvailableAsync(timeout.Token).ConfigureAwait(false))
+            {
+                AutomatonDebug.Log("ConversationSearchService.NearestAsync: the embedding server is not answering; lexical only");
+                return Array.Empty<ChunkNeighbour>();
+            }
+
+            var embedded = await client.EmbedAsync(new[] { EmbeddingContract.QueryText(query) }, timeout.Token).ConfigureAwait(false);
+            if (embedded.Count == 0)
+            {
+                return Array.Empty<ChunkNeighbour>();
+            }
+
+            return index.Nearest(embedded[0], generation.Value, projectId, source, k);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchService.NearestAsync: '{query}' fell back to lexical: {ex.Message}");
+            return Array.Empty<ChunkNeighbour>();
+        }
+    }
+
+    /// <summary>
+    /// The visible piece of a semantic hit. No highlight markers: nothing in it is guaranteed to
+    /// match a word of the query, which is the point.
+    /// </summary>
+    private static string Excerpt(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = text.Trim();
+        return trimmed.Length <= 240 ? trimmed : trimmed[..240] + "...";
+    }
+
     private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId)
     {
         var sql = $@"
@@ -1044,6 +1277,21 @@ public class ConversationSearchResult
 
     /// <summary>"chat" or "dream" — which pool this result came from.</summary>
     public string Source { get; set; } = "chat";
+
+    /// <summary>
+    /// How this result was found: <see cref="MatchKinds.Lexical"/>, <see cref="MatchKinds.Semantic"/>
+    /// or <see cref="MatchKinds.Both"/>. A reader needs it to weigh a result whose text does not
+    /// contain a single word of the query.
+    /// </summary>
+    public string MatchKind { get; set; } = MatchKinds.Lexical;
+
+    /// <summary>
+    /// Cosine distance from the query, 0 to 2, lower being nearer. Null unless this was found by
+    /// meaning. Kept separate from <see cref="Rank"/> rather than folded into it: bm25 is
+    /// unbounded and negative and a distance is neither, so one field holding both would be a
+    /// number nothing could interpret.
+    /// </summary>
+    public double? Distance { get; set; }
 }
 
 /// <summary>
@@ -1067,6 +1315,32 @@ public class ConversationMessageHit
 
     /// <summary>Snippet with matched terms wrapped in the highlight markers.</summary>
     public string MarkedSnippet { get; set; } = string.Empty;
+
+    /// <summary>How this hit was found; see <see cref="MatchKinds"/>.</summary>
+    public string MatchKind { get; set; } = MatchKinds.Lexical;
+
+    /// <summary>Cosine distance, when this was found by meaning. Null otherwise.</summary>
+    public double? Distance { get; set; }
+
+    /// <summary>
+    /// The stored row this came from. A SessionId can resolve to more than one stored row, so
+    /// knowing which removes a guess when the transcript is opened.
+    /// </summary>
+    public string StateId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The matched message's position in the transcript, or -1 when unknown.
+    /// </summary>
+    /// <remarks>
+    /// A keyword hit is located in the transcript by finding its snippet as a verbatim substring,
+    /// which works because FTS5 returns a contiguous run of the original text. A hit found by
+    /// meaning has no such anchor - the query's words need not appear in it at all - so it
+    /// carries its position instead, which is exact rather than inferred.
+    /// </remarks>
+    public int MessageIndex { get; set; } = -1;
+
+    /// <summary>The matched message's id, when the index has one.</summary>
+    public string? MessageId { get; set; }
 }
 
 /// <summary>Which conversation pool the remember/Search call should query.</summary>

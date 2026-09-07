@@ -313,6 +313,7 @@ public static class ConversationHistoryReader
                 transcript.Messages.Add(new ConversationTranscriptMessage
                 {
                     Index = index++,
+                    MessageId = row.TryGetValue("MessageId", out var messageId) ? messageId as string ?? string.Empty : string.Empty,
                     Role = row["Role"] as string ?? string.Empty,
                     Content = row["Content"] as string ?? string.Empty
                 });
@@ -355,6 +356,7 @@ public static class ConversationHistoryReader
                 transcript.Messages.Add(new ConversationTranscriptMessage
                 {
                     Index = index++,
+                    MessageId = message.Id ?? string.Empty,
                     Role = message.Role ?? string.Empty,
                     Content = message.Content ?? string.Empty
                 });
@@ -529,6 +531,14 @@ public class ConversationTranscriptMessage
     /// Zero-based position within the transcript.
     /// </summary>
     public int Index { get; set; }
+
+    /// <summary>
+    /// The stored message's id, when there is one. Empty for transcripts recovered from the
+    /// legacy state JSON. A search hit found by meaning carries the id of the message its chunk
+    /// was cut from, and matching on that is exact where matching on a position is only as good
+    /// as the index's age.
+    /// </summary>
+    public string MessageId { get; set; } = string.Empty;
 
     public string Role { get; set; } = string.Empty;
 

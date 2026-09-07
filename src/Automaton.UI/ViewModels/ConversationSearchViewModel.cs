@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Automaton.Core.Services;
+using Automaton.Core.Services.Search;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -200,7 +201,7 @@ public partial class ConversationSearchViewModel : ViewModelBase
     {
         AutomatonDebug.Log($"ConversationSearchViewModel.BuildGroups: Entry - query='{query}'");
 
-        var hits = ConversationSearchService.Instance.SearchMessages(query, MaxHits);
+        var hits = ConversationSearchService.Instance.SearchMessagesAsync(query, MaxHits, cancellationToken: token).GetAwaiter().GetResult();
         token.ThrowIfCancellationRequested();
 
         if (hits.Count == 0)
@@ -338,6 +339,33 @@ public partial class ConversationSearchViewModel : ViewModelBase
         if (messages == null || messages.Count == 0 || hit == null)
         {
             return null;
+        }
+
+        // A hit found by meaning knows exactly which message it came from, because the chunk it
+        // was cut from recorded the position. That is better than the probe below rather than a
+        // fallback for it: the probe infers the message by finding the snippet as a substring,
+        // which only works because FTS5 returns a contiguous run of the original text.
+        if (!string.IsNullOrWhiteSpace(hit.MessageId))
+        {
+            var byId = messages.FirstOrDefault(m => string.Equals(m.MessageId, hit.MessageId, StringComparison.Ordinal));
+            if (byId != null)
+            {
+                return byId;
+            }
+        }
+
+        if (hit.MessageIndex >= 0 && hit.MessageIndex < messages.Count)
+        {
+            var byIndex = messages[hit.MessageIndex];
+            if (string.Equals(byIndex.Role, hit.Role, StringComparison.OrdinalIgnoreCase))
+            {
+                return byIndex;
+            }
+
+            // The role disagreeing means the transcript is not the one the chunk was cut from -
+            // a stale index, or a different stored row for this session. Fall through rather
+            // than scrolling somewhere confidently wrong.
+            AutomatonDebug.LogWarning($"ConversationSearchViewModel.FindMatchedMessage: message {hit.MessageIndex} is '{byIndex.Role}' but the hit says '{hit.Role}'; ignoring the position");
         }
 
         var probe = hit.Probe;
@@ -560,6 +588,9 @@ public class ConversationHitViewModel
         MarkedSnippet = hit?.MarkedSnippet ?? string.Empty;
         Probe = BuildProbe(MarkedSnippet);
         RoleLabel = TranscriptMessageViewModel.BuildRoleLabel(Role);
+        MessageIndex = hit?.MessageIndex ?? -1;
+        MessageId = hit?.MessageId;
+        IsSemantic = hit?.MatchKind == MatchKinds.Semantic;
     }
 
     public ConversationHitGroupViewModel Group { get; }
@@ -579,6 +610,18 @@ public class ConversationHitViewModel
     /// message and can be used to find that message in a loaded transcript.
     /// </summary>
     public string Probe { get; }
+
+    /// <summary>
+    /// The matched message's position in the transcript, or -1 when this hit came from keyword
+    /// search and so has a probe instead.
+    /// </summary>
+    public int MessageIndex { get; }
+
+    /// <summary>The matched message's id, when the index recorded one.</summary>
+    public string? MessageId { get; }
+
+    /// <summary>True when this was found by meaning, so its snippet has no highlighted terms.</summary>
+    public bool IsSemantic { get; }
 
     private static string BuildProbe(string markedSnippet)
     {
@@ -619,6 +662,7 @@ public partial class TranscriptMessageViewModel : ObservableObject
     public TranscriptMessageViewModel(ConversationTranscriptMessage message)
     {
         Index = message?.Index ?? 0;
+        MessageId = message?.MessageId ?? string.Empty;
         Role = message?.Role ?? string.Empty;
         Content = message?.Content ?? string.Empty;
         RoleLabel = BuildRoleLabel(Role);
@@ -629,6 +673,9 @@ public partial class TranscriptMessageViewModel : ObservableObject
     }
 
     public int Index { get; }
+
+    /// <summary>The stored message's id, empty when the transcript came from the legacy JSON.</summary>
+    public string MessageId { get; }
 
     public string Role { get; }
 

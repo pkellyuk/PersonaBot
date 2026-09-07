@@ -3,6 +3,7 @@ using Automaton.AI.Services;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.Search;
 using Automaton.Tools.DependencyInjection;
 using Automaton.Tools.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -164,9 +165,15 @@ internal sealed class HeadlessHost : IAsyncDisposable
         Console.WriteLine($"Registered {registered} tools.");
 
         // Conversations are looked up by state id, and the search index backs that lookup.
-        // No search initialisation here. The index lives in search.db and is written by the
-        // one process that holds the indexer lock; a host only reads it, and opens it read-only
-        // the first time a tool searches. See SEARCH.md.
+        // No search indexing here. The index lives in search.db and is written by the one
+        // process that holds the indexer lock; a host only reads it, and opens it read-only the
+        // first time a tool searches. See SEARCH.md.
+        //
+        // Semantic search is configured though, because `remember` runs in this process and
+        // finding a conversation by meaning is worth most exactly here. Reading vectors needs
+        // nothing the host does not already have: the query is embedded on loopback and the
+        // distance is computed in managed code over the read-only file.
+        ConversationSearchService.ConfigureSemanticSearch(SemanticSearchSetup.TryCreateClient());
 
         // Program forces the role override to Slave before we get here, so this is only
         // read to report the target the connection will actually use.

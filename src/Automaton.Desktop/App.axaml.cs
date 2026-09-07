@@ -541,6 +541,7 @@ public partial class App : Application
             var embeddings = SemanticSearchSetup.TryCreateClient();
             var indexer = SearchIndexer.StartInThisProcess(null, embeddings);
             var generation = indexer?.Vectors?.Generation ?? 0;
+            ConversationSearchService.ConfigureSemanticSearch(embeddings);
 
             AutomatonDebug.Log($"App.StartSearchIndexer: Exit - indexing={indexer != null}, vectors={indexer?.Vectors != null}, db={db.DatabasePath}");
             WriteSearchIndexerStatus($"indexing={indexer != null} vectors={indexer?.Vectors != null} generation={generation} embeddings={embeddings != null} db={db.DatabasePath}");

@@ -777,6 +777,11 @@ public class ConversationPersistenceService
                     new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
 
                 ConfigDatabase.ExecuteOnConnection(connection, transaction,
+                    "UPDATE MemoryTags SET StateId = @ArchiveId WHERE StateId = @OriginalId",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@ArchiveId", archiveId),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
+
+                ConfigDatabase.ExecuteOnConnection(connection, transaction,
                     "DELETE FROM ConversationState WHERE Id = @OriginalId",
                     new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
             });

@@ -180,6 +180,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 : $"Found {results.Count} matching conversation(s) on device '{remoteDeviceId}':");
             output.AppendLine();
             AppendOriginLegend(output, results);
+            results = OmitIrrelevant(results, output);
 
             for (int i = 0; i < results.Count; i++)
             {
@@ -193,6 +194,11 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 }
 
                 output.AppendLine($"Role: {result.Role}");
+                if (result.Importance != null)
+                {
+                    output.AppendLine($"Importance: {result.Importance}/10 (tagged by the user)");
+                }
+
                 output.AppendLine($"Origin: {FormatOrigin(result.Origin)}");
                 output.AppendLine($"Relevance: {FormatRelevance(result)}");
                 output.AppendLine();
@@ -267,6 +273,30 @@ public class RememberTool : BaseTool<RememberToolParameters>
         AutomatonDebug.Log($"RememberTool.AppendOriginLegend: {compressed} of {results.Count} result(s) are compaction summaries");
         output.AppendLine($"Note: {compressed} result(s) are marked 'compressed' - summaries written when a conversation was compacted, not messages as sent. A summary is lossy. Results marked 'raw' are verbatim messages; where both describe the same event, prefer the raw one for exact facts.");
         output.AppendLine();
+    }
+
+    /// <summary>
+    /// Leaves out results the user tagged 0 - irrelevant - and says how many were left out. The
+    /// user's judgement beats the ranker's: a memory they marked as noise should not reach the
+    /// model however well it scored.
+    /// </summary>
+    internal static List<ConversationSearchResult> OmitIrrelevant(List<ConversationSearchResult> results, StringBuilder output)
+    {
+        if (results == null || results.Count == 0)
+        {
+            return results ?? new List<ConversationSearchResult>();
+        }
+
+        var kept = results.Where(r => r.Importance != 0).ToList();
+        var omitted = results.Count - kept.Count;
+        if (omitted > 0)
+        {
+            AutomatonDebug.Log($"RememberTool.OmitIrrelevant: left out {omitted} result(s) tagged irrelevant");
+            output?.AppendLine($"Note: {omitted} result(s) the user tagged as irrelevant were left out.");
+            output?.AppendLine();
+        }
+
+        return kept;
     }
 
     /// <summary>The origin in words, for the tool output.</summary>
@@ -560,6 +590,7 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                 : $"Found {results.Count} matching conversation(s) across ALL projects on device '{remoteDeviceId}':");
             output.AppendLine();
             RememberTool.AppendOriginLegend(output, results);
+            results = RememberTool.OmitIrrelevant(results, output);
 
             for (int i = 0; i < results.Count; i++)
             {
@@ -573,6 +604,11 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                 }
 
                 output.AppendLine($"Role: {result.Role}");
+                if (result.Importance != null)
+                {
+                    output.AppendLine($"Importance: {result.Importance}/10 (tagged by the user)");
+                }
+
                 output.AppendLine($"Origin: {RememberTool.FormatOrigin(result.Origin)}");
                 output.AppendLine($"Relevance: {RememberTool.FormatRelevance(result.Rank)}");
                 output.AppendLine();

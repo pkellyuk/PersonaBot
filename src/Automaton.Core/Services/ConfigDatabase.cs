@@ -820,6 +820,20 @@ public sealed class ConfigDatabase : IDisposable
             );
 
             CREATE INDEX IF NOT EXISTS idx_conversation_summaries_stateid ON ConversationSummaries(StateId, SummaryIndex);
+
+            -- A reader's own judgement of one memory: 0 (irrelevant) to 10 (important), set
+            -- from the search dialog. Keyed by the message the way search hits are, so a raw
+            -- message and the summary that condensed it are tagged separately.
+            CREATE TABLE IF NOT EXISTS MemoryTags (
+                Id TEXT PRIMARY KEY,
+                StateId TEXT NOT NULL,
+                MessageId TEXT NOT NULL,
+                Score INTEGER NOT NULL,
+                TaggedAt TEXT NOT NULL,
+                FOREIGN KEY (StateId) REFERENCES ConversationState(Id) ON DELETE CASCADE
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_tags_unique ON MemoryTags(StateId, MessageId);
         ";
         command.ExecuteNonQuery();
         AutomatonDebug.Log("ConfigDatabase.EnsureFullTranscriptSchema: Exit");
@@ -1745,6 +1759,95 @@ public sealed class ConfigDatabase : IDisposable
 
         AutomatonDebug.Log($"ConfigDatabase.RecordFullTranscript: Exit - stateId={stateId}, inserted={inserted}, refreshed={refreshed}, summariesStripped={stripped}, blankSkipped={skippedBlank}, summariesWritten={written}");
         return (inserted, written);
+    }
+
+    /// <summary>The lowest and highest importance a memory can be tagged with.</summary>
+    public const int MinMemoryScore = 0;
+    public const int MaxMemoryScore = 10;
+
+    /// <summary>The dictionary key <see cref="LoadMemoryTags"/> uses for one memory.</summary>
+    public static string MemoryTagKey(string stateId, string messageId) => $"{stateId}|{messageId}";
+
+    /// <summary>Tags one memory with an importance from 0 (irrelevant) to 10 (important), replacing any earlier tag.</summary>
+    public bool SetMemoryTag(string stateId, string messageId, int score)
+    {
+        if (string.IsNullOrWhiteSpace(stateId) || string.IsNullOrWhiteSpace(messageId))
+        {
+            AutomatonDebug.LogWarning($"ConfigDatabase.SetMemoryTag: Exit - blank key (stateId='{stateId}', messageId='{messageId}')");
+            return false;
+        }
+
+        if (score < MinMemoryScore || score > MaxMemoryScore)
+        {
+            AutomatonDebug.LogWarning($"ConfigDatabase.SetMemoryTag: Exit - score {score} is outside {MinMemoryScore}..{MaxMemoryScore}");
+            return false;
+        }
+
+        Execute(@"
+            INSERT INTO MemoryTags (Id, StateId, MessageId, Score, TaggedAt)
+            VALUES (@Id, @StateId, @MessageId, @Score, @Now)
+            ON CONFLICT(StateId, MessageId) DO UPDATE SET Score = excluded.Score, TaggedAt = excluded.TaggedAt",
+            new SqliteParameter("@Id", Guid.NewGuid().ToString()),
+            new SqliteParameter("@StateId", stateId),
+            new SqliteParameter("@MessageId", messageId),
+            new SqliteParameter("@Score", score),
+            new SqliteParameter("@Now", DateTime.UtcNow.ToString("O")));
+        AutomatonDebug.Log($"ConfigDatabase.SetMemoryTag: stateId={stateId}, messageId={messageId}, score={score}");
+        return true;
+    }
+
+    /// <summary>Removes a memory's tag, so it is neither important nor irrelevant - just untagged.</summary>
+    public bool ClearMemoryTag(string stateId, string messageId)
+    {
+        if (string.IsNullOrWhiteSpace(stateId) || string.IsNullOrWhiteSpace(messageId))
+        {
+            return false;
+        }
+
+        var removed = Execute("DELETE FROM MemoryTags WHERE StateId = @StateId AND MessageId = @MessageId",
+            new SqliteParameter("@StateId", stateId),
+            new SqliteParameter("@MessageId", messageId));
+        AutomatonDebug.Log($"ConfigDatabase.ClearMemoryTag: stateId={stateId}, messageId={messageId}, removed={removed}");
+        return removed > 0;
+    }
+
+    /// <summary>Every tag on the given conversations, keyed by <see cref="MemoryTagKey"/>.</summary>
+    public Dictionary<string, int> LoadMemoryTags(IEnumerable<string> stateIds)
+    {
+        var tags = new Dictionary<string, int>(StringComparer.Ordinal);
+        var ids = (stateIds ?? Array.Empty<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+        {
+            return tags;
+        }
+
+        // Chunked so a large result set never exceeds the parameter limit.
+        const int chunk = 500;
+        for (var offset = 0; offset < ids.Count; offset += chunk)
+        {
+            var slice = ids.Skip(offset).Take(chunk).ToList();
+            var parameters = new List<SqliteParameter>();
+            var names = new List<string>();
+            for (var i = 0; i < slice.Count; i++)
+            {
+                names.Add($"@S{i}");
+                parameters.Add(new SqliteParameter($"@S{i}", slice[i]));
+            }
+
+            foreach (var row in Query($"SELECT StateId, MessageId, Score FROM MemoryTags WHERE StateId IN ({string.Join(", ", names)})", parameters.ToArray()))
+            {
+                if (row["StateId"] is string stateId && row["MessageId"] is string messageId)
+                {
+                    tags[MemoryTagKey(stateId, messageId)] = Convert.ToInt32(row["Score"]);
+                }
+            }
+        }
+
+        AutomatonDebug.Log($"ConfigDatabase.LoadMemoryTags: {ids.Count} conversation(s), {tags.Count} tag(s)");
+        return tags;
     }
 
     /// <summary>Every message ever saved for a conversation, in first-seen order. Empty for conversations saved before the full table existed.</summary>

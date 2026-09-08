@@ -74,8 +74,8 @@ public partial class ConversationSearchViewModel : ViewModelBase
     private object? _selectedNode;
 
     // ── What to search ─────────────────────────────────────────────────────
-    // Three independent switches, none exclusive: which origins keyword search reads (raw
-    // messages, compaction summaries) and whether hits found by meaning are merged in. They
+    // Three independent sources, none exclusive and each usable alone: keywords in raw
+    // messages, keywords in compaction summaries, and matches by meaning over everything. They
     // are remembered in the Settings table so the dialog opens the way it was last used.
 
     private const string IncludeRawKey = "search.dialog.includeRaw";
@@ -99,7 +99,7 @@ public partial class ConversationSearchViewModel : ViewModelBase
     public bool SemanticAvailable { get; private set; }
 
     public string SemanticToolTip => SemanticAvailable
-        ? "Also return messages that mean what you typed, even when they share no word with it."
+        ? "Messages and summaries that mean what you typed, even when they share no word with it. Works on its own or with the keyword boxes."
         : "No embedding model is configured in Model Studio, so search is by keyword only.";
 
     /// <summary>The origins keyword search should read, from the two switches.</summary>
@@ -128,6 +128,9 @@ public partial class ConversationSearchViewModel : ViewModelBase
             IncludeRaw = ReadSwitch(db, IncludeRawKey, true);
             IncludeCompressed = ReadSwitch(db, IncludeCompressedKey, true);
             UseSemantic = ReadSwitch(db, UseSemanticKey, true);
+            var sort = db.GetSettingValue(SortModeKey);
+            SortMode = SortOptions.Contains(sort ?? string.Empty) ? sort! : SortRelevance;
+            SortDescending = ReadSwitch(db, SortDescendingKey, true);
             SemanticAvailable = ConversationSearchService.Instance.SemanticAvailable;
             OnPropertyChanged(nameof(SemanticAvailable));
             OnPropertyChanged(nameof(SemanticToolTip));
@@ -174,6 +177,388 @@ public partial class ConversationSearchViewModel : ViewModelBase
 
     partial void OnIncludeRawChanged(bool value) => SaveSwitch(IncludeRawKey, value);
 
+    // ── Order ──────────────────────────────────────────────────────────────
+    // The list is regrouped once per search; sorting only reorders what is there. Relevance is
+    // the fused rank the search returned; the rest are what the reader can see on a row.
+
+    public const string SortRelevance = "Relevance";
+    public const string SortDate = "Date";
+    public const string SortImportance = "Importance";
+    public const string SortMatches = "Matches";
+    public const string SortTitle = "Title";
+
+    private const string SortModeKey = "search.dialog.sort";
+    private const string SortDescendingKey = "search.dialog.sortDescending";
+
+    public IReadOnlyList<string> SortOptions { get; } = new[] { SortRelevance, SortDate, SortImportance, SortMatches, SortTitle };
+
+    [ObservableProperty]
+    private string _sortMode = SortRelevance;
+
+    /// <summary>Descending puts the most relevant, newest, most important, most-matched or Z first.</summary>
+    [ObservableProperty]
+    private bool _sortDescending = true;
+
+    public string SortDirectionLabel => SortDescending ? "Descending" : "Ascending";
+
+    private List<ConversationHitGroupViewModel> _allGroups = new();
+
+    partial void OnSortModeChanged(string value)
+    {
+        SaveSortSetting(SortModeKey, value ?? SortRelevance);
+        ApplySort();
+    }
+
+    partial void OnSortDescendingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SortDirectionLabel));
+        SaveSortSetting(SortDescendingKey, value ? "true" : "false");
+        ApplySort();
+    }
+
+    [RelayCommand]
+    private void ToggleSortDirection()
+    {
+        SortDescending = !SortDescending;
+    }
+
+    private void SaveSortSetting(string key, string value)
+    {
+        if (_loadingSwitches)
+        {
+            return;
+        }
+
+        try
+        {
+            ConfigDatabase.Instance.SetSettingValue(key, value);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchViewModel.SaveSortSetting: {key}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Reorders the groups in place by the current mode and direction.</summary>
+    private void ApplySort()
+    {
+        if (_allGroups.Count == 0)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"ConversationSearchViewModel.ApplySort: Entry - mode={SortMode}, descending={SortDescending}, groups={_allGroups.Count}");
+        var ordered = SortGroups(_allGroups, SortMode, SortDescending);
+
+        foreach (var group in ordered)
+        {
+            group.SortHits(SortMode, SortDescending);
+        }
+
+        Groups = new ObservableCollection<ConversationHitGroupViewModel>(ordered);
+        AutomatonDebug.Log("ConversationSearchViewModel.ApplySort: Exit");
+    }
+
+    /// <summary>The ordering rule, pure so it can be tested without a window.</summary>
+    public static List<ConversationHitGroupViewModel> SortGroups(IReadOnlyList<ConversationHitGroupViewModel> groups, string mode, bool descending)
+    {
+        if (groups == null)
+        {
+            return new List<ConversationHitGroupViewModel>();
+        }
+
+        IOrderedEnumerable<ConversationHitGroupViewModel> ordered = mode switch
+        {
+            // Relevance: the search's own order; descending means best first, which is the
+            // natural reading, so it inverts on ascending.
+            SortDate => descending ? groups.OrderByDescending(g => g.LastActive) : groups.OrderBy(g => g.LastActive),
+            SortImportance => descending ? groups.OrderByDescending(g => g.MaxImportance) : groups.OrderBy(g => g.MaxImportance),
+            SortMatches => descending ? groups.OrderByDescending(g => g.Hits.Count) : groups.OrderBy(g => g.Hits.Count),
+            SortTitle => descending
+                ? groups.OrderByDescending(g => g.Title, StringComparer.CurrentCultureIgnoreCase)
+                : groups.OrderBy(g => g.Title, StringComparer.CurrentCultureIgnoreCase),
+            _ => descending ? groups.OrderBy(g => g.BestRank) : groups.OrderByDescending(g => g.BestRank),
+        };
+
+        // Ties fall back to relevance, so two conversations updated the same day still show
+        // the better match first.
+        return ordered.ThenBy(g => g.BestRank).ToList();
+    }
+
+    // ── Selection and tagging ──────────────────────────────────────────────
+    // The tree allows a multiple selection; SelectedNode (the tree's SelectedItem) still drives
+    // the transcript pane, and SelectedNodes is what a tag applies to.
+
+    public ObservableCollection<object> SelectedNodes { get; } = new();
+
+    /// <summary>The 0..10 scale the context menu offers, top first.</summary>
+    public IReadOnlyList<TagChoice> TagChoices { get; } = Enumerable.Range(ConfigDatabase.MinMemoryScore, ConfigDatabase.MaxMemoryScore - ConfigDatabase.MinMemoryScore + 1)
+        .Reverse()
+        .Select(score => new TagChoice(score))
+        .ToList();
+
+    /// <summary>Every hit the selection covers: hits chosen directly, plus every hit of a chosen group.</summary>
+    private List<ConversationHitViewModel> SelectedHits()
+    {
+        var hits = new List<ConversationHitViewModel>();
+        var seen = new HashSet<ConversationHitViewModel>();
+        foreach (var node in SelectedNodes.ToList())
+        {
+            switch (node)
+            {
+                case ConversationHitViewModel hit when seen.Add(hit):
+                    hits.Add(hit);
+                    break;
+                case ConversationHitGroupViewModel group:
+                    foreach (var member in group.Hits)
+                    {
+                        if (seen.Add(member))
+                        {
+                            hits.Add(member);
+                        }
+                    }
+
+                    break;
+            }
+        }
+
+        if (hits.Count == 0 && SelectedNode is ConversationHitViewModel single && seen.Add(single))
+        {
+            hits.Add(single);
+        }
+
+        return hits;
+    }
+
+    /// <summary>Tags every selected memory with <paramref name="score"/>, 0 (irrelevant) to 10 (important).</summary>
+    [RelayCommand]
+    private void TagSelected(object? score)
+    {
+        var parsed = score switch
+        {
+            int i => i,
+            TagChoice choice => choice.Score,
+            string s when int.TryParse(s, out var v) => v,
+            _ => -1,
+        };
+
+        AutomatonDebug.Log($"ConversationSearchViewModel.TagSelected: Entry - score={parsed}, selected={SelectedNodes.Count}");
+        if (parsed < ConfigDatabase.MinMemoryScore || parsed > ConfigDatabase.MaxMemoryScore)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchViewModel.TagSelected: Exit - '{score}' is not a score");
+            return;
+        }
+
+        ApplyTag(parsed);
+    }
+
+    /// <summary>The most of one memory that is placed in the chat; a 400 KB tool dump is not a memory.</summary>
+    private const int MaxCharsPerMemory = 12_000;
+
+    /// <summary>
+    /// Puts every selected memory into the current chat's input, full text where it is stored
+    /// and the snippet where it is not, each headed by conversation, date, role and origin so
+    /// the model knows what it is reading.
+    /// </summary>
+    [RelayCommand]
+    private void UseSelectedInChat()
+    {
+        var hits = SelectedHits();
+        AutomatonDebug.Log($"ConversationSearchViewModel.UseSelectedInChat: Entry - {hits.Count} hit(s)");
+        if (hits.Count == 0)
+        {
+            StatusText = "Select one or more matches to use in the chat.";
+            return;
+        }
+
+        var block = new System.Text.StringBuilder();
+        var transcripts = new Dictionary<string, List<Dictionary<string, object?>>>(StringComparer.Ordinal);
+        var placed = 0;
+        var truncated = 0;
+
+        foreach (var hit in hits)
+        {
+            var content = ResolveContent(hit, transcripts);
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                continue;
+            }
+
+            if (content.Length > MaxCharsPerMemory)
+            {
+                content = content[..MaxCharsPerMemory] + "\n... [truncated]";
+                truncated++;
+            }
+
+            var when = hit.Group?.Summary?.UpdatedAt is string updated && DateTime.TryParse(updated, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at)
+                ? at.ToLocalTime().ToString("d MMM yyyy")
+                : "date unknown";
+            var title = hit.Group?.Title ?? hit.Group?.SessionId ?? "conversation";
+
+            if (block.Length > 0)
+            {
+                block.AppendLine();
+            }
+
+            block.AppendLine($"[Memory from \"{title}\", {when}, {hit.RoleLabel}, {hit.OriginLabel}{(hit.Importance != null ? $", tagged {hit.Importance}/10" : string.Empty)}]");
+            block.AppendLine(content.Trim());
+            placed++;
+        }
+
+        if (placed == 0)
+        {
+            StatusText = "Nothing readable in the selection to use.";
+            AutomatonDebug.Log("ConversationSearchViewModel.UseSelectedInChat: Exit - nothing resolved");
+            return;
+        }
+
+        UseInChatRequested?.Invoke(this, block.ToString().TrimEnd());
+        StatusText = $"Placed {placed} memor{(placed == 1 ? "y" : "ies")} in the chat input{(truncated > 0 ? $" ({truncated} shortened)" : string.Empty)}.";
+        AutomatonDebug.Log($"ConversationSearchViewModel.UseSelectedInChat: Exit - placed={placed}, truncated={truncated}, chars={block.Length}");
+    }
+
+    /// <summary>
+    /// The full stored text of a hit's message, read from the full transcript by id; the
+    /// snippet when the row is not stored any more or the index never had an id for it.
+    /// </summary>
+    private static string ResolveContent(ConversationHitViewModel hit, Dictionary<string, List<Dictionary<string, object?>>> transcripts)
+    {
+        if (hit == null)
+        {
+            return string.Empty;
+        }
+
+        if (hit.CanTag)
+        {
+            try
+            {
+                if (!transcripts.TryGetValue(hit.StateId, out var rows))
+                {
+                    rows = ConfigDatabase.Instance.LoadFullTranscript(hit.StateId);
+                    transcripts[hit.StateId] = rows;
+                }
+
+                var row = rows.FirstOrDefault(r => string.Equals(r["MessageId"] as string, hit.MessageId, StringComparison.Ordinal));
+                var content = row?["Content"] as string;
+                if (!string.IsNullOrWhiteSpace(content))
+                {
+                    return content;
+                }
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"ConversationSearchViewModel.ResolveContent: {hit.StateId}/{hit.MessageId}: {ex.Message}; using the snippet");
+            }
+        }
+
+        return hit.Probe;
+    }
+
+    /// <summary>Removes the tag from every selected memory.</summary>
+    [RelayCommand]
+    private void ClearTagSelected()
+    {
+        AutomatonDebug.Log($"ConversationSearchViewModel.ClearTagSelected: Entry - selected={SelectedNodes.Count}");
+        ApplyTag(null);
+    }
+
+    private void ApplyTag(int? score)
+    {
+        var hits = SelectedHits();
+        if (hits.Count == 0)
+        {
+            StatusText = "Select one or more matches to tag.";
+            AutomatonDebug.Log("ConversationSearchViewModel.ApplyTag: Exit - nothing selected");
+            return;
+        }
+
+        var tagged = 0;
+        var skipped = 0;
+        var touched = new HashSet<ConversationHitGroupViewModel>();
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            foreach (var hit in hits)
+            {
+                if (!hit.CanTag)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                var ok = score.HasValue
+                    ? db.SetMemoryTag(hit.StateId, hit.MessageId!, score.Value)
+                    : db.ClearMemoryTag(hit.StateId, hit.MessageId!) || true;
+                if (!ok)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                hit.Importance = score;
+                touched.Add(hit.Group);
+                tagged++;
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationSearchViewModel.ApplyTag: {ex.Message}");
+            StatusText = $"Could not save the tag: {ex.Message}";
+            return;
+        }
+
+        foreach (var group in touched)
+        {
+            group.RefreshImportance();
+        }
+
+        StatusText = score.HasValue
+            ? $"Tagged {tagged} memor{(tagged == 1 ? "y" : "ies")} as {score} / 10{(skipped > 0 ? $" ({skipped} could not be tagged)" : string.Empty)}."
+            : $"Cleared the tag on {tagged} memor{(tagged == 1 ? "y" : "ies")}{(skipped > 0 ? $" ({skipped} could not be tagged)" : string.Empty)}.";
+        AutomatonDebug.Log($"ConversationSearchViewModel.ApplyTag: Exit - score={score?.ToString() ?? "cleared"}, tagged={tagged}, skipped={skipped}");
+
+        if (SortMode == SortImportance)
+        {
+            ApplySort();
+        }
+    }
+
+    // ── When ───────────────────────────────────────────────────────────────
+    // A window of conversation activity, either end optional. Not remembered between
+    // openings: a date range is about one search, not a preference.
+
+    [ObservableProperty]
+    private DateTimeOffset? _fromDate;
+
+    [ObservableProperty]
+    private DateTimeOffset? _toDate;
+
+    public bool HasDateRange => FromDate != null || ToDate != null;
+
+    private SearchDateRange SelectedDates() => new(FromDate, ToDate);
+
+    partial void OnFromDateChanged(DateTimeOffset? value) => OnDatesChanged();
+
+    partial void OnToDateChanged(DateTimeOffset? value) => OnDatesChanged();
+
+    private void OnDatesChanged()
+    {
+        OnPropertyChanged(nameof(HasDateRange));
+        AutomatonDebug.Log($"ConversationSearchViewModel.OnDatesChanged: from={FromDate?.ToString("yyyy-MM-dd") ?? "-"}, to={ToDate?.ToString("yyyy-MM-dd") ?? "-"}");
+        if (!string.IsNullOrWhiteSpace(Query) && HasSearched)
+        {
+            _ = SearchAsync();
+        }
+    }
+
+    [RelayCommand]
+    private void ClearDates()
+    {
+        AutomatonDebug.Log("ConversationSearchViewModel.ClearDates: Entry");
+        FromDate = null;
+        ToDate = null;
+    }
+
     partial void OnIncludeCompressedChanged(bool value) => SaveSwitch(IncludeCompressedKey, value);
 
     partial void OnUseSemanticChanged(bool value) => SaveSwitch(UseSemanticKey, value);
@@ -188,6 +573,12 @@ public partial class ConversationSearchViewModel : ViewModelBase
     /// Raised when text should be placed on the clipboard, which only the view can do.
     /// </summary>
     public event EventHandler<string>? CopyRequested;
+
+    /// <summary>
+    /// Raised with a block of text to put into the current chat's input box - the memories the
+    /// reader picked, each headed by where it came from. The main window owns that box.
+    /// </summary>
+    public event EventHandler<string>? UseInChatRequested;
 
     public ConversationSearchViewModel()
     {
@@ -233,6 +624,7 @@ public partial class ConversationSearchViewModel : ViewModelBase
 
         if (string.IsNullOrWhiteSpace(query))
         {
+            _allGroups = new List<ConversationHitGroupViewModel>();
             Groups = new ObservableCollection<ConversationHitGroupViewModel>();
             HighlightTerms = Array.Empty<string>();
             HasSearched = false;
@@ -266,7 +658,13 @@ public partial class ConversationSearchViewModel : ViewModelBase
             }
 
             HighlightTerms = ExtractTerms(query);
-            Groups = new ObservableCollection<ConversationHitGroupViewModel>(built.Groups);
+            _allGroups = built.Groups.ToList();
+            Groups = new ObservableCollection<ConversationHitGroupViewModel>(SortGroups(_allGroups, SortMode, SortDescending));
+            foreach (var group in Groups)
+            {
+                group.SortHits(SortMode, SortDescending);
+            }
+
             HasSearched = true;
 
             StatusText = built.HitCount == 0
@@ -275,9 +673,9 @@ public partial class ConversationSearchViewModel : ViewModelBase
 
             if (built.HitCount == 0)
             {
-                var nothingTicked = !IncludeRaw && !IncludeCompressed;
+                var nothingTicked = !IncludeRaw && !IncludeCompressed && !(UseSemantic && SemanticAvailable);
                 StatusText = nothingTicked
-                    ? "Tick Full messages or Summaries to search something."
+                    ? "Tick at least one of Full messages, Summaries or By meaning."
                     : StatusText;
                 ClearTranscript(nothingTicked
                     ? "Nothing is ticked to search."
@@ -313,16 +711,17 @@ public partial class ConversationSearchViewModel : ViewModelBase
     {
         var origins = SelectedOrigins();
         var semantic = UseSemantic && SemanticAvailable;
-        AutomatonDebug.Log($"ConversationSearchViewModel.BuildGroups: Entry - query='{query}', origins={string.Join("+", origins)}, semantic={semantic}");
+        var dates = SelectedDates();
+        AutomatonDebug.Log($"ConversationSearchViewModel.BuildGroups: Entry - query='{query}', origins={string.Join("+", origins)}, semantic={semantic}, dates={dates.FromKey ?? "-"}..{dates.ToExclusiveKey ?? "-"}");
 
-        if (origins.Count == 0)
+        if (origins.Count == 0 && !semantic)
         {
-            AutomatonDebug.Log("ConversationSearchViewModel.BuildGroups: Exit - neither full messages nor summaries are ticked");
+            AutomatonDebug.Log("ConversationSearchViewModel.BuildGroups: Exit - no source is ticked");
             return new SearchOutcome(new List<ConversationHitGroupViewModel>(), 0);
         }
 
         var hits = ConversationSearchService.Instance
-            .SearchMessagesAsync(query, MaxHits, semantic: semantic, cancellationToken: token, origins: origins)
+            .SearchMessagesAsync(query, MaxHits, semantic: semantic, cancellationToken: token, origins: origins, dates: dates)
             .GetAwaiter().GetResult();
         token.ThrowIfCancellationRequested();
 
@@ -348,7 +747,9 @@ public partial class ConversationSearchViewModel : ViewModelBase
         var hitCount = 0;
 
         // Hits arrive in rank order; keeping that order means the strongest match determines
-        // where its conversation sits in the list.
+        // where its conversation sits in the list. Each hit remembers its position so the
+        // list can be put back in this order after being sorted another way.
+        var position = 0;
         foreach (var hit in hits)
         {
             token.ThrowIfCancellationRequested();
@@ -361,18 +762,20 @@ public partial class ConversationSearchViewModel : ViewModelBase
             if (!groupsBySession.TryGetValue(hit.ConversationId, out var group))
             {
                 summaries.TryGetValue(hit.ConversationId, out var summary);
-                group = new ConversationHitGroupViewModel(hit.ConversationId, summary);
+                group = new ConversationHitGroupViewModel(hit.ConversationId, summary) { BestRank = position };
                 groupsBySession[hit.ConversationId] = group;
                 groups.Add(group);
             }
 
-            group.Hits.Add(new ConversationHitViewModel(group, hit));
+            group.Hits.Add(new ConversationHitViewModel(group, hit) { Rank = position });
+            position++;
             hitCount++;
         }
 
         foreach (var group in groups)
         {
             group.RefreshHitCount();
+            group.RefreshImportance();
         }
 
         AutomatonDebug.Log($"ConversationSearchViewModel.BuildGroups: Exiting - {groups.Count} group(s), {hitCount} hit(s)");
@@ -662,9 +1065,58 @@ public partial class ConversationHitGroupViewModel : ObservableObject
 
     public ObservableCollection<ConversationHitViewModel> Hits { get; } = new();
 
+    /// <summary>Position of this conversation's best hit in the search's own order; lower is better.</summary>
+    public int BestRank { get; init; }
+
+    /// <summary>When the conversation was last saved, for sorting by date. MinValue when unknown.</summary>
+    public DateTime LastActive => DateTime.TryParse(Summary?.UpdatedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at)
+        ? at.ToUniversalTime()
+        : DateTime.MinValue;
+
+    /// <summary>The highest tag on any of this conversation's hits, or -1 when none is tagged.</summary>
+    [ObservableProperty]
+    private int _maxImportance = -1;
+
+    public string ImportanceLabel => MaxImportance < 0 ? string.Empty : $"\u2605 {MaxImportance}";
+
+    public bool HasImportance => MaxImportance >= 0;
+
     public void RefreshHitCount()
     {
         HitCountLabel = Hits.Count == 1 ? "1 match" : $"{Hits.Count} matches";
+    }
+
+    public void RefreshImportance()
+    {
+        MaxImportance = Hits.Count == 0 ? -1 : Hits.Max(h => h.Importance ?? -1);
+        OnPropertyChanged(nameof(ImportanceLabel));
+        OnPropertyChanged(nameof(HasImportance));
+    }
+
+    /// <summary>
+    /// Orders this conversation's hits to match the list's mode: by tag when sorting by
+    /// importance, otherwise by the search's own rank. Date, matches and title are properties
+    /// of the conversation, not the hit, so they leave hits in rank order.
+    /// </summary>
+    public void SortHits(string mode, bool descending)
+    {
+        IEnumerable<ConversationHitViewModel> ordered = mode == ConversationSearchViewModel.SortImportance
+            ? (descending ? Hits.OrderByDescending(h => h.Importance ?? -1) : Hits.OrderBy(h => h.Importance ?? -1)).ThenBy(h => h.Rank)
+            : mode == ConversationSearchViewModel.SortRelevance && !descending
+                ? Hits.OrderByDescending(h => h.Rank)
+                : Hits.OrderBy(h => h.Rank);
+
+        var list = ordered.ToList();
+        if (list.SequenceEqual(Hits))
+        {
+            return;
+        }
+
+        Hits.Clear();
+        foreach (var hit in list)
+        {
+            Hits.Add(hit);
+        }
     }
 
     private static string BuildSubtitle(ConversationSummary? summary)
@@ -699,14 +1151,49 @@ public partial class ConversationHitGroupViewModel : ObservableObject
     }
 }
 
+/// <summary>One score on the tag menu.</summary>
+public sealed record TagChoice(int Score)
+{
+    public string Label => Score switch
+    {
+        0 => "0 \u2014 irrelevant",
+        10 => "10 \u2014 important memory",
+        _ => Score.ToString(),
+    };
+}
+
 /// <summary>
 /// A single matching message under a <see cref="ConversationHitGroupViewModel"/>.
 /// </summary>
-public class ConversationHitViewModel
+public partial class ConversationHitViewModel : ObservableObject
 {
+    /// <summary>The reader's tag, 0..10, or null when untagged. Saved as soon as it changes.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ImportanceLabel))]
+    [NotifyPropertyChangedFor(nameof(HasImportance))]
+    [NotifyPropertyChangedFor(nameof(IsIrrelevant))]
+    private int? _importance;
+
+    public string ImportanceLabel => Importance == null ? string.Empty : $"\u2605 {Importance}";
+
+    public bool HasImportance => Importance != null;
+
+    public bool IsIrrelevant => Importance == 0;
+
+    /// <summary>Position in the search's own order; lower is better.</summary>
+    public int Rank { get; init; }
+
+    /// <summary>The stored row this hit came from; with <see cref="MessageId"/>, the key a tag is saved under.</summary>
+    public string StateId { get; }
+
+    /// <summary>False for an index row with no stored message behind it, which cannot be tagged.</summary>
+    public bool CanTag => !string.IsNullOrWhiteSpace(StateId) && !string.IsNullOrWhiteSpace(MessageId);
+
     public ConversationHitViewModel(ConversationHitGroupViewModel group, ConversationMessageHit hit)
     {
         Group = group;
+        StateId = hit?.StateId ?? string.Empty;
+        _importance = hit?.Importance;
         Role = hit?.Role ?? string.Empty;
         MarkedSnippet = hit?.MarkedSnippet ?? string.Empty;
         Probe = BuildProbe(MarkedSnippet);

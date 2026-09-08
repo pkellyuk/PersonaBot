@@ -68,7 +68,8 @@
                         Foreground="{StaticResource WhiteBrush}"
                         Command="{Binding SearchCommand}"/>
 
-                <!-- What to search. Each switch stands alone; tick any combination. -->
+                <!-- Three sources, each usable alone; tick any combination. The first two are
+                     keyword searches over one origin each; the third is by meaning over everything. -->
                 <StackPanel Grid.Row="1" Grid.ColumnSpan="2"
                             Orientation="Horizontal"
                             Spacing="18"
@@ -80,12 +81,12 @@
                     <CheckBox Content="Full messages"
                               FontSize="12"
                               IsChecked="{Binding IncludeRaw, Mode=TwoWay}"
-                              ToolTip.Tip="Messages as they were sent, including any that compaction later dropped from the model's context."
+                              ToolTip.Tip="Keywords in messages as they were sent, including any that compaction later dropped from the model's context."
                               Foreground="{StaticResource TextSecondaryBrush}"/>
                     <CheckBox Content="Summaries"
                               FontSize="12"
                               IsChecked="{Binding IncludeCompressed, Mode=TwoWay}"
-                              ToolTip.Tip="The summaries compaction wrote in place of older messages. Lossy, but they can name things in a few words."
+                              ToolTip.Tip="Keywords in the summaries compaction wrote in place of older messages. Lossy, but they can name things in a few words."
                               Foreground="{StaticResource TextSecondaryBrush}"/>
                     <CheckBox Content="By meaning"
                               FontSize="12"
@@ -93,6 +94,32 @@
                               IsEnabled="{Binding SemanticAvailable}"
                               ToolTip.Tip="{Binding SemanticToolTip}"
                               Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                    <!-- When: conversations active between the two dates, either end optional. -->
+                    <TextBlock Text="Between:"
+                               FontSize="12"
+                               Margin="14,0,0,0"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextDimBrush}"/>
+                    <DatePicker SelectedDate="{Binding FromDate, Mode=TwoWay}"
+                                FontSize="12"
+                                ToolTip.Tip="Conversations still active on or after this day."/>
+                    <TextBlock Text="and"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextDimBrush}"/>
+                    <DatePicker SelectedDate="{Binding ToDate, Mode=TwoWay}"
+                                FontSize="12"
+                                ToolTip.Tip="Conversations that had started by the end of this day."/>
+                    <Button Content="Clear"
+                            FontSize="11"
+                            Padding="8,3"
+                            CornerRadius="4"
+                            VerticalAlignment="Center"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            Foreground="{StaticResource TextTertiaryBrush}"
+                            Command="{Binding ClearDatesCommand}"
+                            IsVisible="{Binding HasDateRange}"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -110,12 +137,31 @@
                            VerticalAlignment="Center"
                            Foreground="{StaticResource TextTertiaryBrush}"/>
 
-                <TextBlock Grid.Column="1"
-                           Text="Searching..."
-                           FontSize="12"
-                           VerticalAlignment="Center"
-                           Foreground="{StaticResource TextAccentBrush}"
-                           IsVisible="{Binding IsSearching}"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="Searching..."
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextAccentBrush}"
+                               IsVisible="{Binding IsSearching}"/>
+                    <TextBlock Text="Sort by"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextDimBrush}"/>
+                    <ComboBox ItemsSource="{Binding SortOptions}"
+                              SelectedItem="{Binding SortMode, Mode=TwoWay}"
+                              FontSize="12"
+                              MinWidth="120"
+                              Padding="8,3"/>
+                    <Button Content="{Binding SortDirectionLabel}"
+                            FontSize="11"
+                            Padding="8,3"
+                            CornerRadius="4"
+                            VerticalAlignment="Center"
+                            Background="{StaticResource BgSecondaryBrush}"
+                            Foreground="{StaticResource TextSecondaryBrush}"
+                            ToolTip.Tip="Flip the order."
+                            Command="{Binding ToggleSortDirectionCommand}"/>
+                </StackPanel>
             </Grid>
         </Border>
 
@@ -126,10 +172,32 @@
             <TreeView x:Name="HitsTree"
                       Grid.Column="0"
                       ItemsSource="{Binding Groups}"
+                      SelectionMode="Multiple"
                       SelectedItem="{Binding SelectedNode, Mode=TwoWay}"
+                      SelectedItems="{Binding SelectedNodes}"
                       Background="{StaticResource BgPrimaryBrush}"
                       BorderThickness="0"
                       Padding="6,8">
+                <!-- Right-click tags every selected match (Ctrl/Shift-click to select several;
+                     a selected conversation means all of its matches). -->
+                <TreeView.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Use in current chat"
+                                  Command="{Binding UseSelectedInChatCommand}"
+                                  ToolTip.Tip="Puts the selected memories, with where they came from, into the chat input."/>
+                        <Separator/>
+                        <MenuItem Header="Tag importance" ItemsSource="{Binding TagChoices}">
+                            <MenuItem.Styles>
+                                <Style Selector="MenuItem > MenuItem" x:DataType="vm:TagChoice">
+                                    <Setter Property="Header" Value="{Binding Label}"/>
+                                    <Setter Property="Command" Value="{Binding $parent[Window].DataContext.TagSelectedCommand}"/>
+                                    <Setter Property="CommandParameter" Value="{Binding}"/>
+                                </Style>
+                            </MenuItem.Styles>
+                        </MenuItem>
+                        <MenuItem Header="Clear tag" Command="{Binding ClearTagSelectedCommand}"/>
+                    </ContextMenu>
+                </TreeView.ContextMenu>
                 <TreeView.Styles>
                     <!-- Groups open by default; clicking the expander still overrides this. -->
                     <Style Selector="TreeViewItem">
@@ -151,6 +219,10 @@
                                 <TextBlock Text="{Binding HitCountLabel}"
                                            FontSize="11"
                                            Foreground="{StaticResource TextAccentBrush}"/>
+                                <TextBlock Text="{Binding ImportanceLabel}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextAccentBrush}"
+                                           IsVisible="{Binding HasImportance}"/>
                                 <TextBlock Text="{Binding Subtitle}"
                                            FontSize="11"
                                            TextTrimming="CharacterEllipsis"
@@ -176,6 +248,12 @@
                                                FontSize="9"
                                                Foreground="{StaticResource TextAccentBrush}"/>
                                 </Border>
+                                <TextBlock Text="{Binding ImportanceLabel}"
+                                           FontSize="10"
+                                           VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextAccentBrush}"
+                                           IsVisible="{Binding HasImportance}"
+                                           ToolTip.Tip="Your tag: 0 is irrelevant, 10 is an important memory."/>
                             </StackPanel>
                             <controls:HighlightedTextBlock MarkedText="{Binding MarkedSnippet}"
                                                            FontSize="12"

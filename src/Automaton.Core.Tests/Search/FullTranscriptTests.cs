@@ -405,7 +405,7 @@ public sealed class FullTranscriptTests : IDisposable
         Assert.Equal(SearchOrigins.Compressed, summaryOnly[0].Origin);
         Assert.Equal(rawOnly.Count + summaryOnly.Count, both.Count);
         Assert.Equal(both.Count, unspecified.Count);
-        Assert.NotEmpty(none);
+        Assert.Empty(none);
 
         // A term only a raw message contains finds nothing when only summaries are ticked,
         // whichever path (FTS or the literal-substring fallback) answers it.
@@ -416,6 +416,66 @@ public sealed class FullTranscriptTests : IDisposable
         var hybrid = await _service.SearchMessagesAsync("warehouse", 50, semantic: false, origins: new[] { SearchOrigins.Compressed });
         Assert.Single(hybrid);
         Assert.Equal(SearchOrigins.Compressed, hybrid[0].Origin);
+    }
+
+    /// <summary>
+    /// The date range is about when a conversation was active - its first save to its last -
+    /// because message rows are rewritten on every save and carry no send time.
+    /// </summary>
+    [Fact]
+    public void SearchMessages_HonoursTheDateRange_OnConversationActivity()
+    {
+        SaveCompactedConversation("state-1", "session-1");
+        _service.IndexStoredConversation(ConversationSearchService.ChatSource, "state-1");
+
+        // Active from 1 to 3 March 2026.
+        _source.Execute("UPDATE ConversationState SET CreatedAt = '2026-03-01T09:00:00.0000000+00:00', UpdatedAt = '2026-03-03T17:00:00.0000000Z' WHERE Id = 'state-1'");
+
+        DateTimeOffset Day(int d) => new(2026, 3, d, 12, 0, 0, TimeSpan.Zero);
+
+        Assert.NotEmpty(_service.SearchMessages("warehouse", 50, null, null, new SearchDateRange(Day(2), Day(2))));
+        Assert.NotEmpty(_service.SearchMessages("warehouse", 50, null, null, new SearchDateRange(Day(3), null)));
+        Assert.NotEmpty(_service.SearchMessages("warehouse", 50, null, null, new SearchDateRange(null, Day(1))));
+        Assert.Empty(_service.SearchMessages("warehouse", 50, null, null, new SearchDateRange(Day(4), null)));
+        Assert.Empty(_service.SearchMessages("warehouse", 50, null, null, new SearchDateRange(null, new DateTimeOffset(2026, 2, 28, 0, 0, 0, TimeSpan.Zero))));
+        Assert.Equal(
+            _service.SearchMessages("warehouse", 50, null, null, default).Count,
+            _service.SearchMessages("warehouse", 50, null, null, new SearchDateRange(Day(1), Day(3))).Count);
+    }
+
+    /// <summary>
+    /// A reader's tag on a memory - 0 irrelevant to 10 important - is stored against the message
+    /// and comes back on every search hit for it, both the message-level and the
+    /// conversation-level shapes.
+    /// </summary>
+    [Fact]
+    public void MemoryTags_AreStoredPerMessage_AndReturnedOnHits()
+    {
+        SaveCompactedConversation("state-1", "session-1");
+        _service.IndexStoredConversation(ConversationSearchService.ChatSource, "state-1");
+
+        Assert.True(_source.SetMemoryTag("state-1", "m3", 8));
+        Assert.False(_source.SetMemoryTag("state-1", "m3", 11));
+        Assert.False(_source.SetMemoryTag("state-1", "m3", -1));
+        Assert.True(_source.SetMemoryTag("state-1", "m3", 9));
+
+        var hit = _service.SearchMessages("posted").Single();
+        Assert.Equal(9, hit.Importance);
+
+        var untagged = _service.SearchMessages("condensed").Single();
+        Assert.Null(untagged.Importance);
+
+        var conversation = _service.Search("posted").Single();
+        Assert.Equal("state-1", conversation.StateId);
+        Assert.Equal("m3", conversation.MessageId);
+        Assert.Equal(9, conversation.Importance);
+
+        Assert.True(_source.ClearMemoryTag("state-1", "m3"));
+        Assert.Null(_service.SearchMessages("posted").Single().Importance);
+
+        _source.SetMemoryTag("state-1", "m3", 0);
+        _source.Execute("DELETE FROM ConversationState WHERE Id = 'state-1'");
+        Assert.Empty(_source.LoadMemoryTags(new[] { "state-1" }));
     }
 
     [Fact]
@@ -490,6 +550,12 @@ public sealed class FullTranscriptTests : IDisposable
         var semantic = hits.First(h => h.MatchKind != MatchKinds.Lexical);
         Assert.Equal(SearchOrigins.Compressed, semantic.Origin);
         Assert.Equal(2, semantic.MessageIndex);
+
+        // By meaning stands alone: with no keyword source ticked, the semantic hits still come
+        // back, and only they do.
+        var alone = await _service.SearchMessagesAsync("warehouse parcel ticket stuck order", origins: Array.Empty<string>());
+        Assert.NotEmpty(alone);
+        Assert.All(alone, h => Assert.Equal(MatchKinds.Semantic, h.MatchKind));
     }
 
     /// <summary>

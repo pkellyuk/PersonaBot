@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -35,6 +36,10 @@ public partial class ConversationSearchDialog : Window
         Opened += OnDialogOpened;
         Closed += OnDialogClosed;
         KeyDown += OnDialogKeyDown;
+
+        // A right-click on a row that is not part of the selection makes it the selection, so
+        // the tag menu acts on what was clicked rather than on whatever was highlighted before.
+        HitsTree?.AddHandler(PointerPressedEvent, OnHitsTreePointerPressed, RoutingStrategies.Tunnel);
 
         AutomatonDebug.Log("ConversationSearchDialog.ctor: Exiting");
     }
@@ -84,6 +89,30 @@ public partial class ConversationSearchDialog : Window
         _attachedViewModel = viewModel;
         _attachedViewModel.ScrollToMessageRequested += OnScrollToMessageRequested;
         _attachedViewModel.CopyRequested += OnCopyRequested;
+    }
+
+    private void OnHitsTreePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(HitsTree).Properties.IsRightButtonPressed)
+        {
+            return;
+        }
+
+        var item = (e.Source as Visual)?.FindAncestorOfType<TreeViewItem>(includeSelf: true);
+        var node = item?.DataContext;
+        var viewModel = ViewModel;
+        if (node == null || viewModel == null)
+        {
+            return;
+        }
+
+        if (viewModel.SelectedNodes.Contains(node))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"ConversationSearchDialog.OnHitsTreePointerPressed: right-click selected a {node.GetType().Name}");
+        HitsTree.SelectedItem = node;
     }
 
     private void OnDialogOpened(object? sender, EventArgs e)

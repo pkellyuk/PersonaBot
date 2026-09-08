@@ -821,6 +821,7 @@ public sealed class ConversationSearchService : IDisposable
                 }
             }
 
+            AttachImportance(results);
             AutomatonDebug.Log($"ConversationSearchService.Search: '{query}' returned {results.Count} conversations");
         }
         catch (Exception ex)
@@ -841,15 +842,22 @@ public sealed class ConversationSearchService : IDisposable
     }
 
     /// <summary>
-    /// Message-level keyword search restricted to the given origins. Null or empty means every
-    /// origin; otherwise only rows whose <c>Origin</c> is listed - so a reader can ask for raw
-    /// messages alone, summaries alone, or both. The filter is applied in the query, not to
-    /// the result, so the hit limit is spent on rows the caller wants.
+    /// Message-level keyword search restricted to the given origins. Null means every origin;
+    /// an empty list means none (nothing is returned); otherwise only rows whose <c>Origin</c>
+    /// is listed - so a reader can ask for raw messages alone, summaries alone, or both. The
+    /// filter is applied in the query, not to the result, so the hit limit is spent on rows the
+    /// caller wants.
     /// </summary>
     public List<ConversationMessageHit> SearchMessages(string query, int maxHits, string? projectId, IReadOnlyCollection<string>? origins)
     {
+        return SearchMessages(query, maxHits, projectId, origins, default);
+    }
+
+    /// <summary>Keyword search over the given origins, limited to conversations active in <paramref name="dates"/>.</summary>
+    public List<ConversationMessageHit> SearchMessages(string query, int maxHits, string? projectId, IReadOnlyCollection<string>? origins, SearchDateRange dates)
+    {
         var originFilter = NormalizeOrigins(origins);
-        AutomatonDebug.Log($"ConversationSearchService.SearchMessages: Entry - query='{query}', maxHits={maxHits}, projectId='{projectId ?? "null"}', origins={(originFilter == null ? "all" : string.Join("+", originFilter))}");
+        AutomatonDebug.Log($"ConversationSearchService.SearchMessages: Entry - query='{query}', maxHits={maxHits}, projectId='{projectId ?? "null"}', origins={(originFilter == null ? "all" : string.Join("+", originFilter))}, dates={dates.FromKey ?? "-"}..{dates.ToExclusiveKey ?? "-"}");
         if (string.IsNullOrWhiteSpace(query) || maxHits <= 0 || !_db.IsAvailable)
         {
             return [];
@@ -865,17 +873,17 @@ public sealed class ConversationSearchService : IDisposable
         try
         {
             var ftsQuery = FormatFtsQuery(query, out var needsOrFallback);
-            hits = QueryMessageHits(ftsQuery, maxHits, projectId, originFilter);
+            hits = QueryMessageHits(ftsQuery, maxHits, projectId, originFilter, dates);
 
             if (hits.Count == 0 && needsOrFallback)
             {
                 var orQuery = BuildOrFallbackQuery(query.Split(' ', StringSplitOptions.RemoveEmptyEntries));
-                hits = QueryMessageHits(orQuery, maxHits, projectId, originFilter);
+                hits = QueryMessageHits(orQuery, maxHits, projectId, originFilter, dates);
             }
 
             if (hits.Count == 0)
             {
-                hits = QueryLiteralMessageHits(query, maxHits, projectId, originFilter);
+                hits = QueryLiteralMessageHits(query, maxHits, projectId, originFilter, dates);
             }
         }
         catch (Exception ex)
@@ -883,8 +891,87 @@ public sealed class ConversationSearchService : IDisposable
             AutomatonDebug.LogError($"ConversationSearchService.SearchMessages: failed for '{query}': {ex.Message}");
         }
 
+        AttachImportance(hits);
         AutomatonDebug.Log($"ConversationSearchService.SearchMessages: Exit - {hits.Count} hit(s)");
         return hits;
+    }
+
+    /// <summary>
+    /// Fills in <see cref="ConversationMessageHit.Importance"/> from the reader's tags, one
+    /// query for the whole list. A hit without a stored row (an older index row with no
+    /// message id) stays untagged.
+    /// </summary>
+    private void AttachImportance(List<ConversationMessageHit> hits)
+    {
+        if (hits == null || hits.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var tags = _source.LoadMemoryTags(hits.Select(h => h.StateId));
+            if (tags.Count == 0)
+            {
+                return;
+            }
+
+            var tagged = 0;
+            foreach (var hit in hits)
+            {
+                if (string.IsNullOrWhiteSpace(hit.StateId) || string.IsNullOrWhiteSpace(hit.MessageId))
+                {
+                    continue;
+                }
+
+                if (tags.TryGetValue(ConfigDatabase.MemoryTagKey(hit.StateId, hit.MessageId), out var score))
+                {
+                    hit.Importance = score;
+                    tagged++;
+                }
+            }
+
+            AutomatonDebug.Log($"ConversationSearchService.AttachImportance: {tagged} of {hits.Count} hit(s) carry a tag");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchService.AttachImportance: {ex.Message}; hits stay untagged");
+        }
+    }
+
+    /// <summary>The conversation-level twin of <see cref="AttachImportance(List{ConversationMessageHit})"/>.</summary>
+    private void AttachImportance(List<ConversationSearchResult> results)
+    {
+        if (results == null || results.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var tags = _source.LoadMemoryTags(results.Select(r => r.StateId));
+            if (tags.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var result in results)
+            {
+                if (string.IsNullOrWhiteSpace(result.StateId) || string.IsNullOrWhiteSpace(result.MessageId))
+                {
+                    continue;
+                }
+
+                if (tags.TryGetValue(ConfigDatabase.MemoryTagKey(result.StateId, result.MessageId), out var score))
+                {
+                    result.Importance = score;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchService.AttachImportance: {ex.Message}; results stay untagged");
+        }
     }
 
 
@@ -895,7 +982,7 @@ public sealed class ConversationSearchService : IDisposable
     /// </summary>
     private static IReadOnlyList<string>? NormalizeOrigins(IReadOnlyCollection<string>? origins)
     {
-        if (origins == null || origins.Count == 0)
+        if (origins == null)
         {
             return null;
         }
@@ -912,6 +999,91 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         return wanted;
+    }
+
+    /// <summary>
+    /// The SQL for a date range, or empty when there is none. Reads the source through the
+    /// attached alias, so nothing is copied into the index and the dates cannot go stale. Stored
+    /// values are ISO-8601 strings in two suffix forms ('Z' and '+00:00'); comparing against a
+    /// suffix-free prefix orders correctly with both.
+    /// </summary>
+    private static string DateRangePredicate(SearchDateRange range, string tableName, List<SqliteParameter> parameters)
+    {
+        if (range.IsEmpty)
+        {
+            return string.Empty;
+        }
+
+        var clauses = new List<string>();
+        if (range.FromKey != null)
+        {
+            clauses.Add("COALESCE(cs.UpdatedAt, cs.CreatedAt) >= @DateFrom");
+            parameters.Add(new SqliteParameter("@DateFrom", range.FromKey));
+        }
+
+        if (range.ToExclusiveKey != null)
+        {
+            clauses.Add("COALESCE(cs.CreatedAt, cs.UpdatedAt) < @DateTo");
+            parameters.Add(new SqliteParameter("@DateTo", range.ToExclusiveKey));
+        }
+
+        return $@" AND EXISTS (
+            SELECT 1 FROM {SearchDatabase.SourceAlias}.ConversationState cs
+            WHERE cs.Id = {tableName}.StateId AND {string.Join(" AND ", clauses)})";
+    }
+
+    /// <summary>Which of these state ids fall inside the range. Empty range: all of them.</summary>
+    private HashSet<string> StateIdsInRange(IEnumerable<string> stateIds, SearchDateRange range)
+    {
+        var ids = stateIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
+        if (range.IsEmpty || ids.Count == 0)
+        {
+            return new HashSet<string>(ids, StringComparer.Ordinal);
+        }
+
+        var inside = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            var parameters = new List<SqliteParameter>();
+            var names = new List<string>();
+            for (var i = 0; i < ids.Count; i++)
+            {
+                names.Add($"@Id{i}");
+                parameters.Add(new SqliteParameter($"@Id{i}", ids[i]));
+            }
+
+            var clauses = new List<string>();
+            if (range.FromKey != null)
+            {
+                clauses.Add("COALESCE(cs.UpdatedAt, cs.CreatedAt) >= @DateFrom");
+                parameters.Add(new SqliteParameter("@DateFrom", range.FromKey));
+            }
+
+            if (range.ToExclusiveKey != null)
+            {
+                clauses.Add("COALESCE(cs.CreatedAt, cs.UpdatedAt) < @DateTo");
+                parameters.Add(new SqliteParameter("@DateTo", range.ToExclusiveKey));
+            }
+
+            var rows = _db.Query(
+                $"SELECT cs.Id FROM {SearchDatabase.SourceAlias}.ConversationState cs WHERE cs.Id IN ({string.Join(", ", names)}) AND {string.Join(" AND ", clauses)}",
+                parameters.ToArray());
+            foreach (var row in rows)
+            {
+                if (row["Id"] is string id)
+                {
+                    inside.Add(id);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchService.StateIdsInRange: {ex.Message}; keeping every hit");
+            return new HashSet<string>(ids, StringComparer.Ordinal);
+        }
+
+        AutomatonDebug.Log($"ConversationSearchService.StateIdsInRange: {inside.Count} of {ids.Count} conversation(s) inside {range.FromKey ?? "-"}..{range.ToExclusiveKey ?? "-"}");
+        return inside;
     }
 
     /// <summary>The SQL for an origin filter, or empty when every origin is wanted.</summary>
@@ -1001,6 +1173,8 @@ public sealed class ConversationSearchService : IDisposable
                 MatchKind = MatchKinds.Semantic,
                 Distance = n.Distance,
                 Origin = n.Origin,
+                StateId = n.StateId,
+                MessageId = n.MessageId,
             })
             .ToList();
 
@@ -1017,6 +1191,7 @@ public sealed class ConversationSearchService : IDisposable
             merged.Add(hit.Item);
         }
 
+        AttachImportance(merged.Where(r => r.Importance == null).ToList());
         AutomatonDebug.Log($"ConversationSearchService.SearchAsync: '{query}' - {lexical.Count} lexical, {semanticResults.Count} semantic, {merged.Count} merged");
         return merged;
     }
@@ -1024,30 +1199,35 @@ public sealed class ConversationSearchService : IDisposable
     /// <summary>
     /// Message-level search, with chunks that mean what was asked merged into the same order.
     /// </summary>
+    /// <remarks>
+    /// The three inputs are three sources, each of which stands alone. <paramref name="origins"/>
+    /// says which rows keyword search reads - raw messages, summaries, both, or (an empty list)
+    /// neither. <paramref name="semantic"/> adds hits found by meaning over every origin,
+    /// regardless of that filter, so a search by meaning alone is a valid request: an empty
+    /// origin list with <paramref name="semantic"/> on returns only what meaning found.
+    /// </remarks>
     public async Task<List<ConversationMessageHit>> SearchMessagesAsync(
         string query,
         int maxHits = 500,
         string? projectId = null,
         bool semantic = true,
         CancellationToken cancellationToken = default,
-        IReadOnlyCollection<string>? origins = null)
+        IReadOnlyCollection<string>? origins = null,
+        SearchDateRange dates = default)
     {
         var originFilter = NormalizeOrigins(origins);
-        var lexical = SearchMessages(query, maxHits, projectId, originFilter);
+        var keywordsOff = originFilter != null && originFilter.Count == 0;
+        var lexical = keywordsOff ? new List<ConversationMessageHit>() : SearchMessages(query, maxHits, projectId, originFilter, dates);
         if (!semantic || string.IsNullOrWhiteSpace(query) || maxHits <= 0)
         {
             return lexical;
         }
 
-        if (originFilter != null && originFilter.Count == 0)
-        {
-            return lexical;
-        }
-
         var neighbours = await NearestAsync(query, projectId, SearchSource.Chats, Math.Min(maxHits, 50), cancellationToken).ConfigureAwait(false);
-        if (originFilter != null)
+        if (!dates.IsEmpty && neighbours.Count > 0)
         {
-            neighbours = neighbours.Where(n => originFilter.Contains(SearchOrigins.Normalize(n.Origin))).ToList();
+            var inside = StateIdsInRange(neighbours.Select(n => n.StateId), dates);
+            neighbours = neighbours.Where(n => inside.Contains(n.StateId)).ToList();
         }
 
         if (neighbours.Count == 0)
@@ -1084,6 +1264,9 @@ public sealed class ConversationSearchService : IDisposable
             h.Item.MatchKind = h.MatchKind;
             return h.Item;
         }).ToList();
+
+        // The semantic half arrived untagged; one query covers the merged list.
+        AttachImportance(merged.Where(h => h.Importance == null).ToList());
 
         AutomatonDebug.Log($"ConversationSearchService.SearchMessagesAsync: '{query}' - {lexical.Count} lexical, {semanticHits.Count} semantic, {merged.Count} merged");
         return merged;
@@ -1156,7 +1339,7 @@ public sealed class ConversationSearchService : IDisposable
         return trimmed.Length <= 240 ? trimmed : trimmed[..240] + "...";
     }
 
-    private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId, IReadOnlyList<string>? origins = null)
+    private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default)
     {
         var sql = $@"
             SELECT ConversationId, ProjectId, Role, Timestamp, StateId, MessageId, MessageIndex, Origin,
@@ -1173,11 +1356,12 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         sql += OriginPredicate(origins, parameters);
+        sql += DateRangePredicate(dates, "ConversationSearch", parameters);
         sql += " ORDER BY Rank LIMIT @Limit";
         return _db.Query(sql, parameters.ToArray()).Select(BuildMessageHit).Where(h => h != null).Select(h => h!).ToList();
     }
 
-    private List<ConversationMessageHit> QueryLiteralMessageHits(string query, int maxHits, string? projectId, IReadOnlyList<string>? origins = null)
+    private List<ConversationMessageHit> QueryLiteralMessageHits(string query, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default)
     {
         // Only a window around the match is read back; whole bodies would pull megabytes to discard.
         var sql = @"
@@ -1196,6 +1380,7 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         sql += OriginPredicate(origins, parameters);
+        sql += DateRangePredicate(dates, "ConversationSearch", parameters);
         sql += " ORDER BY Timestamp DESC LIMIT @Limit";
 
         var hits = new List<ConversationMessageHit>();
@@ -1343,7 +1528,7 @@ public sealed class ConversationSearchService : IDisposable
         {
             var ftsQuery = FormatFtsQuery(query, out needsOrFallback);
             var sql = $@"
-                SELECT ConversationId, SessionId, ThreadId, ProjectId, Role, Timestamp, Origin,
+                SELECT ConversationId, SessionId, ThreadId, ProjectId, Role, Timestamp, Origin, StateId, MessageId,
                        bm25({tableName}) AS Rank,
                        snippet({tableName}, 6, '[', ']', '...', 30) AS Snippet
                 FROM {tableName}
@@ -1382,7 +1567,7 @@ public sealed class ConversationSearchService : IDisposable
         var excluded = existingResults.Select(r => r.ConversationId).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(StringComparer.Ordinal);
 
         var sql = $@"
-            SELECT ConversationId, SessionId, ThreadId, ProjectId, Role, Timestamp, Origin,
+            SELECT ConversationId, SessionId, ThreadId, ProjectId, Role, Timestamp, Origin, StateId, MessageId,
                 CASE
                     WHEN instr(lower(Content), lower(@Query)) > 51
                         THEN '...' || substr(Content, instr(lower(Content), lower(@Query)) - 50, length(@Query) + 100)
@@ -1480,7 +1665,9 @@ public sealed class ConversationSearchService : IDisposable
             Timestamp = row["Timestamp"] as string ?? string.Empty,
             Rank = rank,
             Snippet = snippet,
-            Origin = SearchOrigins.Normalize(row.TryGetValue("Origin", out var origin) ? origin as string : null)
+            Origin = SearchOrigins.Normalize(row.TryGetValue("Origin", out var origin) ? origin as string : null),
+            StateId = row.TryGetValue("StateId", out var stateId) ? stateId as string ?? string.Empty : string.Empty,
+            MessageId = row.TryGetValue("MessageId", out var messageId) ? messageId as string : null
         });
     }
 
@@ -1514,6 +1701,27 @@ public sealed class ConversationSearchService : IDisposable
     {
         _disposed = true;
     }
+}
+
+/// <summary>
+/// A window of conversation activity. A conversation matches when the span from its creation
+/// to its last update overlaps the window, both ends inclusive to the day.
+/// </summary>
+/// <remarks>
+/// Conversation-level on purpose. The message tables are rewritten on every save, so a message
+/// row's timestamp is the last save, not when it was sent; the index's own timestamp is when
+/// the row was indexed. The conversation's first and last save are the only dates that mean
+/// what a reader expects.
+/// </remarks>
+public readonly record struct SearchDateRange(DateTimeOffset? From, DateTimeOffset? To)
+{
+    public bool IsEmpty => From == null && To == null;
+
+    /// <summary>Start of the first day, as the ISO prefix the stored ISO-8601 strings compare against.</summary>
+    public string? FromKey => From?.UtcDateTime.Date.ToString("yyyy-MM-ddTHH:mm:ss");
+
+    /// <summary>Start of the day after the last day - an exclusive upper bound.</summary>
+    public string? ToExclusiveKey => To?.UtcDateTime.Date.AddDays(1).ToString("yyyy-MM-ddTHH:mm:ss");
 }
 
 /// <summary>Result from a conversation search.</summary>
@@ -1554,6 +1762,17 @@ public class ConversationSearchResult
     /// is told which is which rather than being handed a blend.
     /// </summary>
     public string Origin { get; set; } = SearchOrigins.Raw;
+
+    /// <summary>The stored row this came from, and the matched message's id, when the index has them.</summary>
+    public string StateId { get; set; } = string.Empty;
+
+    public string? MessageId { get; set; }
+
+    /// <summary>
+    /// The reader's own tag on this memory, 0 (irrelevant) to 10 (important), or null when
+    /// untagged. Set from the search dialog; see <see cref="ConfigDatabase.SetMemoryTag"/>.
+    /// </summary>
+    public int? Importance { get; set; }
 }
 
 /// <summary>
@@ -1606,6 +1825,9 @@ public class ConversationMessageHit
 
     /// <summary>Whether the matched text is a message as sent or a compaction summary; see <see cref="SearchOrigins"/>.</summary>
     public string Origin { get; set; } = SearchOrigins.Raw;
+
+    /// <summary>The reader's tag on this memory, 0 (irrelevant) to 10 (important); null when untagged.</summary>
+    public int? Importance { get; set; }
 }
 
 /// <summary>Which conversation pool the remember/Search call should query.</summary>

@@ -118,6 +118,11 @@ public partial class MainWindow : Window
 
             _conversationSearchDialog = new ConversationSearchDialog();
             _conversationSearchDialog.Closed += (_, _) => _conversationSearchDialog = null;
+            if (_conversationSearchDialog.ViewModel != null)
+            {
+                _conversationSearchDialog.ViewModel.UseInChatRequested += OnSearchUseInChatRequested;
+            }
+
             _conversationSearchDialog.Show(this);
             _conversationSearchDialog.PrimeQuery(selection);
 
@@ -127,6 +132,31 @@ public partial class MainWindow : Window
         {
             AutomatonDebug.LogError($"[MainWindow.OpenConversationSearch] Failed to open conversation search: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Appends what the search dialog picked to the chat input, after whatever is already
+    /// typed. The dialog stays open so more can be added.
+    /// </summary>
+    private void OnSearchUseInChatRequested(object? sender, string text)
+    {
+        AutomatonDebug.Log($"MainWindow.OnSearchUseInChatRequested: Entry - chars={text?.Length ?? 0}");
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            AutomatonDebug.LogWarning("MainWindow.OnSearchUseInChatRequested: Exit - no main view model");
+            return;
+        }
+
+        var existing = viewModel.InputText ?? string.Empty;
+        viewModel.InputText = string.IsNullOrWhiteSpace(existing)
+            ? text
+            : existing.TrimEnd() + Environment.NewLine + Environment.NewLine + text;
+        AutomatonDebug.Log($"MainWindow.OnSearchUseInChatRequested: Exit - input now {viewModel.InputText.Length} chars");
     }
 
     /// <summary>

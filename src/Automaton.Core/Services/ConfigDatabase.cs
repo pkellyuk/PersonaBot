@@ -1250,6 +1250,36 @@ public sealed class ConfigDatabase : IDisposable
     /// <summary>
     /// Gets the syslog configuration from settings.
     /// </summary>
+    /// <summary>One value from the Settings table, or null when the key has never been set.</summary>
+    public string? GetSettingValue(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return null;
+        }
+
+        var row = Query("SELECT Value FROM Settings WHERE Key = @Key", new SqliteParameter("@Key", key)).FirstOrDefault();
+        var value = row?["Value"] as string;
+        AutomatonDebug.Log($"ConfigDatabase.GetSettingValue: key={key}, found={value != null}");
+        return value;
+    }
+
+    /// <summary>Writes one value to the Settings table, replacing any previous value for the key.</summary>
+    public void SetSettingValue(string key, string value)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            AutomatonDebug.LogWarning("ConfigDatabase.SetSettingValue: Exit - blank key");
+            return;
+        }
+
+        Execute("INSERT OR REPLACE INTO Settings (Key, Value, UpdatedAt) VALUES (@Key, @Value, @Now)",
+            new SqliteParameter("@Key", key),
+            new SqliteParameter("@Value", value ?? string.Empty),
+            new SqliteParameter("@Now", DateTime.UtcNow.ToString("O")));
+        AutomatonDebug.Log($"ConfigDatabase.SetSettingValue: key={key}, length={value?.Length ?? 0}");
+    }
+
     public SyslogConfig? GetSyslogSettings()
     {
         try
@@ -1403,6 +1433,8 @@ public sealed class ConfigDatabase : IDisposable
     {
         if (messages == null || messages.Count == 0) return;
 
+        AutomatonDebug.Log($"ConfigDatabase.InsertConversationMessages: stateId={stateId}, messages={messages.Count}");
+
         ExecuteInTransaction((connection, transaction) =>
         {
             var maxIndexResult = ExecuteScalarInternal<long>(connection, transaction,
@@ -1417,7 +1449,6 @@ public sealed class ConfigDatabase : IDisposable
                 var role = msg.ContainsKey("role") ? msg["role"]?.ToString() : msg.ContainsKey("Role") ? msg["Role"]?.ToString() : "unknown";
                 var content = msg.ContainsKey("content") ? msg["content"]?.ToString() : msg.ContainsKey("Content") ? msg["Content"]?.ToString() : null;
                 var parts = msg.ContainsKey("parts") ? msg["parts"]?.ToString() : msg.ContainsKey("Parts") ? msg["Parts"]?.ToString() : null;
-                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] InsertConversationMessages: msgId={msgId}, role={role}, parts length={parts?.Length ?? 0}, parts=[{TruncateForLog(parts)}]");
 
                 ExecuteNonQuery(connection, transaction, @"
                     INSERT INTO ConversationMessages (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, Attachments, CreatedAt)
@@ -1864,12 +1895,24 @@ public sealed class ConfigDatabase : IDisposable
             ORDER BY MessageIndex ASC",
             new SqliteParameter("@StateId", stateId));
 
-        for (var i = 0; i < results.Count; i++)
+        // One line per call. The per-row dump this replaced was half of everything the desktop
+        // logged while the search index rebuilt, and it was left over from a provider
+        // investigation that is long closed.
+        var partsChars = 0L;
+        var withParts = 0;
+        foreach (var row in results)
         {
-            var parts = results[i].ContainsKey("Parts") ? results[i]["Parts"]?.ToString() : results[i].ContainsKey("parts") ? results[i]["parts"]?.ToString() : null;
-            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] LoadConversationMessages: row[{i}] Parts length={parts?.Length ?? 0}, Parts=[{TruncateForLog(parts)}]");
+            var parts = row.TryGetValue("Parts", out var value) ? value as string : null;
+            if (string.IsNullOrEmpty(parts))
+            {
+                continue;
+            }
+
+            withParts++;
+            partsChars += parts.Length;
         }
 
+        AutomatonDebug.Log($"ConfigDatabase.LoadConversationMessages: stateId={stateId}, rows={results.Count}, rowsWithParts={withParts}, partsChars={partsChars}");
         return results;
     }
 

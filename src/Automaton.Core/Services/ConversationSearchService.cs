@@ -837,9 +837,27 @@ public sealed class ConversationSearchService : IDisposable
     /// </summary>
     public List<ConversationMessageHit> SearchMessages(string query, int maxHits = 500, string? projectId = null)
     {
-        AutomatonDebug.Log($"ConversationSearchService.SearchMessages: Entry - query='{query}', maxHits={maxHits}, projectId='{projectId ?? "null"}'");
+        return SearchMessages(query, maxHits, projectId, null);
+    }
+
+    /// <summary>
+    /// Message-level keyword search restricted to the given origins. Null or empty means every
+    /// origin; otherwise only rows whose <c>Origin</c> is listed - so a reader can ask for raw
+    /// messages alone, summaries alone, or both. The filter is applied in the query, not to
+    /// the result, so the hit limit is spent on rows the caller wants.
+    /// </summary>
+    public List<ConversationMessageHit> SearchMessages(string query, int maxHits, string? projectId, IReadOnlyCollection<string>? origins)
+    {
+        var originFilter = NormalizeOrigins(origins);
+        AutomatonDebug.Log($"ConversationSearchService.SearchMessages: Entry - query='{query}', maxHits={maxHits}, projectId='{projectId ?? "null"}', origins={(originFilter == null ? "all" : string.Join("+", originFilter))}");
         if (string.IsNullOrWhiteSpace(query) || maxHits <= 0 || !_db.IsAvailable)
         {
+            return [];
+        }
+
+        if (originFilter != null && originFilter.Count == 0)
+        {
+            AutomatonDebug.Log("ConversationSearchService.SearchMessages: Exit - every origin excluded, nothing can match");
             return [];
         }
 
@@ -847,17 +865,17 @@ public sealed class ConversationSearchService : IDisposable
         try
         {
             var ftsQuery = FormatFtsQuery(query, out var needsOrFallback);
-            hits = QueryMessageHits(ftsQuery, maxHits, projectId);
+            hits = QueryMessageHits(ftsQuery, maxHits, projectId, originFilter);
 
             if (hits.Count == 0 && needsOrFallback)
             {
                 var orQuery = BuildOrFallbackQuery(query.Split(' ', StringSplitOptions.RemoveEmptyEntries));
-                hits = QueryMessageHits(orQuery, maxHits, projectId);
+                hits = QueryMessageHits(orQuery, maxHits, projectId, originFilter);
             }
 
             if (hits.Count == 0)
             {
-                hits = QueryLiteralMessageHits(query, maxHits, projectId);
+                hits = QueryLiteralMessageHits(query, maxHits, projectId, originFilter);
             }
         }
         catch (Exception ex)
@@ -869,6 +887,54 @@ public sealed class ConversationSearchService : IDisposable
         return hits;
     }
 
+
+    /// <summary>
+    /// Null when every origin is wanted (a null or empty request, or one naming both);
+    /// otherwise the recognised origins asked for, which may be empty when nothing recognised
+    /// was named.
+    /// </summary>
+    private static IReadOnlyList<string>? NormalizeOrigins(IReadOnlyCollection<string>? origins)
+    {
+        if (origins == null || origins.Count == 0)
+        {
+            return null;
+        }
+
+        var wanted = origins
+            .Where(o => !string.IsNullOrWhiteSpace(o))
+            .Select(SearchOrigins.Normalize)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (wanted.Contains(SearchOrigins.Raw) && wanted.Contains(SearchOrigins.Compressed))
+        {
+            return null;
+        }
+
+        return wanted;
+    }
+
+    /// <summary>The SQL for an origin filter, or empty when every origin is wanted.</summary>
+    private static string OriginPredicate(IReadOnlyList<string>? origins, List<SqliteParameter> parameters)
+    {
+        if (origins == null)
+        {
+            return string.Empty;
+        }
+
+        var names = new List<string>();
+        for (var i = 0; i < origins.Count; i++)
+        {
+            var name = $"@Origin{i}";
+            names.Add(name);
+            parameters.Add(new SqliteParameter(name, origins[i]));
+        }
+
+        // Rows indexed before Origin existed were rebuilt, so a null origin is not expected;
+        // treat one as raw anyway rather than losing the row from both views.
+        var predicate = $" AND COALESCE(Origin, '{SearchOrigins.Raw}') IN ({string.Join(", ", names)})";
+        return predicate;
+    }
 
     // ── Semantic search ───────────────────────────────────────────────────
 
@@ -963,15 +1029,27 @@ public sealed class ConversationSearchService : IDisposable
         int maxHits = 500,
         string? projectId = null,
         bool semantic = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyCollection<string>? origins = null)
     {
-        var lexical = SearchMessages(query, maxHits, projectId);
+        var originFilter = NormalizeOrigins(origins);
+        var lexical = SearchMessages(query, maxHits, projectId, originFilter);
         if (!semantic || string.IsNullOrWhiteSpace(query) || maxHits <= 0)
         {
             return lexical;
         }
 
+        if (originFilter != null && originFilter.Count == 0)
+        {
+            return lexical;
+        }
+
         var neighbours = await NearestAsync(query, projectId, SearchSource.Chats, Math.Min(maxHits, 50), cancellationToken).ConfigureAwait(false);
+        if (originFilter != null)
+        {
+            neighbours = neighbours.Where(n => originFilter.Contains(SearchOrigins.Normalize(n.Origin))).ToList();
+        }
+
         if (neighbours.Count == 0)
         {
             return lexical;
@@ -1078,7 +1156,7 @@ public sealed class ConversationSearchService : IDisposable
         return trimmed.Length <= 240 ? trimmed : trimmed[..240] + "...";
     }
 
-    private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId)
+    private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId, IReadOnlyList<string>? origins = null)
     {
         var sql = $@"
             SELECT ConversationId, ProjectId, Role, Timestamp, StateId, MessageId, MessageIndex, Origin,
@@ -1094,11 +1172,12 @@ public sealed class ConversationSearchService : IDisposable
             parameters.Add(new SqliteParameter("@ProjectId", projectId));
         }
 
+        sql += OriginPredicate(origins, parameters);
         sql += " ORDER BY Rank LIMIT @Limit";
         return _db.Query(sql, parameters.ToArray()).Select(BuildMessageHit).Where(h => h != null).Select(h => h!).ToList();
     }
 
-    private List<ConversationMessageHit> QueryLiteralMessageHits(string query, int maxHits, string? projectId)
+    private List<ConversationMessageHit> QueryLiteralMessageHits(string query, int maxHits, string? projectId, IReadOnlyList<string>? origins = null)
     {
         // Only a window around the match is read back; whole bodies would pull megabytes to discard.
         var sql = @"
@@ -1116,6 +1195,7 @@ public sealed class ConversationSearchService : IDisposable
             parameters.Add(new SqliteParameter("@ProjectId", projectId));
         }
 
+        sql += OriginPredicate(origins, parameters);
         sql += " ORDER BY Timestamp DESC LIMIT @Limit";
 
         var hits = new List<ConversationMessageHit>();

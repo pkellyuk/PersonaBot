@@ -327,12 +327,14 @@ public class ConversationPersistenceService
 
     private static List<Dictionary<string, object?>> ConvertMessagesToDictionaries(List<Automaton.Core.Interfaces.Message> messages)
     {
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessagesToDictionaries: Entry - {messages?.Count ?? 0} messages");
         var result = new List<Dictionary<string, object?>>();
+        var contentChars = 0L;
+        var partsChars = 0L;
         foreach (var msg in messages)
         {
             var partsJson = msg.Parts != null ? JsonSerializer.Serialize(msg.Parts, MessagePartsJsonOptions) : null;
-            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessagesToDictionaries: msg role={msg.Role}, contentLen={msg.Content?.Length ?? 0}, partsCount={msg.Parts?.Count ?? 0}, partsJsonLen={partsJson?.Length ?? 0}");
+            contentChars += msg.Content?.Length ?? 0;
+            partsChars += partsJson?.Length ?? 0;
             result.Add(new Dictionary<string, object?>
             {
                 ["Id"] = Guid.NewGuid().ToString(),
@@ -343,7 +345,7 @@ public class ConversationPersistenceService
                 ["attachments"] = StoreAttachments(msg.Attachments)
             });
         }
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] ConvertMessagesToDictionaries: Exit - {result.Count} dicts");
+        AutomatonDebug.Log($"ConversationPersistenceService.ConvertMessagesToDictionaries: {result.Count} message(s), contentChars={contentChars}, partsChars={partsChars}");
         return result;
     }
 

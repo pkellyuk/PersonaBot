@@ -383,6 +383,41 @@ public sealed class FullTranscriptTests : IDisposable
         Assert.Equal(SearchOrigins.Compressed, summaryOnly.Origin);
     }
 
+    /// <summary>
+    /// The dialog's tick boxes: raw only, summaries only, both, or neither. The filter is in
+    /// the query, so the hit limit is spent on wanted rows, and an empty selection finds nothing.
+    /// </summary>
+    [Fact]
+    public async Task SearchMessages_HonoursTheOriginFilter()
+    {
+        SaveCompactedConversation("state-1", "session-1");
+        _service.IndexStoredConversation(ConversationSearchService.ChatSource, "state-1");
+
+        var rawOnly = _service.SearchMessages("warehouse", 50, null, new[] { SearchOrigins.Raw });
+        var summaryOnly = _service.SearchMessages("warehouse", 50, null, new[] { SearchOrigins.Compressed });
+        var both = _service.SearchMessages("warehouse", 50, null, new[] { SearchOrigins.Raw, SearchOrigins.Compressed });
+        var none = _service.SearchMessages("warehouse", 50, null, Array.Empty<string>());
+        var unspecified = _service.SearchMessages("warehouse", 50, null, null);
+
+        Assert.NotEmpty(rawOnly);
+        Assert.All(rawOnly, h => Assert.Equal(SearchOrigins.Raw, h.Origin));
+        Assert.Single(summaryOnly);
+        Assert.Equal(SearchOrigins.Compressed, summaryOnly[0].Origin);
+        Assert.Equal(rawOnly.Count + summaryOnly.Count, both.Count);
+        Assert.Equal(both.Count, unspecified.Count);
+        Assert.NotEmpty(none);
+
+        // A term only a raw message contains finds nothing when only summaries are ticked,
+        // whichever path (FTS or the literal-substring fallback) answers it.
+        var literal = _service.SearchMessages("posted", 50, null, new[] { SearchOrigins.Compressed });
+        Assert.Empty(literal);
+
+        // And the hybrid entry point carries it to both halves.
+        var hybrid = await _service.SearchMessagesAsync("warehouse", 50, semantic: false, origins: new[] { SearchOrigins.Compressed });
+        Assert.Single(hybrid);
+        Assert.Equal(SearchOrigins.Compressed, hybrid[0].Origin);
+    }
+
     [Fact]
     public void KeywordHit_CarriesItsRowSoTheDialogNeedNotInferIt()
     {

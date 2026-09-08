@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 
 namespace Automaton.Core.Services;
@@ -47,6 +48,28 @@ public class Syslog
     private UdpClient? _udp = null;
     private string? _hostname = null;
     private object _sendLock = new();
+
+    /// <summary>
+    /// The asynchronous path. One background thread drains this; a full queue drops the oldest
+    /// line rather than blocking the caller or growing without bound.
+    /// </summary>
+    /// <remarks>
+    /// This used to be a <c>Task.Run</c> per line. Under a burst - the search index rebuilding
+    /// every conversation produced 28,000 lines a minute - that put hundreds of pool work items
+    /// a second behind one send lock, and the thread pool the rest of the application runs on
+    /// (streaming continuations, saves, remote polling) starved behind them. The desktop's UI
+    /// appeared to lock. A dedicated thread cannot do that to anyone else, whatever the volume.
+    /// </remarks>
+    private const int QueueCapacity = 20_000;
+    private readonly Channel<string> _queue = Channel.CreateBounded<string>(new BoundedChannelOptions(QueueCapacity)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest,
+        SingleReader = true,
+        SingleWriter = false,
+    });
+    private Thread? _sender;
+    private readonly object _senderLock = new();
+    private long _dropped;
     private int _baseDepth = 0;
 
     #endregion
@@ -116,6 +139,7 @@ public class Syslog
     /// </summary>
     public void Close()
     {
+        _queue.Writer.TryComplete();
         _udp?.Close();
     }
 
@@ -150,9 +174,67 @@ public class Syslog
 
         var message = FormatLogLine(sev, msg);
 
-        if (!AsyncLogging) SendToSyslog(message);
-        else Task.Run(() => SendToSyslog(message));
+        if (!AsyncLogging)
+        {
+            SendToSyslog(message);
+            return;
+        }
+
+        EnsureSender();
+        if (!_queue.Writer.TryWrite(message))
+        {
+            // Only happens once the channel is completed on Close; a full queue drops the
+            // oldest line inside TryWrite and still returns true.
+            Interlocked.Increment(ref _dropped);
+        }
     }
+
+    /// <summary>Starts the one sender thread, the first time a line is queued.</summary>
+    private void EnsureSender()
+    {
+        if (_sender != null)
+        {
+            return;
+        }
+
+        lock (_senderLock)
+        {
+            if (_sender != null)
+            {
+                return;
+            }
+
+            _sender = new Thread(SenderLoop)
+            {
+                IsBackground = true,
+                Name = "syslog-sender",
+                Priority = ThreadPriority.BelowNormal,
+            };
+            _sender.Start();
+        }
+    }
+
+    private void SenderLoop()
+    {
+        try
+        {
+            var reader = _queue.Reader;
+            while (reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult())
+            {
+                while (reader.TryRead(out var message))
+                {
+                    SendToSyslog(message);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"Syslog sender stopped: {e.Message}");
+        }
+    }
+
+    /// <summary>Lines the bounded queue has discarded because the sender fell behind. For diagnostics.</summary>
+    public long DroppedLines => Interlocked.Read(ref _dropped);
 
     private string FormatLogLine(Severity sev, string msg)
     {

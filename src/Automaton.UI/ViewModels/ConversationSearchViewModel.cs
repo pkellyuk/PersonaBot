@@ -73,6 +73,111 @@ public partial class ConversationSearchViewModel : ViewModelBase
     [ObservableProperty]
     private object? _selectedNode;
 
+    // ── What to search ─────────────────────────────────────────────────────
+    // Three independent switches, none exclusive: which origins keyword search reads (raw
+    // messages, compaction summaries) and whether hits found by meaning are merged in. They
+    // are remembered in the Settings table so the dialog opens the way it was last used.
+
+    private const string IncludeRawKey = "search.dialog.includeRaw";
+    private const string IncludeCompressedKey = "search.dialog.includeCompressed";
+    private const string UseSemanticKey = "search.dialog.useSemantic";
+    private bool _loadingSwitches;
+
+    /// <summary>Search the messages as they were sent.</summary>
+    [ObservableProperty]
+    private bool _includeRaw = true;
+
+    /// <summary>Search the summaries compaction wrote.</summary>
+    [ObservableProperty]
+    private bool _includeCompressed = true;
+
+    /// <summary>Merge in hits found by meaning, when an embedding model is configured.</summary>
+    [ObservableProperty]
+    private bool _useSemantic = true;
+
+    /// <summary>False when no embedding model is configured, which greys the switch out.</summary>
+    public bool SemanticAvailable { get; private set; }
+
+    public string SemanticToolTip => SemanticAvailable
+        ? "Also return messages that mean what you typed, even when they share no word with it."
+        : "No embedding model is configured in Model Studio, so search is by keyword only.";
+
+    /// <summary>The origins keyword search should read, from the two switches.</summary>
+    private IReadOnlyCollection<string> SelectedOrigins()
+    {
+        var origins = new List<string>(2);
+        if (IncludeRaw)
+        {
+            origins.Add(SearchOrigins.Raw);
+        }
+
+        if (IncludeCompressed)
+        {
+            origins.Add(SearchOrigins.Compressed);
+        }
+
+        return origins;
+    }
+
+    private void LoadSwitches()
+    {
+        _loadingSwitches = true;
+        try
+        {
+            var db = ConfigDatabase.Instance;
+            IncludeRaw = ReadSwitch(db, IncludeRawKey, true);
+            IncludeCompressed = ReadSwitch(db, IncludeCompressedKey, true);
+            UseSemantic = ReadSwitch(db, UseSemanticKey, true);
+            SemanticAvailable = ConversationSearchService.Instance.SemanticAvailable;
+            OnPropertyChanged(nameof(SemanticAvailable));
+            OnPropertyChanged(nameof(SemanticToolTip));
+            AutomatonDebug.Log($"ConversationSearchViewModel.LoadSwitches: raw={IncludeRaw}, compressed={IncludeCompressed}, semantic={UseSemantic}, semanticAvailable={SemanticAvailable}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchViewModel.LoadSwitches: {ex.Message}; using defaults");
+        }
+        finally
+        {
+            _loadingSwitches = false;
+        }
+    }
+
+    private static bool ReadSwitch(ConfigDatabase db, string key, bool fallback)
+    {
+        var value = db.GetSettingValue(key);
+        return bool.TryParse(value, out var parsed) ? parsed : fallback;
+    }
+
+    private void SaveSwitch(string key, bool value)
+    {
+        if (_loadingSwitches)
+        {
+            return;
+        }
+
+        try
+        {
+            ConfigDatabase.Instance.SetSettingValue(key, value ? "true" : "false");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchViewModel.SaveSwitch: {key}: {ex.Message}");
+        }
+
+        // A change with a query in the box re-runs it, so the list reflects the switch at once.
+        if (!string.IsNullOrWhiteSpace(Query) && HasSearched)
+        {
+            _ = SearchAsync();
+        }
+    }
+
+    partial void OnIncludeRawChanged(bool value) => SaveSwitch(IncludeRawKey, value);
+
+    partial void OnIncludeCompressedChanged(bool value) => SaveSwitch(IncludeCompressedKey, value);
+
+    partial void OnUseSemanticChanged(bool value) => SaveSwitch(UseSemanticKey, value);
+
     /// <summary>
     /// Raised when a transcript finishes loading and a message should be scrolled into view.
     /// The payload is the message to reveal, or null when there is nothing to reveal.
@@ -87,6 +192,7 @@ public partial class ConversationSearchViewModel : ViewModelBase
     public ConversationSearchViewModel()
     {
         AutomatonDebug.Log("ConversationSearchViewModel.ctor: Entry");
+        LoadSwitches();
         AutomatonDebug.Log("ConversationSearchViewModel.ctor: Exiting");
     }
 
@@ -169,7 +275,13 @@ public partial class ConversationSearchViewModel : ViewModelBase
 
             if (built.HitCount == 0)
             {
-                ClearTranscript($"No conversation contains \"{query}\".");
+                var nothingTicked = !IncludeRaw && !IncludeCompressed;
+                StatusText = nothingTicked
+                    ? "Tick Full messages or Summaries to search something."
+                    : StatusText;
+                ClearTranscript(nothingTicked
+                    ? "Nothing is ticked to search."
+                    : $"No conversation contains \"{query}\".");
             }
 
             AutomatonDebug.Log($"ConversationSearchViewModel.SearchAsync: Exiting - {built.HitCount} hit(s) across {built.Groups.Count} conversation(s)");
@@ -199,9 +311,19 @@ public partial class ConversationSearchViewModel : ViewModelBase
     /// </summary>
     private SearchOutcome BuildGroups(string query, CancellationToken token)
     {
-        AutomatonDebug.Log($"ConversationSearchViewModel.BuildGroups: Entry - query='{query}'");
+        var origins = SelectedOrigins();
+        var semantic = UseSemantic && SemanticAvailable;
+        AutomatonDebug.Log($"ConversationSearchViewModel.BuildGroups: Entry - query='{query}', origins={string.Join("+", origins)}, semantic={semantic}");
 
-        var hits = ConversationSearchService.Instance.SearchMessagesAsync(query, MaxHits, cancellationToken: token).GetAwaiter().GetResult();
+        if (origins.Count == 0)
+        {
+            AutomatonDebug.Log("ConversationSearchViewModel.BuildGroups: Exit - neither full messages nor summaries are ticked");
+            return new SearchOutcome(new List<ConversationHitGroupViewModel>(), 0);
+        }
+
+        var hits = ConversationSearchService.Instance
+            .SearchMessagesAsync(query, MaxHits, semantic: semantic, cancellationToken: token, origins: origins)
+            .GetAwaiter().GetResult();
         token.ThrowIfCancellationRequested();
 
         if (hits.Count == 0)

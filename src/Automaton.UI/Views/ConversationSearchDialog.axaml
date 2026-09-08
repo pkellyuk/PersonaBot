@@ -44,7 +44,7 @@
                 BorderBrush="{StaticResource BorderPrimaryBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="16,14">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
                 <TextBox x:Name="QueryTextBox"
                          Grid.Column="0"
                          Text="{Binding Query, Mode=TwoWay}"
@@ -67,6 +67,33 @@
                         Background="{StaticResource AccentPrimaryBrush}"
                         Foreground="{StaticResource WhiteBrush}"
                         Command="{Binding SearchCommand}"/>
+
+                <!-- What to search. Each switch stands alone; tick any combination. -->
+                <StackPanel Grid.Row="1" Grid.ColumnSpan="2"
+                            Orientation="Horizontal"
+                            Spacing="18"
+                            Margin="2,10,0,0">
+                    <TextBlock Text="Search in:"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextDimBrush}"/>
+                    <CheckBox Content="Full messages"
+                              FontSize="12"
+                              IsChecked="{Binding IncludeRaw, Mode=TwoWay}"
+                              ToolTip.Tip="Messages as they were sent, including any that compaction later dropped from the model's context."
+                              Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <CheckBox Content="Summaries"
+                              FontSize="12"
+                              IsChecked="{Binding IncludeCompressed, Mode=TwoWay}"
+                              ToolTip.Tip="The summaries compaction wrote in place of older messages. Lossy, but they can name things in a few words."
+                              Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <CheckBox Content="By meaning"
+                              FontSize="12"
+                              IsChecked="{Binding UseSemantic, Mode=TwoWay}"
+                              IsEnabled="{Binding SemanticAvailable}"
+                              ToolTip.Tip="{Binding SemanticToolTip}"
+                              Foreground="{StaticResource TextSecondaryBrush}"/>
+                </StackPanel>
             </Grid>
         </Border>
 

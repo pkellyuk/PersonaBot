@@ -60,6 +60,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
     // however the config reads - the endpoints are only mapped when both are here.
     private WebUiSessionService? _webUiSessionService;
     private IWebUiChatBridge? _webUiChatBridge;
+    private WebUiFeatures? _webUiFeatures;
 
     // Rebuilt on every start. The config can be re-applied at any time, which
     // stops and restarts the listener; a hub carried across that boundary would
@@ -99,11 +100,14 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
     /// </summary>
     /// <param name="sessionService">Issues and validates browser sessions.</param>
     /// <param name="chatBridge">The master's chat, as browsers see it.</param>
-    public void AttachWebUi(WebUiSessionService sessionService, IWebUiChatBridge chatBridge)
+    /// <param name="features">The calendar and search served to browsers; null serves neither.</param>
+    public void AttachWebUi(WebUiSessionService sessionService, IWebUiChatBridge chatBridge, WebUiFeatures? features = null)
     {
         _webUiSessionService = sessionService;
         _webUiChatBridge = chatBridge;
-        AutomatonDebug.Log("MasterServerService.AttachWebUi: WebUI collaborators attached");
+        _webUiFeatures = features;
+        AutomatonDebug.Log(
+            $"MasterServerService.AttachWebUi: WebUI collaborators attached, calendar={(features?.Calendar != null)}, search={(features?.Search != null)}");
     }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -154,7 +158,7 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                     if (config.Master.WebUiEnabled && _webUiSessionService != null && _webUiChatBridge != null)
                     {
                         _webUiHub = new WebUiHub(_webUiChatBridge);
-                        WebUiEndpoints.Map(app, _webUiSessionService, _webUiHub);
+                        WebUiEndpoints.Map(app, _webUiSessionService, _webUiHub, _webUiFeatures);
                         AutomatonDebug.Log("MasterServerService.StartAsync: WebUI endpoints mapped");
                     }
                 });

@@ -156,6 +156,35 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Opens a conversation by its persistence state id, on the UI thread, by
+    /// the same path the desktop's Calendar and search dialog use - so a thread
+    /// in the tree is selected there, the workspace chat becomes the welcome
+    /// view, and anything else opens read-only.
+    /// </summary>
+    public async Task OpenConversationAsync(string stateId)
+    {
+        AutomatonDebug.Log($"[WebUi] OpenConversationAsync: Entry - stateId='{stateId}'");
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            AutomatonDebug.LogWarning("[WebUi] OpenConversationAsync: Exit - blank state id ignored");
+            return;
+        }
+
+        await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            try
+            {
+                await OpenConversationByStateIdAsync(stateId);
+                AutomatonDebug.Log($"[WebUi] OpenConversationAsync: Exit - opened '{stateId}'");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"[WebUi] OpenConversationAsync: Exit - could not open '{stateId}': {ex.Message}");
+            }
+        });
+    }
+
+    /// <summary>
     /// Starts watching the tree for browsers. Called alongside the transcript
     /// mirror once the master decides to serve them.
     /// </summary>

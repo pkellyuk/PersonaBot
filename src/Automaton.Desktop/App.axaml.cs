@@ -519,7 +519,17 @@ public partial class App : Application
         var sessions = serviceProvider.GetRequiredService<WebUiSessionService>();
         var viewModel = serviceProvider.GetRequiredService<MainWindowViewModel>();
 
-        masterServer.AttachWebUi(sessions, viewModel);
+        // The browser's calendar and search read the same services the desktop
+        // views do. The search service is resolved per request, because the
+        // shared instance is rebuilt once this process becomes search.db's writer.
+        var features = new Automaton.Desktop.Services.WebUi.WebUiFeatures
+        {
+            Calendar = serviceProvider.GetService<CalendarService>(),
+            Scheduler = serviceProvider.GetService<CalendarSchedulerService>(),
+            Search = () => ConversationSearchService.Instance,
+        };
+
+        masterServer.AttachWebUi(sessions, viewModel, features);
         viewModel.AttachWebUiSessions(sessions);
         viewModel.StartWebUiMirror();
     }

@@ -109,6 +109,14 @@ public interface IWebUiChatBridge
     /// </summary>
     Task SelectNodeAsync(string key);
 
+    /// <summary>
+    /// Navigates the master to a stored conversation by its persistence state
+    /// id - the key the calendar and the search index hold, rather than a tree
+    /// selection key. The desktop window follows, exactly as it does when the
+    /// desktop's own Calendar or search dialog opens a chat.
+    /// </summary>
+    Task OpenConversationAsync(string stateId);
+
     /// <summary>Cancels generation in progress, as the desktop Stop button would.</summary>
     void Stop();
 

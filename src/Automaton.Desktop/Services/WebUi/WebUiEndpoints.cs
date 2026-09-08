@@ -41,12 +41,22 @@ public static class WebUiEndpoints
     /// </summary>
     private const long MaxUploadBytes = 32L * 1024 * 1024;
 
-    public static void Map(IApplicationBuilder app, WebUiSessionService sessions, WebUiHub hub)
+    /// <param name="features">
+    /// The calendar and search the browser may reach. Optional: without it those
+    /// two routes answer that the feature is unavailable rather than failing.
+    /// </param>
+    public static void Map(IApplicationBuilder app, WebUiSessionService sessions, WebUiHub hub, WebUiFeatures? features = null)
     {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(sessions);
         ArgumentNullException.ThrowIfNull(hub);
 
+        var served = features ?? WebUiFeatures.None;
+        AutomatonDebug.Log(
+            $"WebUiEndpoints.Map: calendar={(served.Calendar != null)}, scheduler={(served.Scheduler != null)}, search={(served.Search != null)}");
+
+        app.Map("/webui/search", branch => branch.Run(context => HandleFeatureAsync(context, sessions, served, WebUiSearchEndpoints.HandleAsync)));
+        app.Map("/webui/calendar", branch => branch.Run(context => HandleFeatureAsync(context, sessions, served, WebUiCalendarEndpoints.HandleAsync)));
         app.Map("/webui/attach", branch => branch.Run(context => HandleAttachAsync(context, sessions, hub)));
         app.Map("/webui/image", branch => branch.Run(context => HandleImageAsync(context, sessions, hub)));
         app.Map("/webui/pair", branch => branch.Run(context => HandlePairAsync(context, sessions)));
@@ -287,6 +297,26 @@ public static class WebUiEndpoints
             socket,
             context.Connection.RemoteIpAddress?.ToString(),
             context.RequestAborted);
+    }
+
+    /// <summary>
+    /// The search and calendar routes: gated on a paired session like every
+    /// other route, then handed to their own handler with the master's services.
+    /// </summary>
+    private static async Task HandleFeatureAsync(
+        HttpContext context,
+        WebUiSessionService sessions,
+        WebUiFeatures features,
+        Func<HttpContext, WebUiFeatures, Task> handler)
+    {
+        if (!IsAuthenticated(context, sessions))
+        {
+            AutomatonDebug.Log($"WebUiEndpoints.HandleFeatureAsync: refused unauthenticated {context.Request.Path}");
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        await handler(context, features);
     }
 
     private static bool IsAuthenticated(HttpContext context, WebUiSessionService sessions) =>

@@ -619,6 +619,277 @@ window.__AUTOMATON_WEBUI__ = true;
        viewport and the column fills it. */
     :root { --col: 90%; }
   }
+
+  /* Search. The desktop has Ctrl+Shift+F over every transcript on the machine;
+     this is the same gesture from a browser, with the same switches. A panel
+     under a magnifier rather than a page, because searching is how you get
+     somewhere else - it should not be somewhere you have to leave. */
+  .webui-search-btn { font-size: 15px; line-height: 1; padding: 6px 9px; }
+  .webui-search {
+    position: absolute; top: 52px; right: 16px; z-index: 42;
+    width: min(600px, calc(100vw - 32px)); max-height: 72vh;
+    display: flex; flex-direction: column;
+    background: var(--bg-elev); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.32);
+  }
+  .webui-search[hidden] { display: none !important; }
+  .webui-search input[type=search] {
+    flex: 0 0 auto; width: 100%; box-sizing: border-box;
+    font: inherit; font-size: 14px; padding: 9px 11px;
+    border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text);
+  }
+  .webui-search input[type=search]:focus { outline: none; border-color: var(--accent); }
+  .webui-search .switches {
+    flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center;
+    padding: 8px 4px 2px; font-size: 12px; color: var(--text-dim);
+  }
+  .webui-search .switches label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .webui-search .switches label.off { opacity: .5; cursor: default; }
+  .webui-search .switches select {
+    font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  .webui-search .switches .sortwrap { margin-left: auto; display: inline-flex; gap: 4px; align-items: center; }
+  .webui-search .switches .dir {
+    font: inherit; font-size: 12px; padding: 2px 7px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--bg-elev-2); color: var(--text-dim);
+  }
+  .webui-search .note {
+    flex: 0 0 auto; padding: 8px 4px 4px;
+    font-size: 11.5px; color: var(--text-faint);
+  }
+  .webui-search .results { flex: 1 1 auto; overflow-y: auto; margin-top: 4px; }
+  .webui-search .hit {
+    display: block; width: 100%; text-align: left; font: inherit;
+    padding: 9px 10px; margin-top: 3px; cursor: pointer;
+    border-radius: 8px; border: 1px solid transparent; background: transparent;
+    color: var(--text-dim);
+  }
+  .webui-search .hit:hover, .webui-search .hit.on {
+    background: var(--bg-elev-2); border-color: var(--line);
+  }
+  .webui-search .hit .name {
+    display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+    color: var(--text); font-weight: 600; font-size: 13px;
+  }
+  .webui-search .hit .name .proj {
+    flex: 0 0 auto; font-weight: 400; font-size: 11.5px; color: var(--accent);
+  }
+  .webui-search .hit .name .count {
+    flex: 0 0 auto; font-weight: 400; font-size: 11.5px; color: var(--text-faint);
+  }
+  .webui-search .hit .name .when {
+    flex: 0 0 auto; margin-left: auto; font-weight: 400; font-size: 11px; color: var(--text-faint);
+  }
+  .webui-search .hit .line {
+    margin-top: 4px; font-size: 12.5px; line-height: 1.45;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .webui-search .hit .line .who {
+    font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase;
+    color: var(--text-faint); margin-right: 6px;
+  }
+  /* A hit found by meaning need not contain the words typed, and a summary is
+     compaction's words rather than anybody's. Both are worth a tag. */
+  .webui-search .hit .line .tag {
+    font-size: 10px; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--accent); margin-right: 6px; border: 1px solid currentColor;
+    border-radius: 999px; padding: 0 5px;
+  }
+  .webui-search .hit .line mark {
+    background: rgba(212, 164, 65, .28); color: var(--text);
+    border-radius: 3px; padding: 0 1px;
+  }
+
+  /* Scheduled tasks: a button in the header and a panel under it - something
+     to glance at, act on and close, not somewhere to be. The full calendar,
+     with the month grid and the editor, is a dialog opened from the panel. */
+  .webui-calendar-btn { position: relative; font-size: 15px; line-height: 1; padding: 6px 9px; }
+  .webui-calendar-btn .count {
+    position: absolute; top: -6px; right: -6px;
+    min-width: 17px; height: 17px; padding: 0 4px;
+    border-radius: 9px; background: var(--bg-elev-2); color: var(--text-dim);
+    border: 1px solid var(--line);
+    font-size: 11px; line-height: 15px; text-align: center; font-weight: 600;
+  }
+  .webui-calendar-btn .count[hidden] { display: none !important; }
+  .webui-calendar {
+    position: absolute; top: 52px; right: 16px; z-index: 40;
+    width: min(460px, calc(100vw - 32px)); max-height: 66vh; overflow-y: auto;
+    background: var(--bg-elev); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.32);
+  }
+  .webui-calendar[hidden] { display: none !important; }
+  .webui-calendar h4 {
+    margin: 4px 6px 8px; font-size: 11px; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--text-faint); font-weight: 600;
+  }
+  .webui-calendar .empty { color: var(--text-faint); padding: 14px; text-align: center; }
+  .webui-calendar .note { color: var(--text-faint); font-size: 12px; padding: 6px 10px 4px; }
+  .webui-calendar .item {
+    padding: 10px 12px; border-radius: 8px; border: 1px solid transparent;
+  }
+  .webui-calendar .item .title { color: var(--text); font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .webui-calendar .item .title .name { cursor: pointer; }
+  .webui-calendar .item .title .name:hover { text-decoration: underline; }
+  .webui-calendar .item .state {
+    flex: 0 0 auto; font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase;
+    padding: 2px 7px; border-radius: 999px;
+    border: 1px solid currentColor; color: var(--text-faint);
+  }
+  .webui-calendar .item .state.pending   { color: var(--accent); }
+  .webui-calendar .item .state.running   { color: #3fa96a; }
+  .webui-calendar .item .state.paused    { color: #d9a441; }
+  .webui-calendar .item .state.completed { color: var(--text-faint); }
+  .webui-calendar .item .state.cancelled { color: var(--text-faint); opacity: .6; }
+  .webui-calendar .item .meta { color: var(--text-faint); font-size: 12px; margin-top: 4px; }
+  .webui-calendar .item .meta .chat { cursor: pointer; color: var(--text-dim); }
+  .webui-calendar .item .meta .chat:hover { text-decoration: underline; }
+  .webui-calendar .item .last { color: var(--text-dim); font-size: 12.5px; margin-top: 5px; }
+  .webui-calendar .item .last.failed { color: var(--err); }
+  .webui-calendar .item .last .snippet {
+    display: block; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .webui-calendar .actions-row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .webui-calendar .actions-row button {
+    font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--bg-elev); color: var(--text);
+  }
+  .webui-calendar .actions-row button:hover:not(:disabled) { background: var(--bg-elev-2); }
+  .webui-calendar .actions-row button:disabled { opacity: 0.5; cursor: default; }
+  .webui-calendar .actions-row button.danger { color: var(--err); }
+  .webui-calendar .item .problem { color: var(--err); font-size: 12px; margin-top: 6px; }
+
+  /* The full calendar: the desktop's Calendar view as a dialog. Wide, because
+     it is three panes - month or list, details, editor - not a prompt. */
+  .webui-calveil { align-items: stretch; padding: 18px; }
+  .webui-caldlg {
+    width: 100%; max-width: 1180px; height: 100%; max-height: calc(100vh - 36px); margin: auto;
+    display: flex; flex-direction: column; overflow: hidden; position: relative;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
+  }
+  .webui-caldlg .cal-head {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 14px 18px 10px; border-bottom: 1px solid var(--line);
+  }
+  .webui-caldlg .cal-head h2 { margin: 0; font-size: 20px; font-weight: 650; color: var(--text); }
+  .webui-caldlg .cal-head .sub { color: var(--text-faint); font-size: 12.5px; }
+  .webui-caldlg .cal-head .grow { flex: 1 1 auto; }
+  .webui-caldlg button {
+    font: inherit; font-size: 12.5px; padding: 6px 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--bg-elev-2); color: var(--text);
+  }
+  .webui-caldlg button:hover:not(:disabled) { background: var(--bg-elev); }
+  .webui-caldlg button:disabled { opacity: .5; cursor: default; }
+  .webui-caldlg button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .webui-caldlg button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+  .webui-caldlg button.danger { color: var(--err); }
+  .webui-caldlg button.on { border-color: var(--accent); color: var(--accent); }
+  .webui-caldlg input, .webui-caldlg select, .webui-caldlg textarea {
+    font: inherit; font-size: 12.5px; padding: 6px 8px; border-radius: 6px; min-width: 0;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  .webui-caldlg textarea { resize: vertical; min-height: 90px; }
+  .webui-caldlg input:focus, .webui-caldlg select:focus, .webui-caldlg textarea:focus { outline: 0; border-color: var(--accent); }
+  .webui-caldlg .cal-tools {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    padding: 10px 18px; border-bottom: 1px solid var(--line);
+  }
+  .webui-caldlg .cal-tools input[type=search] { flex: 1 1 220px; }
+  .webui-caldlg .cal-tools .summary { color: var(--text-faint); font-size: 12px; margin-left: auto; }
+  .webui-caldlg .cal-error {
+    margin: 10px 18px 0; padding: 8px 12px; border-radius: 8px;
+    background: var(--bg-elev-2); color: var(--err); font-size: 12.5px;
+  }
+  .webui-caldlg .cal-error[hidden] { display: none !important; }
+  .webui-caldlg .cal-body { flex: 1 1 auto; display: flex; min-height: 0; }
+  .webui-caldlg .cal-left { flex: 1 1 50%; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .webui-caldlg .cal-right {
+    flex: 1 1 50%; min-width: 0; overflow-y: auto; border-left: 1px solid var(--line); padding: 16px 18px;
+  }
+  .webui-caldlg .cal-right[hidden] { display: none !important; }
+  .webui-caldlg .cal-month { padding: 10px 18px 6px; border-bottom: 1px solid var(--line); }
+  .webui-caldlg .cal-month[hidden] { display: none !important; }
+  .webui-caldlg .cal-month .nav { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .webui-caldlg .cal-month .nav .title { flex: 1 1 auto; text-align: center; font-weight: 600; color: var(--text); }
+  .webui-caldlg .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+  .webui-caldlg .cal-grid .dow { text-align: center; font-size: 11px; color: var(--text-faint); padding: 2px 0 4px; }
+  .webui-caldlg .cal-grid .day {
+    min-height: 46px; padding: 4px 6px; border-radius: 6px; border: 1px solid transparent;
+    background: var(--bg-elev); cursor: pointer; text-align: left; display: flex; flex-direction: column; gap: 2px;
+  }
+  .webui-caldlg .cal-grid .day:hover { border-color: var(--line); }
+  .webui-caldlg .cal-grid .day.out { opacity: .45; }
+  .webui-caldlg .cal-grid .day.today { border-color: var(--text-faint); }
+  .webui-caldlg .cal-grid .day.selected { border-color: var(--accent); background: var(--accent-soft); }
+  .webui-caldlg .cal-grid .day .n { font-size: 12px; color: var(--text); }
+  .webui-caldlg .cal-grid .day .c { font-size: 10px; color: var(--accent); }
+  .webui-caldlg .cal-list { flex: 1 1 auto; overflow-y: auto; padding: 10px 18px; }
+  .webui-caldlg .cal-list .empty { text-align: center; color: var(--text-faint); padding: 40px 20px; }
+  .webui-caldlg .cal-list .empty h3 { color: var(--text); margin: 0 0 8px; font-size: 18px; }
+  .webui-caldlg .cal-row {
+    padding: 10px 12px; margin-bottom: 6px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--bg-elev);
+  }
+  .webui-caldlg .cal-row:hover { background: var(--bg-elev-2); }
+  .webui-caldlg .cal-row.selected { border-color: var(--accent); }
+  .webui-caldlg .cal-row .top { display: flex; justify-content: space-between; font-size: 11px; }
+  .webui-caldlg .cal-row .top .group { color: var(--accent); }
+  .webui-caldlg .cal-row .top .state { color: var(--text-faint); }
+  .webui-caldlg .cal-row .title { color: var(--text); font-size: 15px; font-weight: 600; margin-top: 2px; }
+  .webui-caldlg .cal-row .muted { color: var(--text-faint); font-size: 12px; }
+  .webui-caldlg .cal-row .next { color: var(--text); font-size: 12px; font-weight: 600; margin-top: 2px; }
+  .webui-caldlg .cal-row .err { color: var(--err); }
+  .webui-caldlg .cal-row .busy { margin-top: 6px; height: 2px; background: linear-gradient(90deg, var(--accent), transparent); animation: webuiBusy 1.2s linear infinite; background-size: 200% 100%; }
+  @keyframes webuiBusy { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .webui-caldlg .cal-right h3 { margin: 0 0 4px; font-size: 20px; color: var(--text); }
+  .webui-caldlg .cal-right .muted { color: var(--text-faint); font-size: 12.5px; }
+  .webui-caldlg .cal-right .label { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); margin: 14px 0 4px; font-weight: 600; }
+  .webui-caldlg .cal-right .text { color: var(--text-dim); font-size: 13px; white-space: pre-wrap; }
+  .webui-caldlg .cal-right .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .webui-caldlg .cal-right details { margin-top: 8px; }
+  .webui-caldlg .cal-right summary { cursor: pointer; color: var(--text-dim); font-size: 12.5px; }
+  .webui-caldlg .run { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 8px; background: var(--bg-elev); }
+  .webui-caldlg .run .top { display: flex; justify-content: space-between; font-size: 12.5px; }
+  .webui-caldlg .run .top .o { font-weight: 600; color: var(--text); }
+  .webui-caldlg .run .top .o.bad { color: var(--err); }
+  .webui-caldlg .run .sum { color: var(--text-dim); font-size: 12.5px; white-space: pre-wrap; max-height: 180px; overflow-y: auto; margin-top: 4px; }
+  .webui-caldlg .run .open { margin-top: 6px; font-size: 11.5px; padding: 2px 8px; }
+  .webui-caldlg .cal-overlay {
+    position: absolute; inset: 0; background: rgba(0,0,0,.55); z-index: 5;
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .webui-caldlg .cal-overlay[hidden] { display: none !important; }
+  .webui-caldlg .cal-editor {
+    width: 100%; max-width: 640px; max-height: 100%; overflow-y: auto;
+    background: var(--bg-elev); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .webui-caldlg .cal-editor.narrow { max-width: 420px; }
+  .webui-caldlg .cal-editor h2 { margin: 0; font-size: 19px; color: var(--text); }
+  .webui-caldlg .cal-editor .head { display: flex; justify-content: space-between; align-items: center; }
+  .webui-caldlg .cal-editor label { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); font-weight: 600; margin-top: 6px; }
+  .webui-caldlg .cal-editor .hint { color: var(--text-faint); font-size: 12px; }
+  .webui-caldlg .cal-editor .cols { display: flex; gap: 10px; flex-wrap: wrap; }
+  .webui-caldlg .cal-editor .cols > * { flex: 1 1 140px; }
+  .webui-caldlg .cal-editor .check { display: flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 12.5px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .webui-caldlg .cal-editor .preview { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; color: var(--text-dim); white-space: pre-wrap; }
+  .webui-caldlg .cal-editor .preview.bad { color: var(--err); }
+  .webui-caldlg .cal-editor .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+  .webui-caldlg .cal-editor .err { color: var(--err); font-size: 12.5px; }
+  .webui-caldlg [hidden] { display: none !important; }
+  @media (max-width: 860px) {
+    .webui-caldlg .cal-body { flex-direction: column; overflow-y: auto; }
+    .webui-caldlg .cal-left { flex: 0 0 auto; overflow: visible; }
+    .webui-caldlg .cal-list { overflow: visible; }
+    .webui-caldlg .cal-right { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+  }
+  @media (max-width: 720px) {
+    .webui-search, .webui-calendar { right: 8px; left: 8px; width: auto; }
+  }
 </style>
 <script>
 (function () {
@@ -748,6 +1019,8 @@ window.__AUTOMATON_WEBUI__ = true;
     buildActivityBar(app);
     buildAttachments(app);
     buildNodeMenu();
+    buildSearch(app);
+    buildCalendar(app);
   }
 
   // ---------- Tree context menu ----------
@@ -1732,6 +2005,1373 @@ window.__AUTOMATON_WEBUI__ = true;
       }
     }
     if (changed) saveExpanded();
+  }
+
+  // ---------- Opening a stored conversation ----------
+  // Search hits and calendar tasks name a chat by its persistence state id,
+  // which is not a tree key. The master resolves it the way its own Calendar
+  // and search dialog do, and the desktop window follows.
+  function openConversation(stateId) {
+    if (!stateId) return;
+    if (!post({ type: "openConversation", key: stateId })) {
+      setStatus("Not connected — could not open that chat", false);
+      return;
+    }
+    setStatus("Opening chat…", true);
+    setDrawer(false);
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+
+  // "just now", "5m ago", "yesterday 09:00" - a past instant, in the words a
+  // person would use for it.
+  function formatWhen(iso) {
+    if (!iso) return "";
+    var when = new Date(iso);
+    if (isNaN(when.getTime())) return "";
+
+    var mins = Math.round((Date.now() - when.getTime()) / 60000);
+    if (mins < 1) return "just now";
+    if (mins < 60) return mins + "m ago";
+    if (mins < 1440) return Math.round(mins / 60) + "h ago";
+
+    var time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    var yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+    if (when.toDateString() === yesterday.toDateString()) return "yesterday " + time;
+    return when.toLocaleDateString() + " " + time;
+  }
+
+  // "in 5m", "in 3h", "tomorrow 09:00" - a future instant, likewise.
+  function formatUntil(iso) {
+    if (!iso) return "";
+    var when = new Date(iso);
+    if (isNaN(when.getTime())) return "";
+
+    var mins = Math.round((when.getTime() - Date.now()) / 60000);
+    if (mins <= 0) return "any moment";
+    if (mins < 60) return "in " + mins + "m";
+    if (mins < 1440) return "in " + Math.round(mins / 60) + "h";
+
+    var time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    var tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+    if (when.toDateString() === tomorrow.toDateString()) return "tomorrow " + time;
+    return when.toLocaleDateString() + " " + time;
+  }
+
+  function readSwitch(key, fallback) {
+    try {
+      var v = localStorage.getItem(key);
+      if (v === "1") return true;
+      if (v === "0") return false;
+    } catch (e) {}
+    return fallback;
+  }
+
+  function saveSwitch(key, on) {
+    try { localStorage.setItem(key, on ? "1" : "0"); } catch (e) {}
+  }
+
+  // ---------- Search ----------
+  // The desktop's Ctrl+Shift+F, from a browser: every transcript on the
+  // machine, with the same switches - messages as sent, compaction summaries,
+  // and hits found by meaning - and the same grouping under the chat each hit
+  // came from.
+  var searchEl = null;
+  var searchInputEl = null;
+  var searchResultsEl = null;
+  var searchNoteEl = null;
+  var searchTimer = null;
+  var searchSeq = 0;
+  var searchHits = [];
+  var searchCursor = -1;
+  var searchSemanticEl = null;
+  var searchSwitches = {
+    raw: readSwitch("automaton.search.raw", true),
+    compressed: readSwitch("automaton.search.compressed", true),
+    semantic: readSwitch("automaton.search.semantic", true),
+    sort: "relevance",
+    descending: true
+  };
+  try { searchSwitches.sort = localStorage.getItem("automaton.search.sort") || "relevance"; } catch (e) {}
+  searchSwitches.descending = readSwitch("automaton.search.desc", true);
+
+  /// The magnifier and its panel.
+  ///
+  /// Type-ahead rather than a search button: watching the list narrow as you
+  /// type is how somebody finds a chat they can only half remember.
+  /// Ctrl+Shift+F opens it too, because that is what the desktop trained
+  /// everybody to press.
+  function buildSearch(app) {
+    var actions = app.querySelector(".actions");
+    if (!actions) return;
+
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn ghost webui-search-btn";
+    btn.title = "Search all chats (Ctrl+Shift+F)";
+    btn.setAttribute("aria-label", "Search all chats");
+    btn.textContent = "🔍";
+
+    searchEl = el("div", "webui-search");
+    searchEl.hidden = true;
+
+    searchInputEl = el("input");
+    searchInputEl.type = "search";
+    searchInputEl.placeholder = "Search every chat on this machine…";
+    searchInputEl.setAttribute("aria-label", "Search all chats");
+    searchEl.appendChild(searchInputEl);
+
+    // The switches the desktop dialog has, remembered per browser.
+    var switches = el("div", "switches");
+    function toggle(label, key, storeKey) {
+      var wrap = el("label");
+      var box = el("input");
+      box.type = "checkbox";
+      box.checked = searchSwitches[key];
+      box.addEventListener("change", function () {
+        searchSwitches[key] = box.checked;
+        saveSwitch(storeKey, box.checked);
+        runSearch();
+      });
+      wrap.appendChild(box);
+      wrap.appendChild(document.createTextNode(label));
+      switches.appendChild(wrap);
+      return wrap;
+    }
+    toggle("Messages", "raw", "automaton.search.raw");
+    toggle("Summaries", "compressed", "automaton.search.compressed");
+    searchSemanticEl = toggle("By meaning", "semantic", "automaton.search.semantic");
+    searchSemanticEl.title = "Hits found by meaning as well as by the words typed";
+
+    var sortWrap = el("span", "sortwrap");
+    sortWrap.appendChild(document.createTextNode("Sort"));
+    var sort = el("select");
+    [["relevance", "Relevance"], ["date", "Date"], ["importance", "Importance"], ["matches", "Matches"], ["title", "Title"]].forEach(function (o) {
+      var opt = el("option", null, o[1]); opt.value = o[0]; sort.appendChild(opt);
+    });
+    sort.value = searchSwitches.sort;
+    if (sort.value !== searchSwitches.sort) { sort.value = "relevance"; searchSwitches.sort = "relevance"; }
+    sort.addEventListener("change", function () {
+      searchSwitches.sort = sort.value;
+      try { localStorage.setItem("automaton.search.sort", sort.value); } catch (e) {}
+      renderSearch(searchHits);
+    });
+    sortWrap.appendChild(sort);
+    var dir = el("button", "dir");
+    dir.type = "button";
+    function syncDir() {
+      dir.textContent = searchSwitches.descending ? "↓" : "↑";
+      dir.title = searchSwitches.descending ? "Descending" : "Ascending";
+    }
+    dir.addEventListener("click", function () {
+      searchSwitches.descending = !searchSwitches.descending;
+      saveSwitch("automaton.search.desc", searchSwitches.descending);
+      syncDir();
+      renderSearch(searchHits);
+    });
+    syncDir();
+    sortWrap.appendChild(dir);
+    switches.appendChild(sortWrap);
+    searchEl.appendChild(switches);
+
+    searchNoteEl = el("div", "note");
+    searchEl.appendChild(searchNoteEl);
+
+    searchResultsEl = el("div", "results");
+    searchEl.appendChild(searchResultsEl);
+
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      toggleSearch(searchEl.hidden);
+    });
+
+    searchInputEl.addEventListener("input", function () {
+      // Debounced rather than fired per keystroke: somebody typing a word sends
+      // five queries for a result they will never look at, and only the last
+      // one matters.
+      if (searchTimer) clearTimeout(searchTimer);
+      searchTimer = setTimeout(runSearch, 180);
+    });
+
+    searchInputEl.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { toggleSearch(false); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); moveSearchCursor(1); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); moveSearchCursor(-1); return; }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        var pick = searchHits[searchCursor >= 0 ? searchCursor : 0];
+        if (pick) goToSearchHit(pick);
+      }
+    });
+
+    document.addEventListener("click", function (e) {
+      if (searchEl.hidden) return;
+      if (searchEl.contains(e.target) || btn.contains(e.target)) return;
+      toggleSearch(false);
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (!e.ctrlKey || !e.shiftKey) return;
+      if (e.key !== "F" && e.key !== "f") return;
+
+      e.preventDefault();
+      toggleSearch(true);
+    });
+
+    actions.insertBefore(btn, actions.firstChild);
+    (app.querySelector(".topbar") || app).appendChild(searchEl);
+  }
+
+  function toggleSearch(open) {
+    if (!searchEl) return;
+
+    searchEl.hidden = !open;
+    if (!open) return;
+
+    if (calendarEl) calendarEl.hidden = true;
+
+    // Opened with whatever was there last, selected - so a second look at the
+    // same thing is one keystroke, and a different search is just typing.
+    searchInputEl.focus();
+    searchInputEl.select();
+
+    if (searchInputEl.value.trim().length >= 2) runSearch();
+    else showSearchNote("Type at least two letters.");
+  }
+
+  function showSearchNote(text) {
+    searchNoteEl.textContent = text || "";
+    searchNoteEl.hidden = !text;
+  }
+
+  function runSearch() {
+    var query = searchInputEl.value.trim();
+
+    if (query.length < 2) {
+      searchHits = [];
+      searchCursor = -1;
+      searchResultsEl.textContent = "";
+      showSearchNote("Type at least two letters.");
+      return;
+    }
+
+    // Answers can arrive out of order, and a slow query for "or" landing after
+    // a fast one for "order" would show the wrong list under the right text.
+    var seq = ++searchSeq;
+    showSearchNote("Searching…");
+
+    var url = basePath() + "/webui/search?q=" + encodeURIComponent(query)
+      + "&raw=" + (searchSwitches.raw ? 1 : 0)
+      + "&compressed=" + (searchSwitches.compressed ? 1 : 0)
+      + "&semantic=" + (searchSwitches.semantic ? 1 : 0);
+
+    fetch(url, { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (payload) {
+        if (seq !== searchSeq) return;
+        if (!payload) { showSearchNote("Search is not answering."); return; }
+        if (payload.available === false) { showSearchNote("Search is not available on this master."); return; }
+        if (searchSemanticEl) {
+          searchSemanticEl.classList.toggle("off", !payload.semanticAvailable);
+          searchSemanticEl.title = payload.semanticAvailable
+            ? "Hits found by meaning as well as by the words typed"
+            : "No embedding server is configured, so search is by keyword only";
+        }
+        renderSearch(payload.chats || []);
+      })
+      .catch(function () {
+        if (seq !== searchSeq) return;
+        showSearchNote("Search is not answering.");
+      });
+  }
+
+  function sortedSearchHits(chats) {
+    var mode = searchSwitches.sort;
+    var desc = searchSwitches.descending;
+    var list = chats.slice();
+    if (mode === "relevance") return desc ? list : list.reverse();
+
+    function num(v) { return typeof v === "number" ? v : -1; }
+    function time(v) { var t = v ? new Date(v).getTime() : NaN; return isNaN(t) ? 0 : t; }
+    list.sort(function (a, b) {
+      var r = 0;
+      if (mode === "date") r = time(a.lastActive) - time(b.lastActive);
+      else if (mode === "importance") r = num(a.importance) - num(b.importance);
+      else if (mode === "matches") r = (a.matches || 0) - (b.matches || 0);
+      else if (mode === "title") r = (a.title || "").localeCompare(b.title || "");
+      return desc ? -r : r;
+    });
+    return list;
+  }
+
+  function renderSearch(chats) {
+    searchHits = sortedSearchHits(chats || []);
+    searchCursor = searchHits.length ? 0 : -1;
+    searchResultsEl.textContent = "";
+
+    if (!searchHits.length) {
+      showSearchNote("Nothing in any chat says that.");
+      return;
+    }
+
+    showSearchNote(searchHits.length === 1 ? "1 chat" : searchHits.length + " chats");
+
+    searchHits.forEach(function (chat, index) {
+      var row = el("button", "hit" + (index === searchCursor ? " on" : ""));
+      row.type = "button";
+
+      var name = el("div", "name");
+      name.appendChild(el("span", null, chat.title || "Untitled chat"));
+      if (chat.project) name.appendChild(el("span", "proj", chat.project));
+      name.appendChild(el("span", "count", chat.matches === 1 ? "1 match" : chat.matches + " matches"));
+      if (chat.lastActive) name.appendChild(el("span", "when", formatWhen(chat.lastActive)));
+      row.appendChild(name);
+
+      (chat.snippets || []).forEach(function (snippet) {
+        row.appendChild(buildSnippet(snippet));
+      });
+
+      row.addEventListener("click", function () { goToSearchHit(chat); });
+      searchResultsEl.appendChild(row);
+    });
+  }
+
+  /// One quoted line.
+  ///
+  /// Assembled from the parts the server sent rather than from markup it built.
+  /// The text is whatever somebody typed into a chat, and the one thing never
+  /// to do with that is hand it to innerHTML.
+  function buildSnippet(snippet) {
+    var line = el("div", "line");
+
+    line.appendChild(el("span", "who", snippet.role === "user" ? "You" : "AI"));
+    if (snippet.kind === "semantic") line.appendChild(el("span", "tag", "meaning"));
+    if (snippet.origin === "compressed") line.appendChild(el("span", "tag", "summary"));
+
+    (snippet.parts || []).forEach(function (part) {
+      if (part.m) {
+        line.appendChild(el("mark", null, part.t));
+        return;
+      }
+
+      line.appendChild(document.createTextNode(part.t));
+    });
+
+    return line;
+  }
+
+  function moveSearchCursor(step) {
+    if (!searchHits.length) return;
+
+    searchCursor = (searchCursor + step + searchHits.length) % searchHits.length;
+
+    var rows = searchResultsEl.querySelectorAll(".hit");
+    for (var i = 0; i < rows.length; i++) {
+      rows[i].classList.toggle("on", i === searchCursor);
+    }
+
+    if (rows[searchCursor]) rows[searchCursor].scrollIntoView({ block: "nearest" });
+  }
+
+  function goToSearchHit(chat) {
+    if (!chat) return;
+    if (!chat.id) {
+      showSearchNote("That chat has no stored transcript to open.");
+      return;
+    }
+
+    toggleSearch(false);
+    openConversation(chat.id);
+  }
+
+  // ---------- Scheduled tasks ----------
+  var calendarBtn = null;
+  var calendarCountEl = null;
+  var calendarEl = null;
+  var lastSchedules = [];   // what /webui/calendar last said
+  var calendarAvailable = true;
+
+  /// The calendar button and its panel.
+  ///
+  /// The panel shows what the master's scheduler knows - the next run, what
+  /// happened last time, whether one is running now - and the things a person
+  /// does to a schedule without rewriting it. The full view, with the month
+  /// grid and the editor, is a dialog opened from here.
+  function buildCalendar(app) {
+    var actions = app.querySelector(".actions");
+    if (!actions) return;
+
+    calendarBtn = el("button", "btn ghost webui-calendar-btn");
+    calendarBtn.type = "button";
+    calendarBtn.title = "Scheduled tasks";
+    calendarBtn.setAttribute("aria-label", "Scheduled tasks");
+    calendarBtn.textContent = "📅";
+
+    calendarCountEl = el("span", "count");
+    calendarCountEl.hidden = true;
+    calendarBtn.appendChild(calendarCountEl);
+
+    calendarEl = el("div", "webui-calendar");
+    calendarEl.hidden = true;
+
+    calendarBtn.addEventListener("click", function () {
+      calendarEl.hidden = !calendarEl.hidden;
+      if (!calendarEl.hidden) {
+        if (searchEl) searchEl.hidden = true;
+        renderCalendar();
+        refreshCalendar();
+      }
+    });
+
+    document.addEventListener("click", function (e) {
+      if (calendarEl.hidden) return;
+      if (calendarEl.contains(e.target) || calendarBtn.contains(e.target)) return;
+      if (promptEl && !promptEl.hidden && promptEl.contains(e.target)) return;
+      calendarEl.hidden = true;
+    });
+
+    actions.insertBefore(calendarBtn, actions.firstChild);
+    (app.querySelector(".topbar") || app).appendChild(calendarEl);
+
+    refreshCalendar();
+
+    // A schedule moves on its own - a run finishes, a failure pauses it - with
+    // nothing pushing that to the browser, so the count is re-read on a timer.
+    // Faster while the panel is open and being looked at.
+    setInterval(function () {
+      if (calendarEl && !calendarEl.hidden) refreshCalendar();
+    }, 10000);
+    setInterval(refreshCalendar, 60000);
+  }
+
+  function refreshCalendar() {
+    fetch(basePath() + "/webui/calendar", { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (payload) {
+        if (!payload) return;
+
+        calendarAvailable = payload.available !== false;
+        if (!calendarAvailable) {
+          if (calendarBtn) calendarBtn.hidden = true;
+          return;
+        }
+
+        lastSchedules = payload.items || [];
+        if (calendarBtn) calendarBtn.hidden = false;
+        applyCalendarCount(payload.active || 0);
+        if (calendarEl && !calendarEl.hidden) renderCalendar();
+      })
+      .catch(function () { /* Offline or signed out; the next tick tries again. */ });
+  }
+
+  function applyCalendarCount(active) {
+    if (!calendarCountEl) return;
+    calendarCountEl.textContent = active > 99 ? "99+" : String(active);
+    calendarCountEl.hidden = active === 0;
+  }
+
+  /// The state in the words somebody would use, and the class that colours it.
+  function describeScheduleState(item) {
+    if (item.running) return { text: "Running now", cls: "running" };
+    switch (item.status) {
+      case "Pending": return { text: item.nextRunAt ? "Next " + formatUntil(item.nextRunAt) : "Scheduled", cls: "pending" };
+      case "Paused": return { text: "Paused", cls: "paused" };
+      case "Completed": return { text: "Finished", cls: "completed" };
+      case "Cancelled": return { text: "Cancelled", cls: "cancelled" };
+      default: return { text: item.status || "", cls: "" };
+    }
+  }
+
+  function renderCalendar() {
+    if (!calendarEl) return;
+    calendarEl.textContent = "";
+
+    calendarEl.appendChild(el("h4", null, "Scheduled tasks"));
+
+    // The full view - month, details, history, editor - is a dialog rather
+    // than more panel. The panel is for a glance; the dialog is for working.
+    var openFull = el("div", "actions-row");
+    openFull.style.margin = "0 6px 8px";
+    var fullBtn = el("button", null, "Open calendar");
+    fullBtn.type = "button";
+    fullBtn.addEventListener("click", function () {
+      calendarEl.hidden = true;
+      openCalendarDialog(null);
+    });
+    openFull.appendChild(fullBtn);
+    var newBtn = el("button", null, "New task");
+    newBtn.type = "button";
+    newBtn.addEventListener("click", function () {
+      calendarEl.hidden = true;
+      openCalendarDialog(null, { newTask: true });
+    });
+    openFull.appendChild(newBtn);
+    calendarEl.appendChild(openFull);
+
+    // Finished and cancelled schedules belong in the dialog's history, not in
+    // a glance.
+    var live = lastSchedules.filter(function (item) {
+      return item.status === "Pending" || item.status === "Paused" || item.running;
+    });
+
+    if (!live.length) {
+      calendarEl.appendChild(el("div", "empty",
+        "Nothing is scheduled. Ask the assistant in a chat to check something later or on a schedule, or create a task here."));
+      return;
+    }
+
+    live.forEach(function (item) {
+      var row = el("div", "item");
+
+      var title = el("div", "title");
+      var name = el("span", "name", item.title || "Scheduled task");
+      name.title = item.instructions || "";
+      name.addEventListener("click", function () {
+        calendarEl.hidden = true;
+        openCalendarDialog(item.id);
+      });
+      title.appendChild(name);
+
+      var state = describeScheduleState(item);
+      title.appendChild(el("span", "state " + state.cls, state.text));
+      row.appendChild(title);
+
+      var meta = el("div", "meta");
+      meta.appendChild(document.createTextNode(item.schedule || ""));
+      meta.appendChild(document.createTextNode(" · in "));
+      var chat = el("span", "chat", item.conversationTitle || "an unnamed chat");
+      chat.title = "Open this chat";
+      chat.addEventListener("click", function () {
+        calendarEl.hidden = true;
+        openConversation(item.conversationId);
+      });
+      meta.appendChild(chat);
+      if (item.runCount) {
+        meta.appendChild(document.createTextNode(" · " + item.runCount + (item.runCount === 1 ? " run" : " runs")));
+      }
+      row.appendChild(meta);
+
+      // What happened last time, because "is it working" is the question a
+      // schedule gets asked, and the answer is not on the next-run time.
+      if (item.lastOutcome) {
+        var failed = item.lastOutcome === "Failed" || item.lastOutcome === "Needs input";
+        var last = el("div", "last" + (failed ? " failed" : ""));
+        last.appendChild(document.createTextNode(
+          "Last run " + (item.lastRunAt ? formatWhen(item.lastRunAt) : "") + ": " + item.lastOutcome.toLowerCase()));
+        if (item.lastSummary) {
+          var snippet = el("span", "snippet", item.lastSummary);
+          snippet.title = item.lastSummary;
+          last.appendChild(snippet);
+        }
+        row.appendChild(last);
+      }
+
+      row.appendChild(buildScheduleActions(item, row));
+      calendarEl.appendChild(row);
+    });
+
+    calendarEl.appendChild(el("div", "note",
+      "A task runs in the chat it was made in, with the same tools that chat has. Open the calendar to change what it does or when."));
+  }
+
+  /// Pause, resume, run now, skip and delete - the things a person does to a
+  /// schedule without wanting to rewrite it.
+  function buildScheduleActions(item, row) {
+    var actions = el("div", "actions-row");
+
+    function button(label, action, cls, confirm) {
+      var b = el("button", cls || null, label);
+      b.type = "button";
+      b.addEventListener("click", function () {
+        var go = function () {
+          b.disabled = true;
+          postCalendar(item.id, action).then(function (payload) {
+            if (payload && payload.error) showScheduleProblem(row, payload.error);
+          });
+        };
+        if (confirm) askConfirm(confirm.title, confirm.body, confirm.ok, go);
+        else go();
+      });
+      actions.appendChild(b);
+    }
+
+    if (item.running) {
+      button("Stop run", "stop_run");
+    } else if (item.status === "Pending") {
+      button("Run now", "run_now");
+      button("Pause", "pause");
+      if (item.schedule && item.schedule.indexOf("Once") !== 0) button("Skip next", "skip_next");
+    } else if (item.status === "Paused") {
+      button("Resume", "resume");
+    }
+
+    button("Cancel", "cancel", null, {
+      title: "Cancel schedule",
+      body: "“" + (item.title || "This task") + "” will not run again. Its history stays.",
+      ok: "Cancel schedule"
+    });
+
+    button("Delete", "delete", "danger", {
+      title: "Delete schedule",
+      body: "“" + (item.title || "This task") + "” and its run history will be removed.",
+      ok: "Delete"
+    });
+
+    return actions;
+  }
+
+  function showScheduleProblem(row, text) {
+    var existing = row.querySelector(".problem");
+    if (existing) existing.remove();
+    row.appendChild(el("div", "problem", text));
+  }
+
+  /// Posts one action against a schedule and re-reads the list.
+  ///
+  /// Re-read rather than patched: the scheduler may have moved the task in the
+  /// meantime, and its answer is the one worth showing.
+  function postCalendar(id, action) {
+    return fetch(
+      basePath() + "/webui/calendar?id=" + encodeURIComponent(id) + "&action=" + encodeURIComponent(action),
+      { method: "POST", credentials: "same-origin" })
+      .then(function (response) {
+        var payload = response && response.ok ? response.json() : null;
+        return Promise.resolve(payload).then(function (body) {
+          refreshCalendar();
+          return body;
+        });
+      })
+      .catch(function () { refreshCalendar(); return null; });
+  }
+
+  // ---------- The calendar dialog ----------
+  //
+  // The desktop's Calendar view, served from /webui/calendar: a filterable
+  // list or a month grid on the left, the selected task's details and run
+  // history on the right, and an editor over the top.
+
+  var cal = null;   // dialog state, null until first opened
+
+  function openCalendarDialog(selectId, opts) {
+    ensureCalendarDialog();
+    cal.veil.hidden = false;
+    cal.statusFilter = cal.statusFilter || "Active";
+    cal.selectedId = selectId || cal.selectedId || null;
+    if (!cal.selectedDate) cal.selectedDate = startOfDay(new Date());
+    if (cal.timer) clearInterval(cal.timer);
+    cal.timer = setInterval(function () { if (!cal.veil.hidden) calRefresh(true); }, 5000);
+    calRefresh(false).then(function () {
+      if (opts && opts.newTask) calOpenEditor(null);
+    });
+  }
+
+  function closeCalendarDialog() {
+    if (!cal) return;
+    cal.veil.hidden = true;
+    if (cal.timer) { clearInterval(cal.timer); cal.timer = null; }
+    refreshCalendar();
+  }
+
+  function startOfDay(d) { var x = new Date(d.getTime()); x.setHours(0, 0, 0, 0); return x; }
+  function isoDate(d) {
+    var m = d.getMonth() + 1, day = d.getDate();
+    return d.getFullYear() + "-" + (m < 10 ? "0" : "") + m + "-" + (day < 10 ? "0" : "") + day;
+  }
+  function sameDay(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
+
+  function ensureCalendarDialog() {
+    if (cal) return;
+    cal = { items: [], meta: null, month: {}, runs: [], monthMode: false, search: "", chatFilter: "" };
+
+    var veil = el("div", "webui-veil webui-calveil");
+    veil.hidden = true;
+    veil.addEventListener("click", function (e) { if (e.target === veil) closeCalendarDialog(); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || veil.hidden) return;
+      if (!cal.editorVeil.hidden) { cal.editorVeil.hidden = true; return; }
+      if (!cal.nextVeil.hidden) { cal.nextVeil.hidden = true; return; }
+      closeCalendarDialog();
+    });
+
+    var dlg = el("div", "webui-caldlg");
+    dlg.setAttribute("role", "dialog");
+    dlg.setAttribute("aria-modal", "true");
+    veil.appendChild(dlg);
+
+    // Header
+    var head = el("div", "cal-head");
+    var titles = el("div");
+    titles.appendChild(el("h2", null, "Calendar"));
+    titles.appendChild(el("div", "sub", "Scheduled work, connected to your chats."));
+    head.appendChild(titles);
+    head.appendChild(el("div", "grow"));
+    var newTask = el("button", "primary", "New task");
+    newTask.addEventListener("click", function () { calOpenEditor(null); });
+    head.appendChild(newTask);
+    var close = el("button", null, "Close");
+    close.addEventListener("click", closeCalendarDialog);
+    head.appendChild(close);
+    dlg.appendChild(head);
+
+    // Toolbar
+    var tools = el("div", "cal-tools");
+    var search = el("input");
+    search.type = "search";
+    search.placeholder = "Search tasks, instructions or chats";
+    search.addEventListener("input", function () { cal.search = search.value; calRender(); });
+    tools.appendChild(search);
+
+    var status = el("select");
+    ["Active", "All", "Needs attention", "Paused", "Finished", "Cancelled"].forEach(function (s) {
+      var o = el("option", null, s); o.value = s; status.appendChild(o);
+    });
+    status.value = "Active";
+    status.addEventListener("change", function () { cal.statusFilter = status.value; calRender(); });
+    tools.appendChild(status);
+
+    var chat = el("select");
+    chat.addEventListener("change", function () { cal.chatFilter = chat.value; calRender(); });
+    tools.appendChild(chat);
+
+    var clear = el("button", null, "Clear filters");
+    clear.addEventListener("click", function () {
+      search.value = ""; cal.search = "";
+      status.value = "Active"; cal.statusFilter = "Active";
+      chat.value = ""; cal.chatFilter = "";
+      calRender();
+    });
+    tools.appendChild(clear);
+
+    var monthToggle = el("button", null, "Month view");
+    monthToggle.addEventListener("click", function () {
+      cal.monthMode = !cal.monthMode;
+      monthToggle.className = cal.monthMode ? "on" : "";
+      cal.monthEl.hidden = !cal.monthMode;
+      if (cal.monthMode) calLoadMonth();
+      calRender();
+    });
+    tools.appendChild(monthToggle);
+
+    var refresh = el("button", null, "Refresh");
+    refresh.addEventListener("click", function () { calRefresh(false); });
+    tools.appendChild(refresh);
+
+    var summary = el("div", "summary");
+    tools.appendChild(summary);
+    dlg.appendChild(tools);
+
+    var error = el("div", "cal-error");
+    error.hidden = true;
+    dlg.appendChild(error);
+
+    // Body
+    var body = el("div", "cal-body");
+    var left = el("div", "cal-left");
+    var monthEl = el("div", "cal-month");
+    monthEl.hidden = true;
+    left.appendChild(monthEl);
+    var list = el("div", "cal-list");
+    left.appendChild(list);
+    body.appendChild(left);
+    var right = el("div", "cal-right");
+    right.hidden = true;
+    body.appendChild(right);
+    dlg.appendChild(body);
+
+    // Editor overlay
+    var editorVeil = el("div", "cal-overlay");
+    editorVeil.hidden = true;
+    editorVeil.addEventListener("click", function (e) { if (e.target === editorVeil) editorVeil.hidden = true; });
+    dlg.appendChild(editorVeil);
+
+    // Move-next overlay
+    var nextVeil = el("div", "cal-overlay");
+    nextVeil.hidden = true;
+    nextVeil.addEventListener("click", function (e) { if (e.target === nextVeil) nextVeil.hidden = true; });
+    dlg.appendChild(nextVeil);
+
+    document.body.appendChild(veil);
+
+    cal.veil = veil; cal.dlg = dlg; cal.searchEl = search; cal.statusEl = status; cal.chatEl = chat;
+    cal.summaryEl = summary; cal.errorEl = error; cal.monthEl = monthEl; cal.listEl = list; cal.rightEl = right;
+    cal.editorVeil = editorVeil; cal.nextVeil = nextVeil; cal.monthToggle = monthToggle;
+  }
+
+  function calGet(query) {
+    return fetch(basePath() + "/webui/calendar" + (query || ""), { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; });
+  }
+
+  function calPost(query, body) {
+    return fetch(basePath() + "/webui/calendar" + query, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined
+    })
+      .then(function (r) { return r.ok ? r.json() : { ok: false, error: "The master did not accept that (" + r.status + ")." }; })
+      .catch(function () { return { ok: false, error: "The master could not be reached." }; });
+  }
+
+  /// Re-reads everything the dialog shows. Quiet refreshes come from the
+  /// timer and must not disturb what is being looked at.
+  function calRefresh(quiet) {
+    var wanted = [calGet("")];
+    if (!cal.meta || !quiet) wanted.push(calGet("?action=meta"));
+    return Promise.all(wanted).then(function (results) {
+      var listPayload = results[0];
+      if (results[1]) cal.meta = results[1];
+      if (!listPayload) {
+        if (!quiet) calError("The calendar could not be loaded.");
+        return;
+      }
+      cal.items = listPayload.items || [];
+      cal.schedulerRunning = !!listPayload.schedulerRunning;
+      lastSchedules = cal.items;
+      applyCalendarCount(listPayload.active || 0);
+      calFillChats();
+      if (cal.monthMode) calLoadMonth();
+      calRender();
+      if (cal.selectedId) calLoadRuns(cal.selectedId);
+    });
+  }
+
+  function calError(text) {
+    cal.errorEl.textContent = text || "";
+    cal.errorEl.hidden = !text;
+  }
+
+  function calFillChats() {
+    var select = cal.chatEl;
+    var current = select.value;
+    select.textContent = "";
+    var all = el("option", null, "All chats"); all.value = ""; select.appendChild(all);
+    ((cal.meta && cal.meta.chats) || []).forEach(function (c) {
+      var o = el("option", null, c.title || "Chat"); o.value = c.id; select.appendChild(o);
+    });
+    select.value = current;
+    if (select.value !== current) { select.value = ""; cal.chatFilter = ""; }
+  }
+
+  function calSelected() {
+    for (var i = 0; i < cal.items.length; i++) if (cal.items[i].id === cal.selectedId) return cal.items[i];
+    return null;
+  }
+
+  /// The row's group label, in the desktop's words.
+  function calGroup(item) {
+    if (item.running) return "Running";
+    if (item.lastRunError) return "Needs attention";
+    if (item.status !== "Pending") return calState(item);
+    if (item.nextRunAt) {
+      var next = new Date(item.nextRunAt);
+      if (!isNaN(next.getTime()) && startOfDay(next) <= startOfDay(new Date())) return "Today";
+    }
+    return "Later";
+  }
+
+  function calState(item) {
+    if (item.running) return "Running";
+    return item.status === "Pending" ? "Active" : item.status;
+  }
+
+  function calNextText(item) {
+    if (!item.nextRunAt) return "No upcoming run";
+    var d = new Date(item.nextRunAt);
+    if (isNaN(d.getTime())) return "No upcoming run";
+    return "Next: " + d.toLocaleDateString([], { weekday: "short", day: "2-digit", month: "short" }) + ", "
+      + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function calLastResult(item) {
+    if (item.lastRunError) return item.lastRunError;
+    if (!item.lastRunAt) return "Has not run yet";
+    var d = new Date(item.lastRunAt);
+    return "Last run " + (item.lastOutcome ? item.lastOutcome.toLowerCase() : "succeeded") + " · "
+      + d.toLocaleDateString([], { day: "2-digit", month: "short" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function calMatchesStatus(item) {
+    switch (cal.statusFilter) {
+      case "All": return true;
+      case "Needs attention": return !!item.lastRunError;
+      case "Paused": return item.status === "Paused";
+      case "Finished": return item.status === "Completed";
+      case "Cancelled": return item.status === "Cancelled";
+      default: return item.status === "Pending";
+    }
+  }
+
+  function calSortRank(item) {
+    if (item.running) return 0;
+    if (item.lastRunError) return 1;
+    if (item.status === "Pending") return 2;
+    if (item.status === "Paused") return 3;
+    return 4;
+  }
+
+  function calFiltered() {
+    var q = (cal.search || "").trim().toLowerCase();
+    var day = cal.monthMode ? isoDate(cal.selectedDate) : null;
+    var onDay = day && cal.month[day] ? cal.month[day] : null;
+
+    return cal.items.filter(function (item) {
+      if (!calMatchesStatus(item)) return false;
+      if (cal.chatFilter && item.conversationId !== cal.chatFilter) return false;
+      if (q && ((item.title || "") + " " + (item.instructions || "") + " " + (item.conversationTitle || "")).toLowerCase().indexOf(q) < 0) return false;
+      if (day && !(onDay && onDay.indexOf(item.id) >= 0)) return false;
+      return true;
+    }).sort(function (a, b) {
+      var r = calSortRank(a) - calSortRank(b);
+      if (r) return r;
+      var an = a.nextRunAt ? new Date(a.nextRunAt).getTime() : Infinity;
+      var bn = b.nextRunAt ? new Date(b.nextRunAt).getTime() : Infinity;
+      return an - bn;
+    });
+  }
+
+  function calRender() {
+    var items = calFiltered();
+    var list = cal.listEl;
+    list.textContent = "";
+
+    var active = cal.items.filter(function (i) { return i.status === "Pending"; }).length;
+    var paused = cal.items.filter(function (i) { return i.status === "Paused"; }).length;
+    cal.summaryEl.textContent = (cal.schedulerRunning ? "Scheduler running" : "Scheduler not running · scheduled work will not run")
+      + " · " + active + " active · " + paused + " paused · " + items.length + " shown";
+
+    if (!items.length) {
+      var empty = el("div", "empty");
+      empty.appendChild(el("h3", null, cal.items.length ? "Nothing matches" : "No schedules yet"));
+      empty.appendChild(el("div", null, cal.items.length
+        ? "Try another filter, or another day."
+        : "Ask in a chat: “Check this every morning and tell me when something changes.” You can also create a task here."));
+      if (!cal.items.length) {
+        var create = el("button", null, "Create a task");
+        create.style.marginTop = "12px";
+        create.addEventListener("click", function () { calOpenEditor(null); });
+        empty.appendChild(create);
+      }
+      list.appendChild(empty);
+    }
+
+    items.forEach(function (item) {
+      var row = el("div", "cal-row" + (item.id === cal.selectedId ? " selected" : ""));
+      var top = el("div", "top");
+      top.appendChild(el("span", "group", calGroup(item)));
+      top.appendChild(el("span", "state", calState(item)));
+      row.appendChild(top);
+      row.appendChild(el("div", "title", item.title || "Scheduled task"));
+      row.appendChild(el("div", "muted", item.conversationTitle || "No chat"));
+      row.appendChild(el("div", "muted", item.schedule || ""));
+      row.appendChild(el("div", "next", calNextText(item)));
+      row.appendChild(el("div", "muted" + (item.lastRunError ? " err" : ""), calLastResult(item)));
+      if (item.running) row.appendChild(el("div", "busy"));
+      row.addEventListener("click", function () {
+        cal.selectedId = item.id;
+        calRender();
+        calLoadRuns(item.id);
+      });
+      list.appendChild(row);
+    });
+
+    if (cal.monthMode) calRenderMonth();
+    calRenderDetails();
+  }
+
+  function calLoadMonth() {
+    var first = new Date(cal.selectedDate.getFullYear(), cal.selectedDate.getMonth(), 1);
+    var start = new Date(first.getTime());
+    start.setDate(first.getDate() - ((first.getDay() + 6) % 7));
+    var end = new Date(start.getTime()); end.setDate(start.getDate() + 41);
+    return calGet("?action=month&from=" + isoDate(start) + "&to=" + isoDate(end)).then(function (payload) {
+      cal.month = {};
+      ((payload && payload.days) || []).forEach(function (d) { cal.month[d.date] = d.taskIds || []; });
+      calRenderMonth();
+      calRender();
+    });
+  }
+
+  function calRenderMonth() {
+    var host = cal.monthEl;
+    host.textContent = "";
+    var nav = el("div", "nav");
+    var prev = el("button", null, "‹");
+    prev.addEventListener("click", function () { calShiftMonth(-1); });
+    nav.appendChild(prev);
+    nav.appendChild(el("div", "title", cal.selectedDate.toLocaleDateString([], { month: "long", year: "numeric" })));
+    var today = el("button", null, "Today");
+    today.addEventListener("click", function () { cal.selectedDate = startOfDay(new Date()); calLoadMonth(); });
+    nav.appendChild(today);
+    var next = el("button", null, "›");
+    next.addEventListener("click", function () { calShiftMonth(1); });
+    nav.appendChild(next);
+    host.appendChild(nav);
+
+    var grid = el("div", "cal-grid");
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].forEach(function (d) { grid.appendChild(el("div", "dow", d)); });
+
+    var first = new Date(cal.selectedDate.getFullYear(), cal.selectedDate.getMonth(), 1);
+    var start = new Date(first.getTime());
+    start.setDate(first.getDate() - ((first.getDay() + 6) % 7));
+    var now = new Date();
+    for (var i = 0; i < 42; i++) {
+      (function () {
+        var day = new Date(start.getTime()); day.setDate(start.getDate() + i);
+        var key = isoDate(day);
+        var count = cal.month[key] ? cal.month[key].length : 0;
+        var cell = el("button", "day"
+          + (day.getMonth() !== cal.selectedDate.getMonth() ? " out" : "")
+          + (sameDay(day, now) ? " today" : "")
+          + (sameDay(day, cal.selectedDate) ? " selected" : ""));
+        cell.type = "button";
+        cell.title = day.toLocaleDateString();
+        cell.appendChild(el("span", "n", String(day.getDate())));
+        if (count) cell.appendChild(el("span", "c", count + " scheduled"));
+        cell.addEventListener("click", function () {
+          var changedMonth = day.getMonth() !== cal.selectedDate.getMonth();
+          cal.selectedDate = startOfDay(day);
+          if (changedMonth) calLoadMonth(); else calRender();
+        });
+        grid.appendChild(cell);
+      })();
+    }
+    host.appendChild(grid);
+  }
+
+  function calShiftMonth(delta) {
+    var d = new Date(cal.selectedDate.getFullYear(), cal.selectedDate.getMonth() + delta, 1);
+    cal.selectedDate = startOfDay(d);
+    calLoadMonth();
+  }
+
+  function calLoadRuns(id) {
+    return calGet("?id=" + encodeURIComponent(id) + "&action=history").then(function (payload) {
+      if (!payload || payload.taskId !== cal.selectedId) return;
+      cal.runs = payload.runs || [];
+      calRenderDetails();
+    });
+  }
+
+  /// One action on the selected task, then a re-read. The endpoint's answer is
+  /// shown rather than assumed: "already running" and "resume it first" are
+  /// things only the master knows.
+  function calAct(item, action, body) {
+    calError(null);
+    return calPost("?id=" + encodeURIComponent(item.id) + "&action=" + encodeURIComponent(action), body)
+      .then(function (payload) {
+        if (payload && payload.error) calError(payload.error);
+        if (action === "delete" && payload && payload.ok) { cal.selectedId = null; cal.runs = []; }
+        return calRefresh(false).then(function () { return payload; });
+      });
+  }
+
+  function calNotifyText(item) {
+    switch (item.notify) {
+      case "all": return "Every result";
+      case "failures": return "Failures only";
+      case "custom": return item.notifyCriteria || "Custom criteria";
+      default: return "Meaningful changes";
+    }
+  }
+
+  function calRenderDetails() {
+    var item = calSelected();
+    var pane = cal.rightEl;
+    pane.hidden = !item;
+    if (!item) return;
+    pane.textContent = "";
+
+    var head = el("div", "cal-head");
+    head.style.padding = "0 0 8px";
+    head.style.borderBottom = "0";
+    head.appendChild(el("span", "muted", "Task details"));
+    head.appendChild(el("div", "grow"));
+    var close = el("button", null, "Close");
+    close.addEventListener("click", function () { cal.selectedId = null; calRender(); });
+    head.appendChild(close);
+    pane.appendChild(head);
+
+    pane.appendChild(el("h3", null, item.title || "Scheduled task"));
+    pane.appendChild(el("div", "muted", "Runs in " + (item.conversationTitle || "no chat")));
+    if (item.conversationId) {
+      var open = el("button", null, "Open chat");
+      open.style.marginTop = "8px";
+      open.addEventListener("click", function () { closeCalendarDialog(); openConversation(item.conversationId); });
+      pane.appendChild(open);
+    }
+
+    pane.appendChild(el("div", "label", "Instructions"));
+    pane.appendChild(el("div", "text", item.instructions || ""));
+    pane.appendChild(el("div", "label", "Schedule"));
+    pane.appendChild(el("div", "muted", item.schedule || ""));
+    pane.appendChild(el("div", "text", calNextText(item)));
+
+    var btns = el("div", "btns");
+    function action(label, fn, opts) {
+      var b = el("button", (opts && opts.cls) || null, label);
+      if (opts && opts.disabled) b.disabled = true;
+      b.addEventListener("click", fn);
+      btns.appendChild(b);
+    }
+    var pending = item.status === "Pending", paused = item.status === "Paused";
+    action("Edit schedule", function () { calOpenEditor(item); });
+    action("Run now", function () { calAct(item, "run_now"); }, { disabled: item.running || !pending });
+    if (item.running) action("Stop run", function () { calAct(item, "stop_run"); });
+    action(paused ? "Resume" : "Pause", function () { calAct(item, paused ? "resume" : "pause"); }, { disabled: !(pending || paused) });
+    action("Skip next", function () { calAct(item, "skip_next"); }, { disabled: !pending || item.running });
+    action("Move next run", function () { calOpenMoveNext(item); }, { disabled: !pending || item.running });
+    action("Cancel schedule", function () {
+      askConfirm("Cancel schedule", "“" + item.title + "” will not run again. Its history stays.", "Cancel schedule", function () { calAct(item, "cancel"); });
+    }, { disabled: !(pending || paused) });
+    action("Delete", function () {
+      askConfirm("Delete schedule", "“" + item.title + "” and its run history will be removed.", "Delete", function () { calAct(item, "delete"); });
+    }, { cls: "danger" });
+    pane.appendChild(btns);
+
+    pane.appendChild(el("div", "label", "Notifications"));
+    pane.appendChild(el("div", "muted", calNotifyText(item)));
+    pane.appendChild(el("div", "label", "Stop condition"));
+    pane.appendChild(el("div", "muted", item.stopCondition || "No conditional stop"));
+
+    var baseline = el("details");
+    baseline.appendChild(el("summary", null, "Last observation"));
+    baseline.appendChild(el("div", "text", item.baseline || "No observation recorded yet."));
+    pane.appendChild(baseline);
+
+    pane.appendChild(el("div", "label", "Run history"));
+    if (!cal.runs.length) {
+      pane.appendChild(el("div", "muted", "No runs yet. Each execution will appear here with its result."));
+    }
+    cal.runs.forEach(function (run) {
+      var box = el("div", "run");
+      var top = el("div", "top");
+      var bad = run.outcome === "Failed" || run.outcome === "Needs input";
+      top.appendChild(el("span", "o" + (bad ? " bad" : ""), run.outcome));
+      top.appendChild(el("span", "muted", run.duration || ""));
+      box.appendChild(top);
+      var started = new Date(run.startedAt);
+      box.appendChild(el("div", "muted", isNaN(started.getTime()) ? "" : started.toLocaleString()));
+      box.appendChild(el("div", "sum", run.summary || ""));
+      if (run.sessionId) {
+        var openRun = el("button", "open", "Open run chat");
+        openRun.addEventListener("click", function () { closeCalendarDialog(); openConversation(run.sessionId); });
+        box.appendChild(openRun);
+      }
+      pane.appendChild(box);
+    });
+  }
+
+  // ---- Editor ----
+
+  function calOpenEditor(item) {
+    var host = cal.editorVeil;
+    host.textContent = "";
+    var form = el("div", "cal-editor");
+    host.appendChild(form);
+    host.hidden = false;
+
+    var head = el("div", "head");
+    head.appendChild(el("h2", null, item ? "Edit schedule" : "Schedule a task"));
+    var close = el("button", null, "Close");
+    close.addEventListener("click", function () { host.hidden = true; });
+    head.appendChild(close);
+    form.appendChild(head);
+
+    var err = el("div", "err");
+    err.hidden = true;
+    form.appendChild(err);
+
+    function field(label, control, hint) {
+      form.appendChild(el("label", null, label));
+      form.appendChild(control);
+      if (hint) form.appendChild(el("div", "hint", hint));
+      return control;
+    }
+    function select(options, value) {
+      var s = el("select");
+      options.forEach(function (o) { var opt = el("option", null, o[1]); opt.value = o[0]; s.appendChild(opt); });
+      s.value = value;
+      return s;
+    }
+
+    var title = field("Title", el("input")); title.placeholder = "A short name for this task"; title.value = item ? item.title || "" : "";
+    var instr = field("What should the assistant do?", el("textarea")); instr.value = item ? item.instructions || "" : "";
+
+    var chats = ((cal.meta && cal.meta.chats) || []).map(function (c) { return [c.id, c.title || "Chat"]; });
+    var defaultChat = item ? item.conversationId : ((chats[0] && chats[0][0]) || "");
+    var chatSel = field("Run in chat", select(chats, defaultChat),
+      "The task runs in this chat, with the same tools and context that chat has.");
+
+    var kind = field("Schedule", select([["once", "Once"], ["repeating", "Repeating"], ["check", "Periodic check"]], item ? item.kind : "once"));
+
+    var whenRow = el("div", "cols");
+    var dateCol = el("div"); dateCol.appendChild(el("label", null, "Start date"));
+    var date = el("input"); date.type = "date"; date.value = item ? item.dueDate || "" : isoDate(new Date()); dateCol.appendChild(date);
+    var timeCol = el("div"); timeCol.appendChild(el("label", null, "Time"));
+    var time = el("input"); time.type = "time"; time.step = 60; time.value = item ? item.dueTime || "09:00" : "09:00"; timeCol.appendChild(time);
+    whenRow.appendChild(dateCol); whenRow.appendChild(timeCol);
+    form.appendChild(whenRow);
+
+    var zones = ((cal.meta && cal.meta.timeZones) || []).map(function (z) { return [z, z]; });
+    var defaultZone = (cal.meta && cal.meta.defaultTimeZone) || (zones[0] && zones[0][0]) || "UTC";
+    if (!zones.length) zones = [[defaultZone, defaultZone]];
+    var tz = field("Timezone", select(zones, item ? item.timeZoneId || defaultZone : defaultZone));
+
+    var intervalBlock = el("div");
+    intervalBlock.appendChild(el("label", null, "Repeat every"));
+    var intervalRow = el("div", "cols");
+    var interval = el("input"); interval.type = "number"; interval.min = "1"; interval.max = "100000";
+    interval.value = item && item.interval ? item.interval : 1;
+    intervalRow.appendChild(interval);
+    var unit = select([["Minutely", "Minutes"], ["Hourly", "Hours"], ["Daily", "Days"], ["Weekly", "Weeks"], ["Monthly", "Months"]], item && item.recurrence ? item.recurrence : "Daily");
+    intervalRow.appendChild(unit);
+    intervalBlock.appendChild(intervalRow);
+    var checkHint = el("div", "hint", "Minutes between checks. The first check runs after one interval.");
+    intervalBlock.appendChild(checkHint);
+    var weekdaysWrap = el("label", "check");
+    var weekdays = el("input"); weekdays.type = "checkbox"; weekdays.checked = !!(item && item.weekdaysOnly);
+    weekdaysWrap.appendChild(weekdays); weekdaysWrap.appendChild(document.createTextNode("Weekdays only"));
+    intervalBlock.appendChild(weekdaysWrap);
+    form.appendChild(intervalBlock);
+
+    var endMode = field("End schedule", select([["never", "Never"], ["count", "After runs"], ["date", "On date"]], item ? item.endMode || "never" : "never"));
+    var endCount = el("input"); endCount.type = "number"; endCount.min = "1"; endCount.value = item && item.endCount ? item.endCount : 10; form.appendChild(endCount);
+    var endDate = el("input"); endDate.type = "date"; endDate.value = item && item.endDate ? item.endDate : ""; form.appendChild(endDate);
+    var stop = el("input"); stop.placeholder = "Or stop when… (optional condition)"; stop.value = item ? item.stopCondition || "" : ""; form.appendChild(stop);
+
+    var notify = field("Notify me", select([["changes", "Meaningful changes"], ["all", "Every result"], ["failures", "Failures only"], ["custom", "Custom criteria"]], item ? item.notify || "changes" : "changes"));
+    var criteria = el("input"); criteria.placeholder = "What changes should trigger an alert?"; criteria.value = item ? item.notifyCriteria || "" : ""; form.appendChild(criteria);
+    var missed = field("If a run is missed", select([["run_once", "Run once on return"], ["skip", "Skip missed runs"]], item ? item.missed || "run_once" : "run_once"));
+
+    var baselineBlock = el("details");
+    baselineBlock.appendChild(el("summary", null, "Current observation / baseline"));
+    var baseline = el("textarea"); baseline.value = item ? item.baseline || "" : ""; baselineBlock.appendChild(baseline);
+    form.appendChild(baselineBlock);
+
+    var preview = el("div", "preview", "");
+    form.appendChild(preview);
+
+    var row = el("div", "row");
+    var cancel = el("button", null, "Cancel");
+    cancel.addEventListener("click", function () { host.hidden = true; });
+    row.appendChild(cancel);
+    var save = el("button", "primary", "Save schedule");
+    row.appendChild(save);
+    form.appendChild(row);
+
+    function draft() {
+      var k = kind.value;
+      return {
+        title: title.value, instructions: instr.value, kind: k, conversationId: chatSel.value,
+        dueDate: date.value, dueTime: time.value, timeZoneId: tz.value,
+        recurrence: k === "repeating" ? unit.value : null,
+        interval: parseInt(interval.value, 10) || 1,
+        weekdaysOnly: weekdays.checked,
+        endMode: endMode.value, endCount: parseInt(endCount.value, 10) || 1, endDate: endDate.value || null,
+        stopCondition: stop.value, notify: notify.value, notifyCriteria: criteria.value, missed: missed.value,
+        baseline: baseline.value
+      };
+    }
+
+    function syncVisibility() {
+      var k = kind.value;
+      whenRow.hidden = k === "check";
+      intervalBlock.hidden = k === "once";
+      unit.hidden = k !== "repeating";
+      checkHint.hidden = k !== "check";
+      weekdaysWrap.hidden = !(k === "repeating" && unit.value === "Daily");
+      endCount.hidden = endMode.value !== "count";
+      endDate.hidden = endMode.value !== "date";
+      criteria.hidden = notify.value !== "custom";
+      baselineBlock.hidden = k !== "check";
+    }
+
+    var previewTimer = null;
+    function schedulePreview() {
+      if (previewTimer) clearTimeout(previewTimer);
+      previewTimer = setTimeout(function () {
+        calPost("?action=preview" + (item ? "&id=" + encodeURIComponent(item.id) : ""), draft()).then(function (p) {
+          if (!p) return;
+          if (p.ok) {
+            preview.className = "preview";
+            preview.textContent = p.summary + (p.nextRuns && p.nextRuns.length ? "\nNext runs: " + p.nextRuns.join(" · ") : "") + (p.note ? "\n" + p.note : "");
+          } else {
+            preview.className = "preview bad";
+            preview.textContent = p.error || "This schedule cannot run.";
+          }
+        });
+      }, 250);
+    }
+
+    [title, instr, chatSel, kind, date, time, tz, interval, unit, weekdays, endMode, endCount, endDate, stop, notify, criteria, missed, baseline].forEach(function (c) {
+      c.addEventListener("input", function () { syncVisibility(); schedulePreview(); });
+      c.addEventListener("change", function () { syncVisibility(); schedulePreview(); });
+    });
+    syncVisibility();
+    schedulePreview();
+    setTimeout(function () { title.focus(); }, 0);
+
+    save.addEventListener("click", function () {
+      err.hidden = true;
+      save.disabled = true;
+      var query = item ? "?id=" + encodeURIComponent(item.id) + "&action=update" : "?action=create";
+      calPost(query, draft()).then(function (p) {
+        save.disabled = false;
+        if (!p || !p.ok) {
+          err.textContent = (p && p.error) || "The schedule could not be saved.";
+          err.hidden = false;
+          return;
+        }
+        host.hidden = true;
+        if (p.item) cal.selectedId = p.item.id;
+        calRefresh(false);
+      });
+    });
+  }
+
+  // ---- Move the next run ----
+
+  function calOpenMoveNext(item) {
+    var host = cal.nextVeil;
+    host.textContent = "";
+    var form = el("div", "cal-editor narrow");
+    host.appendChild(form);
+    host.hidden = false;
+
+    form.appendChild(el("h2", null, "Move the next run"));
+    form.appendChild(el("div", "hint", "Only the next run changes. Uses the schedule’s timezone (" + (item.timeZoneId || "") + ")."));
+
+    var next = item.nextRunAt ? new Date(item.nextRunAt) : new Date();
+    var cols = el("div", "cols");
+    var date = el("input"); date.type = "date"; date.value = isoDate(next); cols.appendChild(date);
+    var time = el("input"); time.type = "time"; time.step = 60;
+    time.value = (next.getHours() < 10 ? "0" : "") + next.getHours() + ":" + (next.getMinutes() < 10 ? "0" : "") + next.getMinutes();
+    cols.appendChild(time);
+    form.appendChild(cols);
+
+    var err = el("div", "err"); err.hidden = true; form.appendChild(err);
+
+    var row = el("div", "row");
+    var cancel = el("button", null, "Cancel"); cancel.addEventListener("click", function () { host.hidden = true; }); row.appendChild(cancel);
+    var save = el("button", "primary", "Save");
+    save.addEventListener("click", function () {
+      save.disabled = true;
+      calPost("?id=" + encodeURIComponent(item.id) + "&action=move_next", { date: date.value, time: time.value }).then(function (p) {
+        save.disabled = false;
+        if (!p || !p.ok) { err.textContent = (p && p.error) || "That did not work."; err.hidden = false; return; }
+        host.hidden = true;
+        calRefresh(false);
+      });
+    });
+    row.appendChild(save);
+    form.appendChild(row);
   }
 
   // ---------- Transport ----------

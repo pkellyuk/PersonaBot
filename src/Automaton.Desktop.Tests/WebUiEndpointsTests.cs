@@ -319,6 +319,23 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Socket_RoutesOpeningAStoredConversationToTheMaster()
+    {
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        // A search hit or a calendar task names a chat by its state id, which
+        // is not a tree key, so it travels as its own message.
+        await SendTextAsync(socket, """{"type":"openConversation","key":"state-thread-1"}""");
+
+        await WaitUntilAsync(() => _bridge.Opened.Count == 1);
+        Assert.Equal("state-thread-1", _bridge.Opened.Single());
+        Assert.Empty(_bridge.Selected);
+    }
+
+    [Fact]
     public async Task Socket_ServesTheTreeOnRequest()
     {
         var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
@@ -964,6 +981,14 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
         public Task SelectNodeAsync(string key)
         {
             Selected.Add(key);
+            return Task.CompletedTask;
+        }
+
+        public List<string> Opened { get; } = [];
+
+        public Task OpenConversationAsync(string stateId)
+        {
+            Opened.Add(stateId);
             return Task.CompletedTask;
         }
 

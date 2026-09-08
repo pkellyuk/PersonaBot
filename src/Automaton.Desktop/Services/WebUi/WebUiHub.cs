@@ -200,6 +200,12 @@ public sealed class WebUiHub : IAsyncDisposable
                 await _bridge.SelectNodeAsync(key ?? string.Empty);
                 break;
 
+            case "openConversation":
+                // From a search hit or a calendar task: "key" is a persistence
+                // state id, not a tree selection key.
+                await _bridge.OpenConversationAsync(key ?? string.Empty);
+                break;
+
             case "selectModel":
                 await _bridge.SelectModelAsync(key ?? string.Empty);
                 break;

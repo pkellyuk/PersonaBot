@@ -99,6 +99,12 @@ public partial class App : Application
             
             desktop.MainWindow = mainWindow;
 
+            // Whatever Model Studio has been ticked to autostart. Deliberately not awaited:
+            // it opens the Models section, which scans the model root, and then waits on a
+            // model server that can take a minute to load. The window is up by now and must
+            // not wait for either. It returns immediately when nothing is ticked.
+            _ = mainViewModel.AutoStartModelServersAsync();
+
             // The computer-use viewer opens itself the moment the model takes control,
             // so the operator sees what is happening on their machine without having to
             // know a window exists. Resolved lazily so it always owns the live main

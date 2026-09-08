@@ -115,6 +115,14 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string embeddingPort = string.Empty;
     [ObservableProperty] private string embeddingDimension = string.Empty;
 
+    /// <summary>
+    /// Which servers start with the desktop. Off by default: loading a large model is not
+    /// something to begin doing uninvited on a machine that never asked for it.
+    /// </summary>
+    [ObservableProperty] private bool autoStartInference;
+    [ObservableProperty] private bool autoStartVoice;
+    [ObservableProperty] private bool autoStartEmbedding;
+
     public ModelLaunchViewModel(
         ModelStudioConfigService configService,
         ModelStudioConfig config,
@@ -180,6 +188,9 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         embeddingModel = _config.EmbeddingModel;
         embeddingPort = _config.EmbeddingPort.ToString();
         embeddingDimension = _config.EmbeddingDimension.ToString();
+        autoStartInference = _config.AutoStartInference;
+        autoStartVoice = _config.AutoStartVoice;
+        autoStartEmbedding = _config.AutoStartEmbedding;
 
         OnPropertyChanged(string.Empty);
     }
@@ -730,6 +741,113 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         VoiceStatusText = "Voice services idle";
     }
 
+
+    // ---------------------------------------------------------------- autostart
+
+    /// <summary>
+    /// Starts whichever servers are ticked for autostart, in the background.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Called once when the desktop comes up, and only when something is actually ticked -
+    /// building this view model scans the whole model root, which is real work to do for a
+    /// section the user may never open, so an unticked configuration must not pay for it.
+    /// </para>
+    /// <para>
+    /// Each server is started independently and a failure in one does not stop the others:
+    /// the reason lands in the Model Studio log and the relevant status line, where it is
+    /// visible when someone next looks, rather than blocking startup over a model path that
+    /// has moved.
+    /// </para>
+    /// </remarks>
+    public async Task AutoStartAsync()
+    {
+        AutomatonDebug.LogInfo($"ModelLaunchViewModel.AutoStartAsync: Entry - inference={AutoStartInference}, voice={AutoStartVoice}, embedding={AutoStartEmbedding}");
+
+        if (!AutoStartInference && !AutoStartVoice && !AutoStartEmbedding)
+        {
+            AutomatonDebug.LogInfo("ModelLaunchViewModel.AutoStartAsync: Exit - nothing is set to autostart");
+            return;
+        }
+
+        if (AutoStartInference)
+        {
+            try
+            {
+                // The model list has to be loaded first: the Infer tick lives on a row, and
+                // without a scan there are no rows to carry it.
+                if (Models.Count == 0)
+                {
+                    Log("Autostart: scanning for models...");
+                    await LoadModelsAsync().ConfigureAwait(true);
+                }
+
+                if (Models.Any(m => m.IsInference))
+                {
+                    Log("Autostart: starting the inference server.");
+                    StartServer();
+                }
+                else
+                {
+                    Log("Autostart: no model is ticked Infer, so there is nothing to start. Tick one, or untick autostart.");
+                }
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"ModelLaunchViewModel.AutoStartAsync: inference server: {ex.Message}");
+                Log($"Autostart: the inference server failed to start: {ex.Message}");
+            }
+        }
+
+        if (AutoStartVoice)
+        {
+            try
+            {
+                Log("Autostart: starting the voice services.");
+                StartVoiceServices();
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"ModelLaunchViewModel.AutoStartAsync: voice services: {ex.Message}");
+                Log($"Autostart: the voice services failed to start: {ex.Message}");
+            }
+        }
+
+        if (AutoStartEmbedding)
+        {
+            try
+            {
+                Log("Autostart: starting the embedding server.");
+                StartEmbeddingServer();
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"ModelLaunchViewModel.AutoStartAsync: embedding server: {ex.Message}");
+                Log($"Autostart: the embedding server failed to start: {ex.Message}");
+            }
+        }
+
+        AutomatonDebug.LogInfo("ModelLaunchViewModel.AutoStartAsync: Exit");
+    }
+
+    // A tick is a decision, so it is written when it is made rather than waiting for
+    // something else to call SaveSettings. ShowConfig assigns the backing fields directly,
+    // so loading the config does not come back through here and rewrite the file.
+    partial void OnAutoStartInferenceChanged(bool value) => SaveAutoStart(nameof(AutoStartInference), value);
+
+    partial void OnAutoStartVoiceChanged(bool value) => SaveAutoStart(nameof(AutoStartVoice), value);
+
+    partial void OnAutoStartEmbeddingChanged(bool value) => SaveAutoStart(nameof(AutoStartEmbedding), value);
+
+    private void SaveAutoStart(string which, bool value)
+    {
+        AutomatonDebug.LogInfo($"ModelLaunchViewModel.SaveAutoStart: {which}={value}");
+        _config.AutoStartInference = AutoStartInference;
+        _config.AutoStartVoice = AutoStartVoice;
+        _config.AutoStartEmbedding = AutoStartEmbedding;
+        _configService.Save(_config);
+    }
+
     // ---------------------------------------------------------- semantic search
 
     /// <summary>
@@ -906,6 +1024,10 @@ public sealed partial class ModelLaunchViewModel : ObservableObject, IDisposable
         EmbeddingPort = _config.EmbeddingPort.ToString();
         _config.EmbeddingDimension = ParsePositiveInt(EmbeddingDimension, 1024);
         EmbeddingDimension = _config.EmbeddingDimension.ToString();
+
+        _config.AutoStartInference = AutoStartInference;
+        _config.AutoStartVoice = AutoStartVoice;
+        _config.AutoStartEmbedding = AutoStartEmbedding;
 
         _configService.Save(_config);
     }

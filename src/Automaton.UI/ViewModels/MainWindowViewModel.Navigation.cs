@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using Automaton.AI.Interfaces;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
+using Automaton.Core.ModelStudio;
 using Automaton.Core.Services;
 using Automaton.UI.Models;
 using Automaton.UI.Services;
@@ -788,6 +789,64 @@ public partial class MainWindowViewModel
             ModelStudioViewModel.Images.LoadAsync().FireAndForget();
         }
 
+
+        /// <summary>
+        /// Starts the model servers ticked for autostart in Model Studio.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The flags are read straight from the Model Studio config file first, which is a
+        /// small JSON read, and this returns immediately when nothing is ticked. That check
+        /// exists because the alternative - building the Models section to ask it - scans the
+        /// whole model root, and a startup that has been asked to autostart nothing must not
+        /// pay for a recursive walk of a drive holding tens of gigabytes of GGUF files.
+        /// </para>
+        /// <para>
+        /// Everything here runs on the UI thread because it touches the section's observable
+        /// collections, but it is awaited by nobody: the window is already up, and a model
+        /// server takes long enough to load that blocking on it would be visible.
+        /// </para>
+        /// </remarks>
+        public async Task AutoStartModelServersAsync()
+        {
+            AutomatonDebug.LogInfo("MainWindowViewModel.AutoStartModelServersAsync: Entry");
+
+            try
+            {
+                var configPath = _settingsService?.LoadSettings().ModelConfigPath;
+                var config = new ModelStudioConfigService(configPath).Load();
+
+                if (!config.AutoStartInference && !config.AutoStartVoice && !config.AutoStartEmbedding)
+                {
+                    AutomatonDebug.LogInfo("MainWindowViewModel.AutoStartModelServersAsync: Exit - nothing is set to autostart");
+                    return;
+                }
+
+                AutomatonDebug.LogInfo($"MainWindowViewModel.AutoStartModelServersAsync: inference={config.AutoStartInference}, voice={config.AutoStartVoice}, embedding={config.AutoStartEmbedding}; opening the Models section");
+
+                await Dispatcher.UIThread.InvokeAsync(async () =>
+                {
+                    InitializeModelStudio();
+
+                    var launch = ModelStudioViewModel?.Launch;
+                    if (launch == null)
+                    {
+                        AutomatonDebug.LogWarning("MainWindowViewModel.AutoStartModelServersAsync: the Models section did not build; nothing started");
+                        return;
+                    }
+
+                    await launch.AutoStartAsync();
+                });
+
+                AutomatonDebug.LogInfo("MainWindowViewModel.AutoStartModelServersAsync: Exit");
+            }
+            catch (Exception ex)
+            {
+                // Autostart is a convenience. A failure here must never stop the application
+                // from finishing its startup.
+                AutomatonDebug.LogError($"MainWindowViewModel.AutoStartModelServersAsync: Exit - {ex.GetType().Name}: {ex.Message}");
+            }
+        }
         private void OnInboxUnreadCountChanged(int count)
         {
             Dispatcher.UIThread.Post(() =>

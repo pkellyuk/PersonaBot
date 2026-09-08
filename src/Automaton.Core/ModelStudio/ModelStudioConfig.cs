@@ -175,6 +175,25 @@ public sealed class ModelStudioConfig
     [JsonPropertyName("embedding_dimension")]
     public int EmbeddingDimension { get; set; } = 1024;
 
+    // ---- autostart ----
+    //
+    // Which servers Automaton starts for itself when the desktop comes up, rather than
+    // waiting for someone to open Model Studio and press a button. All default to off: a
+    // machine that has never been told to autostart anything should behave as it always did,
+    // and loading a large model is not something to begin doing uninvited.
+
+    /// <summary>Start the main llama-server, on the model ticked Infer, at startup.</summary>
+    [JsonPropertyName("autostart_inference")]
+    public bool AutoStartInference { get; set; }
+
+    /// <summary>Start Whisper and the Director model at startup.</summary>
+    [JsonPropertyName("autostart_voice")]
+    public bool AutoStartVoice { get; set; }
+
+    /// <summary>Start the embedding server that backs semantic search at startup.</summary>
+    [JsonPropertyName("autostart_embedding")]
+    public bool AutoStartEmbedding { get; set; }
+
     // ---- stable-diffusion.cpp (the Images tab) ----
     //
     // Kept in this file, and so in the same config.json, because the Images tab is part
@@ -256,6 +275,9 @@ public sealed class ModelStudioConfig
         EmbeddingModel = other.EmbeddingModel;
         EmbeddingPort = other.EmbeddingPort;
         EmbeddingDimension = other.EmbeddingDimension;
+        AutoStartInference = other.AutoStartInference;
+        AutoStartVoice = other.AutoStartVoice;
+        AutoStartEmbedding = other.AutoStartEmbedding;
         SdCli = other.SdCli;
         SdModelRoot = other.SdModelRoot;
         SdOutputDir = other.SdOutputDir;

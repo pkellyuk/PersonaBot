@@ -127,6 +127,9 @@
                                 <Button Content="Start server" Command="{Binding StartServerCommand}"/>
                                 <Button Content="Stop server" Command="{Binding StopServerCommand}"/>
                                 <Button Content="Open folder" Command="{Binding OpenModelFolderCommand}"/>
+                                <CheckBox Content="Auto start" IsChecked="{Binding AutoStartInference}"
+                                          VerticalAlignment="Center"
+                                          ToolTip.Tip="Start the model ticked Infer when Automaton launches."/>
                                 <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center"
                                            Foreground="{StaticResource TextDimBrush}"/>
                             </StackPanel>
@@ -284,6 +287,9 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
                                     <Button Content="Start voice" Command="{Binding StartVoiceServicesCommand}"/>
                                     <Button Content="Stop voice" Command="{Binding StopVoiceServicesCommand}"/>
+                                    <CheckBox Content="Auto start" IsChecked="{Binding AutoStartVoice}"
+                                              VerticalAlignment="Center"
+                                              ToolTip.Tip="Start Whisper and the Director when Automaton launches."/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding VoiceStatusText}" FontSize="11"
                                            Foreground="{StaticResource TextDimBrush}"/>
@@ -319,6 +325,9 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
                                     <Button Content="Start embedding" Command="{Binding StartEmbeddingServerCommand}"/>
                                     <Button Content="Stop embedding" Command="{Binding StopEmbeddingServerCommand}"/>
+                                    <CheckBox Content="Auto start" IsChecked="{Binding AutoStartEmbedding}"
+                                              VerticalAlignment="Center"
+                                              ToolTip.Tip="Start the embedding server when Automaton launches."/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding EmbeddingStatusText}" FontSize="11"
                                            Foreground="{StaticResource TextDimBrush}"/>

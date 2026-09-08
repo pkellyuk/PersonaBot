@@ -195,6 +195,7 @@ public class ConversationPersistenceService
                     }
 
                     PruneNormalizedMessagesToState(db, state);
+                    RecordFullTranscript(db, state);
                 }
                 else
                 {
@@ -229,6 +230,7 @@ public class ConversationPersistenceService
                     }
 
                     PruneNormalizedMessagesToState(db, state);
+                    RecordFullTranscript(db, state);
                 }
 
                 OnStateSaved?.Invoke(state);
@@ -274,6 +276,44 @@ public class ConversationPersistenceService
         }
 
         PruneNormalizedMessagesToState(db, state);
+        RecordFullTranscript(db, state);
+    }
+
+    /// <summary>
+    /// Keeps the full transcript beside the live one. The live table is the model's context
+    /// and loses whatever compaction dropped on the next save; this call writes the same
+    /// messages into the append-only full table and records any compaction summary the state
+    /// carries, so nothing is lost and the compressed view sits beside the raw one. A failure
+    /// here is logged and never fails the save - the live save already succeeded.
+    /// </summary>
+    private void RecordFullTranscript(ConfigDatabase db, ConversationState state)
+    {
+        AutomatonDebug.Log($"ConversationPersistenceService.RecordFullTranscript: Entry - stateId={_stateId}, messages={state?.Messages?.Count ?? 0}");
+        if (db == null || state?.Messages == null || state.Messages.Count == 0)
+        {
+            AutomatonDebug.Log("ConversationPersistenceService.RecordFullTranscript: Exit - nothing to record");
+            return;
+        }
+
+        try
+        {
+            var summaries = state.Messages
+                .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
+                .Select(message => CompressionSupport.ExtractSummary(message.Content))
+                .Where(summary => summary != null)
+                .Select(summary => summary!)
+                .ToList();
+
+            // One transaction: the full table stores the system prompt without its summary, so
+            // a summary recorded in a second transaction could be lost between the two.
+            var (inserted, recorded) = db.RecordFullTranscript(_stateId, ConvertMessagesToDictionaries(state.Messages), summaries);
+
+            AutomatonDebug.Log($"ConversationPersistenceService.RecordFullTranscript: Exit - stateId={_stateId}, newMessages={inserted}, newSummaries={recorded}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ConversationPersistenceService.RecordFullTranscript: Failed for stateId={_stateId} - {ex.Message}");
+        }
     }
 
     private void PruneNormalizedMessagesToState(ConfigDatabase db, ConversationState state)
@@ -719,6 +759,18 @@ public class ConversationPersistenceService
 
                 ConfigDatabase.ExecuteOnConnection(connection, transaction,
                     "UPDATE ConversationMessages SET StateId = @ArchiveId WHERE StateId = @OriginalId",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@ArchiveId", archiveId),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
+
+                // The full transcript and its summaries move with the conversation, for the
+                // same reason and under the same foreign key.
+                ConfigDatabase.ExecuteOnConnection(connection, transaction,
+                    "UPDATE ConversationMessagesFull SET StateId = @ArchiveId WHERE StateId = @OriginalId",
+                    new Microsoft.Data.Sqlite.SqliteParameter("@ArchiveId", archiveId),
+                    new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
+
+                ConfigDatabase.ExecuteOnConnection(connection, transaction,
+                    "UPDATE ConversationSummaries SET StateId = @ArchiveId WHERE StateId = @OriginalId",
                     new Microsoft.Data.Sqlite.SqliteParameter("@ArchiveId", archiveId),
                     new Microsoft.Data.Sqlite.SqliteParameter("@OriginalId", _stateId));
 

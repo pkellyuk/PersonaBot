@@ -116,7 +116,8 @@ public sealed class VectorIndex
                     ChunkIndex     INTEGER NOT NULL,
                     CharStart      INTEGER NOT NULL,
                     Text           TEXT NOT NULL,
-                    Embedding      BLOB NOT NULL
+                    Embedding      BLOB NOT NULL,
+                    Origin         TEXT NOT NULL DEFAULT 'raw'
                 );
                 CREATE INDEX IF NOT EXISTS IX_Chunks_g{generation}_State ON {table}(Source, StateId);
                 CREATE INDEX IF NOT EXISTS IX_Chunks_g{generation}_Project ON {table}(ProjectId);");
@@ -263,9 +264,9 @@ public sealed class VectorIndex
                 var chunk = chunks[i];
                 tx.Execute($@"
                     INSERT INTO {table}
-                        (ChunkId, Source, StateId, ConversationId, ProjectId, Role, MessageId, MessageIndex, ChunkIndex, CharStart, Text, Embedding)
+                        (ChunkId, Source, StateId, ConversationId, ProjectId, Role, MessageId, MessageIndex, ChunkIndex, CharStart, Text, Embedding, Origin)
                     VALUES
-                        (@ChunkId, @Source, @StateId, @ConversationId, @ProjectId, @Role, @MessageId, @MessageIndex, @ChunkIndex, @CharStart, @Text, @Embedding)",
+                        (@ChunkId, @Source, @StateId, @ConversationId, @ProjectId, @Role, @MessageId, @MessageIndex, @ChunkIndex, @CharStart, @Text, @Embedding, @Origin)",
                     new SqliteParameter("@ChunkId", chunk.ChunkId),
                     new SqliteParameter("@Source", chunk.Source),
                     new SqliteParameter("@StateId", chunk.StateId),
@@ -277,7 +278,8 @@ public sealed class VectorIndex
                     new SqliteParameter("@ChunkIndex", chunk.ChunkIndex),
                     new SqliteParameter("@CharStart", chunk.CharStart),
                     new SqliteParameter("@Text", chunk.Text),
-                    new SqliteParameter("@Embedding", ToBlob(vectors[i])));
+                    new SqliteParameter("@Embedding", ToBlob(vectors[i])),
+                    new SqliteParameter("@Origin", SearchOrigins.Normalize(chunk.Origin)));
             }
 
             WriteProgress(tx, source, stateId, generation, contentFingerprint, fingerprint, chunks.Count, now);

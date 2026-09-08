@@ -15,7 +15,8 @@ public readonly record struct ChunkNeighbour(
     string? MessageId,
     int MessageIndex,
     string Text,
-    double Distance);
+    double Distance,
+    string Origin);
 
 /// <summary>Finds the chunks nearest a query vector.</summary>
 /// <remarks>
@@ -85,7 +86,7 @@ public sealed class ManagedVectorScan : INearestNeighbours
         var table = VectorIndex.ChunkTable(generation);
         var parameters = new List<SqliteParameter>();
         var sql = $@"
-            SELECT ChunkId, Source, StateId, ConversationId, ProjectId, Role, MessageId, MessageIndex, Text, Embedding
+            SELECT ChunkId, Source, StateId, ConversationId, ProjectId, Role, MessageId, MessageIndex, Text, Embedding, Origin
             FROM {table}
             WHERE 1 = 1";
 
@@ -178,6 +179,7 @@ public sealed class ManagedVectorScan : INearestNeighbours
             row["MessageId"] as string,
             row["MessageIndex"] == null ? -1 : Convert.ToInt32(row["MessageIndex"]),
             row["Text"] as string ?? string.Empty,
-            1.0 - dot);
+            1.0 - dot,
+            SearchOrigins.Normalize(row.TryGetValue("Origin", out var origin) ? origin as string : null));
     }
 }

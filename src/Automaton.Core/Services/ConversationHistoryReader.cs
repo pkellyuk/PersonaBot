@@ -124,7 +124,8 @@ public static class ConversationHistoryReader
                     s.ProjectId,
                     s.UpdatedAt,
                     p.Name AS ProjectName,
-                    (SELECT COUNT(*) FROM ConversationMessages m WHERE m.StateId = s.Id) AS MessageCount
+                    MAX((SELECT COUNT(*) FROM ConversationMessages m WHERE m.StateId = s.Id),
+                        (SELECT COUNT(*) FROM ConversationMessagesFull f WHERE f.StateId = s.Id)) AS MessageCount
                 FROM ConversationState s
                 LEFT JOIN Projects p ON p.Id = s.ProjectId
                 WHERE s.SessionId IN ({placeholders})",
@@ -302,8 +303,11 @@ public static class ConversationHistoryReader
             IsArchived = IsArchivedStateId(candidate.StateId)
         };
 
+        // The full transcript, not the model's context: every message ever saved, then every
+        // compaction summary, in the order the index counts positions in. A message compaction
+        // dropped is therefore still readable here, beside the summary that replaced it.
         var db = ConfigDatabase.Instance;
-        var rows = db.LoadConversationMessages(candidate.StateId);
+        var rows = db.LoadFullTranscript(candidate.StateId);
 
         if (rows.Count > 0)
         {
@@ -315,10 +319,12 @@ public static class ConversationHistoryReader
                     Index = index++,
                     MessageId = row.TryGetValue("MessageId", out var messageId) ? messageId as string ?? string.Empty : string.Empty,
                     Role = row["Role"] as string ?? string.Empty,
-                    Content = row["Content"] as string ?? string.Empty
+                    Content = row["Content"] as string ?? string.Empty,
+                    Origin = Search.SearchOrigins.Normalize(row.TryGetValue("Origin", out var origin) ? origin as string : null)
                 });
             }
 
+            AutomatonDebug.Log($"ConversationHistoryReader.BuildTranscript: stateId='{candidate.StateId}' - {transcript.Messages.Count} row(s), {transcript.Messages.Count(m => m.IsCompressed)} compressed");
             return transcript;
         }
 
@@ -543,6 +549,15 @@ public class ConversationTranscriptMessage
     public string Role { get; set; } = string.Empty;
 
     public string Content { get; set; } = string.Empty;
+
+    /// <summary>
+    /// <see cref="Search.SearchOrigins.Raw"/> for a message as sent,
+    /// <see cref="Search.SearchOrigins.Compressed"/> for a summary compaction wrote.
+    /// </summary>
+    public string Origin { get; set; } = Search.SearchOrigins.Raw;
+
+    /// <summary>True when this entry is a compaction summary rather than a message.</summary>
+    public bool IsCompressed => string.Equals(Origin, Search.SearchOrigins.Compressed, StringComparison.Ordinal);
 }
 
 /// <summary>

@@ -489,14 +489,76 @@ public static class CompressionSupport
             : content;
     }
 
+    /// <summary>
+    /// The message content with any compaction summary removed: the system prompt as it was
+    /// before compaction merged a summary into it, or the content unchanged when it carries no
+    /// summary. This is what the full-transcript store keeps for a summary-hosting message, so
+    /// that store never holds anything the compressor wrote.
+    /// </summary>
+    public static string StripSummary(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return content ?? string.Empty;
+        }
+
+        var index = FindFirstSummaryIndex(content);
+        if (index < 0)
+        {
+            return content;
+        }
+
+        var stripped = content[..index].TrimEnd();
+        AutomatonDebug.Log($"CompressionSupport.StripSummary: removed a summary of {content.Length - index} characters, {stripped.Length} characters of original content remain");
+        return stripped;
+    }
+
+    /// <summary>
+    /// The compaction summary carried by a message, or null when the message carries none. The
+    /// summary starts at its header and runs to the end of the content, which is how
+    /// <see cref="MergeSummary"/> lays it out.
+    /// </summary>
+    public static string? ExtractSummary(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return null;
+        }
+
+        var index = FindFirstSummaryIndex(content);
+        if (index < 0)
+        {
+            return null;
+        }
+
+        var summary = content[index..].Trim();
+        if (summary.Length == 0)
+        {
+            return null;
+        }
+
+        AutomatonDebug.Log($"CompressionSupport.ExtractSummary: found a summary of {summary.Length} characters at offset {index}");
+        return summary;
+    }
+
+    /// <summary>
+    /// Where the first summary starts, or -1. A summary is merged after a blank line, and the
+    /// blank line is whatever the platform that compacted wrote - a conversation compacted on
+    /// the Android or Linux side and synced here separates with a bare newline - so both forms
+    /// are recognised rather than only this platform's.
+    /// </summary>
     private static int FindFirstSummaryIndex(string content)
     {
         var bestIndex = -1;
         foreach (var header in SummaryHeaders)
         {
-            var leadingIndex = content.StartsWith(header, StringComparison.Ordinal)
-                ? 0
-                : content.IndexOf($"{Environment.NewLine}{Environment.NewLine}{header}", StringComparison.Ordinal);
+            var leadingIndex = content.StartsWith(header, StringComparison.Ordinal) ? 0 : -1;
+            if (leadingIndex < 0)
+            {
+                leadingIndex = EarliestIndex(
+                    content.IndexOf($"\r\n\r\n{header}", StringComparison.Ordinal),
+                    content.IndexOf($"\n\n{header}", StringComparison.Ordinal));
+            }
 
             if (leadingIndex < 0)
             {
@@ -510,6 +572,21 @@ public static class CompressionSupport
         }
 
         return bestIndex;
+    }
+
+    private static int EarliestIndex(int first, int second)
+    {
+        if (first < 0)
+        {
+            return second;
+        }
+
+        if (second < 0)
+        {
+            return first;
+        }
+
+        return Math.Min(first, second);
     }
 
     private static int EstimateSerializedTokens(object? value)

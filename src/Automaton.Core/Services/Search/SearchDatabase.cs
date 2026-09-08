@@ -171,11 +171,16 @@ public sealed class SearchDatabase : IDisposable
     private static void CreateTables(SqliteConnection connection)
     {
         AutomatonDebug.Log("SearchDatabase.CreateTables: Entry");
+        UpgradeFtsTablesIfNeeded(connection);
         using var command = connection.CreateCommand();
 
         // FTS5 keeps its own shadow tables; no explicit indexes on the virtual tables.
         // StateId is the source row's key (ConversationState.Id / DreamConversationState.Id);
         // ConversationId is the SessionId the rest of the app has always keyed hits by.
+        // MessageId and MessageIndex locate the row in the transcript the dialog opens, and
+        // Origin says whether the text is a message as sent ('raw') or a compaction summary
+        // ('compressed'). All three are UNINDEXED: a search for the word "raw" must not match
+        // every row in the index.
         command.CommandText = @"
             CREATE VIRTUAL TABLE IF NOT EXISTS ConversationSearch USING fts5(
                 StateId UNINDEXED,
@@ -186,6 +191,9 @@ public sealed class SearchDatabase : IDisposable
                 Role,
                 Content,
                 Timestamp,
+                MessageId UNINDEXED,
+                MessageIndex UNINDEXED,
+                Origin UNINDEXED,
                 tokenize='porter unicode61'
             );
 
@@ -198,6 +206,9 @@ public sealed class SearchDatabase : IDisposable
                 Role,
                 Content,
                 Timestamp,
+                MessageId UNINDEXED,
+                MessageIndex UNINDEXED,
+                Origin UNINDEXED,
                 tokenize='porter unicode61'
             );
 
@@ -247,6 +258,65 @@ public sealed class SearchDatabase : IDisposable
 
         command.ExecuteNonQuery();
         AutomatonDebug.Log("SearchDatabase.CreateTables: Exit");
+    }
+
+    /// <summary>
+    /// A virtual table cannot gain a column, so an index built before <c>Origin</c> existed is
+    /// dropped and its progress rows cleared; the first reconciliation then rebuilds it row by
+    /// row, exactly as it would after the file was deleted. Vector progress is cleared with it,
+    /// because chunk positions are counted over a transcript that now includes summaries.
+    /// </summary>
+    private static void UpgradeFtsTablesIfNeeded(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("SearchDatabase.UpgradeFtsTablesIfNeeded: Entry");
+        if (connection == null)
+        {
+            AutomatonDebug.LogWarning("SearchDatabase.UpgradeFtsTablesIfNeeded: Exit - no connection");
+            return;
+        }
+
+        var hasTable = false;
+        var hasOrigin = false;
+        using (var info = connection.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(ConversationSearch);";
+            using var reader = info.ExecuteReader();
+            while (reader.Read())
+            {
+                hasTable = true;
+                if (string.Equals(reader.GetString(1), "Origin", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasOrigin = true;
+                }
+            }
+        }
+
+        if (!hasTable || hasOrigin)
+        {
+            AutomatonDebug.Log($"SearchDatabase.UpgradeFtsTablesIfNeeded: Exit - nothing to do (table={hasTable}, origin={hasOrigin})");
+            return;
+        }
+
+        // This runs before the CREATE batch, so a file from before VectorProgress existed
+        // has no such table yet; deleting from it would throw out of the constructor after
+        // the FTS tables were already gone. Clear only what is there.
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var tables = connection.CreateCommand())
+        {
+            tables.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('IndexProgress', 'VectorProgress');";
+            using var reader = tables.ExecuteReader();
+            while (reader.Read())
+            {
+                present.Add(reader.GetString(0));
+            }
+        }
+
+        using var upgrade = connection.CreateCommand();
+        upgrade.CommandText = "DROP TABLE IF EXISTS ConversationSearch; DROP TABLE IF EXISTS DreamConversationSearch;"
+            + (present.Contains("IndexProgress") ? " DELETE FROM IndexProgress;" : string.Empty)
+            + (present.Contains("VectorProgress") ? " DELETE FROM VectorProgress;" : string.Empty);
+        upgrade.ExecuteNonQuery();
+        AutomatonDebug.Log($"SearchDatabase.UpgradeFtsTablesIfNeeded: Exit - dropped the pre-Origin FTS tables and cleared progress ({string.Join(", ", present)}); reconciliation will rebuild");
     }
 
     private SqliteConnection CreateOpenConnection()

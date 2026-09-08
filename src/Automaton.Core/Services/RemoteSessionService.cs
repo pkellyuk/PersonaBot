@@ -3854,11 +3854,12 @@ public sealed class RemoteSessionService
                     Snippet = h.Snippet,
                     Rank = h.Rank,
                     Source = h.Source,
-                    Timestamp = h.Timestamp
+                    Timestamp = h.Timestamp,
+                    Origin = h.Origin
                 }).ToList()
             };
 
-            AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearch: returning {response.Hits.Count} hits");
+            AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearch: returning {response.Hits.Count} hits ({response.Hits.Count(h => h.Origin == Search.SearchOrigins.Compressed)} compressed)");
 
             EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
                 ConnectionMessageTypes.RememberSearchResponse,

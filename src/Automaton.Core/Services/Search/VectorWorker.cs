@@ -291,7 +291,7 @@ public sealed class VectorWorker : IDisposable
             return;
         }
 
-        var chunks = TranscriptChunker.Chunk(item.Source, item.Id, loaded.State);
+        var chunks = TranscriptChunker.Chunk(item.Source, item.Id, loaded.State, loaded.Origins);
         var fingerprint = _embeddings.Contract.Fingerprint;
 
         if (chunks.Count == 0)

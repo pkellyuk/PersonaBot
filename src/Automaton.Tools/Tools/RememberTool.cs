@@ -115,7 +115,8 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 Snippet = h.Snippet,
                 Rank = h.Rank,
                 Source = h.Source,
-                Timestamp = h.Timestamp
+                Timestamp = h.Timestamp,
+                Origin = SearchOrigins.Normalize(h.Origin)
             }).ToList();
             totalIndexed = response.TotalMessagesIndexed;
             totalConversations = response.IndexedConversations;
@@ -178,6 +179,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 ? $"Found {results.Count} matching conversation(s):"
                 : $"Found {results.Count} matching conversation(s) on device '{remoteDeviceId}':");
             output.AppendLine();
+            AppendOriginLegend(output, results);
 
             for (int i = 0; i < results.Count; i++)
             {
@@ -191,6 +193,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 }
 
                 output.AppendLine($"Role: {result.Role}");
+                output.AppendLine($"Origin: {FormatOrigin(result.Origin)}");
                 output.AppendLine($"Relevance: {FormatRelevance(result)}");
                 output.AppendLine();
                 output.AppendLine("Snippet:");
@@ -225,7 +228,8 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 snippet = r.Snippet,
                 role = r.Role,
                 rank = r.Rank,
-                source = r.Source
+                source = r.Source,
+                origin = r.Origin
             }).ToList()
         };
         if (remoteDeviceId != null)
@@ -239,6 +243,38 @@ public class RememberTool : BaseTool<RememberToolParameters>
             Output = output.ToString(),
             Metadata = metadata
         };
+    }
+
+    /// <summary>
+    /// One line, when any result is a compaction summary, saying what "compressed" means: the
+    /// model reading these results has to know that a summary is a lossy account and that the
+    /// messages it condensed may be listed separately as raw. Nothing is printed when every
+    /// result is raw, so the ordinary case reads exactly as it did.
+    /// </summary>
+    internal static void AppendOriginLegend(StringBuilder output, IReadOnlyList<ConversationSearchResult> results)
+    {
+        if (output == null || results == null)
+        {
+            return;
+        }
+
+        var compressed = results.Count(r => r.Origin == SearchOrigins.Compressed);
+        if (compressed == 0)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"RememberTool.AppendOriginLegend: {compressed} of {results.Count} result(s) are compaction summaries");
+        output.AppendLine($"Note: {compressed} result(s) are marked 'compressed' - summaries written when a conversation was compacted, not messages as sent. A summary is lossy. Results marked 'raw' are verbatim messages; where both describe the same event, prefer the raw one for exact facts.");
+        output.AppendLine();
+    }
+
+    /// <summary>The origin in words, for the tool output.</summary>
+    internal static string FormatOrigin(string? origin)
+    {
+        return SearchOrigins.Normalize(origin) == SearchOrigins.Compressed
+            ? "compressed (compaction summary; lossy)"
+            : "raw (verbatim message)";
     }
 
     /// <summary>
@@ -489,7 +525,8 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                 Snippet = h.Snippet,
                 Rank = h.Rank,
                 Source = h.Source,
-                Timestamp = h.Timestamp
+                Timestamp = h.Timestamp,
+                Origin = SearchOrigins.Normalize(h.Origin)
             }).ToList();
             totalIndexed = response.TotalMessagesIndexed;
             totalConversations = response.IndexedConversations;
@@ -522,6 +559,7 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                 ? $"Found {results.Count} matching conversation(s) across ALL projects:"
                 : $"Found {results.Count} matching conversation(s) across ALL projects on device '{remoteDeviceId}':");
             output.AppendLine();
+            RememberTool.AppendOriginLegend(output, results);
 
             for (int i = 0; i < results.Count; i++)
             {
@@ -535,6 +573,7 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                 }
 
                 output.AppendLine($"Role: {result.Role}");
+                output.AppendLine($"Origin: {RememberTool.FormatOrigin(result.Origin)}");
                 output.AppendLine($"Relevance: {RememberTool.FormatRelevance(result.Rank)}");
                 output.AppendLine();
                 output.AppendLine("Snippet:");
@@ -570,7 +609,8 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                 snippet = r.Snippet,
                 role = r.Role,
                 rank = r.Rank,
-                source = r.Source
+                source = r.Source,
+                origin = r.Origin
             }).ToList()
         };
         if (remoteDeviceId != null)

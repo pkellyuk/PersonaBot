@@ -189,8 +189,8 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         var state = loaded.State;
-        WriteIndex(source, id, state, loaded.Fingerprint, loaded.UpdatedAt, loaded.Revision, loaded.JsonLength);
-        AutomatonDebug.Log($"ConversationSearchService.IndexStoredConversation: Exit - {source}:{id} indexed {state.Messages?.Count ?? 0} message(s)");
+        WriteIndex(source, id, state, loaded.Origins, loaded.Fingerprint, loaded.UpdatedAt, loaded.Revision, loaded.JsonLength);
+        AutomatonDebug.Log($"ConversationSearchService.IndexStoredConversation: Exit - {source}:{id} indexed {state.Messages?.Count ?? 0} message(s), {loaded.Origins.Count(o => o == SearchOrigins.Compressed)} compressed");
         return true;
     }
 
@@ -225,8 +225,33 @@ public sealed class ConversationSearchService : IDisposable
             return;
         }
 
+        // The dialog renders the stored full transcript, and a hit's position and id must be
+        // that transcript's, not the in-memory context's - a compaction summary has a
+        // different id and position in each. When the row is stored, index from the store.
+        if (HasStoredState(id))
+        {
+            AutomatonDebug.Log($"ConversationSearchService.IndexConversation: {id} is stored; indexing from the stored transcript");
+            IndexStoredConversation(ChatSource, id);
+            return;
+        }
+
         var json = JsonSerializer.Serialize(state, WriteOptions);
-        WriteIndex(ChatSource, id, state, Fingerprint(json), null, null, null);
+        var (messages, origins) = SplitForIndexing(state.Messages);
+        var split = CloneWithMessages(state, messages);
+        WriteIndex(ChatSource, id, split, origins, Fingerprint(json), null, null, null);
+    }
+
+    private bool HasStoredState(string stateId)
+    {
+        try
+        {
+            return _source.Query("SELECT 1 FROM ConversationState WHERE Id = @Id LIMIT 1", new SqliteParameter("@Id", stateId)).Count > 0;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchService.HasStoredState: {stateId}: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>Indexes a dream mirror from an in-memory state. Its id is the source SessionId.</summary>
@@ -244,7 +269,9 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         var json = JsonSerializer.Serialize(state, WriteOptions);
-        WriteIndex(DreamSource, state.SessionId, state, Fingerprint(json), null, null, null);
+        var (messages, origins) = SplitForIndexing(state.Messages);
+        var split = CloneWithMessages(state, messages);
+        WriteIndex(DreamSource, state.SessionId, split, origins, Fingerprint(json), null, null, null);
     }
 
     /// <summary>Indexes a conversation by its persistence state id.</summary>
@@ -271,12 +298,13 @@ public sealed class ConversationSearchService : IDisposable
         }
     }
 
-    private void WriteIndex(string source, string stateId, ConversationState state, string fingerprint, string? updatedAt, long? revision, long? length)
+    private void WriteIndex(string source, string stateId, ConversationState state, IReadOnlyList<string> origins, string fingerprint, string? updatedAt, long? revision, long? length)
     {
         var table = source == DreamSource ? "DreamConversationSearch" : "ConversationSearch";
         var now = DateTime.UtcNow.ToString("O");
         var conversationId = string.IsNullOrWhiteSpace(state.SessionId) ? stateId : state.SessionId;
-        var messages = (state.Messages ?? new List<Message>()).Where(m => m != null).ToList();
+        var messages = state.Messages ?? new List<Message>();
+        origins ??= Array.Empty<string>();
 
         lock (_writeLock)
         {
@@ -284,9 +312,18 @@ public sealed class ConversationSearchService : IDisposable
             {
                 tx.Execute($"DELETE FROM {table} WHERE StateId = @StateId", new SqliteParameter("@StateId", stateId));
 
-                foreach (var message in messages)
+                // The loop index is the message's position in the transcript the dialog opens,
+                // so it must advance over skipped messages too - the same rule the chunker keeps.
+                for (var messageIndex = 0; messageIndex < messages.Count; messageIndex++)
                 {
-                    if (message.Role == "system" && (message.Content?.Length ?? 0) > 50000)
+                    var message = messages[messageIndex];
+                    if (message == null)
+                    {
+                        continue;
+                    }
+
+                    var origin = messageIndex < origins.Count ? SearchOrigins.Normalize(origins[messageIndex]) : SearchOrigins.Raw;
+                    if (message.Role == "system" && origin == SearchOrigins.Raw && (message.Content?.Length ?? 0) > 50000)
                     {
                         continue;
                     }
@@ -303,8 +340,8 @@ public sealed class ConversationSearchService : IDisposable
                     }
 
                     tx.Execute($@"
-                        INSERT INTO {table} (StateId, ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp)
-                        VALUES (@StateId, @ConversationId, @SessionId, @ThreadId, @ProjectId, @Role, @Content, @Timestamp)",
+                        INSERT INTO {table} (StateId, ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp, MessageId, MessageIndex, Origin)
+                        VALUES (@StateId, @ConversationId, @SessionId, @ThreadId, @ProjectId, @Role, @Content, @Timestamp, @MessageId, @MessageIndex, @Origin)",
                         new SqliteParameter("@StateId", stateId),
                         new SqliteParameter("@ConversationId", conversationId),
                         new SqliteParameter("@SessionId", conversationId),
@@ -312,7 +349,10 @@ public sealed class ConversationSearchService : IDisposable
                         new SqliteParameter("@ProjectId", (object?)state.ProjectId ?? DBNull.Value),
                         new SqliteParameter("@Role", message.Role ?? string.Empty),
                         new SqliteParameter("@Content", content),
-                        new SqliteParameter("@Timestamp", now));
+                        new SqliteParameter("@Timestamp", now),
+                        new SqliteParameter("@MessageId", string.IsNullOrWhiteSpace(message.Id) ? DBNull.Value : message.Id),
+                        new SqliteParameter("@MessageIndex", messageIndex),
+                        new SqliteParameter("@Origin", origin));
                 }
 
                 tx.Execute(@"
@@ -345,6 +385,12 @@ public sealed class ConversationSearchService : IDisposable
     /// <c>IndexProgress.FtsRevision</c> records. Both workers compare against this, so neither
     /// can believe it is current when the other indexed different content.
     /// </param>
+    /// <param name="Origins">
+    /// One entry per message in <c>State.Messages</c>, <see cref="SearchOrigins.Raw"/> or
+    /// <see cref="SearchOrigins.Compressed"/>. The list is the full transcript - every raw
+    /// message ever saved, then every compaction summary - so a message compaction dropped from
+    /// the model's context is still here, and the summary that replaced it is here too.
+    /// </param>
     public sealed record IndexableConversation(
         string Source,
         string Id,
@@ -352,7 +398,8 @@ public sealed class ConversationSearchService : IDisposable
         ConversationState State,
         string? UpdatedAt,
         long Revision,
-        int JsonLength);
+        int JsonLength,
+        IReadOnlyList<string> Origins);
 
     /// <summary>
     /// Reads one source row and assembles the state both the FTS worker and the vector worker
@@ -391,10 +438,12 @@ public sealed class ConversationSearchService : IDisposable
         var json = row["State"] as string ?? string.Empty;
 
         // A conversation saved through UpdateStateAsync has fresh rows in ConversationMessages and
-        // a stale State column, so the messages are read from the normalized table when it has
-        // them and the fingerprint covers what is actually indexed - not the JSON alone.
-        var normalized = dream ? new List<Message>() : LoadNormalizedMessages(id);
-        var fingerprint = Fingerprint(json, normalized);
+        // a stale State column, so the messages are read from the stored tables when they have
+        // them and the fingerprint covers what is actually indexed - not the JSON alone. The
+        // stored transcript is the full one: raw messages first, compaction summaries after,
+        // each tagged with its origin.
+        var (normalized, origins) = dream ? (new List<Message>(), new List<string>()) : LoadFullTranscriptForIndexing(id);
+        var fingerprint = Fingerprint(json, normalized, origins);
 
         ConversationState? state = null;
         try
@@ -417,6 +466,14 @@ public sealed class ConversationSearchService : IDisposable
             state.Messages = LoadDreamMessages(id);
         }
 
+        if (normalized.Count == 0)
+        {
+            // Nothing stored in the message tables (a dream mirror, or a row that only ever had
+            // JSON): the in-memory messages may still carry a merged summary, so split it the
+            // same way the stored path would have.
+            (state.Messages, origins) = SplitForIndexing(state.Messages);
+        }
+
         state.SessionId = string.IsNullOrWhiteSpace(state.SessionId) ? id : state.SessionId;
         state.ProjectId ??= row["ProjectId"] as string;
 
@@ -427,31 +484,135 @@ public sealed class ConversationSearchService : IDisposable
             state,
             row["UpdatedAt"] as string,
             row["Revision"] == null ? 0L : Convert.ToInt64(row["Revision"]),
-            json.Length);
+            json.Length,
+            origins);
     }
 
-    private List<Message> LoadNormalizedMessages(string stateId)
+    /// <summary>
+    /// The stored full transcript as the index sees it: one message and one origin per row, in
+    /// the order <see cref="ConfigDatabase.LoadFullTranscript"/> defines - which is also the
+    /// order the transcript viewer shows, so chunk positions and hit positions line up.
+    /// </summary>
+    private (List<Message> Messages, List<string> Origins) LoadFullTranscriptForIndexing(string stateId)
     {
+        var messages = new List<Message>();
+        var origins = new List<string>();
         try
         {
-            return _source.LoadConversationMessages(stateId)
-                .Select(r => new Message
+            foreach (var r in _source.LoadFullTranscript(stateId))
+            {
+                messages.Add(new Message
                 {
                     Id = r.TryGetValue("MessageId", out var mid) ? mid as string ?? string.Empty : string.Empty,
                     Role = r.TryGetValue("Role", out var role) ? role as string ?? string.Empty : string.Empty,
                     Content = r.TryGetValue("Content", out var content) ? content as string ?? string.Empty : string.Empty,
-                })
-                .ToList();
+                });
+                origins.Add(SearchOrigins.Normalize(r.TryGetValue("Origin", out var origin) ? origin as string : null));
+            }
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogWarning($"ConversationSearchService.LoadNormalizedMessages: {stateId}: {ex.Message}");
-            return new List<Message>();
+            AutomatonDebug.LogWarning($"ConversationSearchService.LoadFullTranscriptForIndexing: {stateId}: {ex.Message}");
+            messages.Clear();
+            origins.Clear();
         }
+
+        AutomatonDebug.Log($"ConversationSearchService.LoadFullTranscriptForIndexing: {stateId} - {messages.Count} row(s), {origins.Count(o => o == SearchOrigins.Compressed)} compressed");
+        return (messages, origins);
+    }
+
+    /// <summary>
+    /// Splits an in-memory message list the way the stored full transcript is laid out: the
+    /// summary compaction merged into a system message is taken out of it and appended as its
+    /// own compressed entry, so what the index holds under "raw" never contains compressor
+    /// output and what it holds under "compressed" is exactly the summary.
+    /// </summary>
+    public static (List<Message> Messages, List<string> Origins) SplitForIndexing(IReadOnlyList<Message>? source)
+    {
+        var messages = new List<Message>();
+        var origins = new List<string>();
+        var summaries = new List<Message>();
+
+        foreach (var message in source ?? Array.Empty<Message>())
+        {
+            if (message == null)
+            {
+                continue;
+            }
+
+            var summary = string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase)
+                ? CompressionSupport.ExtractSummary(message.Content)
+                : null;
+
+            if (summary == null)
+            {
+                messages.Add(message);
+                origins.Add(SearchOrigins.Raw);
+                continue;
+            }
+
+            // A system message that is nothing but the summary - compaction with no system
+            // prompt to merge into - leaves nothing raw behind, and an empty row would be a
+            // blank entry in the viewer.
+            var stripped = CompressionSupport.StripSummary(message.Content);
+            if (!string.IsNullOrWhiteSpace(stripped))
+            {
+                messages.Add(new Message
+                {
+                    Id = message.Id,
+                    Role = message.Role,
+                    Content = stripped,
+                    Parts = message.Parts
+                });
+                origins.Add(SearchOrigins.Raw);
+            }
+
+            summaries.Add(new Message
+            {
+                Id = string.IsNullOrWhiteSpace(message.Id) ? null : $"summary/{message.Id}",
+                Role = "system",
+                Content = summary
+            });
+        }
+
+        foreach (var summary in summaries)
+        {
+            messages.Add(summary);
+            origins.Add(SearchOrigins.Compressed);
+        }
+
+        return (messages, origins);
+    }
+
+    private static ConversationState CloneWithMessages(ConversationState state, List<Message> messages)
+    {
+        return new ConversationState
+        {
+            SessionId = state.SessionId,
+            MessageId = state.MessageId,
+            Agent = state.Agent,
+            Directory = state.Directory,
+            Worktree = state.Worktree,
+            ProjectId = state.ProjectId,
+            Messages = messages,
+            DisplayName = state.DisplayName,
+            Revision = state.Revision,
+            LastSavedAt = state.LastSavedAt
+        };
     }
 
     /// <summary>The fingerprint over the stored JSON and the normalized messages together.</summary>
     public static string Fingerprint(string json, IReadOnlyList<Message> messages)
+    {
+        return Fingerprint(json, messages, Array.Empty<string>());
+    }
+
+    /// <summary>
+    /// The fingerprint over the stored JSON, the transcript rows and their origins. The origin
+    /// is hashed because the same text moving from raw to compressed is a change the index has
+    /// to notice.
+    /// </summary>
+    public static string Fingerprint(string json, IReadOnlyList<Message> messages, IReadOnlyList<string> origins)
     {
         using var sha = SHA256.Create();
         void Feed(string text)
@@ -462,10 +623,13 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         Feed(json);
-        foreach (var message in messages ?? Array.Empty<Message>())
+        var list = messages ?? Array.Empty<Message>();
+        for (var i = 0; i < list.Count; i++)
         {
+            var message = list[i];
             Feed(message.Role ?? string.Empty);
             Feed(message.Content ?? string.Empty);
+            Feed(origins != null && i < origins.Count ? origins[i] : SearchOrigins.Raw);
         }
 
         sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
@@ -770,6 +934,7 @@ public sealed class ConversationSearchService : IDisposable
                 Source = n.Source,
                 MatchKind = MatchKinds.Semantic,
                 Distance = n.Distance,
+                Origin = n.Origin,
             })
             .ToList();
 
@@ -824,6 +989,7 @@ public sealed class ConversationSearchService : IDisposable
                 StateId = n.StateId,
                 MessageIndex = n.MessageIndex,
                 MessageId = n.MessageId,
+                Origin = n.Origin,
             })
             .ToList();
 
@@ -915,7 +1081,7 @@ public sealed class ConversationSearchService : IDisposable
     private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId)
     {
         var sql = $@"
-            SELECT ConversationId, ProjectId, Role, Timestamp,
+            SELECT ConversationId, ProjectId, Role, Timestamp, StateId, MessageId, MessageIndex, Origin,
                    bm25(ConversationSearch) AS Rank,
                    snippet(ConversationSearch, 6, '{HighlightStart}', '{HighlightEnd}', '...', 24) AS Snippet
             FROM ConversationSearch
@@ -936,7 +1102,7 @@ public sealed class ConversationSearchService : IDisposable
     {
         // Only a window around the match is read back; whole bodies would pull megabytes to discard.
         var sql = @"
-            SELECT ConversationId, ProjectId, Role, Timestamp, 0 AS Rank,
+            SELECT ConversationId, ProjectId, Role, Timestamp, StateId, MessageId, MessageIndex, Origin, 0 AS Rank,
                    instr(lower(Content), lower(@Query)) AS MatchPos,
                    length(Content) AS TotalLength,
                    substr(Content, MAX(1, instr(lower(Content), lower(@Query)) - 60), length(@Query) + 160) AS Snippet
@@ -978,6 +1144,9 @@ public sealed class ConversationSearchService : IDisposable
             return null;
         }
 
+        // A keyword hit now knows its row too, so the dialog can go straight to the message
+        // instead of inferring it from the snippet; the probe remains the fallback when an
+        // older index row has no position.
         return new ConversationMessageHit
         {
             ConversationId = conversationId,
@@ -985,7 +1154,11 @@ public sealed class ConversationSearchService : IDisposable
             Role = row["Role"] as string ?? string.Empty,
             Timestamp = row["Timestamp"] as string ?? string.Empty,
             Rank = ConvertToDouble(row["Rank"]),
-            MarkedSnippet = row["Snippet"] as string ?? string.Empty
+            MarkedSnippet = row["Snippet"] as string ?? string.Empty,
+            StateId = row.TryGetValue("StateId", out var stateId) ? stateId as string ?? string.Empty : string.Empty,
+            MessageId = row.TryGetValue("MessageId", out var messageId) ? messageId as string : null,
+            MessageIndex = row.TryGetValue("MessageIndex", out var messageIndex) && messageIndex != null ? Convert.ToInt32(messageIndex) : -1,
+            Origin = SearchOrigins.Normalize(row.TryGetValue("Origin", out var origin) ? origin as string : null)
         };
     }
 
@@ -1090,7 +1263,7 @@ public sealed class ConversationSearchService : IDisposable
         {
             var ftsQuery = FormatFtsQuery(query, out needsOrFallback);
             var sql = $@"
-                SELECT ConversationId, SessionId, ThreadId, ProjectId, Role, Timestamp,
+                SELECT ConversationId, SessionId, ThreadId, ProjectId, Role, Timestamp, Origin,
                        bm25({tableName}) AS Rank,
                        snippet({tableName}, 6, '[', ']', '...', 30) AS Snippet
                 FROM {tableName}
@@ -1129,7 +1302,7 @@ public sealed class ConversationSearchService : IDisposable
         var excluded = existingResults.Select(r => r.ConversationId).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(StringComparer.Ordinal);
 
         var sql = $@"
-            SELECT ConversationId, SessionId, ThreadId, ProjectId, Role, Timestamp,
+            SELECT ConversationId, SessionId, ThreadId, ProjectId, Role, Timestamp, Origin,
                 CASE
                     WHEN instr(lower(Content), lower(@Query)) > 51
                         THEN '...' || substr(Content, instr(lower(Content), lower(@Query)) - 50, length(@Query) + 100)
@@ -1226,7 +1399,8 @@ public sealed class ConversationSearchService : IDisposable
             Content = row.TryGetValue("Content", out var content) ? content as string ?? string.Empty : string.Empty,
             Timestamp = row["Timestamp"] as string ?? string.Empty,
             Rank = rank,
-            Snippet = snippet
+            Snippet = snippet,
+            Origin = SearchOrigins.Normalize(row.TryGetValue("Origin", out var origin) ? origin as string : null)
         });
     }
 
@@ -1292,6 +1466,14 @@ public class ConversationSearchResult
     /// number nothing could interpret.
     /// </summary>
     public double? Distance { get; set; }
+
+    /// <summary>
+    /// <see cref="SearchOrigins.Raw"/> when the matched text is a message as it was sent,
+    /// <see cref="SearchOrigins.Compressed"/> when it is a summary compaction wrote. Both are
+    /// indexed, so the same fact can come back twice; the reader decides which to trust, and
+    /// is told which is which rather than being handed a blend.
+    /// </summary>
+    public string Origin { get; set; } = SearchOrigins.Raw;
 }
 
 /// <summary>
@@ -1341,6 +1523,9 @@ public class ConversationMessageHit
 
     /// <summary>The matched message's id, when the index has one.</summary>
     public string? MessageId { get; set; }
+
+    /// <summary>Whether the matched text is a message as sent or a compaction summary; see <see cref="SearchOrigins"/>.</summary>
+    public string Origin { get; set; } = SearchOrigins.Raw;
 }
 
 /// <summary>Which conversation pool the remember/Search call should query.</summary>

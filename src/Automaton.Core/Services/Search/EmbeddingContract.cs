@@ -32,8 +32,12 @@ namespace Automaton.Core.Services.Search;
 /// </remarks>
 public sealed class EmbeddingContract
 {
-    /// <summary>Bump when the chunking algorithm changes but the constants below do not.</summary>
-    public const int ChunkingVersion = 1;
+    /// <summary>
+    /// Bump when the chunking algorithm changes but the constants below do not. Version 2:
+    /// the transcript chunked is the full one (raw messages, then compaction summaries), each
+    /// chunk carries an origin, and summaries are embedded whatever role carries them.
+    /// </summary>
+    public const int ChunkingVersion = 2;
 
     /// <summary>Pooling the server is started with. Last-token, for the Qwen3 embedding family.</summary>
     public const string Pooling = "last";
@@ -219,6 +223,7 @@ public sealed class EmbeddingContract
         builder.Append("maxChunks=").Append(MaxChunksPerMessage).Append('\n');
         builder.Append("maxMessage=").Append(MaxMessageCharacters).Append('\n');
         builder.Append("roles=").Append(EmbeddedRoles).Append('\n');
+        builder.Append("origins=raw,compressed\n");
         builder.Append("granularity=message\n");
         builder.Append("dims=").Append(dimensions).Append('\n');
         builder.Append("metric=").Append(Metric).Append('\n');

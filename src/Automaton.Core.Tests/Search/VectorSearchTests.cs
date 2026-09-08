@@ -24,6 +24,7 @@ namespace Automaton.Core.Tests.Search;
 /// a deterministic bag-of-words vector, which is enough to pin every behaviour that is ours; what
 /// it cannot check is whether the real model's pooling mode is right, and no unit test can.
 /// </remarks>
+[Collection("semantic-search-statics")]
 public sealed class VectorSearchTests : IDisposable
 {
     private readonly string _directory;

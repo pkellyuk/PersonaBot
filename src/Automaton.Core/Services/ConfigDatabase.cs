@@ -108,6 +108,7 @@ public sealed class ConfigDatabase : IDisposable
         EnsureDirectorGoalColumns(connection);
         EnsureInputHistorySchema(connection);
         EnsureConversationAttachmentColumn(connection);
+        EnsureFullTranscriptSchema(connection);
         DropLegacySearchTables(connection);
         AutomatonDebug.Log($"ConfigDatabase: Constructor exit - DatabasePath={DatabasePath}");
     }
@@ -760,6 +761,70 @@ public sealed class ConfigDatabase : IDisposable
     /// search.db. Nothing reads them any more; leaving them would keep every transcript stored
     /// twice and keep this file paying for index writes it no longer receives. Idempotent.
     /// </summary>
+    /// <summary>
+    /// The full-transcript tables: every message a conversation has ever held, and every
+    /// summary compaction has written for it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>ConversationMessages</c> is the model's context and is rewritten from it on every
+    /// save, so a message the compressor dropped is deleted from it on the save that follows.
+    /// <c>ConversationMessagesFull</c> is written from the same save with insert-or-update
+    /// semantics and is never pruned, so it is a superset: everything that was ever in the
+    /// context, in the order it first arrived, with the compaction summary stripped out of the
+    /// system prompt it was merged into. Deleting or archiving a conversation carries these rows
+    /// with it exactly as it carries the live ones.
+    /// </para>
+    /// <para>
+    /// <c>ConversationSummaries</c> keeps each distinct summary as it was generated, so the
+    /// compressed view is kept beside the raw one rather than in place of it. See
+    /// FULLTRANSCRIPT.md.
+    /// </para>
+    /// </remarks>
+    private static void EnsureFullTranscriptSchema(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("ConfigDatabase.EnsureFullTranscriptSchema: Entry");
+        if (connection == null)
+        {
+            AutomatonDebug.LogWarning("ConfigDatabase.EnsureFullTranscriptSchema: Exit - no connection");
+            return;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+            CREATE TABLE IF NOT EXISTS ConversationMessagesFull (
+                Id TEXT PRIMARY KEY,
+                StateId TEXT NOT NULL,
+                MessageIndex INTEGER NOT NULL,
+                MessageId TEXT NOT NULL,
+                Role TEXT NOT NULL,
+                Content TEXT,
+                Parts TEXT,
+                Attachments TEXT,
+                FirstSeenAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL,
+                FOREIGN KEY (StateId) REFERENCES ConversationState(Id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_conversation_messages_full_stateid ON ConversationMessagesFull(StateId);
+            CREATE INDEX IF NOT EXISTS idx_conversation_messages_full_index ON ConversationMessagesFull(StateId, MessageIndex);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_conversation_messages_full_unique ON ConversationMessagesFull(StateId, MessageId);
+
+            CREATE TABLE IF NOT EXISTS ConversationSummaries (
+                Id TEXT PRIMARY KEY,
+                StateId TEXT NOT NULL,
+                SummaryIndex INTEGER NOT NULL,
+                Content TEXT NOT NULL,
+                CreatedAt TEXT NOT NULL,
+                FOREIGN KEY (StateId) REFERENCES ConversationState(Id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_conversation_summaries_stateid ON ConversationSummaries(StateId, SummaryIndex);
+        ";
+        command.ExecuteNonQuery();
+        AutomatonDebug.Log("ConfigDatabase.EnsureFullTranscriptSchema: Exit");
+    }
+
     private static void DropLegacySearchTables(SqliteConnection connection)
     {
         AutomatonDebug.Log("ConfigDatabase.DropLegacySearchTables: Entry");
@@ -1481,6 +1546,315 @@ public sealed class ConfigDatabase : IDisposable
     /// <summary>
     /// Loads conversation messages from the normalized table.
     /// </summary>
+    /// <summary>
+    /// Records every message of a save in the full-transcript table. New messages are appended
+    /// in arrival order; messages already there have their content refreshed (a streaming reply
+    /// is saved several times before it is complete); nothing is ever deleted here. A system
+    /// message carrying a compaction summary is stored with the summary stripped, so this table
+    /// holds only what was actually said. Returns how many rows were new.
+    /// </summary>
+    public int UpsertFullConversationMessages(string stateId, List<Dictionary<string, object?>> messages)
+    {
+        return RecordFullTranscript(stateId, messages, Array.Empty<string>()).NewMessages;
+    }
+
+    /// <summary>
+    /// Appends a compaction summary to a conversation's summary history, unless it is the same
+    /// text as the one most recently recorded - every save after a compaction carries the same
+    /// summary until the next compaction, and only a new one is worth a row. Returns true when a
+    /// row was written.
+    /// </summary>
+    public bool RecordConversationSummary(string stateId, string summary)
+    {
+        if (string.IsNullOrWhiteSpace(summary))
+        {
+            AutomatonDebug.Log($"ConfigDatabase.RecordConversationSummary: Exit - blank summary for stateId={stateId}");
+            return false;
+        }
+
+        return RecordFullTranscript(stateId, new List<Dictionary<string, object?>>(), new[] { summary }).NewSummaries > 0;
+    }
+
+    /// <summary>
+    /// The messages of a save into the full table and the summaries they carry into the
+    /// summary table, in <b>one transaction</b>. The two belong together: the full table stores
+    /// the system prompt with its summary stripped, so a summary that reached the first write
+    /// and not the second would exist nowhere - the live row still carries it, but the full
+    /// transcript only ever splits summaries out of live rows when it has no rows of its own.
+    /// </summary>
+    public (int NewMessages, int NewSummaries) RecordFullTranscript(string stateId, List<Dictionary<string, object?>> messages, IReadOnlyList<string> summaries)
+    {
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            AutomatonDebug.LogWarning("ConfigDatabase.RecordFullTranscript: Exit - blank stateId");
+            return (0, 0);
+        }
+
+        messages ??= new List<Dictionary<string, object?>>();
+        summaries ??= Array.Empty<string>();
+        if (messages.Count == 0 && summaries.Count == 0)
+        {
+            AutomatonDebug.Log($"ConfigDatabase.RecordFullTranscript: Exit - nothing to record for stateId={stateId}");
+            return (0, 0);
+        }
+
+        AutomatonDebug.Log($"ConfigDatabase.RecordFullTranscript: Entry - stateId={stateId}, messages={messages.Count}, summaries={summaries.Count}");
+        var inserted = 0;
+        var refreshed = 0;
+        var stripped = 0;
+        var skippedBlank = 0;
+        var written = 0;
+
+        ExecuteInTransaction((connection, transaction) =>
+        {
+            var existing = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in ExecuteQuery(connection, transaction,
+                "SELECT MessageId FROM ConversationMessagesFull WHERE StateId = @StateId",
+                new SqliteParameter("@StateId", stateId)))
+            {
+                if (row.TryGetValue("MessageId", out var idValue) && idValue is string existingId)
+                {
+                    existing.Add(existingId);
+                }
+            }
+
+            var nextIndex = ExecuteScalarInternal<long>(connection, transaction,
+                "SELECT COALESCE(MAX(MessageIndex), -1) FROM ConversationMessagesFull WHERE StateId = @StateId",
+                new SqliteParameter("@StateId", stateId)) + 1;
+
+            var now = DateTime.UtcNow.ToString("O");
+            foreach (var msg in messages)
+            {
+                var msgId = msg.ContainsKey("messageId") ? msg["messageId"]?.ToString() : msg.ContainsKey("Id") ? msg["Id"]?.ToString() : null;
+                if (string.IsNullOrWhiteSpace(msgId))
+                {
+                    // Without an id there is nothing to upsert against; the live table would
+                    // mint one per save and this table would then accumulate a copy per save.
+                    continue;
+                }
+
+                var role = msg.ContainsKey("role") ? msg["role"]?.ToString() : msg.ContainsKey("Role") ? msg["Role"]?.ToString() : "unknown";
+                var content = msg.ContainsKey("content") ? msg["content"]?.ToString() : msg.ContainsKey("Content") ? msg["Content"]?.ToString() : null;
+                var parts = msg.ContainsKey("parts") ? msg["parts"]?.ToString() : msg.ContainsKey("Parts") ? msg["Parts"]?.ToString() : null;
+                var attachments = msg.TryGetValue("attachments", out var attachmentsValue) ? attachmentsValue as string : null;
+
+                if (string.Equals(role, "system", StringComparison.OrdinalIgnoreCase) && CompressionSupport.ExtractSummary(content) != null)
+                {
+                    content = CompressionSupport.StripSummary(content);
+                    stripped++;
+
+                    // Compaction with no system prompt to merge into makes a system message
+                    // that is nothing but the summary. Nothing raw was said in it, so nothing
+                    // goes in this table; the summary itself is recorded below.
+                    if (string.IsNullOrWhiteSpace(content) && !existing.Contains(msgId))
+                    {
+                        skippedBlank++;
+                        continue;
+                    }
+                }
+
+                var isNew = !existing.Contains(msgId);
+                ExecuteNonQuery(connection, transaction, @"
+                    INSERT INTO ConversationMessagesFull (Id, StateId, MessageIndex, MessageId, Role, Content, Parts, Attachments, FirstSeenAt, UpdatedAt)
+                    VALUES (@Id, @StateId, @MessageIndex, @MessageId, @Role, @Content, @Parts, @Attachments, @Now, @Now)
+                    ON CONFLICT(StateId, MessageId) DO UPDATE SET
+                        Role = excluded.Role,
+                        Content = excluded.Content,
+                        Parts = excluded.Parts,
+                        Attachments = COALESCE(excluded.Attachments, ConversationMessagesFull.Attachments),
+                        UpdatedAt = excluded.UpdatedAt",
+                    new SqliteParameter("@Id", Guid.NewGuid().ToString()),
+                    new SqliteParameter("@StateId", stateId),
+                    new SqliteParameter("@MessageIndex", nextIndex),
+                    new SqliteParameter("@MessageId", msgId),
+                    new SqliteParameter("@Role", role ?? "unknown"),
+                    new SqliteParameter("@Content", content ?? (object)DBNull.Value),
+                    new SqliteParameter("@Parts", parts ?? (object)DBNull.Value),
+                    new SqliteParameter("@Attachments", attachments ?? (object)DBNull.Value),
+                    new SqliteParameter("@Now", now));
+
+                if (isNew)
+                {
+                    existing.Add(msgId);
+                    nextIndex++;
+                    inserted++;
+                }
+                else
+                {
+                    refreshed++;
+                }
+            }
+
+            var latest = ExecuteQuery(connection, transaction,
+                "SELECT SummaryIndex, Content FROM ConversationSummaries WHERE StateId = @StateId ORDER BY SummaryIndex DESC LIMIT 1",
+                new SqliteParameter("@StateId", stateId)).FirstOrDefault();
+            var latestContent = latest?["Content"] as string;
+            var nextSummaryIndex = latest == null ? 0 : Convert.ToInt64(latest["SummaryIndex"]) + 1;
+
+            foreach (var summary in summaries)
+            {
+                if (string.IsNullOrWhiteSpace(summary) || string.Equals(latestContent, summary, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                ExecuteNonQuery(connection, transaction, @"
+                    INSERT INTO ConversationSummaries (Id, StateId, SummaryIndex, Content, CreatedAt)
+                    VALUES (@Id, @StateId, @SummaryIndex, @Content, @Now)",
+                    new SqliteParameter("@Id", Guid.NewGuid().ToString()),
+                    new SqliteParameter("@StateId", stateId),
+                    new SqliteParameter("@SummaryIndex", nextSummaryIndex),
+                    new SqliteParameter("@Content", summary),
+                    new SqliteParameter("@Now", now));
+                latestContent = summary;
+                nextSummaryIndex++;
+                written++;
+            }
+        });
+
+        AutomatonDebug.Log($"ConfigDatabase.RecordFullTranscript: Exit - stateId={stateId}, inserted={inserted}, refreshed={refreshed}, summariesStripped={stripped}, blankSkipped={skippedBlank}, summariesWritten={written}");
+        return (inserted, written);
+    }
+
+    /// <summary>Every message ever saved for a conversation, in first-seen order. Empty for conversations saved before the full table existed.</summary>
+    public List<Dictionary<string, object?>> LoadFullConversationMessages(string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            return new List<Dictionary<string, object?>>();
+        }
+
+        var rows = Query(@"
+            SELECT MessageId, Role, Content, Parts, Attachments, FirstSeenAt, UpdatedAt
+            FROM ConversationMessagesFull
+            WHERE StateId = @StateId
+            ORDER BY MessageIndex ASC",
+            new SqliteParameter("@StateId", stateId));
+        AutomatonDebug.Log($"ConfigDatabase.LoadFullConversationMessages: stateId={stateId}, rows={rows.Count}");
+        return rows;
+    }
+
+    /// <summary>Every distinct compaction summary recorded for a conversation, oldest first.</summary>
+    public List<Dictionary<string, object?>> LoadConversationSummaries(string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            return new List<Dictionary<string, object?>>();
+        }
+
+        var rows = Query(@"
+            SELECT Id, SummaryIndex, Content, CreatedAt
+            FROM ConversationSummaries
+            WHERE StateId = @StateId
+            ORDER BY SummaryIndex ASC",
+            new SqliteParameter("@StateId", stateId));
+        AutomatonDebug.Log($"ConfigDatabase.LoadConversationSummaries: stateId={stateId}, rows={rows.Count}");
+        return rows;
+    }
+
+    /// <summary>
+    /// The conversation as search and the transcript viewer see it: every raw message, then
+    /// every compaction summary, each row carrying an <c>Origin</c> of
+    /// <see cref="Search.SearchOrigins.Raw"/> or <see cref="Search.SearchOrigins.Compressed"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The indexer and the viewer must agree on this list and its order, because a vector chunk
+    /// records the position of the message it was cut from and the viewer scrolls to that
+    /// position. That is why there is one loader rather than one each.
+    /// </para>
+    /// <para>
+    /// A conversation saved before the full table existed has only its live rows. Those are
+    /// used instead, with the summary split out of the system message it was merged into, so
+    /// an old conversation is presented the same way as a new one - the only difference is
+    /// that whatever compaction had already dropped is gone.
+    /// </para>
+    /// </remarks>
+    public List<Dictionary<string, object?>> LoadFullTranscript(string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            AutomatonDebug.LogWarning("ConfigDatabase.LoadFullTranscript: Exit - blank stateId");
+            return new List<Dictionary<string, object?>>();
+        }
+
+        AutomatonDebug.Log($"ConfigDatabase.LoadFullTranscript: Entry - stateId={stateId}");
+        var transcript = new List<Dictionary<string, object?>>();
+        var summaries = new List<string>();
+
+        var full = LoadFullConversationMessages(stateId);
+        var usedLiveRows = full.Count == 0;
+        var source = usedLiveRows ? LoadConversationMessages(stateId) : full;
+
+        foreach (var row in source)
+        {
+            var role = row.TryGetValue("Role", out var roleValue) ? roleValue as string ?? string.Empty : string.Empty;
+            var content = row.TryGetValue("Content", out var contentValue) ? contentValue as string : null;
+
+            if (usedLiveRows && string.Equals(role, "system", StringComparison.OrdinalIgnoreCase))
+            {
+                var summary = CompressionSupport.ExtractSummary(content);
+                if (summary != null)
+                {
+                    summaries.Add(summary);
+                    content = CompressionSupport.StripSummary(content);
+                    if (string.IsNullOrWhiteSpace(content))
+                    {
+                        // The whole message was the summary; there is no raw row to show.
+                        continue;
+                    }
+                }
+            }
+
+            transcript.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["MessageId"] = row.TryGetValue("MessageId", out var idValue) ? idValue as string ?? string.Empty : string.Empty,
+                ["Role"] = role,
+                ["Content"] = content ?? string.Empty,
+                ["Parts"] = row.TryGetValue("Parts", out var partsValue) ? partsValue as string : null,
+                ["Attachments"] = row.TryGetValue("Attachments", out var attachmentsValue) ? attachmentsValue as string : null,
+                ["Origin"] = Search.SearchOrigins.Raw
+            });
+        }
+
+        var recorded = LoadConversationSummaries(stateId);
+        if (recorded.Count > 0)
+        {
+            // Recorded summaries are the history; the one still merged into a legacy system
+            // prompt is at best the latest of them and is already there.
+            summaries.Clear();
+            foreach (var row in recorded)
+            {
+                transcript.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["MessageId"] = row["Id"] as string ?? string.Empty,
+                    ["Role"] = "system",
+                    ["Content"] = row["Content"] as string ?? string.Empty,
+                    ["Parts"] = null,
+                    ["Attachments"] = null,
+                    ["Origin"] = Search.SearchOrigins.Compressed
+                });
+            }
+        }
+
+        foreach (var summary in summaries)
+        {
+            transcript.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["MessageId"] = $"legacy-summary/{stateId}/{transcript.Count}",
+                ["Role"] = "system",
+                ["Content"] = summary,
+                ["Parts"] = null,
+                ["Attachments"] = null,
+                ["Origin"] = Search.SearchOrigins.Compressed
+            });
+        }
+
+        var compressedCount = transcript.Count(r => Equals(r["Origin"], Search.SearchOrigins.Compressed));
+        AutomatonDebug.Log($"ConfigDatabase.LoadFullTranscript: Exit - stateId={stateId}, raw={transcript.Count - compressedCount}, compressed={compressedCount}, fromLiveRows={usedLiveRows}");
+        return transcript;
+    }
+
     public List<Dictionary<string, object?>> LoadConversationMessages(string stateId)
     {
         var results = Query(@"

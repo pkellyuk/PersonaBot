@@ -1,0 +1,614 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Automaton.Core.Services.Search;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace Automaton.Core.Tests.Search;
+
+/// <summary>
+/// Context compaction is lossy by design, and until now the loss became permanent on the save
+/// that followed: the live message table is rewritten from the compacted context. These pin the
+/// full-transcript store that sits beside it - every message ever saved, plus every summary the
+/// compressor wrote - and the rule that search tags each hit as raw or compressed rather than
+/// blending the two.
+/// </summary>
+[Collection("semantic-search-statics")]
+public sealed class FullTranscriptTests : IDisposable
+{
+    private const string SummaryHeader = "[Compressed conversation summary]";
+
+    private readonly string _directory;
+    private readonly ConfigDatabase _source;
+    private readonly SearchDatabase _search;
+    private readonly ConversationSearchService _service;
+
+    public FullTranscriptTests()
+    {
+        _directory = Path.Combine(Path.GetTempPath(), "automaton-fulltranscript-tests", Guid.NewGuid().ToString("N"));
+        _source = new ConfigDatabase(Path.Combine(_directory, "config.db"));
+        _search = new SearchDatabase(SearchDatabase.PathFor(_source.DatabasePath), _source.DatabasePath, writable: true);
+        _service = new ConversationSearchService(_search, _source);
+    }
+
+    public void Dispose()
+    {
+        ConversationSearchService.ConfigureSemanticSearch(null);
+        _search.Dispose();
+        _source.Dispose();
+        SqliteConnection.ClearAllPools();
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    // ── The store ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public void FullTable_KeepsMessagesTheLiveTableDrops_AndStripsTheSummary()
+    {
+        SaveStateRow("state-1", "session-1");
+        var before = new List<Dictionary<string, object?>>
+        {
+            Dict("sys", "system", "You are Automaton."),
+            Dict("m1", "user", "The parcel for order 88213 is stuck in the warehouse."),
+            Dict("m2", "assistant", "I will raise a ticket with the warehouse team."),
+            Dict("m3", "user", "Thanks, keep me posted."),
+        };
+        _source.ReplaceConversationMessages("state-1", before);
+        Assert.Equal(4, _source.UpsertFullConversationMessages("state-1", before));
+
+        // Compaction: the summary is merged into the system prompt and the middle is gone.
+        var summary = SummaryHeader + "\nEstimated tokens at compaction: 900. Safe threshold: 800.\n- user: parcel 88213 stuck in warehouse\n- assistant: raising a ticket";
+        var after = new List<Dictionary<string, object?>>
+        {
+            Dict("sys", "system", "You are Automaton.\n\n" + summary),
+            Dict("m3", "user", "Thanks, keep me posted."),
+        };
+        _source.ReplaceConversationMessages("state-1", after);
+        _source.PruneConversationMessagesExcept("state-1", new[] { "sys", "m3" });
+        Assert.Equal(0, _source.UpsertFullConversationMessages("state-1", after));
+        Assert.True(_source.RecordConversationSummary("state-1", summary));
+
+        Assert.Equal(2, _source.LoadConversationMessages("state-1").Count);
+
+        var full = _source.LoadFullConversationMessages("state-1");
+        Assert.Equal(new[] { "sys", "m1", "m2", "m3" }, full.Select(r => r["MessageId"] as string));
+        Assert.Equal("You are Automaton.", full[0]["Content"] as string);
+        Assert.DoesNotContain(full, r => (r["Content"] as string ?? string.Empty).Contains(SummaryHeader, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void FullTable_RefreshesAStreamingMessageInPlace()
+    {
+        SaveStateRow("state-1", "session-1");
+        _source.UpsertFullConversationMessages("state-1", new List<Dictionary<string, object?>>
+        {
+            Dict("m1", "user", "question"),
+            Dict("m2", "assistant", "the reply, half"),
+        });
+        _source.UpsertFullConversationMessages("state-1", new List<Dictionary<string, object?>>
+        {
+            Dict("m1", "user", "question"),
+            Dict("m2", "assistant", "the reply, half way through, now complete"),
+        });
+
+        var full = _source.LoadFullConversationMessages("state-1");
+        Assert.Equal(2, full.Count);
+        Assert.Equal("the reply, half way through, now complete", full[1]["Content"] as string);
+    }
+
+    [Fact]
+    public void Summaries_RecordEachDistinctSummaryOnce_InOrder()
+    {
+        SaveStateRow("state-1", "session-1");
+        var first = SummaryHeader + "\nfirst pass";
+        var second = SummaryHeader + "\nsecond pass";
+
+        Assert.True(_source.RecordConversationSummary("state-1", first));
+        Assert.False(_source.RecordConversationSummary("state-1", first));
+        Assert.True(_source.RecordConversationSummary("state-1", second));
+        Assert.False(_source.RecordConversationSummary("state-1", second));
+
+        var rows = _source.LoadConversationSummaries("state-1");
+        Assert.Equal(new[] { first, second }, rows.Select(r => r["Content"] as string));
+        Assert.Equal(new object[] { 0L, 1L }, rows.Select(r => Convert.ToInt64(r["SummaryIndex"])).Cast<object>());
+    }
+
+    [Fact]
+    public void FullTranscript_ListsRawMessagesThenSummaries_WithOrigins()
+    {
+        SaveStateRow("state-1", "session-1");
+        _source.UpsertFullConversationMessages("state-1", new List<Dictionary<string, object?>>
+        {
+            Dict("sys", "system", "You are Automaton."),
+            Dict("m1", "user", "first"),
+            Dict("m2", "assistant", "second"),
+        });
+        _source.RecordConversationSummary("state-1", SummaryHeader + "\n- first and second");
+
+        var transcript = _source.LoadFullTranscript("state-1");
+
+        Assert.Equal(4, transcript.Count);
+        Assert.Equal(new[] { "raw", "raw", "raw", "compressed" }, transcript.Select(r => r["Origin"] as string));
+        Assert.Equal("system", transcript[3]["Role"] as string);
+        Assert.StartsWith(SummaryHeader, transcript[3]["Content"] as string, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrEmpty(transcript[3]["MessageId"] as string), "a summary entry needs an id the dialog can navigate by");
+    }
+
+    /// <summary>
+    /// A conversation saved before the full table existed has only its live rows, with the
+    /// summary merged into the system prompt. It is presented the same way as a new one.
+    /// </summary>
+    [Fact]
+    public void FullTranscript_SplitsALegacyMergedSummary()
+    {
+        SaveStateRow("state-1", "session-1");
+        var summary = SummaryHeader + "\n- an earlier exchange, condensed";
+        _source.ReplaceConversationMessages("state-1", new List<Dictionary<string, object?>>
+        {
+            Dict("sys", "system", "You are Automaton.\n\n" + summary),
+            Dict("m9", "user", "the latest message"),
+        });
+
+        var transcript = _source.LoadFullTranscript("state-1");
+
+        Assert.Equal(3, transcript.Count);
+        Assert.Equal("You are Automaton.", transcript[0]["Content"] as string);
+        Assert.Equal("raw", transcript[0]["Origin"] as string);
+        Assert.Equal("raw", transcript[1]["Origin"] as string);
+        Assert.Equal("compressed", transcript[2]["Origin"] as string);
+        Assert.Equal(summary, transcript[2]["Content"] as string);
+    }
+
+    /// <summary>
+    /// Compaction with no system prompt to merge into makes a system message that is nothing
+    /// but the summary. Stripping it leaves nothing raw, and a blank row would be a blank
+    /// bubble in the viewer.
+    /// </summary>
+    [Fact]
+    public void ASummaryThatIsTheWholeMessage_LeavesNoBlankRawRow()
+    {
+        SaveStateRow("state-1", "session-1");
+        var summary = SummaryHeader + "\n- everything before this was condensed";
+        var messages = new List<Dictionary<string, object?>>
+        {
+            Dict("s0", "system", summary),
+            Dict("m9", "user", "the latest message"),
+        };
+        _source.ReplaceConversationMessages("state-1", messages);
+        var (inserted, recorded) = _source.RecordFullTranscript("state-1", messages, new[] { summary });
+
+        Assert.Equal(1, inserted);
+        Assert.Equal(1, recorded);
+        var transcript = _source.LoadFullTranscript("state-1");
+        Assert.Equal(new[] { "raw", "compressed" }, transcript.Select(r => r["Origin"] as string));
+        Assert.DoesNotContain(transcript, r => string.IsNullOrWhiteSpace(r["Content"] as string));
+
+        // And the same when only legacy live rows exist.
+        _source.Execute("DELETE FROM ConversationMessagesFull WHERE StateId = 'state-1'");
+        _source.Execute("DELETE FROM ConversationSummaries WHERE StateId = 'state-1'");
+        var legacy = _source.LoadFullTranscript("state-1");
+        Assert.Equal(new[] { "raw", "compressed" }, legacy.Select(r => r["Origin"] as string));
+        Assert.DoesNotContain(legacy, r => string.IsNullOrWhiteSpace(r["Content"] as string));
+
+        var (split, origins) = ConversationSearchService.SplitForIndexing(new List<Message>
+        {
+            new() { Id = "s0", Role = "system", Content = summary },
+        });
+        Assert.Single(split);
+        Assert.Equal(new[] { "compressed" }, origins);
+    }
+
+    [Fact]
+    public void RecordFullTranscript_WritesMessagesAndSummariesTogether_AndDeduplicatesSummaries()
+    {
+        SaveStateRow("state-1", "session-1");
+        var summary = SummaryHeader + "\n- the gist";
+        var messages = new List<Dictionary<string, object?>>
+        {
+            Dict("sys", "system", "You are Automaton.\n\n" + summary),
+            Dict("m9", "user", "latest"),
+        };
+
+        var first = _source.RecordFullTranscript("state-1", messages, new[] { summary });
+        var second = _source.RecordFullTranscript("state-1", messages, new[] { summary });
+
+        Assert.Equal((2, 1), first);
+        Assert.Equal((0, 0), second);
+        Assert.Equal("You are Automaton.", _source.LoadFullConversationMessages("state-1")[0]["Content"] as string);
+        Assert.Single(_source.LoadConversationSummaries("state-1"));
+    }
+
+    [Fact]
+    public void SearchDatabase_UpgradesAFileFromBeforeVectorProgressExisted()
+    {
+        var directory = Path.Combine(_directory, "older");
+        Directory.CreateDirectory(directory);
+        var configPath = Path.Combine(directory, "config.db");
+        using (var config = new ConfigDatabase(configPath))
+        {
+            _ = config.DatabasePath;
+        }
+
+        var searchPath = SearchDatabase.PathFor(configPath);
+        using (var legacy = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = searchPath, Mode = SqliteOpenMode.ReadWriteCreate }.ToString()))
+        {
+            legacy.Open();
+            using var create = legacy.CreateCommand();
+            create.CommandText = @"
+                CREATE VIRTUAL TABLE ConversationSearch USING fts5(StateId UNINDEXED, ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp, tokenize='porter unicode61');
+                CREATE VIRTUAL TABLE DreamConversationSearch USING fts5(StateId UNINDEXED, ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp, tokenize='porter unicode61');
+                CREATE TABLE IndexProgress (Source TEXT NOT NULL, Id TEXT NOT NULL, FtsRevision TEXT, SourceUpdatedAt TEXT, SourceRevision INTEGER, SourceLength INTEGER, IndexedAt TEXT, PRIMARY KEY (Source, Id));
+                INSERT INTO IndexProgress (Source, Id, FtsRevision) VALUES ('chat', 's', 'abc');";
+            create.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+
+        using var upgraded = new SearchDatabase(searchPath, configPath, writable: true);
+
+        Assert.Contains("Origin", upgraded.Query("PRAGMA table_info(ConversationSearch)").Select(r => r["name"] as string));
+        Assert.Empty(upgraded.Query("SELECT Id FROM IndexProgress"));
+        Assert.Empty(upgraded.Query("SELECT Id FROM VectorProgress"));
+    }
+
+    [Fact]
+    public void DeletingTheConversation_TakesTheFullRowsAndSummariesWithIt()
+    {
+        SaveStateRow("state-1", "session-1");
+        _source.UpsertFullConversationMessages("state-1", new List<Dictionary<string, object?>> { Dict("m1", "user", "gone soon") });
+        _source.RecordConversationSummary("state-1", SummaryHeader + "\n- gone soon");
+
+        _source.Execute("DELETE FROM ConversationState WHERE Id = 'state-1'");
+
+        Assert.Empty(_source.LoadFullConversationMessages("state-1"));
+        Assert.Empty(_source.LoadConversationSummaries("state-1"));
+    }
+
+    // ── Helpers the index relies on ───────────────────────────────────────
+
+    [Fact]
+    public void StripAndExtract_AreExactInverses()
+    {
+        var prompt = "You are Automaton.";
+        var summary = SummaryHeader + "\n- the gist";
+        var merged = CompressionSupport.MergeSummary(prompt, summary);
+
+        Assert.Equal(prompt, CompressionSupport.StripSummary(merged));
+        Assert.Equal(summary, CompressionSupport.ExtractSummary(merged));
+        Assert.Null(CompressionSupport.ExtractSummary(prompt));
+        Assert.Equal(prompt, CompressionSupport.StripSummary(prompt));
+    }
+
+    [Fact]
+    public void SplitForIndexing_MovesTheSummaryToTheEndAsCompressed()
+    {
+        var messages = new List<Message>
+        {
+            new() { Id = "sys", Role = "system", Content = CompressionSupport.MergeSummary("You are Automaton.", SummaryHeader + "\n- gist") },
+            new() { Id = "m1", Role = "user", Content = "hello" },
+        };
+
+        var (split, origins) = ConversationSearchService.SplitForIndexing(messages);
+
+        Assert.Equal(3, split.Count);
+        Assert.Equal(new[] { "raw", "raw", "compressed" }, origins);
+        Assert.Equal("You are Automaton.", split[0].Content);
+        Assert.Equal(SummaryHeader + "\n- gist", split[2].Content);
+    }
+
+    [Fact]
+    public void Fingerprint_MovesWhenOnlyTheOriginChanges()
+    {
+        var messages = new List<Message> { new() { Role = "system", Content = "same words" } };
+
+        var raw = ConversationSearchService.Fingerprint("{}", messages, new[] { SearchOrigins.Raw });
+        var compressed = ConversationSearchService.Fingerprint("{}", messages, new[] { SearchOrigins.Compressed });
+
+        Assert.NotEqual(raw, compressed);
+        Assert.Equal(raw, ConversationSearchService.Fingerprint("{}", messages));
+    }
+
+    [Fact]
+    public void Chunker_EmbedsASummaryAndTagsItCompressed_ButStillSkipsARawSystemPrompt()
+    {
+        var state = new ConversationState
+        {
+            SessionId = "session-1",
+            Messages = new List<Message>
+            {
+                new() { Id = "sys", Role = "system", Content = "a system prompt that is boilerplate across every conversation" },
+                new() { Id = "m1", Role = "user", Content = "the first question about the search index and how it is written" },
+                new() { Id = "s1", Role = "system", Content = SummaryHeader + "\n- the user asked how the search index is written" },
+            },
+        };
+
+        var chunks = TranscriptChunker.Chunk(ConversationSearchService.ChatSource, "state-1", state, new[] { "raw", "raw", "compressed" });
+
+        Assert.Equal(2, chunks.Count);
+        Assert.Equal(new[] { 1, 2 }, chunks.Select(c => c.MessageIndex));
+        Assert.Equal(new[] { SearchOrigins.Raw, SearchOrigins.Compressed }, chunks.Select(c => c.Origin));
+    }
+
+    // ── The index ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Index_TagsEveryHitRawOrCompressed_AndReturnsBothForTheSameFact()
+    {
+        SaveCompactedConversation("state-1", "session-1");
+
+        Assert.True(_service.IndexStoredConversation(ConversationSearchService.ChatSource, "state-1"));
+
+        var hits = _service.SearchMessages("warehouse");
+        var raw = hits.Where(h => h.Origin == SearchOrigins.Raw).ToList();
+        var compressed = hits.Where(h => h.Origin == SearchOrigins.Compressed).ToList();
+
+        Assert.NotEmpty(raw);
+        Assert.Single(compressed);
+        Assert.Contains(raw, h => h.Role == "user");
+        Assert.Equal("system", compressed[0].Role);
+
+        // The summary sits after every raw message, and its position says so.
+        Assert.Equal(4, compressed[0].MessageIndex);
+        Assert.All(raw, h => Assert.True(h.MessageIndex >= 0 && h.MessageIndex < 4));
+    }
+
+    [Fact]
+    public void ConversationResult_CarriesTheOriginOfItsBestMatch()
+    {
+        SaveCompactedConversation("state-1", "session-1");
+        _service.IndexStoredConversation(ConversationSearchService.ChatSource, "state-1");
+
+        // "posted" is only in a raw message; "condensed" is only in the summary.
+        var rawOnly = Assert.Single(_service.Search("posted"));
+        var summaryOnly = Assert.Single(_service.Search("condensed"));
+
+        Assert.Equal(SearchOrigins.Raw, rawOnly.Origin);
+        Assert.Equal(SearchOrigins.Compressed, summaryOnly.Origin);
+    }
+
+    [Fact]
+    public void KeywordHit_CarriesItsRowSoTheDialogNeedNotInferIt()
+    {
+        SaveCompactedConversation("state-1", "session-1");
+        _service.IndexStoredConversation(ConversationSearchService.ChatSource, "state-1");
+
+        var hit = _service.SearchMessages("posted").Single();
+
+        Assert.Equal("state-1", hit.StateId);
+        Assert.Equal("m3", hit.MessageId);
+        Assert.Equal(3, hit.MessageIndex);
+    }
+
+    [Fact]
+    public async Task ReIndexing_AfterCompaction_KeepsTheDroppedMessagesSearchable()
+    {
+        SaveStateRow("state-1", "session-1");
+        var before = new List<Dictionary<string, object?>>
+        {
+            Dict("m1", "user", "the parcel is stuck in the warehouse"),
+            Dict("m2", "assistant", "raising a ticket"),
+        };
+        _source.ReplaceConversationMessages("state-1", before);
+        _source.UpsertFullConversationMessages("state-1", before);
+
+        using var indexer = NewIndexer();
+        Assert.True(indexer.TryStart());
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => _service.SearchMessages("warehouse").Count == 1, "first index");
+
+        var after = new List<Dictionary<string, object?>> { Dict("m2", "assistant", "raising a ticket") };
+        _source.ReplaceConversationMessages("state-1", after);
+        _source.PruneConversationMessagesExcept("state-1", new[] { "m2" });
+        _source.UpsertFullConversationMessages("state-1", after);
+        _source.RecordConversationSummary("state-1", SummaryHeader + "\n- the parcel was stuck in the warehouse");
+        _source.Execute("UPDATE ConversationState SET Revision = Revision + 1, UpdatedAt = @Now WHERE Id = 'state-1'",
+            new SqliteParameter("@Now", DateTime.UtcNow.AddSeconds(1).ToString("O")));
+
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => _service.SearchMessages("warehouse").Count == 2, "re-index after compaction");
+
+        var hits = _service.SearchMessages("warehouse");
+        Assert.Contains(hits, h => h.Origin == SearchOrigins.Raw && h.MessageId == "m1");
+        Assert.Contains(hits, h => h.Origin == SearchOrigins.Compressed);
+    }
+
+    [Fact]
+    public async Task SemanticHit_CarriesTheChunkOrigin()
+    {
+        var embeddings = new FakeEmbeddings();
+        SaveStateRow("state-1", "session-1");
+        var messages = new List<Dictionary<string, object?>>
+        {
+            Dict("m1", "user", "an opening question that is long enough to be embedded on its own"),
+            Dict("m2", "assistant", "an answer that is also long enough to be embedded on its own"),
+        };
+        _source.ReplaceConversationMessages("state-1", messages);
+        _source.UpsertFullConversationMessages("state-1", messages);
+        _source.RecordConversationSummary("state-1", SummaryHeader + "\n- the warehouse parcel ticket was raised for the stuck order");
+
+        using var indexer = NewIndexer();
+        Assert.True(indexer.TryStart(embeddings));
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => _search.Query("SELECT Id FROM VectorProgress").Count >= 1, "not embedded");
+        await WaitForAsync(() => new VectorIndex(_search).ActiveGeneration() != null, "no generation");
+
+        ConversationSearchService.ConfigureSemanticSearch(embeddings, new ManagedVectorScan(_search));
+        var hits = await _service.SearchMessagesAsync("warehouse parcel ticket stuck order");
+
+        var semantic = hits.First(h => h.MatchKind != MatchKinds.Lexical);
+        Assert.Equal(SearchOrigins.Compressed, semantic.Origin);
+        Assert.Equal(2, semantic.MessageIndex);
+    }
+
+    /// <summary>
+    /// A virtual table cannot gain a column. An index built before Origin existed is dropped on
+    /// open and its progress cleared, so the first reconciliation rebuilds it.
+    /// </summary>
+    [Fact]
+    public void SearchDatabase_RebuildsAnIndexBuiltBeforeOriginExisted()
+    {
+        var directory = Path.Combine(_directory, "legacy");
+        Directory.CreateDirectory(directory);
+        var configPath = Path.Combine(directory, "config.db");
+        using (var config = new ConfigDatabase(configPath))
+        {
+            _ = config.DatabasePath;
+        }
+
+        var searchPath = SearchDatabase.PathFor(configPath);
+        using (var legacy = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = searchPath, Mode = SqliteOpenMode.ReadWriteCreate }.ToString()))
+        {
+            legacy.Open();
+            using var create = legacy.CreateCommand();
+            create.CommandText = @"
+                CREATE VIRTUAL TABLE ConversationSearch USING fts5(StateId UNINDEXED, ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp, tokenize='porter unicode61');
+                CREATE VIRTUAL TABLE DreamConversationSearch USING fts5(StateId UNINDEXED, ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp, tokenize='porter unicode61');
+                CREATE TABLE IndexProgress (Source TEXT NOT NULL, Id TEXT NOT NULL, FtsRevision TEXT, SourceUpdatedAt TEXT, SourceRevision INTEGER, SourceLength INTEGER, IndexedAt TEXT, PRIMARY KEY (Source, Id));
+                CREATE TABLE VectorProgress (Source TEXT NOT NULL, Id TEXT NOT NULL, Generation INTEGER NOT NULL, VecRevision TEXT, VecFingerprint TEXT, ChunkCount INTEGER, IndexedAt TEXT, PRIMARY KEY (Source, Id, Generation));
+                INSERT INTO ConversationSearch (StateId, ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp) VALUES ('s', 'c', 'c', 'c', NULL, 'user', 'old shape', 'now');
+                INSERT INTO IndexProgress (Source, Id, FtsRevision) VALUES ('chat', 's', 'abc');";
+            create.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+
+        using var upgraded = new SearchDatabase(searchPath, configPath, writable: true);
+
+        var columns = upgraded.Query("PRAGMA table_info(ConversationSearch)").Select(r => r["name"] as string).ToList();
+        Assert.Contains("Origin", columns);
+        Assert.Empty(upgraded.Query("SELECT Id FROM IndexProgress"));
+        Assert.Empty(upgraded.Query("SELECT StateId FROM ConversationSearch"));
+    }
+
+    // ── Harness ───────────────────────────────────────────────────────────
+
+    private static Dictionary<string, object?> Dict(string id, string role, string content) => new()
+    {
+        ["messageId"] = id,
+        ["role"] = role,
+        ["content"] = content,
+        ["parts"] = null,
+    };
+
+    private void SaveStateRow(string stateId, string sessionId)
+    {
+        var state = new ConversationState { SessionId = sessionId };
+        var now = DateTime.UtcNow.ToString("O");
+        _source.Execute(@"
+            INSERT INTO ConversationState (Id, State, SessionId, Revision, CreatedAt, UpdatedAt)
+            VALUES (@Id, @State, @Session, 1, @Now, @Now)",
+            new SqliteParameter("@Id", stateId),
+            new SqliteParameter("@State", JsonSerializer.Serialize(state)),
+            new SqliteParameter("@Session", sessionId),
+            new SqliteParameter("@Now", now));
+    }
+
+    /// <summary>
+    /// A conversation after one compaction: four raw messages in the full table, the live table
+    /// holding only the summary-bearing system prompt and the last user turn, and the summary
+    /// recorded. "warehouse" appears in a dropped message and in the summary; "posted" only in
+    /// a kept raw message; "condensed" only in the summary.
+    /// </summary>
+    private void SaveCompactedConversation(string stateId, string sessionId)
+    {
+        SaveStateRow(stateId, sessionId);
+        var summary = SummaryHeader + "\n- condensed: the parcel for order 88213 was stuck in the warehouse and a ticket was raised";
+        var before = new List<Dictionary<string, object?>>
+        {
+            Dict("sys", "system", "You are Automaton."),
+            Dict("m1", "user", "The parcel for order 88213 is stuck in the warehouse."),
+            Dict("m2", "assistant", "I will raise a ticket with the warehouse team."),
+            Dict("m3", "user", "Thanks, keep me posted."),
+        };
+        _source.UpsertFullConversationMessages(stateId, before);
+        _source.ReplaceConversationMessages(stateId, new List<Dictionary<string, object?>>
+        {
+            Dict("sys", "system", "You are Automaton.\n\n" + summary),
+            Dict("m3", "user", "Thanks, keep me posted."),
+        });
+        _source.RecordConversationSummary(stateId, summary);
+    }
+
+    private SearchIndexer NewIndexer()
+    {
+        return new SearchIndexer(_service, _search, _source, new SearchIndexerOptions
+        {
+            ReconcileInterval = TimeSpan.FromHours(1),
+            QuietPeriod = TimeSpan.Zero,
+            HookSystemEvents = false,
+            VectorOptions = new VectorWorkerOptions { BatchSize = 4, RetryDelay = TimeSpan.FromMilliseconds(50) },
+        });
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition, string what)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(10), what);
+            await Task.Delay(25);
+        }
+    }
+
+    /// <summary>A bag-of-words stand-in for the embedding server, enough to carry an origin out to a caller.</summary>
+    private sealed class FakeEmbeddings : IEmbeddingClient
+    {
+        private const int Dimensions = 16;
+
+        public FakeEmbeddings()
+        {
+            Contract = new EmbeddingContract(Path.Combine(Path.GetTempPath(), "fake-fulltranscript.gguf"), Dimensions);
+        }
+
+        public EmbeddingContract Contract { get; }
+
+        public Task<bool> IsAvailableAsync(CancellationToken cancellationToken) => Task.FromResult(true);
+
+        public Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<float[]>>(texts.Select(Vector).ToList());
+        }
+
+        public static float[] Vector(string text)
+        {
+            var vector = new float[Dimensions];
+            foreach (var word in (text ?? string.Empty).ToLowerInvariant().Split(new[] { ' ', '\n', '-', ':', ',', '.' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                uint hash = 2166136261;
+                foreach (var c in word)
+                {
+                    hash = (hash ^ c) * 16777619;
+                }
+
+                vector[(int)(hash % Dimensions)] += 1;
+            }
+
+            var norm = Math.Sqrt(vector.Sum(v => (double)v * v));
+            if (norm > 0)
+            {
+                for (var i = 0; i < vector.Length; i++)
+                {
+                    vector[i] = (float)(vector[i] / norm);
+                }
+            }
+
+            return vector;
+        }
+    }
+}

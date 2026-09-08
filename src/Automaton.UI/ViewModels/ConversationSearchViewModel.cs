@@ -357,15 +357,16 @@ public partial class ConversationSearchViewModel : ViewModelBase
         if (hit.MessageIndex >= 0 && hit.MessageIndex < messages.Count)
         {
             var byIndex = messages[hit.MessageIndex];
-            if (string.Equals(byIndex.Role, hit.Role, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(byIndex.Role, hit.Role, StringComparison.OrdinalIgnoreCase) && byIndex.IsCompressed == hit.IsCompressed)
             {
                 return byIndex;
             }
 
-            // The role disagreeing means the transcript is not the one the chunk was cut from -
-            // a stale index, or a different stored row for this session. Fall through rather
-            // than scrolling somewhere confidently wrong.
-            AutomatonDebug.LogWarning($"ConversationSearchViewModel.FindMatchedMessage: message {hit.MessageIndex} is '{byIndex.Role}' but the hit says '{hit.Role}'; ignoring the position");
+            // The role or the origin disagreeing means the transcript is not the one the index
+            // row was built from - a stale index, or a different stored row for this session.
+            // A summary and a system prompt share a role, which is why origin is checked too.
+            // Fall through rather than scrolling somewhere confidently wrong.
+            AutomatonDebug.LogWarning($"ConversationSearchViewModel.FindMatchedMessage: message {hit.MessageIndex} is '{byIndex.Role}' ({byIndex.OriginLabel}) but the hit says '{hit.Role}' ({hit.OriginLabel}); ignoring the position");
         }
 
         var probe = hit.Probe;
@@ -591,6 +592,9 @@ public class ConversationHitViewModel
         MessageIndex = hit?.MessageIndex ?? -1;
         MessageId = hit?.MessageId;
         IsSemantic = hit?.MatchKind == MatchKinds.Semantic;
+        Origin = SearchOrigins.Normalize(hit?.Origin);
+        IsCompressed = Origin == SearchOrigins.Compressed;
+        OriginLabel = IsCompressed ? "compressed" : "raw";
     }
 
     public ConversationHitGroupViewModel Group { get; }
@@ -622,6 +626,15 @@ public class ConversationHitViewModel
 
     /// <summary>True when this was found by meaning, so its snippet has no highlighted terms.</summary>
     public bool IsSemantic { get; }
+
+    /// <summary>"raw" or "compressed"; see <see cref="SearchOrigins"/>.</summary>
+    public string Origin { get; }
+
+    /// <summary>True when the matched text is a compaction summary rather than a message as sent.</summary>
+    public bool IsCompressed { get; }
+
+    /// <summary>The origin as the list shows it beside the role.</summary>
+    public string OriginLabel { get; }
 
     private static string BuildProbe(string markedSnippet)
     {
@@ -665,7 +678,9 @@ public partial class TranscriptMessageViewModel : ObservableObject
         MessageId = message?.MessageId ?? string.Empty;
         Role = message?.Role ?? string.Empty;
         Content = message?.Content ?? string.Empty;
-        RoleLabel = BuildRoleLabel(Role);
+        IsCompressed = message?.IsCompressed ?? false;
+        OriginLabel = IsCompressed ? "compressed" : "raw";
+        RoleLabel = IsCompressed ? "Compaction summary" : BuildRoleLabel(Role);
         IsUser = string.Equals(Role, "user", StringComparison.OrdinalIgnoreCase);
         IsAssistant = string.Equals(Role, "assistant", StringComparison.OrdinalIgnoreCase);
         IsTool = string.Equals(Role, "tool", StringComparison.OrdinalIgnoreCase);
@@ -690,6 +705,12 @@ public partial class TranscriptMessageViewModel : ObservableObject
     public bool IsTool { get; }
 
     public bool IsSystem { get; }
+
+    /// <summary>True when this entry is a compaction summary, shown after the raw messages it condensed.</summary>
+    public bool IsCompressed { get; }
+
+    /// <summary>"raw" or "compressed", shown beside the role.</summary>
+    public string OriginLabel { get; }
 
     public static string BuildRoleLabel(string role)
     {

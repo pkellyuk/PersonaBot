@@ -738,6 +738,10 @@ public sealed class RememberSearchHitBody
 
     [JsonPropertyName("timestamp")]
     public string Timestamp { get; set; } = string.Empty;
+
+    /// <summary>"raw" for a message as sent, "compressed" for a compaction summary. Absent from older peers, which reads as raw.</summary>
+    [JsonPropertyName("origin")]
+    public string Origin { get; set; } = "raw";
 }
 
 public sealed class RememberSearchResponseBody

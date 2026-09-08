@@ -134,10 +134,22 @@
 
                     <DataTemplate DataType="vm:ConversationHitViewModel">
                         <StackPanel Margin="0,3,0,3" Spacing="1">
-                            <TextBlock Text="{Binding RoleLabel}"
-                                       FontSize="10"
-                                       FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextDimBrush}"/>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="{Binding RoleLabel}"
+                                           FontSize="10"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <!-- Every hit says whether it is a message as sent or a compaction
+                                     summary. Both are indexed on purpose; the reader picks. -->
+                                <Border CornerRadius="3"
+                                        Padding="4,0"
+                                        VerticalAlignment="Center"
+                                        Background="{StaticResource BgTertiaryBrush}">
+                                    <TextBlock Text="{Binding OriginLabel}"
+                                               FontSize="9"
+                                               Foreground="{StaticResource TextAccentBrush}"/>
+                                </Border>
+                            </StackPanel>
                             <controls:HighlightedTextBlock MarkedText="{Binding MarkedSnippet}"
                                                            FontSize="12"
                                                            TextWrapping="Wrap"
@@ -224,11 +236,20 @@
                                                 Classes.matched="{Binding IsMatch}">
                                             <Grid RowDefinitions="Auto,Auto">
                                                 <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,6">
-                                                    <TextBlock Grid.Column="0"
-                                                               Text="{Binding RoleLabel}"
-                                                               FontSize="11"
-                                                               FontWeight="Bold"
-                                                               Foreground="{StaticResource TextAccentBrush}"/>
+                                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Text="{Binding RoleLabel}"
+                                                                   FontSize="11"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="{StaticResource TextAccentBrush}"/>
+                                                        <Border CornerRadius="3"
+                                                                Padding="4,0"
+                                                                VerticalAlignment="Center"
+                                                                Background="{StaticResource BgTertiaryBrush}">
+                                                            <TextBlock Text="{Binding OriginLabel}"
+                                                                       FontSize="9"
+                                                                       Foreground="{StaticResource TextDimBrush}"/>
+                                                        </Border>
+                                                    </StackPanel>
                                                     <TextBlock Grid.Column="1"
                                                                Text="match"
                                                                FontSize="10"

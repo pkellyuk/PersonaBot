@@ -14,6 +14,7 @@ namespace Automaton.Core.Services.Search;
 /// <see cref="Chunk(string, string, ConversationState)"/>.
 /// </param>
 /// <param name="CharStart">Offset of this chunk within the trimmed message, for future highlighting.</param>
+/// <param name="Origin"><see cref="SearchOrigins.Raw"/> for a message as sent, <see cref="SearchOrigins.Compressed"/> for a compaction summary.</param>
 public readonly record struct TranscriptChunk(
     string ChunkId,
     string Source,
@@ -25,7 +26,8 @@ public readonly record struct TranscriptChunk(
     int MessageIndex,
     int ChunkIndex,
     int CharStart,
-    string Text);
+    string Text,
+    string Origin);
 
 /// <summary>
 /// Cuts a conversation into the pieces that get embedded.
@@ -37,10 +39,13 @@ public readonly record struct TranscriptChunk(
 /// the whole set has to be replaceable when the conversation changes.
 /// </para>
 /// <para>
-/// Only user and assistant messages are embedded. Tool output is three quarters of the stored
-/// text in this corpus and is exactly what FTS is better at - a file path, an error string, a
-/// command - while system messages are near-identical boilerplate that would match every query
-/// weakly and crowd out real hits. Both remain fully searchable by keyword. See SEARCH.md.
+/// Only user and assistant messages are embedded, plus every compaction summary. Tool output is
+/// three quarters of the stored text in this corpus and is exactly what FTS is better at - a
+/// file path, an error string, a command - while system prompts are near-identical boilerplate
+/// that would match every query weakly and crowd out real hits. Both remain fully searchable by
+/// keyword. A summary is carried under the system role but is the opposite of boilerplate: it
+/// is a dense account of what the conversation was about, which is what a search by meaning is
+/// for. See SEARCH.md.
 /// </para>
 /// </remarks>
 public static class TranscriptChunker
@@ -61,6 +66,17 @@ public static class TranscriptChunker
     /// </para>
     /// </remarks>
     public static IReadOnlyList<TranscriptChunk> Chunk(string source, string stateId, ConversationState state)
+    {
+        return Chunk(source, stateId, state, null);
+    }
+
+    /// <summary>
+    /// Every chunk of every eligible message, with <paramref name="origins"/> giving each
+    /// message's origin by position. A message whose origin is
+    /// <see cref="SearchOrigins.Compressed"/> is embedded whatever its role; a null or short
+    /// list means every message is raw.
+    /// </summary>
+    public static IReadOnlyList<TranscriptChunk> Chunk(string source, string stateId, ConversationState state, IReadOnlyList<string>? origins)
     {
         if (string.IsNullOrWhiteSpace(source))
         {
@@ -91,7 +107,11 @@ public static class TranscriptChunker
         for (var messageIndex = 0; messageIndex < messages.Count; messageIndex++)
         {
             var message = messages[messageIndex];
-            if (!IsEligible(message))
+            var origin = origins != null && messageIndex < origins.Count
+                ? SearchOrigins.Normalize(origins[messageIndex])
+                : SearchOrigins.Raw;
+
+            if (!IsEligible(message, origin))
             {
                 skipped++;
                 continue;
@@ -111,28 +131,39 @@ public static class TranscriptChunker
                     messageIndex,
                     chunkIndex,
                     EmbeddingContract.ChunkStart(chunkIndex),
-                    pieces[chunkIndex]));
+                    pieces[chunkIndex],
+                    origin));
             }
         }
 
-        AutomatonDebug.Log($"TranscriptChunker.Chunk: {source}:{stateId} - {chunks.Count} chunk(s) from {messages.Count - skipped} of {messages.Count} message(s)");
+        AutomatonDebug.Log($"TranscriptChunker.Chunk: {source}:{stateId} - {chunks.Count} chunk(s) from {messages.Count - skipped} of {messages.Count} message(s), {chunks.Count(c => c.Origin == SearchOrigins.Compressed)} from summaries");
         return chunks;
     }
 
-    /// <summary>Whether this message is embedded at all.</summary>
+    /// <summary>Whether this raw message is embedded at all.</summary>
     public static bool IsEligible(Message? message)
+    {
+        return IsEligible(message, SearchOrigins.Raw);
+    }
+
+    /// <summary>
+    /// Whether this message is embedded: a user or assistant message of useful length, or a
+    /// compaction summary of useful length whatever role carries it.
+    /// </summary>
+    public static bool IsEligible(Message? message, string? origin)
     {
         if (message == null)
         {
             return false;
         }
 
-        if (!Roles.Contains(message.Role, StringComparer.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(message.Content))
         {
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(message.Content))
+        var compressed = SearchOrigins.Normalize(origin) == SearchOrigins.Compressed;
+        if (!compressed && !Roles.Contains(message.Role, StringComparer.OrdinalIgnoreCase))
         {
             return false;
         }

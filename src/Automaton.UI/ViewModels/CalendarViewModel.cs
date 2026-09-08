@@ -723,13 +723,13 @@ public partial class CalendarViewModel : ViewModelBase, IDisposable
     {
         return ActAsync(nameof(PauseAsync), async t =>
         {
-            var resume = t.Status == CalendarTaskStatus.Paused;
-            if (resume)
+            if (t.Status == CalendarTaskStatus.Paused)
             {
-                await _calendar.SetNextAsync(t.Id, CalendarSchedule.NextAfter(t, DateTime.UtcNow) ?? DateTime.UtcNow);
+                await _calendar.ResumeAsync(t.Id);
+                return;
             }
 
-            await _calendar.SetStatusAsync(t.Id, resume ? CalendarTaskStatus.Pending : CalendarTaskStatus.Paused);
+            await _calendar.SetStatusAsync(t.Id, CalendarTaskStatus.Paused);
         });
     }
 

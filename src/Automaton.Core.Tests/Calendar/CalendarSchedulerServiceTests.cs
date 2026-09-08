@@ -381,4 +381,54 @@ public sealed class CalendarSchedulerServiceTests : IDisposable
         scheduler.Start();
         Assert.False(scheduler.IsRunning);
     }
+
+    [Fact]
+    public async Task TwoTasksInOneChat_TheSecondIsDeferredRatherThanRunOrFailed()
+    {
+        var scheduler = NewScheduler();
+        var gate = new TaskCompletionSource();
+        _runner.OnTurn = async (_, _, _) =>
+        {
+            await gate.Task;
+            return "Done.";
+        };
+
+        // Both fall due now and both target the seeded thread.
+        var first = CalendarTestDatabase.DueDaily("First");
+        var second = CalendarTestDatabase.DueDaily("Second");
+        await _db.Calendar.CreateTaskAsync(first);
+        await _db.Calendar.CreateTaskAsync(second);
+        var secondNextBefore = (await _db.Calendar.GetTaskAsync(second.Id))!.NextRunAt;
+
+        await scheduler.PollOnceAsync(CancellationToken.None);
+
+        // One turn is in flight; wait for the other to have been turned away.
+        var stopwatch = Stopwatch.StartNew();
+        while (scheduler.IsTaskRunning(first.Id) && scheduler.IsTaskRunning(second.Id))
+        {
+            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(15), "neither run was deferred");
+            await Task.Delay(25);
+        }
+
+        var running = Assert.Single(_runner.Calls);
+        var deferredId = running.CalendarTaskId == first.Id ? second.Id : first.Id;
+        await WaitForIdleAsync(scheduler, deferredId);
+
+        // Deferred means: no run row at all, and the schedule exactly where it was.
+        Assert.Empty(await _db.Calendar.ListRunsAsync(deferredId));
+        var deferred = (await _db.Calendar.GetTaskAsync(deferredId))!;
+        Assert.Equal(CalendarTaskStatus.Pending, deferred.Status);
+        if (deferredId == second.Id)
+        {
+            Assert.Equal(secondNextBefore, deferred.NextRunAt);
+        }
+
+        gate.SetResult();
+        await WaitForIdleAsync(scheduler, running.CalendarTaskId!);
+
+        // And once the chat is free the deferred task runs on the next poll.
+        await scheduler.PollOnceAsync(CancellationToken.None);
+        await WaitForIdleAsync(scheduler, deferredId);
+        Assert.Contains(_runner.Calls, c => c.CalendarTaskId == deferredId);
+    }
 }

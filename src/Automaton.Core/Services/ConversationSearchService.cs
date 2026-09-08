@@ -329,7 +329,7 @@ public sealed class ConversationSearchService : IDisposable
                     }
 
                     var content = message.Content ?? string.Empty;
-                    if (string.IsNullOrWhiteSpace(content))
+                    if (IsPlaceholderContent(content))
                     {
                         continue;
                     }
@@ -505,7 +505,7 @@ public sealed class ConversationSearchService : IDisposable
                 {
                     Id = r.TryGetValue("MessageId", out var mid) ? mid as string ?? string.Empty : string.Empty,
                     Role = r.TryGetValue("Role", out var role) ? role as string ?? string.Empty : string.Empty,
-                    Content = r.TryGetValue("Content", out var content) ? content as string ?? string.Empty : string.Empty,
+                    Content = StripReasoning(r.TryGetValue("Content", out var content) ? content as string : null),
                 });
                 origins.Add(SearchOrigins.Normalize(r.TryGetValue("Origin", out var origin) ? origin as string : null));
             }
@@ -546,7 +546,7 @@ public sealed class ConversationSearchService : IDisposable
 
             if (summary == null)
             {
-                messages.Add(message);
+                messages.Add(new Message { Id = message.Id, Role = message.Role, Content = StripReasoning(message.Content), Parts = message.Parts });
                 origins.Add(SearchOrigins.Raw);
                 continue;
             }
@@ -1315,7 +1315,14 @@ public sealed class ConversationSearchService : IDisposable
                 return Array.Empty<ChunkNeighbour>();
             }
 
-            return index.Nearest(embedded[0], generation.Value, projectId, source, k);
+            var nearest = index.Nearest(embedded[0], generation.Value, projectId, source, k);
+            var kept = nearest.Where(n => n.Distance <= MaxSemanticDistance).ToList();
+            if (kept.Count < nearest.Count)
+            {
+                AutomatonDebug.Log($"ConversationSearchService.NearestAsync: '{query}' - dropped {nearest.Count - kept.Count} of {nearest.Count} chunk(s) beyond distance {MaxSemanticDistance}");
+            }
+
+            return kept;
         }
         catch (Exception ex)
         {
@@ -1357,7 +1364,7 @@ public sealed class ConversationSearchService : IDisposable
 
         sql += OriginPredicate(origins, parameters);
         sql += DateRangePredicate(dates, "ConversationSearch", parameters);
-        sql += " ORDER BY Rank LIMIT @Limit";
+        sql += RankOrdering + " LIMIT @Limit";
         return _db.Query(sql, parameters.ToArray()).Select(BuildMessageHit).Where(h => h != null).Select(h => h!).ToList();
     }
 
@@ -1497,17 +1504,80 @@ public sealed class ConversationSearchService : IDisposable
         }
     }
 
+    /// <summary>
+    /// The query to try when every word together found nothing. With three or more words it
+    /// asks for any two of the three most specific together, so "penguin beak fracture
+    /// treatment" cannot come back with everything that ever said "treatment"; with two words
+    /// either alone will do, because one of them may simply be misspelt.
+    /// </summary>
     private static string BuildOrFallbackQuery(string[] tokens)
     {
-        var fallbackTokens = tokens
-            .Select(t => t.Trim().Replace("\"", ""))
-            .Where(t => t.Length > 0)
+        var fallbackTokens = MeaningfulTerms(string.Join(" ", tokens ?? Array.Empty<string>()))
             .OrderByDescending(t => t.Any(char.IsDigit))
             .ThenByDescending(t => t.Length)
             .ThenBy(t => t, StringComparer.OrdinalIgnoreCase)
-            .Take(3);
+            .Take(3)
+            .Select(FtsTerm)
+            .ToList();
 
-        return string.Join(" OR ", fallbackTokens.Select(t => $"\"{t}\""));
+        if (fallbackTokens.Count < 3)
+        {
+            return string.Join(" OR ", fallbackTokens);
+        }
+
+        var pairs = new List<string>();
+        for (var i = 0; i < fallbackTokens.Count; i++)
+        {
+            for (var j = i + 1; j < fallbackTokens.Count; j++)
+            {
+                pairs.Add($"({fallbackTokens[i]} AND {fallbackTokens[j]})");
+            }
+        }
+
+        return string.Join(" OR ", pairs);
+    }
+
+    private static readonly Regex ReasoningBlock = new(@"<think>.*?</think>", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// The content with the model's reasoning taken out. Half of the nearest chunks to a
+    /// nonsense query were fragments like "Let me fix the query" from inside think blocks:
+    /// process, not memory, and close to everything. The reply outside the block stays. A
+    /// message that was nothing but reasoning becomes empty and is skipped.
+    /// </summary>
+    public static string StripReasoning(string? content)
+    {
+        if (string.IsNullOrEmpty(content) || content.IndexOf("<think>", StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            return content ?? string.Empty;
+        }
+
+        var stripped = ReasoningBlock.Replace(content, string.Empty);
+
+        // An unterminated block (a reply cut off mid-thought) runs to the end.
+        var open = stripped.IndexOf("<think>", StringComparison.OrdinalIgnoreCase);
+        if (open >= 0)
+        {
+            stripped = stripped[..open];
+        }
+
+        return stripped.Trim();
+    }
+
+    /// <summary>
+    /// Content that is a placeholder for something removed rather than text anyone wrote -
+    /// an image the desktop stripped from a computer-use turn. Indexing it makes the
+    /// placeholder itself a search result.
+    /// </summary>
+    public static bool IsPlaceholderContent(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return true;
+        }
+
+        var trimmed = content.Trim();
+        return trimmed.StartsWith("[image from ", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith(" removed]", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -1546,7 +1616,7 @@ public sealed class ConversationSearchService : IDisposable
                 sql += ExcludeDreamChatsPredicate(tableName);
             }
 
-            sql += " ORDER BY Rank LIMIT @Limit";
+            sql += RankOrdering + " LIMIT @Limit";
 
             foreach (var row in _db.Query(sql, parameters.ToArray()))
             {
@@ -1613,6 +1683,74 @@ public sealed class ConversationSearchService : IDisposable
         return results;
     }
 
+    /// <summary>
+    /// How keyword hits are ordered. bm25 is negative, better the more negative, and a tool
+    /// row's score is halved towards zero so that a fetched page or a command's output ranks
+    /// behind what a person or the assistant actually said when both match. The first live test
+    /// (SEARCH.md §9) returned four Wikipedia maintenance tags and an RSS URL for "military
+    /// service"; they still match, they no longer lead. Tool rows are not excluded: a file path
+    /// or an error string is exactly what keyword search is for.
+    /// </summary>
+    private const string RankOrdering = " ORDER BY (CASE WHEN Role = 'tool' THEN Rank * 0.5 ELSE Rank END)";
+
+    /// <summary>
+    /// The cosine distance beyond which a chunk is not offered as a semantic hit at all. The
+    /// nearest-k scan always returns k rows, however far; without a floor a query on a common
+    /// word fills the list with whatever is least far, and rank fusion then places those above
+    /// real keyword hits.
+    /// </summary>
+    /// <remarks>
+    /// Measured on 8 September 2026 against Qwen3-Embedding-0.6B over 8,199 chunks (SEARCH.md
+    /// §9): true positives for five queries sat between 0.21 and 0.40; the nearest chunk to a
+    /// nonsense query was 0.51; an idiom's near-misses were 0.36 to 0.43. 0.45 removes every
+    /// nonsense hit and keeps every true one seen. The first guess, 0.65, never fired once.
+    /// Settable so tests using a bag-of-words stand-in, whose distances are not the model's, can
+    /// lift it.
+    /// </remarks>
+    public static double MaxSemanticDistance { get; set; } = 0.45;
+
+    /// <summary>
+    /// Words that carry no meaning on their own. They are dropped from a query before it is
+    /// shaped - "asleep at the wheel" is a search for asleep and wheel - because a term like
+    /// "the" matches nearly every row and, once in the OR fallback, returns the whole corpus.
+    /// A query that is nothing but stopwords keeps them, so it still searches for something.
+    /// </summary>
+    private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "by", "with", "from",
+        "is", "are", "was", "were", "be", "been", "it", "its", "this", "that", "these", "those",
+        "as", "if", "then", "than", "so", "do", "does", "did", "has", "have", "had", "not", "no",
+        "i", "me", "my", "we", "our", "you", "your", "he", "she", "they", "them", "their", "his", "her",
+        "what", "which", "who", "how", "when", "where", "why", "about", "into", "up", "out", "any", "some",
+    };
+
+    /// <summary>The query words that count, with stopwords removed - unless nothing else is left.</summary>
+    public static List<string> MeaningfulTerms(string query)
+    {
+        var tokens = (query ?? string.Empty)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => t.Trim().Replace("\"", ""))
+            .Where(t => t.Length > 0)
+            .ToList();
+
+        var kept = tokens.Where(t => !StopWords.Contains(t)).ToList();
+        return kept.Count > 0 ? kept : tokens;
+    }
+
+    /// <summary>
+    /// One query word as FTS5 sees it. Words of four letters or more match as a prefix, which
+    /// is what stands in for stemming now the tokenizer does none: "service" finds "services"
+    /// and "serviced", and "statue" no longer finds "status" - the porter stemmer reduced both
+    /// to "statu", which is how a search for a golden statue returned Shopify status fields.
+    /// Short words match exactly, because "the*" would match everything and "cat*" would find
+    /// catalogue.
+    /// </summary>
+    private static string FtsTerm(string token)
+    {
+        var clean = token.Replace("\"", "");
+        return clean.Length >= 4 ? $"\"{clean}\" *" : $"\"{clean}\"";
+    }
+
     /// <summary>Formats a user query into valid FTS5 syntax.</summary>
     private static string FormatFtsQuery(string query, out bool needsOrFallback)
     {
@@ -1624,14 +1762,14 @@ public sealed class ConversationSearchService : IDisposable
             return query;
         }
 
-        var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Length == 0)
+        var tokens = MeaningfulTerms(query);
+        if (tokens.Count == 0)
         {
             return query;
         }
 
-        var cleanTokens = tokens.Select(t => $"\"{t.Replace("\"", "")}\"").ToList();
-        if (tokens.Length == 1)
+        var cleanTokens = tokens.Select(FtsTerm).ToList();
+        if (tokens.Count == 1)
         {
             return cleanTokens[0];
         }

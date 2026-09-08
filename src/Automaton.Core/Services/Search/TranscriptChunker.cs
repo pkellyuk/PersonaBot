@@ -157,7 +157,7 @@ public static class TranscriptChunker
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(message.Content))
+        if (ConversationSearchService.IsPlaceholderContent(message.Content))
         {
             return false;
         }

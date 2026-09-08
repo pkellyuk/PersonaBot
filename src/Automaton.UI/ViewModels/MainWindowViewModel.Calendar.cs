@@ -124,11 +124,13 @@ public partial class MainWindowViewModel
             var resume = task.Status == CalendarTaskStatus.Paused;
             if (resume)
             {
-                var next = CalendarSchedule.NextAfter(task, DateTime.UtcNow) ?? DateTime.UtcNow;
-                await service.SetNextAsync(taskId, next);
+                await service.ResumeAsync(taskId);
+            }
+            else
+            {
+                await service.SetStatusAsync(taskId, CalendarTaskStatus.Paused);
             }
 
-            await service.SetStatusAsync(taskId, resume ? CalendarTaskStatus.Pending : CalendarTaskStatus.Paused);
             AutomatonDebug.Log($"MainWindowViewModel.PauseChatCalendarTaskAsync: Exit - taskId={taskId} {(resume ? "resumed" : "paused")}");
         }
         catch (Exception ex)

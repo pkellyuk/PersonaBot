@@ -38,11 +38,16 @@ public sealed class FullTranscriptTests : IDisposable
         _source = new ConfigDatabase(Path.Combine(_directory, "config.db"));
         _search = new SearchDatabase(SearchDatabase.PathFor(_source.DatabasePath), _source.DatabasePath, writable: true);
         _service = new ConversationSearchService(_search, _source);
+
+        // The bag-of-words stand-in's distances are not the model's; the floor was set from
+        // the model. Lift it here so these tests exercise the plumbing, not the calibration.
+        ConversationSearchService.MaxSemanticDistance = 2.0;
     }
 
     public void Dispose()
     {
         ConversationSearchService.ConfigureSemanticSearch(null);
+        ConversationSearchService.MaxSemanticDistance = 0.45;
         _search.Dispose();
         _source.Dispose();
         SqliteConnection.ClearAllPools();
@@ -264,7 +269,7 @@ public sealed class FullTranscriptTests : IDisposable
         using var upgraded = new SearchDatabase(searchPath, configPath, writable: true);
 
         Assert.Contains("Origin", upgraded.Query("PRAGMA table_info(ConversationSearch)").Select(r => r["name"] as string));
-        Assert.Empty(upgraded.Query("SELECT Id FROM IndexProgress"));
+        Assert.All(upgraded.Query("SELECT FtsRevision FROM IndexProgress"), r => Assert.Null(r["FtsRevision"]));
         Assert.Empty(upgraded.Query("SELECT Id FROM VectorProgress"));
     }
 
@@ -478,6 +483,225 @@ public sealed class FullTranscriptTests : IDisposable
         Assert.Empty(_source.LoadMemoryTags(new[] { "state-1" }));
     }
 
+    /// <summary>
+    /// A fetched page that repeats the word still matches, but what a person said leads. The
+    /// first live test put Wikipedia maintenance tags above a real answer for lack of this.
+    /// </summary>
+    [Fact]
+    public void ToolOutput_RanksBehindWhatPeopleSaid_WhenBothMatch()
+    {
+        SaveStateRow("state-1", "session-1");
+        var messages = new List<Dictionary<string, object?>>
+        {
+            Dict("t1", "tool", "service service service service"),
+            Dict("u1", "user", "how does the notification service get started"),
+        };
+        _source.ReplaceConversationMessages("state-1", messages);
+        _source.UpsertFullConversationMessages("state-1", messages);
+        _service.IndexStoredConversation(ConversationSearchService.ChatSource, "state-1");
+
+        var hits = _service.SearchMessages("service");
+
+        Assert.Equal(2, hits.Count);
+        Assert.Equal("user", hits[0].Role);
+        Assert.Equal("tool", hits[1].Role);
+        Assert.Equal("user", _service.Search("service").Single().Role);
+    }
+
+    // ── Query shaping, from the second live test ──────────────────────────
+
+    private void SaveAndIndexPlainConversation(string stateId, string sessionId, params string[] roleThenContent)
+    {
+        SaveStateRow(stateId, sessionId);
+        var messages = new List<Dictionary<string, object?>>();
+        for (var i = 0; i + 1 < roleThenContent.Length; i += 2)
+        {
+            messages.Add(Dict($"{stateId}-m{i / 2}", roleThenContent[i], roleThenContent[i + 1]));
+        }
+
+        _source.ReplaceConversationMessages(stateId, messages);
+        _source.UpsertFullConversationMessages(stateId, messages);
+        _service.IndexStoredConversation(ConversationSearchService.ChatSource, stateId);
+    }
+
+    [Fact]
+    public void Stopwords_AreNotSearchedFor()
+    {
+        SaveAndIndexPlainConversation("s1", "c1", "user", "the minister was asleep at the wheel over this");
+        SaveAndIndexPlainConversation("s2", "c2", "user", "the webview and the log and the other device");
+
+        var hits = _service.SearchMessages("asleep at the wheel");
+
+        Assert.Single(hits);
+        Assert.Equal("c1", hits[0].ConversationId);
+        Assert.Equal(new[] { "asleep", "wheel" }, ConversationSearchService.MeaningfulTerms("asleep at the wheel"));
+        Assert.Equal(new[] { "the" }, ConversationSearchService.MeaningfulTerms("the"));
+    }
+
+    [Fact]
+    public void NoStemmer_SoStatueDoesNotFindStatus_ButPrefixesStandInForPlurals()
+    {
+        SaveAndIndexPlainConversation("s1", "c1", "user", "add a golden statue of the president to the scene");
+        SaveAndIndexPlainConversation("s2", "c2", "tool", "DSID delivery status fields and the order status");
+        SaveAndIndexPlainConversation("s3", "c3", "user", "how are the notification services wired up");
+
+        Assert.Equal("c1", _service.SearchMessages("statue").Single().ConversationId);
+        Assert.Equal("c2", _service.SearchMessages("status").Single().ConversationId);
+        Assert.Equal("c3", _service.SearchMessages("service").Single().ConversationId);
+    }
+
+    [Fact]
+    public void ANonsenseQuery_DoesNotComeBackWithEverythingThatSharedOneWord()
+    {
+        SaveAndIndexPlainConversation("s1", "c1", "user", "the treatment of religious minorities in the region");
+        SaveAndIndexPlainConversation("s2", "c2", "user", "authentication treatment for the loonies");
+        SaveAndIndexPlainConversation("s3", "c3", "user", "a fracture treatment plan for a bird with a broken beak");
+
+        var hits = _service.SearchMessages("penguin beak fracture treatment");
+
+        var single = Assert.Single(hits);
+        Assert.Equal("c3", single.ConversationId);
+    }
+
+    [Fact]
+    public void ImagePlaceholders_AreNotIndexed()
+    {
+        SaveAndIndexPlainConversation("s1", "c1", "user", "[image from cu_zoom_out removed]", "assistant", "the zoom out removed the toolbar");
+
+        var hits = _service.SearchMessages("removed");
+
+        Assert.Single(hits);
+        Assert.Equal("assistant", hits[0].Role);
+        Assert.True(ConversationSearchService.IsPlaceholderContent(" [image from cu_screenshot removed] "));
+        Assert.False(ConversationSearchService.IsPlaceholderContent("the image was removed"));
+    }
+
+    [Fact]
+    public void SearchDatabase_RebuildsAStemmedIndex_WithoutTouchingVectors()
+    {
+        var directory = Path.Combine(_directory, "stemmed");
+        Directory.CreateDirectory(directory);
+        var configPath = Path.Combine(directory, "config.db");
+        using (var config = new ConfigDatabase(configPath))
+        {
+            _ = config.DatabasePath;
+        }
+
+        var searchPath = SearchDatabase.PathFor(configPath);
+        using (var legacy = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = searchPath, Mode = SqliteOpenMode.ReadWriteCreate }.ToString()))
+        {
+            legacy.Open();
+            using var create = legacy.CreateCommand();
+            create.CommandText = @"
+                CREATE VIRTUAL TABLE ConversationSearch USING fts5(StateId UNINDEXED, ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp, MessageId UNINDEXED, MessageIndex UNINDEXED, Origin UNINDEXED, tokenize='porter unicode61');
+                CREATE VIRTUAL TABLE DreamConversationSearch USING fts5(StateId UNINDEXED, ConversationId, SessionId, ThreadId, ProjectId, Role, Content, Timestamp, MessageId UNINDEXED, MessageIndex UNINDEXED, Origin UNINDEXED, tokenize='porter unicode61');
+                CREATE TABLE IndexProgress (Source TEXT NOT NULL, Id TEXT NOT NULL, FtsRevision TEXT, SourceUpdatedAt TEXT, SourceRevision INTEGER, SourceLength INTEGER, IndexedAt TEXT, PRIMARY KEY (Source, Id));
+                CREATE TABLE VectorProgress (Source TEXT NOT NULL, Id TEXT NOT NULL, Generation INTEGER NOT NULL, VecRevision TEXT, VecFingerprint TEXT, ChunkCount INTEGER, IndexedAt TEXT, PRIMARY KEY (Source, Id, Generation));
+                INSERT INTO IndexProgress (Source, Id, FtsRevision) VALUES ('chat', 's', 'abc');
+                INSERT INTO VectorProgress (Source, Id, Generation, VecRevision) VALUES ('chat', 's', 1, 'abc');";
+            create.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+
+        using var upgraded = new SearchDatabase(searchPath, configPath, writable: true);
+
+        var sql = upgraded.Query("SELECT sql FROM sqlite_master WHERE name = 'ConversationSearch'").Single()["sql"] as string ?? string.Empty;
+        Assert.DoesNotContain("porter", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.All(upgraded.Query("SELECT FtsRevision FROM IndexProgress"), r => Assert.Null(r["FtsRevision"]));
+        Assert.Single(upgraded.Query("SELECT Id FROM VectorProgress"));
+    }
+
+    /// <summary>
+    /// An FTS rebuild marks every progress row stale. That must not cost the vectors: they were
+    /// cut from content the rebuild does not change, and re-embedding 8,000 chunks for a
+    /// tokenizer change is an hour on the GPU for nothing. Only a conversation whose progress
+    /// row is gone - deleted at the source - loses its vectors.
+    /// </summary>
+    [Fact]
+    public async Task AnFtsRebuild_DoesNotOrphanTheVectors()
+    {
+        var embeddings = new FakeEmbeddings();
+        SaveStateRow("state-1", "session-1");
+        var messages = new List<Dictionary<string, object?>>
+        {
+            Dict("m1", "user", "a message long enough to be embedded and then survive a rebuild"),
+        };
+        _source.ReplaceConversationMessages("state-1", messages);
+        _source.UpsertFullConversationMessages("state-1", messages);
+
+        using var indexer = NewIndexer();
+        Assert.True(indexer.TryStart(embeddings));
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => _search.Query("SELECT Id FROM VectorProgress").Count == 1, "not embedded");
+        await WaitForAsync(() => new VectorIndex(_search).ActiveGeneration() != null, "no generation");
+        var generation = new VectorIndex(_search).ActiveGeneration()!.Value;
+        var chunkTable = VectorIndex.ChunkTable(generation);
+        Assert.Single(_search.Query($"SELECT ChunkId FROM {chunkTable}"));
+
+        // The same thing the upgrade and RequestRebuild do.
+        _search.Execute("UPDATE IndexProgress SET FtsRevision = NULL, SourceUpdatedAt = NULL, SourceRevision = NULL, SourceLength = NULL");
+        indexer.Vectors!.Reconcile();
+
+        Assert.Single(_search.Query($"SELECT ChunkId FROM {chunkTable}"));
+        Assert.Single(_search.Query("SELECT Id FROM VectorProgress"));
+
+        // Re-indexing with unchanged content embeds nothing new.
+        var calls = embeddings.Calls;
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => _search.Query("SELECT Id FROM IndexProgress WHERE FtsRevision IS NOT NULL").Count == 1, "not re-indexed");
+        await Task.Delay(200);
+        Assert.Equal(calls, embeddings.Calls);
+
+        // A conversation that is actually gone still loses its vectors.
+        _source.Execute("DELETE FROM ConversationState WHERE Id = 'state-1'");
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => _search.Query("SELECT Id FROM IndexProgress").Count == 0, "progress row not removed");
+        indexer.Vectors!.Reconcile();
+        Assert.Empty(_search.Query($"SELECT ChunkId FROM {chunkTable}"));
+    }
+
+    [Fact]
+    public void Reasoning_IsNotIndexed_ButTheReplyAroundItIs()
+    {
+        SaveAndIndexPlainConversation("s1", "c1",
+            "assistant", "<think>Let me fix the query and try again.</think>The parcel was rerouted to the depot.",
+            "assistant", "<think>Only reasoning here, nothing said.</think>",
+            "assistant", "A reply cut off mid-thought <think>let me fix");
+
+        Assert.Empty(_service.SearchMessages("fix"));
+        Assert.Empty(_service.SearchMessages("reasoning"));
+        Assert.Single(_service.SearchMessages("depot"));
+        Assert.Single(_service.SearchMessages("mid-thought"));
+        Assert.Equal("kept", ConversationSearchService.StripReasoning("<THINK>x</THINK> kept"));
+        Assert.Equal(string.Empty, ConversationSearchService.StripReasoning("<think>only</think>"));
+    }
+
+    [Fact]
+    public async Task SemanticHits_BeyondTheFloor_AreDropped()
+    {
+        var embeddings = new FakeEmbeddings();
+        SaveStateRow("state-1", "session-1");
+        var messages = new List<Dictionary<string, object?>>
+        {
+            Dict("m1", "user", "a message long enough to be embedded and then kept out by the floor"),
+        };
+        _source.ReplaceConversationMessages("state-1", messages);
+        _source.UpsertFullConversationMessages("state-1", messages);
+
+        using var indexer = NewIndexer();
+        Assert.True(indexer.TryStart(embeddings));
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => new VectorIndex(_search).ActiveGeneration() != null, "no generation");
+        ConversationSearchService.ConfigureSemanticSearch(embeddings, new ManagedVectorScan(_search));
+
+        var lifted = await _service.SearchMessagesAsync("a message kept out by the floor", origins: Array.Empty<string>());
+        Assert.NotEmpty(lifted);
+
+        ConversationSearchService.MaxSemanticDistance = 0.0;
+        var floored = await _service.SearchMessagesAsync("a message kept out by the floor", origins: Array.Empty<string>());
+        Assert.Empty(floored);
+    }
+
     [Fact]
     public void KeywordHit_CarriesItsRowSoTheDialogNeedNotInferIt()
     {
@@ -593,7 +817,7 @@ public sealed class FullTranscriptTests : IDisposable
 
         var columns = upgraded.Query("PRAGMA table_info(ConversationSearch)").Select(r => r["name"] as string).ToList();
         Assert.Contains("Origin", columns);
-        Assert.Empty(upgraded.Query("SELECT Id FROM IndexProgress"));
+        Assert.All(upgraded.Query("SELECT FtsRevision FROM IndexProgress"), r => Assert.Null(r["FtsRevision"]));
         Assert.Empty(upgraded.Query("SELECT StateId FROM ConversationSearch"));
     }
 
@@ -679,10 +903,13 @@ public sealed class FullTranscriptTests : IDisposable
 
         public EmbeddingContract Contract { get; }
 
+        public int Calls { get; private set; }
+
         public Task<bool> IsAvailableAsync(CancellationToken cancellationToken) => Task.FromResult(true);
 
         public Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
         {
+            Calls += texts.Count;
             return Task.FromResult<IReadOnlyList<float[]>>(texts.Select(Vector).ToList());
         }
 

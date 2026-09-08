@@ -38,10 +38,15 @@ public sealed class VectorSearchTests : IDisposable
         _source = new ConfigDatabase(Path.Combine(_directory, "config.db"));
         _search = new SearchDatabase(SearchDatabase.PathFor(_source.DatabasePath), _source.DatabasePath, writable: true);
         _service = new ConversationSearchService(_search, _source);
+
+        // The bag-of-words stand-in's distances are not the model's; the floor was set from
+        // the model. Lift it here so these tests exercise the plumbing, not the calibration.
+        ConversationSearchService.MaxSemanticDistance = 2.0;
     }
 
     public void Dispose()
     {
+        ConversationSearchService.MaxSemanticDistance = 0.45;
         _search.Dispose();
         _source.Dispose();
         SqliteConnection.ClearAllPools();

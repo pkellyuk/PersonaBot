@@ -983,10 +983,13 @@ public partial class ConversationSearchViewModel : ViewModelBase
 
         var operators = new HashSet<string>(StringComparer.Ordinal) { "AND", "OR", "NOT", "NEAR" };
 
+        // The same words the search itself uses, so "the" is neither searched for nor lit up.
+        var meaningful = new HashSet<string>(ConversationSearchService.MeaningfulTerms(query), StringComparer.OrdinalIgnoreCase);
+
         return query
             .Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select(t => t.Trim('"', '\'', '(', ')', '*'))
-            .Where(t => t.Length > 0 && !operators.Contains(t))
+            .Where(t => t.Length > 0 && !operators.Contains(t) && meaningful.Contains(t))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
     }

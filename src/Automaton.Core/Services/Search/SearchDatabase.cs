@@ -174,6 +174,9 @@ public sealed class SearchDatabase : IDisposable
         UpgradeFtsTablesIfNeeded(connection);
         using var command = connection.CreateCommand();
 
+        // No stemmer. Porter folded "statue" and "status" to one token, and a search for a
+        // golden statue returned Shopify status fields; queries stand in for stemming with a
+        // prefix on longer words instead (ConversationSearchService.FtsTerm).
         // FTS5 keeps its own shadow tables; no explicit indexes on the virtual tables.
         // StateId is the source row's key (ConversationState.Id / DreamConversationState.Id);
         // ConversationId is the SessionId the rest of the app has always keyed hits by.
@@ -194,7 +197,7 @@ public sealed class SearchDatabase : IDisposable
                 MessageId UNINDEXED,
                 MessageIndex UNINDEXED,
                 Origin UNINDEXED,
-                tokenize='porter unicode61'
+                tokenize='unicode61 remove_diacritics 2'
             );
 
             CREATE VIRTUAL TABLE IF NOT EXISTS DreamConversationSearch USING fts5(
@@ -209,7 +212,7 @@ public sealed class SearchDatabase : IDisposable
                 MessageId UNINDEXED,
                 MessageIndex UNINDEXED,
                 Origin UNINDEXED,
-                tokenize='porter unicode61'
+                tokenize='unicode61 remove_diacritics 2'
             );
 
             -- One row per source row. FtsRevision is a content fingerprint of what was
@@ -291,11 +294,25 @@ public sealed class SearchDatabase : IDisposable
             }
         }
 
-        if (!hasTable || hasOrigin)
+        // The tokenizer is part of the table's own definition; a table built with the stemmer
+        // has "porter" in it and has to be rebuilt without. Chunks are cut from content, not
+        // tokens, so the vectors are untouched by this one.
+        var stemmed = false;
+        if (hasTable)
         {
-            AutomatonDebug.Log($"SearchDatabase.UpgradeFtsTablesIfNeeded: Exit - nothing to do (table={hasTable}, origin={hasOrigin})");
+            using var definition = connection.CreateCommand();
+            definition.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ConversationSearch';";
+            var sql = definition.ExecuteScalar() as string ?? string.Empty;
+            stemmed = sql.Contains("porter", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (!hasTable || (hasOrigin && !stemmed))
+        {
+            AutomatonDebug.Log($"SearchDatabase.UpgradeFtsTablesIfNeeded: Exit - nothing to do (table={hasTable}, origin={hasOrigin}, stemmed={stemmed})");
             return;
         }
+
+        var clearVectors = !hasOrigin;
 
         // This runs before the CREATE batch, so a file from before VectorProgress existed
         // has no such table yet; deleting from it would throw out of the constructor after
@@ -311,12 +328,16 @@ public sealed class SearchDatabase : IDisposable
             }
         }
 
+        // Progress rows are marked stale, not deleted, exactly as RequestRebuild does: the
+        // reconciliation re-indexes a stale row, and the vector worker keeps a stale row's
+        // vectors. Deleting the rows made every vector an orphan. Vector progress goes only
+        // when the chunk shape itself changed (the Origin upgrade moved every position).
         using var upgrade = connection.CreateCommand();
         upgrade.CommandText = "DROP TABLE IF EXISTS ConversationSearch; DROP TABLE IF EXISTS DreamConversationSearch;"
-            + (present.Contains("IndexProgress") ? " DELETE FROM IndexProgress;" : string.Empty)
-            + (present.Contains("VectorProgress") ? " DELETE FROM VectorProgress;" : string.Empty);
+            + (present.Contains("IndexProgress") ? " UPDATE IndexProgress SET FtsRevision = NULL, SourceUpdatedAt = NULL, SourceRevision = NULL, SourceLength = NULL;" : string.Empty)
+            + (clearVectors && present.Contains("VectorProgress") ? " DELETE FROM VectorProgress;" : string.Empty);
         upgrade.ExecuteNonQuery();
-        AutomatonDebug.Log($"SearchDatabase.UpgradeFtsTablesIfNeeded: Exit - dropped the pre-Origin FTS tables and cleared progress ({string.Join(", ", present)}); reconciliation will rebuild");
+        AutomatonDebug.Log($"SearchDatabase.UpgradeFtsTablesIfNeeded: Exit - dropped the FTS tables (origin={hasOrigin}, stemmed={stemmed}) and cleared progress ({string.Join(", ", present.Where(p => clearVectors || p != "VectorProgress"))}); reconciliation will rebuild");
     }
 
     private SqliteConnection CreateOpenConnection()

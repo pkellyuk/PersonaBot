@@ -75,6 +75,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
         var projectFilter = context.ProjectPath ?? context.ProjectId;
 
         List<ConversationSearchResult> results;
+        var omittedCurrent = 0;
         int totalIndexed;
         int totalConversations;
         string? remoteDeviceId = string.IsNullOrWhiteSpace(parameters.DeviceId) ? null : parameters.DeviceId!.Trim();
@@ -137,7 +138,11 @@ public class RememberTool : BaseTool<RememberToolParameters>
             // with the FTS indexer, so a fast query can still wait a long time to
             // start, and only the split tells the two apart.
             var searchWatch = System.Diagnostics.Stopwatch.StartNew();
-            results = await searchService.SearchAsync(parameters.Query!, maxResults, projectFilter, source, cancellationToken: context.CancellationToken);
+            // A few more than asked for, so leaving out the current conversation does not
+            // leave the model short of the count it wanted.
+            results = await searchService.SearchAsync(parameters.Query!, maxResults + OverFetch, projectFilter, source, cancellationToken: context.CancellationToken);
+            results = OmitCurrentConversation(results, context.SessionId, out omittedCurrent);
+            results = results.Take(maxResults).ToList();
             searchWatch.Stop();
 
             var countsWatch = System.Diagnostics.Stopwatch.StartNew();
@@ -180,6 +185,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 : $"Found {results.Count} matching conversation(s) on device '{remoteDeviceId}':");
             output.AppendLine();
             AppendOriginLegend(output, results);
+            AppendCurrentConversationNote(output, omittedCurrent);
             results = OmitIrrelevant(results, output);
 
             for (int i = 0; i < results.Count; i++)
@@ -299,6 +305,53 @@ public class RememberTool : BaseTool<RememberToolParameters>
         return kept;
     }
 
+    /// <summary>
+    /// Leaves out the conversation the tool is running in. Its messages are indexed within
+    /// seconds, so the question just asked comes back as the top hit for itself - true, and
+    /// useless to the model, which already has this conversation in front of it.
+    /// </summary>
+    internal static List<ConversationSearchResult> OmitCurrentConversation(List<ConversationSearchResult> results, string? currentSessionId)
+    {
+        return OmitCurrentConversation(results, currentSessionId, out _);
+    }
+
+    /// <summary>How many extra results are asked for, to cover what the current conversation would have taken.</summary>
+    internal const int OverFetch = 5;
+
+    internal static List<ConversationSearchResult> OmitCurrentConversation(List<ConversationSearchResult> results, string? currentSessionId, out int omitted)
+    {
+        omitted = 0;
+        if (results == null || results.Count == 0 || string.IsNullOrWhiteSpace(currentSessionId))
+        {
+            return results ?? new List<ConversationSearchResult>();
+        }
+
+        var kept = results.Where(r => !string.Equals(r.ConversationId, currentSessionId, StringComparison.Ordinal)).ToList();
+        omitted = results.Count - kept.Count;
+        if (omitted > 0)
+        {
+            AutomatonDebug.Log($"RememberTool.OmitCurrentConversation: left out {omitted} hit(s) from the current conversation {currentSessionId}");
+        }
+
+        return kept;
+    }
+
+    /// <summary>
+    /// One line saying the current conversation matched and was left out. Without it a test
+    /// that searched for a phrase from the conversation it ran in read the omission as lost
+    /// recall.
+    /// </summary>
+    internal static void AppendCurrentConversationNote(StringBuilder output, int omitted)
+    {
+        if (output == null || omitted <= 0)
+        {
+            return;
+        }
+
+        output.AppendLine("Note: this conversation also matched and was left out - it is already in your context.");
+        output.AppendLine();
+    }
+
     /// <summary>The origin in words, for the tool output.</summary>
     internal static string FormatOrigin(string? origin)
     {
@@ -333,24 +386,30 @@ public class RememberTool : BaseTool<RememberToolParameters>
             return FormatRelevance(result.Rank);
         }
 
+        var distance = $"distance {result.Distance.Value:0.00}";
         var semantic = FormatDistance(result.Distance.Value);
         if (result.MatchKind != MatchKinds.Both)
         {
-            return semantic + " (by meaning)";
+            return $"{semantic} (by meaning, {distance})";
         }
 
         // Found both ways, so report the better of the two readings and say so.
         var lexical = FormatRelevance(result.Rank);
         var better = Strength(lexical) >= Strength(semantic) ? lexical : semantic;
-        return better + " (keyword and meaning)";
+        return $"{better} (keyword and meaning, {distance}, bm25 {result.Rank:0.0})";
     }
 
-    /// <summary>Cosine distance to words. Lower is nearer.</summary>
+    /// <summary>
+    /// Cosine distance to words. Lower is nearer. Set from the measurement in SEARCH.md §9:
+    /// clear true positives sat under 0.30, the rest of the true ones under 0.38, and the
+    /// service drops anything past <see cref="ConversationSearchService.MaxSemanticDistance"/>
+    /// (0.45), so "Low" is only ever seen when that floor has been lifted.
+    /// </summary>
     internal static string FormatDistance(double distance)
     {
-        if (distance < 0.35) return "Very High";
-        if (distance < 0.50) return "High";
-        if (distance < 0.65) return "Medium";
+        if (distance < 0.30) return "Very High";
+        if (distance < 0.38) return "High";
+        if (distance <= ConversationSearchService.MaxSemanticDistance) return "Medium";
         return "Low";
     }
 
@@ -367,11 +426,15 @@ public class RememberTool : BaseTool<RememberToolParameters>
     /// </summary>
     internal static string FormatRelevance(double rank)
     {
-        // bm25() returns negative values where more negative = better match
-        // Convert to a more intuitive scale
-        if (rank > -1) return "Very High";
-        if (rank > -5) return "High";
-        if (rank > -10) return "Medium";
+        // bm25() is negative and better the more negative it is, and these bands had that the
+        // wrong way round: a score near zero - a common word matched once in a long row - read
+        // "Very High", and a strong match at -12 read "Low". The live test showed exactly that:
+        // the one row holding the exact phrase was labelled Low while nine weak matches were
+        // labelled High. Zero is what the literal-substring fallback reports, and that is a
+        // match of unknown strength rather than a strong one.
+        if (rank <= -10) return "Very High";
+        if (rank <= -5) return "High";
+        if (rank <= -1) return "Medium";
         return "Low";
     }
 
@@ -521,6 +584,7 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
         AutomatonDebug.Log($"RememberGlobalTool: Search - query='{parameters.Query}', maxResults={maxResults}, source={source}, deviceId={remoteDeviceId ?? "<local>"}");
 
         List<ConversationSearchResult> results;
+        var omittedCurrent = 0;
         int totalIndexed;
         int totalConversations;
 
@@ -564,7 +628,9 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
         else
         {
             // Search without project filter for global results
-            results = await searchService.SearchAsync(parameters.Query, maxResults, projectId: null, source, cancellationToken: context.CancellationToken);
+            results = await searchService.SearchAsync(parameters.Query, maxResults + RememberTool.OverFetch, projectId: null, source, cancellationToken: context.CancellationToken);
+            results = RememberTool.OmitCurrentConversation(results, context.SessionId, out omittedCurrent);
+            results = results.Take(maxResults).ToList();
             totalIndexed = searchService.GetTotalMessagesIndexed();
             totalConversations = searchService.GetIndexedCount();
         }
@@ -590,6 +656,7 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
                 : $"Found {results.Count} matching conversation(s) across ALL projects on device '{remoteDeviceId}':");
             output.AppendLine();
             RememberTool.AppendOriginLegend(output, results);
+            RememberTool.AppendCurrentConversationNote(output, omittedCurrent);
             results = RememberTool.OmitIrrelevant(results, output);
 
             for (int i = 0; i < results.Count; i++)

@@ -219,4 +219,59 @@ public sealed class CalendarServiceManagementTests : IDisposable
         Assert.Null(await _db.Calendar.GetTaskAsync(task.Id));
         Assert.Empty(await _db.Calendar.ListRunsAsync(task.Id));
     }
+
+    [Fact]
+    public async Task Resume_MovesTheNextRunPastEveryMissedOccurrence()
+    {
+        var task = CalendarTestDatabase.DueDaily();
+        await _db.Calendar.CreateTaskAsync(task);
+        await _db.Calendar.SetStatusAsync(task.Id, CalendarTaskStatus.Paused);
+
+        // Paused three days ago, so three daily occurrences have gone by.
+        await _db.Calendar.SetNextAsync(task.Id, DateTime.UtcNow.AddDays(-3));
+
+        await _db.Calendar.ResumeAsync(task.Id);
+
+        var resumed = await _db.Calendar.GetTaskAsync(task.Id);
+        Assert.NotNull(resumed);
+        Assert.Equal(CalendarTaskStatus.Pending, resumed!.Status);
+        Assert.NotNull(resumed.NextRunAt);
+        Assert.True(resumed.NextRunAt > DateTime.UtcNow.AddMinutes(-1),
+            $"resume left the schedule in the past at {resumed.NextRunAt:O}, so the missed runs would all replay");
+    }
+
+    [Fact]
+    public async Task Resume_RefusesAScheduleThatIsNotPaused()
+    {
+        var task = CalendarTestDatabase.DueDaily();
+        await _db.Calendar.CreateTaskAsync(task);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => _db.Calendar.ResumeAsync(task.Id));
+    }
+
+    [Fact]
+    public async Task Resume_RefusesAnUnknownTask()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => _db.Calendar.ResumeAsync("no-such-task"));
+    }
+
+    [Fact]
+    public async Task DeleteRun_RemovesARunThatNeverBecameOne()
+    {
+        var task = CalendarTestDatabase.DueDaily();
+        await _db.Calendar.CreateTaskAsync(task);
+        var run = new CalendarRun { TaskId = task.Id, ScheduledAt = DateTime.UtcNow };
+        await _db.Calendar.SaveRunAsync(run);
+        Assert.Single(await _db.Calendar.ListRunsAsync(task.Id));
+
+        await _db.Calendar.DeleteRunAsync(run.Id);
+
+        Assert.Empty(await _db.Calendar.ListRunsAsync(task.Id));
+    }
+
+    [Fact]
+    public async Task DeleteRun_RefusesAnEmptyId()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => _db.Calendar.DeleteRunAsync("  "));
+    }
 }

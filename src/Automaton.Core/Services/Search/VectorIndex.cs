@@ -289,6 +289,26 @@ public sealed class VectorIndex
     }
 
     /// <summary>
+    /// The content fingerprint a conversation's vectors in <paramref name="generation"/> were
+    /// cut from, or null when it has none there. The worker asks before it embeds: a
+    /// conversation queued because FTS re-indexed it unchanged has nothing to re-embed.
+    /// </summary>
+    public string? RecordedRevision(int generation, string source, string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(stateId))
+        {
+            return null;
+        }
+
+        var row = _db.Query(
+            "SELECT VecRevision FROM VectorProgress WHERE Source = @Source AND Id = @Id AND Generation = @G",
+            new SqliteParameter("@Source", source),
+            new SqliteParameter("@Id", stateId),
+            new SqliteParameter("@G", generation)).FirstOrDefault();
+        return row?["VecRevision"] as string;
+    }
+
+    /// <summary>
     /// Records that a conversation was considered and produced no chunks - every message was a
     /// tool result, or too short. Without this the reconciliation would offer it again forever.
     /// </summary>

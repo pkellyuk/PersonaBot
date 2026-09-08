@@ -25,6 +25,10 @@ public sealed class CalendarSchedulerService
     private readonly string _owner = $"{Environment.MachineName}:{Environment.ProcessId}";
     private readonly object _sync = new();
     private readonly Dictionary<string, CancellationTokenSource> _running = new();
+
+    // Task id -> the chat that task is mid-turn in. _running is keyed by task, so it cannot on its
+    // own stop two different schedules pointing at the same chat from talking over each other.
+    private readonly Dictionary<string, string> _runningTargets = new();
     private CancellationTokenSource? _lifetime;
     private Task? _loop;
 
@@ -360,6 +364,8 @@ public sealed class CalendarSchedulerService
                     AutomatonDebug.LogError($"CalendarSchedulerService.StartRunAsync: could not release claim for task {task.Id}: {ex.Message}");
                 }
 
+                ReleaseTarget(task.Id);
+
                 lock (_sync)
                 {
                     _running.Remove(task.Id);
@@ -387,6 +393,57 @@ public sealed class CalendarSchedulerService
         return _calendar.ResolveStateId(task.IsWatch ? task.WatchSessionId : task.TaskSessionId);
     }
 
+    /// <summary>
+    /// Claims <paramref name="target"/> for this task's turn. False when another task in this
+    /// process is already mid-turn in that chat, which is not a failure - the run is abandoned and
+    /// the next poll tries again once the chat is free.
+    /// </summary>
+    private bool TryReserveTarget(string taskId, string target)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            throw new ArgumentException("taskId is required", nameof(taskId));
+        }
+
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            throw new ArgumentException("target is required", nameof(target));
+        }
+
+        lock (_sync)
+        {
+            foreach (var held in _runningTargets)
+            {
+                if (held.Key != taskId && string.Equals(held.Value, target, StringComparison.Ordinal))
+                {
+                    AutomatonDebug.Log($"CalendarSchedulerService.TryReserveTarget: task {taskId} cannot use {target}; task {held.Key} is mid-turn there");
+                    return false;
+                }
+            }
+
+            _runningTargets[taskId] = target;
+            AutomatonDebug.Log($"CalendarSchedulerService.TryReserveTarget: task {taskId} holds {target}");
+            return true;
+        }
+    }
+
+    /// <summary>Gives up a reserved chat. Safe to call when nothing was reserved.</summary>
+    private void ReleaseTarget(string taskId)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (_runningTargets.Remove(taskId))
+            {
+                AutomatonDebug.Log($"CalendarSchedulerService.ReleaseTarget: task {taskId} released its chat");
+            }
+        }
+    }
+
     private async Task ExecuteAsync(CalendarTask task, CalendarRun run, string? target, CancellationToken token)
     {
         AutomatonDebug.Log($"CalendarSchedulerService.ExecuteAsync: Entry - id={task.Id}, runId={run.Id}, target={target}");
@@ -399,6 +456,11 @@ public sealed class CalendarSchedulerService
             if (target == null)
             {
                 throw new CalendarNeedsInputException("Choose an existing chat for this task.");
+            }
+
+            if (!TryReserveTarget(task.Id, target))
+            {
+                throw new CalendarTurnBusyException("Another scheduled run is mid-turn in that chat.");
             }
 
             var incomplete = false;
@@ -436,6 +498,15 @@ public sealed class CalendarSchedulerService
 
             run.MessageId = last?.Id;
             run.Outcome = "Succeeded";
+        }
+        catch (CalendarTurnBusyException ex)
+        {
+            // Not a run at all: the chat was busy. The row goes, the schedule stays exactly where
+            // it was, and the next poll tries again once the conversation is free. Recording this
+            // as a failure would pause a schedule for a collision that resolves itself.
+            AutomatonDebug.LogWarning($"CalendarSchedulerService.ExecuteAsync: Exit - task {task.Id} run {run.Id} deferred, {ex.Message}");
+            await _calendar.DeleteRunAsync(run.Id).ConfigureAwait(false);
+            return;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -544,6 +615,18 @@ public sealed class CalendarSchedulerService
 }
 
 /// <summary>A run that cannot proceed without the human: a permission prompt, a question, or an unfinished turn.</summary>
+/// <summary>
+/// The target conversation is busy with a turn of its own. Not a failure and not a run: the
+/// scheduler deletes the run row, leaves the schedule where it is, and tries again on its next
+/// poll. Anything that can tell a chat is mid-turn should throw this rather than a plain error.
+/// </summary>
+public sealed class CalendarTurnBusyException : Exception
+{
+    public CalendarTurnBusyException(string message) : base(message)
+    {
+    }
+}
+
 public sealed class CalendarNeedsInputException : Exception
 {
     public CalendarNeedsInputException(string message) : base(message)

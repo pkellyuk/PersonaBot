@@ -214,13 +214,7 @@ public class CalendarControlTool : BaseTool<CalendarControlToolParameters>
                 await _calendar.SetStatusAsync(existing.Id, CalendarTaskStatus.Paused).ConfigureAwait(false);
                 break;
             case "resume":
-                if (existing.Status != CalendarTaskStatus.Paused)
-                {
-                    throw new ArgumentException("Only paused schedules can be resumed.");
-                }
-
-                await _calendar.SetStatusAsync(existing.Id, CalendarTaskStatus.Pending).ConfigureAwait(false);
-                await _calendar.SetNextAsync(existing.Id, CalendarSchedule.NextAfter(existing, DateTime.UtcNow) ?? DateTime.UtcNow).ConfigureAwait(false);
+                await _calendar.ResumeAsync(existing.Id).ConfigureAwait(false);
                 break;
             case "skip_next":
                 await _calendar.SkipNextAsync(existing.Id).ConfigureAwait(false);

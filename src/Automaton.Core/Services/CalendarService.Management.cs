@@ -110,6 +110,40 @@ public partial class CalendarService
         });
     }
 
+    /// <summary>
+    /// Puts a paused schedule back to pending and moves its next run to the first occurrence
+    /// after now (or now itself when no further occurrence can be computed), so a task paused
+    /// across several missed runs does not replay them all on resume.
+    /// </summary>
+    public async Task ResumeAsync(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            throw new ArgumentException("id is required", nameof(id));
+        }
+
+        AutomatonDebug.Log($"CalendarService.ResumeAsync: Entry - id={id}");
+        var task = await GetTaskAsync(id).ConfigureAwait(false);
+        if (task == null)
+        {
+            AutomatonDebug.LogWarning($"CalendarService.ResumeAsync: Exit - id={id} not found");
+            throw new ArgumentException("Task not found.");
+        }
+
+        if (task.Status != CalendarTaskStatus.Paused)
+        {
+            AutomatonDebug.LogWarning($"CalendarService.ResumeAsync: Exit - id={id} is {task.Status}, not Paused");
+            throw new ArgumentException("Only paused schedules can be resumed.");
+        }
+
+        // Next run first, then the status: a UI refreshing on the status change reads a schedule
+        // that has already been moved past the missed occurrences rather than the stale one.
+        var next = CalendarSchedule.NextAfter(task, DateTime.UtcNow) ?? DateTime.UtcNow;
+        await SetNextAsync(id, next).ConfigureAwait(false);
+        await SetStatusAsync(id, CalendarTaskStatus.Pending).ConfigureAwait(false);
+        AutomatonDebug.Log($"CalendarService.ResumeAsync: Exit - id={id} next={next:O}");
+    }
+
     /// <summary>Records the pending occurrence as skipped and moves the schedule past it.</summary>
     public async Task SkipNextAsync(string id)
     {
@@ -365,6 +399,27 @@ public partial class CalendarService
                 }).ToList();
             AutomatonDebug.Log($"CalendarService.ListRunsAsync: Exit - id={id} runs={runs.Count}");
             return runs;
+        });
+    }
+
+    /// <summary>
+    /// Removes a run row that never became a run: the scheduler claimed the occurrence, found the
+    /// target conversation mid-turn and backed off. Deleting the row rather than failing it keeps
+    /// the history honest about what actually executed.
+    /// </summary>
+    public Task DeleteRunAsync(string runId)
+    {
+        if (string.IsNullOrWhiteSpace(runId))
+        {
+            throw new ArgumentException("runId is required", nameof(runId));
+        }
+
+        return Task.Run(() =>
+        {
+            AutomatonDebug.Log($"CalendarService.DeleteRunAsync: Entry - runId={runId}");
+            var removed = Database.Execute("DELETE FROM CalendarRuns WHERE Id=@Id", P("Id", runId));
+            RaiseChanged();
+            AutomatonDebug.Log($"CalendarService.DeleteRunAsync: Exit - runId={runId} removed={removed}");
         });
     }
 

@@ -182,13 +182,19 @@ public sealed class VectorWorker : IDisposable
                 queued++;
             }
 
+            // An orphan is a conversation whose progress row is gone - the source row was
+            // deleted and the FTS worker removed it. A row that is merely stale (FtsRevision
+            // NULL, because a rebuild marked it) is a conversation about to be re-indexed, and
+            // its vectors stay: once FTS catches up with the same fingerprint they are current
+            // again with no re-embedding. Treating stale as gone here deleted every vector in
+            // the index the first time an FTS rebuild ran while the embedding server was down.
             var orphans = _db.Query(@"
                 SELECT v.Source AS Source, v.Id AS Id
                 FROM VectorProgress v
                 WHERE v.Generation = @G
                   AND NOT EXISTS (
                       SELECT 1 FROM IndexProgress p
-                      WHERE p.Source = v.Source AND p.Id = v.Id AND p.FtsRevision IS NOT NULL)",
+                      WHERE p.Source = v.Source AND p.Id = v.Id)",
                 new SqliteParameter("@G", Generation));
 
             foreach (var row in orphans)
@@ -287,6 +293,16 @@ public sealed class VectorWorker : IDisposable
         if (loaded == null)
         {
             _index.RemoveState(Generation, item.Source, item.Id);
+            Embedded?.Invoke(item.Source, item.Id);
+            return;
+        }
+
+        // The FTS worker queues every conversation it touches, changed or not, and an FTS
+        // rebuild touches all of them. The doc said this check existed; it did not, and a
+        // tokenizer change was about to re-embed 8,000 chunks whose text had not moved.
+        if (string.Equals(_index.RecordedRevision(Generation, item.Source, item.Id), loaded.Fingerprint, StringComparison.Ordinal))
+        {
+            AutomatonDebug.Log($"VectorWorker.EmbedOneAsync: {item.Source}:{item.Id} is already embedded from this content; skipping");
             Embedded?.Invoke(item.Source, item.Id);
             return;
         }

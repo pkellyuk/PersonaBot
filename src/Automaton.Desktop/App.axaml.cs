@@ -112,6 +112,10 @@ public partial class App : Application
             Automaton.UI.Views.ComputerUseViewerWindow.AutoOpenOnSessionStart(
                 () => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow);
 
+            // A drawn pointer that glides to wherever the model aims, so its zooms and
+            // clicks are visible on the desktop itself rather than only in the viewer.
+            Automaton.UI.Views.ComputerUseGhostCursorWindow.Attach();
+
             desktop.Exit += (_, _) =>
             {
                 try

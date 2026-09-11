@@ -49,18 +49,44 @@ public sealed class ComputerUseSession : IDisposable
     private readonly List<GridView> _zoomStack = new();
 
     /// <summary>
-    /// Every region gridded this session, in order.
+    /// Every region gridded since the screen last changed, in order.
     ///
     /// Exists because pruning old screenshots also prunes the model's memory of where
     /// it has already looked. Without this it can fall into a perfect limit cycle —
     /// zoom here, find nothing, zoom out, zoom to the same place again — and it did,
     /// for eleven consecutive round trips, with identical reasoning each time.
+    ///
+    /// Cleared whenever the model acts on the screen and when a new session begins.
+    /// Looking at the same place again after a click is checking the result, not going
+    /// round in circles, and the warning used to fire on exactly that. It also never
+    /// reset between sessions, so a new task could inherit an old task's count.
     /// </summary>
     private readonly List<ScreenRect> _visited = new();
+
+    /// <summary>
+    /// How long a pointer rests on a target before the "before" picture is taken. The
+    /// hover highlight a button or row shows when the pointer arrives is not the click's
+    /// doing, and counting it made a missed click look like a hit.
+    /// </summary>
+    private static readonly TimeSpan HoverSettle = TimeSpan.FromMilliseconds(150);
+
+    private readonly ScreenChangeDetector _changes;
+    private readonly DesktopWindowService _windows = new();
+
+    /// <summary>
+    /// Slack added to the ghost's travel time before real input is injected. The ghost
+    /// starts on the UI thread a dispatcher hop after the aim is published, so without
+    /// this the click lands a frame before the ghost does.
+    /// </summary>
+    private static readonly TimeSpan GhostArrivalSlack = TimeSpan.FromMilliseconds(40);
 
     private CancellationTokenSource? _watchdog;
     private bool _isActive;
     private bool _disposed;
+
+    /// <summary>Where the ghost cursor was last sent, and so where its next move starts.</summary>
+    private ScreenPoint _ghostAt;
+    private int _aimSequence;
 
     public ComputerUseSession(
         DesktopCaptureService capture,
@@ -70,6 +96,7 @@ public sealed class ComputerUseSession : IDisposable
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
         _input = input ?? throw new ArgumentNullException(nameof(input));
+        _changes = new ScreenChangeDetector(capture, _windows);
     }
 
     /// <summary>How long control survives with no tool call before it lapses.</summary>
@@ -143,6 +170,7 @@ public sealed class ComputerUseSession : IDisposable
         lock (_gate)
         {
             _zoomStack.Clear();
+            _visited.Clear();
             _isActive = true;
         }
 
@@ -153,6 +181,16 @@ public sealed class ComputerUseSession : IDisposable
 
         StartWatchdog();
         ComputerUseViewFeed.PublishSessionStarted(reason);
+
+        // The ghost starts where the operator's real pointer is, so its first move
+        // visibly comes from somewhere they recognise.
+        var pointer = _input.GetCursorPosition();
+        lock (_gate)
+        {
+            _ghostAt = pointer;
+        }
+
+        Aim(ComputerUsePointerAction.Appear, pointer, string.Empty, waitForArrival: false);
 
         AutomatonDebug.Log($"ComputerUseSession.Begin: Exit - control granted over {Monitors.Count} monitor(s), desktop={DesktopBounds}, kill chord={KillChordDescription}, idle timeout={IdleTimeout.TotalMinutes:0.#} min");
         return Monitors;
@@ -337,20 +375,47 @@ public sealed class ComputerUseSession : IDisposable
         return view.CellAround(label, DesktopBounds);
     }
 
-    public void Click(GridLabel label, MouseButton button, int count)
+    /// <summary>
+    /// Sends the ghost cursor to a point the model is zooming towards. Nothing is
+    /// pressed and nothing waits: this only shows where the model's attention went.
+    /// </summary>
+    public void Look(ScreenPoint point, string label)
+    {
+        EnsureUsable();
+        Aim(ComputerUsePointerAction.Look, point, label, waitForArrival: false);
+    }
+
+    /// <summary>
+    /// Clicks a label and reports what changed on screen as a result. The report is
+    /// null only when the screen could not be compared, never when nothing changed.
+    /// </summary>
+    public ScreenChangeReport? Click(GridLabel label, MouseButton button, int count)
     {
         ArgumentNullException.ThrowIfNull(label);
 
         AutomatonDebug.Log($"ComputerUseSession.Click: Entry - label={label.Label}, point={label.Point}, button={button}, count={count}");
 
         EnsureUsable();
+        Aim(ComputerUsePointerAction.Click, label.Point, label.Label, waitForArrival: true, button: button, clickCount: count);
+        EnsureUsable();
+
+        // Arrive first and let the hover state draw, then take the "before" picture, so
+        // a row lighting up under the pointer is not mistaken for the click working.
+        // Click still sends its own move in the same batch as the press.
+        _input.MoveTo(label.Point);
+        Thread.Sleep(HoverSettle);
+        var before = TryCaptureBefore();
+
         _input.Click(label.Point, button, count);
         MarkScreenChanged();
 
-        AutomatonDebug.Log($"ComputerUseSession.Click: Exit - clicked {label.Label} at {label.Point}");
+        var report = TryReportChange(before, label.Point);
+
+        AutomatonDebug.Log($"ComputerUseSession.Click: Exit - clicked {label.Label} at {label.Point}, changed={report?.AnythingChanged.ToString() ?? "unknown"}");
+        return report;
     }
 
-    public void Drag(GridLabel from, GridLabel to, MouseButton button)
+    public ScreenChangeReport? Drag(GridLabel from, GridLabel to, MouseButton button)
     {
         ArgumentNullException.ThrowIfNull(from);
         ArgumentNullException.ThrowIfNull(to);
@@ -358,62 +423,205 @@ public sealed class ComputerUseSession : IDisposable
         AutomatonDebug.Log($"ComputerUseSession.Drag: Entry - {from.Label}{from.Point} -> {to.Label}{to.Point}, button={button}");
 
         EnsureUsable();
-        _input.Drag(from.Point, to.Point, button);
+        Aim(ComputerUsePointerAction.Press, from.Point, from.Label, waitForArrival: true, button: button);
+        EnsureUsable();
+
+        _input.MoveTo(from.Point);
+        Thread.Sleep(HoverSettle);
+        var before = TryCaptureBefore();
+
+        // The real drag follows the same planned path as the ghost, over the same time,
+        // so the thing being dragged moves under the ghost rather than jumping at the end.
+        var drag = Aim(ComputerUsePointerAction.Drag, to.Point, to.Label, waitForArrival: false, button: button);
+        _input.Drag(from.Point, to.Point, button, drag.Path, drag.Travel);
         MarkScreenChanged();
 
-        AutomatonDebug.Log($"ComputerUseSession.Drag: Exit - dragged {from.Label} to {to.Label}");
+        var report = TryReportChange(before, to.Point);
+
+        AutomatonDebug.Log($"ComputerUseSession.Drag: Exit - dragged {from.Label} to {to.Label}, changed={report?.AnythingChanged.ToString() ?? "unknown"}");
+        return report;
     }
 
-    public void MoveTo(GridLabel label)
+    public ScreenChangeReport? MoveTo(GridLabel label)
     {
         ArgumentNullException.ThrowIfNull(label);
 
         AutomatonDebug.Log($"ComputerUseSession.MoveTo: Entry - label={label.Label}, point={label.Point}");
 
         EnsureUsable();
+        Aim(ComputerUsePointerAction.Move, label.Point, label.Label, waitForArrival: true);
+        EnsureUsable();
+
+        // Here the hover IS the point, so the picture is taken before the pointer moves.
+        var before = TryCaptureBefore();
         _input.MoveTo(label.Point);
-        Touch();
 
         // A hover changes what is on screen (tooltips, menus, highlights) even though
         // nothing was pressed, so the current view is no longer what the model saw.
-        ViewIsStale = true;
+        MarkScreenChanged();
 
-        AutomatonDebug.Log($"ComputerUseSession.MoveTo: Exit - pointer at {label.Point}");
+        var report = TryReportChange(before, label.Point);
+
+        AutomatonDebug.Log($"ComputerUseSession.MoveTo: Exit - pointer at {label.Point}, changed={report?.AnythingChanged.ToString() ?? "unknown"}");
+        return report;
     }
 
-    public void Scroll(GridLabel label, int notches, bool horizontal)
+    public ScreenChangeReport? Scroll(GridLabel label, int notches, bool horizontal)
     {
         ArgumentNullException.ThrowIfNull(label);
 
         AutomatonDebug.Log($"ComputerUseSession.Scroll: Entry - label={label.Label}, notches={notches}, horizontal={horizontal}");
 
         EnsureUsable();
+        Aim(ComputerUsePointerAction.Scroll, label.Point, label.Label, waitForArrival: true, scrollNotches: notches, scrollHorizontal: horizontal);
+        EnsureUsable();
+
+        _input.MoveTo(label.Point);
+        Thread.Sleep(HoverSettle);
+        var before = TryCaptureBefore();
+
         _input.Scroll(label.Point, notches, horizontal);
         MarkScreenChanged();
 
-        AutomatonDebug.Log($"ComputerUseSession.Scroll: Exit - scrolled at {label.Point}");
+        var report = TryReportChange(before, label.Point);
+
+        AutomatonDebug.Log($"ComputerUseSession.Scroll: Exit - scrolled at {label.Point}, changed={report?.AnythingChanged.ToString() ?? "unknown"}");
+        return report;
     }
 
-    public void TypeText(string text)
+    public ScreenChangeReport? TypeText(string text)
     {
         AutomatonDebug.Log($"ComputerUseSession.TypeText: Entry - {text?.Length ?? 0} character(s)");
 
         EnsureUsable();
-        _input.TypeText(text ?? string.Empty);
+        var before = TryCaptureBefore();
+
+        // Typing is paced now, so a long string takes seconds. The kill chord has to be
+        // able to stop it partway rather than only after the last character.
+        _input.TypeText(text ?? string.Empty, shouldStop: () => !IsActive);
         MarkScreenChanged();
 
-        AutomatonDebug.Log($"ComputerUseSession.TypeText: Exit");
+        var report = TryReportChange(before, actionPoint: null);
+
+        AutomatonDebug.Log($"ComputerUseSession.TypeText: Exit - changed={report?.AnythingChanged.ToString() ?? "unknown"}");
+        return report;
     }
 
-    public void PressKeys(string keys)
+    public ScreenChangeReport? PressKeys(string keys)
     {
         AutomatonDebug.Log($"ComputerUseSession.PressKeys: Entry - keys='{keys}'");
 
         EnsureUsable();
+        var before = TryCaptureBefore();
+
         _input.PressKeys(keys);
         MarkScreenChanged();
 
-        AutomatonDebug.Log($"ComputerUseSession.PressKeys: Exit - pressed '{keys}'");
+        var report = TryReportChange(before, actionPoint: null);
+
+        AutomatonDebug.Log($"ComputerUseSession.PressKeys: Exit - pressed '{keys}', changed={report?.AnythingChanged.ToString() ?? "unknown"}");
+        return report;
+    }
+
+    /// <summary>
+    /// Brings the window whose title best matches <paramref name="title"/> to the front.
+    ///
+    /// Matching, in order: a title equal to it; titles containing it; windows of a
+    /// process by that name. Ties go to the window nearest the front. Automaton's own
+    /// windows are never candidates — focusing the chat would take the keyboard away
+    /// from the app being driven.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// Nothing matched. The message lists the open windows, so the model can retry with
+    /// a real title instead of guessing again.
+    /// </exception>
+    public WindowFocusResult FocusWindow(string title)
+    {
+        AutomatonDebug.Log($"ComputerUseSession.FocusWindow: Entry - title='{title}'");
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            throw new ArgumentException("A window title, or part of one, is required.", nameof(title));
+        }
+
+        EnsureUsable();
+
+        var wanted = title.Trim();
+        var candidates = _windows.Capture().Windows.Where(w => !w.IsAutomaton).ToList();
+
+        var matches = candidates.Where(w => w.Title.Equals(wanted, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
+        {
+            matches = candidates.Where(w => w.Title.Contains(wanted, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        if (matches.Count == 0)
+        {
+            matches = candidates.Where(w => w.ProcessName.Equals(wanted, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        if (matches.Count == 0)
+        {
+            var open = candidates.Take(20).Select(w => $"{w.Describe()}{(w.IsMinimized ? " [minimised]" : string.Empty)}");
+            throw new ArgumentException(
+                $"No window matches '{wanted}'. Open windows, frontmost first: {string.Join("; ", open)}. Call cu_focus_window again with part of one of these titles.",
+                nameof(title));
+        }
+
+        var target = matches[0];
+        var before = TryCaptureBefore();
+
+        var focused = _windows.BringToFront(target.Handle);
+        MarkScreenChanged();
+
+        var report = TryReportChange(before, actionPoint: null);
+
+        AutomatonDebug.Log($"ComputerUseSession.FocusWindow: Exit - target={target.Describe()} handle=0x{target.Handle:X}, focused={focused}, {matches.Count} match(es)");
+
+        return new WindowFocusResult
+        {
+            Target = target,
+            Focused = focused,
+            OtherMatches = matches.Skip(1).ToList(),
+            Report = report
+        };
+    }
+
+    /// <summary>
+    /// The "before" picture for a change report. A failed capture costs the report,
+    /// never the action: the model asked for a click, and a click it gets.
+    /// </summary>
+    private ScreenSnapshot? TryCaptureBefore()
+    {
+        try
+        {
+            return _changes.CaptureBefore();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ComputerUseSession.TryCaptureBefore: capture failed, this action will have no change report: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private ScreenChangeReport? TryReportChange(ScreenSnapshot? before, ScreenPoint? actionPoint)
+    {
+        if (before is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return _changes.WaitForChange(before, actionPoint, shouldStop: () => !IsActive);
+        }
+        catch (Exception ex)
+        {
+            // Most likely a monitor was attached or rescaled mid-wait, which leaves two
+            // pictures of different sizes and nothing honest to compare.
+            AutomatonDebug.LogWarning($"ComputerUseSession.TryReportChange: could not compare the screen, no change report: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary>
@@ -500,7 +708,7 @@ public sealed class ComputerUseSession : IDisposable
             return monitor.Bounds;
         }
 
-        if (trimmed.Contains(':', StringComparison.Ordinal))
+        if (IsLabelPairRegion(trimmed))
         {
             var parts = trimmed.Split(':', 2);
             var topLeft = ResolveLabel(parts[0]);
@@ -590,6 +798,79 @@ public sealed class ComputerUseSession : IDisposable
     }
 
     /// <summary>
+    /// True when a region string names two labels of the current view rather than a
+    /// fixed place on the desktop. Those resolve against whatever view is current,
+    /// which is not the whole screen once the model has zoomed.
+    /// </summary>
+    public static bool IsLabelPairRegion(string? region)
+    {
+        if (string.IsNullOrWhiteSpace(region))
+        {
+            return false;
+        }
+
+        var trimmed = region.Trim();
+        return trimmed.Contains(':', StringComparison.Ordinal) &&
+               !trimmed.StartsWith("monitor:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Sends the ghost cursor to a point and, for actions that inject real input, waits
+    /// for it to get there first — so the operator sees the pointer arrive and then the
+    /// click happen, rather than the click happening while the ghost is still travelling.
+    ///
+    /// The wait only happens when something is drawing the ghost. Without a subscriber
+    /// the descent runs at exactly its old speed.
+    /// </summary>
+    private (PointerPath Path, TimeSpan Travel) Aim(
+        ComputerUsePointerAction action,
+        ScreenPoint target,
+        string label,
+        bool waitForArrival,
+        MouseButton button = MouseButton.Left,
+        int clickCount = 1,
+        int scrollNotches = 0,
+        bool scrollHorizontal = false)
+    {
+        ScreenPoint from;
+        int seed;
+
+        lock (_gate)
+        {
+            from = _ghostAt;
+            _ghostAt = target;
+            seed = HashCode.Combine(Environment.TickCount, ++_aimSequence);
+        }
+
+        var travel = action == ComputerUsePointerAction.Appear
+            ? TimeSpan.Zero
+            : HumanPointerMotion.TravelTime(from, target);
+
+        var args = new ComputerUsePointerEventArgs
+        {
+            Action = action,
+            From = from,
+            Target = target,
+            Travel = travel,
+            Seed = seed,
+            Label = label ?? string.Empty,
+            Button = button,
+            ClickCount = clickCount,
+            ScrollNotches = scrollNotches,
+            ScrollHorizontal = scrollHorizontal
+        };
+
+        ComputerUseViewFeed.PublishPointer(args);
+
+        if (waitForArrival && travel > TimeSpan.Zero && ComputerUseViewFeed.HasPointerSubscribers)
+        {
+            Thread.Sleep(travel + GhostArrivalSlack);
+        }
+
+        return (args.PlanPath(), travel);
+    }
+
+    /// <summary>
     /// Records that something was clicked or typed, so the next action is told the
     /// view is stale before it resolves a label against it.
     /// </summary>
@@ -597,6 +878,11 @@ public sealed class ComputerUseSession : IDisposable
     {
         ViewIsStale = true;
         Touch();
+
+        lock (_gate)
+        {
+            _visited.Clear();
+        }
     }
 
     /// <summary>

@@ -15,6 +15,23 @@ namespace Automaton.Tools.Tools;
 internal static class ComputerUseToolSupport
 {
     /// <summary>
+    /// What each region form means, spelled out.
+    ///
+    /// The names alone were ambiguous: "left" reads as "the left side of the screen",
+    /// but it is only the middle-left block of nine, while "left-strip" is the whole
+    /// left edge. A model used both believing them to be the same thing.
+    /// </summary>
+    public const string RegionDescription =
+        "What to look at when not zooming. Forms: " +
+        "(1) \"screen\" — the whole desktop; \"monitor:2\" — one display. " +
+        "(2) The nine blocks — the desktop cut 3x3, each block a third wide and a third tall: \"top-left\", \"top\", \"top-right\", \"left\", \"centre\", \"right\", \"bottom-left\", \"bottom\", \"bottom-right\". " +
+        "These are single blocks, not whole sides: \"left\" is the middle-left block only, \"top\" is the top-middle block only. " +
+        "(3) The four edge strips — a whole edge, a fifth of the screen deep: \"top-strip\" and \"bottom-strip\" run the full width (bottom-strip holds the taskbar), \"left-strip\" and \"right-strip\" run the full height. " +
+        "(4) Two labels of the current view, \"B2:C4\" — the rectangle between those two markers. Label pairs always refer to the view you have now, not the whole screen. " +
+        "Two NEIGHBOURING labels, e.g. \"B2:C3\", give exactly the one cell between them: that is how to zoom onto a target sitting between markers. " +
+        "Use a named area when you know roughly where something is but cannot read it at full-screen scale — it is far faster than stepping there one cell at a time.";
+
+    /// <summary>
     /// Packages a rendered view. The image goes on as an attachment, which the agent
     /// loop turns into a synthetic user message — a tool result cannot carry an image
     /// itself. See <see cref="ToolImageMessages"/>.
@@ -157,20 +174,55 @@ internal static class ComputerUseToolSupport
     /// <summary>
     /// Result for an action that changed the screen. Deliberately does not return a
     /// fresh view: the model asks for one when it needs it, and a screenshot after
-    /// every keystroke would exhaust the context window.
+    /// every keystroke would exhaust the context window. What it does return is a
+    /// text account of what changed, which is often enough to know whether the action
+    /// worked without spending a view on it.
     /// </summary>
-    public static ToolResult BuildActionResult(string title, string what, ComputerUseSession session)
+    /// <param name="action">How the change report names the action, e.g. "the click".</param>
+    /// <param name="actionPoint">Where the pointer acted; null for keyboard input.</param>
+    public static ToolResult BuildActionResult(
+        string title,
+        string what,
+        ComputerUseSession session,
+        ScreenChangeReport? report,
+        string action,
+        ScreenPoint? actionPoint)
     {
         ArgumentNullException.ThrowIfNull(session);
+
+        var lines = new List<string> { what };
+
+        if (report is null)
+        {
+            lines.Add("The screen could not be compared before and after, so there is no account of what changed. Call cu_grid to see the result before acting again.");
+        }
+        else
+        {
+            lines.Add(report.Describe(action, actionPoint, session.CurrentView?.Region));
+
+            if (report.AnythingChanged)
+            {
+                lines.Add("Call cu_grid to see the result before acting again — the labels you have may no longer be over the same things.");
+            }
+        }
+
+        var metadata = new Dictionary<string, object>
+        {
+            ["zoomDepth"] = session.ZoomDepth
+        };
+
+        if (report is not null)
+        {
+            metadata["screenChanged"] = report.AnythingChanged;
+            metadata["changedAreas"] = report.Areas.Count;
+            metadata["changedFraction"] = Math.Round(report.ChangedFraction, 4);
+        }
 
         return new ToolResult
         {
             Title = title,
-            Output = $"{what}{Environment.NewLine}The screen has probably changed. Call cu_grid to see the result before acting again.",
-            Metadata = new Dictionary<string, object>
-            {
-                ["zoomDepth"] = session.ZoomDepth
-            }
+            Output = string.Join(Environment.NewLine, lines),
+            Metadata = metadata
         };
     }
 
@@ -393,10 +445,10 @@ public class ComputerUseGridTool : BaseTool<ComputerUseGridParameters>
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["around"] = Property("string", "A label from the current view to zoom into, e.g. \"C4\". Crops one cell centred on that marker and re-labels it, magnifying by roughly the column count. This is how you close in on a target."),
-                ["region"] = Property("string", "What to look at when not zooming. A named area of the desktop — \"bottom-strip\" (the taskbar band, full width), \"top-strip\", \"left-strip\", \"right-strip\", or one of the nine thirds \"top-left\", \"top\", \"top-right\", \"left\", \"centre\", \"right\", \"bottom-left\", \"bottom\", \"bottom-right\". Also \"screen\" for the whole desktop, \"monitor:2\" for one display, or two labels of the current view like \"B2:C4\". Use a named area when you know roughly where something is but cannot read it at full-screen scale — it is far faster than stepping there one cell at a time."),
-                ["rows"] = Property("integer", "Cell rows, 1-12. Default 3. Produces rows+1 labelled rows."),
-                ["columns"] = Property("integer", "Cell columns, 1-12. Default 4. Produces columns+1 labelled columns, and sets the magnification per zoom step.")
+                ["around"] = Property("string", "A label from the current view to zoom into, e.g. \"C4\". Crops one cell centred ON THAT MARKER and re-labels it, magnifying by roughly the column count. Use it when a marker is on or right next to your target. If the target sits between markers instead, use region with two neighbouring labels (see region) — around would centre on the marker, not the target."),
+                ["region"] = Property("string", ComputerUseToolSupport.RegionDescription),
+                ["rows"] = Property("integer", "Cell rows, 1-12. Default 3. Produces rows+1 labelled rows. With around, an odd count is rounded up to even so a marker sits exactly on the point you zoomed around."),
+                ["columns"] = Property("integer", "Cell columns, 1-12. Default 4. Produces columns+1 labelled columns, and sets the magnification per zoom step. With around, an odd count is rounded up to even.")
             });
     }
 
@@ -423,18 +475,37 @@ public class ComputerUseGridTool : BaseTool<ComputerUseGridParameters>
         ScreenRect region;
         var pushZoom = false;
         string? preamble = null;
+        GridLabel? zoomedAround = null;
 
         if (!string.IsNullOrWhiteSpace(parameters.Around))
         {
-            var label = _session.ResolveLabel(parameters.Around);
-            region = _session.CellAround(label);
+            zoomedAround = _session.ResolveLabel(parameters.Around);
+            region = _session.CellAround(zoomedAround);
             pushZoom = true;
-            preamble = $"Zoomed into {label.Label}.";
+
+            // Even divisions put a marker exactly on the point being zoomed around.
+            rows = GridView.EvenDivisions(rows);
+            columns = GridView.EvenDivisions(columns);
+
+            _session.Look(zoomedAround.Point, zoomedAround.Label);
         }
         else if (!string.IsNullOrWhiteSpace(parameters.Region))
         {
+            var previous = _session.CurrentView;
             region = _session.ParseRegion(parameters.Region);
             pushZoom = true;
+
+            if (ComputerUseSession.IsLabelPairRegion(parameters.Region) && previous is not null)
+            {
+                // Label pairs always mean the view the model already had, never the whole
+                // screen. Saying which view they came from is what lets the model notice
+                // when it meant labels from an earlier, wider view and landed elsewhere.
+                preamble =
+                    $"Region {parameters.Region.Trim()} was read from the labels of your previous view, which covered {GridOverlayRenderer.DescribePosition(previous.Region, _session.DesktopBounds)} — label pairs always refer to the view you currently have, not the whole screen. " +
+                    "If this is not where you meant, use a named area, \"screen\" or \"monitor:N\" to jump somewhere fixed.";
+
+                _session.Look(new ScreenPoint(region.X + region.Width / 2, region.Y + region.Height / 2), parameters.Region.Trim());
+            }
         }
         else
         {
@@ -443,10 +514,42 @@ public class ComputerUseGridTool : BaseTool<ComputerUseGridParameters>
         }
 
         var view = _session.Grid(region, rows, columns, pushZoom);
+
+        if (zoomedAround is not null)
+        {
+            preamble = DescribeZoomCentre(zoomedAround, view);
+        }
+
         var result = ComputerUseToolSupport.BuildViewResult(view, _session, "Desktop grid", preamble);
 
         AutomatonDebug.Log($"ComputerUseGridTool.ExecuteInternalAsync: Exit - region={view.Region}, depth={_session.ZoomDepth}, {view.ImageBytes.Length} image bytes");
         return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// Names the fresh label that now sits on the point the model zoomed around, so it
+    /// does not have to find its own target again in a view full of new codes.
+    /// </summary>
+    private static string DescribeZoomCentre(GridLabel zoomedAround, GridView view)
+    {
+        var nearest = view.NearestLabel(zoomedAround.Point);
+        if (nearest is null)
+        {
+            return $"Zoomed into {zoomedAround.Label}.";
+        }
+
+        var dx = nearest.Point.X - zoomedAround.Point.X;
+        var dy = nearest.Point.Y - zoomedAround.Point.Y;
+        var offBy = Math.Sqrt((double)dx * dx + (double)dy * dy);
+
+        // A pixel or two is rounding. More than that means the crop was slid back inside
+        // the desktop because the point was near its edge, so it is not centred.
+        if (offBy <= 2)
+        {
+            return $"Zoomed into {zoomedAround.Label}. The point {zoomedAround.Label} marked is the centre of this view, under the new marker {nearest.Label}.";
+        }
+
+        return $"Zoomed into {zoomedAround.Label}. That point was near the edge of the screen, so this view could not be centred on it; the nearest new marker is {nearest.Label}, about {offBy:0} screen pixels away.";
     }
 }
 
@@ -511,7 +614,7 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["region"] = Property("string", "\"screen\", \"monitor:N\", or two labels of the current view like \"B2:C4\". Defaults to the current view's region."),
+                ["region"] = Property("string", "What to capture; defaults to the current view's region. Takes the same forms as cu_grid's region: \"screen\", \"monitor:N\", a named area such as \"bottom-strip\" or \"left\", or two labels of the current view like \"B2:C4\"."),
                 ["showPointer"] = Property("boolean", "Draw a crosshair where the mouse pointer is. Use after cu_move to check an aim before clicking. Default: false.")
             });
     }
@@ -597,7 +700,7 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
 
     public override string Id => "cu_click";
 
-    public override string Description => "Click the point marked by a grid label. Only call this when a marker is visibly on top of your target — if it is not, zoom in first with cu_grid around=<label>.";
+    public override string Description => "Click the point marked by a grid label. Only call this when a marker is visibly on top of your target — if it is not, zoom in first. The result says what changed on screen afterwards, and where: use it to tell a click that worked from one that missed before deciding whether to click again.";
 
     public override JsonSchema Parameters { get; }
 
@@ -615,7 +718,7 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
 
         var wasStale = _session.ViewIsStale;
 
-        _session.Click(label, button, count);
+        var report = _session.Click(label, button, count);
 
         var what = $"Clicked {label.Label} at ({label.Point.X},{label.Point.Y}) with the {button.ToString().ToLowerInvariant()} button{(count > 1 ? $" x{count}" : string.Empty)}.";
 
@@ -625,7 +728,7 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
         }
 
         AutomatonDebug.Log($"ComputerUseClickTool.ExecuteInternalAsync: Exit - {what}");
-        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Click", what, _session));
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Click", what, _session, report, "the click", label.Point));
     }
 }
 
@@ -664,12 +767,12 @@ public class ComputerUseMoveTool : BaseTool<ComputerUseMoveParameters>
         _session.EnsureUsable();
 
         var label = _session.ResolveLabel(parameters.Label);
-        _session.MoveTo(label);
+        var report = _session.MoveTo(label);
 
         var what = $"Pointer moved to {label.Label} at ({label.Point.X},{label.Point.Y}).";
 
         AutomatonDebug.Log($"ComputerUseMoveTool.ExecuteInternalAsync: Exit - {what}");
-        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Move", what, _session));
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Move", what, _session, report, "the hover", label.Point));
     }
 }
 
@@ -713,12 +816,12 @@ public class ComputerUseDragTool : BaseTool<ComputerUseDragParameters>
         var to = _session.ResolveLabel(parameters.To);
         var button = ComputerUseToolSupport.ParseButton(parameters.Button);
 
-        _session.Drag(from, to, button);
+        var report = _session.Drag(from, to, button);
 
         var what = $"Dragged from {from.Label} ({from.Point.X},{from.Point.Y}) to {to.Label} ({to.Point.X},{to.Point.Y}) with the {button.ToString().ToLowerInvariant()} button.";
 
         AutomatonDebug.Log($"ComputerUseDragTool.ExecuteInternalAsync: Exit - {what}");
-        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Drag", what, _session));
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Drag", what, _session, report, "the drag", to.Point));
     }
 }
 
@@ -781,12 +884,12 @@ public class ComputerUseScrollTool : BaseTool<ComputerUseScrollParameters>
         };
 
         var label = ResolveScrollLabel(parameters.Label);
-        _session.Scroll(label, notches, horizontal);
+        var report = _session.Scroll(label, notches, horizontal);
 
         var what = $"Scrolled {direction} {amount} notch(es) over {label.Label} at ({label.Point.X},{label.Point.Y}).";
 
         AutomatonDebug.Log($"ComputerUseScrollTool.ExecuteInternalAsync: Exit - {what}");
-        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Scroll", what, _session));
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Scroll", what, _session, report, "the scroll", label.Point));
     }
 
     /// <summary>
@@ -849,12 +952,12 @@ public class ComputerUseTypeTool : BaseTool<ComputerUseTypeParameters>
         }
 
         _session.EnsureUsable();
-        _session.TypeText(parameters.Text);
+        var report = _session.TypeText(parameters.Text);
 
         var what = $"Typed {parameters.Text.Length} character(s).";
 
         AutomatonDebug.Log($"ComputerUseTypeTool.ExecuteInternalAsync: Exit - {what}");
-        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Type", what, _session));
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Type", what, _session, report, "the typing", actionPoint: null));
     }
 }
 
@@ -896,11 +999,69 @@ public class ComputerUseKeyTool : BaseTool<ComputerUseKeyParameters>
         }
 
         _session.EnsureUsable();
-        _session.PressKeys(parameters.Keys);
+        var report = _session.PressKeys(parameters.Keys);
 
         var what = $"Pressed {parameters.Keys}.";
 
         AutomatonDebug.Log($"ComputerUseKeyTool.ExecuteInternalAsync: Exit - {what}");
-        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Key press", what, _session));
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Key press", what, _session, report, "the key press", actionPoint: null));
+    }
+}
+
+/// <summary>
+/// Brings a window to the front by name.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseFocusWindowTool : BaseTool<ComputerUseFocusWindowParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseFocusWindowTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["title"] = Property("string", "The window's title or a distinctive part of it, e.g. \"Steam\" or \"Properties\". A process name such as \"notepad\" also works. Matching ignores case; an exact title beats a partial one, and ties go to the window nearest the front.")
+            },
+            new List<string> { "title" });
+    }
+
+    public override string Id => "cu_focus_window";
+
+    public override string Description =>
+        "Bring a window to the front and give it keyboard focus, by its title. Use this instead of clicking a partly covered window to raise it, and before typing into an app that may not have focus. " +
+        "Restores the window if it is minimised. If no window matches, the result lists the open windows so you can pick a real title. Your grid labels are stale afterwards — call cu_grid.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseFocusWindowParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseFocusWindowTool.ExecuteInternalAsync: Entry - title='{parameters?.Title ?? "null"}'");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        if (string.IsNullOrWhiteSpace(parameters.Title))
+        {
+            throw new ArgumentException("title is required.");
+        }
+
+        _session.EnsureUsable();
+
+        var result = _session.FocusWindow(parameters.Title);
+
+        var what = result.Focused
+            ? $"Brought {result.Target.Describe()} to the front."
+            : $"Windows refused to bring {result.Target.Describe()} to the front. It may belong to an elevated app, or Windows is blocking focus changes right now — click a visible part of that window instead.";
+
+        if (result.OtherMatches.Count > 0)
+        {
+            var others = string.Join("; ", result.OtherMatches.Take(5).Select(w => w.Describe()));
+            what += $" '{parameters.Title.Trim()}' also matched: {others}. If you meant one of those, call again with more of its title.";
+        }
+
+        AutomatonDebug.Log($"ComputerUseFocusWindowTool.ExecuteInternalAsync: Exit - {what}");
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Focus window", what, _session, result.Report, "focusing the window", actionPoint: null));
     }
 }

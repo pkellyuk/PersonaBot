@@ -8,7 +8,8 @@
         Height="760"
         MinWidth="720"
         MinHeight="480"
-        WindowStartupLocation="CenterOwner"
+        ShowActivated="False"
+        WindowStartupLocation="Manual"
         Background="{StaticResource BgDialogBrush}">
 
     <Grid RowDefinitions="Auto,*,Auto" Margin="12">
@@ -107,14 +108,14 @@
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="8">
-                <ScrollViewer HorizontalScrollBarVisibility="Auto"
-                              VerticalScrollBarVisibility="Auto">
-                    <Image Source="{Binding SelectedStep.Image}"
-                           Stretch="Uniform"
-                           StretchDirection="DownOnly"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"/>
-                </ScrollViewer>
+                <!-- No ScrollViewer: it measures its content at infinite size, so the
+                     image never shrank and most of a view sat off-screen. Uniform in
+                     both directions fits the whole view to the window, whatever size. -->
+                <Image Source="{Binding SelectedStep.Image}"
+                       Stretch="Uniform"
+                       StretchDirection="Both"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"/>
             </Border>
         </Grid>
 

@@ -118,3 +118,10 @@ public class ComputerUseKeyParameters
     [JsonPropertyName("keys")]
     public string? Keys { get; set; }
 }
+
+public class ComputerUseFocusWindowParameters
+{
+    /// <summary>A window's title or part of it, or its process name.</summary>
+    [JsonPropertyName("title")]
+    public string? Title { get; set; }
+}

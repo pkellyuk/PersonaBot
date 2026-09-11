@@ -203,6 +203,45 @@ public sealed class GridView
     }
 
     /// <summary>
+    /// The label whose point is closest to a screen point. Used after a zoom to tell
+    /// the model which of the fresh labels now sits on the point it zoomed around.
+    /// </summary>
+    public GridLabel? NearestLabel(ScreenPoint point)
+    {
+        GridLabel? nearest = null;
+        var best = double.MaxValue;
+
+        foreach (var label in Labels.Values)
+        {
+            var dx = (double)label.Point.X - point.X;
+            var dy = (double)label.Point.Y - point.Y;
+            var distance = dx * dx + dy * dy;
+
+            if (distance < best)
+            {
+                best = distance;
+                nearest = label;
+            }
+        }
+
+        return nearest;
+    }
+
+    /// <summary>
+    /// Rounds a grid division count up to an even number.
+    ///
+    /// A zoom crops a region centred on a point, so the point lands in the middle of the
+    /// new view — and with an odd number of cells along an axis, the middle of that axis
+    /// falls between two marker lines. The default 3 rows did exactly that: the point the
+    /// model zoomed around ended up halfway between two markers with nothing on it, which
+    /// read as the zoom having gone somewhere other than where the label was.
+    /// </summary>
+    public static int EvenDivisions(int divisions)
+    {
+        return divisions % 2 == 0 ? divisions : divisions + 1;
+    }
+
+    /// <summary>
     /// The region one cell wide and one cell tall centred on a label, which is what
     /// a zoom step crops.
     ///

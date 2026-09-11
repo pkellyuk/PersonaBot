@@ -31,6 +31,36 @@ public static class ComputerUseViewFeed
     /// <summary>Raised when control is released, whatever the reason.</summary>
     public static event EventHandler<ComputerUseSessionEventArgs>? SessionEnded;
 
+    /// <summary>
+    /// Raised when the model aims at a point — to zoom, hover, click, drag or scroll —
+    /// so a ghost cursor can travel there. Raised on the tool thread, before any real
+    /// input for that action is injected.
+    /// </summary>
+    public static event EventHandler<ComputerUsePointerEventArgs>? PointerAimed;
+
+    /// <summary>
+    /// True when something is drawing the ghost cursor. The session only waits for the
+    /// ghost to arrive when there is a ghost to wait for, so a headless host with no UI
+    /// clicks exactly as fast as it always did.
+    /// </summary>
+    public static bool HasPointerSubscribers => PointerAimed != null;
+
+    public static void PublishPointer(ComputerUsePointerEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ComputerUseViewFeed] PublishPointer: {args.Action} {args.From} -> {args.Target} over {args.Travel.TotalMilliseconds:0}ms, label={args.Label}");
+
+        try
+        {
+            PointerAimed?.Invoke(null, args);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[ComputerUseViewFeed] PublishPointer: a subscriber threw, ignoring: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
     public static void PublishView(ComputerUseViewEventArgs args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -114,6 +144,73 @@ public sealed class ComputerUseViewEventArgs : EventArgs
     public string Where { get; set; } = string.Empty;
 
     public DateTimeOffset TimestampUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>
+/// What the model is doing at the point it aimed at, which decides how the ghost
+/// cursor marks its arrival.
+/// </summary>
+public enum ComputerUsePointerAction
+{
+    /// <summary>Control was taken; the ghost appears where the real pointer is.</summary>
+    Appear,
+
+    /// <summary>Zooming towards a point. Nothing is pressed.</summary>
+    Look,
+
+    /// <summary>Hovering.</summary>
+    Move,
+
+    Click,
+
+    /// <summary>Button pressed at the start of a drag.</summary>
+    Press,
+
+    /// <summary>Travelling with the button held, ending in a release.</summary>
+    Drag,
+
+    Scroll
+}
+
+/// <summary>
+/// One aim of the pointer.
+///
+/// Carries the start point, travel time and seed as well as the target, because the
+/// session has already committed to how long this move takes: it waits that long
+/// before injecting the real input. The ghost must replay the same move, not plan its
+/// own.
+/// </summary>
+public sealed class ComputerUsePointerEventArgs : EventArgs
+{
+    public ComputerUsePointerAction Action { get; set; }
+
+    public ScreenPoint From { get; set; }
+
+    public ScreenPoint Target { get; set; }
+
+    public TimeSpan Travel { get; set; }
+
+    /// <summary>Seed for <see cref="HumanPointerMotion.Plan"/>, so the path is reproducible.</summary>
+    public int Seed { get; set; }
+
+    /// <summary>The grid label aimed at, when there was one.</summary>
+    public string Label { get; set; } = string.Empty;
+
+    public MouseButton Button { get; set; } = MouseButton.Left;
+
+    /// <summary>Clicks for <see cref="ComputerUsePointerAction.Click"/>; 2 for a double click.</summary>
+    public int ClickCount { get; set; } = 1;
+
+    /// <summary>Wheel notches for <see cref="ComputerUsePointerAction.Scroll"/>; positive is up or left.</summary>
+    public int ScrollNotches { get; set; }
+
+    public bool ScrollHorizontal { get; set; }
+
+    public DateTimeOffset TimestampUtc { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>The exact path the session planned for this aim.</summary>
+    public PointerPath PlanPath() =>
+        HumanPointerMotion.Plan(From, Target, Seed, overshoot: Action != ComputerUsePointerAction.Drag);
 }
 
 /// <summary>

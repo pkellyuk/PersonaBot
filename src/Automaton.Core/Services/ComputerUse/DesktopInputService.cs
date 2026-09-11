@@ -43,6 +43,25 @@ public sealed class DesktopInputService
     /// </summary>
     private const int MultiClickGapMs = 40;
 
+    /// <summary>
+    /// Pause after each typed character.
+    ///
+    /// Typing used to go out as one SendInput batch, which the OS accepted in full and
+    /// the target then partly lost: search-as-you-type boxes (Start, the Store) do real
+    /// work per keystroke and drop characters that arrive while they are busy. A
+    /// 70-character message arrived with about half its characters missing, and
+    /// SendInput's return value reported success throughout, because the loss happens
+    /// after delivery. Human-ish pacing is the only fix the sender controls.
+    /// </summary>
+    private const int KeystrokeGapMs = 15;
+
+    /// <summary>
+    /// Extra pause before a character identical to the one just typed. Two identical
+    /// key events back to back are the easiest to coalesce — ms-windows-store://home
+    /// arrived as ms-windows-store:/home.
+    /// </summary>
+    private const int RepeatedKeystrokeGapMs = 35;
+
     private readonly DesktopCaptureService _capture;
 
     public DesktopInputService(DesktopCaptureService capture)
@@ -95,9 +114,20 @@ public sealed class DesktopInputService
     /// <summary>
     /// Presses at one point, moves, and releases at another.
     /// </summary>
-    public void Drag(ScreenPoint from, ScreenPoint to, MouseButton button = MouseButton.Left)
+    /// <param name="path">
+    /// Where the pointer should be at each normalised time from 0 to 1. Defaults to a
+    /// straight line. The session passes the ghost cursor's planned path so the real
+    /// drag and the ghost travel together.
+    /// </param>
+    /// <param name="duration">How long the move with the button held should take.</param>
+    public void Drag(
+        ScreenPoint from,
+        ScreenPoint to,
+        MouseButton button = MouseButton.Left,
+        PointerPath? path = null,
+        TimeSpan? duration = null)
     {
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[DesktopInputService] Drag: Entry - from={from}, to={to}, button={button}");
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[DesktopInputService] Drag: Entry - from={from}, to={to}, button={button}, path={(path is null ? "straight" : "planned")}, duration={duration?.TotalMilliseconds ?? 0:0}ms");
 
         var (down, up) = ButtonFlags(button);
 
@@ -106,13 +136,32 @@ public sealed class DesktopInputService
         // Intermediate moves: a single jump from press to release reads as a teleport
         // and drag handlers that track motion (selection, sliders, canvas tools) never
         // see the drag happen at all.
-        const int steps = 8;
+        const int stepMs = 12;
+        var steps = Math.Max(8, (int)((duration?.TotalMilliseconds ?? 0) / stepMs));
+
         for (var i = 1; i <= steps; i++)
         {
-            var x = from.X + (int)Math.Round((to.X - from.X) * (double)i / steps);
-            var y = from.Y + (int)Math.Round((to.Y - from.Y) * (double)i / steps);
-            Send(new[] { BuildMove(new ScreenPoint(x, y)) });
-            Thread.Sleep(12);
+            var t = (double)i / steps;
+            ScreenPoint point;
+
+            if (i == steps)
+            {
+                point = to;
+            }
+            else if (path is null)
+            {
+                point = new ScreenPoint(
+                    from.X + (int)Math.Round((to.X - from.X) * t),
+                    from.Y + (int)Math.Round((to.Y - from.Y) * t));
+            }
+            else
+            {
+                var (x, y) = path.Sample(t);
+                point = new ScreenPoint((int)Math.Round(x), (int)Math.Round(y));
+            }
+
+            Send(new[] { BuildMove(point) });
+            Thread.Sleep(stepMs);
         }
 
         Send(new[] { BuildMouseFlag(up) });
@@ -148,7 +197,11 @@ public sealed class DesktopInputService
     /// same way whatever keyboard layout is active — a virtual-key path would turn
     /// the same call into different characters on a non-US layout.
     /// </summary>
-    public void TypeText(string text)
+    /// <param name="shouldStop">
+    /// Checked before every character. Paced typing takes real time, so revoking control
+    /// has to be able to cut a long string off partway.
+    /// </param>
+    public void TypeText(string text, Func<bool>? shouldStop = null)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[DesktopInputService] TypeText: Entry - {text?.Length ?? 0} character(s)");
 
@@ -158,31 +211,65 @@ public sealed class DesktopInputService
             return;
         }
 
-        var inputs = new List<INPUT>(text.Length * 2);
+        var typed = 0;
+        string? previous = null;
 
-        foreach (var character in text)
+        for (var i = 0; i < text.Length; i++)
         {
-            // A newline in typed text means "press Enter"; sending U+000A as a scan
-            // code does nothing in most controls.
-            if (character == '\n')
-            {
-                inputs.Add(BuildKey(VirtualKeys.Return, false));
-                inputs.Add(BuildKey(VirtualKeys.Return, true));
-                continue;
-            }
+            var character = text[i];
 
             if (character == '\r')
             {
                 continue;
             }
 
-            inputs.Add(BuildUnicode(character, false));
-            inputs.Add(BuildUnicode(character, true));
+            if (shouldStop?.Invoke() == true)
+            {
+                AutomatonDebug.LogWarning($"[DesktopInputService] TypeText: Exit - stopped after {typed} of {text.Length} character(s)");
+                return;
+            }
+
+            // One keystroke is one Send, with a pause after it. A surrogate pair is one
+            // character to the reader, so both halves go out together.
+            string unit;
+            INPUT[] inputs;
+
+            if (character == '\n')
+            {
+                // A newline in typed text means "press Enter"; sending U+000A as a scan
+                // code does nothing in most controls.
+                unit = "\n";
+                inputs = new[] { BuildKey(VirtualKeys.Return, false), BuildKey(VirtualKeys.Return, true) };
+            }
+            else if (char.IsHighSurrogate(character) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                var low = text[++i];
+                unit = new string(new[] { character, low });
+                inputs = new[]
+                {
+                    BuildUnicode(character, false), BuildUnicode(character, true),
+                    BuildUnicode(low, false), BuildUnicode(low, true)
+                };
+            }
+            else
+            {
+                unit = character.ToString();
+                inputs = new[] { BuildUnicode(character, false), BuildUnicode(character, true) };
+            }
+
+            if (unit == previous)
+            {
+                Thread.Sleep(RepeatedKeystrokeGapMs);
+            }
+
+            Send(inputs);
+            Thread.Sleep(KeystrokeGapMs);
+
+            previous = unit;
+            typed += unit.Length;
         }
 
-        Send(inputs.ToArray());
-
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[DesktopInputService] TypeText: Exit - typed {text.Length} character(s)");
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[DesktopInputService] TypeText: Exit - typed {typed} character(s)");
     }
 
     /// <summary>

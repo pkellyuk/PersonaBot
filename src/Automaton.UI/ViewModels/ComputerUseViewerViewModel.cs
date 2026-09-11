@@ -151,7 +151,11 @@ public partial class ComputerUseViewerViewModel : ObservableObject, IDisposable
 
     public bool HasSteps => Steps.Count > 0;
 
-    public string KillChordText => $"Press {ComputerUseSession.KillChordDescription} to revoke desktop control immediately.";
+    public string KillChordText =>
+        $"Press {ComputerUseSession.KillChordDescription} to revoke desktop control immediately." +
+        (Automaton.UI.Views.ComputerUseViewerHotkey.IsRegistered
+            ? $" {Automaton.UI.Views.ComputerUseViewerHotkey.Description} shows or hides this window from anywhere."
+            : string.Empty);
 
     [RelayCommand]
     private void Clear()

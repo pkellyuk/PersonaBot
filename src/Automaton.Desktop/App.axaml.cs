@@ -116,6 +116,22 @@ public partial class App : Application
             // clicks are visible on the desktop itself rather than only in the viewer.
             Automaton.UI.Views.ComputerUseGhostCursorWindow.Attach();
 
+            // Ctrl+Alt+Shift+V shows or hides the viewer from anywhere — while the model
+            // drives another app, that app has the keyboard, not Automaton.
+            Automaton.UI.Views.ComputerUseViewerHotkey.Register(() =>
+                Automaton.UI.Views.ComputerUseViewerWindow.Toggle(
+                    () => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow));
+
+            // The viewer and the ghost are unowned windows, and the app exits when its last
+            // window closes — hidden ones included. Without closing them here, closing the
+            // main window after any computer-use session left Automaton running.
+            mainWindow.Closed += (_, _) =>
+            {
+                Automaton.UI.Views.ComputerUseViewerHotkey.Unregister();
+                Automaton.UI.Views.ComputerUseViewerWindow.CloseIfOpen();
+                Automaton.UI.Views.ComputerUseGhostCursorWindow.CloseIfOpen();
+            };
+
             desktop.Exit += (_, _) =>
             {
                 try

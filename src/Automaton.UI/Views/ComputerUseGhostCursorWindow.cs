@@ -113,6 +113,24 @@ public sealed class ComputerUseGhostCursorWindow : Window
         AutomatonDebug.Log("ComputerUseGhostCursorWindow.Attach: Exit - subscribed to pointer aims");
     }
 
+    /// <summary>
+    /// Closes the ghost's window if one was ever created. Wired to the main window
+    /// closing: the ghost is only hidden between sessions, and a hidden window still
+    /// counts as open, so without this Automaton kept running after its main window was
+    /// closed. A later aim, should one come, creates a fresh window.
+    /// </summary>
+    public static void CloseIfOpen()
+    {
+        var instance = _instance;
+        _instance = null;
+
+        if (instance is not null)
+        {
+            instance._timer.Stop();
+            instance.Close();
+        }
+    }
+
     /// <summary>Never let the ghost take the descent, or the UI thread, down with it.</summary>
     private static void Run(string what, Action action)
     {

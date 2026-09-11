@@ -16,6 +16,7 @@ namespace Automaton.Core.Tests;
 /// with nothing else moving — reported as exactly that.
 /// </summary>
 [SupportedOSPlatform("windows")]
+[Collection(GdiRenderingCollection.Name)]
 public sealed class ScreenChangeAnalysisTests
 {
     private static readonly ScreenRect Region = new(100, 50, 1600, 900);

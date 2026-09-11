@@ -76,6 +76,24 @@ public sealed class DesktopWindowService
     }
 
     /// <summary>
+    /// The top-level window actually showing at a screen point — whatever is on top
+    /// there, so a window hidden behind another does not count. Click-through overlays
+    /// such as the ghost cursor are skipped by Windows itself.
+    /// </summary>
+    public (IntPtr Handle, uint ProcessId) TopLevelWindowAt(ScreenPoint point)
+    {
+        var child = WindowFromPoint(new POINT { X = point.X, Y = point.Y });
+        if (child == IntPtr.Zero)
+        {
+            return (IntPtr.Zero, 0);
+        }
+
+        var root = GetAncestor(child, GA_ROOT);
+        GetWindowThreadProcessId(root, out var processId);
+        return (root, processId);
+    }
+
+    /// <summary>
     /// Brings a window to the front and gives it keyboard focus.
     ///
     /// <c>SetForegroundWindow</c> on its own is refused whenever the calling process is
@@ -221,6 +239,7 @@ public sealed class DesktopWindowService
     }
 
     private const int GWL_EXSTYLE = -20;
+    private const uint GA_ROOT = 2;
     private const long WS_EX_TOOLWINDOW = 0x00000080;
     private const long WS_EX_APPWINDOW = 0x00040000;
     private const int DWMWA_CLOAKED = 14;
@@ -230,6 +249,13 @@ public sealed class DesktopWindowService
     private const ushort VK_NONAME = 0xFC;
 
     private delegate bool EnumWindowsProc(IntPtr handle, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
@@ -280,6 +306,12 @@ public sealed class DesktopWindowService
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr handle, uint flags);
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr handle);

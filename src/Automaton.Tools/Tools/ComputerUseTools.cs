@@ -29,6 +29,7 @@ internal static class ComputerUseToolSupport
         "(3) The four edge strips — a whole edge, a fifth of the screen deep: \"top-strip\" and \"bottom-strip\" run the full width (bottom-strip holds the taskbar), \"left-strip\" and \"right-strip\" run the full height. " +
         "(4) Two labels of the current view, \"B2:C4\" — the rectangle between those two markers. Label pairs always refer to the view you have now, not the whole screen. " +
         "Two NEIGHBOURING labels, e.g. \"B2:C3\", give exactly the one cell between them: that is how to zoom onto a target sitting between markers. " +
+        "(5) \"changed:1\", \"changed:2\" … — an area your last click, key press, scroll or typing changed, numbered as in that action's result. The fastest way to act on what just appeared or got selected: no screenshot, no guessing labels. " +
         "Use a named area when you know roughly where something is but cannot read it at full-screen scale — it is far faster than stepping there one cell at a time.";
 
     /// <summary>
@@ -267,7 +268,8 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
 
     public override string Description =>
         "Take control of the desktop mouse and keyboard. Requires operator approval. " +
-        "You never work out pixel coordinates: call cu_grid to see the screen with a labelled green grid drawn over it, " +
+        "You never work out pixel coordinates. For anything with a visible text label — a button, link, menu item, tab or list row — call cu_find_text with that text and cu_click the T1 label it returns. " +
+        "For everything else, call cu_grid to see the screen with a labelled green grid drawn over it, " +
         "name the label nearest your target to zoom in, and repeat until a marker sits on the target, then cu_click that label.";
 
     public override JsonSchema Parameters { get; }
@@ -506,6 +508,11 @@ public class ComputerUseGridTool : BaseTool<ComputerUseGridParameters>
 
                 _session.Look(new ScreenPoint(region.X + region.Width / 2, region.Y + region.Height / 2), parameters.Region.Trim());
             }
+            else if (ComputerUseSession.IsChangedAreaRegion(parameters.Region))
+            {
+                preamble = $"This view is {parameters.Region.Trim()}: the part of the screen your last action changed, with a small margin around it.";
+                _session.Look(new ScreenPoint(region.X + region.Width / 2, region.Y + region.Height / 2), parameters.Region.Trim());
+            }
         }
         else
         {
@@ -614,7 +621,7 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["region"] = Property("string", "What to capture; defaults to the current view's region. Takes the same forms as cu_grid's region: \"screen\", \"monitor:N\", a named area such as \"bottom-strip\" or \"left\", or two labels of the current view like \"B2:C4\"."),
+                ["region"] = Property("string", "What to capture; defaults to the current view's region. Takes the same forms as cu_grid's region: \"screen\", \"monitor:N\", a named area such as \"bottom-strip\" or \"left\", \"changed:N\" for an area your last action changed, or two labels of the current view like \"B2:C4\"."),
                 ["showPointer"] = Property("boolean", "Draw a crosshair where the mouse pointer is. Use after cu_move to check an aim before clicking. Default: false.")
             });
     }
@@ -637,7 +644,8 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
             ? null
             : _session.ParseRegion(parameters.Region);
 
-        var (bytes, mediaType, captured) = _session.Screenshot(region, parameters.ShowPointer);
+        var shot = _session.Screenshot(region, parameters.ShowPointer);
+        var captured = shot.Region;
 
         // A screenshot deliberately does not become the current view: it has no
         // labels of its own. Saying so matters, because the labels still in play
@@ -649,27 +657,31 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
             ? "There are no labels in play at all — call cu_grid before naming any label."
             : $"This image has NO labels. The labels you can still name belong to the previous cu_grid view, which covered {GridOverlayRenderer.DescribePosition(labelled.Region, _session.DesktopBounds)} — not this image. Call cu_grid to get labels for what you are looking at now.";
 
-        AutomatonDebug.Log($"ComputerUseScreenshotTool.ExecuteInternalAsync: Exit - region={captured}, {bytes.Length} bytes, labels still belong to {labelled?.Region.ToString() ?? "nothing"}");
+        AutomatonDebug.Log($"ComputerUseScreenshotTool.ExecuteInternalAsync: Exit - region={captured}, {shot.ImageBytes.Length} bytes, labels still belong to {labelled?.Region.ToString() ?? "nothing"}");
 
         return Task.FromResult(new ToolResult
         {
             Title = "Screenshot",
-            Output = $"Unannotated view of {GridOverlayRenderer.DescribePosition(captured, _session.DesktopBounds)}."
+            Output = $"Unannotated view of {GridOverlayRenderer.DescribePosition(captured, _session.DesktopBounds)}, at {shot.Magnification:0.##}x."
+                + $"{Environment.NewLine}{GridOverlayRenderer.DescribeScale(shot)}"
                 + (parameters.ShowPointer
                     ? $"{Environment.NewLine}The red crosshair is where the mouse pointer actually is - that is the point a click would land on."
                     : string.Empty)
                 + $"{Environment.NewLine}{caveat}",
             Metadata = new Dictionary<string, object>
             {
-                ["region"] = captured.ToString()
+                ["region"] = captured.ToString(),
+                ["imageWidth"] = shot.ImageWidth,
+                ["imageHeight"] = shot.ImageHeight,
+                ["magnification"] = Math.Round(shot.Magnification, 3)
             },
             Attachments =
             {
                 new ToolAttachment
                 {
                     Filename = $"cu-shot-{DateTime.UtcNow:HHmmss}.jpg",
-                    Content = Convert.ToBase64String(bytes),
-                    ContentType = mediaType
+                    Content = Convert.ToBase64String(shot.ImageBytes),
+                    ContentType = shot.MediaType
                 }
             }
         });
@@ -691,7 +703,7 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["label"] = Property("string", "The grid label to click, e.g. \"C4\". Must be a label from the most recent cu_grid view."),
+                ["label"] = Property("string", "What to click: a label from the most recent cu_grid view, e.g. \"C4\", or a text match from cu_find_text, e.g. \"T1\"."),
                 ["button"] = Property("string", "Which button.", new List<string> { "left", "right", "middle" }),
                 ["count"] = Property("integer", "1 for a single click, 2 for a double click. Default 1.")
             },
@@ -747,7 +759,7 @@ public class ComputerUseMoveTool : BaseTool<ComputerUseMoveParameters>
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["label"] = Property("string", "The grid label to move the pointer to.")
+                ["label"] = Property("string", "The grid label, or cu_find_text match such as \"T1\", to move the pointer to.")
             },
             new List<string> { "label" });
     }
@@ -792,7 +804,7 @@ public class ComputerUseDragTool : BaseTool<ComputerUseDragParameters>
             new Dictionary<string, JsonSchemaProperty>
             {
                 ["from"] = Property("string", "Label to press at."),
-                ["to"] = Property("string", "Label to release at. Both must be labels of the same current view."),
+                ["to"] = Property("string", "Label to release at. Grid labels must both come from the current view; cu_find_text matches (T1, T2 …) can be mixed with them."),
                 ["button"] = Property("string", "Which button to hold.", new List<string> { "left", "right", "middle" })
             },
             new List<string> { "from", "to" });
@@ -841,7 +853,7 @@ public class ComputerUseScrollTool : BaseTool<ComputerUseScrollParameters>
             new Dictionary<string, JsonSchemaProperty>
             {
                 ["direction"] = Property("string", "Which way to scroll.", new List<string> { "up", "down", "left", "right" }),
-                ["label"] = Property("string", "Label to scroll over — the wheel acts on whatever is under the pointer. Defaults to the centre of the current view."),
+                ["label"] = Property("string", "Label to scroll over — the wheel acts on whatever is under the pointer. Optional: leave it out to scroll the middle of the foreground window, which needs no cu_grid first. Give a label only to scroll a particular pane, such as a sidebar."),
                 ["amount"] = Property("integer", "Wheel notches, 1-20. Default 3.")
             },
             new List<string> { "direction" });
@@ -849,7 +861,7 @@ public class ComputerUseScrollTool : BaseTool<ComputerUseScrollParameters>
 
     public override string Id => "cu_scroll";
 
-    public override string Description => "Scroll the mouse wheel over a labelled point. The wheel acts on whatever is under the pointer, so pick a label inside the pane you want to scroll.";
+    public override string Description => "Scroll the mouse wheel. With no label it scrolls the middle of the foreground window — the usual case, scrolling a page — with no need to grid first. With a label it scrolls over that point, for a specific pane.";
 
     public override JsonSchema Parameters { get; }
 
@@ -883,34 +895,49 @@ public class ComputerUseScrollTool : BaseTool<ComputerUseScrollParameters>
             _ => throw new ArgumentException($"Unknown scroll direction '{parameters.Direction}'. Use up, down, left or right.")
         };
 
-        var label = ResolveScrollLabel(parameters.Label);
+        var (label, where) = ResolveScrollTarget(parameters.Label);
         var report = _session.Scroll(label, notches, horizontal);
 
-        var what = $"Scrolled {direction} {amount} notch(es) over {label.Label} at ({label.Point.X},{label.Point.Y}).";
+        var what = $"Scrolled {direction} {amount} notch(es) over {where} at ({label.Point.X},{label.Point.Y}).";
 
         AutomatonDebug.Log($"ComputerUseScrollTool.ExecuteInternalAsync: Exit - {what}");
         return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Scroll", what, _session, report, "the scroll", label.Point));
     }
 
     /// <summary>
-    /// Defaults to the middle of the current view, which is the sensible place to put
-    /// the pointer when the model just wants to scroll the thing it is looking at.
+    /// Where the wheel goes.
+    ///
+    /// With no label, the middle of the foreground window. The old default was the
+    /// middle of the current view, which needed a view to exist and pointed wherever the
+    /// last grid happened to be — so the model gridded "centre" before every scroll, four
+    /// calls in one run spent only on getting somewhere to put the wheel. Falls back to
+    /// the current view, then the desktop, when the foreground is Automaton itself or a
+    /// window with no title.
     /// </summary>
-    private GridLabel ResolveScrollLabel(string? label)
+    private (GridLabel Label, string Description) ResolveScrollTarget(string? label)
     {
         if (!string.IsNullOrWhiteSpace(label))
         {
-            return _session.ResolveLabel(label);
+            var resolved = _session.ResolveLabel(label);
+            return (resolved, resolved.Label);
+        }
+
+        var window = _session.ForegroundWindowCentre();
+        if (window.HasValue)
+        {
+            return (new GridLabel { Label = "window centre", Point = window.Value.Point }, window.Value.Description);
         }
 
         var view = _session.CurrentView;
-        if (view is null)
+        if (view is not null)
         {
-            throw new InvalidOperationException("There is no current view. Call cu_grid first, or name a label to scroll over.");
+            var centre = _session.ResolveLabel(GridLabelNaming.Build(view.Rows / 2, view.Columns / 2));
+            return (centre, $"{centre.Label}, the middle of the current view (the foreground window could not be used)");
         }
 
-        var centre = GridLabelNaming.Build(view.Rows / 2, view.Columns / 2);
-        return _session.ResolveLabel(centre);
+        var desktop = _session.DesktopBounds;
+        var point = new ScreenPoint(desktop.X + desktop.Width / 2, desktop.Y + desktop.Height / 2);
+        return (new GridLabel { Label = "screen centre", Point = point }, "the middle of the screen (no foreground window or view to use)");
     }
 }
 
@@ -1006,6 +1033,156 @@ public class ComputerUseKeyTool : BaseTool<ComputerUseKeyParameters>
         AutomatonDebug.Log($"ComputerUseKeyTool.ExecuteInternalAsync: Exit - {what}");
         return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Key press", what, _session, report, "the key press", actionPoint: null));
     }
+}
+
+/// <summary>
+/// Finds text on screen and labels each place it appears.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseFindTextTool : BaseTool<ComputerUseFindTextParameters>
+{
+    /// <summary>Lines are quoted for context; a paragraph read as one line is cut to this.</summary>
+    private const int MaxQuotedLine = 100;
+
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseFindTextTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["text"] = Property("string", "The text to find, as it appears on screen: a word or short phrase such as \"Move install folder\", \"Add to Bag\" or \"16TB\". Case and punctuation do not matter. A few distinctive words work better than a long sentence."),
+                ["region"] = Property("string", "Where to look; the whole screen if omitted. Takes cu_grid's region forms — a named area such as \"right\", \"changed:1\" for what your last action changed, \"monitor:N\", or two labels. Narrow it when the text appears in many places."),
+                ["show"] = Property("boolean", "Also return an image of the matches, boxed and tagged with their labels. Only needed when several matches read the same and the quoted lines do not tell them apart. Default false.")
+            },
+            new List<string> { "text" });
+    }
+
+    public override string Id => "cu_find_text";
+
+    public override string Description =>
+        "Find text on screen by reading it, and get a label on each place it appears — T1, T2 and so on — that cu_click, cu_move, cu_drag and cu_scroll accept, and cu_grid around= zooms onto. " +
+        "The fastest way to hit anything with a visible text label — buttons, menu items, links, tabs, list rows, prices — with no grid and no zooming: cu_find_text then cu_click. " +
+        "Reads the whole screen in well under a second, tolerates OCR misreadings, and offers close readings when nothing matches exactly. Text in Automaton's own windows is ignored. " +
+        "It cannot read text drawn inside an image or icon — use cu_grid for those. The labels last until the screen changes.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseFindTextParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseFindTextTool.ExecuteInternalAsync: Entry - text='{parameters?.Text ?? "null"}', region='{parameters?.Region ?? "null"}', show={parameters?.Show}");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        if (string.IsNullOrWhiteSpace(parameters.Text))
+        {
+            throw new ArgumentException("text is required: the word or phrase to find on screen.");
+        }
+
+        _session.EnsureUsable();
+
+        var desktop = _session.DesktopBounds;
+        var region = string.IsNullOrWhiteSpace(parameters.Region) ? desktop : _session.ParseRegion(parameters.Region);
+        var search = _session.FindText(parameters.Text, region);
+
+        var where = region.Width >= desktop.Width && region.Height >= desktop.Height
+            ? "the whole screen"
+            : GridOverlayRenderer.DescribePosition(region, desktop);
+
+        var lines = new List<string>();
+
+        if (search.Targets.Count == 0)
+        {
+            lines.Add(DescribeNoMatch(search, where));
+        }
+        else
+        {
+            lines.Add(search.Approximate
+                ? $"No exact match for \"{search.Query}\" in {where}. Closest readings — OCR may have misread the text, or it may say something slightly different:"
+                : $"Found {search.TotalMatches} match(es) for \"{search.Query}\" in {where}:");
+
+            foreach (var target in search.Targets)
+            {
+                lines.Add(DescribeTarget(target, desktop));
+            }
+
+            if (search.TotalMatches > search.Targets.Count)
+            {
+                lines.Add($"…and {search.TotalMatches - search.Targets.Count} more, not labelled. Pass region to narrow the search.");
+            }
+
+            var first = search.Targets[0].Label;
+            lines.Add($"Click one with cu_click label=\"{first}\" — it lands on the middle of that text. cu_move, cu_drag and cu_scroll take these labels too, and cu_grid around=\"{first}\" zooms onto it. They stay valid until the screen changes.");
+
+            _session.Look(search.Targets[0].Point, first);
+        }
+
+        if (search.IgnoredInAutomaton > 0)
+        {
+            lines.Add($"({search.IgnoredInAutomaton} match(es) inside Automaton's own windows were left out.)");
+        }
+
+        var result = new ToolResult
+        {
+            Title = "Find text",
+            Output = string.Join(Environment.NewLine, lines),
+            Metadata = new Dictionary<string, object>
+            {
+                ["matches"] = search.TotalMatches,
+                ["approximate"] = search.Approximate,
+                ["linesRead"] = search.Lines.Count,
+                ["elapsedMs"] = (long)search.Elapsed.TotalMilliseconds
+            }
+        };
+
+        if (parameters.Show && search.Targets.Count > 0)
+        {
+            var view = _session.RenderTextTargets(search.Targets);
+            result.Attachments.Add(new ToolAttachment
+            {
+                Filename = $"cu-text-{DateTime.UtcNow:HHmmss}.jpg",
+                Content = Convert.ToBase64String(view.ImageBytes),
+                ContentType = view.MediaType
+            });
+        }
+
+        AutomatonDebug.Log($"ComputerUseFindTextTool.ExecuteInternalAsync: Exit - {search.TotalMatches} match(es), approximate={search.Approximate}, {search.Elapsed.TotalMilliseconds:0}ms");
+        return Task.FromResult(result);
+    }
+
+    private static string DescribeTarget(TextTarget target, ScreenRect desktop)
+    {
+        var similarity = target.Similarity < 1 ? $" ({target.Similarity:P0} similar)" : string.Empty;
+        var window = target.Window is null
+            ? string.Empty
+            : $"in {target.Window.Describe()}{(target.InForegroundWindow ? " (the foreground window)" : string.Empty)}, ";
+
+        return $"{target.Label} \"{target.Text}\"{similarity} — {window}{GridOverlayRenderer.DescribePosition(target.Bounds, desktop)}; line: \"{Quote(target.LineText)}\"";
+    }
+
+    private static string DescribeNoMatch(ScreenTextSearch search, string where)
+    {
+        var message = $"No text matching \"{search.Query}\" was read in {where} ({search.Lines.Count} lines of text read).";
+
+        var related = search.LinesSharingAWord(8);
+        if (related.Count > 0)
+        {
+            var quoted = related.Select(line =>
+            {
+                var box = line.Words[0].Bounds;
+                return $"\"{Quote(line.Text)}\" at ({box.X:0},{box.Y:0})";
+            });
+
+            message += $" Lines that share a word with it: {string.Join("; ", quoted)}. If one of those is what you meant, search for its exact wording.";
+        }
+
+        return message + " Text drawn inside an image or icon cannot be read — use cu_grid to look for those.";
+    }
+
+    private static string Quote(string text) =>
+        text.Length <= MaxQuotedLine ? text : text[..MaxQuotedLine] + "…";
 }
 
 /// <summary>

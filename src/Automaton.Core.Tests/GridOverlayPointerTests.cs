@@ -16,6 +16,7 @@ namespace Automaton.Core.Tests;
 /// producing exactly the bytes it always did.
 /// </summary>
 [SupportedOSPlatform("windows")]
+[Collection(GdiRenderingCollection.Name)]
 public sealed class GridOverlayPointerTests
 {
     private static Bitmap BuildSource(ScreenRect region)
@@ -83,6 +84,28 @@ public sealed class GridOverlayPointerTests
 
         // ...and it did actually draw, or the test above proves nothing.
         Assert.NotEqual(plain.ImageBytes, marked.ImageBytes);
+    }
+
+    [Fact]
+    public void EveryViewStatesItsImageSizeAndScale()
+    {
+        // GDI is Windows-only; on anything else there is nothing to assert.
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var renderer = new GridOverlayRenderer();
+        using var source = BuildSource(Region);
+
+        var view = renderer.Render(source, Region, 3, 4);
+        var legend = GridOverlayRenderer.BuildLegend(view);
+
+        // Models estimate positions in image pixels whether asked to or not; without
+        // the image size they converted wrongly and gridded empty page.
+        Assert.Contains($"The image is {view.ImageWidth}x{view.ImageHeight} pixels", legend);
+        Assert.Contains($"left edge is screen x={Region.X}", legend);
+        Assert.Contains($"right edge x={Region.Right}", legend);
     }
 
     [Fact]

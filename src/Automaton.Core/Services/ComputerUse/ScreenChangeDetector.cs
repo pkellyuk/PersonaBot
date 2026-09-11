@@ -438,6 +438,8 @@ public sealed class ScreenChangeReport
             builder.Append(" Nothing changed at the point you acted on itself.");
         }
 
+        builder.Append(" To act on one of these areas, cu_grid region=\"changed:N\" puts labels straight onto area N.");
+
         builder.Append(ignored);
         return builder.ToString();
     }

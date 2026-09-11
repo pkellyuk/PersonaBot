@@ -177,6 +177,97 @@ public sealed class GridOverlayRenderer
     }
 
     /// <summary>
+    /// Renders a region with each text match boxed and tagged with its label, for when
+    /// several matches read alike and the model needs to see which is which. No grid:
+    /// the labels here are the matches themselves.
+    /// </summary>
+    public GridView RenderTextTargets(Bitmap source, ScreenRect region, IReadOnlyList<TextTarget> targets, int targetPixels = DefaultTargetPixels)
+    {
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] RenderTextTargets: Entry - region={region}, {targets?.Count ?? 0} target(s)");
+
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(targets);
+
+        if (source.Width != region.Width || source.Height != region.Height)
+        {
+            throw new ArgumentException($"Source bitmap is {source.Width}x{source.Height} but region is {region.Width}x{region.Height}.", nameof(source));
+        }
+
+        var scale = Math.Sqrt(targetPixels / ((double)region.Width * region.Height));
+        var longestEdge = Math.Max(region.Width, region.Height) * scale;
+        if (longestEdge > MaxImageEdge)
+        {
+            scale *= MaxImageEdge / longestEdge;
+        }
+
+        var imageWidth = Math.Max(1, (int)Math.Round(region.Width * scale));
+        var imageHeight = Math.Max(1, (int)Math.Round(region.Height * scale));
+
+        using var canvas = new Bitmap(imageWidth, imageHeight, PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(canvas))
+        {
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            graphics.DrawImage(source, new Rectangle(0, 0, imageWidth, imageHeight));
+
+            var fontSize = Math.Clamp(imageHeight / 42f, 11f, 22f);
+            using var font = new Font("Consolas", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var boxPen = new Pen(CrosshairColor, 2.5f);
+            using var chipBrush = new SolidBrush(ChipFillColor);
+            using var chipPen = new Pen(ChipBorderColor, 1f);
+            using var textBrush = new SolidBrush(ChipTextColor);
+
+            foreach (var target in targets)
+            {
+                var box = new RectangleF(
+                    (float)((target.Bounds.X - region.X) * scale) - 3f,
+                    (float)((target.Bounds.Y - region.Y) * scale) - 3f,
+                    (float)(target.Bounds.Width * scale) + 6f,
+                    (float)(target.Bounds.Height * scale) + 6f);
+
+                if (box.Right < 0 || box.Bottom < 0 || box.X > imageWidth || box.Y > imageHeight)
+                {
+                    continue;
+                }
+
+                graphics.DrawRectangle(boxPen, box.X, box.Y, box.Width, box.Height);
+
+                // The tag sits above the box, so it never covers the text it names.
+                var size = graphics.MeasureString(target.Label, font);
+                var chip = new RectangleF(box.X, box.Y - size.Height - 4f, size.Width + 8f, size.Height + 2f);
+                if (chip.Y < 0)
+                {
+                    chip.Y = box.Bottom + 2f;
+                }
+
+                chip.X = Math.Clamp(chip.X, 0f, Math.Max(0f, imageWidth - chip.Width));
+                chip.Y = Math.Clamp(chip.Y, 0f, Math.Max(0f, imageHeight - chip.Height));
+
+                graphics.FillRectangle(chipBrush, chip);
+                graphics.DrawRectangle(chipPen, chip.X, chip.Y, chip.Width, chip.Height);
+                graphics.DrawString(target.Label, font, textBrush, chip.X + 4f, chip.Y + 1f);
+            }
+        }
+
+        var view = new GridView
+        {
+            Region = region,
+            ImageWidth = imageWidth,
+            ImageHeight = imageHeight,
+            Magnification = scale,
+            ScreenPitchX = region.Width,
+            ScreenPitchY = region.Height,
+            ImageBytes = Encode(canvas, GridImageEncoding.Jpeg),
+            MediaType = "image/jpeg"
+        };
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] RenderTextTargets: Exit - {imageWidth}x{imageHeight}, {view.ImageBytes.Length} bytes");
+        return view;
+    }
+
+    /// <summary>
     /// Encodes the annotated canvas.
     ///
     /// JPEG by default, and at a high quality rather than a default one: the whole
@@ -223,8 +314,35 @@ public sealed class GridOverlayRenderer
             $"{where}Grid {view.Rows}x{view.Columns} cells, {view.Labels.Count} labelled intersections from {first} (top-left) to {last} (bottom-right). " +
             $"Rows are letters top to bottom, columns are numbers left to right. " +
             $"Magnification {view.Magnification:0.##}x; adjacent labels are {view.ScreenPitchX:0} x {view.ScreenPitchY:0} screen pixels apart. " +
+            $"{DescribeScale(view)} " +
             $"{DescribeResolvableDetail(view)}" +
             $"Pick the label whose marker sits nearest the target, then zoom to it if the marker is not clearly on top of it.";
+    }
+
+    /// <summary>
+    /// The image's own size and how it maps onto the screen.
+    ///
+    /// Grid descent is built so the model never has to measure, but models measure
+    /// anyway: they estimate where something sits in the image in pixels to decide which
+    /// area or labels to look at next, and without the image size they converted wrongly
+    /// and gridded empty page beside the target. Given that it happens regardless, the
+    /// numbers might as well be right. Clicks still go through labels, so a wrong
+    /// estimate costs a view, never a misclick.
+    ///
+    /// The size stated is the image as sent. A provider that resizes images on the way
+    /// to the model changes the pixels it sees, but not the proportions, which is why
+    /// the mapping is also given as fractions of the image.
+    /// </summary>
+    public static string DescribeScale(GridView view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+
+        var screenPerImage = view.Magnification > 0 ? 1 / view.Magnification : 1;
+
+        return
+            $"The image is {view.ImageWidth}x{view.ImageHeight} pixels; one image pixel is {screenPerImage:0.##} screen pixels. " +
+            $"Its left edge is screen x={view.Region.X} and right edge x={view.Region.Right}; its top is screen y={view.Region.Y} and bottom y={view.Region.Bottom}, " +
+            $"so a point a fraction f of the way across is at screen x={view.Region.X}+f*{view.Region.Width}. Use this to choose where to look next; click by label.";
     }
 
     /// <summary>

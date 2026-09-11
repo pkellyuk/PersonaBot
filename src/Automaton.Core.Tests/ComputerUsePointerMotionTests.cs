@@ -15,6 +15,7 @@ namespace Automaton.Core.Tests;
 /// sides rely on: the path starts and ends exactly where it says, the same seed gives
 /// the same path, and the travel time behaves.
 /// </summary>
+[Collection(GdiRenderingCollection.Name)]
 public sealed class ComputerUsePointerMotionTests
 {
     [Theory]

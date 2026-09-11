@@ -119,6 +119,21 @@ public class ComputerUseKeyParameters
     public string? Keys { get; set; }
 }
 
+public class ComputerUseFindTextParameters
+{
+    /// <summary>The text to find, as it appears on screen.</summary>
+    [JsonPropertyName("text")]
+    public string? Text { get; set; }
+
+    /// <summary>Where to look. Defaults to the whole screen.</summary>
+    [JsonPropertyName("region")]
+    public string? Region { get; set; }
+
+    /// <summary>Also return an image with the matches boxed and labelled.</summary>
+    [JsonPropertyName("show")]
+    public bool Show { get; set; }
+}
+
 public class ComputerUseFocusWindowParameters
 {
     /// <summary>A window's title or part of it, or its process name.</summary>

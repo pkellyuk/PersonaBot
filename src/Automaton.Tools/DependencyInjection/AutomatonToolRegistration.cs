@@ -179,8 +179,9 @@ public static class AutomatonToolRegistration
         services.AddSingleton<ITool, ComputerUseTypeTool>();
         services.AddSingleton<ITool, ComputerUseKeyTool>();
         services.AddSingleton<ITool, ComputerUseFocusWindowTool>();
+        services.AddSingleton<ITool, ComputerUseFindTextTool>();
 
-        AutomatonDebug.Log("AutomatonToolRegistration.AddComputerUseTools: Exit - 13 computer-use tools registered");
+        AutomatonDebug.Log("AutomatonToolRegistration.AddComputerUseTools: Exit - 14 computer-use tools registered");
         return true;
     }
 }

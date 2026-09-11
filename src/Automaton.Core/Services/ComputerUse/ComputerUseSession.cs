@@ -72,6 +72,7 @@ public sealed class ComputerUseSession : IDisposable
 
     private readonly ScreenChangeDetector _changes;
     private readonly DesktopWindowService _windows = new();
+    private readonly ScreenTextFinder _textFinder;
 
     /// <summary>
     /// Slack added to the ghost's travel time before real input is injected. The ghost
@@ -97,6 +98,7 @@ public sealed class ComputerUseSession : IDisposable
         _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
         _input = input ?? throw new ArgumentNullException(nameof(input));
         _changes = new ScreenChangeDetector(capture, _windows);
+        _textFinder = new ScreenTextFinder(capture, _windows);
     }
 
     /// <summary>How long control survives with no tool call before it lapses.</summary>
@@ -171,6 +173,8 @@ public sealed class ComputerUseSession : IDisposable
         {
             _zoomStack.Clear();
             _visited.Clear();
+            _lastChangeReport = null;
+            _textTargets = Array.Empty<TextTarget>();
             _isActive = true;
         }
 
@@ -207,6 +211,7 @@ public sealed class ComputerUseSession : IDisposable
         {
             _isActive = false;
             _zoomStack.Clear();
+            _textTargets = Array.Empty<TextTarget>();
         }
 
         EndedReason = string.IsNullOrWhiteSpace(reason) ? "released" : reason;
@@ -307,7 +312,8 @@ public sealed class ComputerUseSession : IDisposable
     /// resolves a label to a point exactly as <c>cu_click</c> does, so what the
     /// marker confirms is the real click target.
     /// </param>
-    public (byte[] Bytes, string MediaType, ScreenRect Region) Screenshot(ScreenRect? region, bool showPointer = false)
+    /// <returns>The encoded image with the geometry needed to describe its scale.</returns>
+    public GridView Screenshot(ScreenRect? region, bool showPointer = false)
     {
         AutomatonDebug.Log($"ComputerUseSession.Screenshot: Entry - region={region?.ToString() ?? "current"}, showPointer={showPointer}");
 
@@ -334,7 +340,7 @@ public sealed class ComputerUseSession : IDisposable
         PublishView(view, "screenshot");
 
         AutomatonDebug.Log($"ComputerUseSession.Screenshot: Exit - region={clamped}, {view.ImageBytes.Length} bytes");
-        return (view.ImageBytes, view.MediaType, clamped);
+        return view;
     }
 
     /// <summary>
@@ -344,10 +350,16 @@ public sealed class ComputerUseSession : IDisposable
     {
         EnsureUsable();
 
+        // Text matches first: they need no grid view to exist, which is the point of them.
+        if (TryResolveTextTarget(label, out var textTarget))
+        {
+            return new GridLabel { Label = textTarget.Label, Point = textTarget.Point };
+        }
+
         var view = CurrentView;
         if (view is null)
         {
-            throw new InvalidOperationException("There is no current view. Call cu_grid first so the labels exist.");
+            throw new InvalidOperationException("There is no current view. Call cu_grid first so the labels exist, or cu_find_text to get labels for a piece of text.");
         }
 
         var resolved = view.Resolve(label);
@@ -371,8 +383,130 @@ public sealed class ComputerUseSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(label);
 
+        // around="T1" zooms onto found text: the text with room around it to see what
+        // it belongs to — the button it labels, the row it sits in.
+        var text = TextTargets.FirstOrDefault(t => t.Label.Equals(label.Label, StringComparison.OrdinalIgnoreCase));
+        if (text is not null)
+        {
+            var marginX = Math.Max(120, text.Bounds.Width);
+            var marginY = Math.Max(80, text.Bounds.Height * 3);
+            return new ScreenRect(
+                text.Bounds.X - marginX,
+                text.Bounds.Y - marginY,
+                text.Bounds.Width + 2 * marginX,
+                text.Bounds.Height + 2 * marginY).ClampInside(DesktopBounds);
+        }
+
         var view = CurrentView ?? throw new InvalidOperationException("There is no current view to zoom into.");
         return view.CellAround(label, DesktopBounds);
+    }
+
+    /// <summary>The matches from the most recent cu_find_text, until the screen changes.</summary>
+    public IReadOnlyList<TextTarget> TextTargets
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _textTargets;
+            }
+        }
+    }
+
+    private IReadOnlyList<TextTarget> _textTargets = Array.Empty<TextTarget>();
+
+    /// <summary>
+    /// Reads the screen for a piece of text and makes each match clickable as T1, T2 ….
+    /// Replaces any earlier matches.
+    /// </summary>
+    public ScreenTextSearch FindText(string query, ScreenRect region)
+    {
+        EnsureUsable();
+
+        var search = _textFinder.Find(query, region.ClampInside(DesktopBounds));
+
+        lock (_gate)
+        {
+            _textTargets = search.Targets;
+        }
+
+        Touch();
+        return search;
+    }
+
+    /// <summary>
+    /// An image of the matches, boxed and tagged, cropped to where they are with room
+    /// around them. Does not become the current view — it has no grid labels.
+    /// </summary>
+    public GridView RenderTextTargets(IReadOnlyList<TextTarget> targets)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+
+        EnsureUsable();
+
+        if (targets.Count == 0)
+        {
+            throw new ArgumentException("There are no matches to show.", nameof(targets));
+        }
+
+        var left = targets.Min(t => t.Bounds.X) - 200;
+        var top = targets.Min(t => t.Bounds.Y) - 200;
+        var right = targets.Max(t => t.Bounds.Right) + 200;
+        var bottom = targets.Max(t => t.Bounds.Bottom) + 200;
+
+        // At least a readable 16:9 chunk of screen, so a single short match still shows
+        // the button or row around it.
+        const int minimumWidth = 960;
+        const int minimumHeight = 540;
+        var width = Math.Max(right - left, minimumWidth);
+        var height = Math.Max(bottom - top, minimumHeight);
+        var centreX = (left + right) / 2;
+        var centreY = (top + bottom) / 2;
+
+        var crop = new ScreenRect(centreX - width / 2, centreY - height / 2, width, height).ClampInside(DesktopBounds);
+
+        using var bitmap = _capture.CaptureRegion(crop);
+        var view = _renderer.RenderTextTargets(bitmap, crop, targets);
+
+        Touch();
+        PublishView(view, "find text");
+        return view;
+    }
+
+    /// <summary>
+    /// Resolves "T1"-style labels. False for anything else, so grid labels carry on as
+    /// before; throws for a T label that is not in play, rather than letting it fall
+    /// through to the grid and fail with a message about rows and columns.
+    /// </summary>
+    private bool TryResolveTextTarget(string? label, out TextTarget target)
+    {
+        target = null!;
+
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return false;
+        }
+
+        var trimmed = label.Trim();
+        if (trimmed.Length < 2 || char.ToUpperInvariant(trimmed[0]) != 'T' || !trimmed[1..].All(char.IsAsciiDigit))
+        {
+            return false;
+        }
+
+        var targets = TextTargets;
+        var found = targets.FirstOrDefault(t => t.Label.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+
+        if (found is null)
+        {
+            throw new ArgumentException(
+                targets.Count == 0
+                    ? $"'{trimmed}' is a text-match label, but none are in play. They come from cu_find_text and are cleared whenever the screen changes — call cu_find_text again."
+                    : $"There is no {trimmed}. The text matches in play are T1 to T{targets.Count}.",
+                nameof(label));
+        }
+
+        target = found;
+        return true;
     }
 
     /// <summary>
@@ -407,9 +541,8 @@ public sealed class ComputerUseSession : IDisposable
         var before = TryCaptureBefore();
 
         _input.Click(label.Point, button, count);
-        MarkScreenChanged();
-
         var report = TryReportChange(before, label.Point);
+        RecordActionOutcome(report);
 
         AutomatonDebug.Log($"ComputerUseSession.Click: Exit - clicked {label.Label} at {label.Point}, changed={report?.AnythingChanged.ToString() ?? "unknown"}");
         return report;
@@ -434,9 +567,8 @@ public sealed class ComputerUseSession : IDisposable
         // so the thing being dragged moves under the ghost rather than jumping at the end.
         var drag = Aim(ComputerUsePointerAction.Drag, to.Point, to.Label, waitForArrival: false, button: button);
         _input.Drag(from.Point, to.Point, button, drag.Path, drag.Travel);
-        MarkScreenChanged();
-
         var report = TryReportChange(before, to.Point);
+        RecordActionOutcome(report);
 
         AutomatonDebug.Log($"ComputerUseSession.Drag: Exit - dragged {from.Label} to {to.Label}, changed={report?.AnythingChanged.ToString() ?? "unknown"}");
         return report;
@@ -456,11 +588,10 @@ public sealed class ComputerUseSession : IDisposable
         var before = TryCaptureBefore();
         _input.MoveTo(label.Point);
 
-        // A hover changes what is on screen (tooltips, menus, highlights) even though
-        // nothing was pressed, so the current view is no longer what the model saw.
-        MarkScreenChanged();
-
+        // A hover can change what is on screen (tooltips, menus, highlights) even though
+        // nothing was pressed, so it is judged by what actually changed, like a click.
         var report = TryReportChange(before, label.Point);
+        RecordActionOutcome(report);
 
         AutomatonDebug.Log($"ComputerUseSession.MoveTo: Exit - pointer at {label.Point}, changed={report?.AnythingChanged.ToString() ?? "unknown"}");
         return report;
@@ -481,9 +612,8 @@ public sealed class ComputerUseSession : IDisposable
         var before = TryCaptureBefore();
 
         _input.Scroll(label.Point, notches, horizontal);
-        MarkScreenChanged();
-
         var report = TryReportChange(before, label.Point);
+        RecordActionOutcome(report);
 
         AutomatonDebug.Log($"ComputerUseSession.Scroll: Exit - scrolled at {label.Point}, changed={report?.AnythingChanged.ToString() ?? "unknown"}");
         return report;
@@ -499,9 +629,8 @@ public sealed class ComputerUseSession : IDisposable
         // Typing is paced now, so a long string takes seconds. The kill chord has to be
         // able to stop it partway rather than only after the last character.
         _input.TypeText(text ?? string.Empty, shouldStop: () => !IsActive);
-        MarkScreenChanged();
-
         var report = TryReportChange(before, actionPoint: null);
+        RecordActionOutcome(report);
 
         AutomatonDebug.Log($"ComputerUseSession.TypeText: Exit - changed={report?.AnythingChanged.ToString() ?? "unknown"}");
         return report;
@@ -515,9 +644,8 @@ public sealed class ComputerUseSession : IDisposable
         var before = TryCaptureBefore();
 
         _input.PressKeys(keys);
-        MarkScreenChanged();
-
         var report = TryReportChange(before, actionPoint: null);
+        RecordActionOutcome(report);
 
         AutomatonDebug.Log($"ComputerUseSession.PressKeys: Exit - pressed '{keys}', changed={report?.AnythingChanged.ToString() ?? "unknown"}");
         return report;
@@ -572,9 +700,8 @@ public sealed class ComputerUseSession : IDisposable
         var before = TryCaptureBefore();
 
         var focused = _windows.BringToFront(target.Handle);
-        MarkScreenChanged();
-
         var report = TryReportChange(before, actionPoint: null);
+        RecordActionOutcome(report);
 
         AutomatonDebug.Log($"ComputerUseSession.FocusWindow: Exit - target={target.Describe()} handle=0x{target.Handle:X}, focused={focused}, {matches.Count} match(es)");
 
@@ -708,6 +835,13 @@ public sealed class ComputerUseSession : IDisposable
             return monitor.Bounds;
         }
 
+        if (IsChangedAreaRegion(trimmed))
+        {
+            var changedArea = ResolveChangedArea(trimmed);
+            AutomatonDebug.Log($"ComputerUseSession.ParseRegion: Exit - changed area '{trimmed}' = {changedArea}");
+            return changedArea;
+        }
+
         if (IsLabelPairRegion(trimmed))
         {
             var parts = trimmed.Split(':', 2);
@@ -729,8 +863,69 @@ public sealed class ComputerUseSession : IDisposable
         }
 
         throw new ArgumentException(
-            $"Could not read region '{region}'. Use a named area ({string.Join(", ", NamedRegions)}), 'screen', 'monitor:N', or two labels from the current view like 'B2:C4'.",
+            $"Could not read region '{region}'. Use a named area ({string.Join(", ", NamedRegions)}), 'screen', 'monitor:N', 'changed:N' for an area your last action changed, or two labels from the current view like 'B2:C4'.",
             nameof(region));
+    }
+
+    /// <summary>
+    /// Space added around a changed area before gridding it. A changed row is often
+    /// exactly as tall as the change, and a grid clipped to it would put its outer
+    /// markers on the row's very edges.
+    /// </summary>
+    private const int ChangedAreaMargin = 16;
+
+    /// <summary>"changed" or "changed:N" — an area from the last action's change report.</summary>
+    public static bool IsChangedAreaRegion(string? region)
+    {
+        if (string.IsNullOrWhiteSpace(region))
+        {
+            return false;
+        }
+
+        var trimmed = region.Trim();
+        return trimmed.Equals("changed", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith("changed:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The screen rect of changed area N from the most recent action.
+    ///
+    /// Exists because the model's commonest next step after "that worked" is to act on
+    /// the thing that changed — the option row that just got selected, the panel that
+    /// just opened. It used to get there by screenshotting, gridding a named area, then
+    /// guessing two labels to bound the thing; the report already knew exactly where
+    /// it was.
+    /// </summary>
+    private ScreenRect ResolveChangedArea(string region)
+    {
+        var report = LastChangeReport
+            ?? throw new ArgumentException("No action has reported what changed yet, so there is no changed area to look at. Click, type or scroll first.", nameof(region));
+
+        var number = 1;
+        var colon = region.IndexOf(':');
+        if (colon >= 0 && !int.TryParse(region[(colon + 1)..], out number))
+        {
+            throw new ArgumentException($"Could not read an area number from '{region}'. Use changed:1, changed:2 and so on, as numbered in your last action's result.", nameof(region));
+        }
+
+        if (report.Areas.Count == 0)
+        {
+            throw new ArgumentException("Your last action changed no area of the screen, so there is no changed area to look at.", nameof(region));
+        }
+
+        if (number < 1 || number > report.Areas.Count)
+        {
+            throw new ArgumentException($"Your last action changed {report.Areas.Count} area(s), numbered 1 to {report.Areas.Count}; there is no area {number}.", nameof(region));
+        }
+
+        var bounds = report.Areas[number - 1].Bounds;
+        var padded = new ScreenRect(
+            bounds.X - ChangedAreaMargin,
+            bounds.Y - ChangedAreaMargin,
+            bounds.Width + 2 * ChangedAreaMargin,
+            bounds.Height + 2 * ChangedAreaMargin);
+
+        return padded.ClampInside(DesktopBounds);
     }
 
     /// <summary>The named areas <see cref="ParseRegion"/> understands.</summary>
@@ -811,7 +1006,8 @@ public sealed class ComputerUseSession : IDisposable
 
         var trimmed = region.Trim();
         return trimmed.Contains(':', StringComparison.Ordinal) &&
-               !trimmed.StartsWith("monitor:", StringComparison.OrdinalIgnoreCase);
+               !trimmed.StartsWith("monitor:", StringComparison.OrdinalIgnoreCase) &&
+               !IsChangedAreaRegion(trimmed);
     }
 
     /// <summary>
@@ -870,6 +1066,72 @@ public sealed class ComputerUseSession : IDisposable
         return (args.PlanPath(), travel);
     }
 
+    /// <summary>The change report from the most recent action, for <c>changed:N</c> regions.</summary>
+    public ScreenChangeReport? LastChangeReport
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lastChangeReport;
+            }
+        }
+    }
+
+    private ScreenChangeReport? _lastChangeReport;
+
+    /// <summary>
+    /// Applies what an action turned out to do.
+    ///
+    /// Only an action that changed something makes the view stale and restarts the
+    /// repeat count. Every action used to, so after a click that missed — which the
+    /// report itself said changed nothing — the next click on the same, still accurate
+    /// view came with "the view was already stale", and the model could not tell
+    /// whether its first click had done something subtle. A report that could not be
+    /// made at all counts as a change: without evidence, assume the screen moved.
+    /// </summary>
+    public void RecordActionOutcome(ScreenChangeReport? report)
+    {
+        lock (_gate)
+        {
+            _lastChangeReport = report;
+        }
+
+        if (report is null || report.AnythingChanged)
+        {
+            MarkScreenChanged();
+        }
+        else
+        {
+            Touch();
+        }
+    }
+
+    /// <summary>
+    /// The middle of the foreground window, where a scroll with no label goes — the app
+    /// being driven, not the chat. Null when the foreground is Automaton itself, has no
+    /// title (a menu, the desktop), or is off screen.
+    /// </summary>
+    public (ScreenPoint Point, string Description)? ForegroundWindowCentre()
+    {
+        var snapshot = _windows.Capture();
+        var window = snapshot.Foreground;
+
+        if (window is null || window.IsAutomaton || window.IsMinimized)
+        {
+            return null;
+        }
+
+        // Maximised windows overhang the screen edges slightly, so clip to the desktop.
+        var visible = window.Bounds.ClampInside(DesktopBounds);
+        if (visible.IsEmpty)
+        {
+            return null;
+        }
+
+        return (new ScreenPoint(visible.X + visible.Width / 2, visible.Y + visible.Height / 2), $"the middle of {window.Describe()}");
+    }
+
     /// <summary>
     /// Records that something was clicked or typed, so the next action is told the
     /// view is stale before it resolves a label against it.
@@ -882,6 +1144,12 @@ public sealed class ComputerUseSession : IDisposable
         lock (_gate)
         {
             _visited.Clear();
+
+            // Unlike grid labels, which are kept and flagged stale, text matches go. A
+            // grid label names a fixed point that may now cover something else; a text
+            // label names a piece of text, and after a change the text may have moved or
+            // gone — there is no honest point left to resolve it to.
+            _textTargets = Array.Empty<TextTarget>();
         }
     }
 

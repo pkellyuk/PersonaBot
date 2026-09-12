@@ -140,3 +140,14 @@ public class ComputerUseFocusWindowParameters
     [JsonPropertyName("title")]
     public string? Title { get; set; }
 }
+
+public class ComputerUsePeekParameters
+{
+    /// <summary>The grid label or text match to look at.</summary>
+    [JsonPropertyName("label")]
+    public string? Label { get; set; }
+
+    /// <summary>Width and height of the square shown, in screen pixels.</summary>
+    [JsonPropertyName("size")]
+    public int? Size { get; set; }
+}

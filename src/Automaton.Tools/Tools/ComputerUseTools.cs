@@ -163,6 +163,7 @@ internal static class ComputerUseToolSupport
             return
                 $"{precision}. The markers are now closer together than a typical button or icon (~40px), " +
                 "so if you can see your target at all, the nearest marker is already inside it — report or click that label now rather than zooming again. " +
+                "Not sure whether the marker is on the target? cu_peek that label: a tenth of the cost of another grid, and it shows exactly where the click lands. " +
                 "You do not need a marker at the exact centre; anywhere inside the target works. " +
                 "If the target sits BETWEEN two markers with none actually on it, do not zoom around either one — that recentres on a corner and leaves the target off to the side again. " +
                 "Call cu_grid with region=\"<labelA>:<labelB>\" instead, which re-grids just the rectangle spanning those two markers and lays fresh ones across the target. " +
@@ -1240,5 +1241,85 @@ public class ComputerUseFocusWindowTool : BaseTool<ComputerUseFocusWindowParamet
 
         AutomatonDebug.Log($"ComputerUseFocusWindowTool.ExecuteInternalAsync: Exit - {what}");
         return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Focus window", what, _session, result.Report, "focusing the window", actionPoint: null));
+    }
+}
+
+/// <summary>
+/// A small, cheap look at what one label is sitting on.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUsePeekTool : BaseTool<ComputerUsePeekParameters>
+{
+    private readonly ComputerUseSession _session;
+
+    public ComputerUsePeekTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["label"] = Property("string", "The label to look at: a grid label from the current view such as \"C3\", or a cu_find_text match such as \"T1\"."),
+                ["size"] = Property("integer", $"Width and height of the square shown, in screen pixels, 40-400. Default {ComputerUseSession.DefaultPeekSize}. Use a larger size to see what a small thing belongs to.")
+            },
+            new List<string> { "label" });
+    }
+
+    public override string Id => "cu_peek";
+
+    public override string Description =>
+        "A small, magnified crop around one label with a red crosshair on the exact point a click on it would land. " +
+        "Costs about a tenth of a cu_grid view, so use it freely to check a marker before clicking a small target — an icon, a checkbox, a text field, a narrow button — " +
+        "or to read something too small to make out in the current view. It has no labels of its own and leaves the labels in play unchanged.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUsePeekParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUsePeekTool.ExecuteInternalAsync: Entry - label='{parameters?.Label ?? "null"}', size={parameters?.Size}");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        _session.EnsureUsable();
+
+        var label = _session.ResolveLabel(parameters.Label);
+        var size = parameters.Size ?? ComputerUseSession.DefaultPeekSize;
+        var view = _session.Peek(label, size);
+
+        var stale = _session.ViewIsStale && !label.Label.StartsWith('T')
+            ? " Note: the screen has changed since the view these labels came from, so what the crosshair is on now may not be what you last saw there."
+            : string.Empty;
+
+        var output =
+            $"Peek at {label.Label}: {view.Region.Width}x{view.Region.Height} screen pixels around ({label.Point.X},{label.Point.Y}), shown at {view.Magnification:0.#}x ({view.ImageWidth}x{view.ImageHeight} image). " +
+            $"The red crosshair is exactly where cu_click \"{label.Label}\" lands.{stale}" +
+            $"{Environment.NewLine}If the crosshair is on the target, click it. If the target is visible but the crosshair is beside it, do not click: " +
+            $"cu_grid region=\"<the two labels either side of it>\" or around=\"{label.Label}\" puts fresh markers over it, or cu_find_text if it has a text label." +
+            $"{Environment.NewLine}This image has NO labels of its own; the labels in play are unchanged.";
+
+        AutomatonDebug.Log($"ComputerUsePeekTool.ExecuteInternalAsync: Exit - {label.Label} at {label.Point}, {view.ImageBytes.Length} bytes");
+
+        return Task.FromResult(new ToolResult
+        {
+            Title = "Peek",
+            Output = output,
+            Metadata = new Dictionary<string, object>
+            {
+                ["label"] = label.Label,
+                ["region"] = view.Region.ToString(),
+                ["imageWidth"] = view.ImageWidth,
+                ["imageHeight"] = view.ImageHeight,
+                ["magnification"] = Math.Round(view.Magnification, 2)
+            },
+            Attachments =
+            {
+                new ToolAttachment
+                {
+                    Filename = $"cu-peek-{DateTime.UtcNow:HHmmss}-{label.Label}.jpg",
+                    Content = Convert.ToBase64String(view.ImageBytes),
+                    ContentType = view.MediaType
+                }
+            }
+        });
     }
 }

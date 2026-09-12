@@ -109,6 +109,32 @@ public sealed class GridOverlayPointerTests
     }
 
     [Fact]
+    public void APeekIsSmallMagnifiedAndMarkedAtThePoint()
+    {
+        // GDI is Windows-only; on anything else there is nothing to assert.
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var renderer = new GridOverlayRenderer();
+        var region = new ScreenRect(Region.X + 200, Region.Y + 100, 120, 120);
+        using var source = BuildSource(region);
+        var point = new ScreenPoint(region.X + 60, region.Y + 60);
+
+        var peek = renderer.RenderPeek(source, region, point);
+
+        // The whole reason for the tool: a fraction of a grid view's pixels, magnified.
+        Assert.Equal(GridOverlayRenderer.DefaultPeekEdge, Math.Max(peek.ImageWidth, peek.ImageHeight));
+        Assert.Equal(3.0, peek.Magnification, 3);
+        Assert.True(peek.ImageBytes.Length < 60_000, $"{peek.ImageBytes.Length} bytes");
+
+        // The crosshair is drawn: a peek at a point outside the crop must differ.
+        var unmarked = renderer.RenderPeek(source, region, new ScreenPoint(region.X - 500, region.Y - 500));
+        Assert.NotEqual(unmarked.ImageBytes, peek.ImageBytes);
+    }
+
+    [Fact]
     public void APointerOutsideTheRegionDrawsNothing()
     {
         // GDI is Windows-only; on anything else there is nothing to assert.

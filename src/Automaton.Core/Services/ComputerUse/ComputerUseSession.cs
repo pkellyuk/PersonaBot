@@ -401,6 +401,42 @@ public sealed class ComputerUseSession : IDisposable
         return view.CellAround(label, DesktopBounds);
     }
 
+    /// <summary>Default width and height, in screen pixels, of the square a peek shows.</summary>
+    public const int DefaultPeekSize = 120;
+
+    /// <summary>
+    /// A small magnified look at what one label is sitting on, crosshair on the exact
+    /// click point. Does not become the current view and does not touch the labels in
+    /// play: it exists to check a marker before committing a click, at a tenth of the
+    /// cost of a grid view.
+    /// </summary>
+    public GridView Peek(GridLabel label, int size)
+    {
+        ArgumentNullException.ThrowIfNull(label);
+
+        AutomatonDebug.Log($"ComputerUseSession.Peek: Entry - label={label.Label}, point={label.Point}, size={size}");
+
+        EnsureUsable();
+
+        if (size < 40 || size > 400)
+        {
+            throw new ArgumentOutOfRangeException(nameof(size), size, "A peek is between 40 and 400 screen pixels across.");
+        }
+
+        // Clamping may shift the square off-centre at a screen edge; the crosshair is
+        // drawn at the true point regardless.
+        var region = new ScreenRect(label.Point.X - size / 2, label.Point.Y - size / 2, size, size).ClampInside(DesktopBounds);
+
+        using var bitmap = _capture.CaptureRegion(region);
+        var view = _renderer.RenderPeek(bitmap, region, label.Point);
+
+        Touch();
+        PublishView(view, "peek");
+
+        AutomatonDebug.Log($"ComputerUseSession.Peek: Exit - region={region}, {view.ImageWidth}x{view.ImageHeight} image, {view.ImageBytes.Length} bytes");
+        return view;
+    }
+
     /// <summary>The matches from the most recent cu_find_text, until the screen changes.</summary>
     public IReadOnlyList<TextTarget> TextTargets
     {

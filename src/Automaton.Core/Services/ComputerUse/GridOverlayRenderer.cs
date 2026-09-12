@@ -267,6 +267,59 @@ public sealed class GridOverlayRenderer
         return view;
     }
 
+    /// <summary>Longest edge of a peek image. About a tenth of a full view in tokens.</summary>
+    public const int DefaultPeekEdge = 360;
+
+    /// <summary>
+    /// A small, magnified crop around one point with a crosshair on it — the cheapest
+    /// possible look at what a label is actually sitting on.
+    ///
+    /// Not <see cref="Render"/>: that gives every region the same pixel budget, so a
+    /// 120px crop would come back as a 1536x864 image costing as much for the model to
+    /// read as a whole screen. A peek is a few hundred tokens, which is the point of it:
+    /// checking a marker before a click should cost less than a wrong click.
+    /// </summary>
+    public GridView RenderPeek(Bitmap source, ScreenRect region, ScreenPoint point, int outputEdge = DefaultPeekEdge)
+    {
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] RenderPeek: Entry - region={region}, point={point}, outputEdge={outputEdge}");
+
+        ArgumentNullException.ThrowIfNull(source);
+
+        if (source.Width != region.Width || source.Height != region.Height)
+        {
+            throw new ArgumentException($"Source bitmap is {source.Width}x{source.Height} but region is {region.Width}x{region.Height}.", nameof(source));
+        }
+
+        var scale = (double)outputEdge / Math.Max(region.Width, region.Height);
+        var imageWidth = Math.Max(1, (int)Math.Round(region.Width * scale));
+        var imageHeight = Math.Max(1, (int)Math.Round(region.Height * scale));
+
+        using var canvas = new Bitmap(imageWidth, imageHeight, PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(canvas))
+        {
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.DrawImage(source, new Rectangle(0, 0, imageWidth, imageHeight));
+            DrawPointerMarker(graphics, region, scale, point);
+        }
+
+        var view = new GridView
+        {
+            Region = region,
+            ImageWidth = imageWidth,
+            ImageHeight = imageHeight,
+            Magnification = scale,
+            ScreenPitchX = region.Width,
+            ScreenPitchY = region.Height,
+            ImageBytes = Encode(canvas, GridImageEncoding.Jpeg),
+            MediaType = "image/jpeg"
+        };
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] RenderPeek: Exit - {imageWidth}x{imageHeight} at {scale:0.##}x, {view.ImageBytes.Length} bytes");
+        return view;
+    }
+
     /// <summary>
     /// Encodes the annotated canvas.
     ///

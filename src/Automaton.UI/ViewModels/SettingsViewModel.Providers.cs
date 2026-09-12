@@ -44,6 +44,7 @@ public partial class SettingsViewModel : ViewModelBase
                     DefaultModel = provider.Value.DefaultModel ?? string.Empty,
                     MaxContextTokens = provider.Value.MaxContextTokens ?? GetEffectiveContextLimitForProvider(provider.Key),
                     MaxOutputTokens = provider.Value.MaxOutputTokens,
+                    ReasoningEffortLevels = provider.Value.ReasoningEffortLevels is { Count: > 0 } levels ? string.Join(", ", levels) : string.Empty,
                     IsEnabled = provider.Value.Enabled,
                     IsDefault = string.Equals(provider.Key, _config.DefaultProvider, StringComparison.OrdinalIgnoreCase),
                     OnPropertyChange = item =>
@@ -101,6 +102,7 @@ public partial class SettingsViewModel : ViewModelBase
             DefaultModel = string.Empty,
             MaxContextTokens = null,
             MaxOutputTokens = null,
+            ReasoningEffortLevels = string.Empty,
             IsEnabled = true,
             IsDefault = !Providers.Any(),
             OnPropertyChange = item => 

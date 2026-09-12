@@ -49,6 +49,10 @@ public partial class ProviderItem : ObservableObject
     [ObservableProperty]
     private int? _maxOutputTokens;
 
+    /// <summary>Comma separated, e.g. "none, low, high, max". Blank uses the default ladder.</summary>
+    [ObservableProperty]
+    private string _reasoningEffortLevels = string.Empty;
+
     public ObservableCollection<ProviderRequestParameterItem> RequestParameters { get; } = new();
 
     // Reference to notify ViewModel of changes

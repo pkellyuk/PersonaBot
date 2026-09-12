@@ -669,6 +669,20 @@
                         </StackPanel>
 
                         <StackPanel Spacing="4">
+                            <TextBlock Text="Thinking Levels"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedProvider.ReasoningEffortLevels, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Watermark="Optional - e.g. none, low, high, max"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                            <TextBlock Text="Order the chat Effort button cycles through. Blank uses low, medium, high, xhigh, off."
+                                       FontSize="11"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
                             <TextBlock Text="Max Output Tokens"
                                        Foreground="{StaticResource TextTertiaryBrush}"/>
                             <TextBox Text="{Binding SelectedProvider.MaxOutputTokens, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

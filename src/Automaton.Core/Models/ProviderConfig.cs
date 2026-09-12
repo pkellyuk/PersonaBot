@@ -31,6 +31,18 @@ public class ProviderConfig
     [JsonPropertyName("maxOutputTokens")]
     public int? MaxOutputTokens { get; set; }
 
+    /// <summary>
+    /// The thinking levels this model understands, in the order the chat's Effort button
+    /// steps through them. Empty uses the default ladder.
+    ///
+    /// Per model because the vocabulary is not standard: DeepSeek's hosted API defines
+    /// none/low/high/max, while llama.cpp accepts whatever the model's chat template
+    /// branches on. Sending a level the far side does not define is not an error — it is
+    /// silently ignored, which is worse, because the button appears to work.
+    /// </summary>
+    [JsonPropertyName("reasoningEffortLevels")]
+    public List<string>? ReasoningEffortLevels { get; set; }
+
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
 

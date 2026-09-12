@@ -885,6 +885,7 @@ internal sealed class SettingsDialog
                 // Not editable in this dialog; carried across so saving here does not
                 // silently drop a value set in the desktop settings screen.
                 MaxOutputTokens = existingProvider?.MaxOutputTokens,
+                ReasoningEffortLevels = existingProvider?.ReasoningEffortLevels,
                 Enabled = p.IsEnabled,
                 RequestParameters = existingProvider?.RequestParameters ?? new()
             };

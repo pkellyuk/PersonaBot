@@ -73,6 +73,7 @@ public partial class SettingsViewModel : ViewModelBase
                     DefaultModel = string.IsNullOrWhiteSpace(item.DefaultModel) ? null : item.DefaultModel,
                     MaxContextTokens = item.MaxContextTokens,
                     MaxOutputTokens = item.MaxOutputTokens,
+                    ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(item.ReasoningEffortLevels),
                     Enabled = item.IsEnabled,
                     RequestParameters = BuildRequestParameters(item)
                 };

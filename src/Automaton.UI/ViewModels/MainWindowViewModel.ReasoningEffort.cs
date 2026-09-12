@@ -32,15 +32,52 @@ public partial class MainWindowViewModel
             ? "Effort auto"
             : $"Effort {ActiveChatReasoningEffort}";
 
-    public string ActiveChatReasoningEffortTooltip =>
-        string.IsNullOrEmpty(ActiveChatReasoningEffort)
-            ? "Thinking effort: whatever this provider is configured with. Click to cycle low, medium, high, xhigh, off."
-            : $"Thinking effort for this chat: {ActiveChatReasoningEffort}. Click to cycle low, medium, high, xhigh, off.";
+    /// <summary>
+    /// Names the rungs this model actually has rather than a fixed list, since the ladder
+    /// is now per model — DeepSeek's is none/low/high/max, llama.cpp's is whatever its chat
+    /// template branches on.
+    /// </summary>
+    public string ActiveChatReasoningEffortTooltip
+    {
+        get
+        {
+            var ladder = string.Join(", ", LevelsForSession(_currentChatSession));
+
+            return string.IsNullOrEmpty(ActiveChatReasoningEffort)
+                ? $"Thinking effort: whatever this provider is configured with. Click to cycle {ladder}."
+                : $"Thinking effort for this chat: {ActiveChatReasoningEffort}. Click to cycle {ladder}.";
+        }
+    }
 
     partial void OnActiveChatReasoningEffortChanged(string value)
     {
         OnPropertyChanged(nameof(ActiveChatReasoningEffortLabel));
         OnPropertyChanged(nameof(ActiveChatReasoningEffortTooltip));
+    }
+
+    /// <summary>
+    /// The thinking ladder configured for whatever model this chat is pointed at, falling
+    /// back to the default when the chat, the config or the provider cannot be resolved —
+    /// the button must still cycle something.
+    /// </summary>
+    private IReadOnlyList<string> LevelsForSession(ChatSessionState? session)
+    {
+        try
+        {
+            var config = LoadCurrentAppConfig();
+            if (config == null || session == null)
+            {
+                return ReasoningEffortSettings.CycleOrder;
+            }
+
+            var selection = ResolveSessionChatModelSelection(config, session, out _);
+            return ReasoningEffortSettings.LevelsFor(selection.ProviderConfig);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[MainWindowViewModel] {nameof(LevelsForSession)} - falling back to the default ladder: {ex.Message}");
+            return ReasoningEffortSettings.CycleOrder;
+        }
     }
 
     /// <summary>
@@ -78,7 +115,10 @@ public partial class MainWindowViewModel
             return;
         }
 
-        var next = ReasoningEffortSettings.Next(session.ReasoningEffort);
+        // Cycle the ladder the selected model actually understands. Sending it a level it
+        // does not define is silently ignored rather than rejected, so a button offering
+        // rungs the model has never heard of looks like it works and does nothing.
+        var next = ReasoningEffortSettings.Next(session.ReasoningEffort, LevelsForSession(session));
         session.ReasoningEffort = next;
         SyncActiveChatReasoningEffort(session);
         AutomatonDebug.Log($"[MainWindowViewModel] {nameof(CycleActiveChatReasoningEffortAsync)} - level is now {next}, remote={session.IsRemoteConversation}");

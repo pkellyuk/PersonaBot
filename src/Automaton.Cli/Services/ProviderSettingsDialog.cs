@@ -445,6 +445,7 @@ internal sealed class ProviderSettingsDialog
                 MaxContextTokens = provider.MaxContextTokens,
                 // Not editable here; preserved so a save from this dialog does not drop it.
                 MaxOutputTokens = existingProvider?.MaxOutputTokens,
+                ReasoningEffortLevels = existingProvider?.ReasoningEffortLevels,
                 Enabled = provider.IsEnabled,
                 RequestParameters = existingProvider?.RequestParameters ?? new()
             };

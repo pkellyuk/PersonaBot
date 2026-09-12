@@ -27,6 +27,8 @@ public class ReasoningEffortToBrushConverter : IValueConverter
             ReasoningEffortSettings.Medium => ThemeColors.Warning,
             ReasoningEffortSettings.High => ThemeColors.Error,
             ReasoningEffortSettings.XHigh => ThemeColors.AccentPrimary,
+            // The top rung on either ladder reads the same, so max shares xhigh's colour.
+            ReasoningEffortSettings.Max => ThemeColors.AccentPrimary,
             _ => ThemeColors.TextSecondary
         };
 

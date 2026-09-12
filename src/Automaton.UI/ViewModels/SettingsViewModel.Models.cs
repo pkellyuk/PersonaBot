@@ -46,6 +46,9 @@ public partial class ProviderItem : ObservableObject
     [ObservableProperty]
     private int? _maxContextTokens;
 
+    [ObservableProperty]
+    private int? _maxOutputTokens;
+
     public ObservableCollection<ProviderRequestParameterItem> RequestParameters { get; } = new();
 
     // Reference to notify ViewModel of changes

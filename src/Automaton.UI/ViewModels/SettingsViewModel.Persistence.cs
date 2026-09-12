@@ -72,6 +72,7 @@ public partial class SettingsViewModel : ViewModelBase
                     BaseUrl = string.IsNullOrWhiteSpace(item.BaseUrl) ? null : item.BaseUrl,
                     DefaultModel = string.IsNullOrWhiteSpace(item.DefaultModel) ? null : item.DefaultModel,
                     MaxContextTokens = item.MaxContextTokens,
+                    MaxOutputTokens = item.MaxOutputTokens,
                     Enabled = item.IsEnabled,
                     RequestParameters = BuildRequestParameters(item)
                 };

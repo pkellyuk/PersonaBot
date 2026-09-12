@@ -443,6 +443,8 @@ internal sealed class ProviderSettingsDialog
                 BaseUrl = string.IsNullOrWhiteSpace(provider.BaseUrl) ? null : provider.BaseUrl,
                 DefaultModel = string.IsNullOrWhiteSpace(provider.DefaultModel) ? null : provider.DefaultModel,
                 MaxContextTokens = provider.MaxContextTokens,
+                // Not editable here; preserved so a save from this dialog does not drop it.
+                MaxOutputTokens = existingProvider?.MaxOutputTokens,
                 Enabled = provider.IsEnabled,
                 RequestParameters = existingProvider?.RequestParameters ?? new()
             };

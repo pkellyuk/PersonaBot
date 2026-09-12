@@ -117,6 +117,7 @@ public static class ReasoningEffortSettings
             BaseUrl = config.BaseUrl,
             DefaultModel = config.DefaultModel,
             MaxContextTokens = config.MaxContextTokens,
+            MaxOutputTokens = config.MaxOutputTokens,
             Enabled = config.Enabled,
             RequestParameters = parameters
         };

@@ -882,6 +882,9 @@ internal sealed class SettingsDialog
                 BaseUrl = p.BaseUrl,
                 DefaultModel = p.Model,
                 MaxContextTokens = p.MaxContextTokens > 0 ? p.MaxContextTokens : null,
+                // Not editable in this dialog; carried across so saving here does not
+                // silently drop a value set in the desktop settings screen.
+                MaxOutputTokens = existingProvider?.MaxOutputTokens,
                 Enabled = p.IsEnabled,
                 RequestParameters = existingProvider?.RequestParameters ?? new()
             };

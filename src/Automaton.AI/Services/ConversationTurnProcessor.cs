@@ -35,6 +35,13 @@ public sealed class ConversationTurnProcessor
 
     private int _nullResponseRetryCount;
 
+    /// <summary>
+    /// The output cap in force for this turn: the model's own setting when it has one,
+    /// otherwise the global default. Held per turn so the truncation messages quote the
+    /// number that was actually sent rather than the global one.
+    /// </summary>
+    private int? _effectiveMaxOutputTokens;
+
     // Each context-overflow recovery runs a full summarization pass, so this is
     // capped tightly. Two failures mean the pinned recent tail alone overflows
     // the window, which compaction cannot fix.
@@ -116,6 +123,7 @@ public sealed class ConversationTurnProcessor
         _contextOverflowRecoveryCount = 0;
         _streamingLoopAbortCount = 0;
         _nullResponseRetryCount = 0;
+        _effectiveMaxOutputTokens = hooks.MaxOutputTokens ?? _llmConfig.MaxTokens;
 
         // The round-trip budget is a runaway guard, not a measure of how long a job is
         // allowed to take. A computer-use task spends two or three round trips per click,
@@ -272,14 +280,14 @@ public sealed class ConversationTurnProcessor
             // still carries tool calls is processed normally below.
             if (response.Truncated)
             {
-                AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} response truncated at the token limit (maxTokens={_llmConfig.MaxTokens}), textChars={response.Text?.Length ?? 0}, reasoningChars={response.Reasoning?.Length ?? 0}, toolCalls={response.ToolCalls.Count}");
+                AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} response truncated at the token limit (maxTokens={_effectiveMaxOutputTokens}), textChars={response.Text?.Length ?? 0}, reasoningChars={response.Reasoning?.Length ?? 0}, toolCalls={response.ToolCalls.Count}");
                 // Asking the person to type "continue" is only worth doing when
                 // the turn is genuinely over. A response with no tool calls is
                 // picked up below and continued automatically instead.
                 var willAutoContinue = response.ToolCalls.Count == 0 && _autoContinueCount < MaxAutoContinues;
                 hooks.OnTurnIncomplete?.Invoke(willAutoContinue
-                    ? $"Output limit reached ({_llmConfig.MaxTokens} tokens) — continuing automatically ({_autoContinueCount + 1}/{MaxAutoContinues})."
-                    : $"The model reached its output token limit ({_llmConfig.MaxTokens} tokens) before finishing this response. " +
+                    ? $"Output limit reached ({_effectiveMaxOutputTokens} tokens) — continuing automatically ({_autoContinueCount + 1}/{MaxAutoContinues})."
+                    : $"The model reached its output token limit ({_effectiveMaxOutputTokens} tokens) before finishing this response. " +
                       "The reply above is cut short — send \"continue\" to carry on, or raise the max tokens setting if this keeps happening.");
             }
 
@@ -504,7 +512,7 @@ public sealed class ConversationTurnProcessor
                         toolSchemas,
                         _llmConfig.Model,
                         temperature: _llmConfig.Temperature,
-                        maxTokens: _llmConfig.MaxTokens,
+                        maxTokens: _effectiveMaxOutputTokens,
                         cancellationToken: cancellationToken,
                         textDeltaCallback: trackingDelta);
                 }, cancellationToken).ConfigureAwait(false);
@@ -1098,6 +1106,12 @@ public sealed class ConversationTurnProcessorHooks
     /// to prove the retry happened.
     /// </summary>
     public TimeSpan NullResponseRetryDelay { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Longest reply the model may generate, when the selected model carries its own cap.
+    /// Null uses the global <c>Llm.MaxTokens</c>.
+    /// </summary>
+    public int? MaxOutputTokens { get; set; }
     public bool EnforceToolUseGrounding { get; set; } = true;
     public Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? FilterToolSchemas { get; set; }
     public Func<List<Message>, Dictionary<string, JsonSchema>, Action<string>?, CancellationToken, Task<AIResponse?>>? GenerateResponseAsync { get; set; }

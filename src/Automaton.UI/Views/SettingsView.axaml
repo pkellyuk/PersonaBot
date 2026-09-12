@@ -668,6 +668,16 @@
                                      BorderBrush="{StaticResource BgBorderBrush}"/>
                         </StackPanel>
 
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Max Output Tokens"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <TextBox Text="{Binding SelectedProvider.MaxOutputTokens, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Watermark="Optional - longest reply this model may generate"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                        </StackPanel>
+
                         <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="*,Auto">
                                 <TextBlock Text="Request Parameters"

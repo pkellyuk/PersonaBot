@@ -115,6 +115,45 @@ public sealed class ConversationTurnPersistenceTests
         Assert.Contains("no response 4 times in a row", incomplete[3]);
     }
 
+    [Fact]
+    public async Task TheModelsOwnOutputCapIsWhatGetsSent()
+    {
+        // Per-model rather than global: the ceilings differ wildly between models, so one
+        // app-wide number is either wasteful on the roomy ones or a hard error on the rest.
+        var provider = new AlwaysCallsATool();
+        var processor = Build(provider);
+
+        await processor.ProcessAsync(
+            new ToolContext(),
+            new ConversationTurnProcessorHooks
+            {
+                MaxToolRoundTripsPerUserMessage = 1,
+                MaxRoundTripBudgetRefills = 0,
+                MaxOutputTokens = 1234,
+                EnforceToolUseGrounding = false
+            });
+
+        Assert.Equal(1234, provider.LastMaxTokens);
+    }
+
+    [Fact]
+    public async Task WithoutOneTheGlobalLimitStillApplies()
+    {
+        var provider = new AlwaysCallsATool();
+        var processor = Build(provider);
+
+        await processor.ProcessAsync(
+            new ToolContext(),
+            new ConversationTurnProcessorHooks
+            {
+                MaxToolRoundTripsPerUserMessage = 1,
+                MaxRoundTripBudgetRefills = 0,
+                EnforceToolUseGrounding = false
+            });
+
+        Assert.Equal(4096, provider.LastMaxTokens);
+    }
+
     private static ConversationTurnProcessor Build(IAIProvider provider) =>
         new(provider, new NoTools(), new LlmConfig { Model = "test", MaxTokens = 4096 }, new AppConfig());
 
@@ -126,6 +165,8 @@ public sealed class ConversationTurnPersistenceTests
     private class AlwaysCallsATool : IAIProvider
     {
         public int Calls;
+
+        public int? LastMaxTokens;
 
         public string Id => "fake";
 
@@ -140,6 +181,7 @@ public sealed class ConversationTurnPersistenceTests
             RawStreamRecorder? rawStreamRecorder = null)
         {
             Calls++;
+            LastMaxTokens = maxTokens;
             return Task.FromResult(new AIResponse
             {
                 Text = string.Empty,

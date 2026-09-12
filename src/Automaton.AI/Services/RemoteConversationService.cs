@@ -231,6 +231,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 {
                     MaxToolRoundTripsPerUserMessage = _maxToolRoundTripsPerUserMessage,
                     MaxRoundTripBudgetRefills = _maxRoundTripBudgetRefills,
+                    MaxOutputTokens = modelSelection.MaxOutputTokens,
                     EnforceToolUseGrounding = _enforceToolUseGrounding,
                     FilterToolSchemas = _filterToolSchemas,
                     BeforeRoundTripAsync = (_, _, _) =>
@@ -356,7 +357,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                             toolSchemas,
                             modelSelection.ModelId,
                             temperature: _llmConfig.Temperature,
-                            maxTokens: _llmConfig.MaxTokens,
+                            maxTokens: modelSelection.MaxOutputTokens ?? _llmConfig.MaxTokens,
                             cancellationToken: token,
                             textDeltaCallback: forwardingTextDelta,
                             rawStreamRecorder: rawStreamRecorder).ConfigureAwait(false);
@@ -976,7 +977,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
             resolution.ModelId,
             _providerFactory.CreateProvider(resolution.ProviderKey, effectiveConfig),
             BuildCompressionSettings(effectiveConfig),
-            resolution);
+            resolution,
+            effectiveConfig.MaxOutputTokens);
     }
 
     private static void NormalizeConversationMessages(List<Message> messages)
@@ -1119,5 +1121,6 @@ public sealed class RemoteConversationService : IRemoteConversationService
         string ModelId,
         AI.Interfaces.IAIProvider Provider,
         ConversationCompressionSettings CompressionSettings,
-        ConversationModelResolution Resolution);
+        ConversationModelResolution Resolution,
+        int? MaxOutputTokens);
 }

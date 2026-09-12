@@ -73,6 +73,14 @@ public class ComputerUseClickParameters
 
     [JsonPropertyName("count")]
     public int? Count { get; set; }
+
+    /// <summary>Text to find and click in one call, instead of a label.</summary>
+    [JsonPropertyName("text")]
+    public string? Text { get; set; }
+
+    /// <summary>Where to look for the text; the whole screen if omitted.</summary>
+    [JsonPropertyName("region")]
+    public string? Region { get; set; }
 }
 
 public class ComputerUseMoveParameters

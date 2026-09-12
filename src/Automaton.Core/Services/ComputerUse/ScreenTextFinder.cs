@@ -52,6 +52,9 @@ public sealed class ScreenTextSearch
 
     public TimeSpan Elapsed { get; set; }
 
+    /// <summary>True when the first read found nothing and the screen was read again.</summary>
+    public bool Retried { get; set; }
+
     public bool Approximate => Targets.Count > 0 && Targets[0].Similarity < 1;
 
     /// <summary>
@@ -110,6 +113,15 @@ public sealed class ScreenTextFinder
         _windows = windows ?? throw new ArgumentNullException(nameof(windows));
     }
 
+    /// <summary>
+    /// Pause before the one retry a no-match gets. A page mid-transition — a header
+    /// fading in, a button repainting — reads as nothing for a moment. An INSTALL button
+    /// that was plainly on screen went unread twice in one run and could not be
+    /// reproduced afterwards; a second look a beat later is the cheapest defence, and
+    /// it only ever costs anything on the failure path.
+    /// </summary>
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(300);
+
     public ScreenTextSearch Find(string query, ScreenRect region)
     {
         AutomatonDebug.Log($"ScreenTextFinder.Find: Entry - query='{query}', region={region}");
@@ -119,6 +131,24 @@ public sealed class ScreenTextFinder
             throw new ArgumentException("The text to find is required.", nameof(query));
         }
 
+        var clock = Stopwatch.StartNew();
+        var search = FindOnce(query, region);
+
+        if (search.TotalMatches == 0)
+        {
+            Thread.Sleep(RetryDelay);
+            search = FindOnce(query, region);
+            search.Retried = true;
+        }
+
+        search.Elapsed = clock.Elapsed;
+
+        AutomatonDebug.Log($"ScreenTextFinder.Find: Exit - {search.TotalMatches} match(es){(search.Approximate ? " (approximate)" : string.Empty)}, retried={search.Retried}, {clock.ElapsedMilliseconds}ms");
+        return search;
+    }
+
+    private ScreenTextSearch FindOnce(string query, ScreenRect region)
+    {
         var clock = Stopwatch.StartNew();
 
         using var bitmap = _capture.CaptureRegion(region);
@@ -195,7 +225,7 @@ public sealed class ScreenTextFinder
             Elapsed = clock.Elapsed
         };
 
-        AutomatonDebug.Log($"ScreenTextFinder.Find: Exit - {lines.Count} line(s), {search.TotalMatches} match(es){(search.Approximate ? " (approximate)" : string.Empty)}, {search.IgnoredInAutomaton} inside Automaton, scale {scale:0.##}, {clock.ElapsedMilliseconds}ms");
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ScreenTextFinder] FindOnce: {lines.Count} line(s), {search.TotalMatches} match(es), {search.IgnoredInAutomaton} inside Automaton, scale {scale:0.##}, {clock.ElapsedMilliseconds}ms");
         return search;
     }
 

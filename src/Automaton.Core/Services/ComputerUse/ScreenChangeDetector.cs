@@ -325,6 +325,41 @@ public sealed class ScreenChangeReport
     /// <summary>At most this many areas are described; the rest are summarised in one clause.</summary>
     private const int DescribedAreas = 3;
 
+    /// <summary>Past this many areas, only where the bulk of the change was is described.</summary>
+    private const int ManyAreas = 8;
+
+    /// <summary>
+    /// The box holding the largest areas that together make up nine tenths of the changed
+    /// pixels. The union of every area would usually be the whole screen, because one
+    /// small change far away is enough to stretch it.
+    /// </summary>
+    private ScreenRect BulkOfTheChange()
+    {
+        var total = Areas.Sum(a => a.ChangedPixels);
+        var covered = 0L;
+        ScreenRect? box = null;
+
+        foreach (var area in Areas)
+        {
+            box = box is null ? area.Bounds : Union(box.Value, area.Bounds);
+            covered += area.ChangedPixels;
+
+            if (covered * 10 >= total * 9)
+            {
+                break;
+            }
+        }
+
+        return box ?? Desktop;
+    }
+
+    private static ScreenRect Union(ScreenRect a, ScreenRect b)
+    {
+        var x = Math.Min(a.X, b.X);
+        var y = Math.Min(a.Y, b.Y);
+        return new ScreenRect(x, y, Math.Max(a.Right, b.Right) - x, Math.Max(a.Bottom, b.Bottom) - y);
+    }
+
     /// <summary>How close a change must be to the action point to count as "where you acted".</summary>
     internal const int NearActionMargin = 16;
 
@@ -390,6 +425,28 @@ public sealed class ScreenChangeReport
         if (Areas.Count == 0)
         {
             builder.Append($"No area of the screen visibly changed after {action}.");
+            builder.Append(ignored);
+            return builder.ToString();
+        }
+
+        // Many areas means a whole panel or list repainted, and listing them one by one
+        // is noise: typing into the Start menu produced "91 areas changed … plus 88
+        // smaller changes". Say where the bulk of the change was instead.
+        if (Areas.Count > ManyAreas)
+        {
+            builder.Append($"After {action}, {Areas.Count} areas of the screen changed — mostly within {GridOverlayRenderer.DescribePosition(BulkOfTheChange(), Desktop)}");
+
+            var acted = actionPoint.HasValue ? Areas.FirstOrDefault(a => IsNear(a.Bounds, actionPoint.Value)) : null;
+            builder.Append(acted is null
+                ? (actionPoint.HasValue ? ". Nothing changed at the point you acted on itself." : ".")
+                : $", including where you acted ({GridOverlayRenderer.DescribePosition(acted.Bounds, Desktop)}).");
+
+            if (StillChanging)
+            {
+                builder.Append(" The screen was still changing when checked, so something may be loading or animating.");
+            }
+
+            builder.Append(" changed:1 is the largest area; cu_grid region=\"changed:1\" puts labels straight onto it.");
             builder.Append(ignored);
             return builder.ToString();
         }

@@ -141,6 +141,31 @@ public sealed class ComputerUseSession : IDisposable
     /// </summary>
     public bool ViewIsStale { get; private set; }
 
+    /// <summary>
+    /// Whether the labels of the current grid view may no longer be over what the model
+    /// saw — the only sense in which "stale" is worth reporting.
+    ///
+    /// Not <see cref="ViewIsStale"/> on its own: that flag is set by every action whether
+    /// or not a grid view exists, and the click result printed it for text labels too. A
+    /// run of ten cu_find_text clicks carried "the view was already stale" on eight of
+    /// them with no grid view in play at all, and the model concluded that every action
+    /// invalidated its labels. A text label cannot be stale: they are dropped the moment
+    /// the screen changes, so one that resolves is fresh by construction.
+    /// </summary>
+    public bool GridViewIsStale => ViewIsStale && CurrentView is not null;
+
+    /// <summary>True for a cu_find_text label such as "T3", as opposed to a grid label.</summary>
+    public static bool IsTextLabel(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return false;
+        }
+
+        var trimmed = label.Trim();
+        return trimmed.Length >= 2 && char.ToUpperInvariant(trimmed[0]) == 'T' && trimmed[1..].All(char.IsAsciiDigit);
+    }
+
     public int ZoomDepth
     {
         get
@@ -523,11 +548,12 @@ public sealed class ComputerUseSession : IDisposable
             return false;
         }
 
-        var trimmed = label.Trim();
-        if (trimmed.Length < 2 || char.ToUpperInvariant(trimmed[0]) != 'T' || !trimmed[1..].All(char.IsAsciiDigit))
+        if (!IsTextLabel(label))
         {
             return false;
         }
+
+        var trimmed = label!.Trim();
 
         var targets = TextTargets;
         var found = targets.FirstOrDefault(t => t.Label.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
@@ -1009,14 +1035,17 @@ public sealed class ComputerUseSession : IDisposable
 
         region = name.ToLowerInvariant() switch
         {
+            // The aliases are the vocabulary of DescribePosition — "the middle-left of
+            // the desktop" — which the model naturally handed back as a region name and
+            // was refused. Whatever a result calls a place, a request may call it too.
             "top-left" => new ScreenRect(left, top, thirdWidth, thirdHeight),
-            "top" => new ScreenRect(middleX, top, thirdWidth, thirdHeight),
+            "top" or "top-centre" or "top-center" or "top-middle" => new ScreenRect(middleX, top, thirdWidth, thirdHeight),
             "top-right" => new ScreenRect(rightX, top, thirdWidth, thirdHeight),
-            "left" => new ScreenRect(left, middleY, thirdWidth, thirdHeight),
-            "centre" or "center" or "middle" => new ScreenRect(middleX, middleY, thirdWidth, thirdHeight),
-            "right" => new ScreenRect(rightX, middleY, thirdWidth, thirdHeight),
+            "left" or "middle-left" or "centre-left" or "center-left" => new ScreenRect(left, middleY, thirdWidth, thirdHeight),
+            "centre" or "center" or "middle" or "middle-centre" or "middle-center" or "centre-centre" => new ScreenRect(middleX, middleY, thirdWidth, thirdHeight),
+            "right" or "middle-right" or "centre-right" or "center-right" => new ScreenRect(rightX, middleY, thirdWidth, thirdHeight),
             "bottom-left" => new ScreenRect(left, bottomY, thirdWidth, thirdHeight),
-            "bottom" => new ScreenRect(middleX, bottomY, thirdWidth, thirdHeight),
+            "bottom" or "bottom-centre" or "bottom-center" or "bottom-middle" => new ScreenRect(middleX, bottomY, thirdWidth, thirdHeight),
             "bottom-right" => new ScreenRect(rightX, bottomY, thirdWidth, thirdHeight),
             "top-strip" => new ScreenRect(desktop.X, desktop.Y, desktop.Width, stripHeight),
             "bottom-strip" => new ScreenRect(desktop.X, desktop.Bottom - stripHeight, desktop.Width, stripHeight),

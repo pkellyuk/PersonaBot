@@ -228,6 +228,96 @@ internal static class ComputerUseToolSupport
         };
     }
 
+
+    /// <summary>Lines are quoted for context; a paragraph read as one line is cut to this.</summary>
+    private const int MaxQuotedLine = 100;
+
+    /// <summary>"the whole screen", or where a narrower search looked.</summary>
+    public static string DescribeSearchArea(ScreenRect region, ScreenRect desktop) =>
+        region.Width >= desktop.Width && region.Height >= desktop.Height
+            ? "the whole screen"
+            : GridOverlayRenderer.DescribePosition(region, desktop);
+
+    /// <summary>
+    /// The lines that describe a text search to the model — shared by cu_find_text and
+    /// cu_click text=, so the two never describe the same matches differently.
+    /// </summary>
+    /// <param name="suggestClick">Whether to end with how to click a match; false when the caller was already a click.</param>
+    public static List<string> DescribeSearch(ScreenTextSearch search, string where, ScreenRect desktop, bool suggestClick)
+    {
+        ArgumentNullException.ThrowIfNull(search);
+
+        var lines = new List<string>();
+
+        if (search.Targets.Count == 0)
+        {
+            lines.Add(DescribeNoMatch(search, where));
+        }
+        else
+        {
+            lines.Add(search.Approximate
+                ? $"No exact match for \"{search.Query}\" in {where}. Closest readings — OCR may have misread the text, or it may say something slightly different:"
+                : $"Found {search.TotalMatches} match(es) for \"{search.Query}\" in {where}:");
+
+            foreach (var target in search.Targets)
+            {
+                lines.Add(DescribeTarget(target, desktop));
+            }
+
+            if (search.TotalMatches > search.Targets.Count)
+            {
+                lines.Add($"…and {search.TotalMatches - search.Targets.Count} more, not labelled. Pass region to narrow the search.");
+            }
+
+            if (suggestClick)
+            {
+                var first = search.Targets[0].Label;
+                lines.Add($"Click one with cu_click label=\"{first}\" — it lands on the middle of that text. cu_move, cu_drag, cu_scroll and cu_peek take these labels too, and cu_grid around=\"{first}\" zooms onto it. They stay valid until the screen changes.");
+            }
+        }
+
+        if (search.IgnoredInAutomaton > 0)
+        {
+            lines.Add($"({search.IgnoredInAutomaton} match(es) inside Automaton's own windows were left out.)");
+        }
+
+        return lines;
+    }
+
+    public static string DescribeTarget(TextTarget target, ScreenRect desktop)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        var similarity = target.Similarity < 1 ? $" ({target.Similarity:P0} similar)" : string.Empty;
+        var window = target.Window is null
+            ? string.Empty
+            : $"in {target.Window.Describe()}{(target.InForegroundWindow ? " (the foreground window)" : string.Empty)}, ";
+
+        return $"{target.Label} \"{target.Text}\"{similarity} — {window}{GridOverlayRenderer.DescribePosition(target.Bounds, desktop)}; line: \"{Quote(target.LineText)}\"";
+    }
+
+    private static string DescribeNoMatch(ScreenTextSearch search, string where)
+    {
+        var read = search.Retried ? "read twice, 300 ms apart" : "read";
+        var message = $"No text matching \"{search.Query}\" was found in {where} ({search.Lines.Count} lines of text {read}).";
+
+        var related = search.LinesSharingAWord(8);
+        if (related.Count > 0)
+        {
+            var quoted = related.Select(line =>
+            {
+                var box = line.Words[0].Bounds;
+                return $"\"{Quote(line.Text)}\" at ({box.X:0},{box.Y:0})";
+            });
+
+            message += $" Lines that share a word with it: {string.Join("; ", quoted)}. If one of those is what you meant, search for its exact wording.";
+        }
+
+        return message + " Text drawn inside an image or icon cannot be read — use cu_grid to look for those.";
+    }
+
+    private static string Quote(string text) =>
+        text.Length <= MaxQuotedLine ? text : text[..MaxQuotedLine] + "…";
     public static MouseButton ParseButton(string? button)
     {
         if (string.IsNullOrWhiteSpace(button))
@@ -269,7 +359,7 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
 
     public override string Description =>
         "Take control of the desktop mouse and keyboard. Requires operator approval. " +
-        "You never work out pixel coordinates. For anything with a visible text label — a button, link, menu item, tab or list row — call cu_find_text with that text and cu_click the T1 label it returns. " +
+        "You never work out pixel coordinates. For anything with a visible text label — a button, link, menu item, tab or list row — cu_click text=\"that text\" finds and clicks it in one call. " +
         "For everything else, call cu_grid to see the screen with a labelled green grid drawn over it, " +
         "name the label nearest your target to zoom in, and repeat until a marker sits on the target, then cu_click that label.";
 
@@ -690,7 +780,7 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
 }
 
 /// <summary>
-/// Clicks a labelled intersection.
+/// Clicks a labelled intersection, a text match, or a piece of text found on the spot.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
@@ -704,32 +794,57 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["label"] = Property("string", "What to click: a label from the most recent cu_grid view, e.g. \"C4\", or a text match from cu_find_text, e.g. \"T1\"."),
+                ["label"] = Property("string", "What to click: a label from the most recent cu_grid view, e.g. \"C4\", or a text match from cu_find_text, e.g. \"T1\". Give label or text, not both."),
+                ["text"] = Property("string", "Text to find and click in one call, e.g. \"Add to Bag\" — the fastest way to press anything with a visible label. Clicks only when the text appears exactly once; otherwise nothing is clicked and the matches are listed as T labels for you to choose from."),
+                ["region"] = Property("string", "With text: where to look, in cu_grid's region forms (\"right\", \"changed:1\", \"monitor:2\" …). The whole screen if omitted. Narrow it when the text appears in more than one place."),
                 ["button"] = Property("string", "Which button.", new List<string> { "left", "right", "middle" }),
                 ["count"] = Property("integer", "1 for a single click, 2 for a double click. Default 1.")
-            },
-            new List<string> { "label" });
+            });
     }
 
     public override string Id => "cu_click";
 
-    public override string Description => "Click the point marked by a grid label. Only call this when a marker is visibly on top of your target — if it is not, zoom in first. The result says what changed on screen afterwards, and where: use it to tell a click that worked from one that missed before deciding whether to click again.";
+    public override string Description =>
+        "Click something. With text=\"…\" it finds that text on screen and clicks it in one call, when it appears exactly once. With label it clicks a grid marker or a cu_find_text match — " +
+        "only call that when the marker is visibly on top of your target; if it is not, zoom in first or cu_peek it. " +
+        "The result says what changed on screen afterwards, and where: use it to tell a click that worked from one that missed before deciding whether to click again.";
 
     public override JsonSchema Parameters { get; }
 
     protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseClickParameters parameters, ToolContext context)
     {
-        AutomatonDebug.Log($"ComputerUseClickTool.ExecuteInternalAsync: Entry - label='{parameters?.Label ?? "null"}', button='{parameters?.Button ?? "null"}', count={parameters?.Count}");
+        AutomatonDebug.Log($"ComputerUseClickTool.ExecuteInternalAsync: Entry - label='{parameters?.Label ?? "null"}', text='{parameters?.Text ?? "null"}', region='{parameters?.Region ?? "null"}', button='{parameters?.Button ?? "null"}', count={parameters?.Count}");
 
         ArgumentNullException.ThrowIfNull(parameters);
 
         _session.EnsureUsable();
 
-        var label = _session.ResolveLabel(parameters.Label);
         var button = ComputerUseToolSupport.ParseButton(parameters.Button);
         var count = parameters.Count ?? 1;
+        var hasLabel = !string.IsNullOrWhiteSpace(parameters.Label);
+        var hasText = !string.IsNullOrWhiteSpace(parameters.Text);
 
-        var wasStale = _session.ViewIsStale;
+        if (hasLabel && hasText)
+        {
+            throw new ArgumentException("Give either label or text, not both.");
+        }
+
+        if (hasText)
+        {
+            return Task.FromResult(ClickText(parameters.Text!, parameters.Region, button, count));
+        }
+
+        if (!hasLabel)
+        {
+            throw new ArgumentException("label or text is required: a grid label such as \"C4\", a text match such as \"T1\", or text=\"…\" to find and click in one call.");
+        }
+
+        var label = _session.ResolveLabel(parameters.Label);
+
+        // Only a grid label can be stale. A text label that resolved is fresh by
+        // construction, and printing this for text labels made the model believe every
+        // action invalidated all its labels.
+        var wasStale = _session.GridViewIsStale && !ComputerUseSession.IsTextLabel(parameters.Label);
 
         var report = _session.Click(label, button, count);
 
@@ -737,14 +852,65 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
 
         if (wasStale)
         {
-            what += " Note: the view was already stale when this ran, so the label may not have been over what you last saw there.";
+            what += " Note: the grid view was already stale when this ran, so the label may not have been over what you last saw there.";
         }
 
         AutomatonDebug.Log($"ComputerUseClickTool.ExecuteInternalAsync: Exit - {what}");
         return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Click", what, _session, report, "the click", label.Point));
     }
+
+    /// <summary>
+    /// Find-and-click. Clicks only on exactly one exact match: with several, or with
+    /// only close readings, guessing would be a misclick the model never saw coming, so
+    /// the matches are labelled and handed back instead.
+    /// </summary>
+    private ToolResult ClickText(string text, string? regionName, MouseButton button, int count)
+    {
+        var desktop = _session.DesktopBounds;
+        var region = string.IsNullOrWhiteSpace(regionName) ? desktop : _session.ParseRegion(regionName);
+        var search = _session.FindText(text, region);
+        var where = ComputerUseToolSupport.DescribeSearchArea(region, desktop);
+
+        if (search.TotalMatches == 1 && !search.Approximate)
+        {
+            var target = search.Targets[0];
+            var label = new GridLabel { Label = target.Label, Point = target.Point };
+            var report = _session.Click(label, button, count);
+
+            var what = $"Found \"{search.Query}\" once — {ComputerUseToolSupport.DescribeTarget(target, desktop)} — and clicked it at ({target.Point.X},{target.Point.Y}) with the {button.ToString().ToLowerInvariant()} button{(count > 1 ? $" x{count}" : string.Empty)}.";
+
+            AutomatonDebug.Log($"ComputerUseClickTool.ClickText: Exit - clicked the single match for '{search.Query}' at {target.Point}");
+            return ComputerUseToolSupport.BuildActionResult("Click", what, _session, report, "the click", target.Point);
+        }
+
+        var lines = new List<string>
+        {
+            search.TotalMatches == 0
+                ? "Nothing was clicked."
+                : search.Approximate
+                    ? $"Nothing was clicked: \"{search.Query}\" was not found exactly, only close readings. If one of them is your target, cu_click label=\"T1\" (or the right T label)."
+                    : $"Nothing was clicked: \"{search.Query}\" appears {search.TotalMatches} times. Pick one with cu_click label=\"Tn\", or call again with region to narrow the search."
+        };
+
+        lines.AddRange(ComputerUseToolSupport.DescribeSearch(search, where, desktop, suggestClick: false));
+
+        AutomatonDebug.Log($"ComputerUseClickTool.ClickText: Exit - not clicked, {search.TotalMatches} match(es), approximate={search.Approximate}");
+
+        return new ToolResult
+        {
+            Title = "Click",
+            Output = string.Join(Environment.NewLine, lines),
+            Metadata = new Dictionary<string, object>
+            {
+                ["clicked"] = false,
+                ["matches"] = search.TotalMatches,
+                ["approximate"] = search.Approximate
+            }
+        };
+    }
 }
 
+/// <summary>
 /// <summary>
 /// Moves the pointer without pressing, to reveal hovers and menus.
 /// </summary>
@@ -855,7 +1021,7 @@ public class ComputerUseScrollTool : BaseTool<ComputerUseScrollParameters>
             {
                 ["direction"] = Property("string", "Which way to scroll.", new List<string> { "up", "down", "left", "right" }),
                 ["label"] = Property("string", "Label to scroll over — the wheel acts on whatever is under the pointer. Optional: leave it out to scroll the middle of the foreground window, which needs no cu_grid first. Give a label only to scroll a particular pane, such as a sidebar."),
-                ["amount"] = Property("integer", "Wheel notches, 1-20. Default 3.")
+                ["amount"] = Property("integer", "Wheel notches, 1-20 (more is clamped to 20). Default 3.")
             },
             new List<string> { "direction" });
     }
@@ -879,11 +1045,11 @@ public class ComputerUseScrollTool : BaseTool<ComputerUseScrollParameters>
             throw new ArgumentException("direction is required: up, down, left or right.");
         }
 
-        var amount = parameters.Amount ?? 3;
-        if (amount < 1 || amount > 20)
-        {
-            throw new ArgumentOutOfRangeException(nameof(parameters.Amount), amount, "amount must be between 1 and 20 notches.");
-        }
+        // Clamped, not refused: a model that asks for 30 notches wants "a lot", and an
+        // error costs it a round trip to learn a number it could have been given.
+        var requested = parameters.Amount ?? 3;
+        var amount = Math.Clamp(requested, 1, 20);
+        var clampNote = amount == requested ? string.Empty : $" (you asked for {requested}; the most one call scrolls is 20 — call again to scroll further)";
 
         var direction = parameters.Direction.Trim().ToLowerInvariant();
 
@@ -899,7 +1065,7 @@ public class ComputerUseScrollTool : BaseTool<ComputerUseScrollParameters>
         var (label, where) = ResolveScrollTarget(parameters.Label);
         var report = _session.Scroll(label, notches, horizontal);
 
-        var what = $"Scrolled {direction} {amount} notch(es) over {where} at ({label.Point.X},{label.Point.Y}).";
+        var what = $"Scrolled {direction} {amount} notch(es){clampNote} over {where} at ({label.Point.X},{label.Point.Y}).";
 
         AutomatonDebug.Log($"ComputerUseScrollTool.ExecuteInternalAsync: Exit - {what}");
         return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Scroll", what, _session, report, "the scroll", label.Point));
@@ -1042,9 +1208,6 @@ public class ComputerUseKeyTool : BaseTool<ComputerUseKeyParameters>
 [SupportedOSPlatform("windows")]
 public class ComputerUseFindTextTool : BaseTool<ComputerUseFindTextParameters>
 {
-    /// <summary>Lines are quoted for context; a paragraph read as one line is cut to this.</summary>
-    private const int MaxQuotedLine = 100;
-
     private readonly ComputerUseSession _session;
 
     public ComputerUseFindTextTool(ComputerUseSession session)
@@ -1064,8 +1227,8 @@ public class ComputerUseFindTextTool : BaseTool<ComputerUseFindTextParameters>
     public override string Id => "cu_find_text";
 
     public override string Description =>
-        "Find text on screen by reading it, and get a label on each place it appears — T1, T2 and so on — that cu_click, cu_move, cu_drag and cu_scroll accept, and cu_grid around= zooms onto. " +
-        "The fastest way to hit anything with a visible text label — buttons, menu items, links, tabs, list rows, prices — with no grid and no zooming: cu_find_text then cu_click. " +
+        "Find text on screen by reading it, and get a label on each place it appears — T1, T2 and so on — that cu_click, cu_move, cu_drag, cu_scroll and cu_peek accept, and cu_grid around= zooms onto. " +
+        "When the text appears once, cu_click text=\"…\" does the find and the click in one call; use this when you want to see the matches first, or need one of several. " +
         "Reads the whole screen in well under a second, tolerates OCR misreadings, and offers close readings when nothing matches exactly. Text in Automaton's own windows is ignored. " +
         "It cannot read text drawn inside an image or icon — use cu_grid for those. The labels last until the screen changes.";
 
@@ -1087,42 +1250,13 @@ public class ComputerUseFindTextTool : BaseTool<ComputerUseFindTextParameters>
         var desktop = _session.DesktopBounds;
         var region = string.IsNullOrWhiteSpace(parameters.Region) ? desktop : _session.ParseRegion(parameters.Region);
         var search = _session.FindText(parameters.Text, region);
+        var where = ComputerUseToolSupport.DescribeSearchArea(region, desktop);
 
-        var where = region.Width >= desktop.Width && region.Height >= desktop.Height
-            ? "the whole screen"
-            : GridOverlayRenderer.DescribePosition(region, desktop);
+        var lines = ComputerUseToolSupport.DescribeSearch(search, where, desktop, suggestClick: true);
 
-        var lines = new List<string>();
-
-        if (search.Targets.Count == 0)
+        if (search.Targets.Count > 0)
         {
-            lines.Add(DescribeNoMatch(search, where));
-        }
-        else
-        {
-            lines.Add(search.Approximate
-                ? $"No exact match for \"{search.Query}\" in {where}. Closest readings — OCR may have misread the text, or it may say something slightly different:"
-                : $"Found {search.TotalMatches} match(es) for \"{search.Query}\" in {where}:");
-
-            foreach (var target in search.Targets)
-            {
-                lines.Add(DescribeTarget(target, desktop));
-            }
-
-            if (search.TotalMatches > search.Targets.Count)
-            {
-                lines.Add($"…and {search.TotalMatches - search.Targets.Count} more, not labelled. Pass region to narrow the search.");
-            }
-
-            var first = search.Targets[0].Label;
-            lines.Add($"Click one with cu_click label=\"{first}\" — it lands on the middle of that text. cu_move, cu_drag and cu_scroll take these labels too, and cu_grid around=\"{first}\" zooms onto it. They stay valid until the screen changes.");
-
-            _session.Look(search.Targets[0].Point, first);
-        }
-
-        if (search.IgnoredInAutomaton > 0)
-        {
-            lines.Add($"({search.IgnoredInAutomaton} match(es) inside Automaton's own windows were left out.)");
+            _session.Look(search.Targets[0].Point, search.Targets[0].Label);
         }
 
         var result = new ToolResult
@@ -1134,6 +1268,7 @@ public class ComputerUseFindTextTool : BaseTool<ComputerUseFindTextParameters>
                 ["matches"] = search.TotalMatches,
                 ["approximate"] = search.Approximate,
                 ["linesRead"] = search.Lines.Count,
+                ["retried"] = search.Retried,
                 ["elapsedMs"] = (long)search.Elapsed.TotalMilliseconds
             }
         };
@@ -1149,43 +1284,12 @@ public class ComputerUseFindTextTool : BaseTool<ComputerUseFindTextParameters>
             });
         }
 
-        AutomatonDebug.Log($"ComputerUseFindTextTool.ExecuteInternalAsync: Exit - {search.TotalMatches} match(es), approximate={search.Approximate}, {search.Elapsed.TotalMilliseconds:0}ms");
+        AutomatonDebug.Log($"ComputerUseFindTextTool.ExecuteInternalAsync: Exit - {search.TotalMatches} match(es), approximate={search.Approximate}, retried={search.Retried}, {search.Elapsed.TotalMilliseconds:0}ms");
         return Task.FromResult(result);
     }
-
-    private static string DescribeTarget(TextTarget target, ScreenRect desktop)
-    {
-        var similarity = target.Similarity < 1 ? $" ({target.Similarity:P0} similar)" : string.Empty;
-        var window = target.Window is null
-            ? string.Empty
-            : $"in {target.Window.Describe()}{(target.InForegroundWindow ? " (the foreground window)" : string.Empty)}, ";
-
-        return $"{target.Label} \"{target.Text}\"{similarity} — {window}{GridOverlayRenderer.DescribePosition(target.Bounds, desktop)}; line: \"{Quote(target.LineText)}\"";
-    }
-
-    private static string DescribeNoMatch(ScreenTextSearch search, string where)
-    {
-        var message = $"No text matching \"{search.Query}\" was read in {where} ({search.Lines.Count} lines of text read).";
-
-        var related = search.LinesSharingAWord(8);
-        if (related.Count > 0)
-        {
-            var quoted = related.Select(line =>
-            {
-                var box = line.Words[0].Bounds;
-                return $"\"{Quote(line.Text)}\" at ({box.X:0},{box.Y:0})";
-            });
-
-            message += $" Lines that share a word with it: {string.Join("; ", quoted)}. If one of those is what you meant, search for its exact wording.";
-        }
-
-        return message + " Text drawn inside an image or icon cannot be read — use cu_grid to look for those.";
-    }
-
-    private static string Quote(string text) =>
-        text.Length <= MaxQuotedLine ? text : text[..MaxQuotedLine] + "…";
 }
 
+/// <summary>
 /// <summary>
 /// Brings a window to the front by name.
 /// </summary>
@@ -1286,7 +1390,7 @@ public class ComputerUsePeekTool : BaseTool<ComputerUsePeekParameters>
         var size = parameters.Size ?? ComputerUseSession.DefaultPeekSize;
         var view = _session.Peek(label, size);
 
-        var stale = _session.ViewIsStale && !label.Label.StartsWith('T')
+        var stale = _session.GridViewIsStale && !ComputerUseSession.IsTextLabel(parameters.Label)
             ? " Note: the screen has changed since the view these labels came from, so what the crosshair is on now may not be what you last saw there."
             : string.Empty;
 

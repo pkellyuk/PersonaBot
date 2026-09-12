@@ -389,6 +389,7 @@ public sealed class ComputerUseSession : IDisposable
 
         ClearStaleness();
         Touch();
+        RecordViewed(clamped, "the grid view");
 
         lock (_gate)
         {
@@ -469,6 +470,7 @@ public sealed class ComputerUseSession : IDisposable
 
         var view = _renderer.Render(bitmap, clamped, 1, 1, pointer: pointer);
         Touch();
+        RecordViewed(clamped, "the screenshot");
 
         PublishView(view, "screenshot");
 
@@ -543,11 +545,55 @@ public sealed class ComputerUseSession : IDisposable
     /// play: it exists to check a marker before committing a click, at a tenth of the
     /// cost of a grid view.
     /// </summary>
-    public GridView Peek(GridLabel label, int size)
+    /// <summary>
+    /// The region of the last image the model was shown — a grid view, a screenshot, a
+    /// peek — and how it was described.
+    ///
+    /// This is the frame fractions are measured in. "42% across" means 42% across the
+    /// picture the model is looking at, which is the only frame it can actually see; a
+    /// fraction of the whole desktop would be a different point whenever the last look
+    /// was a crop. The rect itself never goes stale — a region is a region whatever
+    /// happens inside it — so only the pixels within it can mislead.
+    /// </summary>
+    public (ScreenRect Region, string Description)? LastViewed
     {
-        ArgumentNullException.ThrowIfNull(label);
+        get
+        {
+            lock (_gate)
+            {
+                return _lastViewed;
+            }
+        }
+    }
 
-        AutomatonDebug.Log($"ComputerUseSession.Peek: Entry - label={label.Label}, point={label.Point}, size={size}");
+    private (ScreenRect Region, string Description)? _lastViewed;
+
+    private void RecordViewed(ScreenRect region, string description)
+    {
+        lock (_gate)
+        {
+            _lastViewed = (region, description);
+        }
+    }
+
+    /// <summary>
+    /// Turns a fraction of a region into a screen point: (0,0) its top-left corner,
+    /// (1,1) its bottom-right.
+    /// </summary>
+    public static ScreenPoint PointFromFraction(ScreenRect region, double fractionX, double fractionY)
+    {
+        var x = region.X + (int)Math.Round(Math.Clamp(fractionX, 0, 1) * (region.Width - 1));
+        var y = region.Y + (int)Math.Round(Math.Clamp(fractionY, 0, 1) * (region.Height - 1));
+        return new ScreenPoint(x, y);
+    }
+
+    /// <summary>
+    /// A magnified look at any screen point, with a crosshair on it. What cu_peek does
+    /// for a label, and what cu_click_at verify=true does for a coordinate.
+    /// </summary>
+    public GridView PeekAt(ScreenPoint point, int size)
+    {
+        AutomatonDebug.Log($"ComputerUseSession.PeekAt: Entry - point={point}, size={size}");
 
         EnsureUsable();
 
@@ -558,16 +604,29 @@ public sealed class ComputerUseSession : IDisposable
 
         // Clamping may shift the square off-centre at a screen edge; the crosshair is
         // drawn at the true point regardless.
-        var region = new ScreenRect(label.Point.X - size / 2, label.Point.Y - size / 2, size, size).ClampInside(DesktopBounds);
+        var region = new ScreenRect(point.X - size / 2, point.Y - size / 2, size, size).ClampInside(DesktopBounds);
 
         using var bitmap = _capture.CaptureRegion(region);
-        var view = _renderer.RenderPeek(bitmap, region, label.Point);
+        var view = _renderer.RenderPeek(bitmap, region, point);
 
         Touch();
+
+        // Deliberately does not become the frame fractions are measured in. A peek is a
+        // detail view of a point already named, and cu_click_at verify=true tells the
+        // model to call again with the same at= — which would land somewhere else if the
+        // peek had moved the frame under it. Measured 17px off before this.
         PublishView(view, "peek");
 
-        AutomatonDebug.Log($"ComputerUseSession.Peek: Exit - region={region}, {view.ImageWidth}x{view.ImageHeight} image, {view.ImageBytes.Length} bytes");
+        AutomatonDebug.Log($"ComputerUseSession.PeekAt: Exit - region={region}, {view.ImageWidth}x{view.ImageHeight} image, {view.ImageBytes.Length} bytes");
         return view;
+    }
+
+    public GridView Peek(GridLabel label, int size)
+    {
+        ArgumentNullException.ThrowIfNull(label);
+
+        AutomatonDebug.Log($"ComputerUseSession.Peek: Entry - label={label.Label}, size={size}");
+        return PeekAt(label.Point, size);
     }
 
     /// <summary>The matches from the most recent cu_find_text, until the screen changes.</summary>
@@ -683,6 +742,7 @@ public sealed class ComputerUseSession : IDisposable
         var view = _renderer.RenderTextTargets(bitmap, crop, targets);
 
         Touch();
+        RecordViewed(crop, "the image of the text matches");
         PublishView(view, "find text");
         return view;
     }

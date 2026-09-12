@@ -159,3 +159,24 @@ public class ComputerUsePeekParameters
     [JsonPropertyName("size")]
     public int? Size { get; set; }
 }
+
+public class ComputerUseClickAtParameters
+{
+    /// <summary>"0.42,0.71" as fractions of the last image, or "1620,1530" screen pixels.</summary>
+    [JsonPropertyName("at")]
+    public string? At { get; set; }
+
+    /// <summary>What the fractions are of; the last image the model was shown if omitted.</summary>
+    [JsonPropertyName("region")]
+    public string? Region { get; set; }
+
+    /// <summary>Look at the point instead of clicking it.</summary>
+    [JsonPropertyName("verify")]
+    public bool Verify { get; set; }
+
+    [JsonPropertyName("button")]
+    public string? Button { get; set; }
+
+    [JsonPropertyName("count")]
+    public int? Count { get; set; }
+}

@@ -9,6 +9,7 @@
     <Project Path="src/Automaton.Cli.Tests/Automaton.Cli.Tests.csproj" />
     <Project Path="src/Automaton.Core/Automaton.Core.csproj" />
     <Project Path="src/Automaton.Core.Tests/Automaton.Core.Tests.csproj" />
+    <Project Path="src/Automaton.CuEval/Automaton.CuEval.csproj" />
     <Project Path="src/Automaton.Desktop/Automaton.Desktop.csproj" />
     <Project Path="src/Automaton.Desktop.Tests/Automaton.Desktop.Tests.csproj" />
     <Project Path="src/Automaton.Headless/Automaton.Headless.csproj" />

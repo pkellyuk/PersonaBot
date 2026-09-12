@@ -1428,3 +1428,170 @@ public class ComputerUsePeekTool : BaseTool<ComputerUsePeekParameters>
         });
     }
 }
+
+/// <summary>
+/// Clicks a point named as a fraction of the picture the model is looking at.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public class ComputerUseClickAtTool : BaseTool<ComputerUseClickAtParameters>
+{
+    /// <summary>How much screen a verify peek shows around the point.</summary>
+    private const int VerifySize = 160;
+
+    private readonly ComputerUseSession _session;
+
+    public ComputerUseClickAtTool(ComputerUseSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        Parameters = CreateSchema(
+            new Dictionary<string, JsonSchemaProperty>
+            {
+                ["at"] = Property("string", "Where to click, as \"x,y\". Fractions of the image you were last shown — \"0.42,0.71\" is 42% across and 71% down it — or percentages, \"42%,71%\". Two numbers above 1 are read as absolute screen pixels instead."),
+                ["region"] = Property("string", "What the fractions are of, if not the last image you were shown: \"screen\", a named area, \"monitor:N\", \"changed:N\", or two labels."),
+                ["verify"] = Property("boolean", "Look at the point instead of clicking it: returns a magnified crop with a crosshair where the click would land. Use it for small targets before committing. Default false."),
+                ["button"] = Property("string", "Which button.", new List<string> { "left", "right", "middle" }),
+                ["count"] = Property("integer", "1 for a single click, 2 for a double click. Default 1.")
+            },
+            new List<string> { "at" });
+    }
+
+    public override string Id => "cu_click_at";
+
+    public override string Description =>
+        "Click a point you can see, named as a fraction of the picture you are looking at: cu_click_at at=\"0.42,0.71\". One call instead of a grid descent, for a target you can already make out. " +
+        "Fractions, not pixels, so nothing depends on how the image was scaled. Use verify=true first on a small target — it shows a magnified crop with a crosshair exactly where the click would land, and costs a tenth of a grid view. " +
+        "For text, cu_click text=\"…\" is more reliable still. Fall back to cu_grid when you cannot make the target out at all.";
+
+    public override JsonSchema Parameters { get; }
+
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseClickAtParameters parameters, ToolContext context)
+    {
+        AutomatonDebug.Log($"ComputerUseClickAtTool.ExecuteInternalAsync: Entry - at='{parameters?.At ?? "null"}', region='{parameters?.Region ?? "null"}', verify={parameters?.Verify}");
+
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        _session.EnsureUsable();
+
+        var (point, frame) = ResolvePoint(parameters);
+        var button = ComputerUseToolSupport.ParseButton(parameters.Button);
+        var count = parameters.Count ?? 1;
+
+        if (parameters.Verify)
+        {
+            var peek = _session.PeekAt(point, VerifySize);
+
+            return Task.FromResult(new ToolResult
+            {
+                Title = "Verify point",
+                Output =
+                    $"NOT clicked — this is a look at {parameters.At!.Trim()} of {frame}, which is screen ({point.X},{point.Y}). " +
+                    $"{peek.Region.Width}x{peek.Region.Height} screen pixels shown at {peek.Magnification:0.#}x; the red crosshair is exactly where a click would land. Fractions still refer to {frame}, not to this crop." +
+                    $"{Environment.NewLine}On target? Call cu_click_at again with the same at= and no verify. Off to one side? Adjust the fractions — the crop is {peek.Region.Width} screen pixels wide, so a tenth of its width is {peek.Region.Width / 10} pixels.",
+                Metadata = new Dictionary<string, object>
+                {
+                    ["clicked"] = false,
+                    ["x"] = point.X,
+                    ["y"] = point.Y
+                },
+                Attachments =
+                {
+                    new ToolAttachment
+                    {
+                        Filename = $"cu-verify-{DateTime.UtcNow:HHmmss}.jpg",
+                        Content = Convert.ToBase64String(peek.ImageBytes),
+                        ContentType = peek.MediaType
+                    }
+                }
+            });
+        }
+
+        // The ghost, the change report and the label bookkeeping all run as they do for
+        // a labelled click; only the way the point was named is different.
+        var label = new GridLabel { Label = $"the point at {parameters.At!.Trim()}", Point = point };
+        var report = _session.Click(label, button, count);
+
+        var what = $"Clicked {parameters.At!.Trim()} of {frame} — screen ({point.X},{point.Y}) — with the {button.ToString().ToLowerInvariant()} button{(count > 1 ? $" x{count}" : string.Empty)}.";
+
+        AutomatonDebug.Log($"ComputerUseClickAtTool.ExecuteInternalAsync: Exit - {what}");
+        return Task.FromResult(ComputerUseToolSupport.BuildActionResult("Click at", what, _session, report, "the click", point));
+    }
+
+    /// <summary>
+    /// Reads "x,y" and turns it into a screen point.
+    ///
+    /// Fractions by default, because they survive every scaling in the chain — the
+    /// capture, the render, and whatever the model's own vision encoder did to the
+    /// image. Two numbers above 1 are taken as absolute screen pixels, for a model that
+    /// would rather work that way; (0,0) and (1,1) are read as fractions, which only
+    /// costs a pixel at the very corner.
+    /// </summary>
+    private (ScreenPoint Point, string Frame) ResolvePoint(ComputerUseClickAtParameters parameters)
+    {
+        if (string.IsNullOrWhiteSpace(parameters.At))
+        {
+            throw new ArgumentException("at is required: \"0.42,0.71\" as fractions of the image you are looking at.");
+        }
+
+        var text = parameters.At.Trim();
+        var parts = text.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        if (parts.Length != 2)
+        {
+            throw new ArgumentException($"Could not read a point from \"{text}\". Use two numbers: \"0.42,0.71\" for fractions, \"42%,71%\" for percentages, or \"1620,1530\" for screen pixels.");
+        }
+
+        var percent = parts[0].EndsWith('%') || parts[1].EndsWith('%');
+        var numbers = new double[2];
+
+        for (var i = 0; i < 2; i++)
+        {
+            if (!double.TryParse(parts[i].TrimEnd('%'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out numbers[i]))
+            {
+                throw new ArgumentException($"\"{parts[i]}\" is not a number. Use \"0.42,0.71\", \"42%,71%\" or \"1620,1530\".");
+            }
+        }
+
+        if (percent)
+        {
+            numbers[0] /= 100;
+            numbers[1] /= 100;
+        }
+
+        var asFraction = percent || (numbers[0] >= 0 && numbers[0] <= 1 && numbers[1] >= 0 && numbers[1] <= 1);
+
+        if (!asFraction)
+        {
+            var point = new ScreenPoint((int)Math.Round(numbers[0]), (int)Math.Round(numbers[1]));
+            var desktop = _session.DesktopBounds;
+
+            if (point.X < desktop.X || point.Y < desktop.Y || point.X >= desktop.Right || point.Y >= desktop.Bottom)
+            {
+                throw new ArgumentException($"Screen point ({point.X},{point.Y}) is outside the desktop {desktop}. Fractions of the image you are looking at are safer: \"0.42,0.71\".");
+            }
+
+            return (point, "the screen, in pixels");
+        }
+
+        ScreenRect region;
+        string frame;
+
+        if (!string.IsNullOrWhiteSpace(parameters.Region))
+        {
+            region = _session.ParseRegion(parameters.Region);
+            frame = $"region \"{parameters.Region.Trim()}\"";
+        }
+        else if (_session.LastViewed is { } viewed)
+        {
+            region = viewed.Region;
+            frame = viewed.Description;
+        }
+        else
+        {
+            region = _session.DesktopBounds;
+            frame = "the whole screen (you have not looked at anything yet)";
+        }
+
+        return (ComputerUseSession.PointFromFraction(region, numbers[0], numbers[1]), $"{frame} ({GridOverlayRenderer.DescribePosition(region, _session.DesktopBounds)})");
+    }
+}

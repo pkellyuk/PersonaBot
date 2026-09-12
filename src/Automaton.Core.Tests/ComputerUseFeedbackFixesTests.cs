@@ -176,4 +176,52 @@ public sealed class ComputerUseFeedbackFixesTests
 
         session.End("test done");
     }
+
+    [Theory]
+    [InlineData(0.0, 0.0, 100, 200)]
+    [InlineData(1.0, 1.0, 499, 499)]
+    [InlineData(0.5, 0.5, 300, 350)]
+    [InlineData(-1.0, 2.0, 100, 499)]
+    public void AFractionOfARegionIsAScreenPoint(double fx, double fy, int expectedX, int expectedY)
+    {
+        // 400x300 at (100,200): the far edge is the last pixel inside, not one past it,
+        // so 1.0 is clickable rather than landing on the next window.
+        var region = new ScreenRect(100, 200, 400, 300);
+        var point = ComputerUseSession.PointFromFraction(region, fx, fy);
+
+        Assert.Equal(expectedX, point.X);
+        Assert.Equal(expectedY, point.Y);
+    }
+
+    [Fact]
+    public void TheFrameForFractionsIsTheLastImageShown()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var capture = new DesktopCaptureService();
+        using var session = new ComputerUseSession(capture, new GridOverlayRenderer(), new DesktopInputService(capture));
+        session.Begin("frame test");
+
+        Assert.Null(session.LastViewed);
+
+        var grid = new ScreenRect(200, 100, 640, 480);
+        session.Grid(grid, 3, 4, pushZoom: true);
+        Assert.Equal(grid.ToString(), session.LastViewed!.Value.Region.ToString());
+        Assert.Contains("grid view", session.LastViewed.Value.Description);
+
+        // A peek must NOT become the frame. cu_click_at verify=true peeks and then tells
+        // the model to call again with the same at=, which would land somewhere else if
+        // the peek had moved the frame under it — measured 17px off before this.
+        session.PeekAt(new ScreenPoint(400, 300), 120);
+        Assert.Equal(grid.ToString(), session.LastViewed!.Value.Region.ToString());
+
+        var shot = new ScreenRect(0, 0, 800, 600);
+        session.Screenshot(shot);
+        Assert.Equal(shot.ToString(), session.LastViewed!.Value.Region.ToString());
+
+        session.End("test done");
+    }
 }

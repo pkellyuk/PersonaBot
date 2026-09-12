@@ -1,0 +1,31 @@
+{
+  "_comment": "Ground truth is read by the same OCR the tools use, so a target only needs the text as it appears on screen. Text that appears twice is skipped rather than scored on a coin toss. Set the screen up before running: the eval never clicks, it only looks.",
+  "targets": [
+    {
+      "name": "Steam LIBRARY tab",
+      "describe": "the LIBRARY tab in the Steam window",
+      "truthText": "LIBRARY"
+    },
+    {
+      "name": "Steam STORE tab",
+      "describe": "the STORE tab in the Steam window",
+      "truthText": "STORE"
+    },
+    {
+      "name": "Steam search box",
+      "describe": "the search box in the Steam library sidebar",
+      "truthText": "Search by name"
+    },
+    {
+      "name": "Play button",
+      "describe": "the large green PLAY button for the selected game",
+      "truthText": "PLAY"
+    },
+    {
+      "name": "Windows Start button",
+      "describe": "the Windows Start button in the taskbar",
+      "truthRect": [1856, 2088, 64, 64],
+      "tolerance": 0
+    }
+  ]
+}

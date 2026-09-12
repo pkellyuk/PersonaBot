@@ -94,6 +94,64 @@ public sealed class ComputerUseFeedbackFixesTests
     }
 
     [Fact]
+    public void OnlyTheLabelsUnderAChangeGoStale()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var capture = new DesktopCaptureService();
+        using var session = new ComputerUseSession(capture, new GridOverlayRenderer(), new DesktopInputService(capture));
+        session.Begin("per-label stale test");
+
+        // 3x4 cells over (0,0)-(400,300): labels at x in {0,100,200,300,399}, y in {0,100,200,299}.
+        var view = session.Grid(new ScreenRect(0, 0, 400, 300), 3, 4, pushZoom: true);
+        Assert.Equal(20, view.Labels.Count);
+
+        // A dialog opened over the top-left corner only: covers A1, A2, B1, B2.
+        session.RecordActionOutcome(new ScreenChangeReport
+        {
+            Desktop = Desktop,
+            Areas = new[] { new ScreenChangeArea { Bounds = new ScreenRect(0, 0, 120, 120), ChangedPixels = 120 * 120 } }
+        });
+
+        Assert.True(session.ViewIsStale);
+        Assert.True(session.IsLabelStale("A1"));
+        Assert.True(session.IsLabelStale("B2"));
+        Assert.False(session.IsLabelStale("C3"));
+        Assert.False(session.IsLabelStale("D5"));
+
+        var validity = session.DescribeLabelValidity();
+        Assert.Contains("A1, A2, B1, B2 are over changed pixels", validity);
+        Assert.Contains("the other 16 are still over what you saw", validity);
+
+        // A second change elsewhere adds to the stale set without clearing it.
+        session.RecordActionOutcome(new ScreenChangeReport
+        {
+            Desktop = Desktop,
+            Areas = new[] { new ScreenChangeArea { Bounds = new ScreenRect(380, 280, 20, 20), ChangedPixels = 400 } }
+        });
+        Assert.True(session.IsLabelStale("A1"));
+        Assert.True(session.IsLabelStale("D5"));
+        Assert.False(session.IsLabelStale("C3"));
+
+        // A change that touches no label — a focus move — leaves everything as it was.
+        session.Grid(new ScreenRect(0, 0, 400, 300), 3, 4, pushZoom: true);
+        Assert.False(session.ViewIsStale);
+        session.RecordActionOutcome(new ScreenChangeReport { Desktop = Desktop, Windows = new WindowChanges { ForegroundChanged = true } });
+        Assert.False(session.ViewIsStale);
+        Assert.Contains("all 20 grid labels are still over what you saw", session.DescribeLabelValidity());
+
+        // No report at all: no evidence, everything stale.
+        session.RecordActionOutcome(null);
+        Assert.True(session.IsLabelStale("C3"));
+        Assert.Contains("treat every label as stale", session.DescribeLabelValidity());
+
+        session.End("test done");
+    }
+
+    [Fact]
     public void TheGridViewIsOnlyStaleWhenThereIsOne()
     {
         if (!OperatingSystem.IsWindows())

@@ -135,11 +135,119 @@ public sealed class ComputerUseSession : IDisposable
     }
 
     /// <summary>
-    /// True once something has been clicked or typed since the current view was
-    /// rendered. The screen has probably changed, so the labels may no longer point
-    /// at what they pointed at.
+    /// True once something has changed on screen under at least one label of the
+    /// current view since it was rendered.
     /// </summary>
-    public bool ViewIsStale { get; private set; }
+    public bool ViewIsStale => _allLabelsStale || _staleLabels.Count > 0;
+
+    /// <summary>
+    /// Grid labels whose point sits inside an area the screen changed in since the view
+    /// was rendered. Per label rather than per view: a dialog opening on the far side of
+    /// the screen used to mark every label stale and drop every text match, when what
+    /// sat under the untouched labels had, by definition, not moved. Reset by a new
+    /// grid view.
+    /// </summary>
+    private readonly HashSet<string> _staleLabels = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Set when the screen could not be compared: no evidence, so nothing is trusted.</summary>
+    private bool _allLabelsStale;
+
+    /// <summary>Text labels dropped by the most recent action, for its result.</summary>
+    private IReadOnlyList<string> _lastDroppedTextLabels = Array.Empty<string>();
+
+    /// <summary>Grid labels the most recent action put over changed pixels, for its result.</summary>
+    private IReadOnlyList<string> _lastNewlyStaleLabels = Array.Empty<string>();
+
+    /// <summary>Whether a specific grid label is over pixels that changed after its view was rendered.</summary>
+    public bool IsLabelStale(string? label)
+    {
+        if (_allLabelsStale)
+        {
+            return true;
+        }
+
+        lock (_gate)
+        {
+            return !string.IsNullOrWhiteSpace(label) && _staleLabels.Contains(label.Trim());
+        }
+    }
+
+    private void ClearStaleness()
+    {
+        lock (_gate)
+        {
+            _staleLabels.Clear();
+            _allLabelsStale = false;
+            _lastDroppedTextLabels = Array.Empty<string>();
+            _lastNewlyStaleLabels = Array.Empty<string>();
+        }
+    }
+
+    /// <summary>
+    /// One line for an action result saying which labels the model can still use — the
+    /// answer to "do I have to re-grid?", which it used to have to assume was yes.
+    /// Empty when no labels are in play.
+    /// </summary>
+    public string DescribeLabelValidity()
+    {
+        var view = CurrentView;
+        var texts = TextTargets;
+
+        if (view is null && texts.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        if (_allLabelsStale)
+        {
+            return "Labels: the screen could not be compared, so treat every label as stale — cu_grid or cu_find_text again before acting.";
+        }
+
+        List<string> stale;
+        IReadOnlyList<string> dropped;
+        lock (_gate)
+        {
+            stale = _staleLabels.OrderBy(l => l, StringComparer.OrdinalIgnoreCase).ToList();
+            dropped = _lastDroppedTextLabels;
+        }
+
+        var parts = new List<string>();
+
+        if (view is not null)
+        {
+            var total = view.Labels.Count;
+            if (stale.Count == 0)
+            {
+                parts.Add($"all {total} grid labels are still over what you saw");
+            }
+            else if (stale.Count >= total)
+            {
+                parts.Add("every grid label is over changed pixels");
+            }
+            else
+            {
+                parts.Add($"grid labels {string.Join(", ", stale)} are over changed pixels; the other {total - stale.Count} are still over what you saw");
+            }
+        }
+
+        if (texts.Count > 0)
+        {
+            parts.Add($"text labels {string.Join(", ", texts.Select(t => t.Label))} are still valid");
+        }
+
+        if (dropped.Count > 0)
+        {
+            parts.Add($"{string.Join(", ", dropped)} were dropped because the screen changed under them");
+        }
+
+        var anyStale = stale.Count > 0 || dropped.Count > 0;
+        var advice = anyStale
+            ? " Valid labels can be used as they are; re-grid or cu_find_text only for what changed."
+            : " No need to re-grid to act on them.";
+
+        return $"Labels: {string.Join("; ", parts)}.{advice}";
+    }
+
 
     /// <summary>
     /// Whether the labels of the current grid view may no longer be over what the model
@@ -204,7 +312,7 @@ public sealed class ComputerUseSession : IDisposable
         }
 
         EndedReason = null;
-        ViewIsStale = false;
+        ClearStaleness();
         LastActivityUtc = DateTimeOffset.UtcNow;
         Monitors = _capture.GetMonitors();
 
@@ -240,7 +348,7 @@ public sealed class ComputerUseSession : IDisposable
         }
 
         EndedReason = string.IsNullOrWhiteSpace(reason) ? "released" : reason;
-        ViewIsStale = false;
+        ClearStaleness();
 
         StopWatchdog();
         ComputerUseViewFeed.PublishSessionEnded(EndedReason);
@@ -279,7 +387,7 @@ public sealed class ComputerUseSession : IDisposable
             }
         }
 
-        ViewIsStale = false;
+        ClearStaleness();
         Touch();
 
         lock (_gate)
@@ -477,8 +585,19 @@ public sealed class ComputerUseSession : IDisposable
     private IReadOnlyList<TextTarget> _textTargets = Array.Empty<TextTarget>();
 
     /// <summary>
-    /// Reads the screen for a piece of text and makes each match clickable as T1, T2 ….
-    /// Replaces any earlier matches.
+    /// Keep at most this many text labels. Past it the oldest go, so a long session does
+    /// not accumulate hundreds of stale-looking numbers.
+    /// </summary>
+    private const int MaxTextTargets = 40;
+
+    /// <summary>
+    /// Reads the screen for a piece of text and makes each match clickable as a T label.
+    ///
+    /// Matches accumulate across searches: each lives until the screen changes under it,
+    /// not until the next search. So after finding "Install" and then "Patriot (F:)",
+    /// both are clickable, and clicking one leaves the other's label intact if its
+    /// pixels did not change. A match already in play — same text, same place — keeps
+    /// the label it had rather than getting a second one.
     /// </summary>
     public ScreenTextSearch FindText(string query, ScreenRect region)
     {
@@ -488,7 +607,41 @@ public sealed class ComputerUseSession : IDisposable
 
         lock (_gate)
         {
-            _textTargets = search.Targets;
+            var targets = new List<TextTarget>(_textTargets);
+            var next = targets.Count == 0 ? 1 : targets.Max(t => int.Parse(t.Label[1..])) + 1;
+
+            foreach (var target in search.Targets)
+            {
+                var existing = targets.FindIndex(t =>
+                    t.Text.Equals(target.Text, StringComparison.Ordinal) &&
+                    Math.Abs(t.Bounds.X - target.Bounds.X) <= 4 &&
+                    Math.Abs(t.Bounds.Y - target.Bounds.Y) <= 4);
+
+                if (existing >= 0)
+                {
+                    target.Label = targets[existing].Label;
+                    targets[existing] = target;
+                }
+                else
+                {
+                    target.Label = $"T{next++}";
+                    targets.Add(target);
+                }
+            }
+
+            // Oldest first, but never one from this search.
+            while (targets.Count > MaxTextTargets)
+            {
+                var victim = targets.FindIndex(t => !search.Targets.Contains(t));
+                if (victim < 0)
+                {
+                    break;
+                }
+
+                targets.RemoveAt(victim);
+            }
+
+            _textTargets = targets;
         }
 
         Touch();
@@ -1160,17 +1313,83 @@ public sealed class ComputerUseSession : IDisposable
         lock (_gate)
         {
             _lastChangeReport = report;
+            _lastDroppedTextLabels = Array.Empty<string>();
+            _lastNewlyStaleLabels = Array.Empty<string>();
         }
 
-        if (report is null || report.AnythingChanged)
+        if (report is null)
         {
             MarkScreenChanged();
+            return;
         }
-        else
+
+        if (!report.AnythingChanged)
         {
             Touch();
+            return;
         }
+
+        Touch();
+
+        // Something changed, so looking again is checking, not circling.
+        lock (_gate)
+        {
+            _visited.Clear();
+        }
+
+        // Only the labels the change actually reached. A label over pixels that did not
+        // change is over the same thing it was, whatever happened elsewhere. A window
+        // change with no area change (focus moved) alters no pixels and stales nothing.
+        var areas = report.Areas;
+        if (areas.Count == 0)
+        {
+            return;
+        }
+
+        var view = CurrentView;
+        var newlyStale = new List<string>();
+        var dropped = new List<string>();
+
+        lock (_gate)
+        {
+            if (view is not null)
+            {
+                foreach (var label in view.Labels.Values)
+                {
+                    if (!_staleLabels.Contains(label.Label) && areas.Any(a => ScreenChangeReport.IsNear(a.Bounds, label.Point)))
+                    {
+                        _staleLabels.Add(label.Label);
+                        newlyStale.Add(label.Label);
+                    }
+                }
+            }
+
+            var kept = new List<TextTarget>();
+            foreach (var target in _textTargets)
+            {
+                if (areas.Any(a => Overlaps(Inflate(a.Bounds, ScreenChangeReport.NearActionMargin), target.Bounds)))
+                {
+                    dropped.Add(target.Label);
+                }
+                else
+                {
+                    kept.Add(target);
+                }
+            }
+
+            _textTargets = kept;
+            _lastNewlyStaleLabels = newlyStale;
+            _lastDroppedTextLabels = dropped;
+        }
+
+        AutomatonDebug.Log($"ComputerUseSession.RecordActionOutcome: {areas.Count} changed area(s); grid labels newly stale: {(newlyStale.Count == 0 ? "none" : string.Join(",", newlyStale))}; text labels dropped: {(dropped.Count == 0 ? "none" : string.Join(",", dropped))}");
     }
+
+    private static ScreenRect Inflate(ScreenRect rect, int by) =>
+        new(rect.X - by, rect.Y - by, rect.Width + 2 * by, rect.Height + 2 * by);
+
+    private static bool Overlaps(ScreenRect a, ScreenRect b) =>
+        a.X < b.Right && b.X < a.Right && a.Y < b.Bottom && b.Y < a.Bottom;
 
     /// <summary>
     /// The middle of the foreground window, where a scroll with no label goes — the app
@@ -1203,7 +1422,10 @@ public sealed class ComputerUseSession : IDisposable
     /// </summary>
     public void MarkScreenChanged()
     {
-        ViewIsStale = true;
+        lock (_gate)
+        {
+            _allLabelsStale = true;
+        }
         Touch();
 
         lock (_gate)

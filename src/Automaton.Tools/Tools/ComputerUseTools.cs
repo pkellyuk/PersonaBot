@@ -142,7 +142,7 @@ internal static class ComputerUseToolSupport
 
         if (session.ViewIsStale)
         {
-            return $"{precision}. The screen has changed since this view was captured — call cu_grid again before clicking, because the labels may no longer be over the same things.";
+            return $"{precision}. {session.DescribeLabelValidity()}";
         }
 
         // Either axis, not both. A wide region like the taskbar strip reaches a fine
@@ -204,7 +204,8 @@ internal static class ComputerUseToolSupport
 
             if (report.AnythingChanged)
             {
-                lines.Add("Call cu_grid to see the result before acting again — the labels you have may no longer be over the same things.");
+                var validity = session.DescribeLabelValidity();
+                lines.Add(string.IsNullOrEmpty(validity) ? "Call cu_grid to see the result before acting again." : validity);
             }
         }
 
@@ -272,7 +273,7 @@ internal static class ComputerUseToolSupport
             if (suggestClick)
             {
                 var first = search.Targets[0].Label;
-                lines.Add($"Click one with cu_click label=\"{first}\" — it lands on the middle of that text. cu_move, cu_drag, cu_scroll and cu_peek take these labels too, and cu_grid around=\"{first}\" zooms onto it. They stay valid until the screen changes.");
+                lines.Add($"Click one with cu_click label=\"{first}\" — it lands on the middle of that text. cu_move, cu_drag, cu_scroll and cu_peek take these labels too, and cu_grid around=\"{first}\" zooms onto it. They stay valid until the screen changes under them, and matches from earlier searches stay usable too.");
             }
         }
 
@@ -844,7 +845,7 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
         // Only a grid label can be stale. A text label that resolved is fresh by
         // construction, and printing this for text labels made the model believe every
         // action invalidated all its labels.
-        var wasStale = _session.GridViewIsStale && !ComputerUseSession.IsTextLabel(parameters.Label);
+        var wasStale = !ComputerUseSession.IsTextLabel(parameters.Label) && _session.IsLabelStale(parameters.Label);
 
         var report = _session.Click(label, button, count);
 
@@ -852,7 +853,7 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
 
         if (wasStale)
         {
-            what += " Note: the grid view was already stale when this ran, so the label may not have been over what you last saw there.";
+            what += " Note: the screen had changed under this label after its view was captured, so it may not have been over what you last saw there.";
         }
 
         AutomatonDebug.Log($"ComputerUseClickTool.ExecuteInternalAsync: Exit - {what}");
@@ -1230,7 +1231,7 @@ public class ComputerUseFindTextTool : BaseTool<ComputerUseFindTextParameters>
         "Find text on screen by reading it, and get a label on each place it appears — T1, T2 and so on — that cu_click, cu_move, cu_drag, cu_scroll and cu_peek accept, and cu_grid around= zooms onto. " +
         "When the text appears once, cu_click text=\"…\" does the find and the click in one call; use this when you want to see the matches first, or need one of several. " +
         "Reads the whole screen in well under a second, tolerates OCR misreadings, and offers close readings when nothing matches exactly. Text in Automaton's own windows is ignored. " +
-        "It cannot read text drawn inside an image or icon — use cu_grid for those. The labels last until the screen changes.";
+        "It cannot read text drawn inside an image or icon — use cu_grid for those. The labels last until the screen changes under them; each search adds to the ones in play rather than replacing them.";
 
     public override JsonSchema Parameters { get; }
 
@@ -1390,7 +1391,7 @@ public class ComputerUsePeekTool : BaseTool<ComputerUsePeekParameters>
         var size = parameters.Size ?? ComputerUseSession.DefaultPeekSize;
         var view = _session.Peek(label, size);
 
-        var stale = _session.GridViewIsStale && !ComputerUseSession.IsTextLabel(parameters.Label)
+        var stale = !ComputerUseSession.IsTextLabel(parameters.Label) && _session.IsLabelStale(parameters.Label)
             ? " Note: the screen has changed since the view these labels came from, so what the crosshair is on now may not be what you last saw there."
             : string.Empty;
 

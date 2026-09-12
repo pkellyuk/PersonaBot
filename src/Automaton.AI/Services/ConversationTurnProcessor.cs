@@ -30,6 +30,11 @@ public sealed class ConversationTurnProcessor
     private const int MaxTruncationRecoveries = 2;
     private const int MaxAutoContinues = 2;
 
+    /// <summary>Consecutive empty provider responses tolerated before the turn gives up.</summary>
+    private const int MaxNullResponseRetries = 3;
+
+    private int _nullResponseRetryCount;
+
     // Each context-overflow recovery runs a full summarization pass, so this is
     // capped tightly. Two failures mean the pinned recent tail alone overflows
     // the window, which compaction cannot fix.
@@ -110,8 +115,19 @@ public sealed class ConversationTurnProcessor
         _autoContinueCount = 0;
         _contextOverflowRecoveryCount = 0;
         _streamingLoopAbortCount = 0;
+        _nullResponseRetryCount = 0;
 
-        for (var roundTrip = 0; roundTrip < hooks.MaxToolRoundTripsPerUserMessage; roundTrip++)
+        // The round-trip budget is a runaway guard, not a measure of how long a job is
+        // allowed to take. A computer-use task spends two or three round trips per click,
+        // so 80 runs out in the middle of real work and the turn simply ended with a note
+        // asking the human to type "continue" — which is what "the model just stopped for
+        // no reason" looks like from the outside. While the model is still driving tools
+        // the budget is refilled instead; a model going in circles is still stopped by the
+        // loop detectors, which is what the guard was actually for.
+        var budget = hooks.MaxToolRoundTripsPerUserMessage;
+        var refills = 0;
+
+        for (var roundTrip = 0; roundTrip < budget; roundTrip++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: RoundTrip {roundTrip}");
@@ -184,8 +200,24 @@ public sealed class ConversationTurnProcessor
 
             if (response == null)
             {
-                AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: Response is null, breaking");
-                hooks.OnTurnIncomplete?.Invoke("The provider returned no response, so the turn stopped early.");
+                // A provider hiccup used to end the whole turn on the spot. Wait a moment
+                // and ask again instead: a dropped connection in the middle of a task is
+                // precisely where giving up is the wrong answer. The retry still spends a
+                // round trip, so a provider that is genuinely down cannot spin here.
+                if (_nullResponseRetryCount < MaxNullResponseRetries)
+                {
+                    _nullResponseRetryCount++;
+                    var backoff = hooks.NullResponseRetryDelay * _nullResponseRetryCount;
+
+                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} provider returned no response, retrying in {backoff.TotalSeconds:0}s ({_nullResponseRetryCount}/{MaxNullResponseRetries})");
+                    hooks.OnTurnIncomplete?.Invoke($"The provider returned no response — retrying in {backoff.TotalSeconds:0}s ({_nullResponseRetryCount}/{MaxNullResponseRetries}).");
+
+                    await Task.Delay(backoff, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                AutomatonDebug.LogError($"ConversationTurnProcessor.ProcessAsync: Response is null after {MaxNullResponseRetries} retries, stopping the turn");
+                hooks.OnTurnIncomplete?.Invoke($"The provider returned no response {MaxNullResponseRetries + 1} times in a row, so the turn stopped early.");
                 break;
             }
 
@@ -378,11 +410,33 @@ public sealed class ConversationTurnProcessor
                 }
             }
 
-            if (roundTrip == hooks.MaxToolRoundTripsPerUserMessage - 1)
+            // Only reachable while the model is still making tool calls: a response with
+            // none breaks out above. So hitting the ceiling here always means the work was
+            // still in flight, never that the model had finished and gone quiet.
+            if (roundTrip == budget - 1)
             {
-                hooks.OnTurnIncomplete?.Invoke(
-                    $"Stopped after reaching the tool round-trip limit ({hooks.MaxToolRoundTripsPerUserMessage}) for this message. " +
-                    "The task is unfinished — send \"continue\" to carry on.");
+                if (refills < hooks.MaxRoundTripBudgetRefills)
+                {
+                    refills++;
+                    budget += hooks.MaxToolRoundTripsPerUserMessage;
+
+                    AutomatonDebug.LogWarning(
+                        $"ConversationTurnProcessor.ProcessAsync: round-trip budget of {hooks.MaxToolRoundTripsPerUserMessage} exhausted with tool calls still in flight; " +
+                        $"refilling ({refills}/{hooks.MaxRoundTripBudgetRefills}), budget now {budget}");
+
+                    hooks.OnTurnIncomplete?.Invoke(
+                        $"Reached the round-trip limit ({hooks.MaxToolRoundTripsPerUserMessage}) with the task still running — carrying on automatically " +
+                        $"({refills}/{hooks.MaxRoundTripBudgetRefills}).");
+                }
+                else
+                {
+                    AutomatonDebug.LogError(
+                        $"ConversationTurnProcessor.ProcessAsync: stopping after {budget} round trips ({refills} refill(s)); the task is still unfinished");
+
+                    hooks.OnTurnIncomplete?.Invoke(
+                        $"Stopped after {budget} tool round trips for this message ({refills} automatic continuation(s)). " +
+                        "The task is unfinished — send \"continue\" to carry on.");
+                }
             }
 
             hooks.AfterAssistantResponse?.Invoke(response);
@@ -1025,6 +1079,25 @@ public sealed class ConversationTurnProcessor
 public sealed class ConversationTurnProcessorHooks
 {
     public int MaxToolRoundTripsPerUserMessage { get; set; } = 80;
+
+    /// <summary>
+    /// How many further budgets of <see cref="MaxToolRoundTripsPerUserMessage"/> a turn may
+    /// earn when it runs out while the model is still making tool calls.
+    ///
+    /// The limit exists to stop a runaway, but running out mid-task is the ordinary case for
+    /// a long job, and ending the turn there means the work stops until a human types
+    /// "continue" — which reads as the model quitting for no reason. Refilling keeps it
+    /// going; the loop detectors, not this ceiling, are what stop a model going in circles.
+    /// Set to 0 to stop at the first limit.
+    /// </summary>
+    public int MaxRoundTripBudgetRefills { get; set; } = 12;
+
+    /// <summary>
+    /// Base wait before asking again when the provider returns nothing; multiplied by the
+    /// attempt number, so 2s, 4s, 6s. Zero in tests, which should not sit out a real minute
+    /// to prove the retry happened.
+    /// </summary>
+    public TimeSpan NullResponseRetryDelay { get; set; } = TimeSpan.FromSeconds(2);
     public bool EnforceToolUseGrounding { get; set; } = true;
     public Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? FilterToolSchemas { get; set; }
     public Func<List<Message>, Dictionary<string, JsonSchema>, Action<string>?, CancellationToken, Task<AIResponse?>>? GenerateResponseAsync { get; set; }

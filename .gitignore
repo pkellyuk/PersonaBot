@@ -374,3 +374,4 @@ FodyWeavers.xsd
 # uiautomator dumps and screengrabs left behind by driving a device over adb
 /avd_ui*.xml
 /avd_screen*.png
+/demo-video

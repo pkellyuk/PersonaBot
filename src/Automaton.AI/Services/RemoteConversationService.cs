@@ -16,6 +16,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
     private readonly IConfigService? _configService;
     private readonly LlmConfig _llmConfig;
     private readonly int _maxToolRoundTripsPerUserMessage;
+    private readonly int _maxRoundTripBudgetRefills;
     private readonly bool _enforceToolUseGrounding;
     private readonly Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? _filterToolSchemas;
 
@@ -52,6 +53,10 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // Note this bounds one ProcessAsync call, not one user message: RunConfiguredRolesAsync
         // runs a second continuation turn with these same hooks, which starts a fresh budget.
         int maxToolRoundTripsPerUserMessage = 80,
+        // How many times that budget may be refilled when it runs out while the model is
+        // still calling tools. A caller whose small budget is a deliberate leash rather
+        // than a runaway guard passes 0.
+        int maxRoundTripBudgetRefills = 12,
         bool enforceToolUseGrounding = true,
         Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas = null,
         IConfigService? configService = null)
@@ -64,6 +69,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         _configService = configService;
         _llmConfig = llmConfig;
         _maxToolRoundTripsPerUserMessage = Math.Max(1, maxToolRoundTripsPerUserMessage);
+        _maxRoundTripBudgetRefills = Math.Max(0, maxRoundTripBudgetRefills);
         _enforceToolUseGrounding = enforceToolUseGrounding;
         _filterToolSchemas = filterToolSchemas;
         AutomatonDebug.Log("RemoteConversationService: Constructor exit");
@@ -224,6 +230,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         var turnHooks = new ConversationTurnProcessorHooks
                 {
                     MaxToolRoundTripsPerUserMessage = _maxToolRoundTripsPerUserMessage,
+                    MaxRoundTripBudgetRefills = _maxRoundTripBudgetRefills,
                     EnforceToolUseGrounding = _enforceToolUseGrounding,
                     FilterToolSchemas = _filterToolSchemas,
                     BeforeRoundTripAsync = (_, _, _) =>

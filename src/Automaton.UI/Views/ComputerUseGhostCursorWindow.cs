@@ -155,6 +155,14 @@ public sealed class ComputerUseGhostCursorWindow : Window
             Show();
         }
 
+        // Every aim, not once. Avalonia rebuilds the window's extended styles when it is
+        // shown again after a Hide(), which strips click-through and no-activate from a
+        // window that is still excluded from screen capture — so the ghost silently ate
+        // the clicks it was drawing, and neither the model nor the operator could see
+        // the thing doing it. Measured across a session boundary: 0x082800A8 before the
+        // hide, 0x00200008 after the next show.
+        ApplyNativeStyles();
+
         if (args.Action == ComputerUsePointerAction.Appear || args.Travel <= TimeSpan.Zero)
         {
             _path = null;
@@ -270,7 +278,7 @@ public sealed class ComputerUseGhostCursorWindow : Window
 
     private void ApplyNativeStyles()
     {
-        if (_nativeStylesApplied || !OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows())
         {
             return;
         }
@@ -290,6 +298,18 @@ public sealed class ComputerUseGhostCursorWindow : Window
         // A layered window stays invisible until its attributes are set once.
         SetLayeredWindowAttributes(handle, 0, 255, LWA_ALPHA);
 
+        // Read them back. A ghost that is not click-through swallows every click it
+        // draws, and since it stays excluded from capture there is nothing in a
+        // screenshot to explain why the clicks stopped working. No ghost at all is far
+        // better than that, so if the bits did not take, it goes away.
+        var applied = GetWindowLongPtr(handle, GWL_EXSTYLE).ToInt64();
+        if ((applied & WS_EX_TRANSPARENT) == 0 || (applied & WS_EX_NOACTIVATE) == 0)
+        {
+            AutomatonDebug.LogError($"ComputerUseGhostCursorWindow.ApplyNativeStyles: the styles did not take (ex-style is 0x{applied:X}), the ghost would swallow clicks - hiding it");
+            Hide();
+            return;
+        }
+
         if (!SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE))
         {
             // Pre-2004 Windows. The ghost would then appear in the model's own grid
@@ -299,8 +319,11 @@ public sealed class ComputerUseGhostCursorWindow : Window
             return;
         }
 
-        _nativeStylesApplied = true;
-        AutomatonDebug.Log("ComputerUseGhostCursorWindow.ApplyNativeStyles: click-through, no-activate and capture-excluded");
+        if (!_nativeStylesApplied)
+        {
+            _nativeStylesApplied = true;
+            AutomatonDebug.Log("ComputerUseGhostCursorWindow.ApplyNativeStyles: click-through, no-activate and capture-excluded");
+        }
     }
 
     private const int GWL_EXSTYLE = -20;

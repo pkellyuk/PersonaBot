@@ -201,6 +201,10 @@ public sealed class DirectorConversationService
             // Eight exchanges still provides room for a normal inspect/edit/verify
             // sequence without allowing a small model to spin indefinitely.
             maxToolRoundTripsPerUserMessage: 8,
+            // No refills either: for the Director the eight is the leash itself, not a
+            // guard against a runaway, so it must not be topped up the way a long
+            // autonomous task's budget is.
+            maxRoundTripBudgetRefills: 0,
             // Chat-scoped voice prefixes include a workspace path and project metadata.
             // The general chat grounding heuristic treats those words as a tool request,
             // rejects ordinary conversation, and traps small models in a canned reply.

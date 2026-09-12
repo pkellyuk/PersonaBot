@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Click accuracy obstacle course</title>
+<style>
+  :root {
+    --ink: #101418;
+    --muted: #5b6570;
+    --line: #c8d0d8;
+    --panel: #ffffff;
+    --page: #eef1f4;
+    --accent: #1668c4;
+    --hit: #1a8a3c;
+    --miss: #c02626;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 16px/1.4 "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* The whole course lives at a fixed pixel size so a target is the same size on
+     every run and on every machine. Nothing here reflows. */
+  #course { width: 1280px; }
+
+  #bar {
+    background: var(--panel);
+    border-bottom: 2px solid var(--line);
+    padding: 10px 16px 12px;
+  }
+
+  #counter { color: var(--muted); font-size: 15px; letter-spacing: .02em; }
+
+  #prompt {
+    font-size: 26px;
+    font-weight: 650;
+    margin: 2px 0 6px;
+    line-height: 1.25;
+  }
+
+  #feedback { font-size: 17px; font-weight: 600; min-height: 22px; }
+  #feedback.hit { color: var(--hit); }
+  #feedback.miss { color: var(--miss); }
+  #feedback.idle { color: var(--muted); font-weight: 500; }
+
+  #board {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    background: var(--panel);
+    border-bottom: 2px solid var(--line);
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* Every clickable thing is one of these; the target is not styled differently, so
+     the only way to find it is to read its label. */
+  .w {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #f2f5f8;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font-size: 15px;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .w.plain { background: transparent; border: 0; border-radius: 0; }
+  .w.panel { background: #f7f9fb; border: 1px solid var(--line); }
+  .w.pale { color: #9aa4ae; background: #f4f6f8; border-color: #e2e7ec; }
+  .w.row { justify-content: flex-start; padding-left: 10px; border-radius: 0; border: 0; border-bottom: 1px solid #e4e9ee; background: transparent; font-size: 14px; }
+  .w.cell { border-radius: 0; font-size: 14px; background: transparent; border: 1px solid #dfe5eb; }
+  .w.tab { border-radius: 4px 4px 0 0; border-bottom: 0; background: #e9eef3; }
+  .w.box { background: #fff; border: 2px solid #4a5560; border-radius: 2px; }
+  .w.dot { background: #fff; border: 2px solid #4a5560; border-radius: 50%; }
+  .w.handle { background: #4a5560; border: 0; border-radius: 3px; }
+  .w.track { background: #dde3e9; border: 0; border-radius: 3px; }
+  .w.icon { font-size: 12px; background: #eceff2; }
+  .w.label { border: 0; background: transparent; justify-content: flex-start; color: var(--muted); }
+
+  .lnk { color: var(--accent); text-decoration: underline; cursor: pointer; }
+
+  .prose { position: absolute; font-size: 14px; line-height: 1.7; color: #26303a; }
+
+  .scroller { position: absolute; overflow-y: auto; border: 1px solid var(--line); background: #fff; }
+
+  .caption { position: absolute; font-size: 13px; color: var(--muted); }
+
+  /* Where the last click actually landed, left on screen so the next screenshot
+     shows the model its own error. */
+  #mark {
+    position: absolute;
+    width: 15px; height: 15px;
+    margin: -8px 0 0 -8px;
+    border-radius: 50%;
+    border: 2px solid var(--miss);
+    pointer-events: none;
+    display: none;
+    z-index: 50;
+  }
+  #mark.hit { border-color: var(--hit); }
+
+  #done { padding: 16px; width: 1280px; }
+  #done h2 { margin: 0 0 8px; font-size: 22px; }
+  table { border-collapse: collapse; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; }
+  th { background: #e7ecf1; }
+  .chrome { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .chrome button { font: inherit; padding: 3px 10px; }
+  #scalehint { font-size: 13px; color: #a05a00; margin-top: 4px; }
+</style>
+</head>
+<body>
+
+<div id="course">
+  <div id="bar">
+    <div id="counter">stage – of –</div>
+    <div id="prompt">Loading…</div>
+    <div id="feedback" class="idle">Click the thing the line above names. Three tries per stage, then it moves on.</div>
+    <div id="scalehint"></div>
+  </div>
+  <div id="board"><div id="mark"></div></div>
+  <div class="chrome">
+    <button data-chrome onclick="location.reload()">Restart course</button>
+    <span id="status">not started</span>
+  </div>
+</div>
+
+<div id="done" hidden></div>
+
+<script>
+"use strict";
+
+// The course. Every stage names exactly one widget by a label that appears nowhere
+// else on the board, so a miss is a pointing error and never a reading error — which
+// is the whole point: this measures where clicks land, not what the model understood.
+
+const W = (x, y, w, h, text, opt = {}) => {
+  const cls = ["w", opt.cls || "", opt.target ? "tgt" : ""].join(" ").trim();
+  const name = opt.name || text;
+  const attr = opt.target ? ' data-target="1"' : "";
+  return `<div class="${cls}" data-name="${esc(name)}"${attr} style="left:${x}px;top:${y}px;width:${w}px;height:${h}px${opt.style ? ";" + opt.style : ""}">${text}</div>`;
+};
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const cap = (x, y, text) => `<div class="caption" style="left:${x}px;top:${y}px">${text}</div>`;
+
+function rows(x, y, w, h, pitch, names, targetName, cls = "row") {
+  return names.map((n, i) => W(x, y + i * pitch, w, h, n, { cls, target: n === targetName })).join("");
+}
+
+const STAGES = [
+
+  { id: "warmup", kind: "big button",
+    prompt: 'Click the large button labelled "START".',
+    html: W(510, 320, 260, 72, "START", { target: true, style: "font-size:22px;font-weight:600" })
+        + cap(520, 410, "A target this size should never be missed. If it is, something is wrong before the model.") },
+
+  { id: "medium", kind: "medium button",
+    prompt: 'Click the button labelled "SAVE".',
+    html: W(360, 340, 140, 40, "REVERT")
+        + W(560, 340, 140, 40, "SAVE", { target: true })
+        + W(760, 340, 140, 40, "DISCARD") },
+
+  { id: "small", kind: "small button",
+    prompt: 'Click the button labelled "Apply".',
+    html: W(500, 300, 80, 24, "Cancel")
+        + W(600, 300, 80, 24, "Apply", { target: true })
+        + W(700, 300, 80, 24, "Help") },
+
+  { id: "tiny-close", kind: "16px icon",
+    prompt: 'Click the small ✕ close icon in the top-right corner of the "Session details" panel.',
+    html: W(420, 220, 440, 240, "", { cls: "panel", name: "panel body" })
+        + `<div class="caption" style="left:434px;top:230px;font-size:15px;color:#101418">Session details</div>`
+        + W(806, 230, 16, 16, "▁", { cls: "icon", name: "minimise" })
+        + W(826, 230, 16, 16, "☐", { cls: "icon", name: "maximise" })
+        + W(846, 230, 16, 16, "✕", { cls: "icon", target: true, name: "close" }) },
+
+  { id: "checkbox", kind: "14px checkbox",
+    prompt: 'Click the checkbox next to "Enable telemetry" — the small square itself, not the words.',
+    html: W(470, 300, 14, 14, "", { cls: "box", name: "telemetry checkbox", target: true })
+        + W(496, 296, 220, 22, "Enable telemetry", { cls: "label", name: "telemetry label" })
+        + W(470, 340, 14, 14, "", { cls: "box", name: "crash checkbox" })
+        + W(496, 336, 220, 22, "Send crash reports", { cls: "label", name: "crash label" }) },
+
+  { id: "radio", kind: "13px radio in a list",
+    prompt: 'Click the radio button for the row labelled "Delta" — the circle, not the word.',
+    html: ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"].map((n, i) =>
+        W(500, 220 + i * 30, 13, 13, "", { cls: "dot", name: n + " radio", target: n === "Delta" })
+      + W(524, 216 + i * 30, 160, 21, n, { cls: "label", name: n + " label" })).join("") },
+
+  { id: "dense-list", kind: "22px row, dense",
+    prompt: 'Click the list row labelled "Item 09".',
+    html: W(430, 150, 420, 330, "", { cls: "panel", name: "list panel" })
+        + rows(431, 155, 418, 22, 22, Array.from({ length: 14 }, (_, i) => "Item " + String(i + 1).padStart(2, "0")), "Item 09") },
+
+  { id: "table", kind: "90x28 cell",
+    prompt: 'Click the table cell containing "R6C3".',
+    html: Array.from({ length: 8 }, (_, r) => Array.from({ length: 5 }, (_, c) => {
+        const t = `R${r + 1}C${c + 1}`;
+        return W(420 + c * 90, 180 + r * 28, 90, 28, t, { cls: "cell", target: t === "R6C3" });
+      }).join("")).join("") },
+
+  { id: "inline-link", kind: "inline text link",
+    prompt: 'Click the underlined blue link that reads "revocation notice" inside the paragraph.',
+    html: `<div class="prose" style="left:340px;top:250px;width:600px">
+             The account remains active until the end of the current period. Charges already
+             raised are not refunded. A <span class="lnk" data-name="privacy policy">privacy policy</span>
+             applies to data kept after closure, and the
+             <span class="lnk tgt" data-target="1" data-name="revocation notice">revocation notice</span>
+             sets out how to undo this within fourteen days. Support may ask you to confirm by
+             <span class="lnk" data-name="email">email</span> before anything is processed.
+           </div>` },
+
+  { id: "tabs", kind: "96x34 tab",
+    prompt: 'Click the tab labelled "Network".',
+    html: ["General", "Display", "Sound", "Network", "Privacy", "Storage", "About"]
+        .map((n, i) => W(280 + i * 100, 240, 96, 34, n, { cls: "tab", target: n === "Network" })).join("")
+        + W(280, 274, 696, 200, "", { cls: "panel", name: "tab body" }) },
+
+  { id: "slider", kind: "14px slider handle",
+    prompt: 'Click the dark slider handle on the "Volume" track.',
+    html: W(440, 330, 400, 6, "", { cls: "track", name: "volume track" })
+        + W(440, 300, 90, 20, "Volume", { cls: "label", name: "volume label" })
+        + W(688, 322, 14, 22, "", { cls: "handle", name: "volume handle", target: true })
+        + W(440, 400, 400, 6, "", { cls: "track", name: "balance track" })
+        + W(440, 370, 90, 20, "Balance", { cls: "label", name: "balance label" })
+        + W(560, 392, 14, 22, "", { cls: "handle", name: "balance handle" }) },
+
+  { id: "menu-open", kind: "120x34 button",
+    prompt: 'Click the button labelled "Options ▾".',
+    html: W(340, 200, 120, 34, "File ▾", { name: "File menu" })
+        + W(480, 200, 120, 34, "Options ▾", { target: true })
+        + W(620, 200, 120, 34, "Window ▾", { name: "Window menu" }) },
+
+  { id: "menu-item", kind: "26px menu row",
+    prompt: 'The Options menu is open. Click the menu item labelled "Preferences…".',
+    html: W(480, 200, 120, 34, "Options ▾", { name: "Options button", style: "background:#dde5ee" })
+        + W(480, 234, 200, 136, "", { cls: "panel", name: "menu panel", style: "box-shadow:0 4px 12px rgba(0,0,0,.18)" })
+        + rows(481, 238, 198, 26, 26, ["Undo", "Redo", "Preferences…", "Extensions", "Reset layout"], "Preferences…") },
+
+  { id: "corner-tl", kind: "28px corner",
+    prompt: 'Click the small square button marked "TL" hard against the top-left corner of the white board.',
+    html: W(0, 0, 28, 28, "TL", { target: true, style: "border-radius:0" })
+        + cap(40, 6, "The board's own corner — no margin, nothing to overshoot into.") },
+
+  { id: "corner-br", kind: "28px corner",
+    prompt: 'Click the small square button marked "BR" hard against the bottom-right corner of the white board.',
+    html: W(1252, 692, 28, 28, "BR", { target: true, style: "border-radius:0" }) },
+
+  { id: "adjacent", kind: "60x26, 6px apart",
+    prompt: 'Two identical small buttons sit side by side. Click the right-hand one, labelled "B".',
+    html: W(560, 340, 60, 26, "A")
+        + W(626, 340, 60, 26, "B", { target: true })
+        + cap(560, 380, "6px between them.") },
+
+  { id: "low-contrast", kind: "pale 90x26",
+    prompt: 'Click the faint grey button labelled "Ignore".',
+    html: W(500, 320, 90, 26, "Ignore", { cls: "pale", target: true })
+        + W(610, 320, 90, 26, "Retry") },
+
+  { id: "scrolled", kind: "22px row, off-screen",
+    prompt: 'Scroll the list panel down and click the row labelled "Row 34". You will have to scroll before it exists on screen.',
+    html: `<div class="scroller" data-name="scroll panel" style="left:440px;top:180px;width:400px;height:300px">
+             ${Array.from({ length: 60 }, (_, i) => {
+               const t = "Row " + String(i + 1).padStart(2, "0");
+               return `<div class="w row ${t === "Row 34" ? "tgt" : ""}" data-name="${t}" ${t === "Row 34" ? 'data-target="1"' : ""}
+                        style="position:relative;left:0;top:0;width:100%;height:24px">${t}</div>`;
+             }).join("")}
+           </div>`
+        + cap(440, 490, "The panel scrolls; the page does not.") }
+];
+
+const MAX_TRIES = 3;
+const board = document.getElementById("board");
+const runId = new Date().toISOString().replace(/[:.]/g, "-");
+
+let index = 0;
+let tries = 0;
+let shownAt = 0;
+const attempts = [];
+
+function post(path, body) {
+  // Best effort: the course is still usable with no host listening, it just stops
+  // writing a report.
+  return fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    .then(r => {
+      // The host refuses a second page while a run is going: say so loudly rather
+      // than let this tab look like it is being measured when it is not.
+      if (r && r.status === 409) {
+        document.getElementById("prompt").textContent = "Another tab is already running the course.";
+        document.getElementById("feedback").className = "miss";
+        document.getElementById("feedback").textContent =
+          "Nothing clicked here is being recorded. Close the other tab, restart the host, and reload this one.";
+        document.getElementById("board").innerHTML = "";
+      }
+      return r;
+    })
+    .catch(() => {});
+}
+
+function show(i) {
+  index = i;
+  tries = 0;
+  const stage = STAGES[i];
+  board.innerHTML = `<div id="mark"></div>` + stage.html;
+  document.getElementById("counter").textContent = `stage ${i + 1} of ${STAGES.length} — ${stage.kind}`;
+  document.getElementById("prompt").textContent = stage.prompt;
+  shownAt = performance.now();
+}
+
+function targetRect() {
+  const el = board.querySelector(".tgt");
+  if (!el) return null;
+  const b = el.getBoundingClientRect();
+  const board0 = board.getBoundingClientRect();
+  return { el, b, x: b.left - board0.left, y: b.top - board0.top, w: b.width, h: b.height };
+}
+
+function feedback(text, cls) {
+  const f = document.getElementById("feedback");
+  f.textContent = text;
+  f.className = cls;
+}
+
+const chrome = ev => ev.target instanceof Element && ev.target.closest("[data-chrome]");
+
+document.addEventListener("pointerdown", ev => {
+  if (chrome(ev)) return;
+  if (index >= STAGES.length) return;
+
+  const t = targetRect();
+  if (!t) return;
+
+  const cx = t.b.left + t.b.width / 2;
+  const cy = t.b.top + t.b.height / 2;
+  const dx = ev.clientX - cx;
+  const dy = ev.clientY - cy;
+  const hit = ev.clientX >= t.b.left && ev.clientX < t.b.right && ev.clientY >= t.b.top && ev.clientY < t.b.bottom;
+
+  // What the click actually reached, so an adjacency error reads as "hit Item 08"
+  // rather than as an anonymous miss.
+  const under = document.elementFromPoint(ev.clientX, ev.clientY);
+  const landedOn = hit ? STAGES[index].id : (under?.closest("[data-name]")?.dataset.name ?? (under === board ? "board background" : "page background"));
+
+  tries++;
+  const dpr = window.devicePixelRatio || 1;
+  const record = {
+    run: runId,
+    stage: STAGES[index].id,
+    kind: STAGES[index].kind,
+    prompt: STAGES[index].prompt,
+    attempt: tries,
+    hit,
+    targetW: Math.round(t.w), targetH: Math.round(t.h),
+    targetWPhysical: Math.round(t.w * dpr), targetHPhysical: Math.round(t.h * dpr),
+    dx: Math.round(dx * 10) / 10, dy: Math.round(dy * 10) / 10,
+    dxPhysical: Math.round(dx * dpr), dyPhysical: Math.round(dy * dpr),
+    distance: Math.round(Math.hypot(dx, dy) * 10) / 10,
+    outside: hit ? 0 : Math.round(Math.hypot(
+      Math.max(t.b.left - ev.clientX, 0, ev.clientX - (t.b.right - 1)),
+      Math.max(t.b.top - ev.clientY, 0, ev.clientY - (t.b.bottom - 1))) * dpr),
+    landedOn,
+    screenX: ev.screenX, screenY: ev.screenY,
+    devicePixelRatio: dpr,
+    secondsOnStage: Math.round((performance.now() - shownAt) / 100) / 10
+  };
+
+  attempts.push(record);
+  post("/api/click", record);
+
+  const m = document.getElementById("mark");
+  m.style.display = "block";
+  m.style.left = (ev.clientX - board.getBoundingClientRect().left) + "px";
+  m.style.top = (ev.clientY - board.getBoundingClientRect().top) + "px";
+  m.className = hit ? "hit" : "";
+
+  const offset = `${record.dxPhysical >= 0 ? "+" : ""}${record.dxPhysical},${record.dyPhysical >= 0 ? "+" : ""}${record.dyPhysical} px`;
+
+  if (hit) {
+    feedback(`HIT — ${offset} from the centre of "${STAGES[index].id}". Next stage.`, "hit");
+    setTimeout(() => (index + 1 < STAGES.length ? show(index + 1) : finish()), 500);
+    return;
+  }
+
+  if (tries >= MAX_TRIES) {
+    feedback(`MISS — landed on ${landedOn}, ${record.outside}px outside the target. Out of tries; moving on.`, "miss");
+    setTimeout(() => (index + 1 < STAGES.length ? show(index + 1) : finish()), 900);
+    return;
+  }
+
+  feedback(`MISS — landed on ${landedOn}, ${record.outside}px outside the target. ${MAX_TRIES - tries} tries left on this stage.`, "miss");
+}, true);
+
+// Nothing on the board should ever do anything but be measured.
+document.addEventListener("click", ev => { if (!chrome(ev)) ev.preventDefault(); }, true);
+document.addEventListener("contextmenu", ev => ev.preventDefault());
+
+function finish() {
+  index = STAGES.length;
+  const first = attempts.filter(a => a.attempt === 1);
+  const hits = first.filter(a => a.hit).length;
+  const eventual = STAGES.filter(s => attempts.some(a => a.stage === s.id && a.hit)).length;
+  const misses = first.filter(a => !a.hit);
+  const bias = misses.length
+    ? `${avg(misses.map(a => a.dxPhysical)).toFixed(1)},${avg(misses.map(a => a.dyPhysical)).toFixed(1)}`
+    : "n/a";
+
+  document.getElementById("course").hidden = true;
+  const done = document.getElementById("done");
+  done.hidden = false;
+  done.innerHTML = `<h2>Course complete — ${hits}/${STAGES.length} first-click hits, ${eventual}/${STAGES.length} eventually</h2>
+    <p>Mean miss offset ${bias} physical px. Full report written by the host.</p>
+    <table><tr><th>stage</th><th>size</th><th>tries</th><th>first offset</th><th>result</th><th>landed on</th></tr>
+    ${STAGES.map(s => {
+      const a = attempts.filter(x => x.stage === s.id);
+      const f = a[0];
+      const ok = a.some(x => x.hit);
+      return `<tr><td>${s.id}</td><td>${f ? f.targetW + "×" + f.targetH : "-"}</td><td>${a.length}</td>
+        <td>${f ? f.dxPhysical + "," + f.dyPhysical : "-"}</td>
+        <td>${!f ? "not reached" : f.hit ? "hit first try" : ok ? "hit on retry" : "failed"}</td>
+        <td>${f && !f.hit ? esc(f.landedOn) : ""}</td></tr>`;
+    }).join("")}</table>`;
+
+  post("/api/finish", { run: runId, attempts, stages: STAGES.map(s => ({ id: s.id, kind: s.kind, prompt: s.prompt })) });
+  document.getElementById("status").textContent = "finished";
+}
+
+const avg = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+post("/api/start", {
+  run: runId,
+  stages: STAGES.length,
+  devicePixelRatio: window.devicePixelRatio,
+  innerWidth: window.innerWidth,
+  innerHeight: window.innerHeight,
+  screenX: window.screenX,
+  screenY: window.screenY,
+  userAgent: navigator.userAgent
+});
+
+// Display scaling silently inflates every target: at 175%, the 13px radio is a 23px
+// button and the hard half of the course is not being tested at all.
+if ((window.devicePixelRatio || 1) > 1.25) {
+  document.getElementById("scalehint").textContent =
+    `Setup: this display is at ${Math.round(window.devicePixelRatio * 100)}% scale, so every target is that much bigger than it says. `
+    + `Press Ctrl+minus until the browser reads about ${Math.round(100 / window.devicePixelRatio)}% to run the course at true size.`;
+}
+
+document.getElementById("status").textContent = "run " + runId;
+show(new URLSearchParams(location.search).has("stage")
+  ? Math.max(0, Math.min(STAGES.length - 1, parseInt(new URLSearchParams(location.search).get("stage"), 10) - 1))
+  : 0);
+</script>
+</body>
+</html>

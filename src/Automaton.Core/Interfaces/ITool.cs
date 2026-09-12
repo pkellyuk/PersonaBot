@@ -319,10 +319,11 @@ public class QuestionRequest
     ///
     /// Without a bound the turn parks forever on an unanswered dialog, which is
     /// indistinguishable from a hang for anyone watching from another device.
-    /// Generous, because a real person may well be away from the screen - the
-    /// inbox escalation is what reaches them in the meantime.
+    /// The inbox escalation is what reaches a person who is away from the screen,
+    /// so the wait itself is kept short: an autonomous run that stalls for ten
+    /// minutes on a question nobody is there to read has stopped being autonomous.
     /// </summary>
-    public static readonly TimeSpan AnswerTimeout = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan AnswerTimeout = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// How long to wait before posting an inbox alert about a question nobody

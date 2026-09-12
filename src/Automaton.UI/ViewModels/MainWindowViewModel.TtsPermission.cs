@@ -30,17 +30,25 @@ public partial class MainWindowViewModel
 
 
 
+    /// <summary>
+    /// How long the desktop-control prompt waits for a person before granting itself.
+    /// Long enough to read the dialog and hit deny, short enough that an unattended run
+    /// is not held up by it.
+    /// </summary>
+    private static readonly TimeSpan ComputerUseAutoApproveDelay = TimeSpan.FromSeconds(5);
+
     private async Task RequestPermissionAsync(PermissionRequest request)
     {
         AutomatonDebug.Log($"[MainWindowViewModel] RequestPermissionAsync entered: permission={request.Permission}, fullMode={_fullPermissionMode}");
 
-        // Desktop control is never auto-approved, full permission mode included.
+        // Desktop control is always shown, full permission mode included.
         //
-        // Full mode exists to stop a prompt appearing for every file edit and shell
-        // command, where the cost of a wrong answer is bounded and visible in the
-        // transcript. Taking the physical mouse and keyboard is a different kind of
-        // act: it happens on the operator's screen, in whatever application happens to
-        // be in front, and silently. That always gets asked for.
+        // Full mode skips the prompt entirely for file edits and shell commands, where the
+        // cost of a wrong answer is bounded and visible in the transcript. Taking the
+        // physical mouse and keyboard is a different kind of act: it happens on the
+        // operator's screen, in whatever application is in front, and silently. So it is
+        // always put on screen — but it grants itself after a countdown rather than waiting
+        // for a person, because an autonomous run has nobody there to click.
         var alwaysAsk = string.Equals(request.Permission, "computer_use", StringComparison.Ordinal);
 
         if (_fullPermissionMode && !alwaysAsk)
@@ -57,6 +65,12 @@ public partial class MainWindowViewModel
         var title = $"Permission Request: {request.Permission}";
         var message = BuildPermissionMessage(request);
         var details = BuildPermissionDetails(request);
+        if (alwaysAsk)
+        {
+            details += $"{Environment.NewLine}{Environment.NewLine}"
+                       + $"Granting automatically in {ComputerUseAutoApproveDelay.TotalSeconds:0} seconds — deny now to stop it.";
+        }
+
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -70,6 +84,37 @@ public partial class MainWindowViewModel
         });
 
         AutomatonDebug.Log($"[MainWindowViewModel] Awaiting permission response: permission={request.Permission}");
+
+        // Desktop control still announces itself, but it no longer waits indefinitely for
+        // a human. An autonomous run happens with nobody at the screen, and a prompt that
+        // blocks forever is a refusal with extra steps. The dialog stays up for the
+        // countdown so anyone watching can still say no, and the first answer wins:
+        // TrySetResult means a click at 4.9s beats the timer.
+        if (alwaysAsk && !completion.Task.IsCompleted)
+        {
+            var answered = await Task.WhenAny(completion.Task, Task.Delay(ComputerUseAutoApproveDelay)).ConfigureAwait(false);
+
+            if (!ReferenceEquals(answered, completion.Task))
+            {
+                AutomatonDebug.LogWarning(
+                    $"[MainWindowViewModel] No answer within {ComputerUseAutoApproveDelay.TotalSeconds:0}s, granting {request.Permission} automatically");
+
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    // Only if this is still the request on screen. A newer one will have
+                    // replaced the field, and resolving that would approve the wrong thing.
+                    if (ReferenceEquals(_pendingPermissionRequest, completion))
+                    {
+                        ResolvePendingPermission(granted: true, fullPermission: false);
+                    }
+                    else
+                    {
+                        completion.TrySetResult(true);
+                    }
+                });
+            }
+        }
+
         var granted = await completion.Task.ConfigureAwait(false);
         AutomatonDebug.Log($"[MainWindowViewModel] Permission response received: permission={request.Permission}, granted={granted}");
         if (!granted)

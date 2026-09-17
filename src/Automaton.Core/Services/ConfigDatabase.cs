@@ -109,6 +109,7 @@ public sealed class ConfigDatabase : IDisposable
         EnsureInputHistorySchema(connection);
         EnsureConversationAttachmentColumn(connection);
         EnsureFullTranscriptSchema(connection);
+        EnsureGoalTrackingSchema(connection);
         DropLegacySearchTables(connection);
         AutomatonDebug.Log($"ConfigDatabase: Constructor exit - DatabasePath={DatabasePath}");
     }
@@ -761,6 +762,167 @@ public sealed class ConfigDatabase : IDisposable
     /// search.db. Nothing reads them any more; leaving them would keep every transcript stored
     /// twice and keep this file paying for index writes it no longer receives. Idempotent.
     /// </summary>
+    /// <summary>
+    /// Goal tracking (GOALSUPDATE.md §4): progress state below the goal, an append-only
+    /// journal, conversation links, bindings and cross-project grants. Extends the Goals
+    /// table in place; the legacy list columns stay as the migration source.
+    /// </summary>
+    private static void EnsureGoalTrackingSchema(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("ConfigDatabase.EnsureGoalTrackingSchema: Entry");
+        if (connection == null)
+        {
+            AutomatonDebug.LogWarning("ConfigDatabase.EnsureGoalTrackingSchema: Exit - no connection");
+            return;
+        }
+
+        var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var infoCommand = connection.CreateCommand())
+        {
+            infoCommand.CommandText = "PRAGMA table_info(Goals);";
+            using var reader = infoCommand.ExecuteReader();
+            while (reader.Read())
+            {
+                existingColumns.Add(reader.GetString(1));
+            }
+        }
+
+        if (existingColumns.Count == 0)
+        {
+            AutomatonDebug.LogWarning("ConfigDatabase.EnsureGoalTrackingSchema: Exit - Goals table does not exist");
+            return;
+        }
+
+        var columnsToAdd = new (string Name, string Definition)[]
+        {
+            ("Title", "TEXT"),
+            ("Priority", "INTEGER NOT NULL DEFAULT 0"),
+            ("Revision", "INTEGER NOT NULL DEFAULT 0"),
+            ("WorkRevision", "INTEGER NOT NULL DEFAULT 0"),
+            ("NextTaskNumber", "INTEGER NOT NULL DEFAULT 1"),
+            ("NextCriterionNumber", "INTEGER NOT NULL DEFAULT 1"),
+            ("MigrationVersion", "INTEGER NOT NULL DEFAULT 0"),
+            ("CompletedAt", "TEXT"),
+            ("PendingScopeChange", "TEXT"),
+            ("ReviewSummary", "TEXT"),
+            ("ReviewRequestedAt", "TEXT")
+        };
+
+        var added = 0;
+        foreach (var (name, definition) in columnsToAdd)
+        {
+            if (existingColumns.Contains(name))
+            {
+                continue;
+            }
+
+            using var alterCommand = connection.CreateCommand();
+            alterCommand.CommandText = $"ALTER TABLE Goals ADD COLUMN {name} {definition};";
+            alterCommand.ExecuteNonQuery();
+            added++;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+            CREATE TABLE IF NOT EXISTS GoalTasks (
+                Id TEXT PRIMARY KEY,
+                GoalId TEXT NOT NULL REFERENCES Goals(Id) ON DELETE CASCADE,
+                Ordinal INTEGER NOT NULL,
+                ShortId TEXT NOT NULL,
+                Description TEXT NOT NULL,
+                Status TEXT NOT NULL,
+                Note TEXT,
+                BlockedReason TEXT,
+                DependsOn TEXT,
+                Evidence TEXT,
+                EvidenceBy TEXT,
+                NeedsReview INTEGER NOT NULL DEFAULT 0,
+                ClaimedBy TEXT,
+                ClaimKind TEXT,
+                ClaimedAt TEXT,
+                ClaimTouchedAt TEXT,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL,
+                CompletedAt TEXT,
+                UNIQUE(GoalId, ShortId)
+            );
+            CREATE INDEX IF NOT EXISTS idx_goaltasks_goal ON GoalTasks(GoalId, Ordinal);
+            CREATE INDEX IF NOT EXISTS idx_goaltasks_claim ON GoalTasks(ClaimedBy);
+
+            CREATE TABLE IF NOT EXISTS GoalCriteria (
+                Id TEXT PRIMARY KEY,
+                GoalId TEXT NOT NULL REFERENCES Goals(Id) ON DELETE CASCADE,
+                Ordinal INTEGER NOT NULL,
+                ShortId TEXT NOT NULL,
+                Description TEXT NOT NULL,
+                CheckCommand TEXT,
+                Status TEXT NOT NULL,
+                RequiredProof TEXT NOT NULL,
+                MetBy TEXT,
+                Evidence TEXT,
+                CheckedAt TEXT,
+                CheckedWorkRevision INTEGER,
+                LastCheckRunId TEXT,
+                Author TEXT NOT NULL,
+                UNIQUE(GoalId, ShortId)
+            );
+            CREATE INDEX IF NOT EXISTS idx_goalcriteria_goal ON GoalCriteria(GoalId, Ordinal);
+
+            CREATE TABLE IF NOT EXISTS GoalCheckRuns (
+                Id TEXT PRIMARY KEY,
+                GoalId TEXT NOT NULL REFERENCES Goals(Id) ON DELETE CASCADE,
+                CriterionId TEXT NOT NULL,
+                WorkRevision INTEGER NOT NULL,
+                Command TEXT NOT NULL,
+                WorkingFolder TEXT NOT NULL,
+                StartedAt TEXT NOT NULL,
+                FinishedAt TEXT,
+                ExitCode INTEGER,
+                Result TEXT NOT NULL,
+                EvidenceTail TEXT,
+                StartedBy TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_goalcheckruns_goal ON GoalCheckRuns(GoalId, StartedAt);
+
+            CREATE TABLE IF NOT EXISTS GoalJournal (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                GoalId TEXT NOT NULL REFERENCES Goals(Id) ON DELETE CASCADE,
+                TaskId TEXT,
+                Kind TEXT NOT NULL,
+                Content TEXT NOT NULL,
+                StateId TEXT,
+                Author TEXT NOT NULL,
+                CreatedAt TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_goaljournal_goal ON GoalJournal(GoalId, Id);
+
+            CREATE TABLE IF NOT EXISTS GoalConversations (
+                GoalId TEXT NOT NULL REFERENCES Goals(Id) ON DELETE CASCADE,
+                StateId TEXT NOT NULL,
+                FirstAt TEXT NOT NULL,
+                LastAt TEXT NOT NULL,
+                PRIMARY KEY (GoalId, StateId)
+            );
+            CREATE INDEX IF NOT EXISTS idx_goalconversations_state ON GoalConversations(StateId);
+
+            CREATE TABLE IF NOT EXISTS GoalBindings (
+                StateId TEXT PRIMARY KEY,
+                GoalId TEXT NOT NULL REFERENCES Goals(Id) ON DELETE CASCADE,
+                BoundAt TEXT NOT NULL,
+                BoundBy TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS GoalProjectGrants (
+                StateId TEXT NOT NULL,
+                ProjectId TEXT NOT NULL,
+                GrantedAt TEXT NOT NULL,
+                PRIMARY KEY (StateId, ProjectId)
+            );";
+        command.ExecuteNonQuery();
+
+        AutomatonDebug.Log($"ConfigDatabase.EnsureGoalTrackingSchema: Exit - added {added} Goals column(s)");
+    }
+
     /// <summary>
     /// The full-transcript tables: every message a conversation has ever held, and every
     /// summary compaction has written for it.

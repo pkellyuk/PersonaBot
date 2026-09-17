@@ -3137,6 +3137,66 @@ public sealed class RemoteSessionService
         }
     }
 
+    // ── Goals from a remote device ────────────────────────────────────────
+    //
+    // A remote device is a person using another head, so these act as the human. They used to
+    // write the Goals table directly, which bypassed the completion gate and - once tasks and
+    // criteria hang off a goal by foreign key - would have deleted them on every snapshot.
+    // They now go through GoalTrackingService like every other caller (GOALSUPDATE.md §5).
+
+    private static List<Goals.LegacyMilestone> ToLegacyMilestones(List<GoalMilestoneBody>? milestones)
+    {
+        return (milestones ?? new List<GoalMilestoneBody>())
+            .Where(milestone => milestone != null)
+            .Select(milestone => new Goals.LegacyMilestone
+            {
+                Id = milestone.Id,
+                Description = milestone.Description,
+                Criteria = milestone.Criteria,
+                DependsOn = milestone.DependsOn
+            })
+            .ToList();
+    }
+
+    private static List<Automaton.Core.Models.Goals.GoalCriterionDraft> ToCriterionDrafts(List<string>? criteria)
+    {
+        return (criteria ?? new List<string>())
+            .Where(text => !string.IsNullOrWhiteSpace(text))
+            .Select(text => new Automaton.Core.Models.Goals.GoalCriterionDraft { Description = text })
+            .ToList();
+    }
+
+    /// <summary>
+    /// Runs one remote goal change. A rule refusal, a conflict or an unknown goal is logged
+    /// and sent back to the device that asked, never thrown into the message pump.
+    /// </summary>
+    private void RunRemoteGoalChange(ConnectionEnvelope envelope, string operation, string projectId, string? goalId, Action<Goals.GoalTrackingService, Goals.GoalCaller> change)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            AutomatonDebug.LogWarning($"[RemoteSessionService] {operation}: Exit - no projectId");
+            return;
+        }
+
+        try
+        {
+            var service = new Goals.GoalTrackingService();
+            change(service, Goals.GoalCaller.ForHuman(projectId));
+            AutomatonDebug.Log($"[RemoteSessionService] {operation}: Exit - applied, projectId={projectId}, goalId={goalId ?? "-"}");
+            SystemEvents.RaiseProjectTreeChanged();
+        }
+        catch (Exception ex) when (ex is Goals.GoalRuleException || ex is Goals.GoalConflictException || ex is Goals.GoalNotFoundException)
+        {
+            AutomatonDebug.LogWarning($"[RemoteSessionService] {operation}: Exit - refused for projectId={projectId}, goalId={goalId ?? "-"}: {ex.Message}");
+            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                ConnectionMessageTypes.Error,
+                _deviceIdentityService.LoadOrCreate().DeviceId,
+                new ErrorBody { Message = ex.Message },
+                targetDeviceId: envelope.SourceDeviceId,
+                replyTo: envelope.Id));
+        }
+    }
+
     private void HandleGoalAdd(ConnectionEnvelope envelope)
     {
         var body = ConnectionMessageSerializer.DeserializeBody<GoalAddBody>(envelope);
@@ -3145,25 +3205,22 @@ public sealed class RemoteSessionService
             return;
         }
 
-        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalAdd: projectId={body.ProjectId}, description={body.Description}");
-        var db = ConfigDatabase.Instance;
-        var now = DateTime.UtcNow.ToString("O");
-        var milestonesJson = System.Text.Json.JsonSerializer.Serialize(body.Milestones);
-        db.Execute(@"
-            INSERT INTO Goals (Id, ProjectId, Description, WorkingFolder, DownloadedDocs, SuccessCriteria, Milestones, Plan, Status, CreatedAt, UpdatedAt)
-            VALUES (@Id, @ProjectId, @Description, @WorkingFolder, @DownloadedDocs, @SuccessCriteria, @Milestones, @Plan, @Status, @CreatedAt, @UpdatedAt)",
-            new SqliteParameter("@Id", body.GoalId),
-            new SqliteParameter("@ProjectId", body.ProjectId),
-            new SqliteParameter("@Description", body.Description),
-            new SqliteParameter("@WorkingFolder", body.WorkingFolder ?? (object)DBNull.Value),
-            new SqliteParameter("@DownloadedDocs", System.Text.Json.JsonSerializer.Serialize(body.DownloadedDocs ?? new List<GoalDownloadedDocBody>())),
-            new SqliteParameter("@SuccessCriteria", System.Text.Json.JsonSerializer.Serialize(body.SuccessCriteria)),
-            new SqliteParameter("@Milestones", milestonesJson),
-            new SqliteParameter("@Plan", System.Text.Json.JsonSerializer.Serialize(body.Plan)),
-            new SqliteParameter("@Status", 0), // Active
-            new SqliteParameter("@CreatedAt", now),
-            new SqliteParameter("@UpdatedAt", now));
-        SystemEvents.RaiseProjectTreeChanged();
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalAdd: Entry - projectId={body.ProjectId}, description={body.Description}");
+        RunRemoteGoalChange(envelope, "HandleGoalAdd", body.ProjectId, body.GoalId, (service, caller) =>
+        {
+            service.CreateGoal(caller, new Automaton.Core.Models.Goals.GoalDraft
+            {
+                Id = body.GoalId,
+                Description = body.Description,
+                WorkingFolder = body.WorkingFolder ?? string.Empty,
+                DownloadedDocsJson = System.Text.Json.JsonSerializer.Serialize(body.DownloadedDocs ?? new List<GoalDownloadedDocBody>()),
+
+                // New goals from a remote device have always landed in the backlog (status 0).
+                Status = GoalStatus.Backlog,
+                Tasks = Goals.GoalTrackingService.ToTaskDrafts(ToLegacyMilestones(body.Milestones), body.Plan),
+                Criteria = ToCriterionDrafts(body.SuccessCriteria)
+            });
+        });
     }
 
     private void HandleGoalUpdate(ConnectionEnvelope envelope)
@@ -3174,58 +3231,66 @@ public sealed class RemoteSessionService
             return;
         }
 
-        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalUpdate: projectId={body.ProjectId}, goalId={body.GoalId}");
-        var db = ConfigDatabase.Instance;
-        var now = DateTime.UtcNow.ToString("O");
-
-        // First get existing goal to merge changes
-        var existing = db.Query("SELECT * FROM Goals WHERE Id = @Id AND ProjectId = @ProjectId",
-            new SqliteParameter("@Id", body.GoalId),
-            new SqliteParameter("@ProjectId", body.ProjectId)).FirstOrDefault();
-
-        if (existing == null)
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalUpdate: Entry - projectId={body.ProjectId}, goalId={body.GoalId}");
+        RunRemoteGoalChange(envelope, "HandleGoalUpdate", body.ProjectId, body.GoalId, (service, caller) =>
         {
-            return;
+            ApplyRemoteGoalFields(service, caller, body.GoalId, body.Description, body.WorkingFolder, body.DownloadedDocs, body.Milestones, body.Plan, body.SuccessCriteria);
+
+            if (string.IsNullOrEmpty(body.Status) || !Enum.TryParse<GoalStatus>(body.Status, true, out var parsedStatus))
+            {
+                return;
+            }
+
+            if (parsedStatus == GoalStatus.AwaitingReview)
+            {
+                return;
+            }
+
+            // Completed goes through the gate; a refusal is reported back to the device.
+            service.SetGoalStatus(caller, body.GoalId, parsedStatus);
+        });
+    }
+
+    /// <summary>
+    /// The remote protocol describes a goal as lists of strings. Steps and criteria whose text
+    /// is unchanged keep their task or criterion, with its status; the rest are added or removed.
+    /// </summary>
+    private static void ApplyRemoteGoalFields(
+        Goals.GoalTrackingService service,
+        Goals.GoalCaller caller,
+        string goalId,
+        string? description,
+        string? workingFolder,
+        List<GoalDownloadedDocBody>? downloadedDocs,
+        List<GoalMilestoneBody>? milestones,
+        List<string>? plan,
+        List<string>? successCriteria)
+    {
+        service.UpdateGoalFields(caller, goalId, new Automaton.Core.Models.Goals.GoalFieldChanges
+        {
+            Description = description,
+            WorkingFolder = workingFolder,
+            DownloadedDocsJson = downloadedDocs == null ? null : System.Text.Json.JsonSerializer.Serialize(downloadedDocs)
+        });
+
+        if (milestones != null || plan != null)
+        {
+            var current = service.GetGoal(caller, goalId);
+            var wanted = Goals.GoalTrackingService.ToTaskDrafts(ToLegacyMilestones(milestones), plan ?? current.Tasks.Select(task => task.Description)).Select(draft => draft.Description).ToList();
+
+            // A device that sends only milestones is adding to the plan, not replacing it.
+            if (plan == null)
+            {
+                wanted = current.Tasks.Select(task => task.Description).Concat(wanted.Where(text => current.Tasks.All(task => task.Description != text))).ToList();
+            }
+
+            service.MergeTaskDescriptions(caller, goalId, wanted);
         }
 
-        var description = body.Description ?? existing["Description"] as string ?? string.Empty;
-        var workingFolder = body.WorkingFolder ?? existing["WorkingFolder"] as string;
-        var successCriteria = body.SuccessCriteria ?? System.Text.Json.JsonSerializer.Deserialize<List<string>>(existing["SuccessCriteria"] as string ?? "[]") ?? new();
-        var milestones = body.Milestones ?? System.Text.Json.JsonSerializer.Deserialize<List<GoalMilestoneBody>>(existing["Milestones"] as string ?? "[]") ?? new();
-        var plan = body.Plan ?? System.Text.Json.JsonSerializer.Deserialize<List<string>>(existing["Plan"] as string ?? "[]") ?? new();
-        var downloadedDocs = body.DownloadedDocs ?? System.Text.Json.JsonSerializer.Deserialize<List<GoalDownloadedDocBody>>(existing["DownloadedDocs"] as string ?? "[]") ?? new();
-        int status;
-        if (!string.IsNullOrEmpty(body.Status) && Enum.TryParse<GoalStatus>(body.Status, true, out var parsedStatus))
+        if (successCriteria != null)
         {
-            status = (int)parsedStatus;
+            service.ReplaceCriteriaByDescription(caller, goalId, successCriteria);
         }
-        else
-        {
-            status = Convert.ToInt32(existing["Status"] ?? 0);
-        }
-
-        db.Execute(@"
-            UPDATE Goals SET
-                Description = @Description,
-                WorkingFolder = @WorkingFolder,
-                SuccessCriteria = @SuccessCriteria,
-                Milestones = @Milestones,
-                Plan = @Plan,
-                DownloadedDocs = @DownloadedDocs,
-                Status = @Status,
-                UpdatedAt = @UpdatedAt
-            WHERE Id = @Id AND ProjectId = @ProjectId",
-            new SqliteParameter("@Description", description),
-            new SqliteParameter("@WorkingFolder", workingFolder ?? (object)DBNull.Value),
-            new SqliteParameter("@SuccessCriteria", System.Text.Json.JsonSerializer.Serialize(successCriteria)),
-            new SqliteParameter("@Milestones", System.Text.Json.JsonSerializer.Serialize(milestones)),
-            new SqliteParameter("@Plan", System.Text.Json.JsonSerializer.Serialize(plan)),
-            new SqliteParameter("@DownloadedDocs", System.Text.Json.JsonSerializer.Serialize(downloadedDocs)),
-            new SqliteParameter("@Status", status),
-            new SqliteParameter("@UpdatedAt", now),
-            new SqliteParameter("@Id", body.GoalId),
-            new SqliteParameter("@ProjectId", body.ProjectId));
-        SystemEvents.RaiseProjectTreeChanged();
     }
 
     private void HandleGoalDelete(ConnectionEnvelope envelope)
@@ -3236,12 +3301,8 @@ public sealed class RemoteSessionService
             return;
         }
 
-        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalDelete: projectId={body.ProjectId}, goalId={body.GoalId}");
-        var db = ConfigDatabase.Instance;
-        db.Execute("DELETE FROM Goals WHERE Id = @Id AND ProjectId = @ProjectId",
-            new SqliteParameter("@Id", body.GoalId),
-            new SqliteParameter("@ProjectId", body.ProjectId));
-        SystemEvents.RaiseProjectTreeChanged();
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalDelete: Entry - projectId={body.ProjectId}, goalId={body.GoalId}");
+        RunRemoteGoalChange(envelope, "HandleGoalDelete", body.ProjectId, body.GoalId, (service, caller) => service.DeleteGoal(caller, body.GoalId));
     }
 
     private void HandleGoalMove(ConnectionEnvelope envelope)
@@ -3252,22 +3313,15 @@ public sealed class RemoteSessionService
             return;
         }
 
-        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalMove: projectId={body.ProjectId}, goalId={body.GoalId}, newStatus={body.NewStatus}");
-        var db = ConfigDatabase.Instance;
-        var now = DateTime.UtcNow.ToString("O");
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalMove: Entry - projectId={body.ProjectId}, goalId={body.GoalId}, newStatus={body.NewStatus}");
 
-        if (!Enum.TryParse<GoalStatus>(body.NewStatus, true, out var newStatus))
+        if (!Enum.TryParse<GoalStatus>(body.NewStatus, true, out var newStatus) || newStatus == GoalStatus.AwaitingReview)
         {
-            AutomatonDebug.Log($"[RemoteSessionService] HandleGoalMove: invalid status '{body.NewStatus}', expected one of: Backlog, Active, Completed, Blocked, Cancelled");
+            AutomatonDebug.LogWarning($"[RemoteSessionService] HandleGoalMove: Exit - invalid status '{body.NewStatus}', expected one of: Backlog, Active, Completed, Blocked, Cancelled");
             return;
         }
 
-        db.Execute("UPDATE Goals SET Status = @Status, UpdatedAt = @UpdatedAt WHERE Id = @Id AND ProjectId = @ProjectId",
-            new SqliteParameter("@Status", (int)newStatus),
-            new SqliteParameter("@UpdatedAt", now),
-            new SqliteParameter("@Id", body.GoalId),
-            new SqliteParameter("@ProjectId", body.ProjectId));
-        SystemEvents.RaiseProjectTreeChanged();
+        RunRemoteGoalChange(envelope, "HandleGoalMove", body.ProjectId, body.GoalId, (service, caller) => service.SetGoalStatus(caller, body.GoalId, newStatus));
     }
 
     private void HandleGetTree(ConnectionEnvelope envelope)
@@ -3429,38 +3483,70 @@ public sealed class RemoteSessionService
             return;
         }
 
-        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalSnapshot: projectId={body.ProjectId}, goalCount={body.Goals?.Count}");
-        // GoalSnapshot is used for full sync - apply all goals for the project
-        var db = ConfigDatabase.Instance;
-        var now = DateTime.UtcNow.ToString("O");
+        AutomatonDebug.Log($"[RemoteSessionService] HandleGoalSnapshot: Entry - projectId={body.ProjectId}, goalCount={body.Goals?.Count}");
 
-        // Delete existing goals for this project
-        db.Execute("DELETE FROM Goals WHERE ProjectId = @ProjectId",
-            new SqliteParameter("@ProjectId", body.ProjectId));
-
-        if (body.Goals != null)
+        // A snapshot is a full sync of one project from another device. It used to delete every
+        // goal and insert the snapshot's, which would now take every task, criterion and journal
+        // with it. It is applied goal by goal instead: new ones are created, known ones updated
+        // in place, and only goals the snapshot no longer contains are deleted.
+        RunRemoteGoalChange(envelope, "HandleGoalSnapshot", body.ProjectId, null, (service, caller) =>
         {
-            foreach (var goal in body.Goals)
-            {
-                var status = int.TryParse(goal.Status, out var s) ? s : 0;
-                db.Execute(@"
-                    INSERT INTO Goals (Id, ProjectId, Description, WorkingFolder, DownloadedDocs, SuccessCriteria, Milestones, Plan, Status, CreatedAt, UpdatedAt)
-                    VALUES (@Id, @ProjectId, @Description, @WorkingFolder, @DownloadedDocs, @SuccessCriteria, @Milestones, @Plan, @Status, @CreatedAt, @UpdatedAt)",
-                    new SqliteParameter("@Id", goal.Id),
-                    new SqliteParameter("@ProjectId", goal.ProjectId),
-                    new SqliteParameter("@Description", goal.Description),
-                    new SqliteParameter("@WorkingFolder", goal.WorkingFolder ?? (object)DBNull.Value),
-                    new SqliteParameter("@DownloadedDocs", System.Text.Json.JsonSerializer.Serialize(goal.DownloadedDocs ?? new List<GoalDownloadedDocBody>())),
-                    new SqliteParameter("@SuccessCriteria", System.Text.Json.JsonSerializer.Serialize(goal.SuccessCriteria)),
-                    new SqliteParameter("@Milestones", System.Text.Json.JsonSerializer.Serialize(goal.Milestones)),
-                    new SqliteParameter("@Plan", System.Text.Json.JsonSerializer.Serialize(goal.Plan)),
-                    new SqliteParameter("@Status", status),
-                    new SqliteParameter("@CreatedAt", goal.CreatedAt ?? now),
-                    new SqliteParameter("@UpdatedAt", goal.UpdatedAt ?? now));
-            }
-        }
+            var incoming = (body.Goals ?? new List<ProjectGoalBody>()).Where(goal => goal != null && !string.IsNullOrWhiteSpace(goal.Id)).ToList();
+            var existing = service.ListGoals(caller).ToDictionary(header => header.Goal.Id, header => header.Goal, StringComparer.OrdinalIgnoreCase);
+            var created = 0;
+            var updated = 0;
+            var deleted = 0;
+            var refused = new List<string>();
 
-        SystemEvents.RaiseProjectTreeChanged();
+            foreach (var goal in incoming)
+            {
+                var status = int.TryParse(goal.Status, out var parsed) && Enum.IsDefined(typeof(GoalStatus), parsed) ? (GoalStatus)parsed : GoalStatus.Backlog;
+
+                try
+                {
+                    if (!existing.ContainsKey(goal.Id))
+                    {
+                        service.CreateGoal(caller, new Automaton.Core.Models.Goals.GoalDraft
+                        {
+                            Id = goal.Id,
+                            Description = goal.Description,
+                            WorkingFolder = goal.WorkingFolder ?? string.Empty,
+                            DownloadedDocsJson = System.Text.Json.JsonSerializer.Serialize(goal.DownloadedDocs ?? new List<GoalDownloadedDocBody>()),
+                            Status = status == GoalStatus.Completed || status == GoalStatus.AwaitingReview ? GoalStatus.Active : status,
+                            Tasks = Goals.GoalTrackingService.ToTaskDrafts(ToLegacyMilestones(goal.Milestones), goal.Plan),
+                            Criteria = ToCriterionDrafts(goal.SuccessCriteria)
+                        });
+                        created++;
+                    }
+                    else
+                    {
+                        ApplyRemoteGoalFields(service, caller, goal.Id, goal.Description, goal.WorkingFolder, goal.DownloadedDocs, goal.Milestones, goal.Plan, goal.SuccessCriteria);
+                        updated++;
+                    }
+
+                    if (status == GoalStatus.AwaitingReview)
+                    {
+                        continue;
+                    }
+
+                    // The sending device is where the goal was completed; this one mirrors it.
+                    service.SetGoalStatus(caller, goal.Id, status, "synced from another device", overrideGate: status == GoalStatus.Completed);
+                }
+                catch (Exception ex) when (ex is Goals.GoalRuleException || ex is Goals.GoalConflictException)
+                {
+                    refused.Add($"{goal.Id}: {ex.Message}");
+                }
+            }
+
+            var incomingIds = new HashSet<string>(incoming.Select(goal => goal.Id), StringComparer.OrdinalIgnoreCase);
+            foreach (var goalId in existing.Keys.Where(id => !incomingIds.Contains(id)).ToList())
+            {
+                service.DeleteGoal(caller, goalId);
+                deleted++;
+            }
+
+            AutomatonDebug.Log($"[RemoteSessionService] HandleGoalSnapshot: created={created}, updated={updated}, deleted={deleted}, refused={refused.Count}{(refused.Count == 0 ? string.Empty : " - " + string.Join(" | ", refused))}");
+        });
     }
 
     private RemoteDeviceSession EnsureSession(string remoteDeviceId)

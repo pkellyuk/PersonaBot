@@ -9,7 +9,13 @@ public enum GoalStatus
     Active = 1,
     Completed = 2,
     Blocked = 3,
-    Cancelled = 4
+    Cancelled = 4,
+
+    /// <summary>
+    /// The model has finished and the goal waits for the human's one review. Appended so
+    /// the integers already stored keep their meaning. Not terminal: a review can send it back.
+    /// </summary>
+    AwaitingReview = 5
 }
 
 public sealed class SessionOpenBody

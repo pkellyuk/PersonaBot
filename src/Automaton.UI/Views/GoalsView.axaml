@@ -11,7 +11,7 @@
              x:Name="GoalsRoot"
              xmlns:converters="using:Automaton.UI.Converters">
 
-    <Grid RowDefinitions="Auto,*">
+    <Grid RowDefinitions="Auto,Auto,Auto,*">
         <!-- Header -->
         <Border Grid.Row="0"
                 Background="{StaticResource BgSecondaryBrush}"
@@ -71,8 +71,113 @@
             </Grid>
         </Border>
 
+        <!-- Error banner: a refused save or a conflict must be seen, not swallowed -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding HasError, FallbackValue=False}"
+                Background="{StaticResource ErrorBrush}"
+                Padding="20,8">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding ErrorMessage}"
+                           FontSize="13"
+                           Foreground="White"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"/>
+                <Button Grid.Column="1"
+                        Content="Dismiss"
+                        Command="{Binding DismissErrorCommand}"
+                        Background="Transparent"
+                        Foreground="White"
+                        Padding="10,4"
+                        Margin="12,0,0,0"/>
+            </Grid>
+        </Border>
+
+        <!-- Attention strip: goals waiting for the one review, and proposed changes to your criteria -->
+        <Border Grid.Row="2"
+                IsVisible="{Binding HasAttentionItems, FallbackValue=False}"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,10">
+            <StackPanel Spacing="8">
+                <StackPanel Spacing="6"
+                            IsVisible="{Binding ReviewGoals.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                    <TextBlock Text="Ready for your review"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                    <ItemsControl ItemsSource="{Binding ReviewGoals}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Command="{Binding $parent[UserControl].DataContext.OpenReviewCommand}"
+                                        CommandParameter="{Binding}"
+                                        Background="{StaticResource AccentPrimaryBrush}"
+                                        Padding="12,6"
+                                        CornerRadius="6"
+                                        Margin="0,0,8,6"
+                                        MaxWidth="420">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="Review"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="White"/>
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontSize="12"
+                                                   Foreground="White"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+                <StackPanel Spacing="6"
+                            IsVisible="{Binding ScopeGoals.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                    <TextBlock Text="Changes proposed to your criteria"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                    <ItemsControl ItemsSource="{Binding ScopeGoals}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Command="{Binding $parent[UserControl].DataContext.OpenScopeCommand}"
+                                        CommandParameter="{Binding}"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Padding="12,6"
+                                        CornerRadius="6"
+                                        Margin="0,0,8,6"
+                                        MaxWidth="420">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="Decide"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
         <!-- Kanban Board -->
-        <ScrollViewer Grid.Row="1"
+        <ScrollViewer Grid.Row="3"
                       HorizontalScrollBarVisibility="Auto"
                       VerticalScrollBarVisibility="Disabled"
                       Background="{StaticResource BgPrimaryBrush}">
@@ -176,6 +281,11 @@
                                                            TextWrapping="NoWrap"
                                                            TextTrimming="CharacterEllipsis"
                                                            Height="16"/>
+                                                <!-- Progress, from the goal's tasks and criteria -->
+                                                <TextBlock Text="{Binding ProgressText}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextHighlightBrush}"
+                                                           TextTrimming="CharacterEllipsis"/>
                                                 <!-- Metadata Row -->
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <!-- Success Criteria Count -->
@@ -325,6 +435,11 @@
                                                            TextWrapping="NoWrap"
                                                            TextTrimming="CharacterEllipsis"
                                                            Height="16"/>
+                                                <!-- Progress, from the goal's tasks and criteria -->
+                                                <TextBlock Text="{Binding ProgressText}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextHighlightBrush}"
+                                                           TextTrimming="CharacterEllipsis"/>
                                                 <!-- Metadata Row -->
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <!-- Success Criteria Count -->
@@ -482,6 +597,11 @@
                                                            Foreground="{StaticResource TextTertiaryBrush}"
                                                            TextWrapping="NoWrap"
                                                            Height="16"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <!-- Progress, from the goal's tasks and criteria -->
+                                                <TextBlock Text="{Binding ProgressText}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextHighlightBrush}"
                                                            TextTrimming="CharacterEllipsis"/>
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <StackPanel Orientation="Horizontal" Spacing="4"
@@ -643,6 +763,11 @@
                                                            Foreground="{StaticResource TextTertiaryBrush}"
                                                            TextWrapping="NoWrap"
                                                            TextTrimming="CharacterEllipsis"/>
+                                                <!-- Progress, from the goal's tasks and criteria -->
+                                                <TextBlock Text="{Binding ProgressText}"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextHighlightBrush}"
+                                                           TextTrimming="CharacterEllipsis"/>
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <StackPanel Orientation="Horizontal" Spacing="4"
                                                                 IsVisible="{Binding SuccessCriteria.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
@@ -693,7 +818,7 @@
         </ScrollViewer>
         
         <!-- Dialog Overlay Background (shown when any dialog is open) -->
-        <Border Grid.Row="0" Grid.RowSpan="2"
+        <Border Grid.Row="0" Grid.RowSpan="4"
                 IsVisible="{Binding ShowGoalEditor, FallbackValue=False}"
                 Background="#80000000">
             <Border IsVisible="{Binding ShowGoalEditor}"
@@ -704,7 +829,7 @@
         </Border>
         
         <!-- Delete Confirmation Dialog Overlay -->
-        <Border Grid.Row="0" Grid.RowSpan="2"
+        <Border Grid.Row="0" Grid.RowSpan="4"
                 IsVisible="{Binding ShowDeleteConfirm, FallbackValue=False}"
                 Background="#80000000">
             <Border IsVisible="{Binding ShowDeleteConfirm}"
@@ -752,6 +877,296 @@
                 </Border>
             </Border>
         </Border>
+
+        <!-- Completion gate: what is outstanding, and the human's override -->
+        <Border Grid.Row="0" Grid.RowSpan="4"
+                IsVisible="{Binding ShowGateDialog, FallbackValue=False}"
+                Background="#80000000">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="420"
+                    MaxWidth="640">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <StackPanel Spacing="14">
+                        <TextBlock Text="This goal is not finished"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <TextBlock Text="{Binding GateGoal.Description}"
+                                   FontSize="13"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   MaxLines="3"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="Outstanding:"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                        <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding GateOutstanding}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}"
+                                                   FontSize="13"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock Text="Marking it complete anyway is recorded in the goal's journal with this list."
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <Button Grid.Column="0"
+                                    Content="Leave it open"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    Padding="16,10"
+                                    CornerRadius="6"
+                                    Command="{Binding CancelGateCommand}"/>
+                            <Button Grid.Column="1"
+                                    Content="Mark complete anyway"
+                                    Background="{StaticResource ErrorBrush}"
+                                    Foreground="White"
+                                    Padding="16,10"
+                                    CornerRadius="6"
+                                    Margin="10,0,0,0"
+                                    Command="{Binding CompleteAnywayCommand}"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Border>
+
+        <!-- The one review: accept the whole goal, or send it back with a comment -->
+        <Border Grid.Row="0" Grid.RowSpan="4"
+                IsVisible="{Binding ShowReviewSheet, FallbackValue=False}"
+                Background="#80000000">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="520"
+                    MaxWidth="820"
+                    Margin="0,30">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <Grid RowDefinitions="Auto,*,Auto">
+                        <StackPanel Grid.Row="0" Spacing="6" Margin="0,0,0,12">
+                            <TextBlock Text="Review goal"
+                                       FontSize="18"
+                                       FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding ReviewingGoal.Description}"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       MaxLines="3"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <ScrollViewer Grid.Row="1" MaxHeight="440" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="14">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="What was done"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <TextBlock Text="{Binding ReviewingGoal.ReviewSummary, TargetNullValue='(no summary was given)'}"
+                                               FontSize="13"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Criteria"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <ItemsControl ItemsSource="{Binding ReviewingGoal.Criteria}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{StaticResource BgSecondaryBrush}"
+                                                        CornerRadius="4"
+                                                        Padding="10"
+                                                        Margin="0,3">
+                                                    <StackPanel Spacing="3">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <TextBlock Text="{Binding ShortId}"
+                                                                       FontSize="12"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource TextHighlightBrush}"/>
+                                                            <TextBlock Text="{Binding Status}"
+                                                                       FontSize="12"
+                                                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                            <TextBlock Text="{Binding RequiredProof, StringFormat='needs {0} proof'}"
+                                                                       FontSize="12"
+                                                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding Description}"
+                                                                   FontSize="13"
+                                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                                   TextWrapping="Wrap"/>
+                                                        <TextBlock Text="{Binding CheckCommand, StringFormat='check: {0}'}"
+                                                                   IsVisible="{Binding HasCheckCommand}"
+                                                                   FontSize="12"
+                                                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                                                   TextWrapping="Wrap"/>
+                                                        <TextBlock Text="{Binding Evidence, StringFormat='evidence: {0}', TargetNullValue='no evidence attached'}"
+                                                                   FontSize="12"
+                                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                                   TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Tasks"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <ItemsControl ItemsSource="{Binding ReviewingGoal.Tasks}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Spacing="2" Margin="0,4">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <TextBlock Text="{Binding ShortId}"
+                                                                   FontSize="12"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource TextHighlightBrush}"/>
+                                                        <TextBlock Text="{Binding Status}"
+                                                                   FontSize="12"
+                                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding Description}"
+                                                               FontSize="13"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding Evidence, StringFormat='evidence: {0}', TargetNullValue='no evidence recorded'}"
+                                                               FontSize="12"
+                                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                                               TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <StackPanel Grid.Row="2" Spacing="10" Margin="0,14,0,0">
+                            <TextBox Text="{Binding ReviewComment}"
+                                     Watermark="To send it back, say what needs to change"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     MinHeight="56"
+                                     MaxHeight="120"/>
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                                <Button Grid.Column="0"
+                                        Content="Close"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        Padding="16,10"
+                                        CornerRadius="6"
+                                        Command="{Binding CloseReviewCommand}"/>
+                                <Button Grid.Column="2"
+                                        Content="Send back"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextPrimaryBrush}"
+                                        Padding="16,10"
+                                        CornerRadius="6"
+                                        Command="{Binding SendBackReviewCommand}"/>
+                                <Button Grid.Column="3"
+                                        Content="Accept"
+                                        Background="{StaticResource AccentPrimaryBrush}"
+                                        Foreground="White"
+                                        Padding="16,10"
+                                        CornerRadius="6"
+                                        Margin="10,0,0,0"
+                                        Command="{Binding AcceptReviewCommand}"/>
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Border>
+        </Border>
+
+        <!-- Changes a model proposed to criteria the human wrote -->
+        <Border Grid.Row="0" Grid.RowSpan="4"
+                IsVisible="{Binding ShowScopeDialog, FallbackValue=False}"
+                Background="#80000000">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="460"
+                    MaxWidth="720">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <StackPanel Spacing="14">
+                        <TextBlock Text="Proposed changes to your criteria"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <TextBlock Text="{Binding ScopeGoal.Description}"
+                                   FontSize="13"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   MaxLines="3"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="Nothing here has been applied. Each stays as you wrote it until you decide."
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"/>
+                        <ItemsControl ItemsSource="{Binding ScopeChanges}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{StaticResource BgSecondaryBrush}"
+                                            CornerRadius="4"
+                                            Padding="10"
+                                            Margin="0,3">
+                                        <Grid ColumnDefinitions="*,Auto,Auto">
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding Text}"
+                                                       FontSize="13"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       VerticalAlignment="Center"/>
+                                            <Button Grid.Column="1"
+                                                    Content="Reject"
+                                                    Command="{Binding $parent[UserControl].DataContext.RejectScopeCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    Background="{StaticResource BgTertiaryBrush}"
+                                                    Foreground="{StaticResource TextPrimaryBrush}"
+                                                    Padding="12,6"
+                                                    CornerRadius="6"
+                                                    Margin="10,0,0,0"/>
+                                            <Button Grid.Column="2"
+                                                    Content="Approve"
+                                                    Command="{Binding $parent[UserControl].DataContext.ApproveScopeCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    Background="{StaticResource AccentPrimaryBrush}"
+                                                    Foreground="White"
+                                                    Padding="12,6"
+                                                    CornerRadius="6"
+                                                    Margin="8,0,0,0"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button Content="Close"
+                                HorizontalAlignment="Left"
+                                Background="{StaticResource BgTertiaryBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                Padding="16,10"
+                                CornerRadius="6"
+                                Command="{Binding CloseScopeCommand}"/>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Border>
     </Grid>
 </UserControl>
-

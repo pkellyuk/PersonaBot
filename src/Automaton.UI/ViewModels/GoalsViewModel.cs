@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
+using Automaton.Core.Models.Goals;
 using Automaton.Core.Services;
+using Automaton.Core.Services.Goals;
 using Automaton.Tools.Models;
 using Automaton.Tools.Tools;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -64,6 +66,49 @@ public partial class GoalsViewModel : ViewModelBase
     [ObservableProperty]
     private ProjectGoal? _deletingGoal;
 
+    // ── Goal tracking (GOALSUPDATE.md §5.6, §9) ──
+
+    /// <summary>Goals the model has finished and handed over for the human's one review.</summary>
+    [ObservableProperty]
+    private ObservableCollection<ProjectGoal> _reviewGoals = new();
+
+    /// <summary>Goals where a model has proposed a change to a criterion the human wrote.</summary>
+    [ObservableProperty]
+    private ObservableCollection<ProjectGoal> _scopeGoals = new();
+
+    [ObservableProperty]
+    private bool _hasAttentionItems;
+
+    [ObservableProperty]
+    private bool _showReviewSheet;
+
+    [ObservableProperty]
+    private ProjectGoal? _reviewingGoal;
+
+    [ObservableProperty]
+    private string _reviewComment = string.Empty;
+
+    [ObservableProperty]
+    private bool _showGateDialog;
+
+    [ObservableProperty]
+    private ProjectGoal? _gateGoal;
+
+    [ObservableProperty]
+    private ObservableCollection<string> _gateOutstanding = new();
+
+    [ObservableProperty]
+    private bool _showScopeDialog;
+
+    [ObservableProperty]
+    private ProjectGoal? _scopeGoal;
+
+    [ObservableProperty]
+    private ObservableCollection<ScopeChangeItem> _scopeChanges = new();
+
+    private GoalTrackingService? _goalService;
+    private int _refreshQueued;
+
     /// <summary>
     /// Gets or sets the project ID this GoalsViewModel is associated with.
     /// Null means workspace-level goals.
@@ -101,9 +146,33 @@ public partial class GoalsViewModel : ViewModelBase
     public ICommand CancelGoalEditCommand { get; }
     public ICommand ConfirmDeleteCommand { get; }
     public ICommand CancelDeleteCommand { get; }
+    public ICommand DismissErrorCommand { get; }
+    public ICommand OpenReviewCommand { get; }
+    public ICommand AcceptReviewCommand { get; }
+    public ICommand SendBackReviewCommand { get; }
+    public ICommand CloseReviewCommand { get; }
+    public ICommand CompleteAnywayCommand { get; }
+    public ICommand CancelGateCommand { get; }
+    public ICommand OpenScopeCommand { get; }
+    public ICommand ApproveScopeCommand { get; }
+    public ICommand RejectScopeCommand { get; }
+    public ICommand CloseScopeCommand { get; }
 
     public GoalsViewModel()
     {
+        DismissErrorCommand = new RelayCommand(DismissError);
+        OpenReviewCommand = new RelayCommand<ProjectGoal>(OpenReview);
+        AcceptReviewCommand = new AsyncRelayCommand(AcceptReviewAsync);
+        SendBackReviewCommand = new AsyncRelayCommand(SendBackReviewAsync);
+        CloseReviewCommand = new RelayCommand(CloseReview);
+        CompleteAnywayCommand = new AsyncRelayCommand(CompleteAnywayAsync);
+        CancelGateCommand = new RelayCommand(CancelGate);
+        OpenScopeCommand = new RelayCommand<ProjectGoal>(OpenScope);
+        ApproveScopeCommand = new AsyncRelayCommand<ScopeChangeItem>(item => DecideScopeAsync(item, approve: true));
+        RejectScopeCommand = new AsyncRelayCommand<ScopeChangeItem>(item => DecideScopeAsync(item, approve: false));
+        CloseScopeCommand = new RelayCommand(CloseScope);
+        GoalTrackingService.GoalChanged += OnTrackedGoalChanged;
+
         RefreshCommand = new AsyncRelayCommand(LoadGoalsAsync);
         MoveToActiveCommand = new AsyncRelayCommand<ProjectGoal>(MoveToActiveAsync);
         MoveToBlockedCommand = new AsyncRelayCommand<ProjectGoal>(MoveToBlockedAsync);
@@ -126,11 +195,73 @@ public partial class GoalsViewModel : ViewModelBase
         _workingDirectory = workingDirectory;
         _projectId = projectId;
         ProjectName = projectName;
-        _goalStore = new GoalStore(projectId);
+
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            // Goals belong to a project; the workspace-level entry has none to show.
+            AutomatonDebug.LogWarning("GoalsViewModel.InitializeForProjectAsync: Exit - no project selected");
+            _goalStore = null;
+            ActiveGoals.Clear();
+            BacklogGoals.Clear();
+            BlockedGoals.Clear();
+            CompletedGoals.Clear();
+            ReviewGoals.Clear();
+            ScopeGoals.Clear();
+            HasAttentionItems = false;
+            TotalGoals = 0;
+            ShowError("Select a project to see its goals.");
+            return;
+        }
+
+        _goalService = await Task.Run(() => new GoalTrackingService());
+        _goalStore = new GoalStore(projectId, GoalCaller.ForHuman(projectId), _goalService);
         await LoadGoalsAsync();
     }
 
-    private async Task LoadGoalsAsync()
+    /// <summary>
+    /// A goal changed somewhere - a model recording progress, another device, another view.
+    /// Reloads on the UI thread, coalescing a burst of changes into one reload.
+    /// </summary>
+    private void OnTrackedGoalChanged(string goalId)
+    {
+        if (_goalStore == null)
+        {
+            return;
+        }
+
+        if (System.Threading.Interlocked.Exchange(ref _refreshQueued, 1) == 1)
+        {
+            return;
+        }
+
+        Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                await Task.Delay(400);
+                System.Threading.Interlocked.Exchange(ref _refreshQueued, 0);
+
+                // An open dialog is showing a goal as it was loaded; do not pull it from under the human.
+                if (ShowGoalEditor || ShowReviewSheet || ShowGateDialog || ShowScopeDialog || ShowDeleteConfirm || IsLoading)
+                {
+                    return;
+                }
+
+                await LoadGoalsAsync(keepError: true);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"GoalsViewModel.OnTrackedGoalChanged: refresh failed - {ex.Message}");
+            }
+        });
+    }
+
+    private Task LoadGoalsAsync()
+    {
+        return LoadGoalsAsync(keepError: false);
+    }
+
+    private async Task LoadGoalsAsync(bool keepError)
     {
         if (_goalStore == null)
         {
@@ -140,8 +271,11 @@ public partial class GoalsViewModel : ViewModelBase
         }
 
         IsLoading = true;
-        HasError = false;
-        ErrorMessage = string.Empty;
+        if (!keepError)
+        {
+            HasError = false;
+            ErrorMessage = string.Empty;
+        }
 
         try
         {
@@ -151,6 +285,8 @@ public partial class GoalsViewModel : ViewModelBase
             BacklogGoals.Clear();
             BlockedGoals.Clear();
             CompletedGoals.Clear();
+            ReviewGoals.Clear();
+            ScopeGoals.Clear();
 
             foreach (var goal in goals.OrderByDescending(g => g.UpdatedAt))
             {
@@ -168,12 +304,23 @@ public partial class GoalsViewModel : ViewModelBase
                     case GoalStatus.Completed:
                         CompletedGoals.Add(goal);
                         break;
+                    case GoalStatus.AwaitingReview:
+                        // Finished by the model and waiting for the one review: shown in the
+                        // attention strip, not in a column, because there is no work left on it.
+                        ReviewGoals.Add(goal);
+                        break;
                     case GoalStatus.Cancelled:
                         // Don't show cancelled goals on the board
                         break;
                 }
+
+                if (goal.HasPendingScopeChanges)
+                {
+                    ScopeGoals.Add(goal);
+                }
             }
 
+            HasAttentionItems = ReviewGoals.Count > 0 || ScopeGoals.Count > 0;
             TotalGoals = goals.Count;
         }
         catch (Exception ex)
@@ -248,11 +395,216 @@ public partial class GoalsViewModel : ViewModelBase
                 GoalsChanged?.Invoke(this, new GoalChangedEventArgs(_projectId ?? string.Empty, GoalChangeType.Move, existingGoal));
             }
         }
+        catch (GoalGateRefusedException refused)
+        {
+            // Not an error: the goal is not finished. Say what is left and offer the override.
+            AutomatonDebug.Log($"GoalsViewModel.UpdateGoalStatusAsync: gate refused completion of {goal.Id} - {refused.Outstanding.Count} outstanding");
+            await LoadGoalsAsync();
+            GateGoal = goal;
+            GateOutstanding = new ObservableCollection<string>(refused.Outstanding);
+            ShowGateDialog = true;
+        }
         catch (Exception ex)
         {
-            HasError = true;
-            ErrorMessage = $"Failed to update goal status: {ex.Message}";
+            await LoadGoalsAsync();
+            ShowError($"Could not change the goal's status: {ex.Message}");
         }
+    }
+
+    private void ShowError(string message)
+    {
+        AutomatonDebug.LogWarning($"GoalsViewModel.ShowError: {message}");
+        ErrorMessage = message;
+        HasError = true;
+    }
+
+    private void DismissError()
+    {
+        HasError = false;
+        ErrorMessage = string.Empty;
+    }
+
+    // ── Completing over the gate ──────────────────────────────────────────
+
+    private async Task CompleteAnywayAsync()
+    {
+        var goal = GateGoal;
+        if (goal == null || _goalService == null || string.IsNullOrWhiteSpace(_projectId))
+        {
+            CancelGate();
+            return;
+        }
+
+        try
+        {
+            var service = _goalService;
+            var projectId = _projectId;
+            await Task.Run(() => service.RequestCompletion(GoalCaller.ForHuman(projectId), goal.Id, null, overrideGate: true));
+            AutomatonDebug.Log($"GoalsViewModel.CompleteAnywayAsync: {goal.Id} completed over the gate by the human");
+            GoalsChanged?.Invoke(this, new GoalChangedEventArgs(projectId, GoalChangeType.Move, goal));
+        }
+        catch (Exception ex)
+        {
+            ShowError($"Could not complete the goal: {ex.Message}");
+        }
+        finally
+        {
+            CancelGate();
+            await LoadGoalsAsync(keepError: true);
+        }
+    }
+
+    private void CancelGate()
+    {
+        ShowGateDialog = false;
+        GateGoal = null;
+        GateOutstanding = new ObservableCollection<string>();
+    }
+
+    // ── The one review ────────────────────────────────────────────────────
+
+    private void OpenReview(ProjectGoal? goal)
+    {
+        if (goal == null)
+        {
+            return;
+        }
+
+        ReviewingGoal = goal;
+        ReviewComment = string.Empty;
+        ShowReviewSheet = true;
+    }
+
+    private void CloseReview()
+    {
+        ShowReviewSheet = false;
+        ReviewingGoal = null;
+        ReviewComment = string.Empty;
+    }
+
+    private async Task AcceptReviewAsync()
+    {
+        var goal = ReviewingGoal;
+        if (goal == null || _goalService == null || string.IsNullOrWhiteSpace(_projectId))
+        {
+            CloseReview();
+            return;
+        }
+
+        try
+        {
+            var service = _goalService;
+            var projectId = _projectId;
+            await Task.Run(() => service.AcceptReview(GoalCaller.ForHuman(projectId), goal.Id));
+            AutomatonDebug.Log($"GoalsViewModel.AcceptReviewAsync: {goal.Id} accepted");
+            GoalsChanged?.Invoke(this, new GoalChangedEventArgs(projectId, GoalChangeType.Move, goal));
+        }
+        catch (Exception ex)
+        {
+            ShowError($"Could not accept the goal: {ex.Message}");
+        }
+        finally
+        {
+            CloseReview();
+            await LoadGoalsAsync(keepError: true);
+        }
+    }
+
+    private async Task SendBackReviewAsync()
+    {
+        var goal = ReviewingGoal;
+        if (goal == null || _goalService == null || string.IsNullOrWhiteSpace(_projectId))
+        {
+            CloseReview();
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(ReviewComment))
+        {
+            ShowError("Say what needs to change before sending a goal back.");
+            return;
+        }
+
+        try
+        {
+            var service = _goalService;
+            var projectId = _projectId;
+            var comment = ReviewComment;
+            await Task.Run(() => service.SendBackReview(GoalCaller.ForHuman(projectId), goal.Id, comment));
+            AutomatonDebug.Log($"GoalsViewModel.SendBackReviewAsync: {goal.Id} sent back");
+            GoalsChanged?.Invoke(this, new GoalChangedEventArgs(projectId, GoalChangeType.Move, goal));
+        }
+        catch (Exception ex)
+        {
+            ShowError($"Could not send the goal back: {ex.Message}");
+        }
+        finally
+        {
+            CloseReview();
+            await LoadGoalsAsync(keepError: true);
+        }
+    }
+
+    // ── Changes a model proposed to the human's criteria ──────────────────
+
+    private void OpenScope(ProjectGoal? goal)
+    {
+        if (goal == null)
+        {
+            return;
+        }
+
+        ScopeGoal = goal;
+        ScopeChanges = new ObservableCollection<ScopeChangeItem>(goal.PendingScopeChanges.Select(change => new ScopeChangeItem(change.Id, change.Describe())));
+        ShowScopeDialog = true;
+    }
+
+    private void CloseScope()
+    {
+        ShowScopeDialog = false;
+        ScopeGoal = null;
+        ScopeChanges = new ObservableCollection<ScopeChangeItem>();
+    }
+
+    private async Task DecideScopeAsync(ScopeChangeItem? item, bool approve)
+    {
+        var goal = ScopeGoal;
+        if (item == null || goal == null || _goalService == null || string.IsNullOrWhiteSpace(_projectId))
+        {
+            return;
+        }
+
+        try
+        {
+            var service = _goalService;
+            var projectId = _projectId;
+            await Task.Run(() =>
+            {
+                if (approve)
+                {
+                    service.ApproveScopeChange(GoalCaller.ForHuman(projectId), goal.Id, item.Id);
+                    return;
+                }
+
+                service.RejectScopeChange(GoalCaller.ForHuman(projectId), goal.Id, item.Id);
+            });
+
+            AutomatonDebug.Log($"GoalsViewModel.DecideScopeAsync: change {item.Id} on {goal.Id} {(approve ? "approved" : "rejected")}");
+            ScopeChanges.Remove(item);
+            GoalsChanged?.Invoke(this, new GoalChangedEventArgs(projectId, GoalChangeType.Update, goal));
+        }
+        catch (Exception ex)
+        {
+            ShowError($"Could not record the decision: {ex.Message}");
+        }
+
+        if (ScopeChanges.Count > 0)
+        {
+            return;
+        }
+
+        CloseScope();
+        await LoadGoalsAsync(keepError: true);
     }
 
     private void ShowGoalDetails(ProjectGoal? goal)
@@ -388,13 +740,12 @@ public partial class GoalsViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            HasError = true;
-            ErrorMessage = $"Failed to delete goal: {ex.Message}";
+            ShowError($"Failed to delete goal: {ex.Message}");
         }
         finally
         {
             CancelDelete();
-            await LoadGoalsAsync();
+            await LoadGoalsAsync(keepError: true);
         }
     }
 
@@ -470,15 +821,22 @@ public partial class GoalsViewModel : ViewModelBase
                     savedGoal));
             }
         }
+        catch (GoalGateRefusedException refused) when (EditingGoal != null)
+        {
+            // The editor asked for Completed. Everything else it changed has been saved.
+            GateGoal = EditingGoal;
+            GateOutstanding = new ObservableCollection<string>(refused.Outstanding);
+            ShowGateDialog = true;
+        }
         catch (Exception ex)
         {
-            HasError = true;
-            ErrorMessage = $"Failed to save goal: {ex.Message}";
+            // Includes the conflict raised when someone else changed the same field meanwhile.
+            ShowError($"Failed to save goal: {ex.Message}");
         }
         finally
         {
             CancelGoalEdit();
-            await LoadGoalsAsync();
+            await LoadGoalsAsync(keepError: true);
         }
     }
 
@@ -575,6 +933,9 @@ public class GoalChangedEventArgs : EventArgs
         Goal = goal;
     }
 }
+
+/// <summary>One change a model proposed to a criterion the human wrote.</summary>
+public sealed record ScopeChangeItem(string Id, string Text);
 
 public enum GoalChangeType
 {

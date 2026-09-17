@@ -406,6 +406,111 @@ public class GoalCriterionEditTool : BaseTool<GoalCriterionEditToolParameters>
     }
 }
 
+public class GoalCheckTool : BaseTool<GoalCheckToolParameters>
+{
+    public override string Id => "goal_check";
+
+    public override string Description =>
+        "Run the check command of one criterion, or of every criterion that has one, in the goal's working folder. A command that exits 0 proves its criterion; anything else does not. " +
+        "Run checks after the tasks are finished: any later change to the work makes a passed check stale and it must be run again.";
+
+    public override JsonSchema Parameters { get; } = CreateSchema(
+        new Dictionary<string, JsonSchemaProperty>
+        {
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["goalId"] = Property("string", "The goal whose checks to run."),
+            ["criterion"] = Property("string", "Optional single criterion, e.g. C2. Omit to run every check the goal has.")
+        },
+        new List<string> { "goalId" });
+
+    protected override async Task<ToolResult> ExecuteInternalAsync(GoalCheckToolParameters parameters, ToolContext context)
+    {
+        if (parameters == null)
+        {
+            throw new ArgumentNullException(nameof(parameters));
+        }
+
+        if (context == null)
+        {
+            throw new ArgumentNullException(nameof(context));
+        }
+
+        var goalId = GoalToolRunner.Require(parameters.GoalId, "goalId");
+        AutomatonDebug.Log($"{Id}: Entry - session={context.SessionId}, goalId={goalId}, criterion={parameters.Criterion ?? "(all)"}");
+
+        var caller = await GoalProjectScope.ResolveCallerAsync(parameters.ProjectId, context, mutation: true);
+        var service = GoalToolServices.Create();
+
+        try
+        {
+            // A check command is text written earlier and executed now, so it takes exactly the
+            // road a shell tool call takes in this chat: asked about in ASK mode, run in
+            // full-permission mode. A refusal throws, and nothing runs.
+            var outcomes = await service.RunChecksAsync(
+                caller,
+                goalId,
+                parameters.Criterion,
+                GoalToolServices.CreateCheckRunner(),
+                (command, folder) => AskShellPermissionAsync(context, command, folder),
+                context.CancellationToken);
+
+            var goal = service.GetGoal(caller, goalId);
+            AutomatonDebug.Log($"{Id}: Exit - {string.Join(", ", outcomes.Select(outcome => $"{outcome.ShortId}={outcome.Result}"))}");
+            return new ToolResult
+            {
+                Title = $"Checks: {outcomes.Count(outcome => outcome.Result == GoalCheckResult.Met)} of {outcomes.Count} passed",
+                Output = GoalTrackingText.DescribeChecks(outcomes, goal),
+                Metadata = new Dictionary<string, object>
+                {
+                    ["goalId"] = goalId,
+                    ["passed"] = outcomes.Count(outcome => outcome.Result == GoalCheckResult.Met),
+                    ["total"] = outcomes.Count
+                }
+            };
+        }
+        catch (GoalRuleException ex)
+        {
+            AutomatonDebug.Log($"{Id}: Exit - refused: {ex.Message}");
+            return GoalText.Refused(ex);
+        }
+        catch (GoalNotFoundException ex)
+        {
+            AutomatonDebug.LogWarning($"{Id}: Exit - {ex.Message}");
+            return new ToolResult { Title = "Goal not found", Output = ex.Message + ". Call goal_status without a goalId to list this project's goals." };
+        }
+    }
+
+    /// <summary>The same two requests <c>ShellTool</c> makes before it runs a command.</summary>
+    private static async Task AskShellPermissionAsync(ToolContext context, string command, string folder)
+    {
+        if (context.AskPermissionCallback == null)
+        {
+            return;
+        }
+
+        await context.AskPermissionCallback(new PermissionRequest
+        {
+            Permission = "shell",
+            Patterns = new List<string> { command },
+            Always = new List<string> { "*" },
+            Metadata = new Dictionary<string, object>
+            {
+                ["command"] = command,
+                ["workdir"] = folder,
+                ["reason"] = "goal check command"
+            }
+        }).ConfigureAwait(false);
+
+        await context.AskPermissionCallback(new PermissionRequest
+        {
+            Permission = "external_directory",
+            Patterns = new List<string> { System.IO.Path.Combine(folder, "*") },
+            Always = new List<string> { System.IO.Path.Combine(folder, "*") },
+            Metadata = new Dictionary<string, object> { ["directory"] = folder }
+        }).ConfigureAwait(false);
+    }
+}
+
 public class GoalNoteTool : BaseTool<GoalNoteToolParameters>
 {
     public override string Id => "goal_note";
@@ -686,6 +791,68 @@ internal static class GoalTrackingText
         }
 
         return GoalText.Bound(text.ToString().TrimEnd());
+    }
+
+    /// <summary>
+    /// One line per requested check, each with the tail of its output. The tails shrink evenly
+    /// so that many checks still fit one result; the full evidence stays on the criterion.
+    /// </summary>
+    public static string DescribeChecks(List<GoalCheckOutcome> outcomes, TrackedGoal goal)
+    {
+        var tailLines = outcomes.Count <= 1 ? 25 : Math.Max(3, 40 / outcomes.Count);
+        var tailChars = Math.Max(200, 4500 / Math.Max(1, outcomes.Count));
+        var text = new StringBuilder();
+
+        foreach (var outcome in outcomes)
+        {
+            var line = $"{outcome.ShortId} {Label(outcome.Result)}";
+            if (outcome.ExitCode.HasValue) line += $" (exit {outcome.ExitCode})";
+            if (outcome.Result != GoalCheckResult.NotRun) line += $" in {outcome.Duration.TotalSeconds:0.0}s";
+            line += $" - {GoalText.Clip(outcome.Description, 100)}";
+            text.AppendLine(line);
+            text.AppendLine($"  command: {GoalText.Clip(outcome.Command, 200)}");
+            if (!string.IsNullOrWhiteSpace(outcome.Explanation))
+            {
+                text.AppendLine($"  {GoalText.Clip(outcome.Explanation, 300)}");
+            }
+
+            if (outcome.Result == GoalCheckResult.Met || string.IsNullOrWhiteSpace(outcome.EvidenceTail))
+            {
+                continue;
+            }
+
+            var lines = outcome.EvidenceTail.Split('\n');
+            var shown = string.Join("\n", lines.Skip(Math.Max(0, lines.Length - tailLines)).Select(item => "  | " + item.TrimEnd()));
+            if (shown.Length > tailChars)
+            {
+                shown = "  | …" + shown.Substring(shown.Length - tailChars);
+            }
+
+            text.AppendLine(shown);
+        }
+
+        var stale = outcomes.Where(outcome => outcome.Result == GoalCheckResult.Discarded).Select(outcome => outcome.ShortId).ToList();
+        if (stale.Count > 0)
+        {
+            text.AppendLine($"Run {string.Join(", ", stale)} again: the work changed underneath {(stale.Count == 1 ? "it" : "them")}.");
+        }
+
+        var unmet = goal.Criteria.Count(criterion => !criterion.IsSatisfied);
+        text.Append(unmet == 0 ? "Every criterion is now met." : $"{unmet} of {goal.Criteria.Count} criteria are not yet met. Full output of a check: goal_status with item.");
+        return GoalText.Bound(text.ToString());
+    }
+
+    private static string Label(GoalCheckResult result)
+    {
+        return result switch
+        {
+            GoalCheckResult.Met => "PASSED",
+            GoalCheckResult.NotMet => "FAILED",
+            GoalCheckResult.TimedOut => "TIMED OUT",
+            GoalCheckResult.Cancelled => "CANCELLED",
+            GoalCheckResult.Discarded => "DISCARDED",
+            _ => "NOT RUN"
+        };
     }
 
     /// <summary>One task or criterion, in full.</summary>

@@ -71,10 +71,11 @@ public static class AutomatonToolRegistration
         services.AddSingleton<ITool, GoalTaskEditTool>();
         services.AddSingleton<ITool, GoalCriterionTool>();
         services.AddSingleton<ITool, GoalCriterionEditTool>();
+        services.AddSingleton<ITool, GoalCheckTool>();
         services.AddSingleton<ITool, GoalNoteTool>();
         services.AddSingleton<ITool, GoalJournalTool>();
         services.AddSingleton<ITool, GoalCompleteTool>();
-        AutomatonDebug.Log("AutomatonToolRegistration.AddGoalTrackingTools: 9 goal tracking tools registered");
+        AutomatonDebug.Log("AutomatonToolRegistration.AddGoalTrackingTools: 10 goal tracking tools registered");
         return services;
     }
 

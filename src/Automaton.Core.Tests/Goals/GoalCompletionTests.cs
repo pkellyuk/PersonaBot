@@ -208,7 +208,7 @@ public sealed class GoalCompletionTests : GoalTrackingTestBase
     [Fact]
     public void Accept_ConfirmsEveryHumanCriterion_AndCompletesTheGoal_InOneGo()
     {
-        var goal = CreateGoal(Human, Criterion("Looks right"), Criterion("Reads well"), Criterion("Tests pass", command: "dotnet test"));
+        var goal = CreateGoal(Human, Criterion("Looks right"), Criterion("Reads well"));
         FinishAllTasks(Model, goal.Id);
         Service.RequestCompletion(Model, goal.Id, "done");
 

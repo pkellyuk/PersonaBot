@@ -88,6 +88,14 @@ public partial class GoalsViewModel : ViewModelBase
     [ObservableProperty]
     private string _reviewComment = string.Empty;
 
+    /// <summary>True while a check command is running from the review sheet.</summary>
+    [ObservableProperty]
+    private bool _isRunningCheck;
+
+    /// <summary>What the last check run from the review sheet found.</summary>
+    [ObservableProperty]
+    private string _checkResultText = string.Empty;
+
     [ObservableProperty]
     private bool _showGateDialog;
 
@@ -151,6 +159,7 @@ public partial class GoalsViewModel : ViewModelBase
     public ICommand AcceptReviewCommand { get; }
     public ICommand SendBackReviewCommand { get; }
     public ICommand CloseReviewCommand { get; }
+    public ICommand RunCheckCommand { get; }
     public ICommand CompleteAnywayCommand { get; }
     public ICommand CancelGateCommand { get; }
     public ICommand OpenScopeCommand { get; }
@@ -165,6 +174,7 @@ public partial class GoalsViewModel : ViewModelBase
         AcceptReviewCommand = new AsyncRelayCommand(AcceptReviewAsync);
         SendBackReviewCommand = new AsyncRelayCommand(SendBackReviewAsync);
         CloseReviewCommand = new RelayCommand(CloseReview);
+        RunCheckCommand = new AsyncRelayCommand<GoalCriterion>(RunCheckAsync);
         CompleteAnywayCommand = new AsyncRelayCommand(CompleteAnywayAsync);
         CancelGateCommand = new RelayCommand(CancelGate);
         OpenScopeCommand = new RelayCommand<ProjectGoal>(OpenScope);
@@ -480,6 +490,64 @@ public partial class GoalsViewModel : ViewModelBase
         ShowReviewSheet = false;
         ReviewingGoal = null;
         ReviewComment = string.Empty;
+        CheckResultText = string.Empty;
+    }
+
+    /// <summary>
+    /// Runs one criterion's check command from the review sheet. Pressing the button is the
+    /// human's approval, so no permission prompt follows it.
+    /// </summary>
+    private async Task RunCheckAsync(GoalCriterion? criterion)
+    {
+        var goal = ReviewingGoal;
+        if (criterion == null || goal == null || _goalService == null || _goalStore == null || string.IsNullOrWhiteSpace(_projectId))
+        {
+            return;
+        }
+
+        if (IsRunningCheck)
+        {
+            return;
+        }
+
+        IsRunningCheck = true;
+        CheckResultText = $"Running the check for {criterion.ShortId}: {criterion.CheckCommand}";
+        AutomatonDebug.Log($"GoalsViewModel.RunCheckAsync: Entry - goal={goal.Id}, criterion={criterion.ShortId}");
+
+        try
+        {
+            var service = _goalService;
+            var projectId = _projectId;
+            var outcomes = await Task.Run(() => service.RunChecksAsync(GoalCaller.ForHuman(projectId), goal.Id, criterion.ShortId, new ShellGoalCheckRunner(), approve: null));
+            var outcome = outcomes.FirstOrDefault();
+            CheckResultText = outcome == null
+                ? "The check did not run."
+                : $"{outcome.ShortId}: {outcome.Result}{(outcome.ExitCode.HasValue ? $" (exit {outcome.ExitCode})" : string.Empty)} in {outcome.Duration.TotalSeconds:0.0}s{(string.IsNullOrWhiteSpace(outcome.Explanation) ? string.Empty : $" - {outcome.Explanation}")}";
+            AutomatonDebug.Log($"GoalsViewModel.RunCheckAsync: {CheckResultText}");
+
+            // Show what is stored now. A check that fails reopens the goal, and then there is
+            // nothing left to review.
+            var refreshed = (await _goalStore.LoadGoalsAsync()).FirstOrDefault(candidate => candidate.Id == goal.Id);
+            if (refreshed == null || !refreshed.IsAwaitingReview)
+            {
+                var message = CheckResultText;
+                CloseReview();
+                await LoadGoalsAsync(keepError: true);
+                ShowError($"{message} The goal is no longer waiting for review.");
+                return;
+            }
+
+            ReviewingGoal = refreshed;
+        }
+        catch (Exception ex)
+        {
+            CheckResultText = $"The check could not be run: {ex.Message}";
+            AutomatonDebug.LogError($"GoalsViewModel.RunCheckAsync: {ex.Message}");
+        }
+        finally
+        {
+            IsRunningCheck = false;
+        }
     }
 
     private async Task AcceptReviewAsync()

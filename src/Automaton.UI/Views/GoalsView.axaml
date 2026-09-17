@@ -1009,11 +1009,24 @@
                                                                    FontSize="13"
                                                                    Foreground="{StaticResource TextPrimaryBrush}"
                                                                    TextWrapping="Wrap"/>
-                                                        <TextBlock Text="{Binding CheckCommand, StringFormat='check: {0}'}"
-                                                                   IsVisible="{Binding HasCheckCommand}"
-                                                                   FontSize="12"
-                                                                   Foreground="{StaticResource TextTertiaryBrush}"
-                                                                   TextWrapping="Wrap"/>
+                                                        <Grid ColumnDefinitions="*,Auto"
+                                                              IsVisible="{Binding HasCheckCommand}">
+                                                            <TextBlock Grid.Column="0"
+                                                                       Text="{Binding CheckCommand, StringFormat='check: {0}'}"
+                                                                       FontSize="12"
+                                                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                                                       TextWrapping="Wrap"
+                                                                       VerticalAlignment="Center"/>
+                                                            <Button Grid.Column="1"
+                                                                    Content="Run check"
+                                                                    Command="{Binding $parent[UserControl].DataContext.RunCheckCommand}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Background="{StaticResource BgTertiaryBrush}"
+                                                                    Foreground="{StaticResource TextPrimaryBrush}"
+                                                                    Padding="10,4"
+                                                                    CornerRadius="6"
+                                                                    Margin="10,0,0,0"/>
+                                                        </Grid>
                                                         <TextBlock Text="{Binding Evidence, StringFormat='evidence: {0}', TargetNullValue='no evidence attached'}"
                                                                    FontSize="12"
                                                                    Foreground="{StaticResource TextSecondaryBrush}"
@@ -1058,6 +1071,11 @@
                             </StackPanel>
                         </ScrollViewer>
                         <StackPanel Grid.Row="2" Spacing="10" Margin="0,14,0,0">
+                            <TextBlock Text="{Binding CheckResultText}"
+                                       IsVisible="{Binding CheckResultText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextHighlightBrush}"
+                                       TextWrapping="Wrap"/>
                             <TextBox Text="{Binding ReviewComment}"
                                      Watermark="To send it back, say what needs to change"
                                      AcceptsReturn="True"

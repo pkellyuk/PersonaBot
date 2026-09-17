@@ -89,7 +89,7 @@ public sealed partial class GoalTrackingService
                     continue;
                 }
 
-                report.Outstanding.Add($"{criterion.ShortId} needs its check to pass: {Truncate(criterion.Description, 80)}");
+                report.Outstanding.Add($"{criterion.ShortId} needs its check to pass ({Truncate(criterion.CheckCommand!, 60)}): {Truncate(criterion.Description, 80)}");
                 continue;
             }
 

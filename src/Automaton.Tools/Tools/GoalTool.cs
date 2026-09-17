@@ -832,6 +832,20 @@ public static class GoalToolServices
     {
         _factory = factory ?? (() => new GoalTrackingService());
     }
+
+    private static Func<IGoalCheckRunner> _checkRunner = () => new ShellGoalCheckRunner();
+
+    /// <summary>What runs a criterion's check command.</summary>
+    public static IGoalCheckRunner CreateCheckRunner()
+    {
+        return _checkRunner();
+    }
+
+    /// <summary>Replaces the check runner. Pass null to restore the real one.</summary>
+    public static void UseCheckRunner(Func<IGoalCheckRunner>? factory)
+    {
+        _checkRunner = factory ?? (() => new ShellGoalCheckRunner());
+    }
 }
 
 /// <summary>

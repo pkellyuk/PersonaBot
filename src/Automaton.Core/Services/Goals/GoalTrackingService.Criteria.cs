@@ -404,9 +404,15 @@ public sealed partial class GoalTrackingService
         if (criterion.HasCheckCommand || criterion.RequiredProof == GoalProofKind.Check)
         {
             AutomatonDebug.Log($"GoalTrackingService.ProofOffered: refused Met on {criterion.ShortId} - required=Check, offered=Model, checksExecutable={ChecksExecutable}");
-            var route = ChecksExecutable
-                ? "Run goal_check."
-                : "Its check command is confirmed at the final review. Attach your evidence with status unverified and carry on; do not ask the human now.";
+            // Only ever name a tool the calling chat really has.
+            var route = "Its check command is confirmed at the final review. Attach your evidence with status unverified and carry on; do not ask the human now.";
+            if (ChecksExecutable)
+            {
+                route = caller.AvailableToolIds != null && !caller.Lacks("goal_check")
+                    ? "Run goal_check."
+                    : "It becomes met when its check command is run and passes.";
+            }
+
             throw new GoalRuleException($"{criterion.ShortId} is proven by its check command, not by saying so. {route}");
         }
 

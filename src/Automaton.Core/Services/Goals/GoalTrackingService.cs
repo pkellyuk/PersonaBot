@@ -48,17 +48,20 @@ public sealed partial class GoalTrackingService
         _db = database ?? ConfigDatabase.Instance;
         _clock = clock ?? (() => DateTime.UtcNow);
         MigratePending();
+        ReconcileAbandonedCheckRuns();
     }
 
     /// <summary>The database this service reads and writes, for tool metadata and logs.</summary>
     public string DatabasePath => _db.DatabasePath;
 
     /// <summary>
-    /// False until check execution ships (GOALSUPDATE.md §14, phase 4). While false, a
-    /// criterion with a check command can only be confirmed by a human, and is handed over
-    /// at review like a Human criterion.
+    /// Whether check commands can be run here. True since check execution shipped
+    /// (GOALSUPDATE.md 14, phase 4): an unmet criterion with a check command is then
+    /// outstanding until its check passes. A head with no way to run commands can set this
+    /// false, which restores the interim rule - such a criterion is confirmed by the human at
+    /// the review, like a Human one.
     /// </summary>
-    public bool ChecksExecutable { get; set; }
+    public bool ChecksExecutable { get; set; } = true;
 
     // ── Reads ─────────────────────────────────────────────────────────────
 

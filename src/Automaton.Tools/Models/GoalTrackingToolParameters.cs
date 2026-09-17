@@ -120,6 +120,18 @@ public class GoalCriterionEditToolParameters
     public string? RequiredProof { get; set; }
 }
 
+public class GoalCheckToolParameters
+{
+    [JsonPropertyName("projectId")]
+    public string? ProjectId { get; set; }
+
+    [JsonPropertyName("goalId")]
+    public string GoalId { get; set; } = string.Empty;
+
+    [JsonPropertyName("criterion")]
+    public string? Criterion { get; set; }
+}
+
 public class GoalNoteToolParameters
 {
     [JsonPropertyName("projectId")]

@@ -259,6 +259,56 @@ public sealed class GoalRecoveryScenarioTests : GoalTrackingTestBase
     }
 
     [Fact]
+    public async Task AGoalProvenByItsChecks_IsFinishedByTheModelAlone_ButOnlyWithAFreshPass()
+    {
+        var goal = Service.CreateGoal(Human, new GoalDraft
+        {
+            Description = "Make the Core tests green",
+            WorkingFolder = "C:\\work",
+            Tasks = { new GoalTaskDraft { Description = "Fix the failing test" } },
+            Criteria = { Criterion("Core tests pass", command: "dotnet test") }
+        });
+        var runs = 0;
+        GoalToolServices.UseCheckRunner(() => new CountingRunner(() => runs++));
+        try
+        {
+            var provider = new ScriptedProvider();
+            var processor = new ConversationTurnProcessor(provider, new FixedTools(), new LlmConfig { Model = "scripted", MaxTokens = 4096 }, new AppConfig());
+            var chat = new ToolContext
+            {
+                ProjectId = ProjectA,
+                SessionId = "check-chat",
+                Messages = new List<Message> { new() { Id = "u", Role = "user", Content = "Get the tests green." } }
+            };
+
+            // The model checks too early, then does the work, then claims to be finished.
+            provider.Script(
+                ("goal_check", new { goalId = goal.Id }),
+                ("goal_task", new { goalId = goal.Id, task = "T1", status = "doing" }),
+                ("goal_task", new { goalId = goal.Id, task = "T1", status = "done", evidence = "off-by-one in DateRangePredicate" }),
+                ("goal_complete", new { goalId = goal.Id, summary = "Fixed." }),
+                ("goal_check", new { goalId = goal.Id, criterion = "C1" }),
+                ("goal_complete", new { goalId = goal.Id, summary = "Fixed the off-by-one; tests pass." }));
+            await processor.ProcessAsync(chat, new ConversationTurnProcessorHooks { EnforceToolUseGrounding = false });
+
+            var outputs = ToolOutputs(chat);
+            Assert.Contains(outputs, output => output.Contains("C1 PASSED (exit 0)"));
+            Assert.Contains(outputs, output => output.Contains("C1 was checked before the work last changed"));
+            Assert.Contains(outputs, output => output == "Completed.");
+            Assert.Equal(2, runs);
+
+            var finished = Service.GetGoal(Human, goal.Id);
+            Assert.Equal(GoalStatus.Completed, finished.Status);
+            Assert.Equal(GoalProofSource.Check, finished.Criteria[0].MetBy);
+            Assert.Equal(finished.WorkRevision, finished.Criteria[0].CheckedWorkRevision);
+        }
+        finally
+        {
+            GoalToolServices.UseCheckRunner(null);
+        }
+    }
+
+    [Fact]
     public async Task AChatCreatedBeforeTheUpdate_IsToldToStartANewOne_InTheRequestItself()
     {
         CreateGoal();
@@ -312,6 +362,22 @@ public sealed class GoalRecoveryScenarioTests : GoalTrackingTestBase
     }
 
     private sealed record RecordedRequest(string LastUserContent, List<string> ToolIds);
+
+    private sealed class CountingRunner : IGoalCheckRunner
+    {
+        private readonly Action _onRun;
+
+        public CountingRunner(Action onRun)
+        {
+            _onRun = onRun;
+        }
+
+        public Task<GoalCheckExecution> RunAsync(string command, string workingFolder, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            _onRun();
+            return Task.FromResult(new GoalCheckExecution { ExitCode = 0, OutputTail = "Passed!  - Failed: 0, Passed: 415", Duration = TimeSpan.FromSeconds(48) });
+        }
+    }
 
     /// <summary>
     /// Plays one scripted tool call per request, then answers in words. Records what each
@@ -380,7 +446,7 @@ public sealed class GoalRecoveryScenarioTests : GoalTrackingTestBase
                 tools.AddRange(new ITool[]
                 {
                     new GoalStatusTool(), new GoalFocusTool(), new GoalTaskTool(), new GoalTaskEditTool(), new GoalCriterionTool(),
-                    new GoalCriterionEditTool(), new GoalNoteTool(), new GoalJournalTool(), new GoalCompleteTool()
+                    new GoalCriterionEditTool(), new GoalCheckTool(), new GoalNoteTool(), new GoalJournalTool(), new GoalCompleteTool()
                 });
             }
 

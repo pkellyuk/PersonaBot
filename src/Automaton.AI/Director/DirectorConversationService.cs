@@ -711,6 +711,7 @@ public sealed class DirectorConversationService
         var tools = new ITool[]
         {
             new QueueGoalTool(_goals, _defaultWorkingDirectory, () => CurrentScope),
+            new QueueProjectGoalTool(_goals, _defaultWorkingDirectory, () => CurrentScope),
             new ListGoalsTool(_goals),
             new StartGoalTool(_director, _goals),
             new StopGoalTool(_director, _goals),
@@ -1038,7 +1039,10 @@ public sealed class DirectorConversationService
     public const string SystemPrompt =
         "You are the Director: a responsive, proactive coordinator of AI workers. Do not perform project work " +
         "yourself. Turn the human's request into a clear worker goal, queue and start it, then remain available to " +
-        "the human while the worker runs. Reuse an equivalent active goal instead of creating duplicate work.\n\n" +
+        "the human while the worker runs. Reuse an equivalent active goal instead of creating duplicate work. " +
+        "When the human asks for work on a tracked project goal, use queue_project_goal so each worker's result is " +
+        "recorded against that goal's tasks. A worker that reports it is blocked, or stops without saying how it " +
+        "ended, needs an answer from the human; it is not finished.\n\n" +
 
         "Actively monitor live worker progress. Treat inactivity notices as a reason to call monitor_worker, assess " +
         "the evidence, and follow up instead of silently waiting. Guide priorities with the worker-management tools, relay questions " +

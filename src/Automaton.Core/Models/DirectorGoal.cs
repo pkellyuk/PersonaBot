@@ -121,6 +121,53 @@ public class DirectorGoal
     [JsonPropertyName("pendingAnswer")]
     public string? PendingAnswer { get; set; }
 
+    /// <summary>
+    /// The project goal this work belongs to, when it is one task of a tracked goal. The
+    /// Director's queue and the project's goals stay separate things; this is the link.
+    /// </summary>
+    [JsonPropertyName("projectGoalId")]
+    public string? ProjectGoalId { get; set; }
+
+    /// <summary>The task of <see cref="ProjectGoalId"/> the worker is executing (its GUID).</summary>
+    [JsonPropertyName("goalTaskId")]
+    public string? GoalTaskId { get; set; }
+
+    /// <summary>
+    /// When true, finishing this task queues the project goal's next runnable task, and so
+    /// on until none is left or one blocks.
+    /// </summary>
+    [JsonPropertyName("chainProjectGoal")]
+    public bool ChainProjectGoal { get; set; }
+
+    /// <summary>Identifies one attempt. A new one is minted on every dispatch.</summary>
+    [JsonPropertyName("runId")]
+    public string? RunId { get; set; }
+
+    /// <summary>The session id of the worker's conversation, which is how a tool call finds its goal.</summary>
+    [JsonPropertyName("workerSessionId")]
+    public string? WorkerSessionId { get; set; }
+
+    /// <summary>Done, Failed, Blocked or Unreported: what the worker itself said, through report_outcome.</summary>
+    [JsonPropertyName("reportedOutcome")]
+    public string? ReportedOutcome { get; set; }
+
+    [JsonPropertyName("reportedSummary")]
+    public string? ReportedSummary { get; set; }
+
+    /// <summary>The run that reported. A report only counts for the run that is current.</summary>
+    [JsonPropertyName("reportedRunId")]
+    public string? ReportedRunId { get; set; }
+
+    [JsonPropertyName("reportedAt")]
+    public DateTime? ReportedAt { get; set; }
+
+    /// <summary>True when the current run has said how it ended.</summary>
+    [JsonIgnore]
+    public bool HasReportForCurrentRun =>
+        !string.IsNullOrWhiteSpace(RunId) &&
+        !string.IsNullOrWhiteSpace(ReportedOutcome) &&
+        string.Equals(RunId, ReportedRunId, StringComparison.Ordinal);
+
     [JsonPropertyName("createdAt")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

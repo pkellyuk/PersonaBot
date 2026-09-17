@@ -25,6 +25,21 @@ public class DirectorGoalService
     /// </summary>
     public event Action<DirectorGoal>? GoalChanged;
 
+    private readonly ConfigDatabase? _database;
+
+    // Resolved on use, not at construction: this is a DI singleton, and config.db must not be
+    // opened merely because the container built it.
+    private ConfigDatabase _db => _database ?? ConfigDatabase.Instance;
+
+    public DirectorGoalService()
+    {
+    }
+
+    public DirectorGoalService(ConfigDatabase database)
+    {
+        _database = database ?? throw new ArgumentNullException(nameof(database));
+    }
+
     /// <summary>
     /// Adds a goal to the back of the queue. Assigns an id and a position if the
     /// caller has not.
@@ -45,7 +60,7 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log($"DirectorGoalService.QueueAsync: Entry - title={goal.Title}, dir={goal.WorkingDirectory}");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
 
             if (string.IsNullOrWhiteSpace(goal.Id))
             {
@@ -64,10 +79,10 @@ public class DirectorGoalService
             db.Execute(@"
                 INSERT INTO DirectorGoals
                     (Id, Title, Detail, WorkingDirectory, ProjectId, OriginatingThreadId, OriginatingSessionKey, Position, Status,
-                     WorkerStateId, LastStatus, Outcome, BlockedQuestion, PendingAnswer, CreatedAt, StartedAt, FinishedAt)
+                     WorkerStateId, LastStatus, Outcome, BlockedQuestion, PendingAnswer, CreatedAt, StartedAt, FinishedAt, ProjectGoalId, GoalTaskId, ChainProjectGoal)
                 VALUES
                     (@Id, @Title, @Detail, @WorkingDirectory, @ProjectId, @OriginatingThreadId, @OriginatingSessionKey, @Position, @Status,
-                     @WorkerStateId, @LastStatus, @Outcome, @BlockedQuestion, @PendingAnswer, @CreatedAt, @StartedAt, @FinishedAt)",
+                     @WorkerStateId, @LastStatus, @Outcome, @BlockedQuestion, @PendingAnswer, @CreatedAt, @StartedAt, @FinishedAt, @ProjectGoalId, @GoalTaskId, @ChainProjectGoal)",
                 new SqliteParameter("@Id", goal.Id),
                 new SqliteParameter("@Title", goal.Title),
                 new SqliteParameter("@Detail", (object?)goal.Detail ?? DBNull.Value),
@@ -84,7 +99,10 @@ public class DirectorGoalService
                 new SqliteParameter("@PendingAnswer", (object?)goal.PendingAnswer ?? DBNull.Value),
                 new SqliteParameter("@CreatedAt", goal.CreatedAt.ToString("O")),
                 new SqliteParameter("@StartedAt", (object?)goal.StartedAt?.ToString("O") ?? DBNull.Value),
-                new SqliteParameter("@FinishedAt", (object?)goal.FinishedAt?.ToString("O") ?? DBNull.Value));
+                new SqliteParameter("@FinishedAt", (object?)goal.FinishedAt?.ToString("O") ?? DBNull.Value),
+                new SqliteParameter("@ProjectGoalId", (object?)goal.ProjectGoalId ?? DBNull.Value),
+                new SqliteParameter("@GoalTaskId", (object?)goal.GoalTaskId ?? DBNull.Value),
+                new SqliteParameter("@ChainProjectGoal", goal.ChainProjectGoal ? 1 : 0));
 
             GoalChanged?.Invoke(goal);
 
@@ -115,7 +133,7 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log($"DirectorGoalService.QueueUniqueActiveAsync: Entry - title={goal.Title}, dir={goal.WorkingDirectory}");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             DirectorGoal? stored = null;
             var created = false;
 
@@ -130,6 +148,8 @@ public class DirectorGoalService
                       AND COALESCE(ProjectId, '') = COALESCE(@ProjectId, '') COLLATE NOCASE
                       AND COALESCE(OriginatingThreadId, '') = COALESCE(@OriginatingThreadId, '') COLLATE NOCASE
                       AND COALESCE(OriginatingSessionKey, '') = COALESCE(@OriginatingSessionKey, '') COLLATE NOCASE
+                      AND COALESCE(ProjectGoalId, '') = COALESCE(@ProjectGoalId, '') COLLATE NOCASE
+                      AND COALESCE(GoalTaskId, '') = COALESCE(@GoalTaskId, '') COLLATE NOCASE
                     ORDER BY Position ASC
                     LIMIT 1",
                     new SqliteParameter("@Title", goal.Title),
@@ -137,7 +157,9 @@ public class DirectorGoalService
                     new SqliteParameter("@WorkingDirectory", goal.WorkingDirectory ?? string.Empty),
                     new SqliteParameter("@ProjectId", (object?)goal.ProjectId ?? DBNull.Value),
                     new SqliteParameter("@OriginatingThreadId", (object?)goal.OriginatingThreadId ?? DBNull.Value),
-                    new SqliteParameter("@OriginatingSessionKey", (object?)goal.OriginatingSessionKey ?? DBNull.Value));
+                    new SqliteParameter("@OriginatingSessionKey", (object?)goal.OriginatingSessionKey ?? DBNull.Value),
+                    new SqliteParameter("@ProjectGoalId", (object?)goal.ProjectGoalId ?? DBNull.Value),
+                    new SqliteParameter("@GoalTaskId", (object?)goal.GoalTaskId ?? DBNull.Value));
 
                 if (existingRows.Count > 0)
                 {
@@ -157,10 +179,10 @@ public class DirectorGoalService
                 ConfigDatabase.ExecuteOnConnection(connection, transaction, @"
                     INSERT INTO DirectorGoals
                         (Id, Title, Detail, WorkingDirectory, ProjectId, OriginatingThreadId, OriginatingSessionKey, Position, Status,
-                         WorkerStateId, LastStatus, Outcome, BlockedQuestion, PendingAnswer, CreatedAt, StartedAt, FinishedAt)
+                         WorkerStateId, LastStatus, Outcome, BlockedQuestion, PendingAnswer, CreatedAt, StartedAt, FinishedAt, ProjectGoalId, GoalTaskId, ChainProjectGoal)
                     VALUES
                         (@Id, @Title, @Detail, @WorkingDirectory, @ProjectId, @OriginatingThreadId, @OriginatingSessionKey, @Position, @Status,
-                         @WorkerStateId, @LastStatus, @Outcome, @BlockedQuestion, @PendingAnswer, @CreatedAt, @StartedAt, @FinishedAt)",
+                         @WorkerStateId, @LastStatus, @Outcome, @BlockedQuestion, @PendingAnswer, @CreatedAt, @StartedAt, @FinishedAt, @ProjectGoalId, @GoalTaskId, @ChainProjectGoal)",
                     new SqliteParameter("@Id", goal.Id),
                     new SqliteParameter("@Title", goal.Title),
                     new SqliteParameter("@Detail", (object?)goal.Detail ?? DBNull.Value),
@@ -177,7 +199,10 @@ public class DirectorGoalService
                     new SqliteParameter("@PendingAnswer", (object?)goal.PendingAnswer ?? DBNull.Value),
                     new SqliteParameter("@CreatedAt", goal.CreatedAt.ToString("O")),
                     new SqliteParameter("@StartedAt", (object?)goal.StartedAt?.ToString("O") ?? DBNull.Value),
-                    new SqliteParameter("@FinishedAt", (object?)goal.FinishedAt?.ToString("O") ?? DBNull.Value));
+                    new SqliteParameter("@FinishedAt", (object?)goal.FinishedAt?.ToString("O") ?? DBNull.Value),
+                new SqliteParameter("@ProjectGoalId", (object?)goal.ProjectGoalId ?? DBNull.Value),
+                new SqliteParameter("@GoalTaskId", (object?)goal.GoalTaskId ?? DBNull.Value),
+                new SqliteParameter("@ChainProjectGoal", goal.ChainProjectGoal ? 1 : 0));
 
                 stored = goal;
                 created = true;
@@ -201,7 +226,7 @@ public class DirectorGoalService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             var sql = "SELECT * FROM DirectorGoals";
             var parameters = new List<SqliteParameter>();
 
@@ -229,7 +254,7 @@ public class DirectorGoalService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             var rows = db.Query(@"
                 SELECT * FROM DirectorGoals
                 WHERE Status IN ('Running', 'Blocked', 'Queued')
@@ -254,7 +279,7 @@ public class DirectorGoalService
 
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             var rows = db.Query("SELECT * FROM DirectorGoals WHERE Id = @Id", new SqliteParameter("@Id", id));
             return rows.Count == 0 ? null : RowToGoal(rows[0]);
         });
@@ -268,7 +293,7 @@ public class DirectorGoalService
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             var rows = db.Query(
                 "SELECT * FROM DirectorGoals WHERE Status = @Status COLLATE NOCASE ORDER BY Position ASC LIMIT 1",
                 new SqliteParameter("@Status", DirectorGoalStatus.Queued.ToString()));
@@ -277,11 +302,21 @@ public class DirectorGoalService
         });
     }
 
+    /// <summary>
+    /// Every queued goal, in dispatch order. Dispatch walks this, not just the front, because
+    /// a goal whose project task is being worked on by someone else cannot start yet and must
+    /// not hold up the goals behind it.
+    /// </summary>
+    public Task<List<DirectorGoal>> ListQueuedInOrderAsync()
+    {
+        return ListAsync(DirectorGoalStatus.Queued);
+    }
+
     public Task<int> CountAsync(DirectorGoalStatus status)
     {
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             return (int)db.ExecuteScalar<long>(
                 "SELECT COUNT(*) FROM DirectorGoals WHERE Status = @Status COLLATE NOCASE",
                 new SqliteParameter("@Status", status.ToString()));
@@ -293,6 +328,15 @@ public class DirectorGoalService
     /// on the first dispatch only, so a resumed goal still reports when the work began.
     /// </summary>
     public Task<DirectorGoal?> MarkRunningAsync(string id, string workerStateId)
+    {
+        return MarkRunningAsync(id, workerStateId, Guid.NewGuid().ToString("N"), null);
+    }
+
+    /// <summary>
+    /// Marks a goal as dispatched for one attempt. <paramref name="runId"/> identifies the
+    /// attempt, and anything reported by an earlier attempt stops counting.
+    /// </summary>
+    public Task<DirectorGoal?> MarkRunningAsync(string id, string workerStateId, string runId, string? workerSessionId)
     {
         if (string.IsNullOrWhiteSpace(id))
         {
@@ -308,11 +352,13 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log($"DirectorGoalService.MarkRunningAsync: Entry - id={id}, worker={workerStateId}");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             db.Execute(@"
                 UPDATE DirectorGoals
                 SET Status = @Status,
                     WorkerStateId = @WorkerStateId,
+                    RunId = @RunId,
+                    WorkerSessionId = COALESCE(@WorkerSessionId, WorkerSessionId),
                     StartedAt = COALESCE(StartedAt, @StartedAt),
                     FinishedAt = NULL,
                     BlockedQuestion = NULL
@@ -320,6 +366,8 @@ public class DirectorGoalService
                 new SqliteParameter("@Id", id),
                 new SqliteParameter("@Status", DirectorGoalStatus.Running.ToString()),
                 new SqliteParameter("@WorkerStateId", workerStateId),
+                new SqliteParameter("@RunId", runId),
+                new SqliteParameter("@WorkerSessionId", (object?)workerSessionId ?? DBNull.Value),
                 new SqliteParameter("@StartedAt", DateTime.UtcNow.ToString("O")));
 
             return await NotifyChangedAsync(id).ConfigureAwait(false);
@@ -339,7 +387,7 @@ public class DirectorGoalService
 
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             db.Execute("UPDATE DirectorGoals SET LastStatus = @LastStatus WHERE Id = @Id",
                 new SqliteParameter("@Id", id),
                 new SqliteParameter("@LastStatus", (object?)statusLine ?? DBNull.Value));
@@ -358,7 +406,7 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log($"DirectorGoalService.MarkBlockedAsync: Entry - id={id}");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             db.Execute("UPDATE DirectorGoals SET Status = @Status, BlockedQuestion = @Question WHERE Id = @Id",
                 new SqliteParameter("@Id", id),
                 new SqliteParameter("@Status", DirectorGoalStatus.Blocked.ToString()),
@@ -390,7 +438,7 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log($"DirectorGoalService.MarkFinishedAsync: Entry - id={id}, status={status}");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             db.Execute(@"
                 UPDATE DirectorGoals
                 SET Status = @Status,
@@ -422,7 +470,7 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log($"DirectorGoalService.RequeueAsync: Entry - id={id}");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             db.Execute(@"
                 UPDATE DirectorGoals
                 SET Status = @Status, BlockedQuestion = NULL, FinishedAt = NULL
@@ -455,7 +503,7 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log($"DirectorGoalService.RecordAnswerAsync: Entry - id={id}");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             db.Execute(@"
                 UPDATE DirectorGoals
                 SET Status = @Status,
@@ -484,7 +532,7 @@ public class DirectorGoalService
 
         return Task.Run(() =>
         {
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             db.Execute("UPDATE DirectorGoals SET PendingAnswer = NULL WHERE Id = @Id",
                 new SqliteParameter("@Id", id));
         });
@@ -507,7 +555,7 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log($"DirectorGoalService.ReprioritiseAsync: Entry - id={id}, newIndex={newIndex}");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
 
             var queued = db.Query(
                 "SELECT Id FROM DirectorGoals WHERE Status = @Status COLLATE NOCASE ORDER BY Position ASC",
@@ -551,7 +599,7 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log($"DirectorGoalService.DeleteAsync: Entry - id={id}");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
             db.Execute("DELETE FROM DirectorGoals WHERE Id = @Id", new SqliteParameter("@Id", id));
 
             AutomatonDebug.Log($"DirectorGoalService.DeleteAsync: Exit - id={id}");
@@ -570,14 +618,57 @@ public class DirectorGoalService
         {
             AutomatonDebug.Log("DirectorGoalService.ReconcileInterruptedAsync: Entry");
 
-            var db = ConfigDatabase.Instance;
+            var db = _db;
+
+            // A run that had already said how it ended, when the process died before the worker
+            // unwound, ends that way. Its task was updated in the same transaction as the report.
+            var finishedByReport = 0;
+            foreach (var row in db.Query("SELECT * FROM DirectorGoals WHERE Status = @Running COLLATE NOCASE AND ReportedOutcome IS NOT NULL AND ReportedRunId = RunId",
+                         new SqliteParameter("@Running", DirectorGoalStatus.Running.ToString())))
+            {
+                var interrupted = RowToGoal(row);
+                var status = interrupted.ReportedOutcome?.ToLowerInvariant() switch
+                {
+                    "done" => DirectorGoalStatus.Done,
+                    "failed" => DirectorGoalStatus.Failed,
+                    "blocked" => DirectorGoalStatus.Blocked,
+                    _ => (DirectorGoalStatus?)null
+                };
+
+                if (status == null)
+                {
+                    continue;
+                }
+
+                db.Execute("UPDATE DirectorGoals SET Status = @Status, Outcome = COALESCE(@Outcome, Outcome), FinishedAt = @FinishedAt, LastStatus = 'Finished from its report after a restart' WHERE Id = @Id",
+                    new SqliteParameter("@Status", status.Value.ToString()),
+                    new SqliteParameter("@Outcome", (object?)interrupted.ReportedSummary ?? DBNull.Value),
+                    new SqliteParameter("@FinishedAt", status == DirectorGoalStatus.Blocked ? DBNull.Value : DateTime.UtcNow.ToString("O")),
+                    new SqliteParameter("@Id", interrupted.Id));
+                finishedByReport++;
+            }
+
             var recovered = db.Execute(@"
                 UPDATE DirectorGoals
                 SET Status = @Queued,
+                    RunId = NULL,
                     LastStatus = 'Interrupted - requeued after restart'
                 WHERE Status = @Running COLLATE NOCASE",
                 new SqliteParameter("@Queued", DirectorGoalStatus.Queued.ToString()),
                 new SqliteParameter("@Running", DirectorGoalStatus.Running.ToString()));
+
+            // Tasks those runs had claimed are claimed by nobody now.
+            var released = 0;
+            try
+            {
+                released = new Goals.GoalTrackingService(db).ReleaseOrphanedWorkerClaims();
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"DirectorGoalService.ReconcileInterruptedAsync: could not release worker claims - {ex.Message}");
+            }
+
+            AutomatonDebug.Log($"DirectorGoalService.ReconcileInterruptedAsync: finished {finishedByReport} from their reports, released {released} task claim(s)");
 
             AutomatonDebug.Log($"DirectorGoalService.ReconcileInterruptedAsync: Exit - requeued {recovered} interrupted goal(s)");
             return recovered;
@@ -621,6 +712,15 @@ public class DirectorGoalService
             Outcome = row.TryGetValue("Outcome", out var outcome) ? outcome as string : null,
             BlockedQuestion = row.TryGetValue("BlockedQuestion", out var question) ? question as string : null,
             PendingAnswer = row.TryGetValue("PendingAnswer", out var answer) ? answer as string : null,
+            ProjectGoalId = row.TryGetValue("ProjectGoalId", out var projectGoalId) ? projectGoalId as string : null,
+            GoalTaskId = row.TryGetValue("GoalTaskId", out var goalTaskId) ? goalTaskId as string : null,
+            ChainProjectGoal = row.TryGetValue("ChainProjectGoal", out var chain) && Convert.ToInt64(chain ?? 0L) != 0,
+            RunId = row.TryGetValue("RunId", out var runId) ? runId as string : null,
+            WorkerSessionId = row.TryGetValue("WorkerSessionId", out var workerSession) ? workerSession as string : null,
+            ReportedOutcome = row.TryGetValue("ReportedOutcome", out var reportedOutcome) ? reportedOutcome as string : null,
+            ReportedSummary = row.TryGetValue("ReportedSummary", out var reportedSummary) ? reportedSummary as string : null,
+            ReportedRunId = row.TryGetValue("ReportedRunId", out var reportedRunId) ? reportedRunId as string : null,
+            ReportedAt = row.TryGetValue("ReportedAt", out var reportedAt) ? ParseTimestamp(reportedAt as string) : null,
             CreatedAt = ParseTimestamp(row["CreatedAt"] as string) ?? DateTime.UtcNow,
             StartedAt = row.TryGetValue("StartedAt", out var started) ? ParseTimestamp(started as string) : null,
             FinishedAt = row.TryGetValue("FinishedAt", out var finished) ? ParseTimestamp(finished as string) : null

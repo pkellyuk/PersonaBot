@@ -39,7 +39,8 @@ public static class GoalDigestBuilder
         string? projectId,
         string? sessionId,
         IReadOnlyCollection<string>? toolIds,
-        int maxChars = DefaultMaxChars)
+        int maxChars = DefaultMaxChars,
+        string? claimantId = null)
     {
         if (service == null)
         {
@@ -60,7 +61,9 @@ public static class GoalDigestBuilder
             .ToList();
 
         var canTrack = toolIds != null && toolIds.Contains(TrackingToolId, StringComparer.OrdinalIgnoreCase);
-        var claimant = string.IsNullOrWhiteSpace(sessionId) ? null : $"chat:{sessionId!.Trim()}";
+        var claimant = !string.IsNullOrWhiteSpace(claimantId)
+            ? claimantId
+            : string.IsNullOrWhiteSpace(sessionId) ? null : $"chat:{sessionId!.Trim()}";
         var boundId = string.IsNullOrWhiteSpace(sessionId) ? null : service.GetBinding(sessionId!);
 
         GoalHeader? chosen = null;
@@ -340,7 +343,14 @@ public sealed class GoalDigestProvider : IRequestContextProvider
                 return null;
             }
 
-            return GoalDigestBuilder.Build(service, context.ProjectId, context.SessionId, toolIds);
+            // A Director worker holds its task as its run, not as a chat.
+            string? claimant = null;
+            if (string.Equals(context.Agent, GoalTrackingService.WorkerAgent, StringComparison.OrdinalIgnoreCase))
+            {
+                claimant = service.FindWorkerRun(context.SessionId)?.ClaimantId;
+            }
+
+            return GoalDigestBuilder.Build(service, context.ProjectId, context.SessionId, toolIds, GoalDigestBuilder.DefaultMaxChars, claimant);
         }
         catch (Exception ex)
         {

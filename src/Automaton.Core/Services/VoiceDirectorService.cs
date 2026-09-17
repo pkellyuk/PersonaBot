@@ -1,3 +1,5 @@
+using Automaton.Core.Models.Goals;
+using Automaton.Core.Services.Goals;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -79,12 +81,36 @@ public sealed class VoiceDirectorService
     /// <summary>How long a silent running worker may go before the Director checks it.</summary>
     public TimeSpan WorkerInactivityThreshold { get; set; } = TimeSpan.FromMinutes(2);
 
+    /// <summary>The message sent once to a worker whose turn ended without report_outcome.</summary>
+    public const string ReportReminder =
+        "You stopped without calling report_outcome. Call it now: result=done with a summary if the goal is finished, " +
+        "result=blocked with your question if you need a decision only the human can make, or result=failed with what went wrong.";
+
+    private readonly Func<GoalTrackingService> _goalTracking;
+    private readonly Func<DirectorGoal, string, Task<(string StateId, string SessionId)>> _ensureWorkerSession;
+
     public VoiceDirectorService(DirectorGoalService goals, IRemoteConversationService? conversations)
+        : this(goals, conversations, null, null)
+    {
+    }
+
+    /// <param name="goalTracking">Where project goals live. Defaults to the real database.</param>
+    /// <param name="ensureWorkerSession">
+    /// Creates the worker's conversation if it does not exist and returns its state id and
+    /// session id. Defaults to the real conversation store; tests supply their own.
+    /// </param>
+    public VoiceDirectorService(
+        DirectorGoalService goals,
+        IRemoteConversationService? conversations,
+        Func<GoalTrackingService>? goalTracking,
+        Func<DirectorGoal, string, Task<(string StateId, string SessionId)>>? ensureWorkerSession)
     {
         AutomatonDebug.Log("VoiceDirectorService: Constructor entered");
 
         _goals = goals ?? throw new ArgumentNullException(nameof(goals));
         _conversations = conversations;
+        _goalTracking = goalTracking ?? (() => new GoalTrackingService());
+        _ensureWorkerSession = ensureWorkerSession ?? EnsureWorkerSessionAsync;
 
         AutomatonDebug.Log($"VoiceDirectorService: Constructor exiting - conversations={(_conversations == null ? "null" : "present")}");
     }
@@ -128,17 +154,32 @@ public sealed class VoiceDirectorService
             return null;
         }
 
-        var next = await _goals.NextQueuedAsync().ConfigureAwait(false);
-        if (next == null)
+        var queued = await _goals.ListQueuedInOrderAsync().ConfigureAwait(false);
+        if (queued.Count == 0)
         {
             AutomatonDebug.Log("VoiceDirectorService.DispatchNextAsync: Exit - queue is empty");
             return null;
         }
 
-        var started = await StartGoalAsync(next.Id, cancellationToken).ConfigureAwait(false);
+        // In order, but not only the front: a goal whose project task someone else is working
+        // on cannot start yet, and must not hold up the goals behind it.
+        foreach (var candidate in queued)
+        {
+            if (!HasFreeSlot)
+            {
+                break;
+            }
 
-        AutomatonDebug.Log($"VoiceDirectorService.DispatchNextAsync: Exit - started={started?.Id ?? "(none)"}");
-        return started;
+            var started = await StartGoalAsync(candidate.Id, cancellationToken).ConfigureAwait(false);
+            if (started != null)
+            {
+                AutomatonDebug.Log($"VoiceDirectorService.DispatchNextAsync: Exit - started={started.Id}");
+                return started;
+            }
+        }
+
+        AutomatonDebug.Log($"VoiceDirectorService.DispatchNextAsync: Exit - none of {queued.Count} queued goal(s) could start");
+        return null;
     }
 
     /// <summary>
@@ -200,14 +241,43 @@ public sealed class VoiceDirectorService
 
         try
         {
-            var workerStateId = await EnsureWorkerSessionAsync(goal).ConfigureAwait(false);
-            var dispatched = await _goals.MarkRunningAsync(goal.Id, workerStateId).ConfigureAwait(false) ?? goal;
+            var goalContext = DescribeLinkedGoal(goal);
+            var (workerStateId, workerSessionId) = await _ensureWorkerSession(goal, BuildWorkerSystemPrompt(goal, goalContext)).ConfigureAwait(false);
+            var runId = Guid.NewGuid().ToString("N");
+
+            DirectorGoal dispatched;
+            if (IsLinked(goal))
+            {
+                // Claim and dispatch are one transaction: the task becomes Doing in this run's
+                // name and the goal becomes Running, or neither.
+                try
+                {
+                    await Task.Run(() => _goalTracking().DispatchWorkerOnTask(goal, runId, workerStateId, workerSessionId)).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is GoalRuleException || ex is GoalNotFoundException)
+                {
+                    // Not a failure. The task is held by someone else, or waits on another; the
+                    // goal stays queued, the slot is given back, and the next goal is tried.
+                    ReleaseSlot(goal.Id);
+                    await _goals.UpdateStatusLineAsync(goal.Id, $"Waiting: {ex.Message}").ConfigureAwait(false);
+                    AutomatonDebug.Log($"VoiceDirectorService.StartGoalAsync: Exit - {goal.Id} stays queued: {ex.Message}");
+                    return null;
+                }
+
+                dispatched = await _goals.GetAsync(goal.Id).ConfigureAwait(false) ?? goal;
+            }
+            else
+            {
+                dispatched = await _goals.MarkRunningAsync(goal.Id, workerStateId, runId, workerSessionId).ConfigureAwait(false) ?? goal;
+            }
+
+            var brief = BuildWorkerBrief(dispatched, goalContext);
 
             WorkerStateChanged?.Invoke(dispatched);
             ReportStatus(goal.Id, "Starting…");
 
             // Fire-and-forget: goals run concurrently up to the cap, each single-flight.
-            _ = Task.Run(() => RunWorkerAsync(dispatched, workerStateId, cts), CancellationToken.None);
+            _ = Task.Run(() => RunWorkerAsync(dispatched, workerStateId, brief, cts), CancellationToken.None);
 
             AutomatonDebug.Log($"VoiceDirectorService.StartGoalAsync: Exit - dispatched {goal.Id} to {workerStateId}");
             return dispatched;
@@ -295,7 +365,7 @@ public sealed class VoiceDirectorService
     /// Runs the worker turn to completion and records the outcome. Owns the slot for
     /// its whole life and always releases it.
     /// </summary>
-    private async Task RunWorkerAsync(DirectorGoal goal, string workerStateId, CancellationTokenSource cts)
+    private async Task RunWorkerAsync(DirectorGoal goal, string workerStateId, string brief, CancellationTokenSource cts)
     {
         AutomatonDebug.Log($"VoiceDirectorService.RunWorkerAsync: Entry - goalId={goal.Id}, worker={workerStateId}");
 
@@ -303,9 +373,19 @@ public sealed class VoiceDirectorService
         // ever shows the latest line.
         string? lastStatus = null;
         var activity = new WorkerActivityTracker(() => DateTimeOffset.UtcNow);
+        var answerDelivered = string.IsNullOrWhiteSpace(goal.PendingAnswer) ? 1 : 0;
         void Report(string status)
         {
             activity.RecordActivity();
+
+            // The first sign of life means the provider accepted the brief, and with it the
+            // human's answer. Cleared now, not only on success, so a run that then fails or is
+            // cancelled does not deliver the same answer again as though it were new.
+            if (Interlocked.Exchange(ref answerDelivered, 1) == 0)
+            {
+                _ = _goals.ClearPendingAnswerAsync(goal.Id);
+            }
+
             if (status == lastStatus)
             {
                 return;
@@ -325,39 +405,22 @@ public sealed class VoiceDirectorService
             // the same provider (especially important for single-slot local servers).
             await Task.Delay(WorkerDispatchGracePeriod, cts.Token).ConfigureAwait(false);
 
-            var transcript = await _conversations!.SendMessageWithStreamingAsync(
-                stateId: workerStateId,
-                displayName: string.IsNullOrWhiteSpace(goal.Title) ? "Worker" : goal.Title,
-                fallbackWorkingDirectory: goal.WorkingDirectory,
-                userMessage: BuildWorkerBrief(goal),
-                onTextDelta: _ => Report("Writing response…"),
-                onStreamEvent: streamEvent => Report(StreamEventDescriber.Describe(streamEvent)),
-                // Workers run in FullPermissionMode (set when the session is seeded), so
-                // this is never consulted. It is passed anyway so that a session somehow
-                // left in ASK mode cannot throw UnauthorizedAccessException and kill the
-                // goal for want of a handler.
-                askPermission: _ => Task.CompletedTask,
-                askQuestion: request => Task.FromException<QuestionResponse>(
-                    BlockOnQuestion(goal, request)),
-                cancellationToken: cts.Token).ConfigureAwait(false);
+            var transcript = await SendToWorkerAsync(goal, workerStateId, brief, Report, cts.Token).ConfigureAwait(false);
 
-            // The answer has now been delivered in the brief; drop it so a later
-            // restart does not present it again as though it were new.
-            if (!string.IsNullOrWhiteSpace(goal.PendingAnswer))
+            // A turn that ends cleanly says nothing about whether the goal was achieved: a
+            // worker that writes "I could not do this" also ends cleanly. The worker says how
+            // it ended, through report_outcome; silence gets one reminder, and then is treated
+            // as a question for the human, never as Done.
+            var current = await _goals.GetAsync(goal.Id).ConfigureAwait(false) ?? goal;
+            if (!current.HasReportForCurrentRun)
             {
-                await _goals.ClearPendingAnswerAsync(goal.Id).ConfigureAwait(false);
+                AutomatonDebug.Log($"VoiceDirectorService.RunWorkerAsync: goal {goal.Id} ended its turn without reporting; reminding once");
+                transcript = await SendToWorkerAsync(goal, workerStateId, ReportReminder, Report, cts.Token).ConfigureAwait(false);
+                current = await _goals.GetAsync(goal.Id).ConfigureAwait(false) ?? goal;
             }
 
-            var outcome = ExtractOutcome(transcript);
-            var finished = await _goals.MarkFinishedAsync(goal.Id, DirectorGoalStatus.Done, outcome).ConfigureAwait(false);
-
-            if (finished != null)
-            {
-                WorkerStateChanged?.Invoke(finished);
-                WorkerFinished?.Invoke(finished);
-            }
-
-            AutomatonDebug.Log($"VoiceDirectorService.RunWorkerAsync: Exit - goal {goal.Id} done");
+            await FinishFromReportAsync(current, transcript).ConfigureAwait(false);
+            AutomatonDebug.Log($"VoiceDirectorService.RunWorkerAsync: Exit - goal {goal.Id}, reported={current.ReportedOutcome ?? "nothing"}");
         }
         catch (DirectorWorkerBlockedException blocked)
         {
@@ -365,6 +428,7 @@ public sealed class VoiceDirectorService
             // waits for an answer. Recorded before the throw, so nothing to do here but
             // announce it.
             AutomatonDebug.Log($"VoiceDirectorService.RunWorkerAsync: goal {goal.Id} is blocked on a question");
+            ReleaseLinkedTask(goal, GoalTaskStatus.Blocked, blocked.Question);
 
             var parked = await _goals.GetAsync(goal.Id).ConfigureAwait(false);
             if (parked != null)
@@ -376,6 +440,18 @@ public sealed class VoiceDirectorService
         catch (OperationCanceledException)
         {
             AutomatonDebug.Log($"VoiceDirectorService.RunWorkerAsync: goal {goal.Id} cancelled");
+
+            // A run that had already said how it ended keeps that outcome: being stopped a
+            // moment later does not turn finished work into cancelled work.
+            var reported = await _goals.GetAsync(goal.Id).ConfigureAwait(false);
+            if (reported != null && reported.HasReportForCurrentRun)
+            {
+                AutomatonDebug.Log($"VoiceDirectorService.RunWorkerAsync: goal {goal.Id} had already reported {reported.ReportedOutcome}; that stands");
+                await FinishFromReportAsync(reported, null).ConfigureAwait(false);
+                return;
+            }
+
+            ReleaseLinkedTask(goal, GoalTaskStatus.Todo, "the worker was stopped before it finished");
 
             var cancelled = await _goals
                 .MarkFinishedAsync(goal.Id, DirectorGoalStatus.Cancelled, "Stopped before it finished.")
@@ -389,6 +465,7 @@ public sealed class VoiceDirectorService
         catch (Exception ex)
         {
             AutomatonDebug.LogError($"VoiceDirectorService.RunWorkerAsync: goal {goal.Id} failed - {ex.Message}");
+            ReleaseLinkedTask(goal, GoalTaskStatus.Blocked, $"the worker failed: {ex.Message}");
 
             var failed = await _goals
                 .MarkFinishedAsync(goal.Id, DirectorGoalStatus.Failed, ex.Message)
@@ -425,6 +502,184 @@ public sealed class VoiceDirectorService
                 }
             }
         }
+    }
+
+    private Task<RemoteConversationTranscript> SendToWorkerAsync(DirectorGoal goal, string workerStateId, string message, Action<string> report, CancellationToken cancellationToken)
+    {
+        return _conversations!.SendMessageWithStreamingAsync(
+            stateId: workerStateId,
+            displayName: string.IsNullOrWhiteSpace(goal.Title) ? "Worker" : goal.Title,
+            fallbackWorkingDirectory: goal.WorkingDirectory,
+            userMessage: message,
+            onTextDelta: _ => report("Writing response…"),
+            onStreamEvent: streamEvent => report(StreamEventDescriber.Describe(streamEvent)),
+            // Workers run in FullPermissionMode (set when the session is seeded), so
+            // this is never consulted. It is passed anyway so that a session somehow
+            // left in ASK mode cannot throw UnauthorizedAccessException and kill the
+            // goal for want of a handler.
+            askPermission: _ => Task.CompletedTask,
+            askQuestion: request => Task.FromException<QuestionResponse>(
+                BlockOnQuestion(goal, request)),
+            cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// Ends the goal the way its worker said it ended. With no report at all, the goal is
+    /// parked as a question for the human - whether it finished is exactly what is not known.
+    /// </summary>
+    private async Task FinishFromReportAsync(DirectorGoal goal, RemoteConversationTranscript? transcript)
+    {
+        if (goal == null)
+        {
+            throw new ArgumentNullException(nameof(goal));
+        }
+
+        var reported = goal.HasReportForCurrentRun ? goal.ReportedOutcome : null;
+        var lastWords = ExtractOutcome(transcript);
+
+        if (string.Equals(reported, "Done", StringComparison.OrdinalIgnoreCase))
+        {
+            var done = await _goals.MarkFinishedAsync(goal.Id, DirectorGoalStatus.Done, goal.ReportedSummary ?? lastWords).ConfigureAwait(false);
+            if (done != null)
+            {
+                WorkerStateChanged?.Invoke(done);
+                WorkerFinished?.Invoke(done);
+                await QueueNextTaskOfChainAsync(done).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        if (string.Equals(reported, "Failed", StringComparison.OrdinalIgnoreCase))
+        {
+            var failed = await _goals.MarkFinishedAsync(goal.Id, DirectorGoalStatus.Failed, goal.ReportedSummary ?? lastWords).ConfigureAwait(false);
+            if (failed != null)
+            {
+                WorkerStateChanged?.Invoke(failed);
+                WorkerFinished?.Invoke(failed);
+            }
+
+            return;
+        }
+
+        string question;
+        if (string.Equals(reported, "Blocked", StringComparison.OrdinalIgnoreCase))
+        {
+            question = string.IsNullOrWhiteSpace(goal.BlockedQuestion) ? goal.ReportedSummary ?? "The worker needs a decision." : goal.BlockedQuestion!;
+        }
+        else
+        {
+            // Never silently Done.
+            question = "The worker stopped without saying whether it finished. Its last words: " +
+                       (string.IsNullOrWhiteSpace(lastWords) ? "(nothing)" : Shorten(lastWords!, 400));
+            AutomatonDebug.LogWarning($"VoiceDirectorService.FinishFromReportAsync: goal {goal.Id} run {goal.RunId} never reported; parked as a question");
+            await Task.Run(() => _goalTracking().RecordUnreported(goal.Id, goal.RunId ?? string.Empty)).ConfigureAwait(false);
+            ReleaseLinkedTask(goal, GoalTaskStatus.Blocked, question);
+        }
+
+        var parked = await _goals.MarkBlockedAsync(goal.Id, question).ConfigureAwait(false);
+        if (parked != null)
+        {
+            WorkerStateChanged?.Invoke(parked);
+            WorkerBlocked?.Invoke(parked, question);
+        }
+    }
+
+    /// <summary>
+    /// A goal queued with queue_project_goal carries on down the plan: when its task is done,
+    /// the project goal's next runnable task is queued, until none is left or one blocks.
+    /// </summary>
+    private async Task QueueNextTaskOfChainAsync(DirectorGoal finished)
+    {
+        if (!finished.ChainProjectGoal || !IsLinked(finished))
+        {
+            return;
+        }
+
+        try
+        {
+            var (goal, task) = await Task.Run(() => _goalTracking().ResolveTaskForQueue(finished.ProjectId!, finished.ProjectGoalId!, null)).ConfigureAwait(false);
+            var next = await _goals.QueueUniqueActiveAsync(ForTask(goal, task, finished.WorkingDirectory, chain: true, finished)).ConfigureAwait(false);
+            AutomatonDebug.Log($"VoiceDirectorService.QueueNextTaskOfChainAsync: {task.ShortId} of {goal.Id} queued as {next.Goal.Id} (created={next.Created})");
+        }
+        catch (Exception ex) when (ex is GoalRuleException || ex is GoalNotFoundException)
+        {
+            AutomatonDebug.Log($"VoiceDirectorService.QueueNextTaskOfChainAsync: chain for {finished.ProjectGoalId} ends here - {ex.Message}");
+        }
+    }
+
+    /// <summary>A Director goal for one task of a project goal.</summary>
+    public static DirectorGoal ForTask(TrackedGoal goal, GoalTask task, string workingDirectory, bool chain, DirectorGoal? origin = null)
+    {
+        if (goal == null)
+        {
+            throw new ArgumentNullException(nameof(goal));
+        }
+
+        if (task == null)
+        {
+            throw new ArgumentNullException(nameof(task));
+        }
+
+        var firstLine = task.Description.Split('\n')[0].Trim();
+        return new DirectorGoal
+        {
+            Title = $"{task.ShortId}: {Shorten(firstLine, 70)}",
+            Detail = task.Description,
+            WorkingDirectory = string.IsNullOrWhiteSpace(goal.WorkingFolder) ? workingDirectory : goal.WorkingFolder,
+            ProjectId = goal.ProjectId,
+            ProjectGoalId = goal.Id,
+            GoalTaskId = task.Id,
+            ChainProjectGoal = chain,
+            OriginatingThreadId = origin?.OriginatingThreadId,
+            OriginatingSessionKey = origin?.OriginatingSessionKey
+        };
+    }
+
+    private static bool IsLinked(DirectorGoal goal)
+    {
+        return !string.IsNullOrWhiteSpace(goal.ProjectId) && !string.IsNullOrWhiteSpace(goal.ProjectGoalId) && !string.IsNullOrWhiteSpace(goal.GoalTaskId);
+    }
+
+    private string? DescribeLinkedGoal(DirectorGoal goal)
+    {
+        if (!IsLinked(goal))
+        {
+            return null;
+        }
+
+        try
+        {
+            return _goalTracking().DescribeForWorker(goal);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"VoiceDirectorService.DescribeLinkedGoal: could not describe project goal {goal.ProjectGoalId} - {ex.Message}");
+            return null;
+        }
+    }
+
+    private void ReleaseLinkedTask(DirectorGoal goal, GoalTaskStatus status, string reason)
+    {
+        if (!IsLinked(goal))
+        {
+            return;
+        }
+
+        try
+        {
+            _goalTracking().ReleaseWorkerTask(goal, status, reason);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"VoiceDirectorService.ReleaseLinkedTask: could not release the task of {goal.Id} - {ex.Message}");
+        }
+    }
+
+    private static string Shorten(string text, int max)
+    {
+        var single = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return single.Length <= max ? single : single.Substring(0, max - 1).TrimEnd() + "…";
     }
 
     private async Task WatchForInactivityAsync(
@@ -524,7 +779,7 @@ public sealed class VoiceDirectorService
     /// The message that starts the worker off. Deliberately plain: the Director is a
     /// manager relaying a brief, not a prompt engineer.
     /// </summary>
-    private static string BuildWorkerBrief(DirectorGoal goal)
+    private static string BuildWorkerBrief(DirectorGoal goal, string? goalContext)
     {
         var detail = string.IsNullOrWhiteSpace(goal.Detail) ? "(no further detail)" : goal.Detail;
 
@@ -535,13 +790,35 @@ public sealed class VoiceDirectorService
             : "\n\nYou stopped to ask a question, and the human has answered: " +
               $"{goal.PendingAnswer}\nCarry on from where you left off.";
 
+        var context = string.IsNullOrWhiteSpace(goalContext) ? string.Empty : "\n\n" + goalContext;
+
         return "You have been assigned a goal. Work on it autonomously using the available tools.\n\n" +
                $"Goal: {goal.Title}\n" +
                $"Detail: {detail}" +
+               context +
                answer +
-               "\n\nWhen you are finished, close with a short plain-English summary of what you did and " +
-               "anything the human should know. That summary is read back to them, so keep it to a " +
-               "sentence or two and do not include code or file listings.";
+               "\n\nWhen you stop, call report_outcome to say how it ended: result=done with a short plain-English summary of what you did " +
+               "and anything the human should know; result=blocked with your question if you cannot go on without a decision only they can make; " +
+               "result=failed with what went wrong. The summary is read back to them, so keep it to a sentence or two and do not include code or file listings. " +
+               "A turn that ends without report_outcome is not treated as finished.";
+    }
+
+    private static string BuildWorkerSystemPrompt(DirectorGoal goal, string? goalContext)
+    {
+        var directory = string.IsNullOrWhiteSpace(goal.WorkingDirectory) ? Environment.CurrentDirectory : goal.WorkingDirectory;
+        return
+            "You are an autonomous worker executing one goal on behalf of a human, dispatched by a " +
+            "manager (the \"Director\") who is relaying their instructions.\n\n" +
+            $"Goal: {goal.Title}\n" +
+            $"Detail: {(string.IsNullOrWhiteSpace(goal.Detail) ? "(none)" : goal.Detail)}\n" +
+            $"Working directory: {directory}\n\n" +
+            "Work autonomously and use the tools available to you. The human is not watching this " +
+            "session directly - they are being given spoken status updates - so do not ask them " +
+            "questions you could answer yourself by reading the code. If you genuinely cannot " +
+            "proceed without a decision only they can make, call report_outcome with result=blocked and your question. " +
+            "When the work is finished call report_outcome with result=done; if it cannot be done, result=failed. " +
+            "Always end by calling report_outcome: a run that simply stops is not counted as finished." +
+            (string.IsNullOrWhiteSpace(goalContext) ? string.Empty : "\n\n" + goalContext);
     }
 
     /// <summary>
@@ -549,7 +826,7 @@ public sealed class VoiceDirectorService
     /// stateId. Existing sessions are left alone so a re-dispatched goal keeps its
     /// history rather than starting over.
     /// </summary>
-    private static async Task<string> EnsureWorkerSessionAsync(DirectorGoal goal)
+    private static async Task<(string StateId, string SessionId)> EnsureWorkerSessionAsync(DirectorGoal goal, string systemPrompt)
     {
         var workerStateId = string.IsNullOrWhiteSpace(goal.WorkerStateId)
             ? $"director/{goal.Id}"
@@ -561,7 +838,13 @@ public sealed class VoiceDirectorService
         if (existing != null)
         {
             AutomatonDebug.Log($"VoiceDirectorService.EnsureWorkerSessionAsync: reusing session {workerStateId}");
-            return workerStateId;
+            if (string.IsNullOrWhiteSpace(existing.SessionId))
+            {
+                existing.SessionId = Guid.NewGuid().ToString();
+                await persistence.SaveStateAsync(existing).ConfigureAwait(false);
+            }
+
+            return (workerStateId, existing.SessionId);
         }
 
         AutomatonDebug.Log($"VoiceDirectorService.EnsureWorkerSessionAsync: seeding session {workerStateId} for goal {goal.Id}");
@@ -569,17 +852,6 @@ public sealed class VoiceDirectorService
         var directory = string.IsNullOrWhiteSpace(goal.WorkingDirectory)
             ? Environment.CurrentDirectory
             : goal.WorkingDirectory;
-
-        var systemPrompt =
-            "You are an autonomous worker executing one goal on behalf of a human, dispatched by a " +
-            "manager (the \"Director\") who is relaying their instructions.\n\n" +
-            $"Goal: {goal.Title}\n" +
-            $"Detail: {(string.IsNullOrWhiteSpace(goal.Detail) ? "(none)" : goal.Detail)}\n" +
-            $"Working directory: {directory}\n\n" +
-            "Work autonomously and use the tools available to you. The human is not watching this " +
-            "session directly - they are being given spoken status updates - so do not ask them " +
-            "questions you could answer yourself by reading the code. If you genuinely cannot " +
-            "proceed without a decision only they can make, state clearly what you need and stop.";
 
         var state = new ConversationState
         {
@@ -608,7 +880,7 @@ public sealed class VoiceDirectorService
         };
 
         await persistence.SaveStateAsync(state).ConfigureAwait(false);
-        return workerStateId;
+        return (workerStateId, state.SessionId);
     }
 
     /// <summary>

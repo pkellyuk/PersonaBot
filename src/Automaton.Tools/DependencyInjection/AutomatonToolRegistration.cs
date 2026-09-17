@@ -75,7 +75,11 @@ public static class AutomatonToolRegistration
         services.AddSingleton<ITool, GoalNoteTool>();
         services.AddSingleton<ITool, GoalJournalTool>();
         services.AddSingleton<ITool, GoalCompleteTool>();
-        AutomatonDebug.Log("AutomatonToolRegistration.AddGoalTrackingTools: 10 goal tracking tools registered");
+
+        // Registered everywhere, offered only to Director workers: the turn processor withholds
+        // it from every other conversation.
+        services.AddSingleton<ITool, ReportOutcomeTool>();
+        AutomatonDebug.Log("AutomatonToolRegistration.AddGoalTrackingTools: 10 goal tracking tools and report_outcome registered");
         return services;
     }
 

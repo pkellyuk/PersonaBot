@@ -875,6 +875,17 @@ internal static class GoalProjectScope
                 AutomatonDebug.LogWarning($"GoalProjectScope.ResolveCallerAsync: projectId argument '{requested}' ignored - this chat belongs to project '{contextProjectId}'");
             }
 
+            // A Director worker claims and reports as its run, not as a chat, so that a task it
+            // holds can be told apart from one a person's chat holds, and released with the run.
+            if (string.Equals(context.Agent, GoalTrackingService.WorkerAgent, StringComparison.OrdinalIgnoreCase))
+            {
+                var run = GoalToolServices.Create().FindWorkerRun(context.SessionId);
+                if (run != null)
+                {
+                    return GoalCaller.ForWorker(contextProjectId!, context.SessionId, run.DirectorGoalId, run.RunId).WithAvailableTools(context.AvailableToolIds);
+                }
+            }
+
             return GoalCaller.ForModel(contextProjectId!, context.SessionId).WithAvailableTools(context.AvailableToolIds);
         }
 

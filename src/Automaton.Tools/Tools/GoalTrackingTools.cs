@@ -645,6 +645,70 @@ public class GoalCompleteTool : BaseTool<GoalCompleteToolParameters>
     }
 }
 
+/// <summary>
+/// How a Director worker says how its run ended (GOALSUPDATE.md 8.2). Offered only to worker
+/// conversations. Which goal and which run it speaks for come from the conversation it is
+/// called in, never from an argument.
+/// </summary>
+public class ReportOutcomeTool : BaseTool<ReportOutcomeToolParameters>
+{
+    public override string Id => GoalTrackingService.ReportOutcomeToolId;
+
+    public override string Description =>
+        "Say how your run ended. Always call this last. result=done with a short summary when the goal is finished; " +
+        "result=blocked with the one question only the human can answer when you cannot go on without them; result=failed with what went wrong. " +
+        "A run that stops without calling this is not counted as finished. Report once: the first report stands.";
+
+    public override JsonSchema Parameters { get; } = CreateSchema(
+        new Dictionary<string, JsonSchemaProperty>
+        {
+            ["result"] = Property("string", "How the run ended.", new List<string> { "done", "failed", "blocked" }),
+            ["summary"] = Property("string", "A sentence or two in plain English: what you did, or what went wrong. It is read aloud to the human, so no code and no file listings."),
+            ["question"] = Property("string", "Required with result=blocked: the decision you need from the human.")
+        },
+        new List<string> { "result", "summary" });
+
+    protected override async Task<ToolResult> ExecuteInternalAsync(ReportOutcomeToolParameters parameters, ToolContext context)
+    {
+        if (parameters == null)
+        {
+            throw new ArgumentNullException(nameof(parameters));
+        }
+
+        if (context == null)
+        {
+            throw new ArgumentNullException(nameof(context));
+        }
+
+        AutomatonDebug.Log($"{Id}: Entry - session={context.SessionId}, agent={context.Agent}, result={parameters.Result}");
+
+        if (!string.Equals(context.Agent, GoalTrackingService.WorkerAgent, StringComparison.OrdinalIgnoreCase))
+        {
+            AutomatonDebug.LogWarning($"{Id}: Exit - refused, agent '{context.Agent}' is not a Director worker");
+            return new ToolResult { Title = "Refused", Output = "Refused: report_outcome is only for a Director worker reporting on its own run." };
+        }
+
+        try
+        {
+            var service = GoalToolServices.Create();
+            var status = await Task.Run(() => service.ReportWorkerOutcome(context.SessionId, parameters.Result, parameters.Summary, parameters.Question));
+            AutomatonDebug.Log($"{Id}: Exit - {status}");
+            return new ToolResult
+            {
+                Title = "Outcome recorded",
+                Output = status == GoalWorkerReportStatus.AlreadyRecorded
+                    ? "Already recorded. Stop here."
+                    : "Recorded. Stop here: do no further work and call no more tools."
+            };
+        }
+        catch (GoalRuleException ex)
+        {
+            AutomatonDebug.LogWarning($"{Id}: Exit - refused: {ex.Message}");
+            return GoalText.Refused(ex);
+        }
+    }
+}
+
 /// <summary>Text for the tracking tools: one line per thing, bounded, open work first.</summary>
 internal static class GoalTrackingText
 {

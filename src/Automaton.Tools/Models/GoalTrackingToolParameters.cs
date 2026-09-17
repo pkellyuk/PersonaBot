@@ -165,6 +165,18 @@ public class GoalJournalToolParameters
     public long? Before { get; set; }
 }
 
+public class ReportOutcomeToolParameters
+{
+    [JsonPropertyName("result")]
+    public string Result { get; set; } = string.Empty;
+
+    [JsonPropertyName("summary")]
+    public string Summary { get; set; } = string.Empty;
+
+    [JsonPropertyName("question")]
+    public string? Question { get; set; }
+}
+
 public class GoalCompleteToolParameters
 {
     [JsonPropertyName("projectId")]

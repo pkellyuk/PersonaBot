@@ -114,6 +114,14 @@ public sealed class ConversationTurnProcessor
             toolSchemas = hooks.FilterToolSchemas(context, toolSchemas) ?? toolSchemas;
             AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Filtered tool schemas to {toolSchemas.Count}");
         }
+        // report_outcome is how a Director worker says how its run ended. It means nothing in
+        // any other conversation, so no other conversation is offered it.
+        if (!string.Equals(context.Agent, Automaton.Core.Services.Goals.GoalTrackingService.WorkerAgent, StringComparison.OrdinalIgnoreCase) &&
+            toolSchemas.Remove(Automaton.Core.Services.Goals.GoalTrackingService.ReportOutcomeToolId))
+        {
+            AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: report_outcome withheld from agent '{context.Agent}'");
+        }
+
         // Tools consult this so their messages never name a tool this chat was not given.
         context.AvailableToolIds = toolSchemas.Keys.ToList();
 

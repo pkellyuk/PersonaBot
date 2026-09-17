@@ -259,125 +259,141 @@ public sealed partial class GoalTrackingService
         var staleAfter = ClaimStaleAfter(caller.ProjectId);
         var result = new GoalTaskChangeResult();
 
-        Mutate(caller, goalId, null, context =>
-        {
-            var task = ResolveTask(context.Goal, taskRef);
-            var previous = task.Status;
-            var holder = task.ClaimedBy;
-            var callerHolds = holder != null && string.Equals(holder, caller.ClaimantId, StringComparison.Ordinal);
-
-            if (holder != null && !callerHolds && !caller.IsHuman && caller.Author != GoalAuthor.System)
-            {
-                var touched = task.ClaimTouchedAt ?? task.ClaimedAt ?? context.Now;
-                var idle = context.Now - touched;
-                var canTakeOver = status == GoalTaskStatus.Doing && task.ClaimKind == GoalClaimKind.Chat && idle >= staleAfter;
-
-                if (!canTakeOver)
-                {
-                    var heldFor = context.Now - (task.ClaimedAt ?? context.Now);
-                    AutomatonDebug.LogWarning($"GoalTrackingService.SetTaskStatus: claim refused - {task.ShortId} held by {holder} for {heldFor.TotalMinutes:F0} min, wanted by {caller.ClaimantId}");
-                    throw new GoalRuleException($"{task.ShortId} is being worked on by {holder} (for {Math.Max(1, (int)heldFor.TotalMinutes)} min). Pick another task; this one was not changed.");
-                }
-
-                result.SideEffects.Add($"took over {task.ShortId} from {holder}, which had been idle for {(int)idle.TotalMinutes} min");
-                context.Journal(GoalJournalKinds.Claim, $"{caller.ClaimantId} took over {task.ShortId} from {holder}, idle {(int)idle.TotalMinutes} min", task.Id);
-                AutomatonDebug.Log($"GoalTrackingService.SetTaskStatus: stale claim on {task.ShortId} taken over from {holder} by {caller.ClaimantId}");
-            }
-
-            switch (status)
-            {
-                case GoalTaskStatus.Doing:
-                    StartTask(context, task, result);
-                    break;
-
-                case GoalTaskStatus.Done:
-                    RequireDependenciesFinished(context.Goal, task, "finished");
-                    if (requireEvidence && caller.Author == GoalAuthor.Model && string.IsNullOrWhiteSpace(evidence) && string.IsNullOrWhiteSpace(task.Evidence))
-                    {
-                        throw new GoalRuleException($"{task.ShortId} cannot be marked Done without evidence. Say what shows it is finished: the command you ran and its result, or the file you changed.");
-                    }
-
-                    break;
-
-                case GoalTaskStatus.Skipped:
-                    if (string.IsNullOrWhiteSpace(note))
-                    {
-                        throw new GoalRuleException($"{task.ShortId} cannot be skipped without a note saying why.");
-                    }
-
-                    break;
-
-                case GoalTaskStatus.Blocked:
-                    if (string.IsNullOrWhiteSpace(blockedReason) && string.IsNullOrWhiteSpace(note))
-                    {
-                        throw new GoalRuleException($"{task.ShortId} cannot be marked Blocked without saying what it is blocked on.");
-                    }
-
-                    break;
-            }
-
-            task.Status = status;
-            if (note != null)
-            {
-                task.Note = Cap(note, 500);
-            }
-
-            if (!string.IsNullOrWhiteSpace(evidence))
-            {
-                task.Evidence = Cap(evidence, MaxEvidence);
-                task.EvidenceBy = caller.Author == GoalAuthor.Human ? "Human" : caller.ClaimKind == GoalClaimKind.Worker ? "Worker" : "Model";
-            }
-
-            task.BlockedReason = status == GoalTaskStatus.Blocked ? Cap(blockedReason ?? note, 500) : null;
-
-            if (status == GoalTaskStatus.Doing)
-            {
-                task.ClaimedBy = caller.ClaimantId;
-                task.ClaimKind = caller.ClaimKind;
-                task.ClaimedAt = callerHolds ? task.ClaimedAt ?? context.Now : context.Now;
-                task.ClaimTouchedAt = context.Now;
-            }
-            else
-            {
-                task.ClaimedBy = null;
-                task.ClaimKind = null;
-                task.ClaimedAt = null;
-                task.ClaimTouchedAt = null;
-            }
-
-            if (status == GoalTaskStatus.Done)
-            {
-                task.NeedsReview = false;
-            }
-
-            task.CompletedAt = task.IsFinished ? context.Now : null;
-            WriteTask(context, task);
-
-            var wasFinished = previous == GoalTaskStatus.Done || previous == GoalTaskStatus.Skipped;
-            if (wasFinished && !task.IsFinished)
-            {
-                ReopenPrerequisite(context, task, result);
-                ReopenIfClosed(context, $"task {task.ShortId} reopened");
-                result.GoalReopened = context.Goal.Status == GoalStatus.Active;
-            }
-
-            if (status == GoalTaskStatus.Skipped)
-            {
-                context.Journal(GoalJournalKinds.Scope, $"skipped {task.ShortId}: {task.Note}", task.Id);
-            }
-
-            if (previous != status)
-            {
-                context.BumpWork();
-                context.Journal(GoalJournalKinds.StatusChange, $"{task.ShortId} {previous} -> {status}{(string.IsNullOrWhiteSpace(task.Note) ? string.Empty : $" | {task.Note}")}", task.Id);
-            }
-
-            result.Task = task;
-            result.Progress = GoalProgress.For(context.Goal);
-        });
+        Mutate(caller, goalId, null, context => ApplyTaskStatus(context, taskRef, status, note, evidence, blockedReason, requireEvidence, staleAfter, result));
 
         AutomatonDebug.Log($"GoalTrackingService.SetTaskStatus: Exit - goalId={goalId}, task={result.Task.ShortId}, status={result.Task.Status}, progress={result.Progress.Describe()}, sideEffects={result.SideEffects.Count}");
         return result;
+    }
+
+    /// <summary>
+    /// The rules of a task status change, against a goal already locked by the caller's
+    /// transaction. Separate from <see cref="SetTaskStatus"/> so that a change to a task and a
+    /// change to something else - a Director goal's dispatch record, say - can be one transaction.
+    /// </summary>
+    private void ApplyTaskStatus(
+        MutationContext context,
+        string taskRef,
+        GoalTaskStatus status,
+        string? note,
+        string? evidence,
+        string? blockedReason,
+        bool requireEvidence,
+        TimeSpan staleAfter,
+        GoalTaskChangeResult result)
+    {
+        var task = ResolveTask(context.Goal, taskRef);
+        var previous = task.Status;
+        var holder = task.ClaimedBy;
+        var callerHolds = holder != null && string.Equals(holder, context.Caller.ClaimantId, StringComparison.Ordinal);
+
+        if (holder != null && !callerHolds && !context.Caller.IsHuman && context.Caller.Author != GoalAuthor.System)
+        {
+            var touched = task.ClaimTouchedAt ?? task.ClaimedAt ?? context.Now;
+            var idle = context.Now - touched;
+            var canTakeOver = status == GoalTaskStatus.Doing && task.ClaimKind == GoalClaimKind.Chat && idle >= staleAfter;
+
+            if (!canTakeOver)
+            {
+                var heldFor = context.Now - (task.ClaimedAt ?? context.Now);
+                AutomatonDebug.LogWarning($"GoalTrackingService.SetTaskStatus: claim refused - {task.ShortId} held by {holder} for {heldFor.TotalMinutes:F0} min, wanted by {context.Caller.ClaimantId}");
+                throw new GoalRuleException($"{task.ShortId} is being worked on by {holder} (for {Math.Max(1, (int)heldFor.TotalMinutes)} min). Pick another task; this one was not changed.");
+            }
+
+            result.SideEffects.Add($"took over {task.ShortId} from {holder}, which had been idle for {(int)idle.TotalMinutes} min");
+            context.Journal(GoalJournalKinds.Claim, $"{context.Caller.ClaimantId} took over {task.ShortId} from {holder}, idle {(int)idle.TotalMinutes} min", task.Id);
+            AutomatonDebug.Log($"GoalTrackingService.SetTaskStatus: stale claim on {task.ShortId} taken over from {holder} by {context.Caller.ClaimantId}");
+        }
+
+        switch (status)
+        {
+            case GoalTaskStatus.Doing:
+                StartTask(context, task, result);
+                break;
+
+            case GoalTaskStatus.Done:
+                RequireDependenciesFinished(context.Goal, task, "finished");
+                if (requireEvidence && context.Caller.Author == GoalAuthor.Model && string.IsNullOrWhiteSpace(evidence) && string.IsNullOrWhiteSpace(task.Evidence))
+                {
+                    throw new GoalRuleException($"{task.ShortId} cannot be marked Done without evidence. Say what shows it is finished: the command you ran and its result, or the file you changed.");
+                }
+
+                break;
+
+            case GoalTaskStatus.Skipped:
+                if (string.IsNullOrWhiteSpace(note))
+                {
+                    throw new GoalRuleException($"{task.ShortId} cannot be skipped without a note saying why.");
+                }
+
+                break;
+
+            case GoalTaskStatus.Blocked:
+                if (string.IsNullOrWhiteSpace(blockedReason) && string.IsNullOrWhiteSpace(note))
+                {
+                    throw new GoalRuleException($"{task.ShortId} cannot be marked Blocked without saying what it is blocked on.");
+                }
+
+                break;
+        }
+
+        task.Status = status;
+        if (note != null)
+        {
+            task.Note = Cap(note, 500);
+        }
+
+        if (!string.IsNullOrWhiteSpace(evidence))
+        {
+            task.Evidence = Cap(evidence, MaxEvidence);
+            task.EvidenceBy = context.Caller.Author == GoalAuthor.Human ? "Human" : context.Caller.ClaimKind == GoalClaimKind.Worker ? "Worker" : "Model";
+        }
+
+        task.BlockedReason = status == GoalTaskStatus.Blocked ? Cap(blockedReason ?? note, 500) : null;
+
+        if (status == GoalTaskStatus.Doing)
+        {
+            task.ClaimedBy = context.Caller.ClaimantId;
+            task.ClaimKind = context.Caller.ClaimKind;
+            task.ClaimedAt = callerHolds ? task.ClaimedAt ?? context.Now : context.Now;
+            task.ClaimTouchedAt = context.Now;
+        }
+        else
+        {
+            task.ClaimedBy = null;
+            task.ClaimKind = null;
+            task.ClaimedAt = null;
+            task.ClaimTouchedAt = null;
+        }
+
+        if (status == GoalTaskStatus.Done)
+        {
+            task.NeedsReview = false;
+        }
+
+        task.CompletedAt = task.IsFinished ? context.Now : null;
+        WriteTask(context, task);
+
+        var wasFinished = previous == GoalTaskStatus.Done || previous == GoalTaskStatus.Skipped;
+        if (wasFinished && !task.IsFinished)
+        {
+            ReopenPrerequisite(context, task, result);
+            ReopenIfClosed(context, $"task {task.ShortId} reopened");
+            result.GoalReopened = context.Goal.Status == GoalStatus.Active;
+        }
+
+        if (status == GoalTaskStatus.Skipped)
+        {
+            context.Journal(GoalJournalKinds.Scope, $"skipped {task.ShortId}: {task.Note}", task.Id);
+        }
+
+        if (previous != status)
+        {
+            context.BumpWork();
+            context.Journal(GoalJournalKinds.StatusChange, $"{task.ShortId} {previous} -> {status}{(string.IsNullOrWhiteSpace(task.Note) ? string.Empty : $" | {task.Note}")}", task.Id);
+        }
+
+        result.Task = task;
+        result.Progress = GoalProgress.For(context.Goal);
     }
 
     /// <summary>Gives up a claim without finishing: the task goes back to Todo.</summary>

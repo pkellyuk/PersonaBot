@@ -331,6 +331,30 @@ public sealed class GoalRecoveryScenarioTests : GoalTrackingTestBase
     }
 
     [Fact]
+    public async Task ReportOutcome_IsOfferedOnlyToDirectorWorkers_AndRefusesAnyoneElse()
+    {
+        var provider = new ScriptedProvider();
+        var processor = new ConversationTurnProcessor(provider, new FixedTools(), new LlmConfig { Model = "scripted", MaxTokens = 4096 }, new AppConfig());
+
+        foreach (var agent in new[] { "desktop", GoalTrackingService.WorkerAgent })
+        {
+            var chat = new ToolContext { Agent = agent, SessionId = $"s-{agent}", Messages = new List<Message> { new() { Id = "u", Role = "user", Content = "Hello" } } };
+            provider.Script();
+            await processor.ProcessAsync(chat, new ConversationTurnProcessorHooks { EnforceToolUseGrounding = false });
+        }
+
+        Assert.DoesNotContain("report_outcome", provider.Requests[0].ToolIds);
+        Assert.Contains("goal_task", provider.Requests[0].ToolIds);
+        Assert.Contains("report_outcome", provider.Requests[1].ToolIds);
+
+        var refused = await new ReportOutcomeTool().ExecuteAsync("{\"result\":\"done\",\"summary\":\"All finished.\"}", new ToolContext { Agent = "desktop", SessionId = "chat-1" });
+        Assert.Equal("Refused", refused.Title);
+
+        var notRunning = await new ReportOutcomeTool().ExecuteAsync("{\"result\":\"done\",\"summary\":\"All finished.\"}", new ToolContext { Agent = GoalTrackingService.WorkerAgent, SessionId = "nobody" });
+        Assert.Equal("Refused", notRunning.Title);
+    }
+
+    [Fact]
     public async Task AChatOutsideAnyProject_GetsNoDigest()
     {
         CreateGoal();
@@ -446,7 +470,7 @@ public sealed class GoalRecoveryScenarioTests : GoalTrackingTestBase
                 tools.AddRange(new ITool[]
                 {
                     new GoalStatusTool(), new GoalFocusTool(), new GoalTaskTool(), new GoalTaskEditTool(), new GoalCriterionTool(),
-                    new GoalCriterionEditTool(), new GoalCheckTool(), new GoalNoteTool(), new GoalJournalTool(), new GoalCompleteTool()
+                    new GoalCriterionEditTool(), new GoalCheckTool(), new GoalNoteTool(), new GoalJournalTool(), new GoalCompleteTool(), new ReportOutcomeTool()
                 });
             }
 

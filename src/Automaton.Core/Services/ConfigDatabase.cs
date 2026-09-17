@@ -542,7 +542,19 @@ public sealed class ConfigDatabase : IDisposable
         {
             ("PendingAnswer", "TEXT"),
             ("OriginatingThreadId", "TEXT"),
-            ("OriginatingSessionKey", "TEXT")
+            ("OriginatingSessionKey", "TEXT"),
+
+            // Link to a project goal and one of its tasks, and the record of one attempt
+            // (GOALSUPDATE.md 4.8, 8.1, 8.2).
+            ("ProjectGoalId", "TEXT"),
+            ("GoalTaskId", "TEXT"),
+            ("ChainProjectGoal", "INTEGER NOT NULL DEFAULT 0"),
+            ("RunId", "TEXT"),
+            ("WorkerSessionId", "TEXT"),
+            ("ReportedOutcome", "TEXT"),
+            ("ReportedSummary", "TEXT"),
+            ("ReportedRunId", "TEXT"),
+            ("ReportedAt", "TEXT")
         };
 
         foreach (var (name, definition) in columnsToAdd)

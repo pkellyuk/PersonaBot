@@ -1724,6 +1724,12 @@ public sealed class ConversationSearchService : IDisposable
         "what", "which", "who", "how", "when", "where", "why", "about", "into", "up", "out", "any", "some",
     };
 
+    /// <summary>True for a word too common to search by.</summary>
+    public static bool IsStopWord(string? word)
+    {
+        return !string.IsNullOrWhiteSpace(word) && StopWords.Contains(word.Trim());
+    }
+
     /// <summary>The query words that count, with stopwords removed - unless nothing else is left.</summary>
     public static List<string> MeaningfulTerms(string query)
     {

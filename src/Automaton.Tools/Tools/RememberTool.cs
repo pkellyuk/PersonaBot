@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using Automaton.Core.Services.Goals;
+using System.Text;
 using System.Text.Json;
 using Automaton.Core.Abstracts;
 using Automaton.Core.Interfaces;
@@ -45,6 +46,9 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 "Which conversation pool to search: 'chats' (default — raw chat history), " +
                 "'dreams' (curated dream mirrors only), or 'both'. Each result is tagged [chat] or [dream].",
                 new List<string> { "chats", "dreams", "both" }),
+            ["goalId"] = Property("string",
+                "Optional. Only search the conversations that worked on this project goal, and the decisions recorded on it. " +
+                "Use it to pick a goal back up: what was tried, what was decided and why."),
             ["deviceId"] = Property("string",
                 "Optional. Remote Automaton peer to search instead of the local index. " +
                 "Accepts either the device ID (GUID) or the device name (e.g. 'desktop-demo'). " +
@@ -76,6 +80,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
 
         List<ConversationSearchResult> results;
         var omittedCurrent = 0;
+        var decisions = new List<GoalJournalHit>();
         int totalIndexed;
         int totalConversations;
         string? remoteDeviceId = string.IsNullOrWhiteSpace(parameters.DeviceId) ? null : parameters.DeviceId!.Trim();
@@ -140,9 +145,18 @@ public class RememberTool : BaseTool<RememberToolParameters>
             var searchWatch = System.Diagnostics.Stopwatch.StartNew();
             // A few more than asked for, so leaving out the current conversation does not
             // leave the model short of the count it wanted.
-            results = await searchService.SearchAsync(parameters.Query!, maxResults + OverFetch, projectFilter, source, cancellationToken: context.CancellationToken);
+            var goalFilter = GoalMemory.Resolve(parameters.GoalId, context, global: false);
+            if (goalFilter.NotFound)
+            {
+                // The goal is not in this chat's project, or does not exist. No search is run.
+                return new ToolResult { Title = "Goal not found", Output = $"Goal not found: {parameters.GoalId}. No search was run." };
+            }
+
+            results = await searchService.SearchAsync(parameters.Query!, goalFilter.Active ? GoalMemory.GoalOverFetch : maxResults + OverFetch, projectFilter, source, cancellationToken: context.CancellationToken);
+            results = goalFilter.Apply(results);
             results = OmitCurrentConversation(results, context.SessionId, out omittedCurrent);
             results = results.Take(maxResults).ToList();
+            decisions = GoalMemory.Decisions(context.ProjectId, parameters.Query!, goalFilter, global: false);
             searchWatch.Stop();
 
             var countsWatch = System.Diagnostics.Stopwatch.StartNew();
@@ -227,6 +241,8 @@ public class RememberTool : BaseTool<RememberToolParameters>
             var scopeLabel = remoteDeviceId == null ? "" : $" on '{remoteDeviceId}'";
             output.AppendLine($"[Searched {totalIndexed} messages across {totalConversations} conversations{scopeLabel}]");
         }
+
+        GoalMemory.AppendDecisions(output, decisions);
 
         var metadata = new Dictionary<string, object>
         {
@@ -563,6 +579,9 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
             ["source"] = Property("string",
                 "Which conversation pool to search globally: 'chats' (default), 'dreams', or 'both'.",
                 new List<string> { "chats", "dreams", "both" }),
+            ["goalId"] = Property("string",
+                "Optional. Only search the conversations that worked on this project goal, and the decisions recorded on it. " +
+                "Use it to pick a goal back up: what was tried, what was decided and why."),
             ["deviceId"] = Property("string",
                 "Optional. Remote Automaton peer to search instead of the local index. " +
                 "Accepts either the device ID (GUID) or the device name.")
@@ -585,6 +604,7 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
 
         List<ConversationSearchResult> results;
         var omittedCurrent = 0;
+        var decisions = new List<GoalJournalHit>();
         int totalIndexed;
         int totalConversations;
 
@@ -628,9 +648,17 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
         else
         {
             // Search without project filter for global results
-            results = await searchService.SearchAsync(parameters.Query, maxResults + RememberTool.OverFetch, projectId: null, source, cancellationToken: context.CancellationToken);
+            var goalFilter = GoalMemory.Resolve(parameters.GoalId, context, global: true);
+            if (goalFilter.NotFound)
+            {
+                return new ToolResult { Title = "Goal not found", Output = $"Goal not found: {parameters.GoalId}. No search was run." };
+            }
+
+            results = await searchService.SearchAsync(parameters.Query, goalFilter.Active ? GoalMemory.GoalOverFetch : maxResults + RememberTool.OverFetch, projectId: null, source, cancellationToken: context.CancellationToken);
+            results = goalFilter.Apply(results);
             results = RememberTool.OmitCurrentConversation(results, context.SessionId, out omittedCurrent);
             results = results.Take(maxResults).ToList();
+            decisions = GoalMemory.Decisions(null, parameters.Query, goalFilter, global: true);
             totalIndexed = searchService.GetTotalMessagesIndexed();
             totalConversations = searchService.GetIndexedCount();
         }
@@ -698,6 +726,8 @@ public class RememberGlobalTool : BaseTool<RememberGlobalToolParameters>
             output.AppendLine($"[Searched {totalIndexed} messages across {totalConversations} global conversations{scopeLabel}]");
         }
 
+        GoalMemory.AppendDecisions(output, decisions);
+
         var metadata = new Dictionary<string, object>
         {
             ["query"] = parameters.Query,
@@ -754,6 +784,9 @@ public class RememberGlobalToolParameters
     /// Optional. Device ID of a remote Automaton peer to search instead of the local index.
     /// </summary>
     public string? DeviceId { get; set; }
+
+    /// <summary>Optional. Restrict the search to the conversations that worked on this project goal.</summary>
+    public string? GoalId { get; set; }
 }
 
 /// <summary>
@@ -1011,4 +1044,110 @@ public class GetConversationToolParameters
     /// instead of the local store.
     /// </summary>
     public string? DeviceId { get; set; }
+}
+
+/// <summary>
+/// Goals as a source of memory for the remember tools (GOALSUPDATE.md 10): narrowing a search
+/// to the conversations that worked on a goal, and surfacing what was decided on it.
+/// </summary>
+internal static class GoalMemory
+{
+    /// <summary>
+    /// How many conversations are fetched before narrowing to a goal's. Search returns one hit
+    /// per conversation, so this is the number of matching conversations looked through.
+    /// </summary>
+    public const int GoalOverFetch = 200;
+
+    internal sealed class Filter
+    {
+        public bool Active { get; init; }
+        public bool NotFound { get; init; }
+        public string? GoalId { get; init; }
+        public HashSet<string> SessionIds { get; init; } = new(StringComparer.Ordinal);
+
+        public List<ConversationSearchResult> Apply(List<ConversationSearchResult> results)
+        {
+            if (!Active || results == null)
+            {
+                return results ?? new List<ConversationSearchResult>();
+            }
+
+            var kept = results.Where(result => SessionIds.Contains(result.ConversationId)).ToList();
+            AutomatonDebug.Log($"GoalMemory.Apply: goal {GoalId} - kept {kept.Count} of {results.Count} conversation(s), {SessionIds.Count} linked");
+            return kept;
+        }
+    }
+
+    /// <summary>
+    /// Resolves the goal before anything is searched. In a project chat the goal must be in that
+    /// project; remember_global crosses projects by design, and so resolves it anywhere.
+    /// </summary>
+    public static Filter Resolve(string? goalId, ToolContext context, bool global)
+    {
+        if (string.IsNullOrWhiteSpace(goalId))
+        {
+            return new Filter();
+        }
+
+        try
+        {
+            var service = GoalToolServices.Create();
+            var caller = global || string.IsNullOrWhiteSpace(context?.ProjectId)
+                ? GoalCaller.ForSystem()
+                : GoalCaller.ForModel(context!.ProjectId!, context.SessionId);
+
+            if (!global && string.IsNullOrWhiteSpace(context?.ProjectId))
+            {
+                AutomatonDebug.LogWarning($"GoalMemory.Resolve: goalId given to remember in a chat with no project - refused; use remember_global");
+                return new Filter { NotFound = true, GoalId = goalId };
+            }
+
+            var sessions = service.LinkedSessionIds(caller, goalId!.Trim());
+            return new Filter { Active = true, GoalId = goalId.Trim(), SessionIds = sessions };
+        }
+        catch (GoalNotFoundException)
+        {
+            return new Filter { NotFound = true, GoalId = goalId };
+        }
+    }
+
+    public static List<GoalJournalHit> Decisions(string? projectId, string query, Filter filter, bool global)
+    {
+        if (!global && string.IsNullOrWhiteSpace(projectId))
+        {
+            return new List<GoalJournalHit>();
+        }
+
+        try
+        {
+            return GoalToolServices.Create().SearchJournal(global ? null : projectId, query, filter.Active ? filter.GoalId : null, max: 5);
+        }
+        catch (Exception ex)
+        {
+            // Memory of decisions is an extra; the conversation search already succeeded.
+            AutomatonDebug.LogError($"GoalMemory.Decisions: journal search failed - {ex.Message}");
+            return new List<GoalJournalHit>();
+        }
+    }
+
+    public static void AppendDecisions(StringBuilder output, List<GoalJournalHit> decisions)
+    {
+        if (output == null || decisions == null || decisions.Count == 0)
+        {
+            return;
+        }
+
+        output.AppendLine();
+        output.AppendLine("--- Recorded on project goals (written deliberately at the time, not recovered from chat) ---");
+        foreach (var hit in decisions)
+        {
+            var content = hit.Entry.Content.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (content.Length > 400)
+            {
+                content = content.Substring(0, 399).TrimEnd() + "…";
+            }
+
+            output.AppendLine($"[{hit.Entry.Kind.ToLowerInvariant()}] {hit.Entry.CreatedAt:yyyy-MM-dd} on goal \"{hit.GoalTitle}\" ({hit.GoalId}): {content}");
+        }
+    }
 }

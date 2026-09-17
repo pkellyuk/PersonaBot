@@ -799,6 +799,18 @@ public sealed partial class GoalTrackingService
                !string.Equals(value, "0", StringComparison.Ordinal);
     }
 
+    /// <summary>Turns the goal digest on or off for every chat of a project.</summary>
+    public void SetDigestEnabled(string projectId, bool enabled)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            throw new ArgumentException("projectId is required", nameof(projectId));
+        }
+
+        _db.SetSettingValue($"{GoalDigestBuilder.InjectSetting}/{projectId}", enabled ? "true" : "false");
+        AutomatonDebug.Log($"GoalTrackingService.SetDigestEnabled: project={projectId}, enabled={enabled}");
+    }
+
     private bool RequireEvidence(string? projectId)
     {
         var value = Setting(RequireEvidenceSetting, projectId);

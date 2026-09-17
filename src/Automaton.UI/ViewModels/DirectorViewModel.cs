@@ -58,7 +58,8 @@ public partial class DirectorGoalItemViewModel : ObservableObject
         _ => Goal.Status.ToString()
     };
 
-    public string WorkerLabel => IsRunning ? "BACKGROUND WORKER · ACTIVE" : "BACKGROUND TASK";
+    public string WorkerLabel => (IsRunning ? "BACKGROUND WORKER · ACTIVE" : "BACKGROUND TASK") +
+                                 (string.IsNullOrWhiteSpace(Goal.ProjectGoalId) ? string.Empty : " · TASK OF A PROJECT GOAL");
 
     public bool IsRunning => Goal.Status == DirectorGoalStatus.Running;
     public bool IsBlocked => Goal.Status == DirectorGoalStatus.Blocked;

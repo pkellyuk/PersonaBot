@@ -181,6 +181,7 @@ public partial class GoalsViewModel : ViewModelBase
         ApproveScopeCommand = new AsyncRelayCommand<ScopeChangeItem>(item => DecideScopeAsync(item, approve: true));
         RejectScopeCommand = new AsyncRelayCommand<ScopeChangeItem>(item => DecideScopeAsync(item, approve: false));
         CloseScopeCommand = new RelayCommand(CloseScope);
+        InitializeTrackingCommands();
         GoalTrackingService.GoalChanged += OnTrackedGoalChanged;
 
         RefreshCommand = new AsyncRelayCommand(LoadGoalsAsync);
@@ -254,6 +255,18 @@ public partial class GoalsViewModel : ViewModelBase
                 // An open dialog is showing a goal as it was loaded; do not pull it from under the human.
                 if (ShowGoalEditor || ShowReviewSheet || ShowGateDialog || ShowScopeDialog || ShowDeleteConfirm || IsLoading)
                 {
+                    return;
+                }
+
+                // The tracking panel shows live state: a model recording progress should be
+                // seen as it happens, unless a check is running from the panel itself.
+                if (ShowTrackingPanel)
+                {
+                    if (!IsRunningCheck)
+                    {
+                        await ReloadTrackingAsync();
+                    }
+
                     return;
                 }
 

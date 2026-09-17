@@ -251,6 +251,7 @@
                                                             <PathIcon Data="{x:Static shared:UiIcons.Add}" Width="14" Height="14"/>
                                                         </MenuItem.Icon>
                                                     </MenuItem>
+                                                    <MenuItem Header="Tasks, criteria and journal" Command="{Binding $parent[UserControl].DataContext.OpenTrackingCommand}" CommandParameter="{Binding}"/>
                                                     <MenuItem Header="Edit" Command="{Binding $parent[UserControl].DataContext.EditGoalCommand}" CommandParameter="{Binding}">
                                                         <MenuItem.Icon>
                                                             <PathIcon Data="{x:Static shared:UiIcons.Settings}" Width="14" Height="14"/>
@@ -281,11 +282,19 @@
                                                            TextWrapping="NoWrap"
                                                            TextTrimming="CharacterEllipsis"
                                                            Height="16"/>
-                                                <!-- Progress, from the goal's tasks and criteria -->
-                                                <TextBlock Text="{Binding ProgressText}"
-                                                           FontSize="11"
-                                                           Foreground="{StaticResource TextHighlightBrush}"
-                                                           TextTrimming="CharacterEllipsis"/>
+                                                <!-- Progress, from the goal's tasks and criteria. Opens the tracking panel. -->
+                                                <Button Command="{Binding $parent[UserControl].DataContext.OpenTrackingCommand}"
+                                                        CommandParameter="{Binding}"
+                                                        Background="Transparent"
+                                                        Padding="0"
+                                                        HorizontalAlignment="Left"
+                                                        ToolTip.Tip="Tasks, criteria and journal">
+                                                    <TextBlock Text="{Binding ProgressText}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextHighlightBrush}"
+                                                               TextDecorations="Underline"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Button>
                                                 <!-- Metadata Row -->
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <!-- Success Criteria Count -->
@@ -405,6 +414,7 @@
                                                             <PathIcon Data="{x:Static shared:UiIcons.Add}" Width="14" Height="14"/>
                                                         </MenuItem.Icon>
                                                     </MenuItem>
+                                                    <MenuItem Header="Tasks, criteria and journal" Command="{Binding $parent[UserControl].DataContext.OpenTrackingCommand}" CommandParameter="{Binding}"/>
                                                     <MenuItem Header="Edit" Command="{Binding $parent[UserControl].DataContext.EditGoalCommand}" CommandParameter="{Binding}">
                                                         <MenuItem.Icon>
                                                             <PathIcon Data="{x:Static shared:UiIcons.Settings}" Width="14" Height="14"/>
@@ -435,11 +445,19 @@
                                                            TextWrapping="NoWrap"
                                                            TextTrimming="CharacterEllipsis"
                                                            Height="16"/>
-                                                <!-- Progress, from the goal's tasks and criteria -->
-                                                <TextBlock Text="{Binding ProgressText}"
-                                                           FontSize="11"
-                                                           Foreground="{StaticResource TextHighlightBrush}"
-                                                           TextTrimming="CharacterEllipsis"/>
+                                                <!-- Progress, from the goal's tasks and criteria. Opens the tracking panel. -->
+                                                <Button Command="{Binding $parent[UserControl].DataContext.OpenTrackingCommand}"
+                                                        CommandParameter="{Binding}"
+                                                        Background="Transparent"
+                                                        Padding="0"
+                                                        HorizontalAlignment="Left"
+                                                        ToolTip.Tip="Tasks, criteria and journal">
+                                                    <TextBlock Text="{Binding ProgressText}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextHighlightBrush}"
+                                                               TextDecorations="Underline"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Button>
                                                 <!-- Metadata Row -->
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <!-- Success Criteria Count -->
@@ -570,6 +588,7 @@
                                                             <PathIcon Data="{x:Static shared:UiIcons.Add}" Width="14" Height="14"/>
                                                         </MenuItem.Icon>
                                                     </MenuItem>
+                                                    <MenuItem Header="Tasks, criteria and journal" Command="{Binding $parent[UserControl].DataContext.OpenTrackingCommand}" CommandParameter="{Binding}"/>
                                                     <MenuItem Header="Edit" Command="{Binding $parent[UserControl].DataContext.EditGoalCommand}" CommandParameter="{Binding}">
                                                         <MenuItem.Icon>
                                                             <PathIcon Data="{x:Static shared:UiIcons.Settings}" Width="14" Height="14"/>
@@ -598,11 +617,19 @@
                                                            TextWrapping="NoWrap"
                                                            Height="16"
                                                            TextTrimming="CharacterEllipsis"/>
-                                                <!-- Progress, from the goal's tasks and criteria -->
-                                                <TextBlock Text="{Binding ProgressText}"
-                                                           FontSize="11"
-                                                           Foreground="{StaticResource TextHighlightBrush}"
-                                                           TextTrimming="CharacterEllipsis"/>
+                                                <!-- Progress, from the goal's tasks and criteria. Opens the tracking panel. -->
+                                                <Button Command="{Binding $parent[UserControl].DataContext.OpenTrackingCommand}"
+                                                        CommandParameter="{Binding}"
+                                                        Background="Transparent"
+                                                        Padding="0"
+                                                        HorizontalAlignment="Left"
+                                                        ToolTip.Tip="Tasks, criteria and journal">
+                                                    <TextBlock Text="{Binding ProgressText}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextHighlightBrush}"
+                                                               TextDecorations="Underline"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Button>
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <StackPanel Orientation="Horizontal" Spacing="4"
                                                                 IsVisible="{Binding SuccessCriteria.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
@@ -729,6 +756,7 @@
                                                             <PathIcon Data="{x:Static shared:UiIcons.Add}" Width="14" Height="14"/>
                                                         </MenuItem.Icon>
                                                     </MenuItem>
+                                                    <MenuItem Header="Tasks, criteria and journal" Command="{Binding $parent[UserControl].DataContext.OpenTrackingCommand}" CommandParameter="{Binding}"/>
                                                     <MenuItem Header="Edit" Command="{Binding $parent[UserControl].DataContext.EditGoalCommand}" CommandParameter="{Binding}">
                                                         <MenuItem.Icon>
                                                             <PathIcon Data="{x:Static shared:UiIcons.Settings}" Width="14" Height="14"/>
@@ -763,11 +791,19 @@
                                                            Foreground="{StaticResource TextTertiaryBrush}"
                                                            TextWrapping="NoWrap"
                                                            TextTrimming="CharacterEllipsis"/>
-                                                <!-- Progress, from the goal's tasks and criteria -->
-                                                <TextBlock Text="{Binding ProgressText}"
-                                                           FontSize="11"
-                                                           Foreground="{StaticResource TextHighlightBrush}"
-                                                           TextTrimming="CharacterEllipsis"/>
+                                                <!-- Progress, from the goal's tasks and criteria. Opens the tracking panel. -->
+                                                <Button Command="{Binding $parent[UserControl].DataContext.OpenTrackingCommand}"
+                                                        CommandParameter="{Binding}"
+                                                        Background="Transparent"
+                                                        Padding="0"
+                                                        HorizontalAlignment="Left"
+                                                        ToolTip.Tip="Tasks, criteria and journal">
+                                                    <TextBlock Text="{Binding ProgressText}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextHighlightBrush}"
+                                                               TextDecorations="Underline"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Button>
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <StackPanel Orientation="Horizontal" Spacing="4"
                                                                 IsVisible="{Binding SuccessCriteria.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
@@ -1183,6 +1219,338 @@
                                 CornerRadius="6"
                                 Command="{Binding CloseScopeCommand}"/>
                     </StackPanel>
+                </Border>
+            </Border>
+        </Border>
+        <!-- Tracking panel: a goal's tasks, criteria, journal and chats -->
+        <Border Grid.Row="0" Grid.RowSpan="4"
+                IsVisible="{Binding ShowTrackingPanel, FallbackValue=False}"
+                Background="#80000000">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Stretch"
+                    MinWidth="620"
+                    MaxWidth="980"
+                    Margin="0,24">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <Grid RowDefinitions="Auto,Auto,*,Auto">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,8">
+                            <StackPanel Grid.Column="0" Spacing="4">
+                                <TextBlock Text="{Binding TrackingGoal.Title}"
+                                           FontSize="18"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap"
+                                           MaxLines="2"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <TextBlock Text="{Binding TrackingGoal.Status}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextHighlightBrush}"/>
+                                    <TextBlock Text="{Binding TrackingGoal.ProgressText}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Content="Work on this goal"
+                                    Command="{Binding WorkOnGoalCommand}"
+                                    Background="{StaticResource AccentPrimaryBrush}"
+                                    Foreground="White"
+                                    Padding="14,8"
+                                    CornerRadius="6"
+                                    VerticalAlignment="Top"
+                                    ToolTip.Tip="Set the current chat to work on this goal, and put a starter line in its message box"/>
+                            <Button Grid.Column="2"
+                                    Content="Close"
+                                    Command="{Binding CloseTrackingCommand}"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    Padding="14,8"
+                                    CornerRadius="6"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Top"/>
+                        </Grid>
+
+                        <TextBlock Grid.Row="1"
+                                   Text="{Binding TrackingMessage}"
+                                   IsVisible="{Binding TrackingMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextHighlightBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"/>
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="18" Margin="0,0,12,0">
+
+                                <!-- Tasks -->
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Tasks"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <ItemsControl ItemsSource="{Binding TrackingTasks}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{StaticResource BgSecondaryBrush}"
+                                                        CornerRadius="4"
+                                                        Padding="10"
+                                                        Margin="0,3">
+                                                    <Grid ColumnDefinitions="*,Auto">
+                                                        <StackPanel Grid.Column="0" Spacing="3">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <TextBlock Text="{Binding ShortId}"
+                                                                           FontSize="12"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{StaticResource TextHighlightBrush}"/>
+                                                                <Border Background="{StaticResource BgTertiaryBrush}"
+                                                                        CornerRadius="8"
+                                                                        Padding="7,1">
+                                                                    <TextBlock Text="{Binding Status}"
+                                                                               FontSize="11"
+                                                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                                </Border>
+                                                                <TextBlock Text="needs review"
+                                                                           IsVisible="{Binding NeedsReview}"
+                                                                           FontSize="11"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{StaticResource ErrorBrush}"/>
+                                                                <TextBlock Text="{Binding DependsOnText}"
+                                                                           IsVisible="{Binding HasDependsOn}"
+                                                                           FontSize="11"
+                                                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                                <TextBlock Text="{Binding HolderText}"
+                                                                           IsVisible="{Binding HasHolder}"
+                                                                           FontSize="11"
+                                                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Description}"
+                                                                       FontSize="13"
+                                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                                       TextWrapping="Wrap"/>
+                                                            <TextBlock Text="{Binding Note}"
+                                                                       IsVisible="{Binding HasNote}"
+                                                                       FontSize="12"
+                                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                                       TextWrapping="Wrap"/>
+                                                            <TextBlock Text="{Binding Evidence}"
+                                                                       IsVisible="{Binding HasEvidence}"
+                                                                       FontSize="12"
+                                                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                                                       TextWrapping="Wrap"
+                                                                       MaxLines="4"
+                                                                       TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Top" Margin="10,0,0,0">
+                                                            <Button Content="Done"
+                                                                    IsVisible="{Binding IsOpen}"
+                                                                    Command="{Binding $parent[UserControl].DataContext.TaskDoneCommand}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Padding="8,3" FontSize="11"/>
+                                                            <Button Content="To do"
+                                                                    Command="{Binding $parent[UserControl].DataContext.TaskTodoCommand}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Padding="8,3" FontSize="11"
+                                                                    ToolTip.Tip="Put it back to Todo. This also releases whoever holds it."/>
+                                                            <Button Content="Up"
+                                                                    Command="{Binding $parent[UserControl].DataContext.TaskUpCommand}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Padding="8,3" FontSize="11"/>
+                                                            <Button Content="Down"
+                                                                    Command="{Binding $parent[UserControl].DataContext.TaskDownCommand}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Padding="8,3" FontSize="11"/>
+                                                            <Button Content="Remove"
+                                                                    Command="{Binding $parent[UserControl].DataContext.RemoveTaskCommand}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Padding="8,3" FontSize="11"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBox Grid.Column="0"
+                                                 Text="{Binding NewTaskText}"
+                                                 Watermark="Add a task"/>
+                                        <Button Grid.Column="1"
+                                                Content="Add"
+                                                Command="{Binding AddTaskCommand}"
+                                                Padding="14,6"
+                                                Margin="8,0,0,0"/>
+                                    </Grid>
+                                </StackPanel>
+
+                                <!-- Criteria -->
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Success criteria"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <ItemsControl ItemsSource="{Binding TrackingCriteria}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{StaticResource BgSecondaryBrush}"
+                                                        CornerRadius="4"
+                                                        Padding="10"
+                                                        Margin="0,3">
+                                                    <Grid ColumnDefinitions="*,Auto">
+                                                        <StackPanel Grid.Column="0" Spacing="3">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <TextBlock Text="{Binding ShortId}"
+                                                                           FontSize="12"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{StaticResource TextHighlightBrush}"/>
+                                                                <TextBlock Text="{Binding StatusText}"
+                                                                           FontSize="12"
+                                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                                <TextBlock Text="{Binding AuthorText}"
+                                                                           FontSize="11"
+                                                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Description}"
+                                                                       FontSize="13"
+                                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                                       TextWrapping="Wrap"/>
+                                                            <TextBlock Text="{Binding CheckCommand, StringFormat='check: {0}'}"
+                                                                       IsVisible="{Binding HasCheckCommand}"
+                                                                       FontSize="12"
+                                                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                                                       TextWrapping="Wrap"/>
+                                                            <TextBlock Text="{Binding Evidence}"
+                                                                       IsVisible="{Binding HasEvidence}"
+                                                                       FontSize="12"
+                                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                                       TextWrapping="Wrap"
+                                                                       MaxLines="6"
+                                                                       TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Top" Margin="10,0,0,0">
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <TextBlock Text="needs"
+                                                                           FontSize="11"
+                                                                           VerticalAlignment="Center"
+                                                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                                <ComboBox ItemsSource="{Binding ProofChoices}"
+                                                                          SelectedItem="{Binding RequiredProof, Mode=TwoWay}"
+                                                                          FontSize="11"
+                                                                          MinWidth="86"/>
+                                                            </StackPanel>
+                                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                <Button Content="Confirm"
+                                                                        IsVisible="{Binding CanConfirm}"
+                                                                        Command="{Binding $parent[UserControl].DataContext.ConfirmCriterionCommand}"
+                                                                        CommandParameter="{Binding}"
+                                                                        Padding="8,3" FontSize="11"/>
+                                                                <Button Content="Unconfirm"
+                                                                        IsVisible="{Binding IsSatisfied}"
+                                                                        Command="{Binding $parent[UserControl].DataContext.UnconfirmCriterionCommand}"
+                                                                        CommandParameter="{Binding}"
+                                                                        Padding="8,3" FontSize="11"/>
+                                                                <Button Content="Run check"
+                                                                        IsVisible="{Binding HasCheckCommand}"
+                                                                        Command="{Binding $parent[UserControl].DataContext.RunTrackingCheckCommand}"
+                                                                        CommandParameter="{Binding}"
+                                                                        Padding="8,3" FontSize="11"/>
+                                                                <Button Content="Remove"
+                                                                        Command="{Binding $parent[UserControl].DataContext.RemoveCriterionCommand}"
+                                                                        CommandParameter="{Binding}"
+                                                                        Padding="8,3" FontSize="11"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Grid ColumnDefinitions="*,*,Auto">
+                                        <TextBox Grid.Column="0"
+                                                 Text="{Binding NewCriterionText}"
+                                                 Watermark="Add a criterion"/>
+                                        <TextBox Grid.Column="1"
+                                                 Text="{Binding NewCriterionCommand}"
+                                                 Watermark="Optional check command, e.g. dotnet test"
+                                                 Margin="8,0,0,0"/>
+                                        <Button Grid.Column="2"
+                                                Content="Add"
+                                                Command="{Binding AddCriterionCommand}"
+                                                Padding="14,6"
+                                                Margin="8,0,0,0"/>
+                                    </Grid>
+                                </StackPanel>
+
+                                <!-- Journal -->
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Journal (newest first)"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <Grid ColumnDefinitions="*,Auto,Auto">
+                                        <TextBox Grid.Column="0"
+                                                 Text="{Binding NewNoteText}"
+                                                 Watermark="Record a decision or a note"
+                                                 AcceptsReturn="True"
+                                                 TextWrapping="Wrap"
+                                                 MaxHeight="90"/>
+                                        <CheckBox Grid.Column="1"
+                                                  Content="decision"
+                                                  IsChecked="{Binding NewNoteIsDecision}"
+                                                  Margin="8,0,0,0"
+                                                  VerticalAlignment="Center"/>
+                                        <Button Grid.Column="2"
+                                                Content="Add"
+                                                Command="{Binding AddNoteCommand}"
+                                                Padding="14,6"
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Top"/>
+                                    </Grid>
+                                    <ItemsControl ItemsSource="{Binding TrackingJournal}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Spacing="1" Margin="0,4">
+                                                    <TextBlock Text="{Binding Header}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                                    <TextBlock Text="{Binding Content}"
+                                                               FontSize="12"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <!-- Conversations -->
+                                <StackPanel Spacing="6"
+                                            IsVisible="{Binding TrackingConversations.Count, Converter={x:Static converters:CountToBooleanConverter.Instance}}">
+                                    <TextBlock Text="Chats that have worked on this goal"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <ItemsControl ItemsSource="{Binding TrackingConversations}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}"
+                                                           FontSize="12"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           Margin="0,1"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <CheckBox Grid.Row="3"
+                                  Content="Show this project's chats their goal status with every message"
+                                  IsChecked="{Binding DigestEnabled}"
+                                  FontSize="12"
+                                  Margin="0,12,0,0"/>
+                    </Grid>
                 </Border>
             </Border>
         </Border>

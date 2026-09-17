@@ -28,4 +28,10 @@ public class RememberToolParameters
     /// its results. Use the topology snapshot to find peer device IDs.
     /// </summary>
     public string? DeviceId { get; set; }
+
+    /// <summary>
+    /// Optional. Restrict the search to the conversations that worked on this project goal,
+    /// and the decisions recorded on it. Local searches only.
+    /// </summary>
+    public string? GoalId { get; set; }
 }

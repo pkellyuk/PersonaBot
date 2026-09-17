@@ -59,6 +59,22 @@ public sealed class GoalDirectorTests : GoalTrackingTestBase
 
     private static bool NotRunning(DirectorGoal goal) => goal.Status != DirectorGoalStatus.Running;
 
+    /// <summary>Waits for something to become true, so no test depends on how fast the machine is.</summary>
+    private static async Task WaitForAsync(Func<Task<bool>> condition)
+    {
+        for (var attempt = 0; attempt < 400; attempt++)
+        {
+            if (await condition())
+            {
+                return;
+            }
+
+            await Task.Delay(25);
+        }
+
+        throw new TimeoutException("The condition the test was waiting for never became true.");
+    }
+
     // ── Claim and dispatch ────────────────────────────────────────────────
 
     [Fact]
@@ -289,7 +305,7 @@ public sealed class GoalDirectorTests : GoalTrackingTestBase
         _conversations.OnMessageAsync = async (call, token) => await Task.Delay(Timeout.Infinite, token);
 
         await _director.StartGoalAsync(first.Id);
-        await Task.Delay(800);
+        await WaitForAsync(() => Task.FromResult(_conversations.Calls.Count >= 1));
         Assert.True(_director.StopGoal(first.Id));
         var cancelled = await WaitUntilAsync(first.Id, NotRunning);
 
@@ -306,7 +322,7 @@ public sealed class GoalDirectorTests : GoalTrackingTestBase
         };
 
         await _director.StartGoalAsync(second.Id);
-        await Task.Delay(800);
+        await WaitForAsync(async () => (await _queue.GetAsync(second.Id))?.HasReportForCurrentRun == true);
         _director.StopGoal(second.Id);
         var kept = await WaitUntilAsync(second.Id, NotRunning);
 

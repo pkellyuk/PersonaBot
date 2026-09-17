@@ -370,6 +370,42 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// "Work on this goal" on the Goals board: binds the current chat to the goal, so its status
+    /// goes to the model with every message, and leaves a starter line in the composer for the
+    /// human to send or change. Nothing is sent on their behalf.
+    /// </summary>
+    private void OnWorkOnGoalRequested(string goalId, string goalTitle, string starter)
+    {
+        var session = _currentChatSession;
+        var sessionId = session?.Context?.SessionId;
+        var projectId = session?.Context?.ProjectId;
+        AutomatonDebug.Log($"[GOALS] OnWorkOnGoalRequested: goal={goalId}, session={sessionId ?? "<none>"}, project={projectId ?? "<none>"}");
+
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(projectId))
+        {
+            AddErrorMessage("Open a chat in this project first, then choose the goal for it to work on.");
+            return;
+        }
+
+        Task.Run(() =>
+        {
+            try
+            {
+                new Automaton.Core.Services.Goals.GoalTrackingService().Bind(
+                    Automaton.Core.Services.Goals.GoalCaller.ForHuman(projectId!), sessionId!, goalId);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[GOALS] OnWorkOnGoalRequested: could not bind {sessionId} to {goalId} - {ex.Message}");
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => AddErrorMessage($"Could not set this chat to work on the goal: {ex.Message}"));
+            }
+        }).FireAndForget();
+
+        InputText = string.IsNullOrWhiteSpace(InputText) ? starter : InputText.TrimEnd() + "\n\n" + starter;
+        StatusText = $"This chat is working on: {goalTitle}";
+    }
+
+    /// <summary>
     /// The loop stopped itself: the goal is finished or handed over, it ran out of budget, or
     /// turns went by without recorded progress. Says why, once, and turns the switch off.
     /// </summary>

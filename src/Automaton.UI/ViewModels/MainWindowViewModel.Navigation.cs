@@ -586,6 +586,7 @@ public partial class MainWindowViewModel
                         {
                             GoalsViewModel = new GoalsViewModel();
                             GoalsViewModel.GoalsChanged += OnGoalsChanged;
+                            GoalsViewModel.WorkOnGoalRequested += OnWorkOnGoalRequested;
                         }
                         GoalsViewModel.InitializeForProjectAsync(_workingDirectory, item.Project.Id, item.Project.Name).FireAndForget();
                         StatusText = $"Goals: {item.Project.Name}";
@@ -597,6 +598,7 @@ public partial class MainWindowViewModel
                     {
                         GoalsViewModel = new GoalsViewModel();
                         GoalsViewModel.GoalsChanged += OnGoalsChanged;
+                        GoalsViewModel.WorkOnGoalRequested += OnWorkOnGoalRequested;
                     }
                     GoalsViewModel.InitializeForProjectAsync(_workingDirectory, _activeProject?.Id ?? string.Empty, _activeProject?.Name ?? "Workspace").FireAndForget();
                     StatusText = "Goals";

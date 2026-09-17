@@ -917,6 +917,21 @@ public sealed class ConfigDatabase : IDisposable
                 ProjectId TEXT NOT NULL,
                 GrantedAt TEXT NOT NULL,
                 PRIMARY KEY (StateId, ProjectId)
+            );
+
+            CREATE TABLE IF NOT EXISTS AutomatonLoops (
+                SessionId TEXT PRIMARY KEY,
+                ProjectId TEXT,
+                GoalId TEXT,
+                Directory TEXT NOT NULL DEFAULT '',
+                IsRunning INTEGER NOT NULL DEFAULT 0,
+                StartedAt TEXT,
+                LastIterationAt TEXT,
+                Iterations INTEGER NOT NULL DEFAULT 0,
+                BudgetStartedAt TEXT,
+                LastProgressKey TEXT,
+                StalledIterations INTEGER NOT NULL DEFAULT 0,
+                LastError TEXT
             );";
         command.ExecuteNonQuery();
 

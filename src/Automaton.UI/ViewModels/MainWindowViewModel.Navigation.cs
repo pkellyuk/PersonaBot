@@ -77,6 +77,8 @@ public partial class MainWindowViewModel
                 _aiProvider = _serviceProvider!.GetRequiredService<IAIProvider>();
                 _toolRegistry = _serviceProvider!.GetRequiredService<IToolRegistry>();
                 _automatonControlService = _serviceProvider!.GetRequiredService<IAutomatonControlService>();
+                Automaton.Core.Services.Goals.GoalTrackingService.LoopStopped -= OnAutomatonLoopStopped;
+                Automaton.Core.Services.Goals.GoalTrackingService.LoopStopped += OnAutomatonLoopStopped;
                 _dreamControlService = _serviceProvider!.GetRequiredService<IDreamControlService>();
                 // Search indexing is started by the desktop application itself
                 // (App.StartSearchIndexer), where the first reconciliation pass replaces the old

@@ -186,6 +186,79 @@ public sealed class GoalRecoveryScenarioTests : GoalTrackingTestBase
     }
 
     [Fact]
+    public async Task TheLoop_DrivesTheGoalToHandOver_ThenStopsItself_WithoutAskingAnyone()
+    {
+        var goal = Service.CreateGoal(Human, new GoalDraft
+        {
+            Description = "Tidy the search docs",
+            WorkingFolder = "C:\\work",
+            Tasks = { new GoalTaskDraft { Description = "Rewrite section 9" }, new GoalTaskDraft { Description = "Fix the table" } },
+            Criteria = { Criterion("Reads well to Operator") }
+        });
+        var provider = new ScriptedProvider();
+        var processor = new ConversationTurnProcessor(provider, new FixedTools(), new LlmConfig { Model = "scripted", MaxTokens = 4096 }, new AppConfig());
+        IAutomatonControlService loop = new Automaton.Core.Services.AutomatonLoopService(NewService);
+        var questionsAsked = 0;
+        var chat = new ToolContext
+        {
+            ProjectId = ProjectA,
+            SessionId = "loop-chat",
+            Directory = "C:\\work",
+            Messages = new List<Message> { new() { Id = "s", Role = "system", Content = "You are Automaton." } },
+            AskQuestionCallback = _ =>
+            {
+                questionsAsked++;
+                return Task.FromResult(new QuestionResponse());
+            }
+        };
+
+        // What the model does on each automated turn. The last two turns record nothing.
+        var script = new Queue<(string Tool, object Arguments)[]>(new[]
+        {
+            new (string, object)[] { ("goal_task", new { goalId = goal.Id, task = "T1", status = "doing" }), ("goal_task", new { goalId = goal.Id, task = "T1", status = "done", evidence = "section 9 rewritten" }) },
+            new (string, object)[] { ("goal_task", new { goalId = goal.Id, task = "T2", status = "doing" }), ("goal_task", new { goalId = goal.Id, task = "T2", status = "done", evidence = "table fixed" }) },
+            new (string, object)[] { ("goal_criterion", new { goalId = goal.Id, criterion = "C1", status = "unverified", evidence = "see SEARCH.md" }), ("goal_complete", new { goalId = goal.Id, summary = "Docs tidied." }) },
+            Array.Empty<(string, object)>(),
+            Array.Empty<(string, object)>()
+        });
+
+        Assert.True((await loop.StartAsync(chat, startedByHuman: true)).Success);
+        var clock = DateTimeOffset.UtcNow;
+        var turns = 0;
+        var prompts = new List<string>();
+
+        while (turns < 10)
+        {
+            clock = clock.AddSeconds(10);
+            var injected = loop.TryBeginIteration(chat, clock);
+            if (injected == null)
+            {
+                break;
+            }
+
+            turns++;
+            prompts.Add(injected.Prompt);
+            chat.Messages.Add(new Message { Id = Guid.NewGuid().ToString(), Role = "user", Content = injected.Prompt });
+            provider.Script(script.Count > 0 ? script.Dequeue() : Array.Empty<(string, object)>());
+            await processor.ProcessAsync(chat, new ConversationTurnProcessorHooks { EnforceToolUseGrounding = false });
+            loop.CompleteIteration(chat, clock);
+        }
+
+        Assert.Equal(3, turns);
+        Assert.False(loop.IsRunningFor(chat));
+        Assert.Contains("handed over for your review", loop.GetStatus().StopReason);
+        Assert.Equal(GoalStatus.AwaitingReview, Service.GetGoal(Human, goal.Id).Status);
+        Assert.Equal(0, questionsAsked);
+
+        // Each automated turn carried the goal status, attached to the injected prompt itself.
+        var firstAutomated = provider.Requests.First().LastUserContent;
+        Assert.StartsWith("[AUTOMATION]", firstAutomated);
+        Assert.Contains("next runnable: T1 - Rewrite section 9", firstAutomated);
+        Assert.All(prompts, prompt => Assert.DoesNotContain("goal-data", prompt));
+        Assert.DoesNotContain(Service.GetGoal(Human, goal.Id).Tasks, task => task.Status == GoalTaskStatus.Blocked);
+    }
+
+    [Fact]
     public async Task AChatCreatedBeforeTheUpdate_IsToldToStartANewOne_InTheRequestItself()
     {
         CreateGoal();

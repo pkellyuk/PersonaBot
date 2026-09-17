@@ -72,13 +72,14 @@ public partial class MainWindowViewModel
                 if (enable)
                 {
                     // Start autonomous mode
-                    result = await _automatonControlService.StartAsync(_context);
+                    // The human's switch: a fresh budget, unlike a model restarting its own loop.
+                    result = await _automatonControlService.StartAsync(_context, startedByHuman: true);
                     StatusText = $"Auto mode ON - {_activeChatThread.Name}";
                 }
                 else
                 {
                     // Stop autonomous mode
-                    result = await _automatonControlService.StopAsync();
+                    result = await _automatonControlService.StopAsync(_context);
                     StatusText = $"Thread: {_activeProject?.Name ?? "Workspace"} / {_activeChatThread.Name}";
                 }
 

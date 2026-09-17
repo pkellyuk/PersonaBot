@@ -102,6 +102,12 @@ public partial class MainWindowViewModel
 
                 var toolSchemas = await GetToolSchemasAsync(_toolRegistry);
 
+                // This legacy loop does not go through ConversationTurnProcessor, so it attaches
+                // the per-request context (the goal digest) itself. On a copy: what is saved is
+                // session.Context.Messages, which never carries it.
+                session.Context.AvailableToolIds = toolSchemas.Keys.ToList();
+                var requestMessages = Automaton.Core.Services.RequestContext.RequestContextProviders.Apply(session.Context, toolSchemas.Keys);
+
                 // Show a live assistant message while tokens stream in.
                 var bufferedAssistantText = new StringBuilder();
                 ChatMessage? streamingMessage = null;
@@ -131,7 +137,7 @@ public partial class MainWindowViewModel
                     try
                     {
                         response = await _aiProvider.GenerateResponseAsync(
-                        session.Context.Messages!,
+                        requestMessages,
                         toolSchemas,
                         model: _llmConfig?.Model ?? "claude-sonnet-4-20250514",
                         temperature: _llmConfig?.Temperature ?? 0.7,
@@ -257,8 +263,8 @@ public partial class MainWindowViewModel
                 _stopGenerationCommand?.NotifyCanExecuteChanged();
             }
 
-            // Complete the automaton iteration
-            _automatonControlService?.CompleteIteration(DateTimeOffset.UtcNow);
+            // Complete the automaton iteration, for this chat's loop and no other.
+            _automatonControlService?.CompleteIteration(session.Context, DateTimeOffset.UtcNow, turnCompletedSuccessfully ? null : "the automated turn did not complete");
 
             // Notify that processing is complete (for focus restoration)
             if (!roleContinuationTriggered && ReferenceEquals(session, _currentChatSession))
@@ -296,7 +302,7 @@ public partial class MainWindowViewModel
         }
 
         var now = DateTimeOffset.UtcNow;
-        var injectedTurn = _automatonControlService.TryBeginIteration(session.Context.Directory, now);
+        var injectedTurn = _automatonControlService.TryBeginIteration(session.Context, now);
 
         if (injectedTurn == null)
         {
@@ -317,8 +323,78 @@ public partial class MainWindowViewModel
         // Small delay to allow UI to update
         await Task.Delay(500);
 
-        // Automatically send the automaton prompt
+        // Normal chats are sent through the protocol path (SendProtocolConversationMessageAsync),
+        // which runs the turn in ConversationTurnProcessor wherever the chat lives - this
+        // process or a headless host. The injected prompt takes the same road, so an automated
+        // turn gets the goal digest, the loop guards, compaction and host routing exactly as a
+        // typed one does. The private loop below is only for hosts without that path.
+        if (_serviceProvider != null)
+        {
+            await SendAutomatonPromptViaProtocolAsync(session, injectedTurn.Prompt);
+            return;
+        }
+
         await ProcessAutomatonPromptAsync(session, injectedTurn.Prompt);
+    }
+
+    private async Task SendAutomatonPromptViaProtocolAsync(ChatSessionState session, string prompt)
+    {
+        AutomatonDebug.Log($"[AUTOMATON] SendAutomatonPromptViaProtocolAsync: Entry - session={session?.Key ?? "<null>"}");
+        if (session == null || string.IsNullOrWhiteSpace(prompt))
+        {
+            AutomatonDebug.LogWarning("[AUTOMATON] SendAutomatonPromptViaProtocolAsync: Exit - no session or prompt");
+            return;
+        }
+
+        string? error = null;
+        try
+        {
+            await SendProtocolConversationMessageAsync(session, prompt);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            AutomatonDebug.LogError($"[AUTOMATON] SendAutomatonPromptViaProtocolAsync: the automated turn failed - {ex.Message}");
+        }
+        finally
+        {
+            _automatonControlService?.CompleteIteration(session.Context, DateTimeOffset.UtcNow, error);
+            if (_automatonControlService?.IsRunningFor(session.Context) == true)
+            {
+                UpdateSessionStatus(session, "Auto mode ON", false);
+            }
+
+            UpdateAutomationLoopTimerState();
+            AutomatonDebug.Log($"[AUTOMATON] SendAutomatonPromptViaProtocolAsync: Exit - session={session.Key}, error={error ?? "none"}");
+        }
+    }
+
+    /// <summary>
+    /// The loop stopped itself: the goal is finished or handed over, it ran out of budget, or
+    /// turns went by without recorded progress. Says why, once, and turns the switch off.
+    /// </summary>
+    private void OnAutomatonLoopStopped(string sessionId, string reason)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            var session = _currentChatSession;
+            AutomatonDebug.Log($"[AUTOMATON] OnAutomatonLoopStopped: session={sessionId}, current={session?.Context?.SessionId ?? "<none>"} - {reason}");
+
+            if (session?.Context == null || !string.Equals(session.Context.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            AddSystemMessage(reason);
+            SetActiveThreadAutomationToggle(false);
+            if (_activeChatThread != null)
+            {
+                _activeChatThread.IsAutomationEnabled = false;
+            }
+
+            UpdateSessionStatus(session, "Auto mode OFF", false);
+            UpdateAutomationLoopTimerState();
+        });
     }
 
 }

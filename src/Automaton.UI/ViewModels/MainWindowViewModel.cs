@@ -973,7 +973,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 return;
             }
 
-            var delay = _automatonControlService.GetDelayUntilNextIteration(session.Context.Directory, DateTimeOffset.UtcNow);
+            var delay = _automatonControlService.GetDelayUntilNextIteration(session.Context, DateTimeOffset.UtcNow);
             if (delay == null || delay > TimeSpan.Zero)
             {
                 return;
@@ -990,7 +990,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private bool ShouldKeepAutomationLoopTimerRunning()
     {
-        if (_automatonControlService?.GetStatus().IsRunning != true)
+        // Loops are per chat: what matters is whether this chat's loop is running.
+        var loopContext = _currentChatSession?.Context;
+        if (loopContext == null || _automatonControlService?.IsRunningFor(loopContext) != true)
         {
             return false;
         }

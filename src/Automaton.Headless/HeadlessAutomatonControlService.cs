@@ -14,7 +14,9 @@ namespace Automaton.Headless;
 internal sealed class HeadlessAutomatonControlService : IAutomatonControlService
 {
     private const string NotSupportedMessage =
-        "The automaton loop does not run in a headless host. Start it from a head that owns a chat window.";
+        "The automaton loop cannot be started from inside a headless host. It is driven by the head that owns the chat window: " +
+        "the human turns on Auto for this chat there, and each automated turn is then sent to this host like any other message. " +
+        "Carry on with the current task; do not try to start it again.";
 
     private readonly object _lock = new();
     private AutomatonStatusSnapshot _status = new();

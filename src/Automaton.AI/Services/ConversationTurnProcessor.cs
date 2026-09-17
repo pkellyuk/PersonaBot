@@ -114,6 +114,9 @@ public sealed class ConversationTurnProcessor
             toolSchemas = hooks.FilterToolSchemas(context, toolSchemas) ?? toolSchemas;
             AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Filtered tool schemas to {toolSchemas.Count}");
         }
+        // Tools consult this so their messages never name a tool this chat was not given.
+        context.AvailableToolIds = toolSchemas.Keys.ToList();
+
         _loopDetector.Reset(); // Fresh turn — reset nudge counter.
         _ungroundedToolResponseNudgeCount = 0;
         _toolOrderingRecoveryCount = 0;
@@ -502,13 +505,22 @@ public sealed class ConversationTurnProcessor
                 // Run on background thread to avoid NetworkOnMainThreadException on Android
                 var response = await Task.Run(() =>
                 {
+                    // Transient context (the goal digest) is attached to a copy for this one
+                    // request and rebuilt for the next, so it follows every tool call within
+                    // the turn. context.Messages is what gets saved, and never carries it.
+                    var requestMessages = Automaton.Core.Services.RequestContext.RequestContextProviders.Apply(context, toolSchemas.Keys);
+                    if (!ReferenceEquals(requestMessages, context.Messages))
+                    {
+                        AutomatonDebug.Log($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: transient context attached to this request only ({requestMessages.Count} message(s))");
+                    }
+
                     if (hooks.GenerateResponseAsync != null)
                     {
-                        return hooks.GenerateResponseAsync(context.Messages!, toolSchemas, trackingDelta, cancellationToken)!;
+                        return hooks.GenerateResponseAsync(requestMessages, toolSchemas, trackingDelta, cancellationToken)!;
                     }
 
                     return _aiProvider.GenerateResponseAsync(
-                        context.Messages!,
+                        requestMessages,
                         toolSchemas,
                         _llmConfig.Model,
                         temperature: _llmConfig.Temperature,

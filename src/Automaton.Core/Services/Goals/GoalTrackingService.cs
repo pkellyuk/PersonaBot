@@ -775,6 +775,27 @@ public sealed partial class GoalTrackingService
         return _db.GetSettingValue(key);
     }
 
+    /// <summary>
+    /// Whether the goal digest goes into this chat's requests. On by default; the most
+    /// specific setting wins: the chat, then the project, then everywhere.
+    /// </summary>
+    public bool IsDigestEnabled(string? projectId, string? sessionId)
+    {
+        string? value = null;
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            value = _db.GetSettingValue($"{GoalDigestBuilder.InjectSetting}/chat/{sessionId}");
+        }
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            value = Setting(GoalDigestBuilder.InjectSetting, projectId);
+        }
+
+        return !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(value, "0", StringComparison.Ordinal);
+    }
+
     private bool RequireEvidence(string? projectId)
     {
         var value = Setting(RequireEvidenceSetting, projectId);

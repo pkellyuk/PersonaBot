@@ -83,6 +83,14 @@ public static class CompressionSupport
         "[Compressed shorthand context]"
     ];
 
+    /// <summary>
+    /// Room kept for text that is attached to a request without being part of the conversation
+    /// (the goal digest, at most 1,500 characters). It is not in <c>context.Messages</c>, so it
+    /// is not in the estimate; without this the request could cross the limit the trigger is
+    /// there to protect.
+    /// </summary>
+    public const int TransientContextReserveTokens = 500;
+
     public static bool Compress(
         ToolContext context,
         ConversationCompressionSettings settings,
@@ -94,7 +102,7 @@ public static class CompressionSupport
         estimatedTokens = EstimateTokens(context.Messages);
         triggerTokens = settings.GetCompressionTriggerTokens();
 
-        if (!force && estimatedTokens <= triggerTokens)
+        if (!force && estimatedTokens + TransientContextReserveTokens <= triggerTokens)
         {
             return false;
         }
@@ -126,7 +134,7 @@ public static class CompressionSupport
         var estimatedTokens = EstimateTokens(context.Messages);
         var triggerTokens = settings.GetCompressionTriggerTokens();
 
-        if (!force && estimatedTokens <= triggerTokens)
+        if (!force && estimatedTokens + TransientContextReserveTokens <= triggerTokens)
         {
             return new CompressionOperationResult(false, estimatedTokens, triggerTokens);
         }

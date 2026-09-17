@@ -861,7 +861,7 @@ internal static class GoalProjectScope
                 AutomatonDebug.LogWarning($"GoalProjectScope.ResolveCallerAsync: projectId argument '{requested}' ignored - this chat belongs to project '{contextProjectId}'");
             }
 
-            return GoalCaller.ForModel(contextProjectId!, context.SessionId);
+            return GoalCaller.ForModel(contextProjectId!, context.SessionId).WithAvailableTools(context.AvailableToolIds);
         }
 
         if (string.IsNullOrWhiteSpace(requested))
@@ -872,13 +872,13 @@ internal static class GoalProjectScope
         if (!mutation)
         {
             AutomatonDebug.Log($"GoalProjectScope.ResolveCallerAsync: projectless chat {context.SessionId} reading goals of project {requested}");
-            return GoalCaller.ForModel(requested!, context.SessionId);
+            return GoalCaller.ForModel(requested!, context.SessionId).WithAvailableTools(context.AvailableToolIds);
         }
 
         var service = GoalToolServices.Create();
         if (service.HasProjectGrant(context.SessionId, requested!))
         {
-            return GoalCaller.ForModel(requested!, context.SessionId);
+            return GoalCaller.ForModel(requested!, context.SessionId).WithAvailableTools(context.AvailableToolIds);
         }
 
         AutomatonDebug.Log($"GoalProjectScope.ResolveCallerAsync: projectless chat {context.SessionId} wants to change goals in project {requested} - asking");
@@ -899,7 +899,7 @@ internal static class GoalProjectScope
         }
 
         service.RecordProjectGrant(context.SessionId, requested!);
-        return GoalCaller.ForModel(requested!, context.SessionId);
+        return GoalCaller.ForModel(requested!, context.SessionId).WithAvailableTools(context.AvailableToolIds);
     }
 }
 
@@ -1054,14 +1054,14 @@ internal static class GoalText
         return Bound(text.ToString().TrimEnd());
     }
 
-    private static string Bound(string text)
+    internal static string Bound(string text, int max = MaxResultChars)
     {
-        if (text.Length <= MaxResultChars)
+        if (text.Length <= max)
         {
             return text;
         }
 
-        return text.Substring(0, MaxResultChars - 80) + "\n…[truncated - pass goalId, or a status filter, to narrow the result]";
+        return text.Substring(0, max - 80) + "\n[truncated - ask for one goal, one item or a later offset to see the rest]";
     }
 }
 

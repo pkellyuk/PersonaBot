@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Automaton.Tools.DependencyInjection;
+using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Text.Json;
@@ -289,6 +290,7 @@ public partial class App : Application
         services.AddSingleton<ITool, GetGoalsTool>();
         services.AddSingleton<ITool, UpdateGoalsTool>();
         services.AddSingleton<ITool, DeleteGoalsTool>();
+        services.AddGoalTrackingTools();
         services.AddSingleton<ITool, CalendarControlTool>();
         services.AddSingleton<ITool, QuestionTool>();
         // Conversation search tools

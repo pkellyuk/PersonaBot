@@ -52,6 +52,32 @@ public static class AutomatonToolRegistration
     /// drive an Avalonia window - stay registered by that head and are deliberately not
     /// listed here.
     /// </summary>
+    /// <summary>
+    /// The goal tracking tools (GOALSUPDATE.md 6.1), in one place because the desktop and
+    /// Android heads keep their own tool lists and must not drift from the headless one.
+    /// Only chats created after these were registered have them; set_goals, get_goals,
+    /// update_goals and delete_goals stay for the chats that do not.
+    /// </summary>
+    public static IServiceCollection AddGoalTrackingTools(this IServiceCollection services)
+    {
+        if (services == null)
+        {
+            throw new ArgumentNullException(nameof(services));
+        }
+
+        services.AddSingleton<ITool, GoalStatusTool>();
+        services.AddSingleton<ITool, GoalFocusTool>();
+        services.AddSingleton<ITool, GoalTaskTool>();
+        services.AddSingleton<ITool, GoalTaskEditTool>();
+        services.AddSingleton<ITool, GoalCriterionTool>();
+        services.AddSingleton<ITool, GoalCriterionEditTool>();
+        services.AddSingleton<ITool, GoalNoteTool>();
+        services.AddSingleton<ITool, GoalJournalTool>();
+        services.AddSingleton<ITool, GoalCompleteTool>();
+        AutomatonDebug.Log("AutomatonToolRegistration.AddGoalTrackingTools: 9 goal tracking tools registered");
+        return services;
+    }
+
     public static IServiceCollection AddAutomatonTools(
         this IServiceCollection services,
         AutomatonToolsetOptions? options = null)
@@ -94,6 +120,8 @@ public static class AutomatonToolRegistration
         services.AddSingleton<ITool, GetGoalsTool>();
         services.AddSingleton<ITool, UpdateGoalsTool>();
         services.AddSingleton<ITool, DeleteGoalsTool>();
+
+        services.AddGoalTrackingTools();
 
         // ── memory, history and calendar ──
         services.AddSingleton<ITool, RememberTool>();

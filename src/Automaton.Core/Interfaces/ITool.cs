@@ -198,6 +198,15 @@ public class ToolContext
     [JsonIgnore]
     public Func<PermissionRequest, Task>? AskPermissionCallback { get; set; }
 
+    /// <summary>
+    /// The ids of the tools this conversation is actually being offered, set by the turn
+    /// processor from the schemas it sends. A chat's tool list is fixed when the chat is
+    /// created, so a tool can use this to avoid pointing the model at a tool it does not have.
+    /// Null when nobody has said.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyCollection<string>? AvailableToolIds { get; set; }
+
     [JsonIgnore]
     public Func<QuestionRequest, Task<QuestionResponse>>? AskQuestionCallback { get; set; }
 

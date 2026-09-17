@@ -19,11 +19,15 @@ namespace Automaton.Tools.Tools;
 public class SetGoalsTool : BaseTool<SetGoalsToolParameters>
 {
     private static readonly JsonSchema MilestoneSchema = GoalSchemas.CreateMilestoneSchema();
+    private static readonly JsonSchema CriterionSchema = GoalSchemas.CreateCriterionSchema();
     private static readonly JsonSchema DownloadedDocSchema = GoalSchemas.CreateDownloadedDocSchema();
 
     public override string Id => "set_goals";
 
-    public override string Description => "Create a new project goal. Every goal must include the exact projectId for the current project and a working folder. Milestones and plan steps become the goal's tasks; success criteria are confirmed by the human at a final review unless they say otherwise.";
+    public override string Description =>
+        "Create a new project goal. Every goal must include the exact projectId for the current project and a working folder. " +
+        "Give the work as milestones, each with its own steps: the steps become tasks placed before their milestone, and the milestone cannot be finished until they are. Use plan only for a goal without milestones. " +
+        "Success criteria are confirmed by the human at a final review, unless a criterion has a checkCommand that proves it or says requiredProof any.";
 
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
@@ -40,19 +44,19 @@ public class SetGoalsTool : BaseTool<SetGoalsToolParameters>
             ["successCriteria"] = new JsonSchemaProperty
             {
                 Type = "array",
-                Description = "List of success criteria for the goal",
-                Items = new JsonSchema { Type = "string" }
+                Description = "What must be true for the goal to be complete. Give a checkCommand to any criterion a shell command can prove.",
+                Items = CriterionSchema
             },
             ["milestones"] = new JsonSchemaProperty
             {
                 Type = "array",
-                Description = "Optional milestones for tracking progress",
+                Description = "Optional milestones, each with the steps that make it up",
                 Items = MilestoneSchema
             },
             ["plan"] = new JsonSchemaProperty
             {
                 Type = "array",
-                Description = "Optional plan steps for achieving the goal",
+                Description = "Optional steps for a goal without milestones. With milestones, put the steps inside them instead: plan steps are added at the end and not linked to any milestone.",
                 Items = new JsonSchema { Type = "string" }
             }
         },
@@ -91,14 +95,12 @@ public class SetGoalsTool : BaseTool<SetGoalsToolParameters>
                 DownloadedDocsJson = JsonSerializer.Serialize(docs),
                 Status = CoreGoalStatus.Active,
                 Tasks = GoalSchemas.ToTaskDrafts(parameters.Milestones, parameters.Plan),
-                Criteria = (parameters.SuccessCriteria ?? new List<string>())
-                    .Where(text => !string.IsNullOrWhiteSpace(text))
-                    .Select(text => new GoalCriterionDraft { Description = text })
-                    .ToList()
+                Criteria = GoalSchemas.ToCriterionDrafts(parameters.SuccessCriteria)
             }));
 
             AutomatonDebug.Log($"SetGoalsTool.ExecuteInternalAsync: Exit - goalId={goal.Id}, tasks={goal.Tasks.Count}, criteria={goal.Criteria.Count}");
-            return GoalText.Result("Goal created", "Created goal.\n" + GoalText.Describe(service, goal), goal);
+            var created = "Created goal." + GoalSchemas.UnlinkedPlanNote(parameters.Milestones, parameters.Plan);
+            return GoalText.Result("Goal created", created + "\n" + GoalText.Describe(service, goal), goal);
         }
         catch (GoalRuleException ex)
         {
@@ -137,7 +139,7 @@ public class GetGoalsTool : BaseTool<GetGoalsToolParameters>
 
         AutomatonDebug.Log($"GetGoalsTool.ExecuteInternalAsync: Entry - goalId={parameters.GoalId ?? "(all)"}, status={parameters.Status ?? "(any)"}");
 
-        var caller = await GoalProjectScope.ResolveCallerAsync(parameters.ProjectId, context, mutation: false);
+        var caller = await GoalProjectScope.ResolveCallerAsync(parameters.ProjectId, context, mutation: false, parameters.GoalId);
         var service = GoalToolServices.Create();
 
         try
@@ -182,6 +184,7 @@ public class GetGoalsTool : BaseTool<GetGoalsToolParameters>
 public class UpdateGoalsTool : BaseTool<UpdateGoalsToolParameters>
 {
     private static readonly JsonSchema MilestoneSchema = GoalSchemas.CreateMilestoneSchema();
+    private static readonly JsonSchema CriterionSchema = GoalSchemas.CreateCriterionSchema();
     private static readonly JsonSchema DownloadedDocSchema = GoalSchemas.CreateDownloadedDocSchema();
 
     public override string Id => "update_goals";
@@ -204,19 +207,19 @@ public class UpdateGoalsTool : BaseTool<UpdateGoalsToolParameters>
             ["successCriteria"] = new JsonSchemaProperty
             {
                 Type = "array",
-                Description = "Optional replacement list of success criteria",
-                Items = new JsonSchema { Type = "string" }
+                Description = "Optional replacement list of success criteria. One whose description is unchanged keeps its status; a changed checkCommand or requiredProof on it is applied.",
+                Items = CriterionSchema
             },
             ["milestones"] = new JsonSchemaProperty
             {
                 Type = "array",
-                Description = "Optional replacement list of milestones",
+                Description = "Optional replacement list of milestones, each with its steps",
                 Items = MilestoneSchema
             },
             ["plan"] = new JsonSchemaProperty
             {
                 Type = "array",
-                Description = "Optional replacement list of plan steps",
+                Description = "Optional replacement steps for a goal without milestones",
                 Items = new JsonSchema { Type = "string" }
             },
             ["status"] = Property("string", "Optional new status", GoalSchemas.StatusValues)
@@ -242,7 +245,7 @@ public class UpdateGoalsTool : BaseTool<UpdateGoalsToolParameters>
 
         AutomatonDebug.Log($"UpdateGoalsTool.ExecuteInternalAsync: Entry - goalId={parameters.GoalId}, status={parameters.Status ?? "(unchanged)"}");
 
-        var caller = await GoalProjectScope.ResolveCallerAsync(parameters.ProjectId, context, mutation: true);
+        var caller = await GoalProjectScope.ResolveCallerAsync(parameters.ProjectId, context, mutation: true, parameters.GoalId);
         var goalId = parameters.GoalId.Trim();
         var service = GoalToolServices.Create();
         var notes = new List<string>();
@@ -262,12 +265,12 @@ public class UpdateGoalsTool : BaseTool<UpdateGoalsToolParameters>
                 if (parameters.Milestones != null || parameters.Plan != null)
                 {
                     var tasks = service.ReplaceTaskList(caller, goalId, GoalSchemas.ToTaskDrafts(parameters.Milestones, parameters.Plan));
-                    notes.Add($"Task list replaced: {tasks.Count} task(s).");
+                    notes.Add($"Task list replaced: {tasks.Count} task(s)." + GoalSchemas.UnlinkedPlanNote(parameters.Milestones, parameters.Plan));
                 }
 
                 if (parameters.SuccessCriteria != null)
                 {
-                    var outcome = service.ReplaceCriteriaByDescription(caller, goalId, parameters.SuccessCriteria);
+                    var outcome = service.ReplaceCriteriaByDescription(caller, goalId, GoalSchemas.ToCriterionDrafts(parameters.SuccessCriteria));
                     if (outcome.Count > 0)
                     {
                         notes.Add("Criteria: " + string.Join("; ", outcome) + ".");
@@ -342,7 +345,7 @@ public class DeleteGoalsTool : BaseTool<DeleteGoalsToolParameters>
 
         AutomatonDebug.Log($"DeleteGoalsTool.ExecuteInternalAsync: Entry - goalId={parameters.GoalId}");
 
-        var caller = await GoalProjectScope.ResolveCallerAsync(parameters.ProjectId, context, mutation: true);
+        var caller = await GoalProjectScope.ResolveCallerAsync(parameters.ProjectId, context, mutation: true, parameters.GoalId);
         var service = GoalToolServices.Create();
 
         try
@@ -601,9 +604,17 @@ public sealed class GoalStore
 
         if (newMilestones)
         {
-            foreach (var draft in GoalSchemas.ToTaskDrafts(goal.Milestones, null))
+            // Added one at a time, so a draft's links by position become the ids its
+            // prerequisites were given as they were added.
+            var drafts = GoalSchemas.ToTaskDrafts(goal.Milestones, null);
+            var addedByDraft = new Dictionary<int, string>();
+            for (var index = 0; index < drafts.Count; index++)
             {
-                _service.AddTask(_caller, goal.Id, draft.Description);
+                var dependsOn = drafts[index].DependsOnDrafts
+                    .Where(addedByDraft.ContainsKey)
+                    .Select(position => addedByDraft[position])
+                    .ToList();
+                addedByDraft[index] = _service.AddTask(_caller, goal.Id, drafts[index].Description, null, dependsOn).ShortId;
             }
 
             written.Add("milestones");
@@ -676,10 +687,80 @@ internal static class GoalSchemas
                 Id = milestone.Id,
                 Description = milestone.Description,
                 Criteria = milestone.Criteria,
-                DependsOn = milestone.DependsOn
+                DependsOn = milestone.DependsOn,
+                Steps = milestone.Steps
             });
 
         return GoalTrackingService.ToTaskDrafts(legacy, plan);
+    }
+
+    /// <summary>
+    /// A line for the tool result when plan steps were given beside milestones that have no
+    /// steps of their own: they are tasks, but nothing ties them to a milestone. Empty otherwise.
+    /// </summary>
+    public static string UnlinkedPlanNote(List<GoalMilestone>? milestones, List<string>? plan)
+    {
+        var milestoneCount = (milestones ?? new List<GoalMilestone>()).Count(milestone => milestone != null && !string.IsNullOrWhiteSpace(milestone.Description));
+        var planCount = (plan ?? new List<string>()).Count(step => !string.IsNullOrWhiteSpace(step));
+        if (milestoneCount == 0 || planCount == 0)
+        {
+            return string.Empty;
+        }
+
+        AutomatonDebug.Log($"GoalSchemas.UnlinkedPlanNote: {planCount} plan step(s) given beside {milestoneCount} milestone(s) - added unlinked");
+        return $" The {planCount} plan step(s) were added after the milestones and are not linked to any of them. Next time, give each milestone its own steps so that it waits for them.";
+    }
+
+    /// <summary>Criteria as the tools take them, as drafts. An unknown requiredProof is refused.</summary>
+    public static List<GoalCriterionDraft> ToCriterionDrafts(List<GoalCriterionInput>? inputs)
+    {
+        var drafts = new List<GoalCriterionDraft>();
+        foreach (var input in inputs ?? new List<GoalCriterionInput>())
+        {
+            if (input == null || string.IsNullOrWhiteSpace(input.Description))
+            {
+                continue;
+            }
+
+            drafts.Add(new GoalCriterionDraft
+            {
+                Description = input.Description.Trim(),
+                CheckCommand = string.IsNullOrWhiteSpace(input.CheckCommand) ? null : input.CheckCommand.Trim(),
+                RequiredProof = string.IsNullOrWhiteSpace(input.RequiredProof) ? null : GoalTrackingText.ParseProof(input.RequiredProof!)
+            });
+        }
+
+        AutomatonDebug.Log($"GoalSchemas.ToCriterionDrafts: {drafts.Count} criteria, {drafts.Count(draft => draft.CheckCommand != null)} with a check command");
+        return drafts;
+    }
+
+    public static JsonSchema CreateCriterionSchema()
+    {
+        return new JsonSchema
+        {
+            Type = "object",
+            Properties = new Dictionary<string, JsonSchemaProperty>
+            {
+                ["description"] = new JsonSchemaProperty
+                {
+                    Type = "string",
+                    Description = "What must be true"
+                },
+                ["checkCommand"] = new JsonSchemaProperty
+                {
+                    Type = "string",
+                    Description = "Optional shell command, run in the working folder, whose exit code 0 proves the criterion. A criterion with one is proven by running it, not by the human."
+                },
+                ["requiredProof"] = new JsonSchemaProperty
+                {
+                    Type = "string",
+                    Description = "Optional. check (its command must pass), human (confirmed at the final review, the default without a command) or any (your evidence is enough).",
+                    Enum = new List<string> { "any", "check", "human" }
+                }
+            },
+            Required = new List<string> { "description" },
+            AdditionalProperties = false
+        };
     }
 
     public static JsonSchema CreateDownloadedDocSchema()
@@ -757,6 +838,12 @@ internal static class GoalSchemas
                 {
                     Type = "array",
                     Description = "List of milestone IDs that must be completed before this one",
+                    Items = new JsonSchema { Type = "string" }
+                },
+                ["steps"] = new JsonSchemaProperty
+                {
+                    Type = "array",
+                    Description = "The steps that make up this milestone, in order. Each becomes a task before the milestone, which cannot be finished until they are.",
                     Items = new JsonSchema { Type = "string" }
                 }
             },
@@ -858,7 +945,7 @@ internal static class GoalProjectScope
     /// ignored and logged. A chat with no project must name one, and its first change in
     /// that project goes through the chat's permission path, once.
     /// </summary>
-    public static async Task<GoalCaller> ResolveCallerAsync(string? requestedProjectId, ToolContext context, bool mutation)
+    public static async Task<GoalCaller> ResolveCallerAsync(string? requestedProjectId, ToolContext context, bool mutation, string? goalId = null)
     {
         if (context == null)
         {
@@ -867,6 +954,24 @@ internal static class GoalProjectScope
 
         var contextProjectId = context.ProjectId?.Trim();
         var requested = requestedProjectId?.Trim();
+
+        // A chat with no project need not repeat the project once the goal says it
+        // (GOALSUPDATE.md §24.2): the goal it names, else the goal it is working on.
+        if (string.IsNullOrWhiteSpace(contextProjectId) && string.IsNullOrWhiteSpace(requested))
+        {
+            var service = GoalToolServices.Create();
+            if (!string.IsNullOrWhiteSpace(goalId))
+            {
+                requested = service.FindProjectOfGoal(goalId!);
+                AutomatonDebug.Log($"GoalProjectScope.ResolveCallerAsync: projectless chat {context.SessionId} named no project - goal {goalId} gives {requested ?? "(no such goal)"}");
+            }
+
+            if (string.IsNullOrWhiteSpace(requested) && !string.IsNullOrWhiteSpace(context.SessionId))
+            {
+                requested = service.GetBoundProjectId(context.SessionId);
+                AutomatonDebug.Log($"GoalProjectScope.ResolveCallerAsync: projectless chat {context.SessionId} named no project - its chosen goal gives {requested ?? "(none chosen)"}");
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(contextProjectId))
         {
@@ -891,7 +996,7 @@ internal static class GoalProjectScope
 
         if (string.IsNullOrWhiteSpace(requested))
         {
-            throw new ArgumentException("projectId is required");
+            throw new ArgumentException("projectId is required: this chat does not belong to a project and has not chosen a goal. Pass projectId, or choose a goal with goal_focus.");
         }
 
         if (!mutation)
@@ -900,8 +1005,8 @@ internal static class GoalProjectScope
             return GoalCaller.ForModel(requested!, context.SessionId).WithAvailableTools(context.AvailableToolIds);
         }
 
-        var service = GoalToolServices.Create();
-        if (service.HasProjectGrant(context.SessionId, requested!))
+        var grants = GoalToolServices.Create();
+        if (grants.HasProjectGrant(context.SessionId, requested!))
         {
             return GoalCaller.ForModel(requested!, context.SessionId).WithAvailableTools(context.AvailableToolIds);
         }
@@ -923,7 +1028,7 @@ internal static class GoalProjectScope
             }).ConfigureAwait(false);
         }
 
-        service.RecordProjectGrant(context.SessionId, requested!);
+        grants.RecordProjectGrant(context.SessionId, requested!);
         return GoalCaller.ForModel(requested!, context.SessionId).WithAvailableTools(context.AvailableToolIds);
     }
 }

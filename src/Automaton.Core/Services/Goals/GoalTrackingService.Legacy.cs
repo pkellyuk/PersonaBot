@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Automaton.Core.Models.Goals;
 
 namespace Automaton.Core.Services.Goals;
@@ -12,14 +13,19 @@ public sealed class LegacyMilestone
     public string? Description { get; set; }
     public List<string>? Criteria { get; set; }
     public List<string>? DependsOn { get; set; }
+
+    /// <summary>The steps that make up this milestone, in order (GOALSUPDATE.md §24.2).</summary>
+    public List<string>? Steps { get; set; }
 }
 
 public sealed partial class GoalTrackingService
 {
     /// <summary>
-    /// Milestones, then plan steps, as one ordered task list. A milestone's own criteria ride
-    /// along as a bulleted tail, and its dependsOn ids are mapped to the ShortIds the tasks
-    /// will get - T1, T2… in order, which holds for a list created in one go.
+    /// Milestones, then plan steps, as one ordered task list (GOALSUPDATE.md §24.2). A
+    /// milestone's own steps come immediately before it and it waits on all of them; each step
+    /// waits on whatever the milestone waits on. A milestone's criteria ride along as a bulleted
+    /// tail. Dependencies are given by position in the list, so they hold however the tasks
+    /// end up numbered. Plan steps are added at the end, unlinked.
     /// </summary>
     public static List<GoalTaskDraft> ToTaskDrafts(IEnumerable<LegacyMilestone>? milestones, IEnumerable<string>? plan)
     {
@@ -28,18 +34,41 @@ public sealed partial class GoalTrackingService
             .Where(milestone => milestone != null && !string.IsNullOrWhiteSpace(milestone.Description))
             .ToList();
 
-        var shortIdByMilestone = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Where each milestone's own task will sit, so a milestone may name one that comes later.
+        var stepsByMilestone = kept.Select(StepsOf).ToList();
+        var positionByMilestone = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var position = 0;
         for (var i = 0; i < kept.Count; i++)
         {
-            if (!string.IsNullOrWhiteSpace(kept[i].Id))
+            position += stepsByMilestone[i].Count;
+            if (!string.IsNullOrWhiteSpace(kept[i].Id) && !positionByMilestone.ContainsKey(kept[i].Id!.Trim()))
             {
-                shortIdByMilestone[kept[i].Id!] = $"T{i + 1}";
+                positionByMilestone[kept[i].Id!.Trim()] = position;
             }
+
+            position++;
         }
 
         for (var i = 0; i < kept.Count; i++)
         {
             var milestone = kept[i];
+            var steps = stepsByMilestone[i];
+            var own = drafts.Count + steps.Count;
+
+            var prerequisites = (milestone.DependsOn ?? new List<string>())
+                .Where(id => !string.IsNullOrWhiteSpace(id) && positionByMilestone.ContainsKey(id.Trim()))
+                .Select(id => positionByMilestone[id.Trim()])
+                .Where(index => index != own)
+                .Distinct()
+                .ToList();
+
+            var stepPositions = new List<int>();
+            foreach (var step in steps)
+            {
+                stepPositions.Add(drafts.Count);
+                drafts.Add(new GoalTaskDraft { Description = step, DependsOnDrafts = new List<int>(prerequisites) });
+            }
+
             var description = milestone.Description!.Trim();
             var criteria = (milestone.Criteria ?? new List<string>()).Where(item => !string.IsNullOrWhiteSpace(item)).ToList();
             if (criteria.Count > 0)
@@ -47,15 +76,7 @@ public sealed partial class GoalTrackingService
                 description += "\n" + string.Join("\n", criteria.Select(item => $"- {item.Trim()}"));
             }
 
-            var own = $"T{i + 1}";
-            var dependsOn = (milestone.DependsOn ?? new List<string>())
-                .Where(id => !string.IsNullOrWhiteSpace(id) && shortIdByMilestone.ContainsKey(id))
-                .Select(id => shortIdByMilestone[id])
-                .Where(shortId => !string.Equals(shortId, own, StringComparison.OrdinalIgnoreCase))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            drafts.Add(new GoalTaskDraft { Description = description, DependsOn = dependsOn });
+            drafts.Add(new GoalTaskDraft { Description = description, DependsOnDrafts = stepPositions.Concat(prerequisites).ToList() });
         }
 
         foreach (var step in plan ?? Enumerable.Empty<string>())
@@ -69,6 +90,63 @@ public sealed partial class GoalTrackingService
         }
 
         return drafts;
+    }
+
+    private static List<string> StepsOf(LegacyMilestone milestone)
+    {
+        return (milestone.Steps ?? new List<string>())
+            .Where(step => !string.IsNullOrWhiteSpace(step))
+            .Select(step => step.Trim())
+            .ToList();
+    }
+
+    /// <summary>
+    /// Gives each inserted task the dependencies its draft asked for, by task id and by
+    /// position in the draft list. Runs once every task exists, so a draft may refer forwards.
+    /// </summary>
+    private static void ApplyDraftDependencies(MutationContext context, IReadOnlyList<GoalTaskDraft> drafts, IReadOnlyDictionary<int, GoalTask> insertedByDraft)
+    {
+        if (drafts == null)
+        {
+            throw new ArgumentNullException(nameof(drafts));
+        }
+
+        if (insertedByDraft == null)
+        {
+            throw new ArgumentNullException(nameof(insertedByDraft));
+        }
+
+        var applied = 0;
+        foreach (var (index, target) in insertedByDraft.OrderBy(pair => pair.Key))
+        {
+            var draft = drafts[index];
+            var wanted = new List<string>(draft.DependsOn ?? new List<string>());
+            foreach (var position in draft.DependsOnDrafts ?? new List<int>())
+            {
+                if (position == index || !insertedByDraft.TryGetValue(position, out var prerequisite))
+                {
+                    AutomatonDebug.LogWarning($"GoalTrackingService.ApplyDraftDependencies: {target.ShortId} named draft position {position}, which is itself or was not inserted - ignored");
+                    continue;
+                }
+
+                wanted.Add(prerequisite.ShortId);
+            }
+
+            var dependsOn = NormalizeRefs(wanted);
+            if (dependsOn.Count == 0)
+            {
+                continue;
+            }
+
+            ValidateDependencies(context.Goal, target.ShortId, dependsOn);
+            target.DependsOn = dependsOn;
+            context.Execute("UPDATE GoalTasks SET DependsOn = @DependsOn WHERE Id = @Id",
+                P("@DependsOn", JsonSerializer.Serialize(dependsOn)),
+                P("@Id", target.Id));
+            applied++;
+        }
+
+        AutomatonDebug.Log($"GoalTrackingService.ApplyDraftDependencies: goal {context.Goal.Id} - {applied} of {insertedByDraft.Count} task(s) given dependencies");
     }
 
     /// <summary>

@@ -329,17 +329,32 @@ public sealed class GoalDigestProvider : IRequestContextProvider
             throw new ArgumentNullException(nameof(context));
         }
 
-        if (string.IsNullOrWhiteSpace(context.ProjectId))
-        {
-            return null;
-        }
-
+        var projectId = context.ProjectId;
         try
         {
             var service = _serviceFactory();
-            if (!service.IsDigestEnabled(context.ProjectId, context.SessionId))
+
+            // A chat with no project of its own is working in the project of the goal it
+            // chose; before GOALSUPDATE.md §24.1 it was never shown that goal's status.
+            if (string.IsNullOrWhiteSpace(projectId))
             {
-                AutomatonDebug.Log($"GoalDigestProvider.BuildTransientContext: switched off for project {context.ProjectId}, chat {context.SessionId}");
+                if (string.IsNullOrWhiteSpace(context.SessionId))
+                {
+                    return null;
+                }
+
+                projectId = service.GetBoundProjectId(context.SessionId);
+                if (string.IsNullOrWhiteSpace(projectId))
+                {
+                    return null;
+                }
+
+                AutomatonDebug.Log($"GoalDigestProvider.BuildTransientContext: chat {context.SessionId} has no project - using {projectId}, the project of the goal it chose");
+            }
+
+            if (!service.IsDigestEnabled(projectId, context.SessionId))
+            {
+                AutomatonDebug.Log($"GoalDigestProvider.BuildTransientContext: switched off for project {projectId}, chat {context.SessionId}");
                 return null;
             }
 
@@ -350,12 +365,12 @@ public sealed class GoalDigestProvider : IRequestContextProvider
                 claimant = service.FindWorkerRun(context.SessionId)?.ClaimantId;
             }
 
-            return GoalDigestBuilder.Build(service, context.ProjectId, context.SessionId, toolIds, GoalDigestBuilder.DefaultMaxChars, claimant);
+            return GoalDigestBuilder.Build(service, projectId, context.SessionId, toolIds, GoalDigestBuilder.DefaultMaxChars, claimant);
         }
         catch (Exception ex)
         {
             // A model request must never fail because its status readout could not be built.
-            AutomatonDebug.LogError($"GoalDigestProvider.BuildTransientContext: digest skipped for project {context.ProjectId} - {ex.Message}");
+            AutomatonDebug.LogError($"GoalDigestProvider.BuildTransientContext: digest skipped for project {projectId ?? "(none)"} - {ex.Message}");
             return null;
         }
     }

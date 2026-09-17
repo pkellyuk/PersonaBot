@@ -358,6 +358,13 @@ public sealed class GoalTaskDraft
 
     /// <summary>ShortIds of tasks in the same goal, e.g. "T1".</summary>
     public List<string> DependsOn { get; set; } = new();
+
+    /// <summary>
+    /// Zero-based positions of other drafts in the same list, resolved to task ids once they
+    /// exist. Task numbers are never reused, so a list that replaces another cannot know its
+    /// ids in advance.
+    /// </summary>
+    public List<int> DependsOnDrafts { get; set; } = new();
 }
 
 public sealed class GoalCriterionDraft

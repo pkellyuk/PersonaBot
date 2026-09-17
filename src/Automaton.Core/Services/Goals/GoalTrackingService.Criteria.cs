@@ -81,61 +81,82 @@ public sealed partial class GoalTrackingService
         AutomatonDebug.Log($"GoalTrackingService.UpdateCriterion: Entry - goalId={goalId}, criterion={criterionRef}, caller={caller}");
 
         var result = new GoalCriterionEditResult();
-        Mutate(caller, goalId, null, context =>
-        {
-            var criterion = ResolveCriterion(context.Goal, criterionRef);
-            var rewording = description != null && !string.Equals(description.Trim(), criterion.Description, StringComparison.Ordinal);
-            var recommanding = checkCommand.Requested && !string.Equals(checkCommand.Value, criterion.CheckCommand, StringComparison.Ordinal);
-            var lowering = requiredProof.HasValue && requiredProof.Value < criterion.RequiredProof;
-            var raising = requiredProof.HasValue && requiredProof.Value > criterion.RequiredProof;
-
-            if (description != null && string.IsNullOrWhiteSpace(description))
-            {
-                throw new GoalRuleException("A criterion needs a description.");
-            }
-
-            var needsApproval = context.Caller.Author == GoalAuthor.Model &&
-                                criterion.Author == GoalAuthor.Human &&
-                                (rewording || recommanding || lowering);
-
-            if (needsApproval)
-            {
-                var pending = new PendingScopeChange
-                {
-                    Kind = "update",
-                    CriterionId = criterion.Id,
-                    CriterionShortId = criterion.ShortId,
-                    OldDescription = criterion.Description,
-                    NewDescription = rewording ? description!.Trim() : null,
-                    OldCheckCommand = criterion.CheckCommand,
-                    NewCheckCommand = recommanding ? checkCommand.Value : null,
-                    ChangesCheckCommand = recommanding,
-                    OldRequiredProof = criterion.RequiredProof,
-                    NewRequiredProof = lowering ? requiredProof : null,
-                    StateId = context.Caller.StateId,
-                    RequestedAt = context.Now
-                };
-                Park(context, pending);
-
-                // Raising the bar needs nobody's permission, even alongside a parked change.
-                if (raising)
-                {
-                    ApplyCriterionChange(context, criterion, null, CheckCommandChange.None, requiredProof);
-                }
-
-                result.Parked = true;
-                result.Criterion = criterion;
-                result.Message = $"Recorded for human approval: {pending.Describe()}. {criterion.ShortId} is unchanged until they decide; carry on with other work.";
-                return;
-            }
-
-            ApplyCriterionChange(context, criterion, rewording ? description : null, recommanding ? checkCommand : CheckCommandChange.None, requiredProof);
-            result.Criterion = criterion;
-            result.Message = $"{criterion.ShortId} updated.";
-        });
+        Mutate(caller, goalId, null, context => ChangeCriterion(context, ResolveCriterion(context.Goal, criterionRef), description, checkCommand, requiredProof, result));
 
         AutomatonDebug.Log($"GoalTrackingService.UpdateCriterion: Exit - goalId={goalId}, criterion={criterionRef}, parked={result.Parked}");
         return result;
+    }
+
+    /// <summary>
+    /// The rule of a criterion change, inside the caller's transaction: applied, or parked
+    /// for the human when a model would change what they wrote.
+    /// </summary>
+    private void ChangeCriterion(
+        MutationContext context,
+        GoalCriterion criterion,
+        string? description,
+        CheckCommandChange checkCommand,
+        GoalProofKind? requiredProof,
+        GoalCriterionEditResult result)
+    {
+        if (criterion == null)
+        {
+            throw new ArgumentNullException(nameof(criterion));
+        }
+
+        if (result == null)
+        {
+            throw new ArgumentNullException(nameof(result));
+        }
+
+        var rewording = description != null && !string.Equals(description.Trim(), criterion.Description, StringComparison.Ordinal);
+        var recommanding = checkCommand.Requested && !string.Equals(checkCommand.Value, criterion.CheckCommand, StringComparison.Ordinal);
+        var lowering = requiredProof.HasValue && requiredProof.Value < criterion.RequiredProof;
+        var raising = requiredProof.HasValue && requiredProof.Value > criterion.RequiredProof;
+
+        if (description != null && string.IsNullOrWhiteSpace(description))
+        {
+            throw new GoalRuleException("A criterion needs a description.");
+        }
+
+        var needsApproval = context.Caller.Author == GoalAuthor.Model &&
+                            criterion.Author == GoalAuthor.Human &&
+                            (rewording || recommanding || lowering);
+
+        if (needsApproval)
+        {
+            var pending = new PendingScopeChange
+            {
+                Kind = "update",
+                CriterionId = criterion.Id,
+                CriterionShortId = criterion.ShortId,
+                OldDescription = criterion.Description,
+                NewDescription = rewording ? description!.Trim() : null,
+                OldCheckCommand = criterion.CheckCommand,
+                NewCheckCommand = recommanding ? checkCommand.Value : null,
+                ChangesCheckCommand = recommanding,
+                OldRequiredProof = criterion.RequiredProof,
+                NewRequiredProof = lowering ? requiredProof : null,
+                StateId = context.Caller.StateId,
+                RequestedAt = context.Now
+            };
+            Park(context, pending);
+
+            // Raising the bar needs nobody's permission, even alongside a parked change.
+            if (raising)
+            {
+                ApplyCriterionChange(context, criterion, null, CheckCommandChange.None, requiredProof);
+            }
+
+            result.Parked = true;
+            result.Criterion = criterion;
+            result.Message = $"Recorded for human approval: {pending.Describe()}. {criterion.ShortId} is unchanged until they decide; carry on with other work.";
+            return;
+        }
+
+        ApplyCriterionChange(context, criterion, rewording ? description : null, recommanding ? checkCommand : CheckCommandChange.None, requiredProof);
+        result.Criterion = criterion;
+        result.Message = $"{criterion.ShortId} updated.";
     }
 
     public GoalCriterionEditResult RemoveCriterion(GoalCaller caller, string goalId, string criterionRef)
@@ -247,8 +268,43 @@ public sealed partial class GoalTrackingService
             throw new ArgumentNullException(nameof(descriptions));
         }
 
-        var wanted = descriptions.Where(text => !string.IsNullOrWhiteSpace(text)).Select(text => text.Trim()).ToList();
-        AutomatonDebug.Log($"GoalTrackingService.ReplaceCriteriaByDescription: Entry - goalId={goalId}, criteria={wanted.Count}, caller={caller}");
+        return ReplaceCriteriaByDescription(caller, goalId, descriptions.Select(text => new GoalCriterionDraft { Description = text ?? string.Empty }));
+    }
+
+    /// <summary>
+    /// As the list-of-strings form, with each criterion's proof (GOALSUPDATE.md §24.2). A new
+    /// criterion is added with its command and proof. One whose text is unchanged keeps its
+    /// status, and a command or proof that now differs is changed under the usual rule:
+    /// applied to the caller's own, parked for approval on the human's. A draft that names no
+    /// command or proof leaves the existing one alone.
+    /// </summary>
+    public List<string> ReplaceCriteriaByDescription(GoalCaller caller, string goalId, IEnumerable<GoalCriterionDraft> drafts)
+    {
+        if (drafts == null)
+        {
+            throw new ArgumentNullException(nameof(drafts));
+        }
+
+        var draftByText = new Dictionary<string, GoalCriterionDraft>(StringComparer.Ordinal);
+        var wanted = new List<string>();
+        foreach (var draft in drafts)
+        {
+            if (draft == null || string.IsNullOrWhiteSpace(draft.Description))
+            {
+                continue;
+            }
+
+            var text = draft.Description.Trim();
+            if (draftByText.ContainsKey(text))
+            {
+                continue;
+            }
+
+            draftByText[text] = draft;
+            wanted.Add(text);
+        }
+
+        AutomatonDebug.Log($"GoalTrackingService.ReplaceCriteriaByDescription: Entry - goalId={goalId}, criteria={wanted.Count}, withProof={draftByText.Values.Count(draft => draft.CheckCommand != null || draft.RequiredProof.HasValue)}, caller={caller}");
 
         var defaultProof = DefaultProofFor(caller?.ProjectId);
         var outcome = new List<string>();
@@ -258,9 +314,20 @@ public sealed partial class GoalTrackingService
             var kept = 0;
             foreach (var existing in context.Goal.Criteria.ToList())
             {
-                if (wanted.Contains(existing.Description, StringComparer.Ordinal))
+                if (draftByText.TryGetValue(existing.Description, out var keptDraft))
                 {
                     kept++;
+                    var command = keptDraft.CheckCommand == null ? CheckCommandChange.None : CheckCommandChange.To(keptDraft.CheckCommand);
+                    var commandDiffers = command.Requested && !string.Equals(command.Value, existing.CheckCommand, StringComparison.Ordinal);
+                    var proofDiffers = keptDraft.RequiredProof.HasValue && keptDraft.RequiredProof.Value != existing.RequiredProof;
+                    if (!commandDiffers && !proofDiffers)
+                    {
+                        continue;
+                    }
+
+                    var edit = new GoalCriterionEditResult();
+                    ChangeCriterion(context, existing, null, command, keptDraft.RequiredProof, edit);
+                    outcome.Add(edit.Parked ? $"change to {existing.ShortId} recorded for human approval" : $"{existing.ShortId} proof changed");
                     continue;
                 }
 
@@ -291,7 +358,8 @@ public sealed partial class GoalTrackingService
                     continue;
                 }
 
-                var added = InsertCriterion(context, new GoalCriterionDraft { Description = text }, context.Goal.Criteria.Count + 1, defaultProof, context.Caller.Author);
+                var source = draftByText[text];
+                var added = InsertCriterion(context, new GoalCriterionDraft { Description = text, CheckCommand = source.CheckCommand, RequiredProof = source.RequiredProof }, context.Goal.Criteria.Count + 1, defaultProof, context.Caller.Author);
                 context.Goal.Criteria.Add(added);
                 context.BumpWork();
                 context.Journal(GoalJournalKinds.Scope, $"added criterion {added.ShortId} ({added.RequiredProof} proof): {Truncate(added.Description, 200)}");

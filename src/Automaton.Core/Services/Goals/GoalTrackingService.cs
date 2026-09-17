@@ -202,8 +202,10 @@ public sealed partial class GoalTrackingService
             };
 
             var ordinal = 0;
-            foreach (var task in draft.Tasks)
+            var insertedByDraft = new Dictionary<int, GoalTask>();
+            for (var index = 0; index < draft.Tasks.Count; index++)
             {
+                var task = draft.Tasks[index];
                 if (task == null || string.IsNullOrWhiteSpace(task.Description))
                 {
                     continue;
@@ -212,25 +214,11 @@ public sealed partial class GoalTrackingService
                 ordinal++;
                 var inserted = InsertTask(context, task.Description, ordinal, new List<string>());
                 context.Goal.Tasks.Add(inserted);
+                insertedByDraft[index] = inserted;
             }
 
             // Dependencies are validated once every task exists, so a draft may refer forwards.
-            var draftedTasks = draft.Tasks.Where(task => task != null && !string.IsNullOrWhiteSpace(task.Description)).ToList();
-            for (var i = 0; i < draftedTasks.Count; i++)
-            {
-                var dependsOn = NormalizeRefs(draftedTasks[i].DependsOn);
-                if (dependsOn.Count == 0)
-                {
-                    continue;
-                }
-
-                var target = context.Goal.Tasks[i];
-                ValidateDependencies(context.Goal, target.ShortId, dependsOn);
-                target.DependsOn = dependsOn;
-                context.Execute("UPDATE GoalTasks SET DependsOn = @DependsOn WHERE Id = @Id",
-                    P("@DependsOn", JsonSerializer.Serialize(dependsOn)),
-                    P("@Id", target.Id));
-            }
+            ApplyDraftDependencies(context, draft.Tasks, insertedByDraft);
 
             var criterionOrdinal = 0;
             foreach (var criterion in draft.Criteria)

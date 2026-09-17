@@ -205,6 +205,45 @@ public sealed partial class GoalTrackingService
         return rows.Count == 0 ? null : rows[0]["GoalId"] as string;
     }
 
+    /// <summary>
+    /// The project of the goal a conversation is bound to, or null. How a chat with no project
+    /// of its own knows where it is working once it has chosen a goal (GOALSUPDATE.md §24.2).
+    /// </summary>
+    public string? GetBoundProjectId(string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            return null;
+        }
+
+        var rows = _db.Query(@"
+            SELECT g.ProjectId FROM GoalBindings b
+            JOIN Goals g ON g.Id = b.GoalId
+            WHERE b.StateId = @StateId", P("@StateId", stateId));
+
+        var projectId = rows.Count == 0 ? null : rows[0]["ProjectId"] as string;
+        AutomatonDebug.Log($"GoalTrackingService.GetBoundProjectId: stateId={stateId} -> {projectId ?? "(not bound)"}");
+        return string.IsNullOrWhiteSpace(projectId) ? null : projectId;
+    }
+
+    /// <summary>
+    /// The project a goal belongs to, or null when there is no such goal. Only for a chat with
+    /// no project, which may already read any project by naming it; a project chat's boundary
+    /// is decided by its own project, never by this.
+    /// </summary>
+    public string? FindProjectOfGoal(string goalId)
+    {
+        if (string.IsNullOrWhiteSpace(goalId))
+        {
+            return null;
+        }
+
+        var rows = _db.Query("SELECT ProjectId FROM Goals WHERE Id = @Id", P("@Id", goalId.Trim()));
+        var projectId = rows.Count == 0 ? null : rows[0]["ProjectId"] as string;
+        AutomatonDebug.Log($"GoalTrackingService.FindProjectOfGoal: goalId={goalId} -> {projectId ?? "(no such goal)"}");
+        return string.IsNullOrWhiteSpace(projectId) ? null : projectId;
+    }
+
     // ── Cross-project grants (GOALSUPDATE.md §5.0.1) ──────────────────────
 
     /// <summary>Whether this chat has already been allowed to change goals in this project.</summary>

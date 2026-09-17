@@ -49,6 +49,19 @@ public class GoalTaskToolParameters
     [JsonPropertyName("evidence")]
     public string? Evidence { get; set; }
 
+    [JsonPropertyName("ran")]
+    public string? Ran { get; set; }
+
+    [JsonPropertyName("saw")]
+    public string? Saw { get; set; }
+
+    [JsonPropertyName("artefact")]
+    public string? Artefact { get; set; }
+
+    /// <summary>Not in the schema; the usual spelling, accepted when a model reaches for it.</summary>
+    [JsonPropertyName("artifact")]
+    public string? Artifact { get; set; }
+
     [JsonPropertyName("blockedReason")]
     public string? BlockedReason { get; set; }
 }
@@ -93,6 +106,19 @@ public class GoalCriterionToolParameters
 
     [JsonPropertyName("evidence")]
     public string? Evidence { get; set; }
+
+    [JsonPropertyName("ran")]
+    public string? Ran { get; set; }
+
+    [JsonPropertyName("saw")]
+    public string? Saw { get; set; }
+
+    [JsonPropertyName("artefact")]
+    public string? Artefact { get; set; }
+
+    /// <summary>Not in the schema; the usual spelling, accepted when a model reaches for it.</summary>
+    [JsonPropertyName("artifact")]
+    public string? Artifact { get; set; }
 }
 
 public class GoalCriterionEditToolParameters

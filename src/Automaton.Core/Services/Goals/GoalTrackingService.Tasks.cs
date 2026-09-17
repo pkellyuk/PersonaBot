@@ -187,7 +187,8 @@ public sealed partial class GoalTrackingService
             throw new ArgumentNullException(nameof(drafts));
         }
 
-        var wanted = drafts.Where(draft => draft != null && !string.IsNullOrWhiteSpace(draft.Description)).ToList();
+        var all = drafts.ToList();
+        var wanted = all.Where(draft => draft != null && !string.IsNullOrWhiteSpace(draft.Description)).ToList();
         AutomatonDebug.Log($"GoalTrackingService.ReplaceTaskList: Entry - goalId={goalId}, tasks={wanted.Count}, caller={caller}");
 
         var result = new List<GoalTask>();
@@ -212,14 +213,24 @@ public sealed partial class GoalTrackingService
             context.Goal.Tasks.Clear();
 
             var ordinal = 0;
-            foreach (var draft in wanted)
+            var insertedByDraft = new Dictionary<int, GoalTask>();
+            for (var index = 0; index < all.Count; index++)
             {
+                var draft = all[index];
+                if (draft == null || string.IsNullOrWhiteSpace(draft.Description))
+                {
+                    continue;
+                }
+
                 ordinal++;
                 var inserted = InsertTask(context, draft.Description, ordinal, new List<string>());
                 context.Goal.Tasks.Add(inserted);
+                insertedByDraft[index] = inserted;
                 result.Add(inserted);
             }
 
+            // Before this, a replaced list lost every dependency it was given (GOALSUPDATE.md §24.1).
+            ApplyDraftDependencies(context, all, insertedByDraft);
             context.BumpWork();
             context.Journal(GoalJournalKinds.Scope, $"task list replaced with {ordinal} task(s)");
             if (ordinal > 0)

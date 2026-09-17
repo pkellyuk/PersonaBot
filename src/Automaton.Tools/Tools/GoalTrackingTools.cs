@@ -21,6 +21,7 @@ internal static class GoalToolRunner
     public static async Task<ToolResult> RunAsync(
         string toolId,
         string? projectId,
+        string? goalId,
         ToolContext context,
         bool mutation,
         Func<GoalTrackingService, GoalCaller, ToolResult> body)
@@ -36,7 +37,7 @@ internal static class GoalToolRunner
         }
 
         AutomatonDebug.Log($"{toolId}: Entry - session={context.SessionId}, project={context.ProjectId ?? projectId ?? "(none)"}");
-        var caller = await GoalProjectScope.ResolveCallerAsync(projectId, context, mutation);
+        var caller = await GoalProjectScope.ResolveCallerAsync(projectId, context, mutation, goalId);
         var service = GoalToolServices.Create();
 
         try
@@ -89,7 +90,7 @@ public class GoalStatusTool : BaseTool<GoalStatusToolParameters>
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "Optional goal to show."),
             ["item"] = Property("string", "Optional task (T3) or criterion (C2) of that goal to show in full."),
             ["offset"] = Property("integer", "Optional position in the task list to start from, when an earlier result said there were more.")
@@ -103,7 +104,7 @@ public class GoalStatusTool : BaseTool<GoalStatusToolParameters>
             throw new ArgumentNullException(nameof(parameters));
         }
 
-        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, context, mutation: false, (service, caller) =>
+        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, parameters.GoalId, context, mutation: false, (service, caller) =>
         {
             if (string.IsNullOrWhiteSpace(parameters.GoalId))
             {
@@ -134,7 +135,7 @@ public class GoalFocusTool : BaseTool<GoalFocusToolParameters>
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "The goal to work on.")
         },
         new List<string> { "goalId" });
@@ -147,7 +148,7 @@ public class GoalFocusTool : BaseTool<GoalFocusToolParameters>
         }
 
         var goalId = GoalToolRunner.Require(parameters.GoalId, "goalId");
-        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, context, mutation: true, (service, caller) =>
+        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, parameters.GoalId, context, mutation: true, (service, caller) =>
         {
             if (string.IsNullOrWhiteSpace(caller.StateId))
             {
@@ -173,18 +174,22 @@ public class GoalTaskTool : BaseTool<GoalTaskToolParameters>
     // The working method lives here because a tool description is the one instruction that
     // survives every compaction.
     public override string Description =>
-        "Record progress on one task of a goal. Mark a task doing before you start it and done when it is finished, with evidence (the command you ran and its result, or the file you changed). " +
-        "Do this as you go, not at the end. If you are stuck, mark it blocked with the reason. skipped needs a note saying why.";
+        "Record progress on one task of a goal, as you go rather than at the end. Mark it doing before you start and done when it is finished. " +
+        "note is where the task stands; evidence is what shows finished work, and done needs it (or ran and saw). " +
+        "Half done is doing, with a note saying what is left. Stuck is blocked, with the reason. skipped needs a note saying why.";
 
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "The goal the task belongs to."),
             ["task"] = Property("string", "The task, e.g. T3."),
             ["status"] = Property("string", "The task's new status.", GoalTrackingText.TaskStatusValues),
-            ["note"] = Property("string", "Optional one-line note about where the task stands. Required for skipped."),
-            ["evidence"] = Property("string", "What shows the task is finished. Required for done."),
+            ["note"] = Property("string", "Where the task stands: what is done so far and what is left. Any status; required for skipped."),
+            ["evidence"] = Property("string", "What shows the task is finished, in your own words. Required for done unless ran and saw are given."),
+            ["ran"] = Property("string", "Optional: the command you ran or the action you took to verify it."),
+            ["saw"] = Property("string", "Optional: the result you saw."),
+            ["artefact"] = Property("string", "Optional: a file, screenshot or output that shows it, by path."),
             ["blockedReason"] = Property("string", "What the task is waiting on. Required for blocked.")
         },
         new List<string> { "goalId", "task", "status" });
@@ -200,9 +205,10 @@ public class GoalTaskTool : BaseTool<GoalTaskToolParameters>
         var task = GoalToolRunner.Require(parameters.Task, "task");
         var status = GoalTrackingText.ParseTaskStatus(parameters.Status);
 
-        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, context, mutation: true, (service, caller) =>
+        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, parameters.GoalId, context, mutation: true, (service, caller) =>
         {
-            var change = service.SetTaskStatus(caller, goalId, task, status, parameters.Note, parameters.Evidence, parameters.BlockedReason);
+            var evidence = GoalTrackingText.ComposeEvidence(parameters.Evidence, parameters.Ran, parameters.Saw, parameters.Artefact ?? parameters.Artifact);
+            var change = service.SetTaskStatus(caller, goalId, task, status, parameters.Note, evidence, parameters.BlockedReason);
 
             var text = new StringBuilder();
             text.AppendLine($"{change.Task.ShortId} is now {change.Task.Status}. Progress: {change.Progress.Describe()}.");
@@ -232,7 +238,7 @@ public class GoalTaskEditTool : BaseTool<GoalTaskEditToolParameters>
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "The goal to change."),
             ["op"] = Property("string", "What to do.", new List<string> { "add", "update", "remove", "move" }),
             ["task"] = Property("string", "The task to update, remove or move, e.g. T3. Not used for add."),
@@ -257,7 +263,7 @@ public class GoalTaskEditTool : BaseTool<GoalTaskEditToolParameters>
         var goalId = GoalToolRunner.Require(parameters.GoalId, "goalId");
         var op = GoalToolRunner.Require(parameters.Op, "op").ToLowerInvariant();
 
-        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, context, mutation: true, (service, caller) =>
+        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, parameters.GoalId, context, mutation: true, (service, caller) =>
         {
             string headline;
             string? focus = null;
@@ -309,13 +315,16 @@ public class GoalCriterionTool : BaseTool<GoalCriterionToolParameters>
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "The goal the criterion belongs to."),
             ["criterion"] = Property("string", "The criterion, e.g. C2."),
             ["status"] = Property("string", "The criterion's status.", GoalTrackingText.CriterionStatusValues),
-            ["evidence"] = Property("string", "What shows it: what you ran and saw, or where to look.")
+            ["evidence"] = Property("string", "What shows it, in your own words. Give this, or ran and saw, or both."),
+            ["ran"] = Property("string", "Optional: the command you ran or the action you took to verify it."),
+            ["saw"] = Property("string", "Optional: the result you saw."),
+            ["artefact"] = Property("string", "Optional: a file, screenshot or output that shows it, by path.")
         },
-        new List<string> { "goalId", "criterion", "status", "evidence" });
+        new List<string> { "goalId", "criterion", "status" });
 
     protected override Task<ToolResult> ExecuteInternalAsync(GoalCriterionToolParameters parameters, ToolContext context)
     {
@@ -327,10 +336,15 @@ public class GoalCriterionTool : BaseTool<GoalCriterionToolParameters>
         var goalId = GoalToolRunner.Require(parameters.GoalId, "goalId");
         var criterionRef = GoalToolRunner.Require(parameters.Criterion, "criterion");
         var status = GoalTrackingText.ParseCriterionStatus(parameters.Status);
-
-        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, context, mutation: true, (service, caller) =>
+        var evidence = GoalTrackingText.ComposeEvidence(parameters.Evidence, parameters.Ran, parameters.Saw, parameters.Artefact ?? parameters.Artifact);
+        if (evidence == null)
         {
-            var criterion = service.SetCriterionStatus(caller, goalId, criterionRef, status, parameters.Evidence);
+            throw new ArgumentException("evidence is required: say what shows it, in evidence or as ran and saw.");
+        }
+
+        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, parameters.GoalId, context, mutation: true, (service, caller) =>
+        {
+            var criterion = service.SetCriterionStatus(caller, goalId, criterionRef, status, evidence);
             var goal = service.GetGoal(caller, goalId);
             var unmet = goal.Criteria.Count(candidate => !candidate.IsSatisfied);
             var forReview = goal.Criteria.Count(candidate => !candidate.IsSatisfied && candidate.RequiredProof != GoalProofKind.Any);
@@ -353,7 +367,7 @@ public class GoalCriterionEditTool : BaseTool<GoalCriterionEditToolParameters>
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "The goal to change."),
             ["op"] = Property("string", "What to do.", new List<string> { "add", "update", "remove" }),
             ["criterion"] = Property("string", "The criterion to update or remove, e.g. C2. Not used for add."),
@@ -374,7 +388,7 @@ public class GoalCriterionEditTool : BaseTool<GoalCriterionEditToolParameters>
         var op = GoalToolRunner.Require(parameters.Op, "op").ToLowerInvariant();
         GoalProofKind? proof = string.IsNullOrWhiteSpace(parameters.RequiredProof) ? null : GoalTrackingText.ParseProof(parameters.RequiredProof!);
 
-        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, context, mutation: true, (service, caller) =>
+        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, parameters.GoalId, context, mutation: true, (service, caller) =>
         {
             switch (op)
             {
@@ -417,7 +431,7 @@ public class GoalCheckTool : BaseTool<GoalCheckToolParameters>
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "The goal whose checks to run."),
             ["criterion"] = Property("string", "Optional single criterion, e.g. C2. Omit to run every check the goal has.")
         },
@@ -438,7 +452,7 @@ public class GoalCheckTool : BaseTool<GoalCheckToolParameters>
         var goalId = GoalToolRunner.Require(parameters.GoalId, "goalId");
         AutomatonDebug.Log($"{Id}: Entry - session={context.SessionId}, goalId={goalId}, criterion={parameters.Criterion ?? "(all)"}");
 
-        var caller = await GoalProjectScope.ResolveCallerAsync(parameters.ProjectId, context, mutation: true);
+        var caller = await GoalProjectScope.ResolveCallerAsync(parameters.ProjectId, context, mutation: true, parameters.GoalId);
         var service = GoalToolServices.Create();
 
         try
@@ -521,7 +535,7 @@ public class GoalNoteTool : BaseTool<GoalNoteToolParameters>
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "The goal to write about."),
             ["kind"] = Property("string", "What kind of entry this is.", new List<string> { "note", "decision", "attempt" }),
             ["content"] = Property("string", "The entry. Kept to 2,000 characters."),
@@ -539,7 +553,7 @@ public class GoalNoteTool : BaseTool<GoalNoteToolParameters>
         var goalId = GoalToolRunner.Require(parameters.GoalId, "goalId");
         var content = GoalToolRunner.Require(parameters.Content, "content");
 
-        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, context, mutation: true, (service, caller) =>
+        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, parameters.GoalId, context, mutation: true, (service, caller) =>
         {
             var entry = service.AppendJournal(caller, goalId, parameters.Kind, content, parameters.Task);
             return new ToolResult { Title = "Recorded", Output = $"Recorded as {entry.Kind.ToLowerInvariant()} #{entry.Id}." };
@@ -556,7 +570,7 @@ public class GoalJournalTool : BaseTool<GoalJournalToolParameters>
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "The goal whose journal to read."),
             ["max"] = Property("integer", "How many entries, most recent first. Default 15, at most 40."),
             ["before"] = Property("integer", "Optional entry number: show the entries older than this one.")
@@ -571,7 +585,7 @@ public class GoalJournalTool : BaseTool<GoalJournalToolParameters>
         }
 
         var goalId = GoalToolRunner.Require(parameters.GoalId, "goalId");
-        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, context, mutation: false, (service, caller) =>
+        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, parameters.GoalId, context, mutation: false, (service, caller) =>
         {
             var max = Math.Clamp(parameters.Max ?? 15, 1, 40);
             var entries = service.ReadJournal(caller, goalId, max, parameters.Before);
@@ -609,7 +623,7 @@ public class GoalCompleteTool : BaseTool<GoalCompleteToolParameters>
     public override JsonSchema Parameters { get; } = CreateSchema(
         new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project."),
+            ["projectId"] = Property("string", "Only needed in a chat that does not belong to a project, and then only when no goal is named or chosen."),
             ["goalId"] = Property("string", "The goal that is finished."),
             ["summary"] = Property("string", "What was done and anything the human should know, in a few sentences. They read this at the review.")
         },
@@ -625,7 +639,7 @@ public class GoalCompleteTool : BaseTool<GoalCompleteToolParameters>
         var goalId = GoalToolRunner.Require(parameters.GoalId, "goalId");
         var summary = GoalToolRunner.Require(parameters.Summary, "summary");
 
-        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, context, mutation: true, (service, caller) =>
+        return GoalToolRunner.RunAsync(Id, parameters.ProjectId, parameters.GoalId, context, mutation: true, (service, caller) =>
         {
             var completion = service.RequestCompletion(caller, goalId, summary);
             if (completion.Outcome == GoalCompletionOutcome.Completed)
@@ -736,6 +750,43 @@ internal static class GoalTrackingText
         }
 
         throw new ArgumentException($"Invalid status '{status}'. Expected one of: {string.Join(", ", CriterionStatusValues)}");
+    }
+
+    /// <summary>
+    /// Evidence from its parts (GOALSUPDATE.md §24.2): what was run, what was seen and where to
+    /// look, one labelled line each, then any evidence in the model's own words. Stored as
+    /// one text, so nothing that shows evidence has to change. Null when nothing was given.
+    /// </summary>
+    public static string? ComposeEvidence(string? evidence, string? ran, string? saw, string? artefact)
+    {
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(ran))
+        {
+            lines.Add("Ran: " + ran.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(saw))
+        {
+            lines.Add("Saw: " + saw.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(artefact))
+        {
+            lines.Add("Artefact: " + artefact.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(evidence))
+        {
+            lines.Add(evidence.Trim());
+        }
+
+        if (lines.Count == 0)
+        {
+            return null;
+        }
+
+        AutomatonDebug.Log($"GoalTrackingText.ComposeEvidence: ran={!string.IsNullOrWhiteSpace(ran)}, saw={!string.IsNullOrWhiteSpace(saw)}, artefact={!string.IsNullOrWhiteSpace(artefact)}, text={!string.IsNullOrWhiteSpace(evidence)}");
+        return string.Join("\n", lines);
     }
 
     public static GoalProofKind ParseProof(string proof)

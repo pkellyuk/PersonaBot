@@ -82,11 +82,15 @@ public sealed class McpToolAdapter : ITool
                     : result.Text);
         }
 
-        AutomatonDebug.Log($"[MCP][McpToolAdapter.ExecuteAsync] Exiting: id={Id}, outputLength={result.Text.Length}");
+        // An image on a tool result cannot reach the model as text: it becomes an
+        // attachment, which ToolImageMessages turns into the message that follows.
+        var attachments = McpContent.ToAttachments(result.Images, _toolInfo.Name);
+        AutomatonDebug.Log($"[MCP][McpToolAdapter.ExecuteAsync] Exiting: id={Id}, outputLength={result.Text.Length}, images={attachments.Count}");
         return new ToolResult
         {
             Title = $"{_connection.Name}: {_toolInfo.Name}",
             Output = result.Text,
+            Attachments = attachments,
             Metadata = new Dictionary<string, object>
             {
                 ["mcpServer"] = _connection.Name,

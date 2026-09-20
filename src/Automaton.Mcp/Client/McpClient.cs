@@ -176,69 +176,17 @@ public sealed class McpClient : IAsyncDisposable
 
         var result = await SendRequestAsync("tools/call", callParams, timeout, cancellationToken).ConfigureAwait(false);
 
+        var (text, images) = McpContent.Read(result);
         var callResult = new McpToolCallResult
         {
             IsError = result["isError"]?.GetValue<bool>() ?? false,
-            Text = FlattenContent(result)
+            Text = text,
+            Images = images
         };
 
-        AutomatonDebug.Log($"[MCP][McpClient.CallToolAsync] Exiting: tool='{toolName}', isError={callResult.IsError}, outputLength={callResult.Text.Length}");
+        AutomatonDebug.Log($"[MCP][McpClient.CallToolAsync] Exiting: tool='{toolName}', isError={callResult.IsError}, " +
+            $"outputLength={callResult.Text.Length}, images={callResult.Images.Count}");
         return callResult;
-    }
-
-    private static string FlattenContent(JsonObject result)
-    {
-        // Prefer structuredContent when the server supplies it and there is no text.
-        var parts = new List<string>();
-
-        if (result["content"] is JsonArray contentArray)
-        {
-            foreach (var node in contentArray)
-            {
-                if (node is not JsonObject block)
-                {
-                    continue;
-                }
-
-                var type = block["type"]?.GetValue<string>() ?? "text";
-                switch (type)
-                {
-                    case "text":
-                        parts.Add(block["text"]?.GetValue<string>() ?? string.Empty);
-                        break;
-                    case "image":
-                        parts.Add($"[image: {block["mimeType"]?.GetValue<string>() ?? "unknown type"}]");
-                        break;
-                    case "audio":
-                        parts.Add($"[audio: {block["mimeType"]?.GetValue<string>() ?? "unknown type"}]");
-                        break;
-                    case "resource_link":
-                        parts.Add($"[resource link: {block["uri"]?.GetValue<string>() ?? "unknown"}]");
-                        break;
-                    case "resource":
-                        var resource = block["resource"] as JsonObject;
-                        var resourceText = resource?["text"]?.GetValue<string>();
-                        parts.Add(resourceText ?? $"[resource: {resource?["uri"]?.GetValue<string>() ?? "unknown"}]");
-                        break;
-                    default:
-                        parts.Add($"[{type} content]");
-                        break;
-                }
-            }
-        }
-
-        var flattened = string.Join("\n", parts.Where(part => !string.IsNullOrEmpty(part)));
-        if (!string.IsNullOrWhiteSpace(flattened))
-        {
-            return flattened;
-        }
-
-        if (result["structuredContent"] is JsonObject structured)
-        {
-            return structured.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-        }
-
-        return flattened;
     }
 
     private async Task<JsonObject> SendRequestAsync(

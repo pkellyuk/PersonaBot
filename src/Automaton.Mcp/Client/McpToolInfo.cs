@@ -28,6 +28,12 @@ public class McpToolCallResult
     /// <summary>Concatenated text content blocks (plus placeholders for non-text blocks).</summary>
     public string Text { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Images the tool returned. The chat format cannot carry an image on a tool result, so
+    /// these become attachments and travel as the synthetic user message that follows it.
+    /// </summary>
+    public IReadOnlyList<McpImageContent> Images { get; set; } = Array.Empty<McpImageContent>();
+
     /// <summary>True when the server flagged the result as an error.</summary>
     public bool IsError { get; set; }
 }

@@ -53,6 +53,13 @@ public sealed class SessionInputBody
     /// </summary>
     public const string KindAttachmentGet = "attachment_get";
 
+    /// <summary>
+    /// Asks the device that ran a conversation's last turn to predict the user's next message
+    /// (SUGGESTREPLY.md). Read-only: it takes no turn lease and saves nothing. The answer is a
+    /// <see cref="ReplySuggestionBody"/> as JSON.
+    /// </summary>
+    public const string KindConversationSuggestReply = "conversation_suggest_reply";
+
     [JsonPropertyName("kind")]
     public string Kind { get; set; } = KindText;
 
@@ -120,6 +127,20 @@ public sealed class SessionInputBody
     /// </summary>
     [JsonPropertyName("maxMessages")]
     public int? MaxMessages { get; set; }
+}
+
+/// <summary>The answer to <see cref="SessionInputBody.KindConversationSuggestReply"/>.</summary>
+public sealed class ReplySuggestionBody
+{
+    /// <summary>The predicted next message, or null when there is none.</summary>
+    [JsonPropertyName("suggestion")]
+    public string? Suggestion { get; set; }
+
+    /// <summary>Why there is no suggestion, for the log. Null when there is one.</summary>
+    [JsonPropertyName("skippedReason")]
+    public string? SkippedReason { get; set; }
+
+    public static ReplySuggestionBody Skipped(string reason) => new() { SkippedReason = reason };
 }
 
 public sealed class SessionEventBody

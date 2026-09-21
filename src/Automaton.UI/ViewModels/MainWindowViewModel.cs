@@ -2000,6 +2000,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     partial void OnInputTextChanged(string value)
     {
+        OnInputTextChangedForReplySuggestion(value);
         OnPropertyChanged(nameof(CanSend));
         _sendMessageCommand?.NotifyCanExecuteChanged();
     }
@@ -2034,6 +2035,12 @@ public partial class MainWindowViewModel : ViewModelBase
 
     partial void OnActiveThreadAutomationEnabledChanged(bool value)
     {
+        // A loop is about to drive the chat, so nobody is waiting to type the suggestion.
+        if (value)
+        {
+            CancelReplySuggestion(_currentChatSession, "Auto switched on");
+        }
+
         if (_suppressAutomationToggleChange)
         {
             return;
@@ -2057,6 +2064,12 @@ public partial class MainWindowViewModel : ViewModelBase
 
     partial void OnActiveThreadDreamEnabledChanged(bool value)
     {
+        // A loop is about to drive the chat, so nobody is waiting to type the suggestion.
+        if (value)
+        {
+            CancelReplySuggestion(_currentChatSession, "Dream switched on");
+        }
+
         if (_suppressDreamToggleChange)
         {
             return;

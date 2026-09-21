@@ -45,6 +45,7 @@ public partial class SettingsViewModel : ViewModelBase
                     MaxContextTokens = provider.Value.MaxContextTokens ?? GetEffectiveContextLimitForProvider(provider.Key),
                     MaxOutputTokens = provider.Value.MaxOutputTokens,
                     ReasoningEffortLevels = provider.Value.ReasoningEffortLevels is { Count: > 0 } levels ? string.Join(", ", levels) : string.Empty,
+                    SuggestReplies = provider.Value.SuggestReplies,
                     IsEnabled = provider.Value.Enabled,
                     IsDefault = string.Equals(provider.Key, _config.DefaultProvider, StringComparison.OrdinalIgnoreCase),
                     OnPropertyChange = item =>
@@ -103,6 +104,7 @@ public partial class SettingsViewModel : ViewModelBase
             MaxContextTokens = null,
             MaxOutputTokens = null,
             ReasoningEffortLevels = string.Empty,
+            SuggestReplies = false,
             IsEnabled = true,
             IsDefault = !Providers.Any(),
             OnPropertyChange = item => 
@@ -244,6 +246,33 @@ public partial class SettingsViewModel : ViewModelBase
         };
     }
 
+    /// <summary>
+    /// The saved form of one provider row. Both saves go through this: the auto-save used to
+    /// build its own copy without MaxOutputTokens or ReasoningEffortLevels, so every edit in the
+    /// provider editor briefly wrote config.json without them.
+    /// </summary>
+    private static ProviderConfig BuildProviderConfig(ProviderItem item)
+    {
+        if (item == null)
+        {
+            throw new ArgumentNullException(nameof(item));
+        }
+
+        return new ProviderConfig
+        {
+            Type = item.Type,
+            ApiKey = string.IsNullOrWhiteSpace(item.ApiKey) ? null : item.ApiKey,
+            BaseUrl = string.IsNullOrWhiteSpace(item.BaseUrl) ? null : item.BaseUrl,
+            DefaultModel = string.IsNullOrWhiteSpace(item.DefaultModel) ? null : item.DefaultModel,
+            MaxContextTokens = item.MaxContextTokens,
+            MaxOutputTokens = item.MaxOutputTokens,
+            ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(item.ReasoningEffortLevels),
+            Enabled = item.IsEnabled,
+            SuggestReplies = item.SuggestReplies,
+            RequestParameters = BuildRequestParameters(item)
+        };
+    }
+
     private static Dictionary<string, JsonElement> BuildRequestParameters(ProviderItem provider)
     {
         var parameters = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
@@ -312,16 +341,7 @@ public partial class SettingsViewModel : ViewModelBase
             _config.Providers.Clear();
             foreach (var item in Providers)
             {
-                _config.Providers[item.Key] = new ProviderConfig
-                {
-                    Type = item.Type,
-                    ApiKey = string.IsNullOrWhiteSpace(item.ApiKey) ? null : item.ApiKey,
-                    BaseUrl = string.IsNullOrWhiteSpace(item.BaseUrl) ? null : item.BaseUrl,
-                    DefaultModel = string.IsNullOrWhiteSpace(item.DefaultModel) ? null : item.DefaultModel,
-                    MaxContextTokens = item.MaxContextTokens,
-                    Enabled = item.IsEnabled,
-                    RequestParameters = BuildRequestParameters(item)
-                };
+                _config.Providers[item.Key] = BuildProviderConfig(item);
             }
 
             var defaultProvider = Providers.FirstOrDefault(provider => provider.IsDefault) ?? Providers.FirstOrDefault();

@@ -28,4 +28,15 @@ public interface IRemoteConversationService
         CancellationToken cancellationToken = default);
 
     void ClearConversation(string stateId);
+
+    /// <summary>
+    /// Predicts the user's next message for the chat box (SUGGESTREPLY.md). Read-only: takes no
+    /// turn lease and saves nothing. The default declines, so a runner that cannot make one
+    /// (a test double, a client with no model) needs no change.
+    /// </summary>
+    Task<ReplySuggestionBody> SuggestNextUserMessageAsync(string stateId, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"IRemoteConversationService.SuggestNextUserMessageAsync: default implementation declines - stateId={stateId}");
+        return Task.FromResult(ReplySuggestionBody.Skipped("this conversation runner does not make suggestions"));
+    }
 }

@@ -664,6 +664,109 @@ public sealed class RemoteConversationService : IRemoteConversationService
         AutomatonDebug.Log("RemoteConversationService.ClearConversation: Exiting - cleared");
     }
 
+    /// <summary>
+    /// Predicts the user's next message (SUGGESTREPLY.md). The request is the one the turn's
+    /// last round trip sent - same saved messages, same goal digest on the same user message,
+    /// same tools - with one instruction appended, so a local llama-server's prompt cache
+    /// covers the whole conversation and only the reply and the instruction are new.
+    /// Read-only: no turn lease is taken and nothing is saved, so it never holds up a send.
+    /// </summary>
+    public async Task<ReplySuggestionBody> SuggestNextUserMessageAsync(string stateId, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: Entry - stateId={stateId}");
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            AutomatonDebug.LogWarning("[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: Exit - no state id");
+            return ReplySuggestionBody.Skipped("no conversation state id");
+        }
+
+        var state = await new ConversationPersistenceService(stateId).LoadStateAsync().ConfigureAwait(false);
+        if (state?.Messages == null || state.Messages.Count == 0)
+        {
+            AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: Exit - stateId={stateId}, conversation not found or empty");
+            return ReplySuggestionBody.Skipped("conversation not found or empty");
+        }
+
+        // The same normalisation a send applies before its first request, so the messages
+        // sent here are the messages that were sent then.
+        NormalizeConversationMessages(state.Messages);
+        var notReady = ReplySuggestions.SkipReason(state.Messages);
+        if (notReady != null)
+        {
+            AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: Exit - stateId={stateId}, skipped: {notReady}");
+            return ReplySuggestionBody.Skipped(notReady);
+        }
+
+        var modelSelection = ResolveModelSelection(state);
+        if (!modelSelection.Resolution.ProviderConfig.SuggestReplies)
+        {
+            AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: Exit - stateId={stateId}, provider '{modelSelection.ProviderKey}' has Suggest replies off");
+            return ReplySuggestionBody.Skipped($"provider '{modelSelection.ProviderKey}' has Suggest replies off");
+        }
+
+        var toolContext = new ToolContext
+        {
+            SessionId = state.SessionId ?? string.Empty,
+            MessageId = Guid.NewGuid().ToString(),
+            Agent = string.IsNullOrWhiteSpace(state.Agent) ? "remote-chat" : state.Agent,
+            Directory = state.Directory ?? string.Empty,
+            Worktree = string.IsNullOrWhiteSpace(state.Worktree) ? state.Directory ?? string.Empty : state.Worktree,
+            ProjectId = state.ProjectId,
+            CancellationToken = cancellationToken,
+            Messages = state.Messages,
+            UIMessageCallback = _ => { }
+        };
+
+        var toolSchemas = await _conversationTurnProcessor.BuildRequestToolSchemasAsync(toolContext, _filterToolSchemas).ConfigureAwait(false);
+
+        // Digest first, instruction second: the digest must land on the same user message it
+        // was on in the turn's last request, or the cached prefix breaks at that message.
+        var requestMessages = ReplySuggestions.BuildRequest(
+            Automaton.Core.Services.RequestContext.RequestContextProviders.Apply(toolContext, toolSchemas.Keys));
+
+        var thinkingOff = ReplySuggestions.CanTurnThinkingOff(modelSelection.Resolution.ProviderConfig, state.ReasoningEffort);
+        var provider = thinkingOff
+            ? _providerFactory.CreateProvider(
+                modelSelection.ProviderKey,
+                ReasoningEffortSettings.ApplyTo(modelSelection.Resolution.ProviderConfig, ReasoningEffortSettings.None))
+            : modelSelection.Provider;
+        var budget = ReplySuggestions.OutputBudget(thinkingOff, modelSelection.MaxOutputTokens);
+        AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: asking {modelSelection.ProviderKey}:{modelSelection.ModelId} - stateId={stateId}, messages={requestMessages.Count}, tools={toolSchemas.Count}, thinkingOff={thinkingOff}, maxTokens={budget}");
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var response = await provider.GenerateResponseAsync(
+            requestMessages,
+            toolSchemas,
+            modelSelection.ModelId,
+            temperature: _llmConfig.Temperature,
+            maxTokens: budget,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        started.Stop();
+
+        AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: model answered - stateId={stateId}, ms={started.ElapsedMilliseconds}, textLength={response?.Text?.Length ?? 0}, reasoningLength={response?.Reasoning?.Length ?? 0}, toolCalls={response?.ToolCalls?.Count ?? 0}, finish='{response?.FinishReason}', tokensIn={response?.Usage?.InputTokens}, tokensOut={response?.Usage?.OutputTokens}");
+
+        if (response == null)
+        {
+            return ReplySuggestionBody.Skipped("model returned no response");
+        }
+
+        if (response.ToolCalls is { Count: > 0 })
+        {
+            AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: Exit - stateId={stateId}, model called a tool ({response.ToolCalls[0].Tool}) instead of answering");
+            return ReplySuggestionBody.Skipped("model called a tool instead of answering");
+        }
+
+        var suggestion = ReplySuggestions.Clean(response.Text, out var rejectedBecause);
+        if (suggestion == null)
+        {
+            AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: Exit - stateId={stateId}, no suggestion: {rejectedBecause}");
+            return ReplySuggestionBody.Skipped(rejectedBecause ?? "no suggestion");
+        }
+
+        AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: Exit - stateId={stateId}, suggestion='{suggestion}'");
+        return new ReplySuggestionBody { Suggestion = suggestion };
+    }
+
     /// <param name="force">
     /// Compacts regardless of the local estimate. Set when the provider itself
     /// has rejected the payload for exceeding its context window: the estimate

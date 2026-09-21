@@ -391,6 +391,7 @@ public partial class MainWindowViewModel
                 await SaveConversationStateAsync(_currentChatSession, updateMetadata: false);
             }
 
+            CancelReplySuggestion(_currentChatSession, "left the chat for the welcome page");
             _activeProject = null;
             _activeChatThread = null;
             _currentChatSession = null;
@@ -653,6 +654,7 @@ public partial class MainWindowViewModel
             if (!ReferenceEquals(_currentChatSession, session) && _currentChatSession != null)
             {
                 ResetInputHistoryNavigation(_currentChatSession.Key);
+                CancelReplySuggestion(_currentChatSession, "switched to another chat");
             }
 
             _currentChatSession = session;

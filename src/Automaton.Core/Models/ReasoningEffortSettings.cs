@@ -171,6 +171,7 @@ public static class ReasoningEffortSettings
             MaxOutputTokens = config.MaxOutputTokens,
             ReasoningEffortLevels = config.ReasoningEffortLevels,
             Enabled = config.Enabled,
+            SuggestReplies = config.SuggestReplies,
             RequestParameters = parameters
         };
 

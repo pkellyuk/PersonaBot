@@ -73,7 +73,9 @@ public partial class MainWindowViewModel
         ? "Worker conversation — read only"
         : IsChatDirectorComposerMode
             ? "Message this chat's Director (kept out of the main chat model)..."
-            : "Type your message...";
+            : HasReplySuggestion
+                ? $"{CurrentReplySuggestion}    [Tab]"
+                : "Type your message...";
 
     public string ChatComposerSendLabel => IsChatDirectorComposerMode
         ? IsChatDirectorTypedTurnRunning ? "Director…" : "Send to Director"

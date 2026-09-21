@@ -108,22 +108,7 @@ public sealed class ConversationTurnProcessor
         
         AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Entry - messageCount={context.Messages?.Count ?? 0}");
         hooks ??= new ConversationTurnProcessorHooks();
-        var toolSchemas = await GetToolSchemasAsync().ConfigureAwait(false);
-        if (hooks.FilterToolSchemas != null)
-        {
-            toolSchemas = hooks.FilterToolSchemas(context, toolSchemas) ?? toolSchemas;
-            AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Filtered tool schemas to {toolSchemas.Count}");
-        }
-        // report_outcome is how a Director worker says how its run ended. It means nothing in
-        // any other conversation, so no other conversation is offered it.
-        if (!string.Equals(context.Agent, Automaton.Core.Services.Goals.GoalTrackingService.WorkerAgent, StringComparison.OrdinalIgnoreCase) &&
-            toolSchemas.Remove(Automaton.Core.Services.Goals.GoalTrackingService.ReportOutcomeToolId))
-        {
-            AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: report_outcome withheld from agent '{context.Agent}'");
-        }
-
-        // Tools consult this so their messages never name a tool this chat was not given.
-        context.AvailableToolIds = toolSchemas.Keys.ToList();
+        var toolSchemas = await BuildRequestToolSchemasAsync(context, hooks.FilterToolSchemas).ConfigureAwait(false);
 
         _loopDetector.Reset(); // Fresh turn — reset nudge counter.
         _ungroundedToolResponseNudgeCount = 0;
@@ -816,6 +801,43 @@ public sealed class ConversationTurnProcessor
         return "[SYSTEM] The previous request to the model was rejected because a tool result was not correctly paired with " +
                "its tool call (provider error: " + (providerError ?? "unknown") + "). This is a transient message-ordering problem, " +
                "not a mistake in your reasoning. Continue from the current state and re-issue any tool calls you still need.";
+    }
+
+    /// <summary>
+    /// The tools a request in this conversation offers the model, exactly as a turn sends
+    /// them, and records them on <paramref name="context"/> so tools never name one this chat
+    /// was not given. Public so a suggested-reply request (SUGGESTREPLY.md) can send the same
+    /// list: the tools are part of the prompt prefix the provider caches.
+    /// </summary>
+    public async Task<Dictionary<string, JsonSchema>> BuildRequestToolSchemasAsync(
+        ToolContext context,
+        Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas)
+    {
+        if (context == null)
+        {
+            throw new ArgumentNullException(nameof(context));
+        }
+
+        AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: Entry - agent='{context.Agent}', filtered={filterToolSchemas != null}");
+        var toolSchemas = await GetToolSchemasAsync().ConfigureAwait(false);
+        if (filterToolSchemas != null)
+        {
+            toolSchemas = filterToolSchemas(context, toolSchemas) ?? toolSchemas;
+            AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: Filtered tool schemas to {toolSchemas.Count}");
+        }
+
+        // report_outcome is how a Director worker says how its run ended. It means nothing in
+        // any other conversation, so no other conversation is offered it.
+        if (!string.Equals(context.Agent, Automaton.Core.Services.Goals.GoalTrackingService.WorkerAgent, StringComparison.OrdinalIgnoreCase) &&
+            toolSchemas.Remove(Automaton.Core.Services.Goals.GoalTrackingService.ReportOutcomeToolId))
+        {
+            AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: report_outcome withheld from agent '{context.Agent}'");
+        }
+
+        // Tools consult this so their messages never name a tool this chat was not given.
+        context.AvailableToolIds = toolSchemas.Keys.ToList();
+        AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: Exit - {toolSchemas.Count} tool(s)");
+        return toolSchemas;
     }
 
     private async Task<Dictionary<string, JsonSchema>> GetToolSchemasAsync()

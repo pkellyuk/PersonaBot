@@ -608,6 +608,16 @@
                                   IsChecked="{Binding SelectedProvider.IsDefault}"
                                   Foreground="{StaticResource TextPrimaryBrush}"/>
 
+                        <StackPanel Spacing="2">
+                            <CheckBox Content="Suggest replies"
+                                      IsChecked="{Binding SelectedProvider.SuggestReplies}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="After each reply, predict your next message as the chat box placeholder; Tab accepts it. One extra small request per reply, so leave it off for paid APIs."
+                                       FontSize="11"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+
                         <StackPanel Spacing="4">
                             <TextBlock Text="Name"
                                        Foreground="{StaticResource TextTertiaryBrush}"/>

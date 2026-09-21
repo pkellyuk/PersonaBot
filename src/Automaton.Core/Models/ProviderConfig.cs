@@ -46,6 +46,14 @@ public class ProviderConfig
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// Whether a finished reply is followed by one small extra request that predicts the
+    /// user's next message for the chat box (SUGGESTREPLY.md). Off by default and per provider:
+    /// it is one more request per reply, cheap on a local server and a real cost on a paid API.
+    /// </summary>
+    [JsonPropertyName("suggestReplies")]
+    public bool SuggestReplies { get; set; }
+
     [JsonPropertyName("requestParameters")]
     public Dictionary<string, JsonElement> RequestParameters { get; set; } = new();
 }

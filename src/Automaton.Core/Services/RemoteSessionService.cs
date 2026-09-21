@@ -392,7 +392,7 @@ public sealed class RemoteSessionService
         // connected (e.g. on Android in slave mode).
         if (string.Equals(remoteDeviceId, identity.DeviceId, StringComparison.Ordinal))
         {
-            var loopbackResult = await HandleSessionInputAsync(input).ConfigureAwait(false);
+            var loopbackResult = await HandleSessionInputAsync(input, cancellationToken).ConfigureAwait(false);
             AutomatonDebug.Log($"RemoteSessionService.QueryAsync: Exiting (loopback) - success={loopbackResult.Success}");
             return loopbackResult;
         }
@@ -1769,6 +1769,7 @@ public sealed class RemoteSessionService
             SessionInputBody.KindConversationConfigure => $"conversation:configure {input.DisplayName ?? input.StateId}",
             SessionInputBody.KindConversationClear => $"conversation:clear {input.DisplayName ?? input.StateId}",
             SessionInputBody.KindAttachmentGet => $"attachment:get {input.AttachmentId}",
+            SessionInputBody.KindConversationSuggestReply => $"conversation:suggest-reply {input.DisplayName ?? input.StateId}",
             _ => input.Text?.Trim() ?? string.Empty
         };
     }
@@ -2290,6 +2291,15 @@ public sealed class RemoteSessionService
             session = EnsureSession(envelope.SourceDeviceId);
         }
 
+        // A suggestion is asked for after every reply. It is background housekeeping, not
+        // something the device's session log should show as a command received.
+        var isReplySuggestion = string.Equals(body.Kind, SessionInputBody.KindConversationSuggestReply, StringComparison.Ordinal);
+        if (isReplySuggestion)
+        {
+            await HandleReplySuggestionInputAsync(envelope, body, identity.DeviceId).ConfigureAwait(false);
+            return;
+        }
+
         var displayText = GetDisplayText(body);
         lock (_lock)
         {
@@ -2541,7 +2551,109 @@ public sealed class RemoteSessionService
         return new RemoteCommandResult { Success = true, Output = Convert.ToBase64String(bytes) };
     }
 
-    private async Task<RemoteCommandResult> HandleSessionInputAsync(SessionInputBody body)
+    /// <summary>
+    /// Runs a <see cref="SessionInputBody.KindConversationSuggestReply"/> request for another
+    /// device with a cancellation source registered under the request id, as a streaming send
+    /// has, so the asker's session_cancel aborts the model request instead of letting it run on.
+    /// </summary>
+    private async Task HandleReplySuggestionInputAsync(ConnectionEnvelope envelope, SessionInputBody body, string localDeviceId)
+    {
+        if (envelope == null)
+        {
+            throw new ArgumentNullException(nameof(envelope));
+        }
+
+        if (body == null)
+        {
+            throw new ArgumentNullException(nameof(body));
+        }
+
+        AutomatonDebug.Log($"[ReplySuggestion] RemoteSessionService.HandleReplySuggestionInputAsync: Entry - requestId={envelope.Id}, stateId={body.StateId}, from={envelope.SourceDeviceId}");
+        using var inputCancellation = new CancellationTokenSource();
+        lock (_lock)
+        {
+            _activeSessionInputCancellations[envelope.Id] = inputCancellation;
+        }
+
+        RemoteCommandResult result;
+        try
+        {
+            result = await ExecuteConversationSuggestReplyAsync(body, inputCancellation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (inputCancellation.IsCancellationRequested)
+        {
+            AutomatonDebug.Log($"[ReplySuggestion] RemoteSessionService.HandleReplySuggestionInputAsync: cancelled by the asker - requestId={envelope.Id}");
+            result = new RemoteCommandResult { Success = false, Output = "Reply suggestion cancelled." };
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[ReplySuggestion] RemoteSessionService.HandleReplySuggestionInputAsync: failed - requestId={envelope.Id}, {ex.GetType().Name}: {ex.Message}");
+            result = new RemoteCommandResult { Success = false, Output = $"Reply suggestion failed: {ex.Message}" };
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                _activeSessionInputCancellations.Remove(envelope.Id);
+            }
+        }
+
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.SessionEvent,
+            localDeviceId,
+            new SessionEventBody
+            {
+                Kind = result.Success ? "output" : "error",
+                Stream = "text",
+                Chunk = result.Output,
+                Seq = NextSequence(envelope.SourceDeviceId)
+            },
+            targetDeviceId: envelope.SourceDeviceId,
+            replyTo: envelope.Id));
+        AutomatonDebug.Log($"[ReplySuggestion] RemoteSessionService.HandleReplySuggestionInputAsync: Exit - requestId={envelope.Id}, success={result.Success}");
+    }
+
+    /// <summary>
+    /// Asks this device's conversation runner for a suggested next reply. Deliberately not
+    /// wrapped in the busy/ready generation events a send raises: it must never make the chat
+    /// look as if it were working.
+    /// </summary>
+    private async Task<RemoteCommandResult> ExecuteConversationSuggestReplyAsync(SessionInputBody input, CancellationToken cancellationToken)
+    {
+        if (input == null)
+        {
+            throw new ArgumentNullException(nameof(input));
+        }
+
+        if (_remoteConversationService == null)
+        {
+            AutomatonDebug.LogWarning("[ReplySuggestion] RemoteSessionService.ExecuteConversationSuggestReplyAsync: no conversation service on this device");
+            return new RemoteCommandResult
+            {
+                Success = false,
+                Output = "Remote conversation service is not available on this device."
+            };
+        }
+
+        var resolvedStateId = ResolveConversationStateId(input.StateId);
+        if (string.IsNullOrWhiteSpace(resolvedStateId))
+        {
+            AutomatonDebug.LogWarning($"[ReplySuggestion] RemoteSessionService.ExecuteConversationSuggestReplyAsync: no state id resolved from '{input.StateId}'");
+            return new RemoteCommandResult { Success = false, Output = "Conversation state id is required." };
+        }
+
+        AutomatonDebug.Log($"[ReplySuggestion] RemoteSessionService.ExecuteConversationSuggestReplyAsync: Entry - stateId='{input.StateId}', resolved='{resolvedStateId}'");
+        var suggestion = await _remoteConversationService.SuggestNextUserMessageAsync(resolvedStateId, cancellationToken).ConfigureAwait(false)
+            ?? ReplySuggestionBody.Skipped("conversation runner returned nothing");
+        AutomatonDebug.Log($"[ReplySuggestion] RemoteSessionService.ExecuteConversationSuggestReplyAsync: Exit - stateId='{resolvedStateId}', hasSuggestion={suggestion.Suggestion != null}, skipped='{suggestion.SkippedReason ?? "-"}'");
+        return new RemoteCommandResult
+        {
+            Success = true,
+            Output = JsonSerializer.Serialize(suggestion)
+        };
+    }
+
+    private async Task<RemoteCommandResult> HandleSessionInputAsync(SessionInputBody body, CancellationToken cancellationToken = default)
     {
         // Route conversation-specific kinds before falling back to text commands
         if (string.Equals(body.Kind, SessionInputBody.KindConversationGet, StringComparison.Ordinal))
@@ -2572,6 +2684,11 @@ public sealed class RemoteSessionService
         if (string.Equals(body.Kind, SessionInputBody.KindAttachmentGet, StringComparison.Ordinal))
         {
             return ExecuteAttachmentGet(body);
+        }
+
+        if (string.Equals(body.Kind, SessionInputBody.KindConversationSuggestReply, StringComparison.Ordinal))
+        {
+            return await ExecuteConversationSuggestReplyAsync(body, cancellationToken).ConfigureAwait(false);
         }
 
         // Fallback to command handler for text commands

@@ -647,6 +647,12 @@ public partial class ChatView : UserControl
     /// </summary>
     private void OnComposerPreviewKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.None)
+        {
+            AcceptReplySuggestionOnTab(e);
+            return;
+        }
+
         if (e.Key != Key.V || !e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             return;
@@ -671,6 +677,35 @@ public partial class ChatView : UserControl
         // the time that completed - so it must never be allowed to start.
         e.Handled = true;
         _ = PasteIntoComposerAsync(textBox, viewModel);
+    }
+
+    /// <summary>
+    /// Tab in the empty composer takes the suggested next reply (SUGGESTREPLY.md) into the box
+    /// without sending it. Handled on the way down, because focus navigation would otherwise
+    /// take Tab first. With no suggestion showing, Tab is left alone and moves focus as before.
+    /// </summary>
+    private void AcceptReplySuggestionOnTab(KeyEventArgs e)
+    {
+        if (e.Source is not TextBox textBox ||
+            (!ReferenceEquals(textBox, InputTextBox) && !ReferenceEquals(textBox, CompactInputTextBox)))
+        {
+            return;
+        }
+
+        var viewModel = ViewModel;
+        if (viewModel == null || !viewModel.HasReplySuggestion)
+        {
+            return;
+        }
+
+        if (!viewModel.TryAcceptReplySuggestion())
+        {
+            return;
+        }
+
+        e.Handled = true;
+        textBox.CaretIndex = textBox.Text?.Length ?? 0;
+        AutomatonDebug.Log($"[ReplySuggestion] ChatView.AcceptReplySuggestionOnTab: suggestion placed in the composer, caret={textBox.CaretIndex}");
     }
 
     /// <summary>

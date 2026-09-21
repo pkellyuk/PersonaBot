@@ -149,4 +149,13 @@ public class ChatSessionState
 
     /// <summary>Messages queued while this session is processing.</summary>
     public List<QueuedInputItem> QueuedInputs { get; } = [];
+
+    /// <summary>
+    /// The predicted next message shown as the chat box placeholder (SUGGESTREPLY.md), or null.
+    /// Never persisted: it describes this moment of the conversation and nothing after it.
+    /// </summary>
+    public string? ReplySuggestion { get; set; }
+
+    /// <summary>Cancels the suggestion request still in flight for this session, if any.</summary>
+    public CancellationTokenSource? ReplySuggestionCancellation { get; set; }
 }

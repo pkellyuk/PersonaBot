@@ -65,18 +65,7 @@ public partial class SettingsViewModel : ViewModelBase
             _config.Providers.Clear();
             foreach (var item in Providers)
             {
-                _config.Providers[item.Key] = new ProviderConfig
-                {
-                    Type = item.Type,
-                    ApiKey = string.IsNullOrWhiteSpace(item.ApiKey) ? null : item.ApiKey,
-                    BaseUrl = string.IsNullOrWhiteSpace(item.BaseUrl) ? null : item.BaseUrl,
-                    DefaultModel = string.IsNullOrWhiteSpace(item.DefaultModel) ? null : item.DefaultModel,
-                    MaxContextTokens = item.MaxContextTokens,
-                    MaxOutputTokens = item.MaxOutputTokens,
-                    ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(item.ReasoningEffortLevels),
-                    Enabled = item.IsEnabled,
-                    RequestParameters = BuildRequestParameters(item)
-                };
+                _config.Providers[item.Key] = BuildProviderConfig(item);
             }
 
             var defaultProvider = Providers.FirstOrDefault(provider => provider.IsDefault) ?? Providers.FirstOrDefault();

@@ -53,6 +53,10 @@ public partial class ProviderItem : ObservableObject
     [ObservableProperty]
     private string _reasoningEffortLevels = string.Empty;
 
+    /// <summary>Predict the next reply after each turn (SUGGESTREPLY.md). One extra request per reply.</summary>
+    [ObservableProperty]
+    private bool _suggestReplies;
+
     public ObservableCollection<ProviderRequestParameterItem> RequestParameters { get; } = new();
 
     // Reference to notify ViewModel of changes

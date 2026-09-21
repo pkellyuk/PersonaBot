@@ -858,6 +858,9 @@ public partial class MainWindowViewModel
                 return;
             }
 
+            // A suggestion still generating would hold the model's slot ahead of this turn.
+            CancelReplySuggestion(session, "a message is being sent");
+
             if (!TryAcceptOutgoingUserMessage(session, queuedUserMessage, out var userMessage, out var attachments))
             {
                 AutomatonDebug.Log("[SendProtocolConversationMessageAsync] Exit early: input not accepted (queued/empty/processing)");
@@ -953,6 +956,13 @@ public partial class MainWindowViewModel
 
             // Process queued messages after current message completes
             await ProcessQueueAfterCompletionAsync(session);
+
+            // Only now, once any queued message has been handed on: a suggestion is for a chat
+            // that is waiting on the user, and RequestReplySuggestionAsync checks it still is.
+            if (turnSucceeded)
+            {
+                RequestReplySuggestionAsync(session).FireAndForget("RequestReplySuggestionAsync");
+            }
         }
 
         private enum RemoteSendOutcome

@@ -401,21 +401,7 @@ public partial class ChatView : UserControl
             return;
         }
 
-        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
-        {
-            return;
-        }
-
-        if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher)
-        {
-            await launcher.LaunchUriAsync(uri);
-            return;
-        }
-
-        Process.Start(new ProcessStartInfo(uri.ToString())
-        {
-            UseShellExecute = true
-        });
+        await LaunchUrlAsync(rawUrl);
     }
 
     private async void OnOpenLinksClick(object? sender, RoutedEventArgs e)
@@ -1009,22 +995,39 @@ public partial class ChatView : UserControl
         }
     }
 
+    /// <summary>
+    /// Opens a link from a message. Every caller is an async void event handler, where an
+    /// exception ends the whole app, so a link that cannot be opened is logged and reported
+    /// instead of thrown.
+    /// </summary>
     private async Task LaunchUrlAsync(string rawUrl)
     {
+        AutomatonDebug.Log($"ChatView.LaunchUrlAsync: Entry - url={rawUrl}");
         if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
         {
+            AutomatonDebug.LogWarning($"ChatView.LaunchUrlAsync: Exit - not an absolute URI: {rawUrl}");
             return;
         }
 
-        if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher)
+        try
         {
-            await launcher.LaunchUriAsync(uri);
-            return;
-        }
+            if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher)
+            {
+                var launched = await launcher.LaunchUriAsync(uri);
+                AutomatonDebug.Log($"ChatView.LaunchUrlAsync: Exit - launcher returned {launched} for {uri}");
+                return;
+            }
 
-        Process.Start(new ProcessStartInfo(uri.ToString())
+            Process.Start(new ProcessStartInfo(uri.ToString())
+            {
+                UseShellExecute = true
+            });
+            AutomatonDebug.Log($"ChatView.LaunchUrlAsync: Exit - shell asked to open {uri}");
+        }
+        catch (Exception ex)
         {
-            UseShellExecute = true
-        });
+            AutomatonDebug.LogError($"ChatView.LaunchUrlAsync: could not open {uri}: {ex.GetType().Name}: {ex.Message}");
+            Automaton.UI.Services.AppErrorReporter.Report("Could not open link", ex, $"Could not open {uri}: {ex.Message}");
+        }
     }
 }

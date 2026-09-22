@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using Automaton.Core.Services;
 using Automaton.UI.Services;
 
 namespace Automaton.Desktop;
@@ -30,6 +31,10 @@ sealed class Program
         catch (Exception ex)
         {
             ReportFatalException("Fatal exception on main thread", ex);
+
+            // The process ends here. Let the syslog sender get the report out first.
+            var flushed = AutomatonDebug.Flush(TimeSpan.FromSeconds(3));
+            Console.Error.WriteLine($"Syslog flushed before exit: {flushed}");
             return;
         }
     }

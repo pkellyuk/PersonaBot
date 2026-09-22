@@ -233,6 +233,34 @@ public class Syslog
         }
     }
 
+    /// <summary>
+    /// Waits, up to <paramref name="timeout"/>, for the queued lines to be sent. For a process
+    /// about to exit: the sender is a background thread, so without this the last lines before
+    /// a crash - the ones that say what crashed - die with it. Returns whether the queue emptied.
+    /// </summary>
+    public bool Flush(TimeSpan timeout)
+    {
+        if (!AsyncLogging || _sender == null)
+        {
+            return true;
+        }
+
+        var deadline = DateTime.UtcNow + timeout;
+        while (_queue.Reader.Count > 0)
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                return false;
+            }
+
+            Thread.Sleep(20);
+        }
+
+        // The last line has been taken off the queue; give its send a moment to finish.
+        Thread.Sleep(50);
+        return true;
+    }
+
     /// <summary>Lines the bounded queue has discarded because the sender fell behind. For diagnostics.</summary>
     public long DroppedLines => Interlocked.Read(ref _dropped);
 

@@ -231,6 +231,23 @@ public static class AutomatonDebug
     }
 
     /// <summary>
+    /// Waits, up to <paramref name="timeout"/>, for queued syslog lines to be sent. Call before
+    /// the process exits after a fatal error, or the report of it never leaves the machine.
+    /// </summary>
+    public static bool Flush(TimeSpan timeout)
+    {
+        try
+        {
+            return _syslog?.Flush(timeout) ?? true;
+        }
+        catch (Exception)
+        {
+            // Logging must never be the thing that fails on the way out.
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Logs an error message.
     /// </summary>
     public static void LogError(string strMessage)

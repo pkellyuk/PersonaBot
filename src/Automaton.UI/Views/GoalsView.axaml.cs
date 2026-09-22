@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Automaton.Core.Services;
 using Automaton.Tools.Models;
 using Automaton.Tools.Tools;
 using Automaton.UI.ViewModels;
@@ -16,6 +17,9 @@ public partial class GoalsView : UserControl
     private bool _isDragging;
     private GoalsViewModel? _viewModel;
     private PointerPressedEventArgs? _storedPointerArgs;
+
+    // The card the armed press was on, so a move over another card cannot start a drag.
+    private Border? _dragSource;
 
     // Static field to pass data during drag-drop (Avalonia 12 DataTransfer doesn't support custom objects directly)
     private static object? _draggedGoal;
@@ -56,20 +60,27 @@ public partial class GoalsView : UserControl
             // Check if it's a left click and not on a button
             if (e.GetCurrentPoint(border).Properties.IsLeftButtonPressed)
             {
-                // Don't trigger if clicking on a button
+                // Don't trigger if clicking on a button. The drag state is cleared too: the
+                // card still receives the moves that follow, and a drag started from an
+                // earlier press's stale event - or none - crashed the app inside Avalonia.
                 var source = e.Source as Control;
                 while (source != null)
                 {
                     if (source is Button)
+                    {
+                        ClearDragState("press was on a button");
                         return;
+                    }
                     source = source.Parent as Control;
                 }
 
                 // Track drag start and store event args for drag
                 _dragStartPoint = e.GetPosition(border);
                 _storedPointerArgs = e;
+                _dragSource = border;
                 _draggedGoal = border.DataContext;
                 _isDragging = false;
+                AutomatonDebug.Log($"GoalsView.OnGoalCardPointerPressed: drag armed for goal {goal.Id}");
 
                 // Open the edit dialog via ViewModel (embedded, mobile-friendly)
                 _viewModel?.EditGoalCommand.Execute(goal);
@@ -77,27 +88,64 @@ public partial class GoalsView : UserControl
         }
     }
 
-    private void OnGoalCardPointerMoved(object? sender, PointerEventArgs e)
+    private async void OnGoalCardPointerMoved(object? sender, PointerEventArgs e)
     {
         if (sender is not Border border || !e.GetCurrentPoint(border).Properties.IsLeftButtonPressed)
+            return;
+
+        // Only a drag armed by a press on this same card. A press on a button inside it, or
+        // on another card, leaves nothing armed here.
+        var pressed = _storedPointerArgs;
+        if (pressed == null || !ReferenceEquals(_dragSource, border) || _isDragging)
             return;
 
         var currentPoint = e.GetPosition(border);
         var delta = currentPoint - _dragStartPoint;
 
         // Start drag if moved enough pixels
-        if (!_isDragging && (Math.Abs(delta.X) > 5 || Math.Abs(delta.Y) > 5))
+        if (Math.Abs(delta.X) <= 5 && Math.Abs(delta.Y) <= 5)
+            return;
+
+        _isDragging = true;
+        AutomatonDebug.Log($"GoalsView.OnGoalCardPointerMoved: starting drag for goal {(_draggedGoal as ProjectGoal)?.Id}");
+
+        // Start drag operation using Avalonia 12 DataTransfer API
+        var item = new DataTransferItem();
+        item.Set(DataFormat.Text, "GoalCard");
+        var data = new DataTransfer();
+        data.Add(item);
+
+        try
         {
-            _isDragging = true;
-
-            // Start drag operation using Avalonia 12 DataTransfer API
-            var item = new DataTransferItem();
-            item.Set(DataFormat.Text, "GoalCard");
-            var data = new DataTransfer();
-            data.Add(item);
-
-            DragDrop.DoDragDropAsync(_storedPointerArgs!, data, DragDropEffects.Move);
+            var effect = await DragDrop.DoDragDropAsync(pressed, data, DragDropEffects.Move);
+            AutomatonDebug.Log($"GoalsView.OnGoalCardPointerMoved: drag finished - effect={effect}");
         }
+        catch (Exception ex)
+        {
+            // An async void handler: anything escaping here ends the app.
+            AutomatonDebug.LogError($"GoalsView.OnGoalCardPointerMoved: drag failed - {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            // The press that armed it is spent; the next drag needs a press of its own.
+            _storedPointerArgs = null;
+            _dragSource = null;
+            _isDragging = false;
+        }
+    }
+
+    private void ClearDragState(string reason)
+    {
+        if (_storedPointerArgs == null && _dragSource == null && _draggedGoal == null)
+        {
+            return;
+        }
+
+        _storedPointerArgs = null;
+        _dragSource = null;
+        _draggedGoal = null;
+        _isDragging = false;
+        AutomatonDebug.Log($"GoalsView.ClearDragState: {reason}");
     }
 
     private void OnColumnDragOver(object? sender, DragEventArgs e)

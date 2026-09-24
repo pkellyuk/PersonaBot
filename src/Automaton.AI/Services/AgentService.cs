@@ -243,6 +243,14 @@ public class AgentService
                 }
             }
 
+            // Images were added after each call's own result; with several calls in one
+            // message that splits the results, which providers reject.
+            var movedImages = ToolImageMessages.KeepToolResultsTogether(context.Messages);
+            if (movedImages > 0)
+            {
+                AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[AgentService.RunAsync] moved {movedImages} tool image message(s) after the tool results");
+            }
+
             // Check if goal is achieved or we should stop
             if (ShouldStop(context, goal))
             {

@@ -173,6 +173,71 @@ public static class ToolImageMessages
     }
 
     /// <summary>
+    /// Moves tool image messages that sit among a block of tool results to just after that
+    /// block, keeping their order.
+    ///
+    /// An assistant message's tool calls must be answered by consecutive tool messages:
+    /// DeepSeek and OpenAI answer 400 ("insufficient tool messages following tool_calls")
+    /// when anything else comes between them. With one call per message the image always
+    /// followed the only result, so it never showed; two screenshots in one message put the
+    /// first image between the two results. Only messages this class created are moved -
+    /// a real user message is never reordered.
+    /// </summary>
+    /// <returns>How many image messages were moved.</returns>
+    public static int KeepToolResultsTogether(IList<Message>? messages)
+    {
+        if (messages is null || messages.Count < 3)
+        {
+            return 0;
+        }
+
+        var moved = 0;
+        var i = 0;
+        while (i < messages.Count)
+        {
+            if (!IsToolMessage(messages[i]))
+            {
+                i++;
+                continue;
+            }
+
+            // A run of tool results and tool images, starting at the first result.
+            var end = i;
+            while (end < messages.Count && (IsToolMessage(messages[end]) || IsToolImageMessage(messages[end])))
+            {
+                end++;
+            }
+
+            var run = new List<Message>();
+            for (var k = i; k < end; k++)
+            {
+                run.Add(messages[k]);
+            }
+
+            var lastResult = run.FindLastIndex(IsToolMessage);
+            var misplaced = run.Take(lastResult).Count(IsToolImageMessage);
+            if (misplaced > 0)
+            {
+                var ordered = run.Where(IsToolMessage).Concat(run.Where(message => !IsToolMessage(message))).ToList();
+                for (var k = 0; k < ordered.Count; k++)
+                {
+                    messages[i + k] = ordered[k];
+                }
+
+                moved += misplaced;
+                AutomatonDebug.Log($"[ToolImageMessages] KeepToolResultsTogether: moved {misplaced} image message(s) after the tool results at index {i}");
+            }
+
+            i = end;
+        }
+
+        return moved;
+    }
+
+    private static bool IsToolMessage(Message? message) =>
+        message is not null && string.Equals(message.Role, "tool", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// True when the message is one this class created.
     /// </summary>
     public static bool IsToolImageMessage(Message? message)

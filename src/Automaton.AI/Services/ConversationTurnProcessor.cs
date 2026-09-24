@@ -414,6 +414,14 @@ public sealed class ConversationTurnProcessor
                 }
             }
 
+            // Each call's image was added right after its own result. With two or more calls
+            // in one message that splits the results, which providers reject outright.
+            var movedImages = ToolImageMessages.KeepToolResultsTogether(context.Messages);
+            if (movedImages > 0)
+            {
+                AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} moved {movedImages} tool image message(s) after the tool results");
+            }
+
             // Only reachable while the model is still making tool calls: a response with
             // none breaks out above. So hitting the ceiling here always means the work was
             // still in flight, never that the model had finished and gone quiet.
@@ -496,6 +504,14 @@ public sealed class ConversationTurnProcessor
             try
             {
                 // Run on background thread to avoid NetworkOnMainThreadException on Android
+                // Safety net for any path that put an image among tool results: the whole
+                // request is refused otherwise, and the chat cannot recover by itself.
+                var repaired = ToolImageMessages.KeepToolResultsTogether(context.Messages);
+                if (repaired > 0)
+                {
+                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: moved {repaired} tool image message(s) out from between tool results before sending");
+                }
+
                 var response = await Task.Run(() =>
                 {
                     // Transient context (the goal digest) is attached to a copy for this one

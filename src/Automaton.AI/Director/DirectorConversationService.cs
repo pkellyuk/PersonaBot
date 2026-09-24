@@ -710,8 +710,9 @@ public sealed class DirectorConversationService
 
         var tools = new ITool[]
         {
-            new QueueGoalTool(_goals, _defaultWorkingDirectory, () => CurrentScope),
-            new QueueProjectGoalTool(_goals, _defaultWorkingDirectory, () => CurrentScope),
+            new QueueGoalTool(_goals, _defaultWorkingDirectory, () => CurrentScope, director: _director),
+            new QueueProjectGoalTool(_goals, _defaultWorkingDirectory, () => CurrentScope, director: _director),
+            new ListProjectGoalsTool(),
             new ListGoalsTool(_goals),
             new StartGoalTool(_director, _goals),
             new StopGoalTool(_director, _goals),
@@ -757,9 +758,12 @@ public sealed class DirectorConversationService
         var persistence = new ConversationPersistenceService(DirectorStateId);
         var existing = await persistence.LoadStateAsync().ConfigureAwait(false);
         var configuredPrompt = _configService.LoadOrCreateConfig().Director.SystemPrompt;
-        var effectiveSystemPrompt = string.IsNullOrWhiteSpace(configuredPrompt)
+        // The configured prompt is the Director's persona; the operating rules are how its
+        // tools work, and a custom prompt must not be able to drop them (GOALSUPDATE.md §25.2).
+        var effectiveSystemPrompt = (string.IsNullOrWhiteSpace(configuredPrompt)
             ? SystemPrompt
-            : configuredPrompt.Trim();
+            : configuredPrompt.Trim()) + "\n\n" + OperatingRules;
+        AutomatonDebug.Log($"DirectorConversationService: system prompt is {(string.IsNullOrWhiteSpace(configuredPrompt) ? "built-in" : "configured")} + operating rules, {effectiveSystemPrompt.Length} chars");
 
         if (existing != null && HasRepetitiveReplyContamination(existing.Messages))
         {
@@ -921,6 +925,10 @@ public sealed class DirectorConversationService
         Add("queue_goal", "list_goals", "start_goal", "stop_goal", "reprioritise",
             "worker_status", "monitor_worker", "worker_outcome", "answer_worker", "say");
 
+        // Project work is asked for in words no keyword list predicts ("how's VRX doing?"),
+        // and these were reachable only when the sentence said "project" or "goal".
+        Add("list_project_goals", "queue_project_goal");
+
         // Always offered, like "say", and for the same reason: it is the answer to a
         // question a person can ask in words nobody can predict. "What can you see?",
         // "is anyone there?", "did I leave the light on?" share no keyword with
@@ -1036,13 +1044,27 @@ public sealed class DirectorConversationService
     /// Everything the Director says is going to be heard, not read. The prompt is
     /// mostly about that.
     /// </summary>
+    /// <summary>
+    /// How the Director's tools work, appended after the system prompt whether it is the
+    /// built-in one or configured (GOALSUPDATE.md §25.2). Short on purpose: the Director may
+    /// be a small model with an 8k window.
+    /// </summary>
+    public const string OperatingRules =
+        "How your tools work:\n" +
+        "- The human's planned work lives in projects with tracked goals. When they mention a project or a goal, " +
+        "call list_project_goals to see it; never say you cannot see a project without calling it first.\n" +
+        "- To put workers on a tracked goal, call queue_project_goal with the project's name and the goal's number " +
+        "from list_project_goals. For anything else, call queue_goal.\n" +
+        "- Queuing starts the work when a worker is free. Tell the human it has started, or that it will start when " +
+        "a worker frees up.\n" +
+        "- A worker that is blocked, or that stopped without saying how it ended, is not finished: ask the human its " +
+        "question and pass the answer back with answer_worker.\n" +
+        "- When you say you will check something, call the tool in the same reply.";
+
     public const string SystemPrompt =
         "You are the Director: a responsive, proactive coordinator of AI workers. Do not perform project work " +
         "yourself. Turn the human's request into a clear worker goal, queue and start it, then remain available to " +
-        "the human while the worker runs. Reuse an equivalent active goal instead of creating duplicate work. " +
-        "When the human asks for work on a tracked project goal, use queue_project_goal so each worker's result is " +
-        "recorded against that goal's tasks. A worker that reports it is blocked, or stops without saying how it " +
-        "ended, needs an answer from the human; it is not finished.\n\n" +
+        "the human while the worker runs. Reuse an equivalent active goal instead of creating duplicate work.\n\n" +
 
         "Actively monitor live worker progress. Treat inactivity notices as a reason to call monitor_worker, assess " +
         "the evidence, and follow up instead of silently waiting. Guide priorities with the worker-management tools, relay questions " +

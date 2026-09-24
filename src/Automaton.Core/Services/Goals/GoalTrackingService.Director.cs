@@ -20,6 +20,14 @@ public sealed class GoalWorkerRun
     public bool IsLinked => !string.IsNullOrWhiteSpace(ProjectId) && !string.IsNullOrWhiteSpace(ProjectGoalId) && !string.IsNullOrWhiteSpace(GoalTaskId);
 }
 
+/// <summary>A project as the Director names it.</summary>
+public sealed class DirectorProject
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? Path { get; set; }
+}
+
 public enum GoalWorkerReportStatus
 {
     Recorded,
@@ -63,6 +71,131 @@ public sealed partial class GoalTrackingService
             ProjectGoalId = rows[0]["ProjectGoalId"] as string,
             GoalTaskId = rows[0]["GoalTaskId"] as string
         };
+    }
+
+    /// <summary>Every project, by name, for the Director (GOALSUPDATE.md §25.2).</summary>
+    public List<DirectorProject> ListProjects()
+    {
+        AutomatonDebug.Log("GoalTrackingService.ListProjects: Entry");
+        var projects = _db.Query("SELECT Id, Name, Path FROM Projects ORDER BY Name COLLATE NOCASE ASC")
+            .Select(row => new DirectorProject
+            {
+                Id = row["Id"] as string ?? string.Empty,
+                Name = row["Name"] as string ?? string.Empty,
+                Path = row["Path"] as string
+            })
+            .Where(project => !string.IsNullOrWhiteSpace(project.Id))
+            .ToList();
+        AutomatonDebug.Log($"GoalTrackingService.ListProjects: Exit - {projects.Count} project(s)");
+        return projects;
+    }
+
+    /// <summary>
+    /// The project a person means: its id, its name ignoring case, or the one name containing
+    /// the words. Two partial matches are refused with both names rather than guessed.
+    /// </summary>
+    public DirectorProject ResolveProject(string reference)
+    {
+        if (string.IsNullOrWhiteSpace(reference))
+        {
+            throw new GoalRuleException("Name the project: its name or its id.");
+        }
+
+        var wanted = reference.Trim();
+        AutomatonDebug.Log($"GoalTrackingService.ResolveProject: Entry - reference='{wanted}'");
+        var projects = ListProjects();
+
+        var match = projects.FirstOrDefault(project => string.Equals(project.Id, wanted, StringComparison.OrdinalIgnoreCase))
+            ?? projects.FirstOrDefault(project => string.Equals(project.Name, wanted, StringComparison.OrdinalIgnoreCase));
+        if (match != null)
+        {
+            AutomatonDebug.Log($"GoalTrackingService.ResolveProject: Exit - '{wanted}' is {match.Name} ({match.Id})");
+            return match;
+        }
+
+        var partial = projects.Where(project => project.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (partial.Count == 1)
+        {
+            AutomatonDebug.Log($"GoalTrackingService.ResolveProject: Exit - '{wanted}' matched {partial[0].Name} ({partial[0].Id}) by part of its name");
+            return partial[0];
+        }
+
+        AutomatonDebug.LogWarning($"GoalTrackingService.ResolveProject: Exit - '{wanted}' matched {partial.Count} project(s)");
+        throw new GoalRuleException(partial.Count > 1
+            ? $"\"{wanted}\" could be {string.Join(" or ", partial.Select(project => project.Name))}. Say which."
+            : $"There is no project called \"{wanted}\". The projects are: {string.Join(", ", projects.Select(project => project.Name))}.");
+    }
+
+    /// <summary>
+    /// The project's goals that are not finished, in the order <see cref="ListGoals"/> gives,
+    /// which is the order list_project_goals numbers them in.
+    /// </summary>
+    public List<GoalHeader> ListOpenGoals(string projectId)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            throw new ArgumentException("projectId is required", nameof(projectId));
+        }
+
+        return ListGoals(GoalCaller.ForSystem(projectId))
+            .Where(header => header.Goal.Status != GoalStatus.Completed && header.Goal.Status != GoalStatus.Cancelled)
+            .ToList();
+    }
+
+    /// <summary>
+    /// The goal a person means, within one project: its number from list_project_goals, its id,
+    /// or the one open goal whose title or description contains the words.
+    /// </summary>
+    public TrackedGoal ResolveGoalReference(string projectId, string reference)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            throw new ArgumentException("projectId is required", nameof(projectId));
+        }
+
+        if (string.IsNullOrWhiteSpace(reference))
+        {
+            throw new GoalRuleException("Name the goal: its number from list_project_goals, its id, or words from its title.");
+        }
+
+        var wanted = reference.Trim().TrimStart('#');
+        AutomatonDebug.Log($"GoalTrackingService.ResolveGoalReference: Entry - project={projectId}, reference='{wanted}'");
+        var open = ListOpenGoals(projectId);
+
+        if (int.TryParse(wanted, out var number))
+        {
+            if (number < 1 || number > open.Count)
+            {
+                throw new GoalRuleException(open.Count == 0
+                    ? "That project has no open goals."
+                    : $"There is no goal {number}: that project has {open.Count} open goal(s), numbered 1 to {open.Count}.");
+            }
+
+            AutomatonDebug.Log($"GoalTrackingService.ResolveGoalReference: Exit - number {number} is {open[number - 1].Goal.Id}");
+            return open[number - 1].Goal;
+        }
+
+        var byId = _db.Query("SELECT Id FROM Goals WHERE Id = @Id COLLATE NOCASE AND ProjectId = @ProjectId", P("@Id", wanted), P("@ProjectId", projectId));
+        if (byId.Count > 0)
+        {
+            AutomatonDebug.Log($"GoalTrackingService.ResolveGoalReference: Exit - '{wanted}' is a goal id");
+            return GetGoal(GoalCaller.ForSystem(projectId), byId[0]["Id"] as string ?? wanted);
+        }
+
+        var byWords = open
+            .Where(header => header.Goal.Title.Contains(wanted, StringComparison.OrdinalIgnoreCase) ||
+                             header.Goal.Description.Contains(wanted, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (byWords.Count == 1)
+        {
+            AutomatonDebug.Log($"GoalTrackingService.ResolveGoalReference: Exit - '{wanted}' matched {byWords[0].Goal.Id} by its words");
+            return byWords[0].Goal;
+        }
+
+        AutomatonDebug.LogWarning($"GoalTrackingService.ResolveGoalReference: Exit - '{wanted}' matched {byWords.Count} open goal(s)");
+        throw new GoalRuleException(byWords.Count > 1
+            ? $"\"{wanted}\" matches {byWords.Count} goals. Use its number from list_project_goals."
+            : $"No open goal in that project matches \"{wanted}\". Use list_project_goals to see them.");
     }
 
     /// <summary>

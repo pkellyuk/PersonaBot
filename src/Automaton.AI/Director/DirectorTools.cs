@@ -111,6 +111,63 @@ public abstract class DirectorToolBase : ITool
         return null;
     }
 
+    protected static bool? GetBool(JsonElement args, string name)
+    {
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            // Models routinely send booleans as strings.
+            JsonValueKind.String when bool.TryParse(value.GetString(), out var parsed) => parsed,
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// Starts a goal that has just been queued, when a worker slot is free (GOALSUPDATE.md
+    /// §25.2). Queuing and starting were two tool calls, and a small Director model reliably
+    /// made the first and forgot the second. Returns the sentence to add to the tool's result.
+    /// </summary>
+    protected static async Task<string> StartIfFreeAsync(VoiceDirectorService? director, DirectorGoal goal, bool startNow)
+    {
+        if (goal == null)
+        {
+            throw new ArgumentNullException(nameof(goal));
+        }
+
+        if (goal.Status != DirectorGoalStatus.Queued)
+        {
+            return string.Empty;
+        }
+
+        if (director == null || !startNow)
+        {
+            AutomatonDebug.Log($"[DirectorTool] StartIfFreeAsync: {goal.Id} left queued (director={(director == null ? "none" : "present")}, startNow={startNow})");
+            return " It is queued, not started: use start_goal to start it.";
+        }
+
+        if (!director.HasFreeSlot)
+        {
+            AutomatonDebug.Log($"[DirectorTool] StartIfFreeAsync: {goal.Id} waits - all {director.MaxConcurrentWorkers} slot(s) busy");
+            return $" All {director.MaxConcurrentWorkers} worker slot(s) are busy, so it starts as soon as one is free.";
+        }
+
+        var started = await director.StartGoalAsync(goal.Id).ConfigureAwait(false);
+        if (started != null)
+        {
+            AutomatonDebug.Log($"[DirectorTool] StartIfFreeAsync: started {goal.Id}");
+            return $" A worker has started on it; {director.RunningCount} worker(s) now running.";
+        }
+
+        AutomatonDebug.LogWarning($"[DirectorTool] StartIfFreeAsync: {goal.Id} could not start and stays queued");
+        return " It could not start just now and stays queued; worker_status says why.";
+    }
+
     /// <summary>
     /// Renders a goal as one line the model can read back aloud without further work.
     /// </summary>
@@ -163,24 +220,27 @@ public sealed class QueueGoalTool : DirectorToolBase
     private readonly Func<DirectorConversationScope?> _scope;
 
     private readonly Func<GoalTrackingService> _goalTracking;
+    private readonly VoiceDirectorService? _director;
 
     public QueueGoalTool(
         DirectorGoalService goals,
         Func<string> defaultWorkingDirectory,
         Func<DirectorConversationScope?>? scope = null,
-        Func<GoalTrackingService>? goalTracking = null)
+        Func<GoalTrackingService>? goalTracking = null,
+        VoiceDirectorService? director = null)
     {
         _goals = goals ?? throw new ArgumentNullException(nameof(goals));
         _defaultWorkingDirectory = defaultWorkingDirectory ?? throw new ArgumentNullException(nameof(defaultWorkingDirectory));
         _scope = scope ?? (() => null);
         _goalTracking = goalTracking ?? (() => new GoalTrackingService());
+        _director = director;
     }
 
     public override string Id => "queue_goal";
 
     public override string Description =>
-        "Add a goal to the work queue. Use this whenever the human asks for something to be done. " +
-        "Does not start it - use start_goal for that.";
+        "Give a worker a goal. Use this whenever the human asks for something to be done. " +
+        "Starts it straight away when a worker is free; otherwise it waits and starts when one is.";
 
     public override JsonSchema Parameters => new()
     {
@@ -190,20 +250,22 @@ public sealed class QueueGoalTool : DirectorToolBase
             ["title"] = new() { Type = "string", Description = "Short name for the goal, in the human's own words." },
             ["detail"] = new() { Type = "string", Description = "Any further instruction the human gave. Optional." },
             ["workingDirectory"] = new() { Type = "string", Description = "Directory the worker should run in. Optional; defaults to the current workspace." },
-            ["projectId"] = new() { Type = "string", Description = "Only with projectGoalId: the project that goal belongs to." },
-            ["projectGoalId"] = new() { Type = "string", Description = "Optional. Queue one task of this tracked project goal, so the worker's result is recorded against it. Needs projectId." },
-            ["task"] = new() { Type = "string", Description = "Only with projectGoalId: the task to work on, e.g. T3. Omit for the goal's next runnable task." }
+            ["projectId"] = new() { Type = "string", Description = "Only with projectGoalId: the project's name or id." },
+            ["projectGoalId"] = new() { Type = "string", Description = "Optional. Work on one task of a tracked project goal, so the result is recorded against it: the goal's number from list_project_goals, its id, or words from its title. Needs projectId." },
+            ["task"] = new() { Type = "string", Description = "Only with projectGoalId: the task to work on, e.g. T3. Omit for the goal's next runnable task." },
+            ["startNow"] = new() { Type = "boolean", Description = "Optional, default true. False only to line up several goals before starting them with start_goal." }
         },
         Required = new List<string> { "title" }
     };
 
     protected override async Task<string> RunAsync(JsonElement args, ToolContext context)
     {
+        var startNow = GetBool(args, "startNow") ?? true;
         var projectGoalId = GetString(args, "projectGoalId");
         if (!string.IsNullOrWhiteSpace(projectGoalId))
         {
             return await QueueProjectGoalTool.QueueTaskAsync(_goals, _goalTracking, _scope(), _defaultWorkingDirectory(),
-                GetString(args, "projectId"), projectGoalId!, GetString(args, "task"), chain: false, GetString(args, "detail")).ConfigureAwait(false);
+                GetString(args, "projectId"), projectGoalId!, GetString(args, "task"), chain: false, GetString(args, "detail"), _director, startNow).ConfigureAwait(false);
         }
 
         var title = GetString(args, "title");
@@ -233,11 +295,14 @@ public sealed class QueueGoalTool : DirectorToolBase
 
         if (!result.Created)
         {
-            return $"Not queued again: [{goal.Id}] \"{goal.Title}\" is already {goal.Status}. Use that existing goal.";
+            // An equivalent goal that is still only queued is started, not left waiting.
+            return $"Not queued again: [{goal.Id}] \"{goal.Title}\" is already {goal.Status}. Use that existing goal." +
+                   await StartIfFreeAsync(_director, goal, startNow).ConfigureAwait(false);
         }
 
+        var started = await StartIfFreeAsync(_director, goal, startNow).ConfigureAwait(false);
         var queuedCount = await _goals.CountAsync(DirectorGoalStatus.Queued).ConfigureAwait(false);
-        return $"Queued [{goal.Id}] \"{goal.Title}\". {queuedCount} goal(s) now waiting.";
+        return $"Queued [{goal.Id}] \"{goal.Title}\".{started} {queuedCount} goal(s) waiting.";
     }
 }
 
@@ -252,32 +317,36 @@ public sealed class QueueProjectGoalTool : DirectorToolBase
     private readonly Func<string> _defaultWorkingDirectory;
     private readonly Func<DirectorConversationScope?> _scope;
     private readonly Func<GoalTrackingService> _goalTracking;
+    private readonly VoiceDirectorService? _director;
 
     public QueueProjectGoalTool(
         DirectorGoalService goals,
         Func<string> defaultWorkingDirectory,
         Func<DirectorConversationScope?>? scope = null,
-        Func<GoalTrackingService>? goalTracking = null)
+        Func<GoalTrackingService>? goalTracking = null,
+        VoiceDirectorService? director = null)
     {
         _goals = goals ?? throw new ArgumentNullException(nameof(goals));
         _defaultWorkingDirectory = defaultWorkingDirectory ?? throw new ArgumentNullException(nameof(defaultWorkingDirectory));
         _scope = scope ?? (() => null);
         _goalTracking = goalTracking ?? (() => new GoalTrackingService());
+        _director = director;
     }
 
     public override string Id => "queue_project_goal";
 
     public override string Description =>
-        "Put workers on a tracked project goal. Queues its next runnable task, and each time a task is finished queues the one after, " +
-        "until the plan is done or a task blocks. Does not start anything - use start_goal for that.";
+        "Put workers on a tracked project goal. Starts its next runnable task when a worker is free, and each time a task is finished " +
+        "starts the one after, until the plan is done or a task blocks. Find the goal with list_project_goals first.";
 
     public override JsonSchema Parameters => new()
     {
         Type = "object",
         Properties = new Dictionary<string, JsonSchemaProperty>
         {
-            ["projectId"] = new() { Type = "string", Description = "The project the goal belongs to." },
-            ["projectGoalId"] = new() { Type = "string", Description = "The tracked project goal to work through." }
+            ["projectId"] = new() { Type = "string", Description = "The project's name or id, e.g. VRX." },
+            ["projectGoalId"] = new() { Type = "string", Description = "The goal: its number from list_project_goals, its id, or words from its title." },
+            ["startNow"] = new() { Type = "boolean", Description = "Optional, default true. False only to line up work before starting it with start_goal." }
         },
         Required = new List<string> { "projectId", "projectGoalId" }
     };
@@ -285,12 +354,14 @@ public sealed class QueueProjectGoalTool : DirectorToolBase
     protected override Task<string> RunAsync(JsonElement args, ToolContext context)
     {
         return QueueTaskAsync(_goals, _goalTracking, _scope(), _defaultWorkingDirectory(),
-            GetString(args, "projectId"), GetString(args, "projectGoalId") ?? string.Empty, null, chain: true, null);
+            GetString(args, "projectId"), GetString(args, "projectGoalId") ?? string.Empty, null, chain: true, null,
+            _director, GetBool(args, "startNow") ?? true);
     }
 
     /// <summary>
     /// The Director is not confined to a project, so it names one, and the goal is validated
-    /// against it: a goal id from another project is "not found", here as everywhere.
+    /// against it: a goal id from another project is "not found", here as everywhere. Both
+    /// may be given as a person would say them (GOALSUPDATE.md §25.2).
     /// </summary>
     internal static async Task<string> QueueTaskAsync(
         DirectorGoalService goals,
@@ -301,22 +372,32 @@ public sealed class QueueProjectGoalTool : DirectorToolBase
         string projectGoalId,
         string? taskRef,
         bool chain,
-        string? extraDetail)
+        string? extraDetail,
+        VoiceDirectorService? director = null,
+        bool startNow = true)
     {
-        var project = string.IsNullOrWhiteSpace(projectId) ? scope?.ProjectId : projectId;
-        if (string.IsNullOrWhiteSpace(project))
+        var projectReference = string.IsNullOrWhiteSpace(projectId) ? scope?.ProjectId : projectId;
+        if (string.IsNullOrWhiteSpace(projectReference))
         {
-            return "Error: projectId is required to queue a project goal.";
+            return "Error: name the project (its name or id) to work on one of its goals. list_project_goals lists them.";
         }
 
         if (string.IsNullOrWhiteSpace(projectGoalId))
         {
-            return "Error: projectGoalId is required.";
+            return "Error: name the goal - its number from list_project_goals, its id, or words from its title.";
         }
 
+        var project = projectReference!;
         try
         {
-            var (goal, task) = await Task.Run(() => goalTracking().ResolveTaskForQueue(project!, projectGoalId.Trim(), taskRef)).ConfigureAwait(false);
+            var service = goalTracking();
+            var (goal, task) = await Task.Run(() =>
+            {
+                var resolvedProject = service.ResolveProject(projectReference!);
+                project = resolvedProject.Name;
+                var resolvedGoal = service.ResolveGoalReference(resolvedProject.Id, projectGoalId);
+                return service.ResolveTaskForQueue(resolvedProject.Id, resolvedGoal.Id, taskRef);
+            }).ConfigureAwait(false);
             var directorGoal = VoiceDirectorService.ForTask(goal, task, scope?.WorkingDirectory ?? defaultWorkingDirectory, chain);
             directorGoal.OriginatingThreadId = scope?.ThreadId;
             directorGoal.OriginatingSessionKey = scope?.SessionKey;
@@ -328,13 +409,15 @@ public sealed class QueueProjectGoalTool : DirectorToolBase
             var result = await goals.QueueUniqueActiveAsync(directorGoal).ConfigureAwait(false);
             if (!result.Created)
             {
-                return $"Not queued again: [{result.Goal.Id}] \"{result.Goal.Title}\" is already {result.Goal.Status}. Use that existing goal.";
+                return $"Not queued again: [{result.Goal.Id}] \"{result.Goal.Title}\" is already {result.Goal.Status}. Use that existing goal." +
+                       await StartIfFreeAsync(director, result.Goal, startNow).ConfigureAwait(false);
             }
 
+            var started = await StartIfFreeAsync(director, result.Goal, startNow).ConfigureAwait(false);
             var waiting = await goals.CountAsync(DirectorGoalStatus.Queued).ConfigureAwait(false);
             return $"Queued [{result.Goal.Id}] \"{result.Goal.Title}\" - task {task.ShortId} of \"{goal.Title}\"" +
                    (chain ? ", and the tasks after it as each is finished" : string.Empty) +
-                   $". {waiting} goal(s) now waiting.";
+                   $".{started} {waiting} goal(s) waiting.";
         }
         catch (GoalNotFoundException)
         {
@@ -401,6 +484,123 @@ public sealed class ListGoalsTool : DirectorToolBase
         }
 
         return string.Join("\n", goals.Select(Describe));
+    }
+}
+
+/// <summary>
+/// The projects and their tracked goals - the work the human has planned, as opposed to the
+/// Director's own queue (GOALSUPDATE.md §25.2). Without it the Director could not see a
+/// project the human named, nor learn the goal queue_project_goal needs.
+/// </summary>
+public sealed class ListProjectGoalsTool : DirectorToolBase
+{
+    private readonly Func<GoalTrackingService> _goalTracking;
+
+    public ListProjectGoalsTool(Func<GoalTrackingService>? goalTracking = null)
+    {
+        _goalTracking = goalTracking ?? (() => new GoalTrackingService());
+    }
+
+    public override string Id => "list_project_goals";
+
+    public override string Description =>
+        "List the human's projects and their tracked goals. With no project, lists every project and how many open goals it has. " +
+        "With a project, lists its open goals, numbered, with progress and the next task. Use this whenever the human mentions a project or a goal.";
+
+    public override JsonSchema Parameters => new()
+    {
+        Type = "object",
+        Properties = new Dictionary<string, JsonSchemaProperty>
+        {
+            ["project"] = new() { Type = "string", Description = "Optional. The project's name or id, e.g. VRX." },
+            ["includeFinished"] = new() { Type = "boolean", Description = "Optional. Also list completed and cancelled goals." }
+        }
+    };
+
+    protected override async Task<string> RunAsync(JsonElement args, ToolContext context)
+    {
+        var projectReference = GetString(args, "project");
+        var includeFinished = GetBool(args, "includeFinished") ?? false;
+        var service = _goalTracking();
+
+        try
+        {
+            return await Task.Run(() => string.IsNullOrWhiteSpace(projectReference)
+                ? DescribeProjects(service)
+                : DescribeProject(service, projectReference!, includeFinished)).ConfigureAwait(false);
+        }
+        catch (GoalRuleException ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    private static string DescribeProjects(GoalTrackingService service)
+    {
+        var projects = service.ListProjects();
+        if (projects.Count == 0)
+        {
+            return "There are no projects.";
+        }
+
+        var lines = projects.Select(project =>
+        {
+            var open = service.ListOpenGoals(project.Id);
+            var active = open.Count(header => header.Goal.IsActive);
+            return open.Count == 0
+                ? $"{project.Name}: no open goals"
+                : $"{project.Name}: {open.Count} open goal(s), {active} active";
+        });
+
+        return string.Join("\n", lines) + "\nName a project to see its goals.";
+    }
+
+    private static string DescribeProject(GoalTrackingService service, string reference, bool includeFinished)
+    {
+        var project = service.ResolveProject(reference);
+        var open = service.ListOpenGoals(project.Id);
+        var lines = new List<string> { $"Project {project.Name}:" };
+
+        if (open.Count == 0)
+        {
+            lines.Add("No open goals.");
+        }
+
+        for (var i = 0; i < open.Count; i++)
+        {
+            var goal = open[i].Goal;
+            var progress = open[i].Progress;
+            var next = progress.NextRunnable != null
+                ? $" Next: {progress.NextRunnable.ShortId} {Shorten(progress.NextRunnable.Description, 90)}."
+                : progress.WhyNothingRunnable != null ? $" Nothing can start: {progress.WhyNothingRunnable}." : string.Empty;
+            var workable = goal.IsActive ? string.Empty : " Not active, so no worker can take it until it is.";
+            lines.Add($"{i + 1}. {Shorten(TitleOf(goal), 110)} - {goal.Status}, {progress.Describe()}.{next}{workable} [id {goal.Id}]");
+        }
+
+        if (includeFinished)
+        {
+            foreach (var header in service.ListGoals(GoalCaller.ForSystem(project.Id))
+                         .Where(header => header.Goal.Status is GoalStatus.Completed or GoalStatus.Cancelled))
+            {
+                lines.Add($"- {Shorten(TitleOf(header.Goal), 110)} - {header.Goal.Status}.");
+            }
+        }
+
+        if (open.Count > 0)
+        {
+            lines.Add($"To put workers on one: queue_project_goal with projectId \"{project.Name}\" and the goal's number.");
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    private static string TitleOf(Automaton.Core.Models.Goals.TrackedGoal goal) =>
+        string.IsNullOrWhiteSpace(goal.Title) ? goal.Description : goal.Title;
+
+    private static string Shorten(string? text, int max)
+    {
+        var flat = (text ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return flat.Length <= max ? flat : flat[..(max - 1)] + "…";
     }
 }
 

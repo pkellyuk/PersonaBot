@@ -96,6 +96,52 @@ public partial class MainWindowViewModel
         AutomatonDebug.Log($"MainWindowViewModel.ShowCalendarTaskAsync: Exit - taskId={taskId}");
     }
 
+    /// <summary>How long a first click on Delete waits for the second before it resets.</summary>
+    private static readonly TimeSpan CalendarDeleteConfirmWindow = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Deletes a scheduled task from its chat card, on the second click: the first turns the
+    /// button into "Really delete?" for a few seconds, because a delete cannot be undone.
+    /// </summary>
+    [RelayCommand]
+    private async Task DeleteChatCalendarTaskAsync(CalendarTaskItemViewModel? item)
+    {
+        if (item == null)
+        {
+            return;
+        }
+
+        var taskId = item.Task.Id;
+        if (!item.IsConfirmingDelete)
+        {
+            item.IsConfirmingDelete = true;
+            AutomatonDebug.Log($"MainWindowViewModel.DeleteChatCalendarTaskAsync: waiting for confirmation - taskId={taskId}");
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (item.IsConfirmingDelete)
+                {
+                    item.IsConfirmingDelete = false;
+                    AutomatonDebug.Log($"MainWindowViewModel.DeleteChatCalendarTaskAsync: confirmation lapsed - taskId={taskId}");
+                }
+            }, CalendarDeleteConfirmWindow);
+            return;
+        }
+
+        item.IsConfirmingDelete = false;
+        AutomatonDebug.Log($"MainWindowViewModel.DeleteChatCalendarTaskAsync: Entry - deleting taskId={taskId}, title={item.Task.Title}, busy={item.IsBusy}");
+        try
+        {
+            // The card list refreshes itself from the calendar's Changed event.
+            await new CalendarService().DeleteTaskAsync(taskId);
+            AutomatonDebug.Log($"MainWindowViewModel.DeleteChatCalendarTaskAsync: Exit - deleted {taskId}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MainWindowViewModel.DeleteChatCalendarTaskAsync: could not delete {taskId}: {ex.Message}");
+            AddErrorMessage($"Could not delete the scheduled task: {ex.Message}");
+        }
+    }
+
     [RelayCommand]
     private async Task PauseChatCalendarTaskAsync(string taskId)
     {

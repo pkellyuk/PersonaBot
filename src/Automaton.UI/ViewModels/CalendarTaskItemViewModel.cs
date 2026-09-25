@@ -22,6 +22,16 @@ public partial class CalendarTaskItemViewModel : ObservableObject
     [ObservableProperty] private string _executionStatus = string.Empty;
     [ObservableProperty] private string _threadLabel = "Choose a chat";
 
+    /// <summary>Set by the first click on Delete; the second click deletes. Deleting cannot be undone.</summary>
+    [ObservableProperty] private bool _isConfirmingDelete;
+
+    public string DeleteButtonText => IsConfirmingDelete ? "Really delete?" : "Delete";
+
+    partial void OnIsConfirmingDeleteChanged(bool value)
+    {
+        OnPropertyChanged(nameof(DeleteButtonText));
+    }
+
     public CalendarTaskItemViewModel(CalendarTask task)
     {
         _task = task ?? throw new ArgumentNullException(nameof(task));

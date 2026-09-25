@@ -342,7 +342,9 @@
                                         <WrapPanel>
                                             <Button Content="Open in Calendar" Command="{Binding #ChatRoot.DataContext.OpenChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}" Margin="0,0,6,0"/>
                                             <Button Content="Edit" Command="{Binding #ChatRoot.DataContext.EditChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}" Margin="0,0,6,0"/>
-                                            <Button Content="Pause / resume" Command="{Binding #ChatRoot.DataContext.PauseChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}"/>
+                                            <Button Content="Pause / resume" Command="{Binding #ChatRoot.DataContext.PauseChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}" Margin="0,0,6,0"/>
+                                            <Button Content="{Binding DeleteButtonText}" Command="{Binding #ChatRoot.DataContext.DeleteChatCalendarTaskCommand}" CommandParameter="{Binding}"
+                                                    ToolTip.Tip="Delete this scheduled task and its run history. Click twice: it cannot be undone."/>
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>

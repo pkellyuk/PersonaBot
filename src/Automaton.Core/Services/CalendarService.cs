@@ -182,13 +182,20 @@ public partial class CalendarService
 
     public Task DeleteTaskAsync(string taskId)
     {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            throw new ArgumentException("taskId is required", nameof(taskId));
+        }
+
         return Task.Run(() =>
         {
+            AutomatonDebug.Log($"CalendarService.DeleteTaskAsync: Entry - taskId={taskId}");
             var db = Database;
             // Occurrences cascade-delete via FK
             db.Execute("DELETE FROM CalendarTasks WHERE Id = @Id",
                 new SqliteParameter("@Id", taskId));
             RaiseChanged();
+            AutomatonDebug.Log($"CalendarService.DeleteTaskAsync: Exit - taskId={taskId}");
         });
     }
 

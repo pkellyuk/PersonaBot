@@ -106,6 +106,15 @@ public class CalendarTask
     public bool IsWatch { get; set; }
 
     /// <summary>
+    /// Scheduled runs of this task may use tools without asking, as a chat in FULL permission
+    /// mode does. A run is unattended, so in an ASK-mode chat any tool that needs permission
+    /// stops it as Needs input. Only a person sets this, from the task editor: the
+    /// calendar_control tool has no parameter for it, so a model cannot grant itself tools.
+    /// </summary>
+    [JsonPropertyName("runWithoutAsking")]
+    public bool RunWithoutAsking { get; set; }
+
+    /// <summary>
     /// The originating chat conversation (stateId) this watch was created from.
     /// Used by the executing AI to pull deeper context via get_conversation/remember.
     /// </summary>

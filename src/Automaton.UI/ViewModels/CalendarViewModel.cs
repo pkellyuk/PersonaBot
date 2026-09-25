@@ -79,6 +79,7 @@ public partial class CalendarViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _editorRecurrence = "Daily";
     [ObservableProperty] private int _editorInterval = 1;
     [ObservableProperty] private bool _editorWeekdays;
+    [ObservableProperty] private bool _editorRunWithoutAsking;
     [ObservableProperty] private string _editorEndMode = EndNever;
     [ObservableProperty] private int _editorEndCount = 10;
     [ObservableProperty] private DateTimeOffset? _editorEndDate;
@@ -826,6 +827,7 @@ public partial class CalendarViewModel : ViewModelBase, IDisposable
         EditorInterval = task.IsWatch ? task.IntervalMinutes ?? 60 : task.RecurrenceInterval;
         EditorTimeZone = task.Schedule.TimeZoneId;
         EditorWeekdays = task.Schedule.WeekdaysOnly;
+        EditorRunWithoutAsking = task.RunWithoutAsking;
         EditorEndMode = task.EndAfter.HasValue ? EndAfterRuns : task.EndDate.HasValue ? EndOnDate : EndNever;
         EditorEndCount = task.EndAfter ?? 10;
         EditorEndDate = task.EndDate.HasValue ? new DateTimeOffset(task.EndDate.Value) : null;
@@ -869,6 +871,7 @@ public partial class CalendarViewModel : ViewModelBase, IDisposable
         task.Schedule.TargetSessionId = EditorThread?.StateId;
         task.Schedule.TimeZoneId = EditorTimeZone;
         task.Schedule.WeekdaysOnly = CanUseWeekdays && EditorWeekdays;
+        task.RunWithoutAsking = EditorRunWithoutAsking;
         task.Schedule.NotificationPolicy = EditorNotify switch
         {
             NotifyAll => "all",

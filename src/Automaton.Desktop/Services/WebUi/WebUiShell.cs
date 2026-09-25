@@ -3241,6 +3241,13 @@ window.__AUTOMATON_WEBUI__ = true;
     intervalBlock.appendChild(weekdaysWrap);
     form.appendChild(intervalBlock);
 
+    // Nobody is there to click Allow during a scheduled run, so this is asked here, up front.
+    var unattendedWrap = el("label", "check");
+    var unattended = el("input"); unattended.type = "checkbox"; unattended.checked = !!(item && item.runWithoutAsking);
+    unattendedWrap.appendChild(unattended); unattendedWrap.appendChild(document.createTextNode("Let scheduled runs use tools without asking"));
+    form.appendChild(unattendedWrap);
+    form.appendChild(el("div", "hint", "Without this, a run that needs a tool's permission stops and waits for you."));
+
     var endMode = field("End schedule", select([["never", "Never"], ["count", "After runs"], ["date", "On date"]], item ? item.endMode || "never" : "never"));
     var endCount = el("input"); endCount.type = "number"; endCount.min = "1"; endCount.value = item && item.endCount ? item.endCount : 10; form.appendChild(endCount);
     var endDate = el("input"); endDate.type = "date"; endDate.value = item && item.endDate ? item.endDate : ""; form.appendChild(endDate);
@@ -3274,6 +3281,7 @@ window.__AUTOMATON_WEBUI__ = true;
         recurrence: k === "repeating" ? unit.value : null,
         interval: parseInt(interval.value, 10) || 1,
         weekdaysOnly: weekdays.checked,
+        runWithoutAsking: unattended.checked,
         endMode: endMode.value, endCount: parseInt(endCount.value, 10) || 1, endDate: endDate.value || null,
         stopCondition: stop.value, notify: notify.value, notifyCriteria: criteria.value, missed: missed.value,
         baseline: baseline.value

@@ -479,7 +479,20 @@ public sealed class CalendarSchedulerService
 
                     TaskStatusChanged?.Invoke(task.Id, StreamEventDescriber.Describe(streamEvent));
                 },
-                askPermission: _ => throw new CalendarNeedsInputException("This run needs permission. Open its chat to continue."),
+                // Nobody is watching a scheduled run. A task the human allowed to run without
+                // asking is granted what it asks for, as a FULL-mode chat would be; otherwise the
+                // run stops as Needs input. A question is never answered for them either way.
+                askPermission: request =>
+                {
+                    if (task.RunWithoutAsking)
+                    {
+                        AutomatonDebug.Log($"CalendarSchedulerService.ExecuteAsync: task {task.Id} run {run.Id} allowed '{request?.Permission}' without asking");
+                        return Task.CompletedTask;
+                    }
+
+                    AutomatonDebug.LogWarning($"CalendarSchedulerService.ExecuteAsync: task {task.Id} run {run.Id} needs permission for '{request?.Permission}'; stopping for the human");
+                    throw new CalendarNeedsInputException("This run needs permission. Open its chat to continue, or let the task run without asking.");
+                },
                 askQuestion: _ => throw new CalendarNeedsInputException("The assistant needs your input. Open its chat to continue."),
                 calendarTaskId: task.Id,
                 cancellationToken: token).ConfigureAwait(false);

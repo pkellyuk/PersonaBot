@@ -66,6 +66,10 @@ public sealed class CalendarTaskDraft
     [JsonPropertyName("weekdaysOnly")]
     public bool? WeekdaysOnly { get; set; }
 
+    /// <summary>Scheduled runs may use tools without asking. Null leaves it as it was.</summary>
+    [JsonPropertyName("runWithoutAsking")]
+    public bool? RunWithoutAsking { get; set; }
+
     /// <summary>never, count or date.</summary>
     [JsonPropertyName("endMode")]
     public string? EndMode { get; set; }
@@ -186,6 +190,11 @@ public sealed class CalendarTaskDraft
 
         var canUseWeekdays = isRepeating && task.Recurrence == RecurrenceType.Daily;
         task.Schedule.WeekdaysOnly = canUseWeekdays && (WeekdaysOnly ?? task.Schedule.WeekdaysOnly);
+
+        if (RunWithoutAsking.HasValue)
+        {
+            task.RunWithoutAsking = RunWithoutAsking.Value;
+        }
 
         if (Notify != null)
         {

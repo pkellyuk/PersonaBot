@@ -66,7 +66,7 @@ public partial class CalendarService
                 Tags=@Tags, SourceSessionId=@SourceSessionId, IsWatch=@IsWatch, Objective=@Objective,
                 IntervalMinutes=@IntervalMinutes, NotifyCriteria=@NotifyCriteria, StopCondition=@StopCondition,
                 LastObservation=@LastObservation, ScheduleJson=@ScheduleJson, NextRunAt=@NextRunAt,
-                UpdatedAt=@UpdatedAt WHERE Id=@Id",
+                RunWithoutAsking=@RunWithoutAsking, UpdatedAt=@UpdatedAt WHERE Id=@Id",
                 P("Id", task.Id),
                 P("Title", task.Title),
                 P("Description", task.Description),
@@ -87,6 +87,7 @@ public partial class CalendarService
                 P("LastObservation", task.LastObservation),
                 P("ScheduleJson", JsonSerializer.Serialize(task.Schedule)),
                 P("NextRunAt", task.NextRunAt?.ToString("O")),
+                P("RunWithoutAsking", task.RunWithoutAsking ? 1 : 0),
                 P("UpdatedAt", DateTime.UtcNow.ToString("O")));
             RaiseChanged();
             AutomatonDebug.Log($"CalendarService.SaveDefinitionAsync: Exit - id={task.Id}");

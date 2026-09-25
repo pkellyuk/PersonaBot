@@ -142,6 +142,8 @@
        <NumericUpDown Value="{Binding EditorEndCount}" Minimum="1" Maximum="100000" FormatString="0" IsVisible="{Binding EndByCount}" AutomationProperties.Name="Number of runs"/>
        <DatePicker SelectedDate="{Binding EditorEndDate}" IsVisible="{Binding EndByDate}" AutomationProperties.Name="End date"/>
        <TextBox Text="{Binding EditorStopCondition}" PlaceholderText="Or stop when… (optional condition)" TextWrapping="Wrap" AutomationProperties.Name="Stop condition"/>
+       <CheckBox Content="Let scheduled runs use tools without asking" IsChecked="{Binding EditorRunWithoutAsking}" AutomationProperties.Name="Run without asking"
+                 ToolTip.Tip="Nobody is there to click Allow during a scheduled run. Without this, a run that needs a tool's permission stops and waits for you. With it, the run is allowed everything, as a chat in FULL permission mode is."/>
        <TextBlock Text="Notify me" Classes="label"/><ComboBox ItemsSource="{Binding Notifications}" SelectedItem="{Binding EditorNotify}" AutomationProperties.Name="Notification policy"/>
        <TextBox Text="{Binding EditorNotifyCriteria}" PlaceholderText="What changes should trigger an alert?" TextWrapping="Wrap" IsVisible="{Binding CustomNotifications}" AutomationProperties.Name="Notification criteria"/>
        <TextBlock Text="If a run is missed" Classes="label"/><ComboBox ItemsSource="{Binding MissedPolicies}" SelectedItem="{Binding EditorMissed}" AutomationProperties.Name="Missed run policy"/>

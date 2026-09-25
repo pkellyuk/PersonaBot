@@ -44,12 +44,12 @@ public partial class CalendarService
                     Recurrence, RecurrenceInterval, EndAfter, EndDate, Tags, Status, CreatedAt, UpdatedAt,
                     TaskSessionId, IsWatch, SourceSessionId, WatchSessionId, Objective, IntervalMinutes,
                     NotifyCriteria, StopCondition, LastObservation, NextRunAt, LastRunAt,
-                    RunCount, LastRunError, ScheduleJson)
+                    RunCount, LastRunError, ScheduleJson, RunWithoutAsking)
                 VALUES (@Id, @TaskType, @Title, @Description, @DueDate, @DueTime,
                     @Recurrence, @RecurrenceInterval, @EndAfter, @EndDate, @Tags, @Status, @CreatedAt, @UpdatedAt,
                     @TaskSessionId, @IsWatch, @SourceSessionId, @WatchSessionId, @Objective, @IntervalMinutes,
                     @NotifyCriteria, @StopCondition, @LastObservation, @NextRunAt, @LastRunAt,
-                    @RunCount, @LastRunError, @ScheduleJson)",
+                    @RunCount, @LastRunError, @ScheduleJson, @RunWithoutAsking)",
                 new SqliteParameter("@Id", task.Id),
                 new SqliteParameter("@TaskType", task.TaskType.ToString()),
                 new SqliteParameter("@Title", task.Title),
@@ -77,7 +77,8 @@ public partial class CalendarService
                 new SqliteParameter("@LastRunAt", (object?)task.LastRunAt?.ToString("O") ?? DBNull.Value),
                 new SqliteParameter("@RunCount", task.RunCount),
                 new SqliteParameter("@LastRunError", (object?)task.LastRunError ?? DBNull.Value),
-                new SqliteParameter("@ScheduleJson", JsonSerializer.Serialize(task.Schedule))
+                new SqliteParameter("@ScheduleJson", JsonSerializer.Serialize(task.Schedule)),
+                new SqliteParameter("@RunWithoutAsking", task.RunWithoutAsking ? 1 : 0)
             );
 
             RaiseChanged();
@@ -538,6 +539,7 @@ public partial class CalendarService
             CreatedAt = ParseTimestamp(row["CreatedAt"] as string) ?? DateTime.UtcNow,
             UpdatedAt = ParseTimestamp(row["UpdatedAt"] as string) ?? DateTime.UtcNow,
             IsWatch = row.TryGetValue("IsWatch", out var iw) && iw is long iwl && iwl != 0,
+            RunWithoutAsking = row.TryGetValue("RunWithoutAsking", out var rwa) && rwa is long rwal && rwal != 0,
             SourceSessionId = row.TryGetValue("SourceSessionId", out var ssi) ? ssi as string : null,
             TaskSessionId = row.TryGetValue("TaskSessionId", out var tsi) ? tsi as string : null,
             WatchSessionId = row.TryGetValue("WatchSessionId", out var wsi) ? wsi as string : null,
@@ -634,6 +636,7 @@ public partial class CalendarService
             Tags = template.Tags,
             Schedule = template.Schedule,
             IsWatch = template.IsWatch,
+            RunWithoutAsking = template.RunWithoutAsking,
             NextRunAt = template.NextRunAt,
             LastRunError = template.LastRunError,
             TaskSessionId = template.TaskSessionId,

@@ -591,6 +591,7 @@ public sealed class ConfigDatabase : IDisposable
         var columnsToAdd = new (string Name, string Definition)[]
         {
             ("IsWatch", "INTEGER NOT NULL DEFAULT 0"),
+            ("RunWithoutAsking", "INTEGER NOT NULL DEFAULT 0"),
             ("SourceSessionId", "TEXT"),
             ("WatchSessionId", "TEXT"),
             ("Objective", "TEXT"),

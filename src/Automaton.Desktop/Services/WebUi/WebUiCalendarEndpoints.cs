@@ -505,6 +505,7 @@ public static class WebUiCalendarEndpoints
             recurrence = task.Recurrence?.ToString(),
             interval = task.IsWatch ? task.IntervalMinutes ?? 60 : task.RecurrenceInterval,
             weekdaysOnly = task.Schedule.WeekdaysOnly,
+            runWithoutAsking = task.RunWithoutAsking,
             endMode = task.EndAfter.HasValue ? CalendarTaskDraft.EndAfterRuns : task.EndDate.HasValue ? CalendarTaskDraft.EndOnDate : CalendarTaskDraft.EndNever,
             endCount = task.EndAfter,
             endDate = task.EndDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),

@@ -37,24 +37,60 @@ public sealed class SpeechOutput : IDisposable
     /// <summary>Whether this reply still has anything to say or play.</summary>
     public bool IsSpeaking => _audio.IsPlaying || !_worker.IsCompleted;
 
-    /// <summary>Starts a new reply; anything left of the previous one is dropped.</summary>
-    public void BeginReply()
+    /// <summary>
+    /// Starts a new reply. By default anything left of the previous one is dropped. With
+    /// <paramref name="afterCurrent"/> the previous reply's text is ended instead and the new one
+    /// is spoken once it has played out - for speech nobody asked for (the Director's news, a
+    /// chat summary) arriving while Automaton is still talking. An <see cref="Interrupt"/>
+    /// silences both.
+    /// </summary>
+    public void BeginReply(bool afterCurrent = false)
     {
         lock (_gate)
         {
-            _replyCts?.Cancel();
-            _replyCts = new CancellationTokenSource();
+            var previous = _worker;
+            var chain = afterCurrent && _replyCts != null && !_replyCts.IsCancellationRequested && !previous.IsCompleted;
+            if (chain)
+            {
+                // End the previous reply's text so its worker can finish; keep its CTS, so an
+                // interruption stops the whole queue, and keep the tracker, so HeardBy covers both.
+                foreach (var piece in _chunker.Flush())
+                {
+                    _pieces?.Writer.TryWrite(piece);
+                }
+
+                _pieces?.Writer.TryComplete();
+            }
+            else
+            {
+                _replyCts?.Cancel();
+                _replyCts = new CancellationTokenSource();
+                _tracker.Clear();
+            }
+
             _chunker.Reset();
-            _tracker.Clear();
             _pieces = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
             _sinceFirstText = null;
             _firstAudioReported = false;
             var reader = _pieces.Reader;
-            var token = _replyCts.Token;
-            _worker = Task.Run(() => SpeakLoopAsync(reader, token), token);
-        }
+            var token = _replyCts!.Token;
+            _worker = chain
+                ? Task.Run(async () =>
+                {
+                    try
+                    {
+                        await previous.ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        // The previous reply logged its own failure; this one still speaks.
+                    }
 
-        AutomatonDebug.Log("[LIVEVOICE] SpeechOutput.BeginReply");
+                    await SpeakLoopAsync(reader, token).ConfigureAwait(false);
+                })
+                : Task.Run(() => SpeakLoopAsync(reader, token), token);
+            AutomatonDebug.Log($"[LIVEVOICE] SpeechOutput.BeginReply (after the current one={chain})");
+        }
     }
 
     /// <summary>More of the reply's text (a streamed delta).</summary>

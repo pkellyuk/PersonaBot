@@ -81,6 +81,13 @@ public class LiveVoiceConfig
     [JsonPropertyName("ttsSpeed")]
     public double TtsSpeed { get; set; } = 1.0;
 
+    /// <summary>
+    /// The Director's voice mode runs on live voice (LIVEVOICE.md §9 phase 7) rather than the
+    /// half-duplex Whisper loop. It falls back to that loop if the live servers cannot start.
+    /// </summary>
+    [JsonPropertyName("directorUsesLiveVoice")]
+    public bool DirectorUsesLiveVoice { get; set; } = true;
+
     public string ResolveTtsFolder() =>
         !string.IsNullOrWhiteSpace(TtsFolder)
             ? Environment.ExpandEnvironmentVariables(TtsFolder.Trim())

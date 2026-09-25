@@ -31,6 +31,10 @@ public partial class SettingsViewModel
     [ObservableProperty]
     private string _liveVoiceSttProvider = "nemotron";
 
+    /// <summary>The Director's voice mode runs on live voice (else the half-duplex Whisper loop).</summary>
+    [ObservableProperty]
+    private bool _liveVoiceForDirector = true;
+
     [ObservableProperty]
     private string _liveVoiceSttDevice = "auto";
 
@@ -94,6 +98,7 @@ public partial class SettingsViewModel
             LiveVoiceSttDevice = string.IsNullOrWhiteSpace(live.SttDevice) ? "auto" : live.SttDevice;
             LiveVoiceTtsVoice = string.IsNullOrWhiteSpace(live.TtsVoice) ? "af_heart" : live.TtsVoice;
             LiveVoiceTtsDevice = string.IsNullOrWhiteSpace(live.TtsDevice) ? "auto" : live.TtsDevice;
+            LiveVoiceForDirector = live.DirectorUsesLiveVoice;
         }
         finally
         {
@@ -107,6 +112,8 @@ public partial class SettingsViewModel
     partial void OnLiveVoiceAudioSetupChanged(string value) => SaveLiveVoice(live => live.AudioSetup = value, $"audio setup {value}");
 
     partial void OnLiveVoiceEchoCancellationChanged(string value) => SaveLiveVoice(live => live.EchoCancellation = value, $"echo cancellation {value}");
+
+    partial void OnLiveVoiceForDirectorChanged(bool value) => SaveLiveVoice(live => live.DirectorUsesLiveVoice = value, $"the Director {(value ? "on" : "off")} live voice");
 
     partial void OnLiveVoiceSttProviderChanged(string value) => SaveLiveVoice(live => live.SttProvider = value, $"speech-to-text {value}");
 

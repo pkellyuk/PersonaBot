@@ -294,6 +294,14 @@ public partial class MainWindowViewModel
                 return;
             }
 
+            // The Director listening on live voice: speak through it, queued behind whatever it
+            // is saying, so the speakers stay the one stream its echo cancellation knows about.
+            if (_directorVoiceLoop != null && _directorVoiceLoop.TrySpeakLive(text))
+            {
+                AutomatonDebug.Log($"[TTS] Spoken through the Director's live voice ({text.Length} chars)");
+                return;
+            }
+
             try
             {
                 IsTtsSpeaking = true;

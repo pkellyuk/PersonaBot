@@ -2,6 +2,7 @@ using System;
 using Avalonia.Threading;
 using Automaton.AI.Director;
 using Automaton.Core.Services;
+using Automaton.Core.Voice;
 using Automaton.UI.Services;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -119,6 +120,15 @@ public partial class MainWindowViewModel
     private void ToggleDirector(DirectorVoiceScope requestedScope)
     {
         AutomatonDebug.Log($"[MainWindowViewModel] ToggleDirector - entry, active={IsDirectorActive}, scope={requestedScope}");
+
+        // The chat's Live button and the Director cannot both hold the speakers and the
+        // microphone: live voice in the chat ends first, then the Director starts.
+        if (!IsDirectorActive && (IsLiveVoiceOn || IsLiveVoiceStarting))
+        {
+            AutomatonDebug.Log("[MainWindowViewModel] ToggleDirector - exit, ending the chat's live voice first");
+            _ = StopLiveVoiceThenAsync("the Director took the microphone", () => ToggleDirector(requestedScope));
+            return;
+        }
 
         var loop = EnsureDirectorVoiceLoop();
         if (loop == null)
@@ -269,7 +279,14 @@ public partial class MainWindowViewModel
 
             // Shares the speaker with chat TTS deliberately: one synthesiser, so a
             // stray chat utterance and a Director utterance queue instead of overlap.
-            var loop = new DirectorVoiceLoop(conversation, _halfDuplexSpeaker, MicrophoneArbiter.Instance);
+            // Live voice settings are read each time the loop starts, so a change in Settings
+            // applies the next time the Director is switched on.
+            var configService = _serviceProvider.GetService<IConfigService>();
+            var loop = new DirectorVoiceLoop(
+                conversation,
+                _halfDuplexSpeaker,
+                MicrophoneArbiter.Instance,
+                () => configService?.LoadOrCreateConfig().LiveVoice ?? new LiveVoiceConfig());
 
             loop.ActiveChanged += active => Dispatcher.UIThread.Post(() =>
             {

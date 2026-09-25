@@ -18,8 +18,15 @@ public enum LiveVoiceState
 /// <summary>What live voice needs from the chat it talks through (LIVEVOICE.md §5).</summary>
 public interface ILiveVoiceChat
 {
-    /// <summary>Sends <paramref name="text"/> as the user's message, as if typed.</summary>
-    Task SendUserTurnAsync(string text);
+    /// <summary>
+    /// Sends <paramref name="text"/> as the user's message, as if typed. Must return once the
+    /// message is on its way, not when the reply is done: the session's worker waits on it.
+    /// </summary>
+    /// <param name="heardBeforeInterruption">
+    /// When this turn talked over a reply, the words of it that were actually heard (see
+    /// <see cref="LiveVoiceSession.WithInterruptionNote"/>); otherwise null.
+    /// </param>
+    Task SendUserTurnAsync(string text, string? heardBeforeInterruption);
 
     /// <summary>Stops the reply being generated - the cooperative stop, never the host kill.</summary>
     void StopReply();
@@ -64,7 +71,10 @@ public sealed class LiveVoiceSession : IAsyncDisposable
     private LiveVoiceState _state = LiveVoiceState.Off;
     private volatile string _latestPartial = string.Empty;
     private string? _interruptedHeard;
-    private bool _replyExpected;
+    private volatile bool _replyExpected;
+    private volatile bool _muted;
+    private readonly object _replyGate = new();
+    private readonly List<string> _unpromptedWaiting = new();
 
     private readonly bool _listenToMicrophone;
 
@@ -84,7 +94,9 @@ public sealed class LiveVoiceSession : IAsyncDisposable
     {
         for (var i = 0; i < samples.Length; i += 160)
         {
-            _frames.Writer.TryWrite(samples.Slice(i, Math.Min(160, samples.Length - i)).ToArray());
+            // Muted as the microphone is: silence in its place.
+            var length = Math.Min(160, samples.Length - i);
+            _frames.Writer.TryWrite(_muted ? new float[length] : samples.Slice(i, length).ToArray());
         }
     }
 
@@ -98,6 +110,93 @@ public sealed class LiveVoiceSession : IAsyncDisposable
     public event Action<string>? Failed;
 
     public LiveVoiceState State => _state;
+
+    /// <summary>
+    /// The microphone is muted: what it hears is replaced by silence, so a turn in progress ends
+    /// normally and nothing new starts. Automaton still speaks.
+    /// </summary>
+    public bool Muted
+    {
+        get => _muted;
+        set
+        {
+            if (_muted == value)
+            {
+                return;
+            }
+
+            _muted = value;
+            AutomatonDebug.Log($"[LIVEVOICE] Session: microphone {(value ? "muted" : "unmuted")}");
+        }
+    }
+
+    /// <summary>
+    /// The chat has started a reply that is to be spoken: the one to the person's turn, or one
+    /// nobody asked for (the Director's news). Queued behind anything still playing rather than
+    /// cutting it off. Followed by <see cref="OnReplyText"/> and <see cref="OnReplyFinished"/>.
+    /// </summary>
+    public void ExpectReply()
+    {
+        if (_speech == null)
+        {
+            AutomatonDebug.Log("[LIVEVOICE] Session.ExpectReply: not started; ignored");
+            return;
+        }
+
+        lock (_replyGate)
+        {
+            _speech.BeginReply(afterCurrent: true);
+            _replyExpected = true;
+        }
+
+        AutomatonDebug.Log("[LIVEVOICE] Session.ExpectReply: a reply is coming");
+    }
+
+    /// <summary>
+    /// Speaks whole text nobody asked for (a chat summary, an apology after a failure). Waits for
+    /// a reply that is still streaming to finish, and then for anything playing, so it never
+    /// lands in the middle of another sentence.
+    /// </summary>
+    public void SpeakUnprompted(string text)
+    {
+        if (_speech == null || string.IsNullOrWhiteSpace(text))
+        {
+            AutomatonDebug.Log("[LIVEVOICE] Session.SpeakUnprompted: nothing to say, or not started");
+            return;
+        }
+
+        lock (_replyGate)
+        {
+            if (_replyExpected)
+            {
+                _unpromptedWaiting.Add(text);
+                AutomatonDebug.Log($"[LIVEVOICE] Session.SpeakUnprompted: a reply is streaming; {text.Length} chars wait for it");
+                return;
+            }
+
+            SpeakQueuedLocked(text);
+        }
+
+        MarkSpeaking();
+    }
+
+    private void SpeakQueuedLocked(string text)
+    {
+        _speech!.BeginReply(afterCurrent: true);
+        _speech.AddText(text);
+        _speech.EndReply();
+        AutomatonDebug.Log($"[LIVEVOICE] Session: speaking {text.Length} chars nobody asked for");
+    }
+
+    /// <summary>The words sent to the model after an interruption: the note of what was heard, then what was said.</summary>
+    public static string WithInterruptionNote(string text, string? heardBeforeInterruption)
+    {
+        // Only when words were actually heard: an interruption before any sound (while the reply
+        // was still being thought about) tells the model nothing its stopped reply does not.
+        return string.IsNullOrWhiteSpace(heardBeforeInterruption)
+            ? text
+            : $"[I interrupted you. I heard you say: \"{heardBeforeInterruption}\" - I did not hear the rest.]\n{text}";
+    }
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -133,7 +232,8 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         {
             if (_listenToMicrophone)
             {
-                _frames.Writer.TryWrite((float[])frame.Clone());
+                // Muted: silence in place of the room, so the turn logic still sees time pass.
+                _frames.Writer.TryWrite(_muted ? new float[frame.Length] : (float[])frame.Clone());
             }
         };
         _audio.Failed += ex => Fail($"The microphone stopped: {ex.Message}");
@@ -154,7 +254,13 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         }
 
         _speech.AddText(delta);
-        if (_state == LiveVoiceState.Thinking)
+        MarkSpeaking();
+    }
+
+    private void MarkSpeaking()
+    {
+        // Not while the person is talking: their turn's state wins until it ends.
+        if (_state is LiveVoiceState.Thinking or LiveVoiceState.Listening)
         {
             SetState(LiveVoiceState.Speaking, "Speaking - talk to interrupt");
         }
@@ -169,8 +275,17 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         }
 
         AutomatonDebug.Log("[LIVEVOICE] Session: reply finished generating");
-        _replyExpected = false;
-        _speech.EndReply();
+        lock (_replyGate)
+        {
+            _replyExpected = false;
+            _speech.EndReply();
+            foreach (var waiting in _unpromptedWaiting)
+            {
+                SpeakQueuedLocked(waiting);
+            }
+
+            _unpromptedWaiting.Clear();
+        }
     }
 
     private async Task WorkAsync(EchoCancellationMode mode, CancellationToken cancellationToken)
@@ -278,7 +393,12 @@ public sealed class LiveVoiceSession : IAsyncDisposable
             _chat.StopReply();
         }
 
-        _replyExpected = false;
+        lock (_replyGate)
+        {
+            _replyExpected = false;
+            _unpromptedWaiting.Clear();
+        }
+
         _interruptedHeard = heard;
         AutomatonDebug.Log($"[LIVEVOICE] Session: BARGE-IN after {afterMs} ms ('{_latestPartial}'); heard '{heard}'; reply stopped={wasReplying}");
         SetState(LiveVoiceState.UserSpeaking, "Hearing you…");
@@ -304,20 +424,17 @@ public sealed class LiveVoiceSession : IAsyncDisposable
             return;
         }
 
-        // Only when words were actually heard: an interruption before any sound (while the reply
-        // was still being thought about) tells the model nothing its stopped reply does not.
-        var message = text;
-        if (!string.IsNullOrWhiteSpace(_interruptedHeard))
-        {
-            message = $"[I interrupted you. I heard you say: \"{_interruptedHeard}\" - I did not hear the rest.]\n{text}";
-        }
-
+        var heard = _interruptedHeard;
         _interruptedHeard = null;
 
-        _speech!.BeginReply();
-        _replyExpected = true;
+        lock (_replyGate)
+        {
+            _speech!.BeginReply();
+            _replyExpected = true;
+        }
+
         SetState(LiveVoiceState.Thinking, "Thinking…");
-        await _chat.SendUserTurnAsync(message).ConfigureAwait(false);
+        await _chat.SendUserTurnAsync(text, heard).ConfigureAwait(false);
     }
 
     /// <summary>At least one word that is not just "yeah", "mm-hm" or the like.</summary>

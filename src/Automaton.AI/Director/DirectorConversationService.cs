@@ -52,6 +52,8 @@ public sealed class DirectorConversationService
     private bool _notificationPumpRunning;
     private bool _seeded;
     private DirectorConversationScope? _currentScope;
+    private CancellationTokenSource? _currentTurnCts;
+    private int _turnsRunning;
 
     /// <summary>
     /// What the Director knows about the room a client's camera is pointed at.
@@ -114,6 +116,57 @@ public sealed class DirectorConversationService
     /// is what the typed harness prints.
     /// </summary>
     public event Action<string>? DirectorSaid;
+
+    /// <summary>
+    /// A turn whose reply is meant to be heard has started generating (LIVEVOICE.md §5). The
+    /// flag says whether the human asked for it (false: the Director volunteering news). Live
+    /// voice brackets the streamed reply with this and <see cref="ReplyEnded"/>.
+    /// </summary>
+    public event Action<bool>? ReplyStarted;
+
+    /// <summary>
+    /// A streamed piece of the reply being generated, for a turn announced by
+    /// <see cref="ReplyStarted"/>. Includes any text the model writes between tool calls.
+    /// </summary>
+    public event Action<string>? ReplyDelta;
+
+    /// <summary>The turn announced by <see cref="ReplyStarted"/> has finished, been stopped, or failed.</summary>
+    public event Action? ReplyEnded;
+
+    /// <summary>
+    /// Only the <c>say</c> tool's mid-turn words. They are raised through
+    /// <see cref="DirectorSaid"/> too; this lets live voice, which already speaks the streamed
+    /// reply, tell them apart from the closing reply.
+    /// </summary>
+    public event Action<string>? SaidMidTurn;
+
+    /// <summary>Whether a turn (the human's or a notification) is generating right now.</summary>
+    public bool IsTurnRunning => Volatile.Read(ref _turnsRunning) > 0;
+
+    /// <summary>
+    /// Stops the turn that is generating - the cooperative stop, as a chat's Stop button is. Live
+    /// voice calls it when the human talks over the Director. A tool that has already started is
+    /// not undone; what the turn produced so far stays in the history. No-op when idle.
+    /// </summary>
+    public void CancelCurrentTurn()
+    {
+        var cts = Volatile.Read(ref _currentTurnCts);
+        if (cts == null)
+        {
+            AutomatonDebug.Log("DirectorConversationService.CancelCurrentTurn: no turn is running");
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+            AutomatonDebug.Log("DirectorConversationService.CancelCurrentTurn: cancelled the running turn");
+        }
+        catch (ObjectDisposedException)
+        {
+            AutomatonDebug.Log("DirectorConversationService.CancelCurrentTurn: the turn had just finished");
+        }
+    }
 
     public DirectorConversationService(
         DirectorGoalService goals,
@@ -487,6 +540,15 @@ public sealed class DirectorConversationService
         await AcquireTurnAsync(isHumanTurn, cancellationToken).ConfigureAwait(false);
 
         var previousScope = CurrentScope;
+        using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Volatile.Write(ref _currentTurnCts, turnCts);
+        Interlocked.Increment(ref _turnsRunning);
+        if (announceReply)
+        {
+            AutomatonDebug.Log($"DirectorConversationService.SendAsync: reply started (human={isHumanTurn})");
+            ReplyStarted?.Invoke(isHumanTurn);
+        }
+
         try
         {
             if (scope != null)
@@ -507,11 +569,16 @@ public sealed class DirectorConversationService
                     {
                         AutomatonDebug.Log($"[DirectorLatency] first-token={turnTimer.ElapsedMilliseconds}ms");
                     }
+
+                    if (announceReply && !string.IsNullOrEmpty(delta))
+                    {
+                        ReplyDelta?.Invoke(delta);
+                    }
                 },
                 // The Director is an autonomous local agent. Its persisted state is in
                 // full-permission mode, matching a main worker session.
                 askPermission: _ => Task.CompletedTask,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                cancellationToken: turnCts.Token).ConfigureAwait(false);
 
             var reply = ExtractReply(transcript);
 
@@ -528,6 +595,14 @@ public sealed class DirectorConversationService
             if (restoreScope)
             {
                 SetScope(previousScope);
+            }
+
+            Interlocked.CompareExchange(ref _currentTurnCts, null, turnCts);
+            Interlocked.Decrement(ref _turnsRunning);
+            if (announceReply)
+            {
+                AutomatonDebug.Log($"DirectorConversationService.SendAsync: reply ended (cancelled={turnCts.IsCancellationRequested})");
+                ReplyEnded?.Invoke();
             }
 
             _turnGate.Release();
@@ -649,6 +724,10 @@ public sealed class DirectorConversationService
                     isHumanTurn: false,
                     CancellationToken.None).ConfigureAwait(false);
             }
+            catch (OperationCanceledException)
+            {
+                AutomatonDebug.Log("DirectorConversationService.Notify: the notification turn was stopped (the human talked over it)");
+            }
             catch (Exception ex)
             {
                 AutomatonDebug.LogError($"DirectorConversationService.Notify: failed - {ex.Message}");
@@ -724,7 +803,11 @@ public sealed class DirectorConversationService
             new MonitorWorkerTool(_goals),
             new WorkerOutcomeTool(_goals),
             new AnswerWorkerTool(_goals, _director),
-            new SayTool(text => DirectorSaid?.Invoke(text)),
+            new SayTool(text =>
+            {
+                SaidMidTurn?.Invoke(text);
+                DirectorSaid?.Invoke(text);
+            }),
 
             // Asking beats waiting. Without this the Director only ever learns about the
             // room when the watch decided something was worth interrupting for, and could

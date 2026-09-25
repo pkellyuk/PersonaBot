@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Automaton.AI.Director;
 using Automaton.Core.Services;
+using Automaton.Core.Voice;
+using Automaton.UI.Services.LiveVoice;
 
 namespace Automaton.UI.Services;
 
@@ -16,15 +18,25 @@ namespace Automaton.UI.Services;
 /// two things that already exist - the capture device (via
 /// <see cref="MicrophoneArbiter"/>) and the Director conversation.
 ///
-/// The turn boundary is <c>SpeechEndedAfterSilence</c>, which the Whisper pipeline
-/// raises only once every captured utterance has been transcribed and delivered. That
-/// is exactly a spoken turn: everything said since the last pause, complete.
+/// It runs one of two ways:
+/// <list type="bullet">
+/// <item><b>Live voice</b> (LIVEVOICE.md §9 phase 7, the default): a <see cref="LiveVoiceSession"/>
+/// with echo cancellation, Smart Turn and streaming speech-to-text. The Director's reply is
+/// spoken as it streams, and talking over it stops the turn - the cooperative stop.</item>
+/// <item><b>Half-duplex</b>: Whisper through the microphone lease, and the
+/// <see cref="HalfDuplexSpeaker"/> closing the microphone while it talks. Used when live voice
+/// is switched off for the Director, or its servers cannot start. There the turn boundary is
+/// <c>SpeechEndedAfterSilence</c>, which the Whisper pipeline raises only once every captured
+/// utterance has been transcribed and delivered.</item>
+/// </list>
+/// Both share the voice filter, the chat-scope wrapper, mute, and the events a view shows.
 /// </summary>
 public sealed class DirectorVoiceLoop
 {
     private readonly DirectorConversationService _director;
     private readonly HalfDuplexSpeaker _speaker;
     private readonly MicrophoneArbiter _arbiter;
+    private readonly Func<LiveVoiceConfig?>? _liveVoiceConfig;
 
     private readonly object _lock = new();
     private readonly StringBuilder _heard = new();
@@ -33,6 +45,13 @@ public sealed class DirectorVoiceLoop
     private MicrophoneLease? _lease;
     private CancellationTokenSource? _cts;
     private bool _isMuted;
+    private bool _halfDuplexRunning;
+    private LiveVoiceSession? _live;
+    private int _directorRepliesRunning;
+
+    // Cancelled by a barge-in: every live turn heard before it is dropped, wherever it had got
+    // to (the voice filter, waiting for the Director, or generating).
+    private CancellationTokenSource _liveTurnsCts = new();
 
     /// <summary>Raised when the loop starts or stops, so a view can show the state.</summary>
     public event Action<bool>? ActiveChanged;
@@ -55,7 +74,10 @@ public sealed class DirectorVoiceLoop
     /// <summary>What the human was heard to say, once a turn is complete.</summary>
     public event Action<string>? Heard;
 
-    /// <summary>What the Director said back. Already spoken by the time this fires.</summary>
+    /// <summary>
+    /// What the Director said back. Half-duplex: already spoken by the time this fires. Live:
+    /// raised when the reply is complete, having been spoken as it streamed.
+    /// </summary>
     public event Action<string>? Said;
 
     /// <summary>
@@ -74,18 +96,30 @@ public sealed class DirectorVoiceLoop
     /// </summary>
     public Func<string, string>? UtteranceTransform { get; set; }
 
+    /// <summary>
+    /// Builds the live session. Null (the default) makes one that listens to the microphone; a
+    /// harness supplies one fed recorded speech (<see cref="LiveVoiceSession.InjectAudio"/>).
+    /// </summary>
+    public Func<LiveVoiceConfig, ILiveVoiceChat, LiveVoiceSession>? SessionFactory { get; set; }
+
+    /// <param name="liveVoiceConfig">
+    /// Reads the live voice settings when the loop starts; null, or a config with
+    /// <see cref="LiveVoiceConfig.DirectorUsesLiveVoice"/> off, means half-duplex.
+    /// </param>
     public DirectorVoiceLoop(
         DirectorConversationService director,
         HalfDuplexSpeaker speaker,
-        MicrophoneArbiter arbiter)
+        MicrophoneArbiter arbiter,
+        Func<LiveVoiceConfig?>? liveVoiceConfig = null)
     {
         AutomatonDebug.Log("DirectorVoiceLoop: Constructor entry");
 
         _director = director ?? throw new ArgumentNullException(nameof(director));
         _speaker = speaker ?? throw new ArgumentNullException(nameof(speaker));
         _arbiter = arbiter ?? throw new ArgumentNullException(nameof(arbiter));
+        _liveVoiceConfig = liveVoiceConfig;
 
-        AutomatonDebug.Log("DirectorVoiceLoop: Constructor exit");
+        AutomatonDebug.Log($"DirectorVoiceLoop: Constructor exit - live voice {(liveVoiceConfig == null ? "not offered" : "offered")}");
     }
 
     public bool IsActive
@@ -95,6 +129,18 @@ public sealed class DirectorVoiceLoop
             lock (_lock)
             {
                 return _lease != null;
+            }
+        }
+    }
+
+    /// <summary>True while the conversation runs on live voice rather than the half-duplex loop.</summary>
+    public bool IsLive
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _live != null;
             }
         }
     }
@@ -150,6 +196,34 @@ public sealed class DirectorVoiceLoop
     }
 
     /// <summary>
+    /// Speaks <paramref name="text"/> through live voice, queued behind whatever the Director is
+    /// saying - how chat summaries are heard while the Director listens live. False when live
+    /// voice is not running, so the caller uses its own speaker.
+    /// </summary>
+    public bool TrySpeakLive(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        LiveVoiceSession? live;
+        lock (_lock)
+        {
+            live = _live;
+        }
+
+        if (live == null)
+        {
+            return false;
+        }
+
+        AutomatonDebug.Log($"[DirectorVoiceLoop] TrySpeakLive: {text.Length} chars through live voice");
+        live.SpeakUnprompted(text);
+        return true;
+    }
+
+    /// <summary>
     /// Takes the microphone and starts listening. Idempotent.
     ///
     /// Takes rather than asks: the human turned the Director on, which settles who
@@ -159,6 +233,7 @@ public sealed class DirectorVoiceLoop
     {
         AutomatonDebug.Log("DirectorVoiceLoop.Start: Entry");
 
+        CancellationToken token;
         lock (_lock)
         {
             if (_lease != null)
@@ -168,14 +243,72 @@ public sealed class DirectorVoiceLoop
             }
 
             _cts = new CancellationTokenSource();
+            token = _cts.Token;
             _lease = _arbiter.Preempt(MicrophoneOwner.Director);
-
-            _lease.TextRecognized += OnTextRecognized;
-            _lease.SpeechEndedAfterSilence += OnSpeechEnded;
-
             _heard.Clear();
             _isMuted = false;
         }
+
+        ActiveChanged?.Invoke(true);
+        RecognitionBufferChanged?.Invoke(string.Empty);
+
+        var config = ReadLiveVoiceConfig();
+        if (config == null)
+        {
+            StartHalfDuplex("live voice is off for the Director");
+            AutomatonDebug.Log("DirectorVoiceLoop.Start: Exit - half-duplex");
+            return;
+        }
+
+        // The servers can take a while to come up: the lease is held (nothing else takes the
+        // microphone meanwhile) and the rest happens in the background.
+        StatusChanged?.Invoke("Starting live voice…");
+        _ = Task.Run(() => StartLiveAsync(config, token), CancellationToken.None);
+        AutomatonDebug.Log("DirectorVoiceLoop.Start: Exit - live voice starting");
+    }
+
+    private LiveVoiceConfig? ReadLiveVoiceConfig()
+    {
+        try
+        {
+            var config = _liveVoiceConfig?.Invoke();
+            if (config == null || !config.DirectorUsesLiveVoice)
+            {
+                AutomatonDebug.Log($"[DirectorVoiceLoop] ReadLiveVoiceConfig: half-duplex (config {(config == null ? "missing" : "has the Director off live voice")})");
+                return null;
+            }
+
+            return config;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[DirectorVoiceLoop] ReadLiveVoiceConfig: could not read the settings, using half-duplex - {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>The Whisper loop: capture through the lease, speech through the half-duplex speaker.</summary>
+    private void StartHalfDuplex(string why)
+    {
+        AutomatonDebug.Log($"[DirectorVoiceLoop] StartHalfDuplex: Entry - {why}");
+
+        MicrophoneLease? lease;
+        bool muted;
+        lock (_lock)
+        {
+            lease = _lease;
+            if (lease == null || _halfDuplexRunning)
+            {
+                AutomatonDebug.Log("[DirectorVoiceLoop] StartHalfDuplex: Exit - stopped meanwhile, or already running");
+                return;
+            }
+
+            _halfDuplexRunning = true;
+            muted = _isMuted;
+        }
+
+        lease.TextRecognized += OnTextRecognized;
+        lease.SpeechEndedAfterSilence += OnSpeechEnded;
 
         // Everything the Director says goes out through the half-duplex speaker, which
         // closes the microphone for the duration. Without that it would hear itself
@@ -187,13 +320,192 @@ public sealed class DirectorVoiceLoop
         // workers finishing and getting stuck.
         _director.NotificationsEnabled = true;
 
-        _lease!.Start();
+        if (!muted)
+        {
+            lease.Start();
+        }
 
-        ActiveChanged?.Invoke(true);
-        RecognitionBufferChanged?.Invoke(string.Empty);
-        StatusChanged?.Invoke("Listening…");
+        StatusChanged?.Invoke(muted ? "Microphone muted" : "Listening…");
+        AutomatonDebug.Log("[DirectorVoiceLoop] StartHalfDuplex: Exit - listening");
+    }
 
-        AutomatonDebug.Log("DirectorVoiceLoop.Start: Exit - listening");
+    private async Task StartLiveAsync(LiveVoiceConfig config, CancellationToken token)
+    {
+        AutomatonDebug.Log("[DirectorVoiceLoop] StartLiveAsync: Entry");
+        var chat = new DirectorLiveChat(this);
+        var live = SessionFactory?.Invoke(config, chat) ?? new LiveVoiceSession(config, chat);
+        live.StateChanged += (state, detail) => OnLiveStateChanged(live, state, detail);
+        live.Transcript += text => OnLiveTranscript(live, text);
+        live.Failed += reason => _ = Task.Run(() => OnLiveFailedAsync(live, reason), CancellationToken.None);
+
+        try
+        {
+            await live.StartAsync(token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await live.DisposeAsync().ConfigureAwait(false);
+            if (token.IsCancellationRequested)
+            {
+                AutomatonDebug.Log("[DirectorVoiceLoop] StartLiveAsync: Exit - stopped while starting");
+                return;
+            }
+
+            AutomatonDebug.LogWarning($"[DirectorVoiceLoop] StartLiveAsync: live voice could not start ({ex.GetType().Name}: {ex.Message}); falling back to half-duplex");
+            StartHalfDuplex($"live voice could not start: {ex.Message}");
+            StatusChanged?.Invoke($"Live voice could not start ({ex.Message}) - using the ordinary voice loop");
+            return;
+        }
+
+        bool keep;
+        lock (_lock)
+        {
+            keep = _lease != null && !token.IsCancellationRequested;
+            if (keep)
+            {
+                _live = live;
+                live.Muted = _isMuted;
+            }
+        }
+
+        if (!keep)
+        {
+            AutomatonDebug.Log("[DirectorVoiceLoop] StartLiveAsync: Exit - stopped while starting; closing the session");
+            await live.DisposeAsync().ConfigureAwait(false);
+            return;
+        }
+
+        _director.ReplyStarted += OnLiveReplyStarted;
+        _director.ReplyDelta += OnLiveReplyDelta;
+        _director.ReplyEnded += OnLiveReplyEnded;
+        _director.SaidMidTurn += OnLiveSaidMidTurn;
+        _director.DirectorSaid += OnLiveDirectorSaid;
+        _director.NotificationsEnabled = true;
+        AutomatonDebug.Log("[DirectorVoiceLoop] StartLiveAsync: Exit - live");
+    }
+
+    /// <summary>Detaches the live session from the Director. Returns it (to dispose), or null if none was running.</summary>
+    private LiveVoiceSession? DetachLive()
+    {
+        LiveVoiceSession? live;
+        lock (_lock)
+        {
+            live = _live;
+            _live = null;
+        }
+
+        if (live == null)
+        {
+            return null;
+        }
+
+        _director.ReplyStarted -= OnLiveReplyStarted;
+        _director.ReplyDelta -= OnLiveReplyDelta;
+        _director.ReplyEnded -= OnLiveReplyEnded;
+        _director.SaidMidTurn -= OnLiveSaidMidTurn;
+        _director.DirectorSaid -= OnLiveDirectorSaid;
+        Interlocked.Exchange(ref _directorRepliesRunning, 0);
+        return live;
+    }
+
+    /// <summary>The microphone or speakers failed mid-session: carry on half-duplex rather than go deaf.</summary>
+    private async Task OnLiveFailedAsync(LiveVoiceSession live, string reason)
+    {
+        AutomatonDebug.LogWarning($"[DirectorVoiceLoop] OnLiveFailedAsync: {reason}");
+        lock (_lock)
+        {
+            if (!ReferenceEquals(_live, live))
+            {
+                AutomatonDebug.Log("[DirectorVoiceLoop] OnLiveFailedAsync: not the running session; ignored");
+                return;
+            }
+        }
+
+        DetachLive();
+        await live.DisposeAsync().ConfigureAwait(false);
+        StartHalfDuplex($"live voice failed: {reason}");
+        StatusChanged?.Invoke($"Live voice stopped ({reason}) - using the ordinary voice loop");
+    }
+
+    private void OnLiveStateChanged(LiveVoiceSession live, LiveVoiceState state, string detail)
+    {
+        if (state == LiveVoiceState.Off || state == LiveVoiceState.Starting)
+        {
+            // Starting is shown by Start; Off comes from disposal, after Stop has cleared the status.
+            return;
+        }
+
+        StatusChanged?.Invoke(state == LiveVoiceState.Listening && IsMuted ? "Microphone muted" : detail);
+    }
+
+    private void OnLiveTranscript(LiveVoiceSession live, string text)
+    {
+        lock (_lock)
+        {
+            if (!ReferenceEquals(_live, live))
+            {
+                return;
+            }
+
+            // Kept in step with what is on screen, so an edit-and-send starts from it.
+            _heard.Clear();
+            _heard.Append(text);
+        }
+
+        RecognitionBufferChanged?.Invoke(text);
+    }
+
+    private void OnLiveReplyStarted(bool humanAsked)
+    {
+        Interlocked.Increment(ref _directorRepliesRunning);
+        AutomatonDebug.Log($"[DirectorVoiceLoop] Live: the Director's reply started (human asked={humanAsked})");
+        CurrentLive()?.ExpectReply();
+    }
+
+    private void OnLiveReplyDelta(string delta)
+    {
+        CurrentLive()?.OnReplyText(delta);
+    }
+
+    private void OnLiveReplyEnded()
+    {
+        Interlocked.Decrement(ref _directorRepliesRunning);
+        AutomatonDebug.Log("[DirectorVoiceLoop] Live: the Director's reply ended");
+        CurrentLive()?.OnReplyFinished();
+    }
+
+    /// <summary>
+    /// A <c>say</c> call mid-turn. Its words are not in the streamed reply, so they are spoken
+    /// here, set apart by paragraph breaks so the chunker never joins them to a half sentence.
+    /// </summary>
+    private void OnLiveSaidMidTurn(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[DirectorVoiceLoop] Live: say mid-turn ({text.Length} chars)");
+        CurrentLive()?.OnReplyText($"\n\n{text.Trim()}\n\n");
+    }
+
+    /// <summary>Live voice already spoke it as it streamed: this only records it.</summary>
+    private void OnLiveDirectorSaid(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || !IsActive)
+        {
+            return;
+        }
+
+        Said?.Invoke(text);
+    }
+
+    private LiveVoiceSession? CurrentLive()
+    {
+        lock (_lock)
+        {
+            return _live;
+        }
     }
 
     /// <summary>
@@ -203,6 +515,8 @@ public sealed class DirectorVoiceLoop
     public void ToggleMute()
     {
         MicrophoneLease? lease;
+        LiveVoiceSession? live;
+        bool halfDuplex;
         bool muted;
         string finalizedText;
 
@@ -215,21 +529,31 @@ public sealed class DirectorVoiceLoop
             }
 
             lease = _lease;
+            live = _live;
+            halfDuplex = _halfDuplexRunning;
             _isMuted = !_isMuted;
             muted = _isMuted;
             finalizedText = _heard.ToString().Trim();
             _heard.Clear();
         }
 
-        if (muted)
+        if (live != null)
         {
-            lease.Stop();
+            live.Muted = muted;
         }
-        else
+        else if (halfDuplex)
         {
-            lease.Start();
+            if (muted)
+            {
+                lease.Stop();
+            }
+            else
+            {
+                lease.Start();
+            }
         }
 
+        // While live voice is still starting neither applies yet; both read _isMuted when they begin.
         MutedChanged?.Invoke(muted);
         if (!string.IsNullOrWhiteSpace(finalizedText))
         {
@@ -237,7 +561,7 @@ public sealed class DirectorVoiceLoop
         }
         RecognitionBufferChanged?.Invoke(string.Empty);
         StatusChanged?.Invoke(muted ? "Microphone muted" : "Listening…");
-        AutomatonDebug.Log($"DirectorVoiceLoop.ToggleMute: muted={muted}");
+        AutomatonDebug.Log($"DirectorVoiceLoop.ToggleMute: muted={muted}, live={live != null}, halfDuplex={halfDuplex}");
     }
 
     /// <summary>
@@ -250,6 +574,7 @@ public sealed class DirectorVoiceLoop
         MicrophoneLease? lease;
         CancellationTokenSource? cts;
         string finalizedText;
+        bool halfDuplex;
 
         bool wasMuted;
         lock (_lock)
@@ -268,18 +593,42 @@ public sealed class DirectorVoiceLoop
             _heard.Clear();
             wasMuted = _isMuted;
             _isMuted = false;
+            halfDuplex = _halfDuplexRunning;
+            _halfDuplexRunning = false;
         }
 
         _director.NotificationsEnabled = false;
-        _director.DirectorSaid -= OnDirectorSaid;
-        _speaker.BargedIn -= OnBargedIn;
 
-        lease.TextRecognized -= OnTextRecognized;
-        lease.SpeechEndedAfterSilence -= OnSpeechEnded;
+        if (halfDuplex)
+        {
+            _director.DirectorSaid -= OnDirectorSaid;
+            _speaker.BargedIn -= OnBargedIn;
+            lease.TextRecognized -= OnTextRecognized;
+            lease.SpeechEndedAfterSilence -= OnSpeechEnded;
 
-        // Cut off anything mid-sentence: the human has switched the Director off and
-        // should not be talked at afterwards.
-        _speaker.Stop();
+            // Cut off anything mid-sentence: the human has switched the Director off and
+            // should not be talked at afterwards.
+            _speaker.Stop();
+        }
+
+        // Live voice: closing the session silences it at once. A turn still generating is
+        // stopped too - nobody is left to hear it.
+        var live = DetachLive();
+        if (live != null)
+        {
+            StopLiveTurns();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await live.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"DirectorVoiceLoop.Stop: closing live voice failed - {ex.Message}");
+                }
+            }, CancellationToken.None);
+        }
 
         lease.Stop();
         lease.Release();
@@ -306,7 +655,7 @@ public sealed class DirectorVoiceLoop
         }
         StatusChanged?.Invoke(string.Empty);
 
-        AutomatonDebug.Log("DirectorVoiceLoop.Stop: Exit");
+        AutomatonDebug.Log($"DirectorVoiceLoop.Stop: Exit - was {(live != null ? "live" : halfDuplex ? "half-duplex" : "still starting")}");
     }
 
     /// <summary>
@@ -353,6 +702,7 @@ public sealed class DirectorVoiceLoop
     {
         string utterance;
         CancellationToken token;
+        LiveVoiceSession? live;
 
         lock (_lock)
         {
@@ -364,6 +714,7 @@ public sealed class DirectorVoiceLoop
             utterance = _heard.ToString().Trim();
             _heard.Clear();
             token = _cts?.Token ?? CancellationToken.None;
+            live = _live;
         }
 
         RecognitionBufferChanged?.Invoke(string.Empty);
@@ -383,19 +734,92 @@ public sealed class DirectorVoiceLoop
         // utterance arriving mid-thought queues rather than interleaves.
         var directorUtterance = UtteranceTransform?.Invoke(utterance) ?? utterance;
         var finalizedAt = Stopwatch.GetTimestamp();
-        _ = Task.Run(() => RunTurnAsync(utterance, directorUtterance, finalizedAt, token), CancellationToken.None);
+        _ = Task.Run(() => RunTurnAsync(utterance, directorUtterance, finalizedAt, live, token), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// A turn heard by live voice. Returns at once: the session's worker waits on this, and must
+    /// go straight back to listening so the human can talk over the reply.
+    /// </summary>
+    private Task DispatchLiveTurn(string text, string? heardBeforeInterruption)
+    {
+        string utterance = text?.Trim() ?? string.Empty;
+        CancellationToken token;
+        CancellationToken turnsToken;
+        LiveVoiceSession? live;
+
+        lock (_lock)
+        {
+            if (_lease == null || _live == null)
+            {
+                AutomatonDebug.Log("[DirectorVoiceLoop] DispatchLiveTurn: live voice is no longer running; dropped");
+                return Task.CompletedTask;
+            }
+
+            // The partial transcript mirrored into the buffer is superseded by this final text.
+            _heard.Clear();
+            token = _cts?.Token ?? CancellationToken.None;
+            live = _live;
+            turnsToken = _liveTurnsCts.Token;
+        }
+
+        RecognitionBufferChanged?.Invoke(string.Empty);
+        RecognitionFinalized?.Invoke(utterance);
+        if (string.IsNullOrWhiteSpace(utterance))
+        {
+            AutomatonDebug.Log("[DirectorVoiceLoop] DispatchLiveTurn: nothing said");
+            live.OnReplyFinished();
+            return Task.CompletedTask;
+        }
+
+        AutomatonDebug.Log($"[DirectorVoiceLoop] Live turn complete: {utterance} (interrupted after hearing '{heardBeforeInterruption ?? string.Empty}')");
+        Heard?.Invoke(utterance);
+
+        // The chat-scope wrapper first, then the note of what was heard before the interruption,
+        // so the Director reads the note before anything else.
+        var directorUtterance = LiveVoiceSession.WithInterruptionNote(
+            UtteranceTransform?.Invoke(utterance) ?? utterance,
+            heardBeforeInterruption);
+        var finalizedAt = Stopwatch.GetTimestamp();
+        _ = Task.Run(async () =>
+        {
+            using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(token, turnsToken);
+            await RunTurnAsync(utterance, directorUtterance, finalizedAt, live, turnCts.Token).ConfigureAwait(false);
+        }, CancellationToken.None);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The human talked over the Director: drop the live turns heard so far, and stop the one generating.</summary>
+    private void StopLiveTurns()
+    {
+        CancellationTokenSource stale;
+        lock (_lock)
+        {
+            stale = _liveTurnsCts;
+            _liveTurnsCts = new CancellationTokenSource();
+        }
+
+        stale.Cancel();
+        stale.Dispose();
+        _director.CancelCurrentTurn();
+        AutomatonDebug.Log("[DirectorVoiceLoop] StopLiveTurns: earlier live turns dropped, the running turn stopped");
     }
 
     private async Task RunTurnAsync(
         string utterance,
         string directorUtterance,
         long finalizedAt,
+        LiveVoiceSession? live,
         CancellationToken cancellationToken)
     {
         var turnTimer = Stopwatch.StartNew();
-        AutomatonDebug.Log($"[DirectorLatency] dispatch-after-transcript={Stopwatch.GetElapsedTime(finalizedAt).TotalMilliseconds:F0}ms");
+        AutomatonDebug.Log($"[DirectorLatency] dispatch-after-transcript={Stopwatch.GetElapsedTime(finalizedAt).TotalMilliseconds:F0}ms, live={live != null}");
 
-        StatusChanged?.Invoke("Thinking…");
+        // Live voice shows its own states (Thinking, Speaking) from what it sees.
+        if (live == null)
+        {
+            StatusChanged?.Invoke("Thinking…");
+        }
 
         try
         {
@@ -418,6 +842,7 @@ public sealed class DirectorVoiceLoop
                     {
                         AutomatonDebug.Log($"[DirectorVoiceLoop] Ignored transcript: {utterance}");
                         Ignored?.Invoke(utterance);
+                        NoReplyComing(live, "the voice filter ignored it");
                         return;
                     }
                 }
@@ -426,9 +851,10 @@ public sealed class DirectorVoiceLoop
                     AutomatonDebug.Log("[DirectorLatency] voice-filter=bypassed");
                 }
 
-                // The reply is spoken by OnDirectorSaid, which the conversation raises for
-                // both mid-turn `say` calls and the closing reply. Deliberately not spoken
-                // from the return value as well - that would say it twice.
+                // Half-duplex: the reply is spoken by OnDirectorSaid, which the conversation
+                // raises for both mid-turn `say` calls and the closing reply - deliberately not
+                // from the return value as well, which would say it twice. Live: the reply is
+                // spoken as it streams, through the Reply* events.
                 await _director.SendAsync(directorUtterance, cancellationToken).ConfigureAwait(false);
                 AutomatonDebug.Log($"[DirectorLatency] model-turn-complete={turnTimer.ElapsedMilliseconds}ms");
             }
@@ -439,6 +865,7 @@ public sealed class DirectorVoiceLoop
         }
         catch (OperationCanceledException)
         {
+            // Live voice: the human talked over it (the session has already moved on), or the loop stopped.
             AutomatonDebug.Log("[DirectorVoiceLoop] RunTurnAsync - cancelled");
         }
         catch (Exception ex)
@@ -447,17 +874,47 @@ public sealed class DirectorVoiceLoop
 
             // Say something rather than going silent: from the human's side an
             // unspoken failure is indistinguishable from not being heard at all.
-            await SpeakAsync("Sorry, something went wrong at my end.", CancellationToken.None).ConfigureAwait(false);
+            const string apology = "Sorry, something went wrong at my end.";
+            if (live != null)
+            {
+                NoReplyComing(live, "the turn failed");
+                live.SpeakUnprompted(apology);
+            }
+            else
+            {
+                await SpeakAsync(apology, CancellationToken.None).ConfigureAwait(false);
+            }
         }
         finally
         {
-            if (IsActive)
+            if (live == null && IsActive)
             {
                 StatusChanged?.Invoke(IsMuted ? "Microphone muted" : "Listening…");
             }
         }
 
         AutomatonDebug.Log($"[DirectorLatency] voice-turn-exit={turnTimer.ElapsedMilliseconds}ms");
+    }
+
+    /// <summary>
+    /// Live voice is waiting for a reply to this turn that will never come. Unless one of the
+    /// Director's replies (a notification) is streaming - that one ends the wait when it ends.
+    /// </summary>
+    private void NoReplyComing(LiveVoiceSession? live, string why)
+    {
+        if (live == null)
+        {
+            return;
+        }
+
+        if (Volatile.Read(ref _directorRepliesRunning) > 0)
+        {
+            AutomatonDebug.Log($"[DirectorVoiceLoop] NoReplyComing ({why}): a Director reply is streaming; it ends the wait");
+            return;
+        }
+
+        AutomatonDebug.Log($"[DirectorVoiceLoop] NoReplyComing ({why}): live voice back to listening");
+        live.OnReplyFinished();
     }
 
     private void OnDirectorSaid(string text)
@@ -514,5 +971,31 @@ public sealed class DirectorVoiceLoop
     {
         AutomatonDebug.Log("[DirectorVoiceLoop] Interrupted by the human");
         StatusChanged?.Invoke(IsMuted ? "Microphone muted" : "Listening…");
+    }
+
+    /// <summary>
+    /// The Director as live voice sees it (LIVEVOICE.md §5): a heard turn goes through the voice
+    /// filter to the Director; a barge-in stops its turn - the cooperative stop, and a
+    /// notification turn as much as the human's; it is replying while any turn generates.
+    /// </summary>
+    private sealed class DirectorLiveChat : ILiveVoiceChat
+    {
+        private readonly DirectorVoiceLoop _owner;
+
+        public DirectorLiveChat(DirectorVoiceLoop owner)
+        {
+            _owner = owner ?? throw new ArgumentNullException(nameof(owner));
+        }
+
+        public bool IsReplying => _owner._director.IsTurnRunning;
+
+        public Task SendUserTurnAsync(string text, string? heardBeforeInterruption) =>
+            _owner.DispatchLiveTurn(text, heardBeforeInterruption);
+
+        public void StopReply()
+        {
+            AutomatonDebug.Log("[DirectorVoiceLoop] Live: barge-in stops the Director's turn");
+            _owner.StopLiveTurns();
+        }
     }
 }

@@ -1264,6 +1264,9 @@
                                       ToolTip.Tip="auto: none for a headset, Windows' own for speakers. webrtc: Automaton's own, for a mic where Windows' does not work."/>
                             <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding LiveVoiceEchoInEffect}" FontSize="11" Foreground="{StaticResource TextDimBrush}"/>
                         </Grid>
+                        <CheckBox Content="The Director talks on live voice"
+                                  IsChecked="{Binding LiveVoiceForDirector}"
+                                  ToolTip.Tip="On: the Director's voice mode streams its replies and can be interrupted. Off (or if the servers cannot start): the ordinary Whisper voice loop."/>
                         <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto" RowSpacing="8">
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="Speech to text" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"/>
                             <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8">

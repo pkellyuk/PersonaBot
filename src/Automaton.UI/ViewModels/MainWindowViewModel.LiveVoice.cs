@@ -64,6 +64,13 @@ public partial class MainWindowViewModel
 
         var config = _serviceProvider?.GetService<IConfigService>()?.LoadOrCreateConfig().LiveVoice ?? new LiveVoiceConfig();
 
+        // The Director's voice holds the speakers and microphone too; one live conversation at a time.
+        if (IsDirectorActive && _directorVoiceLoop != null)
+        {
+            AutomatonDebug.Log("[LIVEVOICE] StartLiveVoiceAsync: the Director's voice is on; switching it off first");
+            StopDirectorVoice(_directorVoiceLoop);
+        }
+
         // Live voice records through its own echo-cancelled stream: dictation and the Director let go.
         if (IsVoiceListening)
         {
@@ -122,6 +129,13 @@ public partial class MainWindowViewModel
         _liveVoiceMicrophone = null;
     }
 
+    /// <summary>Ends the chat's live voice, then runs <paramref name="next"/> on the UI thread.</summary>
+    private async Task StopLiveVoiceThenAsync(string why, Action next)
+    {
+        await StopLiveVoiceAsync(why);
+        Dispatcher.UIThread.Post(next);
+    }
+
     /// <summary>A streamed piece of a reply, from either send path.</summary>
     private void OnLiveVoiceReplyText(ChatSessionState session, string delta)
     {
@@ -167,8 +181,10 @@ public partial class MainWindowViewModel
 
         public bool IsReplying => _session.IsProcessing;
 
-        public async Task SendUserTurnAsync(string text)
+        public async Task SendUserTurnAsync(string text, string? heardBeforeInterruption)
         {
+            text = LiveVoiceSession.WithInterruptionNote(text, heardBeforeInterruption);
+
             // A reply that was just stopped needs a moment to wind down before the chat takes
             // the next message.
             for (var waited = 0; _session.IsProcessing && waited < 8000; waited += 100)

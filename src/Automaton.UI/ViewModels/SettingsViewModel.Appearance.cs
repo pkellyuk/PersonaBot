@@ -113,5 +113,35 @@ public partial class SettingsViewModel : ViewModelBase
         MarkSettingsChanged();
         CheckSettingsResult(OnFontSettingsChanged());
     }
+
+    /// <summary>
+    /// Saved the moment it is picked rather than on Save: a scheduled run waiting on permission
+    /// should benefit now. Only this field is written, onto a freshly loaded config, so edits
+    /// elsewhere on the page are not saved with it.
+    /// </summary>
+    partial void OnSelectedPermissionOverrideChanged(string value)
+    {
+        var wanted = PermissionOverride.Normalize(value);
+        if (string.Equals(PermissionOverride.Normalize(_config.PermissionOverride), wanted, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var result = RunSettingsStep("[SETTINGS]->[PERMISSIONS]->[SAVING]", "Save the global permission override", () =>
+        {
+            var fresh = _configService.LoadOrCreateConfig();
+            fresh.PermissionOverride = wanted;
+            _configService.SaveConfig(fresh);
+            _config.PermissionOverride = wanted;
+            AutomatonDebug.Log($"[SETTINGS]->[PERMISSIONS]->[SAVING] global permission override is now '{wanted}'");
+        });
+        CheckSettingsResult(result);
+        StatusMessage = wanted switch
+        {
+            PermissionOverride.All => "Permissions: everything is allowed, with no dialogs",
+            PermissionOverride.Ask => "Permissions: every chat asks",
+            _ => "Permissions: each chat's Perm button decides"
+        };
+    }
 }
 

@@ -13,6 +13,14 @@ public class AppConfig
     [JsonPropertyName("enableDirectorFullToolAccess")]
     public bool EnableDirectorFullToolAccess { get; set; }
 
+    /// <summary>
+    /// Global permission override: "none" (each chat's Perm setting decides), "ask" or "all".
+    /// See <see cref="PermissionOverride"/>. Read live by every process, so a change in Settings
+    /// reaches the chat hosts on their next permission request.
+    /// </summary>
+    [JsonPropertyName("permissionOverride")]
+    public string PermissionOverride { get; set; } = Models.PermissionOverride.None;
+
     [JsonPropertyName("defaultProvider")]
     public string DefaultProvider { get; set; } = "local-openai";
 

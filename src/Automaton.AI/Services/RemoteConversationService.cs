@@ -182,11 +182,19 @@ public sealed class RemoteConversationService : IRemoteConversationService
             Messages = state.Messages ?? [],
             AskPermissionCallback = async request =>
             {
-                if (state.FullPermissionMode)
+                // The global override from Settings comes first, read live so a change applies
+                // to the very next request. "all" also covers unattended runs, whose ask
+                // callback would otherwise stop the run for a human who is not there.
+                var permissionOverride = PermissionOverride.Normalize(CurrentConfig.PermissionOverride);
+                if (PermissionOverride.AllowsWithoutAsking(permissionOverride, state.FullPermissionMode))
                 {
-                    // FULL mode: auto-approve all tool permission requests
-                    AutomatonDebug.Log($"[RemoteConversationService] Auto-allowing permission (FULL mode): {request.Permission}");
+                    AutomatonDebug.Log($"[RemoteConversationService] Auto-allowing permission ({(permissionOverride == PermissionOverride.All ? "global override: all" : "FULL mode")}): {request.Permission}");
                     return;
+                }
+
+                if (permissionOverride == PermissionOverride.Ask && state.FullPermissionMode)
+                {
+                    AutomatonDebug.Log($"[RemoteConversationService] Chat is FULL but the global override is 'ask' - asking: {request.Permission}");
                 }
 
                 // ASK mode: delegate to registered callback if available

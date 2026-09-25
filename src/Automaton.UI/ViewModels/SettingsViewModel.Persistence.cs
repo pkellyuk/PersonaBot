@@ -54,6 +54,8 @@ public partial class SettingsViewModel : ViewModelBase
                 _appSettings.DreamPromptTemplate = _settingsService.LoadDreamPromptTemplate()));
 
             _config.Theme = SelectedTheme;
+            _config.PermissionOverride = PermissionOverride.Normalize(SelectedPermissionOverride);
+            AutomatonDebug.Log($"[SETTINGS]->[PERMISSIONS]->[SAVING] global permission override = {_config.PermissionOverride}");
             _config.Director.SystemPrompt = string.Equals(
                 DirectorSystemPrompt?.Trim(),
                 Automaton.AI.Director.DirectorConversationService.SystemPrompt,

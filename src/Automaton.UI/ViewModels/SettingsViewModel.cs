@@ -168,6 +168,12 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private string _selectedTheme = "Light";
 
+    /// <summary>The global permission override: none, ask or all (see PermissionOverride).</summary>
+    [ObservableProperty]
+    private string _selectedPermissionOverride = PermissionOverride.None;
+
+    public IReadOnlyList<string> AvailablePermissionOverrides => PermissionOverride.Choices;
+
     // Font settings
     [ObservableProperty]
     private string _selectedFontFamily = "Default (Segoe UI)";
@@ -505,6 +511,7 @@ public partial class SettingsViewModel : ViewModelBase
             ConfigPath = _configService.GetConfigPath();
             DefaultProvider = _config.DefaultProvider;
             SelectedTheme = _config.Theme;
+            SelectedPermissionOverride = PermissionOverride.Normalize(_config.PermissionOverride);
             SelectedFontFamily = !string.IsNullOrEmpty(_appSettings.FontFamily)
                 ? _appSettings.FontFamily
                 : "Default (Segoe UI)";

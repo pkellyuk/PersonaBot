@@ -718,6 +718,9 @@ public partial class MainWindowViewModel
             }
 
             OnPropertyChanged(nameof(ChatComposerWatermark));
+
+            // The global permission override may have changed in Settings since the label was drawn.
+            OnPropertyChanged(nameof(PermissionModeLabel));
         }
 
         private async Task ReloadCurrentChatAsync()

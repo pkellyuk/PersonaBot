@@ -50,6 +50,15 @@
                                   Foreground="{StaticResource TextPrimaryBrush}"
                                   BorderBrush="{StaticResource BgBorderBrush}"
                                   MinWidth="110"/>
+                        <TextBlock Text="Permissions:" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                   ToolTip.Tip="Overrides every chat's Perm button. none: each chat decides. ask: every chat asks. all: everything is allowed with no dialogs, scheduled calendar runs and workers included."/>
+                        <ComboBox ItemsSource="{Binding AvailablePermissionOverrides}"
+                                  SelectedItem="{Binding SelectedPermissionOverride}"
+                                  Background="{StaticResource BgPrimaryBrush}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"
+                                  BorderBrush="{StaticResource BgBorderBrush}"
+                                  MinWidth="80"
+                                  AutomationProperties.Name="Global permission override"/>
                         <TextBlock Text="Font:" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
                         <ComboBox ItemsSource="{Binding AvailableFonts}" SelectedItem="{Binding SelectedFontFamily}" Background="{StaticResource BgPrimaryBrush}" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BgBorderBrush}" MinWidth="130"/>
                         <TextBlock Text="Size:" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center"/>

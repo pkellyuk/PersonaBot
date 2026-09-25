@@ -51,13 +51,28 @@ public partial class MainWindowViewModel
         // for a person, because an autonomous run has nobody there to click.
         var alwaysAsk = string.Equals(request.Permission, "computer_use", StringComparison.Ordinal);
 
-        if (_fullPermissionMode && !alwaysAsk)
+        // The global override from Settings sits above the Perm button. "all" means no
+        // dialogs at all, desktop control included; "ask" means the dialog even in FULL mode.
+        var permissionOverride = CurrentPermissionOverride();
+        if (permissionOverride == PermissionOverride.All)
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] Auto-allowing permission (global override: all): {request.Permission}");
+            return;
+        }
+
+        var fullPermission = PermissionOverride.AllowsWithoutAsking(permissionOverride, _fullPermissionMode);
+        if (permissionOverride == PermissionOverride.Ask && _fullPermissionMode)
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] Perm is FULL but the global override is 'ask' - asking: {request.Permission}");
+        }
+
+        if (fullPermission && !alwaysAsk)
         {
             AutomatonDebug.Log($"[MainWindowViewModel] Auto-allowing permission due to FULL mode: {request.Permission}");
             return;
         }
 
-        if (_fullPermissionMode && alwaysAsk)
+        if (fullPermission && alwaysAsk)
         {
             AutomatonDebug.Log($"[MainWindowViewModel] FULL mode is on but {request.Permission} is exempt - prompting anyway");
         }

@@ -1526,7 +1526,32 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public bool IsFullPermissionMode => _fullPermissionMode;
 
-    public string PermissionModeLabel => _fullPermissionMode ? "Perm: FULL" : "Perm: ASK";
+    /// <summary>
+    /// The Perm button's label. When the global override in Settings is set it wins, and the
+    /// label says so, or the button would claim ASK while everything was being allowed.
+    /// </summary>
+    public string PermissionModeLabel => CurrentPermissionOverride() switch
+    {
+        PermissionOverride.All => "Perm: ALL (Settings)",
+        PermissionOverride.Ask => "Perm: ASK (Settings)",
+        _ => _fullPermissionMode ? "Perm: FULL" : "Perm: ASK"
+    };
+
+    /// <summary>The global permission override, read live from the shared config.</summary>
+    private string CurrentPermissionOverride()
+    {
+        try
+        {
+            var configService = _serviceProvider?.GetService<Core.Services.IConfigService>();
+            return PermissionOverride.Normalize(configService?.LoadOrCreateConfig().PermissionOverride);
+        }
+        catch (Exception ex)
+        {
+            // Unreadable config: fall back to the chat's own setting rather than fail the request.
+            AutomatonDebug.LogWarning($"[MainWindowViewModel] Could not read the permission override, using the chat's own setting: {ex.Message}");
+            return PermissionOverride.None;
+        }
+    }
     public string ChatControlsToggleLabel => IsChatControlsExpanded ? "Hide" : "Show";
 
     private void OnAppErrorReported(object? sender, Automaton.UI.Services.AppErrorReport report)
@@ -1656,6 +1681,13 @@ public partial class MainWindowViewModel : ViewModelBase
         AddSystemMessage(_fullPermissionMode
             ? "Permission mode set to FULL. Tool calls will auto-approve."
             : "Permission mode set to ASK. Tool calls will prompt for approval.");
+
+        var permissionOverride = CurrentPermissionOverride();
+        if (permissionOverride != PermissionOverride.None)
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] Perm toggled while the global override is '{permissionOverride}'");
+            AddSystemMessage($"The global permission override in Settings is '{permissionOverride}', so it decides until it is set back to 'none'.");
+        }
 
         // Propagate to the server-side conversation service
         try

@@ -211,6 +211,9 @@ public sealed class DirectorConversationService
             enforceToolUseGrounding: false,
             // Select the relevant slice per turn. In restricted mode the available set
             // already contains orchestration tools only.
+            // No configService on purpose: CurrentConfig would then be the real config, which
+            // has no director-local provider, and the Director would resolve another model.
+            // Its conversation is FULL permission, and its own tools ask for none.
             filterToolSchemas: FilterDirectorToolSchemas);
 
         AutomatonDebug.Log(

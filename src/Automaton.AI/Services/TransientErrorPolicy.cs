@@ -68,6 +68,20 @@ public static class TransientErrorPolicy
         return false;
     }
 
+    /// <summary>The longest wait between a turn's retries of a dropped provider connection.</summary>
+    public static readonly TimeSpan TurnRetryMaxDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The wait before a turn retries a dropped provider connection: 2s, 4s, then every 5s. A turn
+    /// retries until the user presses Stop, so the wait stays short enough that a provider coming
+    /// back is noticed within seconds.
+    /// </summary>
+    public static TimeSpan ComputeTurnRetryDelay(int attempt)
+    {
+        var backoff = ComputeBackoffDelay(attempt);
+        return backoff < TurnRetryMaxDelay ? backoff : TurnRetryMaxDelay;
+    }
+
     // Exponential backoff (2s, 4s, 8s, ...) capped at MaxDelay so a long outage
     // keeps retrying patiently without hammering the provider.
     public static TimeSpan ComputeBackoffDelay(int attempt)

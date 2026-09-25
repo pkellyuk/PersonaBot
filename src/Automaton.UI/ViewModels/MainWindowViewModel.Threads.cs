@@ -846,6 +846,9 @@ public partial class MainWindowViewModel
         {
             public ChatMessage? StreamingMessage;
             public readonly StringBuilder BufferedAssistantText = new();
+
+            /// <summary>Set once the first provider retry of this turn has been shown in the chat.</summary>
+            public bool ProviderRetryShown;
         }
 
         private async Task SendProtocolConversationMessageAsync(ChatSessionState session, string? queuedUserMessage = null)
@@ -1258,6 +1261,26 @@ public partial class MainWindowViewModel
                             string.IsNullOrWhiteSpace(streamEvent.RoleName) ? "Role" : streamEvent.RoleName,
                             streamEvent.RoleText ?? string.Empty));
                         ScrollIfActive(session);
+                    });
+                    return;
+
+                case "provider_retrying":
+                    // The first retry of a turn is said once in the chat; after that only the
+                    // status line changes, so a long outage does not fill the conversation.
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        var notice = string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                            ? "Lost the connection to the model. Retrying - press Stop to give up."
+                            : streamEvent.ErrorMessage;
+                        AutomatonDebug.LogWarning($"[STREAM_EVENT] provider_retrying: session={session.Key}, firstShown={state.ProviderRetryShown}, {notice}");
+                        if (!state.ProviderRetryShown)
+                        {
+                            state.ProviderRetryShown = true;
+                            session.Messages.Add(ChatMessage.SystemMessage(notice));
+                            ScrollIfActive(session);
+                        }
+
+                        UpdateSessionStatus(session, notice, true);
                     });
                     return;
 

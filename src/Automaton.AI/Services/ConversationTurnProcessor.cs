@@ -22,7 +22,6 @@ public sealed class ConversationTurnProcessor
     private int _streamingLoopAbortCount;
 
     private const int MaxToolOrderingRecoveries = 2;
-    private const int MaxTransientRetries = 10;
 
     // Truncation retries are capped low: each one costs a full max_tokens
     // generation, and a model that burns its whole budget twice running will
@@ -642,11 +641,24 @@ public sealed class ConversationTurnProcessor
             {
                 throw;
             }
-            catch (Exception ex) when (!streamedAnyText && _transientRetryCount < MaxTransientRetries && TransientErrorPolicy.IsTransientException(ex))
+            // A dropped or refused connection is retried every few seconds for as long as it
+            // takes; the user's Stop is what ends it (the cancellation above, or the delay
+            // below). It used to give up after ten tries, and never retried once text had
+            // streamed - yet "the connection was forcibly closed" mid-reply is exactly the
+            // failure seen in practice. A partial reply is discarded first, through the same
+            // rejection path the other recoveries use, so the resend does not stack on top of it.
+            catch (Exception ex) when (TransientErrorPolicy.IsTransientException(ex))
             {
                 _transientRetryCount++;
-                var delay = TransientErrorPolicy.ComputeBackoffDelay(_transientRetryCount);
-                AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Transient provider error (attempt {_transientRetryCount}/{MaxTransientRetries}, no text streamed yet), retrying in {delay.TotalSeconds:0.#}s. Error: {ex.GetType().Name}: {ex.Message}");
+                var delay = hooks.ProviderRetryDelay(_transientRetryCount);
+                if (streamedAnyText)
+                {
+                    AutomatonDebug.LogWarning("ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: connection lost mid-reply; discarding the partial reply before resending");
+                    hooks.OnAssistantResponseRejected?.Invoke(new AIResponse(), "The connection to the model dropped mid-reply; the partial reply was discarded and the request is being sent again.");
+                }
+
+                AutomatonDebug.LogWarning($"ConversationTurnProcessor.GenerateResponseWithRecoveryAsync: Provider connection error (attempt {_transientRetryCount}, text streamed={streamedAnyText}), retrying in {delay.TotalSeconds:0.#}s until stopped. Error: {ex.GetType().Name}: {ex.Message}");
+                hooks.OnProviderRetrying?.Invoke(_transientRetryCount, delay, ex);
                 await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
             // The assembled prompt did not fit the provider's context window, so
@@ -1323,6 +1335,15 @@ public sealed class ConversationTurnProcessorHooks
     /// long task look like it "just stopped for no reason".
     /// </summary>
     public Action<string>? OnTurnIncomplete { get; set; }
+
+    /// <summary>
+    /// The provider connection failed and the request will be sent again after the delay:
+    /// (attempt, delay, error). Retries continue until the turn is cancelled.
+    /// </summary>
+    public Action<int, TimeSpan, Exception>? OnProviderRetrying { get; set; }
+
+    /// <summary>The wait before provider retry number n. Replaceable so tests need not wait.</summary>
+    public Func<int, TimeSpan> ProviderRetryDelay { get; set; } = TransientErrorPolicy.ComputeTurnRetryDelay;
 
     /// <summary>
     /// Compacts the conversation unconditionally and reports whether anything

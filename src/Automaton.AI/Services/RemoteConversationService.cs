@@ -296,6 +296,13 @@ public sealed class RemoteConversationService : IRemoteConversationService
                             token,
                             force: true).ConfigureAwait(false),
 
+                    OnProviderRetrying = (attempt, delay, error) =>
+                        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                        {
+                            Kind = "provider_retrying",
+                            ErrorMessage = $"Lost the connection to the model ({error.Message.TrimEnd('.')}). Retrying in {delay.TotalSeconds:0}s, attempt {attempt} - press Stop to give up."
+                        }),
+
                     OnStreamingLoopAborted = (_, diagnosis) =>
                         // The partial message is kept and already finalized, so
                         // unlike a rejection there is no placeholder to clean up.

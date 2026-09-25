@@ -34,6 +34,7 @@ public static class StreamEventDescriber
                 : $"{streamEvent.RoleName} responded",
             "assistant_response_rejected" => "Response rejected",
             "streaming_loop_aborted" => "Stopped a looping response",
+            "provider_retrying" => "Connection lost - retrying…",
             "turn_incomplete" => "Turn ended early",
             "compaction_started" => "Compacting context…",
             "compaction_completed" => "Context compacted",

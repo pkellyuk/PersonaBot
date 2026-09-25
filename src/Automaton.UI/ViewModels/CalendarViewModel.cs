@@ -746,6 +746,58 @@ public partial class CalendarViewModel : ViewModelBase, IDisposable
         return ActAsync(nameof(CancelScheduleAsync), t => _calendar.SetStatusAsync(t.Id, CalendarTaskStatus.Cancelled));
     }
 
+    /// <summary>How long a first click on Delete waits for the second before it resets.</summary>
+    private static readonly TimeSpan DeleteConfirmWindow = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Deletes a task from its row in the list, on the second click: the first turns the button
+    /// into "Really delete?" for a few seconds, because a delete cannot be undone. Its run history
+    /// goes with it (foreign key cascade).
+    /// </summary>
+    [RelayCommand]
+    private async Task DeleteTaskAsync(CalendarTaskItemViewModel? item)
+    {
+        if (item == null)
+        {
+            return;
+        }
+
+        var taskId = item.Task.Id;
+        if (!item.IsConfirmingDelete)
+        {
+            item.IsConfirmingDelete = true;
+            AutomatonDebug.Log($"CalendarViewModel.DeleteTaskAsync: waiting for confirmation - taskId={taskId}");
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (item.IsConfirmingDelete)
+                {
+                    item.IsConfirmingDelete = false;
+                    AutomatonDebug.Log($"CalendarViewModel.DeleteTaskAsync: confirmation lapsed - taskId={taskId}");
+                }
+            }, DeleteConfirmWindow);
+            return;
+        }
+
+        item.IsConfirmingDelete = false;
+        AutomatonDebug.Log($"CalendarViewModel.DeleteTaskAsync: Entry - deleting taskId={taskId}, title={item.Task.Title}, busy={item.IsBusy}");
+        try
+        {
+            if (SelectedTask?.Task.Id == taskId)
+            {
+                SelectedTask = null;
+            }
+
+            await _calendar.DeleteTaskAsync(taskId);
+            await RefreshAsync();
+            AutomatonDebug.Log($"CalendarViewModel.DeleteTaskAsync: Exit - deleted {taskId}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"CalendarViewModel.DeleteTaskAsync: could not delete {taskId}: {ex.Message}");
+            ErrorMessage = $"Could not delete the task: {ex.Message}";
+        }
+    }
+
     [RelayCommand]
     private void StopRun()
     {

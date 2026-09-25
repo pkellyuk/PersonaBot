@@ -66,6 +66,8 @@
          <TextBlock Text="{Binding NextText}" FontWeight="SemiBold" FontSize="12"/>
          <TextBlock Text="{Binding LastResult}" Classes="muted" TextTrimming="CharacterEllipsis"/>
          <StackPanel IsVisible="{Binding IsBusy}" Spacing="4"><ProgressBar IsIndeterminate="True" Height="2"/><TextBlock Text="{Binding ExecutionStatus}" Classes="muted"/></StackPanel>
+         <Button Content="{Binding DeleteButtonText}" Command="{Binding #CalendarRoot.DataContext.DeleteTaskCommand}" CommandParameter="{Binding}" HorizontalAlignment="Right"
+                 AutomationProperties.Name="Delete task" ToolTip.Tip="Delete this task and its run history. Click twice: it cannot be undone."/>
         </StackPanel>
        </Border>
       </DataTemplate></ListBox.ItemTemplate>

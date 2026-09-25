@@ -428,7 +428,7 @@ public partial class MusicViewModel : ObservableObject, IDisposable
         ServerLog = string.Empty;
     }
 
-    private static string DescribeHealth(MusicServerHealth? health, MusicServerState? ours)
+    private static string DescribeHealth(MusicServerHealth? health, DetachedServerState? ours)
     {
         if (health == null)
         {

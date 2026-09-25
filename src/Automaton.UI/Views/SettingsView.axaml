@@ -1264,6 +1264,21 @@
                                       ToolTip.Tip="auto: none for a headset, Windows' own for speakers. webrtc: Automaton's own, for a mic where Windows' does not work."/>
                             <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding LiveVoiceEchoInEffect}" FontSize="11" Foreground="{StaticResource TextDimBrush}"/>
                         </Grid>
+                        <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto" RowSpacing="8">
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Speech to text" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <ComboBox MinWidth="120" ItemsSource="{Binding LiveVoiceSttProviders}" SelectedItem="{Binding LiveVoiceSttProvider}"
+                                          ToolTip.Tip="nemotron: NeMo-Speech.cpp, text appears as you speak. whisper: the existing whisper-server, text only at the end."/>
+                                <ComboBox MinWidth="100" ItemsSource="{Binding LiveVoiceSttDevices}" SelectedItem="{Binding LiveVoiceSttDevice}"
+                                          ToolTip.Tip="auto: the card with the most free memory, else the CPU"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <Button Content="Start" Command="{Binding StartSttServerCommand}"/>
+                                <Button Content="Stop" Command="{Binding StopSttServerCommand}"/>
+                                <Button Content="Check" Command="{Binding CheckSttServerCommand}"/>
+                                <TextBlock Text="{Binding SttServerStatus}" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button Content="Echo check" Command="{Binding RunEchoCheckCommand}"/>
                             <TextBlock Text="plays a sentence 3 times at the current volume" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource TextDimBrush}"/>

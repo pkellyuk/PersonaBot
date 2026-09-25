@@ -27,7 +27,25 @@ public partial class SettingsViewModel
     [ObservableProperty]
     private string _echoCheckReport = "Plays a short sentence through the speakers in each echo mode and measures how much of it the microphone hears. Takes about 30 seconds.";
 
+    [ObservableProperty]
+    private string _liveVoiceSttProvider = "nemotron";
+
+    [ObservableProperty]
+    private string _liveVoiceSttDevice = "auto";
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartSttServerCommand))]
+    private bool _isSttServerBusy;
+
+    [ObservableProperty]
+    private string _sttServerStatus = "Not checked yet";
+
     private bool _loadingLiveVoice;
+    private readonly SpeechToTextServer _sttServer = new();
+
+    public IReadOnlyList<string> LiveVoiceSttProviders { get; } = ["nemotron", "whisper"];
+
+    public IReadOnlyList<string> LiveVoiceSttDevices { get; } = ["auto", "cpu", "cuda:0", "cuda:1"];
 
     public IReadOnlyList<string> LiveVoiceAudioSetups => LiveVoiceConfig.AudioSetups;
 
@@ -52,6 +70,8 @@ public partial class SettingsViewModel
         {
             LiveVoiceAudioSetup = LiveVoiceConfig.AudioSetups.Contains(live.AudioSetup) ? live.AudioSetup : LiveVoiceConfig.Speakers;
             LiveVoiceEchoCancellation = LiveVoiceConfig.EchoChoices.Contains(live.EchoCancellation) ? live.EchoCancellation : LiveVoiceConfig.Automatic;
+            LiveVoiceSttProvider = LiveVoiceSttProviders.Contains(live.SttProvider) ? live.SttProvider : "nemotron";
+            LiveVoiceSttDevice = string.IsNullOrWhiteSpace(live.SttDevice) ? "auto" : live.SttDevice;
         }
         finally
         {
@@ -65,6 +85,55 @@ public partial class SettingsViewModel
     partial void OnLiveVoiceAudioSetupChanged(string value) => SaveLiveVoice(live => live.AudioSetup = value, $"audio setup {value}");
 
     partial void OnLiveVoiceEchoCancellationChanged(string value) => SaveLiveVoice(live => live.EchoCancellation = value, $"echo cancellation {value}");
+
+    partial void OnLiveVoiceSttProviderChanged(string value) => SaveLiveVoice(live => live.SttProvider = value, $"speech-to-text {value}");
+
+    partial void OnLiveVoiceSttDeviceChanged(string value) => SaveLiveVoice(live => live.SttDevice = value?.Trim() ?? "auto", $"speech-to-text device {value}");
+
+    private bool CanStartSttServer() => !IsSttServerBusy;
+
+    /// <summary>Starts NeMo-Speech.cpp on a card with room (or the CPU) and waits until it is ready.</summary>
+    [RelayCommand(CanExecute = nameof(CanStartSttServer))]
+    private async Task StartSttServer()
+    {
+        AutomatonDebug.Log("[SETTINGS]->[LIVEVOICE]->[STT] start");
+        IsSttServerBusy = true;
+        SttServerStatus = "Starting (the first start also downloads the 670 MB model)…";
+        try
+        {
+            var config = _config.LiveVoice ?? new LiveVoiceConfig();
+            var (_, message) = await Task.Run(() => _sttServer.StartAsync(config, "desktop", tieToThisProcess: true, CancellationToken.None));
+            SttServerStatus = message;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[SETTINGS]->[LIVEVOICE]->[STT] start failed {ex.GetType().Name}: {ex.Message}");
+            SttServerStatus = $"Could not start: {ex.Message}";
+        }
+        finally
+        {
+            IsSttServerBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void StopSttServer()
+    {
+        SttServerStatus = _sttServer.Stop()
+            ? "Stopped."
+            : "Automaton did not start the speech-to-text server that is running (or none is).";
+    }
+
+    [RelayCommand]
+    private async Task CheckSttServer()
+    {
+        var config = _config.LiveVoice ?? new LiveVoiceConfig();
+        var ready = await _sttServer.IsReadyAsync(config.SttPort, CancellationToken.None);
+        var ours = _sttServer.Process.ReadLiveState();
+        SttServerStatus = ready
+            ? $"Running on port {config.SttPort}{(ours == null ? " (started outside Automaton)" : string.Empty)}."
+            : $"Not running on port {config.SttPort}.";
+    }
 
     private void SaveLiveVoice(Action<LiveVoiceConfig> apply, string what)
     {

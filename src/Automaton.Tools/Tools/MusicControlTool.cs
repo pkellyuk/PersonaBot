@@ -196,7 +196,7 @@ public class MusicControlTool : BaseTool<MusicControlToolParameters>
         return await client.GetHealthAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    internal static string DescribeServer(MusicConfig config, MusicServerHealth? health, MusicServerState? ours)
+    internal static string DescribeServer(MusicConfig config, MusicServerHealth? health, DetachedServerState? ours)
     {
         if (health == null)
         {

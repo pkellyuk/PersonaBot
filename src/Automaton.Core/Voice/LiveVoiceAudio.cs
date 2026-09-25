@@ -41,6 +41,35 @@ public class LiveVoiceConfig
     [JsonPropertyName("warmUpMs")]
     public int WarmUpMs { get; set; } = 1500;
 
+    /// <summary>nemotron (NeMo-Speech.cpp, streaming, with partial text) or whisper (the existing whisper-server).</summary>
+    [JsonPropertyName("sttProvider")]
+    public string SttProvider { get; set; } = "nemotron";
+
+    /// <summary>The NeMo-Speech.cpp folder (with bin\nemo-speech.exe); empty means %USERPROFILE%\dev\nemo-speech.</summary>
+    [JsonPropertyName("sttFolder")]
+    public string SttFolder { get; set; } = string.Empty;
+
+    [JsonPropertyName("sttPort")]
+    public int SttPort { get; set; } = 8084;
+
+    [JsonPropertyName("sttModel")]
+    public string SttModel { get; set; } = "nemotron-en";
+
+    /// <summary>auto (the card with the most free memory, else the CPU), cpu, or cuda:N (nvidia-smi's numbering).</summary>
+    [JsonPropertyName("sttDevice")]
+    public string SttDevice { get; set; } = "auto";
+
+    /// <summary>whisper-server, for the whisper provider.</summary>
+    [JsonPropertyName("whisperServerUrl")]
+    public string WhisperServerUrl { get; set; } = "http://127.0.0.1:8081";
+
+    public string ResolveSttFolder() =>
+        !string.IsNullOrWhiteSpace(SttFolder)
+            ? Environment.ExpandEnvironmentVariables(SttFolder.Trim())
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "dev", "nemo-speech");
+
+    public bool UsesWhisper => string.Equals(SttProvider?.Trim(), "whisper", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// The mode to use. Automatic means none for a headset, and otherwise Windows' AEC, or WebRTC
     /// when the caller knows Windows' is unavailable on this mic.

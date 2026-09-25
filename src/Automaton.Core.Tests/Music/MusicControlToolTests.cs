@@ -250,7 +250,7 @@ public sealed class MusicControlToolTests : IDisposable
 
         // This test process is alive, but not started at the recorded time: a reused pid.
         using var self = Process.GetCurrentProcess();
-        File.WriteAllText(launcher.StateFile, JsonSerializer.Serialize(new MusicServerState
+        File.WriteAllText(launcher.StateFile, JsonSerializer.Serialize(new DetachedServerState
         {
             ProcessId = self.Id,
             StartedAtUtc = self.StartTime.ToUniversalTime().AddHours(-3),
@@ -269,7 +269,7 @@ public sealed class MusicControlToolTests : IDisposable
         var launcher = new MusicServerLauncher(_state.Path);
         Directory.CreateDirectory(_state.Path);
         using var self = Process.GetCurrentProcess();
-        File.WriteAllText(launcher.StateFile, JsonSerializer.Serialize(new MusicServerState
+        File.WriteAllText(launcher.StateFile, JsonSerializer.Serialize(new DetachedServerState
         {
             ProcessId = self.Id,
             StartedAtUtc = self.StartTime.ToUniversalTime(),

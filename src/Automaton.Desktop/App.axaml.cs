@@ -198,6 +198,10 @@ public partial class App : Application
                 AutomatonDebug.Log($"App.StopSpawnedModelServers: music server started by a chat stopped={stopped}");
             }
 
+            // Live voice's speech-to-text server, found through its state file (LIVEVOICE.md §5).
+            var sttStopped = new Automaton.Core.Voice.SpeechToTextServer().Stop();
+            AutomatonDebug.Log($"App.StopSpawnedModelServers: speech-to-text server stopped={sttStopped}");
+
             var modelStudio = mainViewModel.ModelStudioViewModel;
             if (modelStudio == null)
             {

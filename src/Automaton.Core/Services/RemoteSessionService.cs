@@ -75,6 +75,13 @@ public sealed class RemoteSessionService
     private readonly Dictionary<string, TaskCompletionSource<QuestionResponse>> _pendingQuestionResponses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _activeSessionInputCancellations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, byte> _activeGenerationStateIds = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Generations this service learned of only from the status event - a scheduled run,
+    /// which does not come through its own send path. Tracked so the event's Ready removes
+    /// exactly what the event added, and never a send of its own on the same chat.
+    /// </summary>
+    private readonly HashSet<string> _eventTrackedGenerationStateIds = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<ConnectionEnvelope> _inboundStateUpdates = new();
     private readonly object _stateUpdateHistoryLock = new();
     private readonly List<RemoteSessionQueueSnapshotItem> _stateUpdateHistory = [];
@@ -2174,6 +2181,21 @@ public sealed class RemoteSessionService
         int activeCount;
         lock (_lock)
         {
+            // A generation that did not come through this service's own send path (a
+            // scheduled run) is tracked from the event, so the busy rebroadcast and a
+            // mid-run transcript fetch both see it.
+            if (info.IsProcessing && !_activeGenerationStateIds.ContainsKey(info.StateId))
+            {
+                _activeGenerationStateIds[info.StateId] = 0;
+                _eventTrackedGenerationStateIds.Add(info.StateId);
+                AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationGenerationStatusChanged: tracking '{info.StateId}' from the event (not one of this service's sends)");
+            }
+            else if (!info.IsProcessing && _eventTrackedGenerationStateIds.Remove(info.StateId))
+            {
+                _activeGenerationStateIds.Remove(info.StateId);
+                AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationGenerationStatusChanged: stopped tracking '{info.StateId}'");
+            }
+
             openSessionIds = _sessions.Keys.ToArray();
             activeCount = _activeGenerationStateIds.Count;
         }

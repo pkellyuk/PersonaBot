@@ -464,38 +464,55 @@ public sealed class CalendarSchedulerService
             }
 
             var incomplete = false;
-            var transcript = await _runner!.SendMessageWithStreamingAsync(
-                target,
-                task.Title,
-                Environment.CurrentDirectory,
-                BuildPrompt(task, run),
-                onTextDelta: _ => TaskStatusChanged?.Invoke(task.Id, "Writing response…"),
-                onStreamEvent: streamEvent =>
-                {
-                    if (streamEvent.Kind == "turn_incomplete")
-                    {
-                        incomplete = true;
-                    }
 
-                    TaskStatusChanged?.Invoke(task.Id, StreamEventDescriber.Describe(streamEvent));
-                },
-                // Nobody is watching a scheduled run. A task the human allowed to run without
-                // asking is granted what it asks for, as a FULL-mode chat would be; otherwise the
-                // run stops as Needs input. A question is never answered for them either way.
-                askPermission: request =>
-                {
-                    if (task.RunWithoutAsking)
+            // A typed message is sent through RemoteSessionService, which tells every surface the
+            // chat is busy and forwards its tool activity. A scheduled run calls the runner
+            // directly, so it says the same things itself; otherwise the chat looks idle
+            // while the run works in it.
+            AutomatonDebug.Log($"[REMOTE_BUSY] CalendarSchedulerService.ExecuteAsync: raising True/LLM busy for stateId='{target}' (task {task.Id})");
+            SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(target, true, "LLM busy"));
+            RemoteConversationTranscript transcript;
+            try
+            {
+                transcript = await _runner!.SendMessageWithStreamingAsync(
+                    target,
+                    task.Title,
+                    Environment.CurrentDirectory,
+                    BuildPrompt(task, run),
+                    onTextDelta: _ => TaskStatusChanged?.Invoke(task.Id, "Writing response…"),
+                    onStreamEvent: streamEvent =>
                     {
-                        AutomatonDebug.Log($"CalendarSchedulerService.ExecuteAsync: task {task.Id} run {run.Id} allowed '{request?.Permission}' without asking");
-                        return Task.CompletedTask;
-                    }
+                        if (streamEvent.Kind == "turn_incomplete")
+                        {
+                            incomplete = true;
+                        }
 
-                    AutomatonDebug.LogWarning($"CalendarSchedulerService.ExecuteAsync: task {task.Id} run {run.Id} needs permission for '{request?.Permission}'; stopping for the human");
-                    throw new CalendarNeedsInputException("This run needs permission. Open its chat to continue, or let the task run without asking.");
-                },
-                askQuestion: _ => throw new CalendarNeedsInputException("The assistant needs your input. Open its chat to continue."),
-                calendarTaskId: task.Id,
-                cancellationToken: token).ConfigureAwait(false);
+                        TaskStatusChanged?.Invoke(task.Id, StreamEventDescriber.Describe(streamEvent));
+                        SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(target, streamEvent));
+                    },
+                    // Nobody is watching a scheduled run. A task the human allowed to run without
+                    // asking is granted what it asks for, as a FULL-mode chat would be; otherwise the
+                    // run stops as Needs input. A question is never answered for them either way.
+                    askPermission: request =>
+                    {
+                        if (task.RunWithoutAsking)
+                        {
+                            AutomatonDebug.Log($"CalendarSchedulerService.ExecuteAsync: task {task.Id} run {run.Id} allowed '{request?.Permission}' without asking");
+                            return Task.CompletedTask;
+                        }
+
+                        AutomatonDebug.LogWarning($"CalendarSchedulerService.ExecuteAsync: task {task.Id} run {run.Id} needs permission for '{request?.Permission}'; stopping for the human");
+                        throw new CalendarNeedsInputException("This run needs permission. Open its chat to continue, or let the task run without asking.");
+                    },
+                    askQuestion: _ => throw new CalendarNeedsInputException("The assistant needs your input. Open its chat to continue."),
+                    calendarTaskId: task.Id,
+                    cancellationToken: token).ConfigureAwait(false);
+            }
+            finally
+            {
+                AutomatonDebug.Log($"[REMOTE_BUSY] CalendarSchedulerService.ExecuteAsync: raising False/Ready for stateId='{target}' (task {task.Id})");
+                SystemEvents.RaiseConversationGenerationStatusChanged(new ConversationGenerationStatusEventInfo(target, false, "Ready"));
+            }
 
             if (incomplete)
             {

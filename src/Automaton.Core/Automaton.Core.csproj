@@ -25,4 +25,9 @@
   </ItemGroup>
 
 
+  <!-- WebRTC audio processing (echo cancellation) for live voice; vendored, see Native/webrtc-apm/README.md. -->
+  <ItemGroup>
+    <None Include="Native\webrtc-apm\win-x64\webrtc-apm.dll" Link="webrtc-apm.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
 </Project>

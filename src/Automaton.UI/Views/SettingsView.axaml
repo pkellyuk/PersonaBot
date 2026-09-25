@@ -1237,6 +1237,44 @@
                 </Border>
 
                 <!-- Voice Settings -->
+                <!-- Live voice (LIVEVOICE.md §5): audio setup, echo cancellation, and the Echo check. -->
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Live voice"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <TextBlock Text="Talking with Automaton hands-free, with interruptions. Over speakers, echo cancellation stops it hearing itself; a headset needs none."
+                                   TextWrapping="Wrap"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Audio setup" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <ComboBox Grid.Row="0" Grid.Column="1" MinWidth="160"
+                                      ItemsSource="{Binding LiveVoiceAudioSetups}"
+                                      SelectedItem="{Binding LiveVoiceAudioSetup}"/>
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Echo cancellation" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <ComboBox Grid.Row="1" Grid.Column="1" MinWidth="160"
+                                      ItemsSource="{Binding LiveVoiceEchoChoices}"
+                                      SelectedItem="{Binding LiveVoiceEchoCancellation}"
+                                      ToolTip.Tip="auto: none for a headset, Windows' own for speakers. webrtc: Automaton's own, for a mic where Windows' does not work."/>
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding LiveVoiceEchoInEffect}" FontSize="11" Foreground="{StaticResource TextDimBrush}"/>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Button Content="Echo check" Command="{Binding RunEchoCheckCommand}"/>
+                            <TextBlock Text="plays a sentence 3 times at the current volume" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource TextDimBrush}"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding EchoCheckReport}"
+                                   TextWrapping="Wrap"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                </Border>
+
                 <Border Background="{StaticResource BgSecondaryBrush}"
                         BorderBrush="{StaticResource BorderPrimaryBrush}"
                         BorderThickness="1"

@@ -512,6 +512,7 @@ public partial class SettingsViewModel : ViewModelBase
             DefaultProvider = _config.DefaultProvider;
             SelectedTheme = _config.Theme;
             SelectedPermissionOverride = PermissionOverride.Normalize(_config.PermissionOverride);
+            LoadLiveVoiceSettings();
             SelectedFontFamily = !string.IsNullOrEmpty(_appSettings.FontFamily)
                 ? _appSettings.FontFamily
                 : "Default (Segoe UI)";

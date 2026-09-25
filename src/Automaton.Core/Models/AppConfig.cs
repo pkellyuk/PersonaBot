@@ -61,6 +61,10 @@ public class AppConfig
     /// <summary>Song generation through a local ACE-Step server (MUSIC.md).</summary>
     [JsonPropertyName("music")]
     public MusicConfig Music { get; set; } = new();
+
+    /// <summary>Full-duplex voice conversation (LIVEVOICE.md).</summary>
+    [JsonPropertyName("liveVoice")]
+    public Voice.LiveVoiceConfig LiveVoice { get; set; } = new();
 }
 
 public class DirectorConfig

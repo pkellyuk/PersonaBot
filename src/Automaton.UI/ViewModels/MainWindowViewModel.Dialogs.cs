@@ -247,6 +247,12 @@ public partial class MainWindowViewModel
                 return;
             }
 
+            if (IsLiveVoiceSpeaking(session))
+            {
+                AutomatonDebug.Log("[TTS] Live voice is already speaking this chat's replies - skipping");
+                return;
+            }
+
             try
             {
                 if (TtsMode == TtsModeType.Summary)

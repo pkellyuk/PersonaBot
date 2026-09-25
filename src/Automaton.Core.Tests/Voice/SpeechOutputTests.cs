@@ -136,6 +136,16 @@ public sealed class SpeechOutputTests
     }
 
     [Fact]
+    public void Heard_AttachesPunctuationToTheWordBeforeIt()
+    {
+        // Kokoro times "," as a word of its own; a plain join said "Sure , the next".
+        var tracker = new SpokenTextTracker();
+        tracker.Add("Sure, the next one.", [new("Sure", 0.0, 0.3), new(",", 0.3, 0.35), new("the", 0.4, 0.5), new("next", 0.5, 0.8), new("one", 0.8, 1.0), new(".", 1.0, 1.05)], 0, 48000 * 2, 48000);
+
+        Assert.Equal("Sure, the next", tracker.HeardBy(48000 * 7 / 10));
+    }
+
+    [Fact]
     public void Heard_WithoutTimings_CountsAPieceOnceHalfPlayed()
     {
         var tracker = new SpokenTextTracker();

@@ -1118,6 +1118,7 @@ public partial class MainWindowViewModel
                     {
                         var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref state.StreamingMessage);
                         assistantMessage.AppendStreamingContent(delta);
+                        OnLiveVoiceReplyText(session, delta);
                         UpdateStreamingContextUsage(session);
                         ScrollIfActive(session);
                     }),

@@ -418,8 +418,29 @@ public sealed class SpokenTextTracker
                 break;
             }
 
-            return string.Join(' ', heard).Trim();
+            return JoinWords(heard);
         }
+    }
+
+    /// <summary>
+    /// Joins words, attaching punctuation to the word before it: Kokoro times "," and "." as
+    /// words of their own, and a plain join gave "Sure , the next" in the phase 6 test.
+    /// </summary>
+    private static string JoinWords(IEnumerable<string> words)
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (var word in words.SelectMany(w => w.Split(' ', StringSplitOptions.RemoveEmptyEntries)))
+        {
+            var punctuation = !word.Any(char.IsLetterOrDigit);
+            if (text.Length > 0 && !punctuation)
+            {
+                text.Append(' ');
+            }
+
+            text.Append(word);
+        }
+
+        return text.ToString();
     }
 
     /// <summary>Everything that was queued, heard or not.</summary>

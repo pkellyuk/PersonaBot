@@ -632,6 +632,10 @@ public partial class MainWindowViewModel
 
             session.StatusText = statusText;
             session.IsProcessing = isProcessing;
+            if (previousIsProcessing && !isProcessing)
+            {
+                OnLiveVoiceReplyFinished(session);
+            }
 
             // Update the corresponding menu item's IsProcessing state
             var menuItem = FindMenuItemForSession(session.Key);
@@ -657,6 +661,7 @@ public partial class MainWindowViewModel
                 CancelReplySuggestion(_currentChatSession, "switched to another chat");
             }
 
+            OnLiveVoiceChatSwitched(session);
             _currentChatSession = session;
             _ = RefreshChatCalendarAsync();
             NotifyWebUiSessionChanged();

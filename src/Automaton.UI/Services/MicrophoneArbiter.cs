@@ -16,6 +16,9 @@ public enum MicrophoneOwner
     /// <summary>The chat composer's dictation button.</summary>
     Composer,
 
+    /// <summary>Live voice (LIVEVOICE.md §5), which records through its own echo-cancelled stream.</summary>
+    LiveVoice,
+
     /// <summary>The Voice Director's conversation loop.</summary>
     Director
 }

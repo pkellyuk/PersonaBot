@@ -955,6 +955,27 @@
                                       Height="18"
                                       Foreground="{StaticResource TextSecondaryBrush}"/>
                         </Button>
+                        <!-- Live voice (LIVEVOICE.md §5): talk hands-free, interrupt any time. -->
+                        <Border Background="{Binding IsLiveVoiceOn, Converter={StaticResource BoolToVoiceColorConverter}}"
+                                CornerRadius="8"
+                                Padding="4"
+                                Cursor="Hand">
+                            <Button Command="{Binding ToggleLiveVoiceCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="8,6"
+                                    ToolTip.Tip="{Binding LiveVoiceToolTip}">
+                                <TextBlock Text="Live" FontWeight="SemiBold"
+                                           Foreground="{Binding IsLiveVoiceOn, Converter={StaticResource BoolToVoiceIconColorConverter}}"/>
+                            </Button>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center" MaxWidth="360" IsVisible="{Binding LiveVoiceStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <TextBlock Text="{Binding LiveVoiceStatus}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource TextAccentBrush}"/>
+                            <TextBlock Text="{Binding LiveVoiceTranscript}" FontSize="11" FontStyle="Italic" TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       IsVisible="{Binding LiveVoiceTranscript, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                        </StackPanel>
                         <!-- Mic Button -->
                         <Border Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
                                 CornerRadius="8"

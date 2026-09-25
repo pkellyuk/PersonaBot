@@ -48,13 +48,13 @@ public sealed class WindowsDirectorAudio : IDirectorAudioPlayer, IDisposable
     private readonly SemaphoreSlim _playbackGate = new(1, 1);
     private readonly Func<int> _inputDeviceIndex;
 
-    private WaveInEvent? _recorder;
+    private WaveIn? _recorder;
     private MemoryStream? _captureBuffer;
     private VoiceUtteranceEndpointDetector? _endpointDetector;
     private Action<VoiceUtteranceEndReason>? _automaticEndpoint;
     private bool _endpointRaised;
 
-    private WaveOutEvent? _output;
+    private WaveOut? _output;
 
     /// <summary>
     /// Bumped by <see cref="StopPlayback"/>. A clip queued behind one that was cut off
@@ -118,9 +118,9 @@ public sealed class WindowsDirectorAudio : IDirectorAudioPlayer, IDisposable
 
         try
         {
-            for (var index = 0; index < WaveInEvent.DeviceCount; index++)
+            for (var index = 0; index < WaveIn.DeviceCount; index++)
             {
-                var capabilities = WaveInEvent.GetCapabilities(index);
+                var capabilities = WaveIn.GetCapabilities(index);
                 devices.Add((index, capabilities.ProductName));
             }
         }
@@ -163,7 +163,7 @@ public sealed class WindowsDirectorAudio : IDirectorAudioPlayer, IDisposable
         {
             var deviceIndex = ResolveInputDevice();
 
-            var recorder = new WaveInEvent
+            var recorder = new WaveIn
             {
                 DeviceNumber = deviceIndex,
                 WaveFormat = new WaveFormat(
@@ -209,7 +209,7 @@ public sealed class WindowsDirectorAudio : IDirectorAudioPlayer, IDisposable
     {
         AutomatonDebug.LogInfo("WindowsDirectorAudio.StopCaptureAsync: Entry");
 
-        WaveInEvent? recorder;
+        WaveIn? recorder;
         MemoryStream? buffer;
 
         lock (_stateLock)
@@ -368,7 +368,7 @@ public sealed class WindowsDirectorAudio : IDirectorAudioPlayer, IDisposable
         }
 
         var finished = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var output = new WaveOutEvent();
+        var output = new WaveOut();
 
         void OnPlaybackStopped(object? sender, StoppedEventArgs stopped)
         {
@@ -433,7 +433,7 @@ public sealed class WindowsDirectorAudio : IDirectorAudioPlayer, IDisposable
     {
         AutomatonDebug.LogInfo("WindowsDirectorAudio.StopPlayback: Entry");
 
-        WaveOutEvent? output;
+        WaveOut? output;
         lock (_stateLock)
         {
             _playbackGeneration++;
@@ -557,7 +557,7 @@ public sealed class WindowsDirectorAudio : IDirectorAudioPlayer, IDisposable
             return -1;
         }
 
-        var deviceCount = WaveInEvent.DeviceCount;
+        var deviceCount = WaveIn.DeviceCount;
         if (configured >= deviceCount)
         {
             AutomatonDebug.LogWarning(
@@ -571,7 +571,7 @@ public sealed class WindowsDirectorAudio : IDirectorAudioPlayer, IDisposable
 
     private void DiscardCapture()
     {
-        WaveInEvent? recorder;
+        WaveIn? recorder;
         MemoryStream? buffer;
 
         lock (_stateLock)

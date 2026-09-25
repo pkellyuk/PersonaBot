@@ -14,7 +14,9 @@
   <!-- System.Speech NuGet package for Windows (when available) -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
     <PackageReference Include="System.Speech" Version="10.0.7" />
-    <PackageReference Include="NAudio" Version="2.3.0" />
+    <PackageReference Include="NAudio" Version="3.1.0" />
+    <!-- NAudio 3 only pulls its WASAPI package in for a -windows target; this project is plain net10.0 (Android references it). -->
+    <PackageReference Include="NAudio.Wasapi" Version="3.1.0" />
   </ItemGroup>
 
   <ItemGroup>

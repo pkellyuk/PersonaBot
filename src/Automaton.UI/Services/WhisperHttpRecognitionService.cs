@@ -10,6 +10,7 @@ using Automaton.Core.Services;
 using MicrophoneDevice = Automaton.UI.Models.MicrophoneDevice;
 
 #if WINDOWS
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
 #endif
 
@@ -161,7 +162,14 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
     private bool _disposed;
 
 #if WINDOWS
-    private WaveInEvent? _waveIn;
+    private WasapiRecorder? _recorder;
+
+    /// <summary>
+    /// WASAPI delivers a packet every ~10 ms; the VAD, calibration and barge-in are tuned for
+    /// <see cref="ChunkMs"/> chunks, so packets are gathered to that size before processing.
+    /// Touched only on the capture thread.
+    /// </summary>
+    private readonly MemoryStream _pendingChunk = new();
     private readonly object _captureLock = new();
 
     // Pre-roll ring buffer of chunks captured while idle.
@@ -274,26 +282,21 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
         _availableDevices.Add(new MicrophoneDevice { Id = "default", Name = "Default Microphone" });
 
 #if WINDOWS
+        // WASAPI endpoints, identified by their endpoint ID. The MME indices used before NAudio 3
+        // shifted between sessions as devices came and went; an endpoint ID does not.
         try
         {
-            int deviceCount = WaveInEvent.DeviceCount;
-            AutomatonDebug.Log($"[WhisperHttp] Found {deviceCount} WaveIn devices");
-
-            for (int i = 0; i < deviceCount; i++)
+            using var enumerator = new MMDeviceEnumerator();
+            foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
             {
-                try
+                using (device)
                 {
-                    var capabilities = WaveInEvent.GetCapabilities(i);
                     _availableDevices.Add(new MicrophoneDevice
                     {
-                        Id = i.ToString(),
-                        Name = capabilities.ProductName
+                        Id = device.ID,
+                        Name = device.FriendlyName
                     });
-                    AutomatonDebug.Log($"[WhisperHttp] Device {i}: {capabilities.ProductName}");
-                }
-                catch (Exception ex)
-                {
-                    AutomatonDebug.LogError($"[WhisperHttp] Error getting device {i} info: {ex.Message}");
+                    AutomatonDebug.Log($"[WhisperHttp] Device {device.FriendlyName} ({device.ID})");
                 }
             }
         }
@@ -307,26 +310,47 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
     }
 
 #if WINDOWS
-    private int GetDeviceNumber()
+    /// <summary>
+    /// The endpoint to record from. "default" is the system's default recording device (it used
+    /// to be MME device 0, which is not necessarily the default). A saved number is an MME index
+    /// from before NAudio 3; it cannot be mapped to an endpoint reliably, so it also means default
+    /// until the user picks a device again. An endpoint that has gone falls back to default too.
+    /// </summary>
+    private MMDevice ResolveCaptureDevice(MMDeviceEnumerator enumerator)
     {
-        if (string.IsNullOrEmpty(_selectedDeviceId) || _selectedDeviceId == "default")
+        var selected = _selectedDeviceId;
+        if (!string.IsNullOrEmpty(selected) && selected != "default")
         {
-            return 0;
+            if (int.TryParse(selected, out _))
+            {
+                AutomatonDebug.LogWarning($"[WhisperHttp] Saved microphone '{selected}' is an old MME index; using the default device until one is chosen in Settings");
+            }
+            else
+            {
+                try
+                {
+                    var device = enumerator.GetDevice(selected);
+                    if (device.State == DeviceState.Active)
+                    {
+                        return device;
+                    }
+
+                    AutomatonDebug.LogWarning($"[WhisperHttp] Saved microphone {device.FriendlyName} is {device.State}; using the default device");
+                    device.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogWarning($"[WhisperHttp] Saved microphone '{selected}' is not available ({ex.Message}); using the default device");
+                }
+            }
         }
 
-        if (int.TryParse(_selectedDeviceId, out int deviceNum))
-        {
-            return deviceNum;
-        }
-
-        return 0;
+        return enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
     }
 
     private void StartAudioCapture()
     {
         AutomatonDebug.Log("[WhisperHttp] StartAudioCapture - entry");
-
-        int deviceNum = GetDeviceNumber();
 
         ResetCaptureState();
 
@@ -344,32 +368,38 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
         var token = _workerCts.Token;
         _transcriptionWorker = Task.Run(() => TranscriptionWorkerAsync(queue, token));
 
-        _waveIn = new WaveInEvent
-        {
-            DeviceNumber = deviceNum,
-            WaveFormat = new WaveFormat(SampleRate, 16, Channels),
-            BufferMilliseconds = ChunkMs
-        };
+        // Shared mode, asking the engine for 16 kHz mono PCM16 - what the VAD and whisper-server
+        // take - rather than the device's own mix format.
+        using var enumerator = new MMDeviceEnumerator();
+        var device = ResolveCaptureDevice(enumerator);
+        _captureDeviceName = device.FriendlyName;
+        _pendingChunk.SetLength(0);
+        _recorder = new WasapiRecorderBuilder()
+            .WithDevice(device)
+            .WithSharedMode()
+            .WithFormat(new WaveFormat(SampleRate, 16, Channels))
+            .WithBufferLength(ChunkMs * 2)
+            .Build();
 
-        _waveIn.DataAvailable += OnDataAvailable;
-        _waveIn.RecordingStopped += OnRecordingStopped;
-        _waveIn.StartRecording();
+        _recorder.DataAvailable += OnDataAvailable;
+        _recorder.RecordingStopped += OnRecordingStopped;
+        _recorder.StartRecording();
 
-        AutomatonDebug.Log($"[WhisperHttp] StartAudioCapture - exit, capturing on device {DescribeSelectedDevice()}");
+        AutomatonDebug.Log($"[WhisperHttp] StartAudioCapture - exit, capturing on {DescribeSelectedDevice()} as {_recorder.WaveFormat}");
     }
 
     private void StopAudioCapture()
     {
         AutomatonDebug.Log("[WhisperHttp] StopAudioCapture - entry");
 
-        if (_waveIn != null)
+        if (_recorder != null)
         {
             try
             {
-                _waveIn.StopRecording();
-                _waveIn.DataAvailable -= OnDataAvailable;
-                _waveIn.RecordingStopped -= OnRecordingStopped;
-                _waveIn.Dispose();
+                _recorder.StopRecording();
+                _recorder.DataAvailable -= OnDataAvailable;
+                _recorder.RecordingStopped -= OnRecordingStopped;
+                _recorder.Dispose();
             }
             catch (Exception ex)
             {
@@ -377,7 +407,7 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
             }
             finally
             {
-                _waveIn = null;
+                _recorder = null;
             }
         }
 
@@ -513,17 +543,33 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
         return true;
     }
 
-    private void OnDataAvailable(object? sender, WaveInEventArgs e)
+    /// <summary>
+    /// A WASAPI packet: only valid during the call, so it is copied into the pending chunk, and
+    /// every full <see cref="ChunkMs"/> of audio is processed as one chunk, as WaveIn used to deliver.
+    /// </summary>
+    private void OnDataAvailable(ReadOnlySpan<byte> buffer, AudioClientBufferFlags flags, long devicePosition, long qpcPosition)
     {
-        if (e == null || e.BytesRecorded <= 0)
+        if (buffer.IsEmpty)
         {
             return;
         }
 
-        // NAudio reuses its buffer across callbacks - snapshot before anything else.
-        byte[] chunk = new byte[e.BytesRecorded];
-        Buffer.BlockCopy(e.Buffer, 0, chunk, 0, e.BytesRecorded);
+        _pendingChunk.Write(buffer);
+        var chunkBytes = MsToBytes(ChunkMs);
+        while (_pendingChunk.Length >= chunkBytes)
+        {
+            var pending = _pendingChunk.GetBuffer();
+            var chunk = new byte[chunkBytes];
+            Buffer.BlockCopy(pending, 0, chunk, 0, chunkBytes);
+            var rest = (int)_pendingChunk.Length - chunkBytes;
+            Buffer.BlockCopy(pending, chunkBytes, pending, 0, rest);
+            _pendingChunk.SetLength(rest);
+            ProcessChunk(chunk);
+        }
+    }
 
+    private void ProcessChunk(byte[] chunk)
+    {
         float rms = CalculateRms(chunk, chunk.Length);
         float peak = CalculatePeak(chunk, chunk.Length);
         AudioLevelChanged?.Invoke(this, peak);
@@ -738,24 +784,13 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
         VoiceStatusChanged?.Invoke(this, "Microphone is silent - check device in Settings");
     }
 
-    private string DescribeSelectedDevice()
-    {
-        try
-        {
-            int deviceNum = GetDeviceNumber();
-            if (deviceNum < 0 || deviceNum >= WaveInEvent.DeviceCount)
-            {
-                return $"index {deviceNum}";
-            }
+    private string DescribeSelectedDevice() =>
+        string.IsNullOrEmpty(_captureDeviceName)
+            ? $"'{_selectedDeviceId ?? "default"}'"
+            : $"{_captureDeviceName} (selected '{_selectedDeviceId ?? "default"}')";
 
-            return $"{deviceNum}: {WaveInEvent.GetCapabilities(deviceNum).ProductName}";
-        }
-        catch (Exception ex)
-        {
-            AutomatonDebug.LogWarning($"[WhisperHttp] Could not describe device: {ex.Message}");
-            return "unknown";
-        }
-    }
+    /// <summary>The endpoint the current capture opened, for logs and the silent-device warning.</summary>
+    private string? _captureDeviceName;
 
     private void LogIdleDiagnosticLocked(float rms, int chunkMs)
     {

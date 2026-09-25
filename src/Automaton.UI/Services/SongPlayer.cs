@@ -18,8 +18,8 @@ public sealed class SongPlayer : IDisposable
     private readonly List<WeakReference<ISongPlaybackListener>> _listeners = [];
     private readonly DispatcherTimer _positionTimer;
 
-    private WaveOutEvent? _output;
-    private AudioFileReader? _reader;
+    private WasapiPlayer? _output;
+    private AudioFileSource? _reader;
     private string? _currentPath;
 
     private SongPlayer()
@@ -114,14 +114,14 @@ public sealed class SongPlayer : IDisposable
         }
 
         StopCore();
-        AudioFileReader? reader = null;
-        WaveOutEvent? output = null;
+        AudioFileSource? reader = null;
+        WasapiPlayer? output = null;
         try
         {
-            reader = new AudioFileReader(path);
-            output = new WaveOutEvent();
+            reader = new AudioFileSource(path);
+            output = new WasapiPlayerBuilder().Build();
             output.PlaybackStopped += OnPlaybackStopped;
-            output.Init(reader);
+            output.Init(reader.WaveProvider);
             output.Play();
         }
         catch (Exception ex)
@@ -172,8 +172,8 @@ public sealed class SongPlayer : IDisposable
 
     private bool StopCore()
     {
-        WaveOutEvent? output;
-        AudioFileReader? reader;
+        WasapiPlayer? output;
+        AudioFileSource? reader;
         lock (_gate)
         {
             output = _output;

@@ -148,8 +148,7 @@ public partial class SongViewModel : ObservableObject, ISongPlaybackListener
         {
             var length = await Task.Run(() =>
             {
-                using var reader = new NAudio.Wave.AudioFileReader(FilePath);
-                return reader.TotalTime;
+                return AudioFileSource.ReadLength(FilePath);
             }).ConfigureAwait(false);
             Dispatcher.UIThread.Post(() => Detail = BuildDetail(Song, length));
         }

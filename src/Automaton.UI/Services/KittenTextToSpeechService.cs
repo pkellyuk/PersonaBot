@@ -113,7 +113,7 @@ internal sealed class KittenTextToSpeechService : ITextToSpeechService, ISpeechR
     private readonly object _stateLock = new();
 
     private Process? _bridge;
-    private WaveOutEvent? _waveOut;
+    private WasapiPlayer? _waveOut;
     private CancellationTokenSource? _operationCts;
     private bool _isGenerating;
     private bool _disposed;
@@ -303,7 +303,7 @@ internal sealed class KittenTextToSpeechService : ITextToSpeechService, ISpeechR
     public void Stop()
     {
         Process? bridgeToKill = null;
-        WaveOutEvent? waveOut;
+        WasapiPlayer? waveOut;
 
         lock (_stateLock)
         {
@@ -469,8 +469,8 @@ internal sealed class KittenTextToSpeechService : ITextToSpeechService, ISpeechR
 
     private async Task PlayAsync(string path, CancellationToken cancellationToken)
     {
-        using var reader = new AudioFileReader(path) { Volume = _volume };
-        using var output = new WaveOutEvent();
+        using var reader = new AudioFileSource(path, _volume);
+        using var output = new WasapiPlayerBuilder().Build();
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         output.PlaybackStopped += (_, args) =>
@@ -484,7 +484,7 @@ internal sealed class KittenTextToSpeechService : ITextToSpeechService, ISpeechR
                 completion.TrySetResult();
             }
         };
-        output.Init(reader);
+        output.Init(reader.WaveProvider);
 
         lock (_stateLock)
         {

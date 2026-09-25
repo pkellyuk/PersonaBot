@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Signal processing for live voice (LIVEVOICE.md §2.3) that runs at every pause in a conversation.
+    Always compiled optimised, in Debug too: the app runs from bin\Debug, and Debug disables JIT
+    optimisation for a whole assembly. Unoptimised, the Whisper log-mel for Smart Turn takes ~120 ms
+    per 8 s window; optimised, ~15 ms.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+</Project>

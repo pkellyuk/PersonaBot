@@ -1,4 +1,4 @@
-﻿<Solution>
+<Solution>
   <Folder Name="/src/">
     <Project Path="src/Automaton.AI/Automaton.AI.csproj" />
     <Project Path="src/Automaton.Android/Automaton.Android.csproj">
@@ -13,6 +13,7 @@
     <Project Path="src/Automaton.CuEval/Automaton.CuEval.csproj" />
     <Project Path="src/Automaton.Desktop/Automaton.Desktop.csproj" />
     <Project Path="src/Automaton.Desktop.Tests/Automaton.Desktop.Tests.csproj" />
+    <Project Path="src/Automaton.Dsp/Automaton.Dsp.csproj" />
     <Project Path="src/Automaton.Headless/Automaton.Headless.csproj" />
     <Project Path="src/Automaton.Tools/Automaton.Tools.csproj" />
     <Project Path="src/Automaton.UI/Automaton.UI.csproj" />

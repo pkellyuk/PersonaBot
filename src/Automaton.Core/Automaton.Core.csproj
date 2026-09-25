@@ -28,6 +28,17 @@
   <!-- WebRTC audio processing (echo cancellation) for live voice; vendored, see Native/webrtc-apm/README.md. -->
   <ItemGroup>
     <None Include="Native\webrtc-apm\win-x64\webrtc-apm.dll" Link="webrtc-apm.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="Native\voice-models\*.onnx" Link="voice-models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <!-- ONNX Runtime for live voice's VAD and turn detector: the managed API only. The native runtime
+       is referenced by the apps that run it (Desktop, the tests), so Android does not carry it. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.30.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Automaton.Dsp\Automaton.Dsp.csproj" />
   </ItemGroup>
 
 </Project>

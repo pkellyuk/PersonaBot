@@ -201,6 +201,8 @@ public partial class App : Application
             // Live voice's speech-to-text server, found through its state file (LIVEVOICE.md §5).
             var sttStopped = new Automaton.Core.Voice.SpeechToTextServer().Stop();
             AutomatonDebug.Log($"App.StopSpawnedModelServers: speech-to-text server stopped={sttStopped}");
+            var ttsStopped = new Automaton.Core.Voice.TextToSpeechServer().Stop();
+            AutomatonDebug.Log($"App.StopSpawnedModelServers: text-to-speech server stopped={ttsStopped}");
 
             var modelStudio = mainViewModel.ModelStudioViewModel;
             if (modelStudio == null)

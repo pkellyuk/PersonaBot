@@ -1279,6 +1279,22 @@
                                 <TextBlock Text="{Binding SttServerStatus}" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
                             </StackPanel>
                         </Grid>
+                        <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto" RowSpacing="8">
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Voice (Kokoro)" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <ComboBox MinWidth="120" ItemsSource="{Binding LiveVoiceTtsVoices}" SelectedItem="{Binding LiveVoiceTtsVoice}"
+                                          ToolTip.Tip="a = American, b = British; f = female, m = male"/>
+                                <ComboBox MinWidth="100" ItemsSource="{Binding LiveVoiceSttDevices}" SelectedItem="{Binding LiveVoiceTtsDevice}"
+                                          ToolTip.Tip="auto: the card with the most free memory, else the CPU"/>
+                                <Button Content="Test voice" Command="{Binding TestVoiceCommand}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <Button Content="Start" Command="{Binding StartTtsServerCommand}"/>
+                                <Button Content="Stop" Command="{Binding StopTtsServerCommand}"/>
+                                <Button Content="Check" Command="{Binding CheckTtsServerCommand}"/>
+                                <TextBlock Text="{Binding TtsServerStatus}" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button Content="Echo check" Command="{Binding RunEchoCheckCommand}"/>
                             <TextBlock Text="plays a sentence 3 times at the current volume" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource TextDimBrush}"/>

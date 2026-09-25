@@ -63,6 +63,29 @@ public class LiveVoiceConfig
     [JsonPropertyName("whisperServerUrl")]
     public string WhisperServerUrl { get; set; } = "http://127.0.0.1:8081";
 
+    /// <summary>The Kokoro-FastAPI checkout (with its .venv); empty means %USERPROFILE%\dev\Kokoro-FastAPI.</summary>
+    [JsonPropertyName("ttsFolder")]
+    public string TtsFolder { get; set; } = string.Empty;
+
+    [JsonPropertyName("ttsPort")]
+    public int TtsPort { get; set; } = 8085;
+
+    /// <summary>auto, cpu or cuda:N, as for speech-to-text. Kokoro on the CPU took ~580 ms for a short phrase in phase 0.</summary>
+    [JsonPropertyName("ttsDevice")]
+    public string TtsDevice { get; set; } = "auto";
+
+    /// <summary>A Kokoro voice (af_heart, af_bella, bf_emma, am_michael...).</summary>
+    [JsonPropertyName("ttsVoice")]
+    public string TtsVoice { get; set; } = "af_heart";
+
+    [JsonPropertyName("ttsSpeed")]
+    public double TtsSpeed { get; set; } = 1.0;
+
+    public string ResolveTtsFolder() =>
+        !string.IsNullOrWhiteSpace(TtsFolder)
+            ? Environment.ExpandEnvironmentVariables(TtsFolder.Trim())
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "dev", "Kokoro-FastAPI");
+
     public string ResolveSttFolder() =>
         !string.IsNullOrWhiteSpace(SttFolder)
             ? Environment.ExpandEnvironmentVariables(SttFolder.Trim())

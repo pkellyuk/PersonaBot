@@ -394,7 +394,8 @@ public sealed class WhisperSegmentSpeechToText : IStreamingSpeechToText
         return Task.CompletedTask;
     }
 
-    internal static byte[] ToWav(float[] audio)
+    /// <summary>16-bit mono WAV bytes for <paramref name="audio"/> at <paramref name="sampleRate"/>.</summary>
+    public static byte[] ToWav(float[] audio, int sampleRate = 16000)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
@@ -405,8 +406,8 @@ public sealed class WhisperSegmentSpeechToText : IStreamingSpeechToText
         writer.Write(16);
         writer.Write((short)1);
         writer.Write((short)1);
-        writer.Write(16000);
-        writer.Write(32000);
+        writer.Write(sampleRate);
+        writer.Write(sampleRate * 2);
         writer.Write((short)2);
         writer.Write((short)16);
         writer.Write("data"u8.ToArray());

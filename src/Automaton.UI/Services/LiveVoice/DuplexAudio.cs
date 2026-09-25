@@ -109,16 +109,21 @@ public sealed class DuplexAudio : IDisposable
         AutomatonDebug.Log($"[LIVEVOICE] DuplexAudio.Start: Exit - mic '{MicrophoneName}' as {_recorder.WaveFormat}, aecControl={_recorder.AcousticEchoCancellationControl != null}; speakers '{SpeakersName}' latency {_player.LatencyMilliseconds}ms; webrtc={_webRtc != null}");
     }
 
-    /// <summary>Queues audio to play. Any rate or channel count; it is converted to 48 kHz mono.</summary>
-    public void Play(float[] samples, int sampleRate, int channels = 1)
+    /// <summary>
+    /// Queues audio to play. Any rate or channel count; it is converted to 48 kHz mono. Returns where
+    /// it starts and how long it is, in <see cref="PlayedSamples"/> terms, so a caller can tell from
+    /// the playback position how much of it has been heard.
+    /// </summary>
+    public (long StartSample, long Samples) Play(float[] samples, int sampleRate, int channels = 1)
     {
         if (samples == null || samples.Length == 0)
         {
-            return;
+            return (PlayedSamples, 0);
         }
 
         var queue = _queue ?? throw new InvalidOperationException("DuplexAudio is not started.");
-        queue.Enqueue(ToPlaybackFormat(samples, sampleRate, channels));
+        var converted = ToPlaybackFormat(samples, sampleRate, channels);
+        return (queue.Enqueue(converted), converted.Length);
     }
 
     /// <summary>Stops whatever is playing at once and drops everything queued (barge-in).</summary>
@@ -209,7 +214,7 @@ public sealed class DuplexAudio : IDisposable
     }
 
     /// <summary>Converts to 48 kHz mono floats with NAudio's WDL resampler.</summary>
-    internal static float[] ToPlaybackFormat(float[] samples, int sampleRate, int channels)
+    public static float[] ToPlaybackFormat(float[] samples, int sampleRate, int channels)
     {
         ISampleProvider source = new ArraySampleProvider(samples, sampleRate, Math.Max(1, channels));
         if (channels == 2)
@@ -226,7 +231,10 @@ public sealed class DuplexAudio : IDisposable
             source = new WdlResamplingSampleProvider(source, PlaybackRate);
         }
 
-        var output = new List<float>(samples.Length * PlaybackRate / Math.Max(1, sampleRate) / Math.Max(1, channels) + 1024);
+        // In long: samples x 48000 overflows int past ~1.9 s of 24 kHz speech (a real 3 s sentence
+        // threw here in the phase 5 test).
+        var expected = (long)samples.Length * PlaybackRate / Math.Max(1, sampleRate) / Math.Max(1, channels) + 1024;
+        var output = new List<float>((int)Math.Min(expected, int.MaxValue / 2));
         var buffer = new float[4096];
         int read;
         while ((read = source.Read(buffer)) > 0)
@@ -307,12 +315,15 @@ public sealed class DuplexAudio : IDisposable
             }
         }
 
-        public void Enqueue(float[] samples)
+        /// <summary>Queues samples; returns the <see cref="PlayedSamples"/> value at which they start.</summary>
+        public long Enqueue(float[] samples)
         {
             lock (_gate)
             {
+                var start = PlayedSamples + _queued;
                 _chunks.Enqueue(samples);
                 _queued += samples.Length;
+                return start;
             }
         }
 
@@ -353,11 +364,13 @@ public sealed class DuplexAudio : IDisposable
                     written += count;
                     _queued -= count;
                 }
+
+                // In the same lock as the queue count, so Enqueue always sees the two agree.
+                PlayedSamples += written;
             }
 
             // Silence for the rest: the stream never ends while live voice is on.
             buffer[written..].Clear();
-            PlayedSamples += written;
             if (_webRtc != null)
             {
                 _renderFrames.Add(buffer, frame => _webRtc.ProcessRender(frame));

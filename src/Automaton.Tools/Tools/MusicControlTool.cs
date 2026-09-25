@@ -61,7 +61,7 @@ public class MusicControlTool : BaseTool<MusicControlToolParameters>
     public override string Id => MusicToolOutput.ControlToolId;
 
     public override string Description =>
-        "Runs the local music setup: checks or starts/stops the music server, lists and searches the songs made so far, plays or stops a song on this PC's speakers, deletes a song, and changes music settings. Use generate_music to make a new song.";
+        "Runs the local music setup: checks or starts/stops the music server, lists and searches the songs made so far, plays or stops a song on this PC's speakers, deletes a song, and changes music settings. Use generate_music to make a new song, or with mode cover or remix to remake one of these in a new style.";
 
     public override JsonSchema Parameters { get; }
 
@@ -431,6 +431,11 @@ public class MusicControlTool : BaseTool<MusicControlToolParameters>
         if (song.HasSidecar)
         {
             parts.Add(song.Info.IsInstrumental ? "instrumental" : "vocals");
+        }
+
+        if (song.Info.IsDerived && !string.IsNullOrWhiteSpace(song.Info.SourceTitle))
+        {
+            parts.Add($"{song.Info.Mode} of \"{song.Info.SourceTitle}\"");
         }
 
         if (!string.IsNullOrWhiteSpace(song.Info.Prompt))

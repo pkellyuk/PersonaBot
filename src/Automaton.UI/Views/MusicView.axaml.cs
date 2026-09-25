@@ -41,6 +41,41 @@ public partial class MusicView : UserControl
         }
     }
 
+    private async void OnBrowseSourceClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+            if (storage == null || !storage.CanOpen)
+            {
+                AutomatonDebug.LogWarning("MusicView.OnBrowseSourceClick: no file picker available");
+                return;
+            }
+
+            var picked = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Choose a song to cover or remix",
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("Audio") { Patterns = ["*.mp3", "*.flac", "*.wav", "*.ogg", "*.opus", "*.m4a", "*.aac"] }
+                ]
+            });
+
+            var path = picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
+            AutomatonDebug.Log($"MusicView.OnBrowseSourceClick: {path ?? "(cancelled)"}");
+            if (path != null && DataContext is MusicViewModel viewModel)
+            {
+                viewModel.UseSourceFile(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MusicView.OnBrowseSourceClick: {ex.GetType().Name}: {ex.Message}");
+            Services.AppErrorReporter.Report("Choose a song", ex);
+        }
+    }
+
     private async Task<string?> PickFolderAsync(string title)
     {
         try

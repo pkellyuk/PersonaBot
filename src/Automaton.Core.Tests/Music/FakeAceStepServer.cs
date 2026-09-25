@@ -63,8 +63,30 @@ internal sealed class FakeAceStepServer : HttpMessageHandler
 
         if (path.EndsWith("release_task", StringComparison.Ordinal))
         {
-            var body = await request.Content!.ReadAsStringAsync(cancellationToken);
-            var payload = (JsonObject)JsonNode.Parse(body)!;
+            JsonObject payload;
+            if (request.Content is MultipartFormDataContent form)
+            {
+                // A cover or remix: fields as text parts, the source as the src_audio file part.
+                payload = new JsonObject();
+                foreach (var part in form)
+                {
+                    var name = part.Headers.ContentDisposition?.Name?.Trim('"') ?? "";
+                    if (part.Headers.ContentDisposition?.FileName != null)
+                    {
+                        var bytes = await part.ReadAsByteArrayAsync(cancellationToken);
+                        payload[name] = $"<file {part.Headers.ContentDisposition.FileName.Trim('"')} {bytes.Length} bytes {part.Headers.ContentType}>";
+                        continue;
+                    }
+
+                    payload[name] = await part.ReadAsStringAsync(cancellationToken);
+                }
+            }
+            else
+            {
+                var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+                payload = (JsonObject)JsonNode.Parse(body)!;
+            }
+
             string id;
             lock (_gate)
             {

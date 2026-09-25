@@ -113,6 +113,35 @@ public partial class MusicViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _variations = 1;
 
+    /// <summary>new, cover or remix (MUSIC.md §4b).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesSource))]
+    [NotifyPropertyChangedFor(nameof(UsesNewSongFields))]
+    private string _mode = MusicModes.New;
+
+    /// <summary>The song to cover or remix: a library reference or an audio file's full path.</summary>
+    [ObservableProperty]
+    private string _sourceText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StrengthText))]
+    private double _strength = MusicModes.DefaultCoverStrength;
+
+    public IReadOnlyList<string> ModeChoices => MusicModes.All;
+
+    public bool UsesSource => MusicModes.UsesSource(Mode);
+
+    /// <summary>Length, BPM, key and time come from the source in a cover or remix.</summary>
+    public bool UsesNewSongFields => !UsesSource;
+
+    public string StrengthText => Strength.ToString("0.00", CultureInfo.InvariantCulture);
+
+    partial void OnModeChanged(string value)
+    {
+        // Each mode starts from its own sensible strength; the slider still overrides it.
+        Strength = MusicModes.DefaultStrength(value);
+    }
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(GenerateCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelGenerateCommand))]
@@ -482,12 +511,39 @@ public partial class MusicViewModel : ObservableObject, IDisposable
         }
 
         var config = CurrentMusicConfig();
+        var mode = MusicModes.Normalise(Mode);
+        MusicSource? source = null;
+        if (MusicModes.UsesSource(mode))
+        {
+            try
+            {
+                source = new MusicLibrary(config.ResolveOutputFolder()).ResolveSource(SourceText);
+            }
+            catch (Exception ex) when (ex is ArgumentException or FileNotFoundException)
+            {
+                GenerateStatus = ex.Message;
+                AutomatonDebug.Log($"MusicViewModel.Generate: Exit - source not usable: {ex.Message}");
+                return;
+            }
+        }
+
+        // A cover with no lyrics given reuses a library song's own, so its vocals are kept;
+        // Instrumental drops them on purpose.
+        var lyrics = Instrumental
+            ? (source != null ? "[Instrumental]" : string.Empty)
+            : Lyrics.Trim().Length > 0 ? Lyrics.Trim() : source?.Lyrics ?? string.Empty;
+        var title = Title.Trim().Length > 0 || source == null ? Title.Trim() : $"{source.Title} ({mode})";
+
         var request = new MusicRequest
         {
             Prompt = Prompt.Trim(),
-            Lyrics = Instrumental ? string.Empty : Lyrics.Trim(),
-            Title = Title.Trim(),
-            DurationSeconds = duration,
+            Lyrics = lyrics,
+            Title = title,
+            Mode = mode,
+            SourceAudioPath = source?.FilePath ?? string.Empty,
+            SourceTitle = source?.Title ?? string.Empty,
+            Strength = source != null ? Math.Clamp(Strength, 0, 1) : null,
+            DurationSeconds = source?.DurationSeconds ?? duration,
             Bpm = bpm == null ? null : (int)Math.Round(bpm.Value),
             Key = Key.Trim(),
             TimeSignature = TimeSignature ?? string.Empty,
@@ -682,6 +738,46 @@ public partial class MusicViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Copies a song's inputs into the Create form, to make another like it.</summary>
+    /// <summary>Sets Create up to cover this song: keep it, restyle it.</summary>
+    [RelayCommand]
+    private void CoverSong(SongViewModel? song) => StartFromSong(song, MusicModes.Cover);
+
+    /// <summary>Sets Create up to remix this song: a looser take on it.</summary>
+    [RelayCommand]
+    private void RemixSong(SongViewModel? song) => StartFromSong(song, MusicModes.Remix);
+
+    private void StartFromSong(SongViewModel? song, string mode)
+    {
+        if (song == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"MusicViewModel.StartFromSong: {mode} of {song.FileName}");
+        Mode = mode;
+        SourceText = song.FilePath;
+        Title = string.Empty;
+        Lyrics = song.Lyrics;
+        Instrumental = song.Song?.HasSidecar == true && song.Song.Info.IsInstrumental;
+        GenerateStatus = $"Ready to {mode} \"{song.Title}\": describe the new style above, then Generate.";
+    }
+
+    /// <summary>Sets the source to a file picked on disk (from the view's file picker).</summary>
+    public void UseSourceFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"MusicViewModel.UseSourceFile: {path}");
+        SourceText = path;
+        if (!UsesSource)
+        {
+            Mode = MusicModes.Cover;
+        }
+    }
+
     [RelayCommand]
     private void UseSettings(SongViewModel? song)
     {

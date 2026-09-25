@@ -33,4 +33,16 @@ public class GenerateMusicToolParameters
 
     [JsonPropertyName("variations")]
     public int? Variations { get; set; }
+
+    /// <summary>new (default), cover or remix.</summary>
+    [JsonPropertyName("mode")]
+    public string? Mode { get; set; }
+
+    /// <summary>cover / remix: a library song ("latest", a number, title words) or an audio file's full path.</summary>
+    [JsonPropertyName("source")]
+    public string? Source { get; set; }
+
+    /// <summary>cover / remix: 0..1, how closely to follow the source.</summary>
+    [JsonPropertyName("strength")]
+    public double? Strength { get; set; }
 }

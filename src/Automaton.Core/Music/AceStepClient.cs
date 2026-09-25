@@ -8,6 +8,34 @@ using Automaton.Core.Services;
 
 namespace Automaton.Core.Music;
 
+/// <summary>
+/// What a request makes (MUSIC.md §4b). Cover and remix are the same ACE-Step task - its Gradio
+/// "Remix" mode is <c>task_type: cover</c> - at different strengths: a cover keeps the source's
+/// melody and structure, a remix treats it more loosely.
+/// </summary>
+public static class MusicModes
+{
+    public const string New = "new";
+    public const string Cover = "cover";
+    public const string Remix = "remix";
+
+    public const double DefaultCoverStrength = 0.8;
+    public const double DefaultRemixStrength = 0.45;
+
+    public static readonly IReadOnlyList<string> All = [New, Cover, Remix];
+
+    public static string Normalise(string? mode)
+    {
+        var value = (mode ?? string.Empty).Trim().ToLowerInvariant();
+        return value is Cover or Remix ? value : New;
+    }
+
+    public static bool UsesSource(string? mode) => Normalise(mode) != New;
+
+    public static double DefaultStrength(string? mode) =>
+        Normalise(mode) == Remix ? DefaultRemixStrength : DefaultCoverStrength;
+}
+
 /// <summary>One song request, in Automaton's terms; <see cref="AceStepClient"/> maps it to the API.</summary>
 public sealed class MusicRequest
 {
@@ -38,6 +66,23 @@ public sealed class MusicRequest
 
     /// <summary>flac, mp3 or wav (see <see cref="Models.MusicConfig.AudioFormats"/>).</summary>
     public string AudioFormat { get; init; } = Models.MusicConfig.DefaultAudioFormat;
+
+    /// <summary><see cref="MusicModes.New"/>, <see cref="MusicModes.Cover"/> or <see cref="MusicModes.Remix"/>.</summary>
+    public string Mode { get; init; } = MusicModes.New;
+
+    /// <summary>The song a cover or remix starts from; uploaded to the server with the request.</summary>
+    public string SourceAudioPath { get; init; } = string.Empty;
+
+    /// <summary>A readable name for the source, for the sidecar ("Night Drive", or a file name).</summary>
+    public string SourceTitle { get; init; } = string.Empty;
+
+    /// <summary>0..1, how closely a cover or remix follows the source; null uses the mode's default.</summary>
+    public double? Strength { get; init; }
+
+    public bool UsesSource => MusicModes.UsesSource(Mode);
+
+    public double ResolveStrength() =>
+        Math.Clamp(Strength ?? MusicModes.DefaultStrength(Mode), 0, 1);
 
     /// <summary>The chat that asked for it, recorded in the sidecar; empty for the Music page.</summary>
     public string SourceChat { get; init; } = string.Empty;
@@ -199,8 +244,25 @@ public sealed class AceStepClient : IDisposable
         }
 
         var payload = BuildReleasePayload(request);
-        AutomatonDebug.Log($"AceStepClient.SubmitAsync: Entry - prompt='{Clip(request.Prompt)}', instrumental={MusicRequest.IsInstrumentalLyrics(request.Lyrics)}, duration={request.DurationSeconds?.ToString(CultureInfo.InvariantCulture) ?? "auto"}, variations={request.Variations}, thinking={request.Thinking}");
-        var data = await PostAsync("release_task", payload, cancellationToken).ConfigureAwait(false);
+        AutomatonDebug.Log($"AceStepClient.SubmitAsync: Entry - mode={MusicModes.Normalise(request.Mode)}, prompt='{Clip(request.Prompt)}', instrumental={MusicRequest.IsInstrumentalLyrics(request.Lyrics)}, duration={request.DurationSeconds?.ToString(CultureInfo.InvariantCulture) ?? "auto"}, variations={request.Variations}, thinking={request.Thinking}{(request.UsesSource ? $", source='{request.SourceAudioPath}', strength={request.ResolveStrength():0.00}" : string.Empty)}");
+
+        JsonNode? data;
+        if (request.UsesSource)
+        {
+            // The server refuses paths outside its own temp folder (release_task_audio_paths.py),
+            // so the source travels as a multipart upload - which also works for a remote server.
+            if (string.IsNullOrWhiteSpace(request.SourceAudioPath) || !File.Exists(request.SourceAudioPath))
+            {
+                throw new MusicServerException($"The song to {MusicModes.Normalise(request.Mode)} is not there: {request.SourceAudioPath}");
+            }
+
+            data = await PostAsync("release_task", () => BuildMultipart(payload, request.SourceAudioPath), cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            data = await PostAsync("release_task", () => new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json"), cancellationToken).ConfigureAwait(false);
+        }
+
         var taskId = ReadString(data, "task_id");
         if (string.IsNullOrWhiteSpace(taskId))
         {
@@ -220,7 +282,7 @@ public sealed class AceStepClient : IDisposable
         }
 
         var payload = new JsonObject { ["task_id_list"] = new JsonArray(taskId) };
-        var data = await PostAsync("query_result", payload, cancellationToken).ConfigureAwait(false);
+        var data = await PostAsync("query_result", () => new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json"), cancellationToken).ConfigureAwait(false);
         if (data is not JsonArray items)
         {
             throw new MusicServerException("The music server's /query_result answer had no job list.");
@@ -310,25 +372,35 @@ public sealed class AceStepClient : IDisposable
             payload["seed"] = request.Seed.Value;
         }
 
-        if (request.DurationSeconds != null)
+        if (request.UsesSource)
         {
-            payload["audio_duration"] = Math.Clamp(request.DurationSeconds.Value, MusicRequest.MinDurationSeconds, MusicRequest.MaxDurationSeconds);
+            // A cover keeps the source's length, tempo, key and metre; setting them here would
+            // fight the audio it is following.
+            payload["task_type"] = "cover";
+            payload["audio_cover_strength"] = request.ResolveStrength();
         }
-
-        if (request.Bpm != null)
+        else
         {
-            payload["bpm"] = Math.Clamp(request.Bpm.Value, 30, 300);
-        }
+            if (request.DurationSeconds != null)
+            {
+                payload["audio_duration"] = Math.Clamp(request.DurationSeconds.Value, MusicRequest.MinDurationSeconds, MusicRequest.MaxDurationSeconds);
+            }
 
-        if (!string.IsNullOrWhiteSpace(request.Key))
-        {
-            payload["key_scale"] = request.Key.Trim();
-        }
+            if (request.Bpm != null)
+            {
+                payload["bpm"] = Math.Clamp(request.Bpm.Value, 30, 300);
+            }
 
-        var timeSignature = NormaliseTimeSignature(request.TimeSignature);
-        if (timeSignature.Length > 0)
-        {
-            payload["time_signature"] = timeSignature;
+            if (!string.IsNullOrWhiteSpace(request.Key))
+            {
+                payload["key_scale"] = request.Key.Trim();
+            }
+
+            var timeSignature = NormaliseTimeSignature(request.TimeSignature);
+            if (timeSignature.Length > 0)
+            {
+                payload["time_signature"] = timeSignature;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(request.VocalLanguage))
@@ -445,11 +517,46 @@ public sealed class AceStepClient : IDisposable
         };
     }
 
-    private async Task<JsonNode?> PostAsync(string path, JsonObject payload, CancellationToken cancellationToken)
+    /// <summary>
+    /// The request as multipart form fields plus the source file as <c>src_audio</c>. Values go as
+    /// text; the server's parser reads "true"/"false" and numbers from strings.
+    /// </summary>
+    internal static MultipartFormDataContent BuildMultipart(JsonObject payload, string sourcePath)
+    {
+        var form = new MultipartFormDataContent();
+        foreach (var (name, value) in payload)
+        {
+            if (value == null)
+            {
+                continue;
+            }
+
+            var text = value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String
+                ? scalar.GetValue<string>()
+                : value.ToJsonString();
+            form.Add(new StringContent(text, Encoding.UTF8), name);
+        }
+
+        var file = new StreamContent(File.OpenRead(sourcePath));
+        file.Headers.ContentType = new MediaTypeHeaderValue(AudioMediaType(sourcePath));
+        form.Add(file, "src_audio", Path.GetFileName(sourcePath));
+        return form;
+    }
+
+    internal static string AudioMediaType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".wav" => "audio/wav",
+        ".flac" => "audio/flac",
+        ".ogg" or ".opus" => "audio/ogg",
+        ".m4a" or ".aac" => "audio/aac",
+        _ => "audio/mpeg"
+    };
+
+    private async Task<JsonNode?> PostAsync(string path, Func<HttpContent> createContent, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(RequestTimeout);
-        using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+        using var content = createContent();
         HttpResponseMessage response;
         try
         {

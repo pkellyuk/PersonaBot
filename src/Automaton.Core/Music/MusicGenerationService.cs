@@ -93,6 +93,12 @@ public sealed class MusicGenerationService
             throw new ArgumentException("A style prompt is required.", nameof(request));
         }
 
+        if (request.UsesSource && !File.Exists(request.SourceAudioPath))
+        {
+            // Checked before anything is queued: a missing source is not worth waiting on.
+            throw new MusicServerException($"The song to {MusicModes.Normalise(request.Mode)} is not there: {request.SourceAudioPath}");
+        }
+
         AutomatonDebug.Log($"MusicGenerationService.GenerateAsync: Entry - title='{request.Title}', server={_client.BaseUri}, folder={_library.Folder}, source='{request.SourceChat}'");
         var stopwatch = Stopwatch.StartNew();
         var reporter = new ProgressReporter(progress, stopwatch);
@@ -294,7 +300,11 @@ public sealed class MusicGenerationService
                 Thinking = request.Thinking,
                 SourceChat = request.SourceChat.Trim(),
                 Variation = variation,
-                CreatedAt = createdAt
+                CreatedAt = createdAt,
+                Mode = MusicModes.Normalise(request.Mode),
+                SourceTitle = request.UsesSource ? request.SourceTitle.Trim() : string.Empty,
+                SourceFile = request.UsesSource ? request.SourceAudioPath : string.Empty,
+                Strength = request.UsesSource ? request.ResolveStrength() : null
             };
             MusicLibrary.WriteSidecar(path, info);
             songs.Add(new MusicSong { FilePath = path, Info = info, HasSidecar = true });

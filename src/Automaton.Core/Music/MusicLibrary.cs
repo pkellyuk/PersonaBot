@@ -49,6 +49,23 @@ public sealed class MusicSongInfo
     [JsonPropertyName("sourceChat")]
     public string SourceChat { get; set; } = string.Empty;
 
+    /// <summary>new, cover or remix (MUSIC.md §4b).</summary>
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = MusicModes.New;
+
+    /// <summary>For a cover or remix: the song it started from.</summary>
+    [JsonPropertyName("sourceTitle")]
+    public string SourceTitle { get; set; } = string.Empty;
+
+    [JsonPropertyName("sourceFile")]
+    public string SourceFile { get; set; } = string.Empty;
+
+    [JsonPropertyName("strength")]
+    public double? Strength { get; set; }
+
+    [JsonIgnore]
+    public bool IsDerived => MusicModes.UsesSource(Mode);
+
     /// <summary>1-based when a request made several variations; 0 for a single song.</summary>
     [JsonPropertyName("variation")]
     public int Variation { get; set; }
@@ -75,6 +92,22 @@ public sealed class MusicSong
     public string DisplayTitle => !string.IsNullOrWhiteSpace(Info.Title)
         ? Info.Title
         : Path.GetFileNameWithoutExtension(FilePath);
+}
+
+/// <summary>The song a cover or remix starts from.</summary>
+public sealed class MusicSource
+{
+    public string FilePath { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+
+    /// <summary>Its lyrics when known (a library song's sidecar), reused when a cover is given none.</summary>
+    public string Lyrics { get; init; } = string.Empty;
+
+    /// <summary>False for a file from elsewhere on the PC, which a chat asks permission to read.</summary>
+    public bool IsInLibrary { get; init; }
+
+    /// <summary>Its length when its sidecar knows it; a cover keeps it, and the server does not report one.</summary>
+    public double? DurationSeconds { get; init; }
 }
 
 /// <summary>
@@ -308,6 +341,72 @@ public sealed class MusicLibrary
 
         candidates = matches;
         return null;
+    }
+
+    /// <summary>
+    /// The song a cover or remix starts from (MUSIC.md §4b): a library song by any reference
+    /// <see cref="Resolve"/> takes, or else an audio file anywhere on this PC by its full path.
+    /// Throws with the reason, and the choices when words match several songs.
+    /// </summary>
+    public MusicSource ResolveSource(string? reference)
+    {
+        if (string.IsNullOrWhiteSpace(reference))
+        {
+            throw new ArgumentException("Say which song to start from: \"latest\", a number from the library, words from its title, or the full path of an audio file.");
+        }
+
+        var text = reference.Trim().Trim('"');
+        if (Path.IsPathFullyQualified(text))
+        {
+            if (!File.Exists(text))
+            {
+                throw new FileNotFoundException($"There is no file at {text}.", text);
+            }
+
+            if (!IsAudioFile(text))
+            {
+                throw new ArgumentException($"{Path.GetFileName(text)} is not an audio file ({string.Join(", ", AudioExtensions)}).");
+            }
+
+            var inLibrary = IsInFolder(text) ? Load(text) : null;
+            AutomatonDebug.Log($"MusicLibrary.ResolveSource: '{reference}' -> file {text} (in library={inLibrary != null})");
+            return new MusicSource
+            {
+                FilePath = text,
+                Title = inLibrary?.DisplayTitle ?? Path.GetFileNameWithoutExtension(text),
+                Lyrics = inLibrary?.Info.Lyrics ?? string.Empty,
+                IsInLibrary = inLibrary != null,
+                DurationSeconds = inLibrary?.Info.DurationSeconds
+            };
+        }
+
+        var songs = List();
+        if (songs.Count == 0)
+        {
+            throw new ArgumentException("There are no songs in the library yet; give the full path of an audio file instead.");
+        }
+
+        var song = Resolve(text, songs, out var candidates);
+        if (song == null)
+        {
+            if (candidates.Count > 1)
+            {
+                var choices = string.Join("\n", candidates.Take(10).Select(c => $"{songs.ToList().FindIndex(s => s.FilePath == c.FilePath) + 1}. \"{c.DisplayTitle}\" [{c.FileName}]"));
+                throw new ArgumentException($"\"{reference}\" matches {candidates.Count} songs; say which by number:\n{choices}");
+            }
+
+            throw new ArgumentException($"No song in the library matches \"{reference}\" ({songs.Count} song(s)). A file elsewhere needs its full path.");
+        }
+
+        AutomatonDebug.Log($"MusicLibrary.ResolveSource: '{reference}' -> library song {song.FileName}");
+        return new MusicSource
+        {
+            FilePath = song.FilePath,
+            Title = song.DisplayTitle,
+            Lyrics = song.Info.Lyrics,
+            IsInLibrary = true,
+            DurationSeconds = song.Info.DurationSeconds
+        };
     }
 
     /// <summary>Songs whose title, style, lyrics or file name contain every word of <paramref name="query"/>.</summary>

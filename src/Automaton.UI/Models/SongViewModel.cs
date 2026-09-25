@@ -188,6 +188,11 @@ public partial class SongViewModel : ObservableObject, ISongPlaybackListener
             parts.Add(song.Info.IsInstrumental ? "instrumental" : "vocals");
         }
 
+        if (song.Info.IsDerived && !string.IsNullOrWhiteSpace(song.Info.SourceTitle))
+        {
+            parts.Add($"{song.Info.Mode} of {song.Info.SourceTitle}");
+        }
+
         return string.Join(" · ", parts);
     }
 

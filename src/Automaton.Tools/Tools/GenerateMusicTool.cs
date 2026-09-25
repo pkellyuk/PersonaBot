@@ -34,7 +34,13 @@ public class GenerateMusicTool : BaseTool<GenerateMusicToolParameters>
                 ["timeSignature"] = Property("string", "\"4/4\", \"3/4\", \"2/4\" or \"6/8\". Omit to let the model choose."),
                 ["vocalLanguage"] = Property("string", "Language of the lyrics as an ISO 639-1 code (en, es, fr, ja, zh...). Omit to detect it."),
                 ["seed"] = Property("integer", "A fixed seed to reproduce a song; omit for a new one each time."),
-                ["variations"] = Property("integer", $"How many different takes to make at once, 1-{MusicRequest.MaxVariations}. Default 1.")
+                ["variations"] = Property("integer", $"How many different takes to make at once, 1-{MusicRequest.MaxVariations}. Default 1."),
+                ["mode"] = Property("string",
+                    "new (default): a new song. cover: the source song redone in the style of prompt, keeping its melody and structure. " +
+                    "remix: a looser reinterpretation of the source in the style of prompt. Length, bpm, key and time signature come from the source.",
+                    MusicModes.All.ToList()),
+                ["source"] = Property("string", "For cover and remix: the song to start from - \"latest\", a number from music_control list_songs, words from its title, or the full path of an audio file on this PC."),
+                ["strength"] = Property("number", $"For cover and remix: 0-1, how closely to follow the source (1 = very close). Defaults: cover {MusicModes.DefaultCoverStrength}, remix {MusicModes.DefaultRemixStrength}; about 0.2 keeps only a hint of it.")
             },
             new List<string> { "prompt" });
     }
@@ -42,7 +48,8 @@ public class GenerateMusicTool : BaseTool<GenerateMusicToolParameters>
     public override string Id => MusicToolOutput.ToolId;
 
     public override string Description =>
-        "Composes and records a complete song (vocals and backing, or an instrumental) from a style description and optional lyrics, using the local music model, and saves it. The user gets a player for it in the chat. It can take a few minutes, longer for the very first song. Write the lyrics yourself when the user gives a theme rather than words.";
+        "Composes and records a complete song (vocals and backing, or an instrumental) from a style description and optional lyrics, using the local music model, and saves it. The user gets a player for it in the chat. It can take a few minutes, longer for the very first song. Write the lyrics yourself when the user gives a theme rather than words. " +
+        "With mode cover or remix it remakes an existing song (source) in a new style; a library song's lyrics are reused unless new ones are given, and an outside song keeps its vocals only if its lyrics are given.";
 
     public override JsonSchema Parameters { get; }
 
@@ -73,7 +80,31 @@ public class GenerateMusicTool : BaseTool<GenerateMusicToolParameters>
             throw new InvalidOperationException("Music is turned off. The user can turn it on with \"Offer to chats\" on the Music page.");
         }
 
-        var request = BuildRequest(parameters, config, context);
+        MusicSource? source = null;
+        var mode = MusicModes.Normalise(parameters.Mode);
+        if (MusicModes.UsesSource(mode))
+        {
+            source = new MusicLibrary(config.ResolveOutputFolder()).ResolveSource(parameters.Source);
+            if (!source.IsInLibrary && context.AskPermissionCallback != null)
+            {
+                // A file from elsewhere on the PC is read and uploaded to the music server.
+                await context.AskPermissionCallback(new PermissionRequest
+                {
+                    Permission = "read",
+                    Patterns = new List<string> { source.FilePath },
+                    Always = new List<string> { Path.Combine(Path.GetDirectoryName(source.FilePath) ?? source.FilePath, "*") },
+                    Metadata = new Dictionary<string, object>
+                    {
+                        ["path"] = source.FilePath,
+                        ["purpose"] = $"{mode} it with the music server"
+                    }
+                }).ConfigureAwait(false);
+            }
+
+            AutomatonDebug.Log($"GenerateMusicTool.ExecuteInternalAsync: {mode} of {source.FilePath} (library={source.IsInLibrary}, known lyrics={source.Lyrics.Length} chars)");
+        }
+
+        var request = BuildRequest(parameters, config, context, source);
         var service = MusicGenerationService.Create(config, out var client);
         using (client)
         {
@@ -99,18 +130,40 @@ public class GenerateMusicTool : BaseTool<GenerateMusicToolParameters>
         }
     }
 
-    internal static MusicRequest BuildRequest(GenerateMusicToolParameters parameters, MusicConfig config, ToolContext context)
+    internal static MusicRequest BuildRequest(GenerateMusicToolParameters parameters, MusicConfig config, ToolContext context, MusicSource? source = null)
     {
         double? duration = parameters.DurationSeconds is > 0
             ? Math.Clamp(parameters.DurationSeconds.Value, MusicRequest.MinDurationSeconds, MusicRequest.MaxDurationSeconds)
             : null;
+        var mode = source == null ? MusicModes.New : MusicModes.Normalise(parameters.Mode);
+        var lyrics = parameters.Lyrics?.Trim() ?? string.Empty;
+        var title = parameters.Title?.Trim() ?? string.Empty;
+        if (source != null)
+        {
+            // Empty lyrics would make ACE-Step drop the vocals; a library song's own lyrics keep them.
+            if (lyrics.Length == 0)
+            {
+                lyrics = source.Lyrics;
+            }
+
+            if (title.Length == 0)
+            {
+                title = $"{source.Title} ({mode})";
+            }
+        }
 
         return new MusicRequest
         {
             Prompt = parameters.Prompt.Trim(),
-            Lyrics = parameters.Lyrics?.Trim() ?? string.Empty,
-            Title = parameters.Title?.Trim() ?? string.Empty,
-            DurationSeconds = duration,
+            Lyrics = lyrics,
+            Title = title,
+            Mode = mode,
+
+            // Not sent for a cover (it follows the source); kept for the sidecar, which the server leaves without a length.
+            DurationSeconds = source?.DurationSeconds ?? duration,
+            SourceAudioPath = source?.FilePath ?? string.Empty,
+            SourceTitle = source?.Title ?? string.Empty,
+            Strength = parameters.Strength is { } strength ? Math.Clamp(strength, 0, 1) : null,
             Bpm = parameters.Bpm is > 0 ? Math.Clamp(parameters.Bpm.Value, 30, 300) : null,
             Key = parameters.Key?.Trim() ?? string.Empty,
             TimeSignature = parameters.TimeSignature?.Trim() ?? string.Empty,
@@ -163,6 +216,10 @@ public class GenerateMusicTool : BaseTool<GenerateMusicToolParameters>
             }
 
             details.Add(song.Info.IsInstrumental ? "instrumental" : "with vocals");
+            if (song.Info.IsDerived)
+            {
+                details.Add($"{song.Info.Mode} of \"{song.Info.SourceTitle}\" at strength {song.Info.Strength?.ToString("0.##", CultureInfo.InvariantCulture)}");
+            }
             builder.AppendLine($"- {song.DisplayTitle}: {string.Join(", ", details)}");
         }
 

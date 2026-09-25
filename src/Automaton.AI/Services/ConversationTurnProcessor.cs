@@ -105,7 +105,62 @@ public sealed class ConversationTurnProcessor
         {
             throw new ArgumentNullException(nameof(context));
         }
-        
+
+        // Watch the callbacks through which a turn is told to stop for the human. The tool that
+        // called one may swallow what it threw, so the halt is recorded here and acted on after
+        // that tool call, whatever the tool did with it.
+        var halt = new TurnHalt();
+        var originalPermission = context.AskPermissionCallback;
+        var originalQuestion = context.AskQuestionCallback;
+        if (originalPermission != null)
+        {
+            context.AskPermissionCallback = async request =>
+            {
+                try
+                {
+                    await originalPermission(request).ConfigureAwait(false);
+                }
+                catch (ConversationTurnHaltException ex)
+                {
+                    halt.Record(ex, $"permission for {request?.Permission}");
+                    throw;
+                }
+            };
+        }
+
+        if (originalQuestion != null)
+        {
+            context.AskQuestionCallback = async request =>
+            {
+                try
+                {
+                    return await originalQuestion(request).ConfigureAwait(false);
+                }
+                catch (ConversationTurnHaltException ex)
+                {
+                    halt.Record(ex, "a question for the human");
+                    throw;
+                }
+            };
+        }
+
+        try
+        {
+            await ProcessTurnAsync(context, hooks, halt, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            context.AskPermissionCallback = originalPermission;
+            context.AskQuestionCallback = originalQuestion;
+        }
+    }
+
+    private async Task ProcessTurnAsync(
+        ToolContext context,
+        ConversationTurnProcessorHooks? hooks,
+        TurnHalt halt,
+        CancellationToken cancellationToken)
+    {
         AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Entry - messageCount={context.Messages?.Count ?? 0}");
         hooks ??= new ConversationTurnProcessorHooks();
         var toolSchemas = await BuildRequestToolSchemasAsync(context, hooks.FilterToolSchemas).ConfigureAwait(false);
@@ -359,8 +414,9 @@ public sealed class ConversationTurnProcessor
 
             AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: {response.ToolCalls.Count} tool call(s) this round trip");
 
-            foreach (var toolCall in response.ToolCalls)
+            for (var callIndex = 0; callIndex < response.ToolCalls.Count; callIndex++)
             {
+                var toolCall = response.ToolCalls[callIndex];
                 // Logged rather than thrown silently: when Stop appears not to work, the
                 // question is whether the loop ever saw the cancellation, and a bare
                 // ThrowIfCancellationRequested leaves no trace of the moment it did.
@@ -403,6 +459,12 @@ public sealed class ConversationTurnProcessor
                 {
                     throw;
                 }
+                catch (ConversationTurnHaltException ex)
+                {
+                    // The tool let it through. Recorded the same way as one it swallowed.
+                    halt.Record(ex, $"tool {toolCall.Tool}");
+                    context.Messages.Add(ConversationMessageFactory.CreateToolErrorMessage(toolCall, ex, $"Not completed: {ex.Message}"));
+                }
                 catch (Exception ex)
                 {
                     AutomatonDebug.LogError($"ConversationTurnProcessor.ProcessAsync: Tool failed - tool={toolCall.Tool}, error={ex.Message}");
@@ -411,6 +473,11 @@ public sealed class ConversationTurnProcessor
                         ex,
                         hooks.CreateToolErrorContent?.Invoke(ex)));
                     hooks.OnToolCallFailed?.Invoke(toolCall, ex);
+                }
+
+                if (halt.Exception != null)
+                {
+                    StopForHuman(context, response.ToolCalls, callIndex + 1, halt);
                 }
             }
 
@@ -817,6 +884,48 @@ public sealed class ConversationTurnProcessor
         return "[SYSTEM] The previous request to the model was rejected because a tool result was not correctly paired with " +
                "its tool call (provider error: " + (providerError ?? "unknown") + "). This is a transient message-ordering problem, " +
                "not a mistake in your reasoning. Continue from the current state and re-issue any tool calls you still need.";
+    }
+
+    /// <summary>
+    /// Ends the turn because a callback said only the human can go on. Every tool call of this
+    /// message that has not run is answered first - a call left without a result makes the
+    /// provider refuse the conversation's next request - and images are put after the results.
+    /// </summary>
+    private static void StopForHuman(ToolContext context, IReadOnlyList<ToolCallRequest> calls, int firstNotRun, TurnHalt halt)
+    {
+        var exception = halt.Exception!;
+        var notRun = 0;
+        for (var index = firstNotRun; index < calls.Count; index++)
+        {
+            context.Messages.Add(ConversationMessageFactory.CreateToolErrorMessage(
+                calls[index],
+                exception,
+                $"Not run: the turn stopped for the human - {exception.Message}"));
+            notRun++;
+        }
+
+        ToolImageMessages.KeepToolResultsTogether(context.Messages);
+        AutomatonDebug.LogWarning($"ConversationTurnProcessor.StopForHuman: turn stopped at {halt.Where}; {notRun} later tool call(s) answered as not run - {exception.GetType().Name}: {exception.Message}");
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();
+    }
+
+    /// <summary>The first stop-for-the-human raised during a turn, and where.</summary>
+    private sealed class TurnHalt
+    {
+        public ConversationTurnHaltException? Exception { get; private set; }
+        public string Where { get; private set; } = string.Empty;
+
+        public void Record(ConversationTurnHaltException exception, string where)
+        {
+            if (Exception != null)
+            {
+                return;
+            }
+
+            Exception = exception;
+            Where = where;
+            AutomatonDebug.LogWarning($"ConversationTurnProcessor: halt raised by {where} - {exception.Message}");
+        }
     }
 
     /// <summary>

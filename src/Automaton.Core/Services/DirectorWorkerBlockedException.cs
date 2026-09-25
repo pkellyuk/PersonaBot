@@ -14,7 +14,7 @@ namespace Automaton.Core.Services;
 /// goal <see cref="Automaton.Core.Models.DirectorGoalStatus.Blocked"/> rather than
 /// marking it failed or cancelled.
 /// </summary>
-public sealed class DirectorWorkerBlockedException : Exception
+public sealed class DirectorWorkerBlockedException : ConversationTurnHaltException
 {
     public DirectorWorkerBlockedException(string goalId, string question)
         : base($"Worker for goal {goalId} is waiting on an answer: {question}")

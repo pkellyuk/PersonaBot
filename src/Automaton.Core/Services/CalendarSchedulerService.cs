@@ -627,7 +627,7 @@ public sealed class CalendarTurnBusyException : Exception
     }
 }
 
-public sealed class CalendarNeedsInputException : Exception
+public sealed class CalendarNeedsInputException : ConversationTurnHaltException
 {
     public CalendarNeedsInputException(string message) : base(message)
     {

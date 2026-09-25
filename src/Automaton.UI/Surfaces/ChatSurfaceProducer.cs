@@ -206,6 +206,10 @@ public sealed class ChatSurfaceProducer : IDisposable
                     _bus.Publish(new ToolCallFailed(callId, se.ErrorMessage ?? "error") { ConversationId = cid });
                     break;
                 }
+                case "tool_progress":
+                    // A long tool's progress ("Making the song 45%") belongs on the status line.
+                    _bus.Publish(new GenerationStatus(true, StreamEventDescriber.Describe(se)) { ConversationId = cid });
+                    break;
                 case "compaction_started":
                     _bus.Publish(new CompactionStarted(se.EstimatedTokens ?? 0, se.TriggerTokens ?? 0, se.LimitTokens ?? 0) { ConversationId = cid });
                     break;

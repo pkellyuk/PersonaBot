@@ -1264,6 +1264,17 @@ public partial class MainWindowViewModel
                     });
                     return;
 
+                case "tool_progress":
+                    // A long tool (a song) saying how far it has got: status line only, so a
+                    // song that takes minutes does not fill the chat with progress lines.
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        var progressText = StreamEventDescriber.Describe(streamEvent);
+                        AutomatonDebug.Log($"[STREAM_EVENT] tool_progress: session={session.Key}, tool={streamEvent.ToolName}, {progressText}");
+                        UpdateSessionStatus(session, progressText, true);
+                    });
+                    return;
+
                 case "provider_retrying":
                     // The first retry of a turn is said once in the chat; after that only the
                     // status line changes, so a long outage does not fill the conversation.

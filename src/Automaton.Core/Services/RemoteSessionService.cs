@@ -1198,6 +1198,12 @@ public sealed class RemoteSessionService
                 Stream = "provider_retrying",
                 Chunk = JsonSerializer.Serialize(streamEvent)
             },
+            "tool_progress" => new SessionEventBody
+            {
+                Kind = "output",
+                Stream = "tool_progress",
+                Chunk = JsonSerializer.Serialize(streamEvent)
+            },
             _ => null
         };
     }
@@ -3021,7 +3027,8 @@ public sealed class RemoteSessionService
             or "role_response"
             or "assistant_response_rejected"
             or "streaming_loop_aborted"
-            or "provider_retrying";
+            or "provider_retrying"
+            or "tool_progress";
     }
 
     private void HandleProjectAdd(ConnectionEnvelope envelope)

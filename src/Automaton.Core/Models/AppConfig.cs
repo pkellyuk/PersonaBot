@@ -57,6 +57,10 @@ public class AppConfig
 
     [JsonPropertyName("director")]
     public DirectorConfig Director { get; set; } = new();
+
+    /// <summary>Song generation through a local ACE-Step server (MUSIC.md).</summary>
+    [JsonPropertyName("music")]
+    public MusicConfig Music { get; set; } = new();
 }
 
 public class DirectorConfig

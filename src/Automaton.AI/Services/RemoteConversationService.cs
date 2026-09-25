@@ -296,6 +296,14 @@ public sealed class RemoteConversationService : IRemoteConversationService
                             token,
                             force: true).ConfigureAwait(false),
 
+                    OnToolProgress = (toolCall, text) =>
+                        onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                        {
+                            Kind = "tool_progress",
+                            ToolName = toolCall.Tool,
+                            ErrorMessage = text
+                        }),
+
                     OnProviderRetrying = (attempt, delay, error) =>
                         onStreamEvent?.Invoke(new RemoteConversationStreamEvent
                         {

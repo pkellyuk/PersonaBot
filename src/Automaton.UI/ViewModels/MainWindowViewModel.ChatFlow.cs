@@ -412,6 +412,23 @@ public partial class MainWindowViewModel
                 });
             },
 
+            OnToolProgress = (toolCall, text) =>
+            {
+                var progressEvent = new RemoteConversationStreamEvent
+                {
+                    Kind = "tool_progress",
+                    ToolName = toolCall.Tool,
+                    ErrorMessage = text
+                };
+                SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(
+                    GetConversationStateId(session),
+                    progressEvent));
+
+                var progressText = StreamEventDescriber.Describe(progressEvent);
+                AutomatonDebug.Log($"MainWindowViewModel.OnToolProgress: session={session.Key}, tool={toolCall.Tool}, {progressText}");
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => UpdateSessionStatus(session, progressText, true));
+            },
+
             OnToolCallStarting = toolCall =>
             {
                 SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(

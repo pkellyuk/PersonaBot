@@ -21,6 +21,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Automaton.UI" />
     <InternalsVisibleTo Include="Automaton.DirectorCheck" />
+    <InternalsVisibleTo Include="Automaton.Core.Tests" />
   </ItemGroup>
 
 

@@ -345,6 +345,15 @@
   .msg-images {
     display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px;
   }
+  /* A song generate_music made: title, details, and the browser's own player. */
+  .msg-songs { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 2px; }
+  .msg-song {
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg-elev-2); padding: 8px 10px; max-width: 560px;
+  }
+  .msg-song .song-title { font-weight: 600; }
+  .msg-song .song-detail { font-size: 12px; opacity: .7; margin: 2px 0 6px; }
+  .msg-song audio { width: 100%; display: block; }
   .msg-images img {
     max-width: 100%; max-height: 420px;
     border: 1px solid var(--line); border-radius: 8px;
@@ -1171,6 +1180,62 @@
     if (wrap.childNodes.length) m.bodyEl.appendChild(wrap);
   }
 
+  // One <audio> per song, kept across transcript rebuilds. A TranscriptReset
+  // wipes and rebuilds every message on each streamed delta; a fresh element
+  // each time would stop a song the moment the model typed another word. The
+  // same element moved into the rebuilt message inside the same task keeps
+  // playing (a media element is paused only if it is still out of the
+  // document once the task ends).
+  var songAudioBySrc = Object.create(null);
+  function attachMessageSongs(m, songs) {
+    if (!m || !m.bodyEl) return;
+
+    var wrap = document.createElement("div");
+    wrap.className = "msg-songs";
+
+    for (var i = 0; i < songs.length; i++) {
+      var spec = songs[i] || {};
+      if (!spec.src) continue;
+
+      var card = document.createElement("div");
+      card.className = "msg-song";
+
+      var title = document.createElement("div");
+      title.className = "song-title";
+      title.textContent = safeStr(spec.title) || safeStr(spec.name) || "Song";
+      card.appendChild(title);
+
+      if (spec.detail) {
+        var detail = document.createElement("div");
+        detail.className = "song-detail";
+        detail.textContent = safeStr(spec.detail);
+        card.appendChild(detail);
+      }
+
+      var audio = songAudioBySrc[spec.src];
+      if (!audio) {
+        audio = document.createElement("audio");
+        audio.controls = true;
+        audio.preload = "none";
+        audio.src = spec.src;
+        audio.addEventListener("play", (function (self) {
+          return function () {
+            // One song at a time, as on the desktop.
+            for (var key in songAudioBySrc) {
+              var other = songAudioBySrc[key];
+              if (other !== self && !other.paused) other.pause();
+            }
+          };
+        })(audio));
+        songAudioBySrc[spec.src] = audio;
+      }
+      card.appendChild(audio);
+      wrap.appendChild(card);
+    }
+
+    if (wrap.childNodes.length) m.bodyEl.appendChild(wrap);
+  }
+
   var imgVeil = null;
   function showImage(src, alt) {
     if (!imgVeil) {
@@ -1445,7 +1510,7 @@
             var content = renderToolMarkers(safeStr(mm.content));
             // A message can be nothing but a screenshot, so an empty body is
             // only a reason to skip when there are no images either.
-            if (!content && !(mm.images && mm.images.length)) continue;
+            if (!content && !(mm.images && mm.images.length) && !(mm.songs && mm.songs.length)) continue;
             var tm = getOrCreateMessage("t_" + ti, trole);
             if (tm) {
               // Snapshot now: the next message's renderToolMarkers resets the
@@ -1455,6 +1520,7 @@
               // Images are referenced by URL, not carried in the transcript, so
               // a screenshot is fetched once rather than re-sent per token.
               if (mm.images && mm.images.length) { attachMessageImages(tm, mm.images); }
+              if (mm.songs && mm.songs.length) { attachMessageSongs(tm, mm.songs); }
               tm.finished = true;
             }
           }

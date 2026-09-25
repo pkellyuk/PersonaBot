@@ -63,14 +63,16 @@ public sealed class LlamaServerLauncher : IDisposable
     /// <summary>
     /// Starts the process. Returns false when it declined to start for an expected
     /// reason - the port is already serving, or another instance owns this service -
-    /// and throws only when the start itself failed.
+    /// and throws only when the start itself failed. <paramref name="environment"/> sets
+    /// variables for the child only (a Python server's CUDA_VISIBLE_DEVICES, for one).
     /// </summary>
     public bool Start(
         string exePath,
         IReadOnlyList<string> args,
         string workingDir,
         string cudaBin,
-        int? exclusivePort = null)
+        int? exclusivePort = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         AutomatonDebug.LogInfo($"LlamaServerLauncher.Start: Entry - instance='{_instanceName}', exe='{exePath}'");
 
@@ -129,6 +131,20 @@ public sealed class LlamaServerLauncher : IDisposable
 
             startInfo.Environment["PATH"] = cudaBin + Path.PathSeparator + existing;
             AutomatonDebug.Log($"LlamaServerLauncher.Start: prepended CUDA bin '{cudaBin}' to PATH");
+        }
+
+        if (environment != null)
+        {
+            foreach (var (name, value) in environment)
+            {
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                startInfo.Environment[name] = value;
+                AutomatonDebug.Log($"LlamaServerLauncher.Start: set {name}={value}");
+            }
         }
 
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };

@@ -44,6 +44,9 @@ public static class UiIcons
     public static Geometry Inbox { get; } = Geometry.Parse("M19,3 H5 A2,2 0 0 0 3,5 V19 A2,2 0 0 0 5,21 H19 A2,2 0 0 0 21,19 V5 A2,2 0 0 0 19,3 M19,5 V13 H16 L14,16 H10 L8,13 H5 V5 H19 Z");
 
     /// <summary>Stacked layers: a set of models to choose between, one of them loaded.</summary>
+    /// <summary>A quaver: the Music page, where songs are made and played.</summary>
+    public static Geometry Music { get; } = Geometry.Parse("M12,3 L12,13.55 C11.41,13.21 10.73,13 10,13 C7.79,13 6,14.79 6,17 C6,19.21 7.79,21 10,21 C12.21,21 14,19.21 14,17 L14,7 L18,7 L18,3 Z");
+
     public static Geometry Models { get; } = Geometry.Parse("M12,2 L22,7 L12,12 L2,7 Z M12,4.24 L5.87,7 L12,9.76 L18.13,7 Z M2,12 L4.24,10.88 L12,14.76 L19.76,10.88 L22,12 L12,17 Z M2,17 L4.24,15.88 L12,19.76 L19.76,15.88 L22,17 L12,22 Z");
 
     /// <summary>Paperclip: attach a file to the message being composed.</summary>

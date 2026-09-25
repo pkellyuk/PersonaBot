@@ -1,6 +1,7 @@
 ﻿using Automaton.AI.Interfaces;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
+using Automaton.Core.Music;
 using Automaton.Core.Services;
 using System.Text.RegularExpressions;
 
@@ -444,7 +445,17 @@ public sealed class ConversationTurnProcessor
                     }
 
                     context.CallId = toolCall.Id;
-                    var result = await tool.ExecuteAsync(toolCall.Arguments, context).ConfigureAwait(false);
+                    ToolResult result;
+                    var progressCall = toolCall;
+                    context.ProgressCallback = text => hooks.OnToolProgress?.Invoke(progressCall, text);
+                    try
+                    {
+                        result = await tool.ExecuteAsync(toolCall.Arguments, context).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        context.ProgressCallback = null;
+                    }
                     var transformedResult = hooks.TransformToolResultForContext?.Invoke(result) ?? result;
                     context.Messages.Add(ConversationMessageFactory.CreateToolMessage(toolCall, transformedResult));
                     // Images come off the raw result: both ToolResultContextSanitizer
@@ -983,9 +994,18 @@ public sealed class ConversationTurnProcessor
         var toolIds = await _toolRegistry.GetToolIdsAsync().ConfigureAwait(false);
         var shouldExposeSecondOpinion = _appConfig.Providers.Values.Count(provider => provider.Enabled) > 1;
 
+        // Songs need the local ACE-Step server; the tool is offered only once Music is turned on
+        // (MUSIC.md §4), so a chat is never handed a tool that can only fail.
+        var shouldExposeMusic = _appConfig.Music?.Enabled == true;
+
         foreach (var toolId in toolIds)
         {
             if (toolId == "get_second_opinion" && !shouldExposeSecondOpinion)
+            {
+                continue;
+            }
+
+            if (toolId == MusicToolOutput.ToolId && !shouldExposeMusic)
             {
                 continue;
             }
@@ -1310,6 +1330,13 @@ public sealed class ConversationTurnProcessorHooks
     public Action<ToolCallRequest>? OnToolCallStarting { get; set; }
     public Action<ToolCallRequest, ToolResult>? OnToolCallCompleted { get; set; }
     public Action<ToolCallRequest, Exception>? OnToolCallFailed { get; set; }
+
+    /// <summary>
+    /// A running tool reported progress through <see cref="ToolContext.ProgressCallback"/>:
+    /// (the call, the line). For the status line only; nothing is added to the chat.
+    /// </summary>
+    public Action<ToolCallRequest, string>? OnToolProgress { get; set; }
+
     public Func<ToolResult, ToolResult>? TransformToolResultForContext { get; set; }
 
     /// <summary>

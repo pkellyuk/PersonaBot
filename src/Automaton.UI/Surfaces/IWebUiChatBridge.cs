@@ -207,6 +207,13 @@ public interface IWebUiChatBridge
     Task<WebUiImage?> GetTranscriptImageAsync(string id);
 
     /// <summary>
+    /// The file behind a song in the transcript, by the file name the transcript
+    /// gave it, or <see langword="null"/>. Only songs in the conversation being
+    /// shown, and only files inside the music folder, are reachable.
+    /// </summary>
+    Task<string?> GetTranscriptSongPathAsync(string name) => Task.FromResult<string?>(null);
+
+    /// <summary>
     /// What clearing the current chat would destroy, so the browser can name it
     /// in its own confirmation rather than raising one on the desktop.
     /// </summary>

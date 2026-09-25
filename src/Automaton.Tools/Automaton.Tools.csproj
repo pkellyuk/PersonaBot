@@ -23,4 +23,8 @@
     <ProjectReference Include="..\Automaton.AI\Automaton.AI.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Automaton.Core.Tests" />
+  </ItemGroup>
+
 </Project>

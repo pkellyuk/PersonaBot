@@ -35,6 +35,9 @@ public static class StreamEventDescriber
             "assistant_response_rejected" => "Response rejected",
             "streaming_loop_aborted" => "Stopped a looping response",
             "provider_retrying" => "Connection lost - retrying…",
+            "tool_progress" => string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
+                ? $"Running {tool}…"
+                : streamEvent.ErrorMessage.Trim(),
             "turn_incomplete" => "Turn ended early",
             "compaction_started" => "Compacting context…",
             "compaction_completed" => "Context compacted",

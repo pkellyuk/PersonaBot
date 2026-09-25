@@ -1,0 +1,198 @@
+using System.Diagnostics;
+using System.Globalization;
+using Automaton.Core.Music;
+using Automaton.Core.Services;
+using Automaton.UI.Services;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Automaton.UI.Models;
+
+/// <summary>
+/// One song as a row with ▶/■ (MUSIC.md §5): under a chat message that generate_music produced,
+/// and in the Music page's library. Play state comes from the shared <see cref="SongPlayer"/>, so
+/// every row showing the same file agrees.
+/// </summary>
+public partial class SongViewModel : ObservableObject, ISongPlaybackListener
+{
+    [ObservableProperty]
+    private bool _isPlaying;
+
+    [ObservableProperty]
+    private string _positionText = string.Empty;
+
+    [ObservableProperty]
+    private string _detail = string.Empty;
+
+    [ObservableProperty]
+    private bool _exists;
+
+    /// <summary>Library rows only: the first click on Delete arms it, the second deletes.</summary>
+    [ObservableProperty]
+    private bool _isConfirmingDelete;
+
+    public SongViewModel(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            throw new ArgumentException("A song path is required.", nameof(filePath));
+        }
+
+        FilePath = filePath;
+        Song = File.Exists(filePath) ? MusicLibrary.Load(filePath) : null;
+        Exists = Song != null;
+        Title = Song?.DisplayTitle ?? Path.GetFileNameWithoutExtension(filePath);
+        Detail = BuildDetail(Song, null);
+        IsPlaying = SongPlayer.Shared.IsPlaying(filePath);
+        SongPlayer.Shared.Register(this);
+
+        if (Exists && Song?.Info.DurationSeconds is not > 0)
+        {
+            // No length in the sidecar (a bare mp3): read it off the file, away from the UI thread.
+            _ = ReadLengthAsync();
+        }
+    }
+
+    public SongViewModel(MusicSong song)
+        : this(song?.FilePath ?? throw new ArgumentNullException(nameof(song)))
+    {
+    }
+
+    public string FilePath { get; }
+    public MusicSong? Song { get; }
+    public string Title { get; }
+    public string FileName => Path.GetFileName(FilePath);
+    public string Prompt => Song?.Info.Prompt ?? string.Empty;
+    public string Lyrics => Song?.Info.Lyrics ?? string.Empty;
+    public bool HasLyrics => !string.IsNullOrWhiteSpace(Lyrics);
+    public string SourceChat => Song?.Info.SourceChat ?? string.Empty;
+    public bool IsFromChat => !string.IsNullOrWhiteSpace(SourceChat);
+    public string CreatedText => Song == null || Song.Info.CreatedAt == DateTimeOffset.MinValue
+        ? string.Empty
+        : Song.Info.CreatedAt.ToLocalTime().ToString("d MMM yyyy HH:mm", CultureInfo.CurrentCulture);
+
+    public string PlayGlyph => IsPlaying ? "■" : "▶";
+    public string PlayToolTip => IsPlaying ? "Stop" : Exists ? "Play" : "This song file is no longer there";
+    public string DeleteButtonText => IsConfirmingDelete ? "Really delete?" : "Delete";
+
+    partial void OnIsPlayingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(PlayGlyph));
+        OnPropertyChanged(nameof(PlayToolTip));
+        if (!value)
+        {
+            PositionText = string.Empty;
+        }
+    }
+
+    partial void OnIsConfirmingDeleteChanged(bool value) => OnPropertyChanged(nameof(DeleteButtonText));
+
+    [RelayCommand]
+    private void TogglePlay()
+    {
+        AutomatonDebug.Log($"SongViewModel.TogglePlay: {FilePath}, playing={IsPlaying}, exists={Exists}");
+        if (!IsPlaying && !File.Exists(FilePath))
+        {
+            Exists = false;
+            OnPropertyChanged(nameof(PlayToolTip));
+            AppErrorReporter.ReportMessage("Play song", $"The song is no longer at {FilePath}.");
+            return;
+        }
+
+        SongPlayer.Shared.Toggle(FilePath);
+    }
+
+    [RelayCommand]
+    private void OpenFolder()
+    {
+        AutomatonDebug.Log($"SongViewModel.OpenFolder: {FilePath}");
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{FilePath}\"") { UseShellExecute = true });
+                return;
+            }
+
+            var folder = Path.GetDirectoryName(FilePath);
+            if (!string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder))
+            {
+                Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+            }
+        }
+        catch (Exception ex)
+        {
+            AppErrorReporter.Report("Open song folder", ex);
+        }
+    }
+
+    public void OnPlaybackChanged(string? currentPath)
+    {
+        IsPlaying = currentPath != null && string.Equals(currentPath, FilePath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public void OnPositionChanged(string currentPath, TimeSpan position, TimeSpan length)
+    {
+        if (!string.Equals(currentPath, FilePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        PositionText = $"{Clock(position)} / {Clock(length)}";
+    }
+
+    private async Task ReadLengthAsync()
+    {
+        try
+        {
+            var length = await Task.Run(() =>
+            {
+                using var reader = new NAudio.Wave.AudioFileReader(FilePath);
+                return reader.TotalTime;
+            }).ConfigureAwait(false);
+            Dispatcher.UIThread.Post(() => Detail = BuildDetail(Song, length));
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log($"SongViewModel.ReadLengthAsync: could not read the length of {FilePath} - {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private static string BuildDetail(MusicSong? song, TimeSpan? measured)
+    {
+        if (song == null)
+        {
+            return "missing";
+        }
+
+        var parts = new List<string>();
+        var length = song.Info.DurationSeconds is > 0 ? TimeSpan.FromSeconds(song.Info.DurationSeconds.Value) : measured;
+        if (length is { } known && known > TimeSpan.Zero)
+        {
+            parts.Add(Clock(known));
+        }
+
+        if (song.Info.Bpm is > 0)
+        {
+            parts.Add($"{song.Info.Bpm} BPM");
+        }
+
+        if (!string.IsNullOrWhiteSpace(song.Info.Key))
+        {
+            parts.Add(song.Info.Key);
+        }
+
+        if (song.HasSidecar)
+        {
+            parts.Add(song.Info.IsInstrumental ? "instrumental" : "vocals");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string Clock(TimeSpan span) =>
+        span.TotalHours >= 1
+            ? span.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture)
+            : span.ToString(@"m\:ss", CultureInfo.InvariantCulture);
+}

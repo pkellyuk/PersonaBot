@@ -33,9 +33,15 @@ public static class WebChatTranscript
     /// from wants: a transcript is pushed on every streamed delta, so inlining
     /// a few hundred kilobytes of screenshot would be sent again per token.
     /// </param>
+    /// <param name="songSource">
+    /// Where the Shell should fetch a song generate_music made in a message
+    /// (MUSIC.md §5). Omit it and songs are left out, for the same reason as
+    /// images.
+    /// </param>
     public static string BuildJson(
         ChatSessionState? session,
-        Func<ChatAttachment, string>? imageSource = null)
+        Func<ChatAttachment, string>? imageSource = null,
+        Func<SongViewModel, string>? songSource = null)
     {
         var messages = new List<object>();
 
@@ -45,29 +51,56 @@ public static class WebChatTranscript
             {
                 string role = message.Kind == ChatMessage.ChatMessageKind.User ? "User" : "Assistant";
 
-                if (imageSource is null)
+                var entry = new Dictionary<string, object>
                 {
-                    messages.Add(new { role, content = message.Content ?? string.Empty });
-                    continue;
+                    ["role"] = role,
+                    ["content"] = message.Content ?? string.Empty
+                };
+
+                if (imageSource is not null)
+                {
+                    // Errored attachments are still listed. One whose bytes are not
+                    // held here is normal - it belongs to another device and is
+                    // fetched on first view - and dropping it would mean nothing
+                    // ever asks for it.
+                    var images = message.Attachments
+                        .Where(a => a.IsImage)
+                        .Select(a => new
+                        {
+                            id = a.Attachment.Id,
+                            name = a.FileName,
+                            src = imageSource(a.Attachment),
+                        })
+                        .ToList();
+
+                    if (images.Count > 0)
+                    {
+                        entry["images"] = images;
+                    }
                 }
 
-                // Errored attachments are still listed. One whose bytes are not
-                // held here is normal - it belongs to another device and is
-                // fetched on first view - and dropping it would mean nothing
-                // ever asks for it.
-                var images = message.Attachments
-                    .Where(a => a.IsImage)
-                    .Select(a => new
-                    {
-                        id = a.Attachment.Id,
-                        name = a.FileName,
-                        src = imageSource(a.Attachment),
-                    })
-                    .ToList();
+                if (songSource is not null && message.Songs.Count > 0)
+                {
+                    // Only songs whose file is on this machine: one made on another
+                    // device has nothing here to serve.
+                    var songs = message.Songs
+                        .Where(s => s.Exists)
+                        .Select(s => new
+                        {
+                            name = s.FileName,
+                            title = s.Title,
+                            detail = s.Detail,
+                            src = songSource(s),
+                        })
+                        .ToList();
 
-                messages.Add(images.Count == 0
-                    ? new { role, content = message.Content ?? string.Empty }
-                    : (object)new { role, content = message.Content ?? string.Empty, images });
+                    if (songs.Count > 0)
+                    {
+                        entry["songs"] = songs;
+                    }
+                }
+
+                messages.Add(entry);
             }
         }
 

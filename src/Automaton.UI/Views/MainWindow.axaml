@@ -566,6 +566,16 @@
                             </ContentControl.ContentTemplate>
                         </ContentControl>
 
+                        <!-- Music View (workspace-level: the ACE-Step server, song making and the library) -->
+                        <ContentControl Content="{Binding MusicViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Music}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:MusicViewModel">
+                                    <views:MusicView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
                         <!-- Files View (both workspace-level and project-specific) -->
                         <ContentControl Content="{Binding FilesViewModel}"
                                         IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Files}">

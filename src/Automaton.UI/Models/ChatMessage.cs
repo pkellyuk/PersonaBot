@@ -72,6 +72,7 @@ public partial class ChatMessage : ObservableObject
     private List<DisplayMessagePart> _messageParts = new();
     private List<string> _links = [];
     private readonly ObservableCollection<ToolActivityEntry> _toolEntries = new();
+    private readonly ObservableCollection<SongViewModel> _songs = new();
     private readonly StringBuilder _pendingStreamingContent = new();
     private bool _appendParagraphBreakBeforeNextText;
     private bool _showThinking = true;
@@ -161,6 +162,11 @@ public partial class ChatMessage : ObservableObject
     public bool HasAttachmentChips => !ShowsInlineImages && Attachments.Count > 0;
 
     public bool HasToolEntries => _toolEntries.Count > 0;
+
+    /// <summary>Songs made by generate_music during this reply, shown as player rows under it.</summary>
+    public ObservableCollection<SongViewModel> Songs => _songs;
+
+    public bool HasSongs => _songs.Count > 0;
     public bool HasLinks => _links.Count > 0;
 
     partial void OnIsStreamingChanged(bool value)
@@ -262,12 +268,40 @@ public partial class ChatMessage : ObservableObject
         AppendStructuredBlock($"<think>{Environment.NewLine}{text.Trim()}{Environment.NewLine}</think>");
     }
 
+    private void AddSongs(IReadOnlyList<string> songPaths)
+    {
+        if (songPaths == null || songPaths.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var path in songPaths)
+        {
+            if (_songs.Any(song => string.Equals(song.FilePath, path, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            try
+            {
+                _songs.Add(new SongViewModel(path));
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"ChatMessage.AddSongs: could not show {path} - {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        OnPropertyChanged(nameof(HasSongs));
+    }
+
     public void AddToolEntry(ToolActivityEntry entry)
     {
         FlushStreamingContent();
         _toolEntries.Add(entry);
         OnPropertyChanged(nameof(ToolEntries));
         OnPropertyChanged(nameof(HasToolEntries));
+        AddSongs(entry.SongPaths);
 
         _pendingToolCount++;
         if (entry.IsCall)

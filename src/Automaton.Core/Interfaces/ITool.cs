@@ -212,6 +212,15 @@ public class ToolContext
 
     [JsonIgnore]
     public Action<UIMessage>? UIMessageCallback { get; set; }
+
+    /// <summary>
+    /// A one-line progress report from a long-running tool ("Making the song 45%"). Set by the
+    /// turn processor only while a tool runs, and carried to the chat's status line as a
+    /// <c>tool_progress</c> stream event - in a headless host as well as the desktop, which
+    /// <see cref="UIMessageCallback"/> is not. Never added to the conversation.
+    /// </summary>
+    [JsonIgnore]
+    public Action<string>? ProgressCallback { get; set; }
 }
 
 /// <summary>

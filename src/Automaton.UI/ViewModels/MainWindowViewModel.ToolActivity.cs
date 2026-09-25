@@ -184,12 +184,22 @@ public partial class MainWindowViewModel
             ? $"+ Result: {toolName}"
             : $"+ Result: {toolName} -> {firstLine}";
 
+        // Read from the full output: the song lines come last, after anything the UI might trim.
+        var songPaths = Core.Music.MusicToolOutput.IsMusicTool(toolName)
+            ? Core.Music.MusicToolOutput.ReadSongPaths(output)
+            : [];
+        if (songPaths.Count > 0)
+        {
+            AutomatonDebug.Log($"MainWindowViewModel.CreateToolResultActivityEntry: {toolName} result names {songPaths.Count} song(s): {string.Join(", ", songPaths.Select(Path.GetFileName))}");
+        }
+
         return new ToolActivityEntry
         {
             Summary = $"<toolcall>{truncated}</toolcall>",
             Details = BuildToolResultDetails(toolName, result, truncated),
             ToolName = toolName,
-            IsCall = false
+            IsCall = false,
+            SongPaths = songPaths
         };
     }
 

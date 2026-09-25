@@ -635,6 +635,11 @@ public partial class MainWindowViewModel
                     InitializeModelStudio();
                     StatusText = "Models";
                     break;
+                case "Music":
+                    InitializeMusic();
+                    MusicViewModel?.LoadAsync().FireAndForget();
+                    StatusText = "Music";
+                    break;
                 case "FilesProject":
                     if (item.Project != null)
                     {
@@ -793,6 +798,62 @@ public partial class MainWindowViewModel
             ModelStudioViewModel.Images.LoadAsync().FireAndForget();
         }
 
+
+        /// <summary>Builds the Music page on first use.</summary>
+        private void InitializeMusic()
+        {
+            if (MusicViewModel != null)
+            {
+                return;
+            }
+
+            var configService = _serviceProvider?.GetService<IConfigService>();
+            if (configService == null)
+            {
+                AutomatonDebug.LogError("MainWindowViewModel.InitializeMusic: no IConfigService; the Music page cannot be built");
+                return;
+            }
+
+            AutomatonDebug.LogInfo("MainWindowViewModel.InitializeMusic: creating the Music page");
+            MusicViewModel = new MusicViewModel(configService);
+        }
+
+        /// <summary>
+        /// Starts the ACE-Step server at launch when the Music page's Auto start is ticked. The
+        /// flag is read from the config first, so a launch that starts nothing builds nothing.
+        /// </summary>
+        public async Task AutoStartMusicServerAsync()
+        {
+            AutomatonDebug.LogInfo("MainWindowViewModel.AutoStartMusicServerAsync: Entry");
+            try
+            {
+                var configService = _serviceProvider?.GetService<IConfigService>();
+                if (configService?.LoadOrCreateConfig().Music?.AutoStart != true)
+                {
+                    AutomatonDebug.LogInfo("MainWindowViewModel.AutoStartMusicServerAsync: Exit - auto start is off");
+                    return;
+                }
+
+                await Dispatcher.UIThread.InvokeAsync(async () =>
+                {
+                    InitializeMusic();
+                    if (MusicViewModel == null)
+                    {
+                        AutomatonDebug.LogWarning("MainWindowViewModel.AutoStartMusicServerAsync: the Music page did not build; nothing started");
+                        return;
+                    }
+
+                    await MusicViewModel.AutoStartAsync();
+                });
+
+                AutomatonDebug.LogInfo("MainWindowViewModel.AutoStartMusicServerAsync: Exit");
+            }
+            catch (Exception ex)
+            {
+                // A convenience: never let it stop the application from finishing its startup.
+                AutomatonDebug.LogError($"MainWindowViewModel.AutoStartMusicServerAsync: Exit - {ex.GetType().Name}: {ex.Message}");
+            }
+        }
 
         /// <summary>
         /// Starts the model servers ticked for autostart in Model Studio.

@@ -242,7 +242,60 @@ public partial class MainWindowViewModel : IWebUiChatBridge
         // the page is served from the master's root or behind a proxy prefix.
         return WebChatTranscript.BuildJson(
             session,
-            attachment => "webui/image/" + Uri.EscapeDataString(attachment.Id));
+            attachment => "webui/image/" + Uri.EscapeDataString(attachment.Id),
+            song => "webui/audio/" + Uri.EscapeDataString(song.FileName));
+    }
+
+    /// <inheritdoc />
+    public Task<string?> GetTranscriptSongPathAsync(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Task.FromResult<string?>(null);
+        }
+
+        var found = Dispatcher.UIThread.CheckAccess()
+            ? FindTranscriptSong(name)
+            : Dispatcher.UIThread.Invoke(() => FindTranscriptSong(name));
+        return Task.FromResult(found);
+    }
+
+    /// <summary>
+    /// A song in the conversation on show, by file name, if its file is inside the
+    /// music folder. Like images, a name is not a capability to read anything else.
+    /// </summary>
+    private string? FindTranscriptSong(string name)
+    {
+        var session = _webUiSession ?? _currentChatSession;
+        if (session is null)
+        {
+            return null;
+        }
+
+        var configService = _serviceProvider?.GetService<IConfigService>();
+        var folder = (configService?.LoadOrCreateConfig().Music ?? new MusicConfig()).ResolveOutputFolder();
+        var library = new Core.Music.MusicLibrary(folder);
+
+        foreach (ChatMessage message in session.Messages)
+        {
+            foreach (var song in message.Songs)
+            {
+                if (!string.Equals(song.FileName, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!library.IsInFolder(song.FilePath) || !File.Exists(song.FilePath))
+                {
+                    AutomatonDebug.LogWarning($"[WebUi] song '{name}' is at {song.FilePath}, which is not a file in the music folder {folder}; not serving it");
+                    return null;
+                }
+
+                return song.FilePath;
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc />

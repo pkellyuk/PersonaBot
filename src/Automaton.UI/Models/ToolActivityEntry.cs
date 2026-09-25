@@ -24,4 +24,10 @@ public partial class ToolActivityEntry : ObservableObject
     /// </summary>
     [ObservableProperty]
     private bool _isCall;
+
+    /// <summary>
+    /// Songs a generate_music result names (its <c>song:</c> lines). The chat message holding this
+    /// entry shows a player row for each, whether the result arrived live or was reloaded.
+    /// </summary>
+    public IReadOnlyList<string> SongPaths { get; init; } = [];
 }

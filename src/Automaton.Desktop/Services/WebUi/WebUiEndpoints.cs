@@ -59,6 +59,7 @@ public static class WebUiEndpoints
         app.Map("/webui/calendar", branch => branch.Run(context => HandleFeatureAsync(context, sessions, served, WebUiCalendarEndpoints.HandleAsync)));
         app.Map("/webui/attach", branch => branch.Run(context => HandleAttachAsync(context, sessions, hub)));
         app.Map("/webui/image", branch => branch.Run(context => HandleImageAsync(context, sessions, hub)));
+        app.Map("/webui/audio", branch => branch.Run(context => HandleAudioAsync(context, sessions, hub)));
         app.Map("/webui/pair", branch => branch.Run(context => HandlePairAsync(context, sessions)));
         app.Map("/webui/wait", branch => branch.Run(context => HandleWaitAsync(context, sessions)));
         app.Map("/webui/signout", branch => branch.Run(HandleSignOutAsync));
@@ -277,6 +278,42 @@ public static class WebUiEndpoints
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
     }
+
+    /// <summary>
+    /// Serves a song generate_music made, by the file name the transcript gave it
+    /// (MUSIC.md §5). Range requests are honoured so the browser's player can seek.
+    /// </summary>
+    private static async Task HandleAudioAsync(HttpContext context, WebUiSessionService sessions, WebUiHub hub)
+    {
+        if (!IsAuthenticated(context, sessions))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        var name = Uri.UnescapeDataString(context.Request.Path.Value?.Trim('/') ?? string.Empty);
+        var path = await hub.GetSongPathAsync(name);
+        if (path is null)
+        {
+            AutomatonDebug.Log($"WebUiEndpoints.HandleAudioAsync: no song '{name}' in the conversation on show");
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        AutomatonDebug.Log($"WebUiEndpoints.HandleAudioAsync: serving {path}, range='{context.Request.Headers.Range}'");
+        context.Response.Headers.CacheControl = "private, max-age=3600";
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        await Results.File(path, AudioMediaType(path), enableRangeProcessing: true).ExecuteAsync(context);
+    }
+
+    private static string AudioMediaType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".wav" => "audio/wav",
+        ".flac" => "audio/flac",
+        ".ogg" or ".opus" => "audio/ogg",
+        ".m4a" or ".aac" => "audio/aac",
+        _ => "audio/mpeg"
+    };
 
     private static async Task HandleSocketAsync(HttpContext context, WebUiSessionService sessions, WebUiHub hub)
     {

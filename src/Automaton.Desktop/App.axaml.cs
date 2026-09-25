@@ -105,6 +105,10 @@ public partial class App : Application
             // not wait for either. It returns immediately when nothing is ticked.
             _ = mainViewModel.AutoStartModelServersAsync();
 
+            // The ACE-Step music server, when the Music page's Auto start is ticked (MUSIC.md §6).
+            // Not awaited either; returns at once when it is off.
+            _ = mainViewModel.AutoStartMusicServerAsync();
+
             // The computer-use viewer opens itself the moment the model takes control,
             // so the operator sees what is happening on their machine without having to
             // know a window exists. Resolved lazily so it always owns the live main
@@ -177,6 +181,14 @@ public partial class App : Application
             {
                 AutomatonDebug.Log("App.StopSpawnedModelServers: Exiting - no MainWindowViewModel");
                 return;
+            }
+
+            // The Music page owns the ACE-Step server; disposing it stops the server and any song.
+            var music = mainViewModel.MusicViewModel;
+            if (music != null)
+            {
+                AutomatonDebug.Log("App.StopSpawnedModelServers: Disposing the Music page to stop its music server");
+                music.Dispose();
             }
 
             var modelStudio = mainViewModel.ModelStudioViewModel;
@@ -382,6 +394,7 @@ public partial class App : Application
         services.AddSingleton<ITool, WebViewCloseTool>();
         services.AddSingleton<ITool, WriteTool>();
         services.AddSingleton<ITool, GetSecondOpinionTool>();
+        services.AddSingleton<ITool, GenerateMusicTool>();
         // Automaton control tools require IAutomatonControlService (CLI-specific feature)
         // services.AddSingleton<ITool, StartAutomatonTool>();
         // services.AddSingleton<ITool, StopAutomatonTool>();

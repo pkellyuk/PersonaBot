@@ -1,0 +1,308 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:models="using:Automaton.UI.Models"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="760"
+             x:Name="MusicRoot"
+             x:Class="Automaton.UI.Views.MusicView"
+             x:DataType="vm:MusicViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{StaticResource BgSecondaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderPrimaryBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="15"/>
+        </Style>
+        <Style Selector="TextBlock.cardTitle">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{StaticResource TextDimBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*">
+
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,15">
+            <StackPanel Orientation="Horizontal" Spacing="15">
+                <PathIcon Data="{x:Static shared:UiIcons.Music}"
+                          Width="24" Height="24"
+                          Foreground="{StaticResource AccentPrimaryBrush}"/>
+                <TextBlock Text="Music"
+                           FontSize="20" FontWeight="Bold"
+                           VerticalAlignment="Center"
+                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                <TextBlock Text="Songs from a style and lyrics, made on this PC by ACE-Step"
+                           VerticalAlignment="Center"
+                           FontSize="12"
+                           Foreground="{StaticResource TextDimBrush}"/>
+            </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="1" ColumnDefinitions="3*,2*">
+
+            <!-- ================================================= LEFT: create + server -->
+            <ScrollViewer Grid.Column="0" Padding="16,16,8,16">
+                <StackPanel Spacing="16">
+
+                    <!-- Create -->
+                    <Border Classes="card">
+                        <StackPanel Spacing="10">
+                            <TextBlock Classes="cardTitle" Text="Create a song"/>
+
+                            <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto" RowSpacing="8">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Classes="label" Text="Title"/>
+                                <TextBox Grid.Row="0" Grid.Column="1"
+                                         Text="{Binding Title}"
+                                         Watermark="Optional - used for the file name"/>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Classes="label" Text="Style" VerticalAlignment="Top" Margin="0,6,0,0"/>
+                                <TextBox Grid.Row="1" Grid.Column="1"
+                                         Text="{Binding Prompt}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         MinHeight="54"
+                                         Watermark="Genre, era, instruments, mood, voice - e.g. synthwave, 80s, analog synths, driving bass, melancholic, female vocals"/>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="110,*">
+                                <TextBlock Grid.Column="0" Classes="label" Text="Lyrics" VerticalAlignment="Top" Margin="0,6,0,0"/>
+                                <StackPanel Grid.Column="1" Spacing="6">
+                                    <CheckBox Content="Instrumental (no vocals)" IsChecked="{Binding Instrumental}"/>
+                                    <TextBox Text="{Binding Lyrics}"
+                                             IsEnabled="{Binding !Instrumental}"
+                                             AcceptsReturn="True"
+                                             TextWrapping="Wrap"
+                                             MinHeight="180"
+                                             MaxHeight="420"
+                                             FontFamily="Consolas,Menlo,monospace"
+                                             Watermark="[Verse]&#x0a;Neon on the wet street...&#x0a;&#x0a;[Chorus]&#x0a;..."/>
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel Orientation="Horizontal">
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,8">
+                                    <TextBlock Classes="label" Text="Length (s)"/>
+                                    <TextBox Text="{Binding DurationText}" Width="70" Watermark="auto"
+                                             ToolTip.Tip="10 to 600 seconds; empty lets the model fit it to the lyrics"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,8">
+                                    <TextBlock Classes="label" Text="BPM"/>
+                                    <TextBox Text="{Binding BpmText}" Width="60" Watermark="auto"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,8">
+                                    <TextBlock Classes="label" Text="Key"/>
+                                    <TextBox Text="{Binding Key}" Width="90" Watermark="auto"
+                                             ToolTip.Tip="e.g. C Major, A minor"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,8">
+                                    <TextBlock Classes="label" Text="Time"/>
+                                    <ComboBox ItemsSource="{Binding TimeSignatureChoices}"
+                                              SelectedItem="{Binding TimeSignature}"
+                                              MinWidth="70"
+                                              ToolTip.Tip="Empty lets the model choose"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,8">
+                                    <TextBlock Classes="label" Text="Seed"/>
+                                    <TextBox Text="{Binding SeedText}" Width="90" Watermark="random"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,8">
+                                    <TextBlock Classes="label" Text="Takes"/>
+                                    <ComboBox ItemsSource="{Binding VariationChoices}"
+                                              SelectedItem="{Binding Variations}"
+                                              MinWidth="60"
+                                              ToolTip.Tip="How many different versions to make at once"/>
+                                </StackPanel>
+                                <CheckBox Content="Let the LM plan the song"
+                                          IsChecked="{Binding Thinking}"
+                                          Margin="0,0,16,8"
+                                          ToolTip.Tip="ACE-Step's language model plans the song first: better structure, a little slower. Also used by chats."/>
+                            </WrapPanel>
+
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Generate" Command="{Binding GenerateCommand}" Classes="accent" MinWidth="100"/>
+                                <Button Content="Cancel" Command="{Binding CancelGenerateCommand}"/>
+                            </StackPanel>
+                            <ProgressBar IsVisible="{Binding IsGenerating}"
+                                         IsIndeterminate="{Binding IsProgressIndeterminate}"
+                                         Value="{Binding ProgressValue}"
+                                         Minimum="0" Maximum="100"
+                                         Height="6"/>
+                            <TextBlock Text="{Binding GenerateStatus}"
+                                       TextWrapping="Wrap"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Server -->
+                    <Border Classes="card">
+                        <StackPanel Spacing="10">
+                            <TextBlock Classes="cardTitle" Text="Music server (ACE-Step)"/>
+
+                            <Grid ColumnDefinitions="110,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="8">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Classes="label" Text="ACE-Step folder"/>
+                                <TextBox Grid.Row="0" Grid.Column="1"
+                                         Text="{Binding RepoFolder}"
+                                         Watermark="{Binding ResolvedRepoFolder}"/>
+                                <Button Grid.Row="0" Grid.Column="2" Content="Browse…" Click="OnBrowseRepoClick"/>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Classes="label" Text="Address"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ServerUrl}"/>
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Classes="label" Text="GPU"/>
+                                <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                    <TextBox Text="{Binding Gpu}" Width="80" Watermark="all"/>
+                                    <TextBlock Classes="hint" VerticalAlignment="Center"
+                                               Text="CUDA device number(s), e.g. 1 for the second card. Empty uses every card."/>
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Classes="label" Text="Songs folder"/>
+                                <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Classes="label" Text="Song format"/>
+                                    <ComboBox ItemsSource="{Binding AudioFormatChoices}"
+                                              SelectedItem="{Binding AudioFormat}"
+                                              MinWidth="80"/>
+                                    <TextBlock Classes="hint" VerticalAlignment="Center"
+                                               Text="flac works as installed; mp3 needs an ffmpeg with MP3 support on the PATH."/>
+                                </StackPanel>
+                                <TextBox Grid.Row="3" Grid.Column="1"
+                                         Text="{Binding OutputFolder}"
+                                         Watermark="{Binding ResolvedOutputFolder}"/>
+                                <Button Grid.Row="3" Grid.Column="2" Content="Browse…" Click="OnBrowseOutputClick"/>
+
+                                <WrapPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal">
+                                    <CheckBox Content="Offer to chats" IsChecked="{Binding OfferToChats}" Margin="0,0,16,0"
+                                              ToolTip.Tip="Give new chats the generate_music tool. A chat's tools are fixed when it starts, so open a new chat after turning this on."/>
+                                    <CheckBox Content="Auto start" IsChecked="{Binding AutoStart}" Margin="0,0,16,0"
+                                              ToolTip.Tip="Start the music server when Automaton opens"/>
+                                    <CheckBox Content="Load models at start" IsChecked="{Binding LoadModelsAtStart}"
+                                              ToolTip.Tip="Off: the server starts in seconds and takes no graphics memory until the first song. On: the first song starts sooner."/>
+                                </WrapPanel>
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Start" Command="{Binding StartServerCommand}"/>
+                                <Button Content="Stop" Command="{Binding StopServerCommand}"/>
+                                <Button Content="Check" Command="{Binding RefreshServerStatusCommand}"/>
+                                <TextBlock Text="{Binding ServerStatus}"
+                                           VerticalAlignment="Center"
+                                           TextWrapping="Wrap"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="hint" Text="Server log"/>
+                                <Button Grid.Column="1" Content="Clear" FontSize="11" Padding="6,2" Command="{Binding ClearLogCommand}"/>
+                            </Grid>
+                            <TextBox Text="{Binding ServerLog}"
+                                     IsReadOnly="True"
+                                     AcceptsReturn="True"
+                                     TextWrapping="NoWrap"
+                                     FontFamily="Consolas,Menlo,monospace"
+                                     FontSize="11"
+                                     Height="200"
+                                     CaretIndex="{Binding ServerLog.Length}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- ================================================= RIGHT: library -->
+            <Border Grid.Column="1" Classes="card" Margin="8,16,16,16">
+                <Grid RowDefinitions="Auto,Auto,*">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
+                        <TextBlock Classes="cardTitle" Text="Library" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Content="Open folder" Command="{Binding OpenOutputFolderCommand}" Margin="0,0,6,0"/>
+                        <Button Grid.Column="2" Content="Refresh" Command="{Binding RefreshLibraryCommand}"/>
+                    </Grid>
+                    <TextBlock Grid.Row="1" Classes="hint" Text="{Binding LibraryStatus}" Margin="0,6,0,8"/>
+                    <ScrollViewer Grid.Row="2">
+                        <ItemsControl ItemsSource="{Binding Songs}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:SongViewModel">
+                                    <Border Background="{StaticResource BgTertiaryBrush}"
+                                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="8,6"
+                                            Margin="0,0,0,8">
+                                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+                                            <Button Grid.Row="0" Grid.Column="0"
+                                                    Command="{Binding TogglePlayCommand}"
+                                                    IsEnabled="{Binding Exists}"
+                                                    ToolTip.Tip="{Binding PlayToolTip}"
+                                                    Width="34" Height="34"
+                                                    CornerRadius="17"
+                                                    Padding="0"
+                                                    VerticalAlignment="Center"
+                                                    HorizontalContentAlignment="Center"
+                                                    VerticalContentAlignment="Center">
+                                                <TextBlock Text="{Binding PlayGlyph}" FontSize="14"/>
+                                            </Button>
+                                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="10,0,0,0" Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Title}"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.75"
+                                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    <TextBlock Text="{Binding PositionText}" FontSize="11"
+                                                               Foreground="{StaticResource TextAccentBrush}"
+                                                               IsVisible="{Binding IsPlaying}"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding Prompt}" FontSize="11" Opacity="0.6"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding Prompt}"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{Binding CreatedText}" FontSize="10" Opacity="0.6"
+                                                               Foreground="{StaticResource TextDimBrush}"/>
+                                                    <TextBlock Text="from a chat" FontSize="10" Opacity="0.6"
+                                                               IsVisible="{Binding IsFromChat}"
+                                                               ToolTip.Tip="{Binding SourceChat}"
+                                                               Foreground="{StaticResource TextDimBrush}"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <WrapPanel Grid.Row="1" Grid.Column="1" Margin="10,6,0,0" Orientation="Horizontal">
+                                                <Button Content="Use these settings" FontSize="11" Padding="8,3" Margin="0,0,6,0"
+                                                        Command="{Binding #MusicRoot.DataContext.UseSettingsCommand}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip.Tip="Copy this song's style, lyrics and length into Create"/>
+                                                <Button Content="Open folder" FontSize="11" Padding="8,3" Margin="0,0,6,0"
+                                                        Command="{Binding OpenFolderCommand}"/>
+                                                <Button Content="{Binding DeleteButtonText}" FontSize="11" Padding="8,3"
+                                                        Command="{Binding #MusicRoot.DataContext.DeleteSongCommand}"
+                                                        CommandParameter="{Binding}"/>
+                                            </WrapPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

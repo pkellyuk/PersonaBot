@@ -409,6 +409,10 @@ public sealed class WebUiHub : IAsyncDisposable
     public async Task<WebUiImage?> GetImageAsync(string id) =>
         await _bridge.GetTranscriptImageAsync(id);
 
+    /// <summary>The file behind a transcript song, for the audio endpoint.</summary>
+    public async Task<string?> GetSongPathAsync(string name) =>
+        await _bridge.GetTranscriptSongPathAsync(name);
+
     /// <summary>
     /// Builds one payload and writes it to every browser - they all watch the
     /// same master, so there is nothing per-connection to compute.

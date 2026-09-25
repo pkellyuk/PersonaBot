@@ -87,6 +87,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly MenuItemModel _directorMenuItem;
     private readonly MenuItemModel _calendarMenuItem;
     private readonly MenuItemModel _modelsMenuItem;
+    private readonly MenuItemModel _musicMenuItem;
     private readonly MenuItemModel _projectsMenuItem;
     private readonly MenuItemModel _devicesMenuItem;
     private readonly string? _localDeviceId;
@@ -511,6 +512,11 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private ModelStudioViewModel? _modelStudioViewModel;
 
+    // The Music page (MUSIC.md §7): the ACE-Step server, making songs by hand, and the library.
+    // Built on first navigation, or at startup only when its server is set to auto start.
+    [ObservableProperty]
+    private MusicViewModel? _musicViewModel;
+
     // Files ViewModel (workspace-level)
     [ObservableProperty]
     private FilesViewModel? _filesViewModel;
@@ -798,6 +804,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _directorMenuItem = new MenuItemModel("Director", UiIcons.Microphone, "Director");
         _calendarMenuItem = new MenuItemModel("Calendar", UiIcons.Calendar, "Calendar");
         _modelsMenuItem = new MenuItemModel("Models", UiIcons.Models, "Models");
+        _musicMenuItem = new MenuItemModel("Music", UiIcons.Music, "Music");
         _projectsMenuItem = new MenuItemModel("Projects", UiIcons.Projects, "Projects")
         {
             IsExpanded = true
@@ -813,6 +820,7 @@ public partial class MainWindowViewModel : ViewModelBase
             _inboxMenuItem,
             _calendarMenuItem,
             _modelsMenuItem,
+            _musicMenuItem,
             _projectsMenuItem,
             _devicesMenuItem,
             new MenuItemModel("Settings", UiIcons.Settings, "Settings")
@@ -1935,10 +1943,16 @@ public partial class MainWindowViewModel : ViewModelBase
         var schemas = new Dictionary<string, JsonSchema>();
         var toolIds = await toolRegistry.GetToolIdsAsync();
         var shouldExposeSecondOpinion = HasMultipleEnabledProviders();
+        var shouldExposeMusic = IsMusicEnabled();
 
         foreach (var toolId in toolIds)
         {
             if (toolId == "get_second_opinion" && !shouldExposeSecondOpinion)
+            {
+                continue;
+            }
+
+            if (toolId == Core.Music.MusicToolOutput.ToolId && !shouldExposeMusic)
             {
                 continue;
             }
@@ -1951,6 +1965,26 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         return schemas;
+    }
+
+    /// <summary>generate_music is offered only once Music is turned on (MUSIC.md §4).</summary>
+    private bool IsMusicEnabled()
+    {
+        if (_serviceProvider == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var configService = _serviceProvider.GetRequiredService<Core.Services.IConfigService>();
+            return configService.LoadOrCreateConfig().Music?.Enabled == true;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"MainWindowViewModel.IsMusicEnabled: could not read the config ({ex.Message}); not offering generate_music");
+            return false;
+        }
     }
 
     private bool HasMultipleEnabledProviders()

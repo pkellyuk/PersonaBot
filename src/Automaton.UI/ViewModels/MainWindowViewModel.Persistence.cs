@@ -218,6 +218,7 @@ public partial class MainWindowViewModel
                 break;
 
             case "tool_call_completed" when streamEvent.ToolResult != null:
+                ApplyMusicPlaybackRequest(streamEvent.ToolName, streamEvent.ToolResult);
                 AddToolActivityEntry(session, CreateToolResultActivityEntry(
                     streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
                     streamEvent.ToolResult));

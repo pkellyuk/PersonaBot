@@ -469,6 +469,7 @@ public partial class MainWindowViewModel
                         ToolResult = result
                     }));
 
+                ApplyMusicPlaybackRequest(toolCall.Tool, result);
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
                     AddToolActivityEntry(session, CreateToolResultActivityEntry(toolCall.Tool, result));

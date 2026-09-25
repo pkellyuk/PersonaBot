@@ -1183,6 +1183,7 @@ public partial class MainWindowViewModel
                     return;
 
                 case "tool_call_completed" when streamEvent.ToolResult != null:
+                    ApplyMusicPlaybackRequest(streamEvent.ToolName, streamEvent.ToolResult);
                     Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
                         var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref state.StreamingMessage);

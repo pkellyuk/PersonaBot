@@ -142,6 +142,7 @@ public static class AutomatonToolRegistration
         services.AddSingleton<ITool, QuestionTool>();
         services.AddSingleton<ITool, GetSecondOpinionTool>();
         services.AddSingleton<ITool, GenerateMusicTool>();
+        services.AddSingleton<ITool, MusicControlTool>();
 
         if (options.IncludeUiTools)
         {

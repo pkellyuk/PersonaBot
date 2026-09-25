@@ -26,8 +26,10 @@ public partial class MusicViewModel : ObservableObject, IDisposable
 
     private readonly IConfigService _configService;
     private readonly MusicServerLauncher _launcher = new();
-    private readonly StringBuilder _log = new();
-    private readonly object _logLock = new();
+    private readonly DispatcherTimer _monitor;
+    private long _logOffset;
+    private long _lastLogLength = -1;
+    private int _monitorTicks;
 
     private FileSystemWatcher? _watcher;
     private DispatcherTimer? _refreshDebounce;
@@ -134,9 +136,10 @@ public partial class MusicViewModel : ObservableObject, IDisposable
     {
         _configService = configService ?? throw new ArgumentNullException(nameof(configService));
         AutomatonDebug.Log("MusicViewModel: Entry - building the Music page");
-        _launcher.OutputReceived += OnServerOutput;
-        _launcher.Exited += OnServerExited;
         LoadSettings();
+        _monitor = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _monitor.Tick += (_, _) => OnMonitorTick();
+        _monitor.Start();
         AutomatonDebug.Log("MusicViewModel: Exit");
     }
 
@@ -295,17 +298,16 @@ public partial class MusicViewModel : ObservableObject, IDisposable
         MusicServerStartResult result;
         try
         {
-            result = _launcher.Start(config);
+            // The desktop ties the server to itself, so even a hard kill of Automaton ends it.
+            result = _launcher.Start(config, "desktop", tieToThisProcess: true);
         }
         catch (Exception ex)
         {
             AutomatonDebug.LogError($"MusicViewModel.StartServerCoreAsync: Exit - start failed {ex.GetType().Name}: {ex.Message}");
             ServerStatus = $"Could not start: {ex.Message}";
-            AppendLog($"[Automaton] Could not start the music server: {ex.Message}");
             return;
         }
 
-        AppendLog($"[Automaton] {result.Message}");
         if (result.Outcome == MusicServerStartOutcome.NotConfigured)
         {
             ServerStatus = result.Message;
@@ -313,11 +315,15 @@ public partial class MusicViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsServerStartedHere = result.Outcome == MusicServerStartOutcome.Started;
+        if (result.Outcome == MusicServerStartOutcome.Started)
+        {
+            // A new log file: show it from the start.
+            _logOffset = 0;
+        }
+
         IsServerStarting = true;
-        ServerStatus = result.Outcome == MusicServerStartOutcome.Started
-            ? "Starting…"
-            : "Already running (started elsewhere); checking…";
+        ServerStatus = result.Outcome == MusicServerStartOutcome.Started ? "Starting…" : result.Message;
+        RefreshServerOwnership();
 
         _readyCts?.Cancel();
         _readyCts?.Dispose();
@@ -325,7 +331,7 @@ public partial class MusicViewModel : ObservableObject, IDisposable
         try
         {
             var health = await _launcher.WaitUntilReadyAsync(config, _readyCts.Token);
-            ServerStatus = DescribeHealth(health, startedHere: IsServerStartedHere);
+            ServerStatus = DescribeHealth(health, _launcher.ReadLiveState());
         }
         catch (OperationCanceledException)
         {
@@ -334,6 +340,7 @@ public partial class MusicViewModel : ObservableObject, IDisposable
         finally
         {
             IsServerStarting = false;
+            RefreshServerOwnership();
         }
 
         AutomatonDebug.Log($"MusicViewModel.StartServerCoreAsync: Exit - {ServerStatus}");
@@ -342,19 +349,18 @@ public partial class MusicViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void StopServer()
     {
-        AutomatonDebug.Log($"MusicViewModel.StopServer: startedHere={IsServerStartedHere}");
+        AutomatonDebug.Log("MusicViewModel.StopServer: Entry");
         _readyCts?.Cancel();
-        if (!_launcher.IsRunning)
+        if (!_launcher.Stop())
         {
-            ServerStatus = "Automaton did not start the server that is running, so it cannot stop it.";
+            ServerStatus = "Automaton did not start the server that is running (or none is), so there is nothing for it to stop.";
             _ = RefreshServerStatusAsync();
             return;
         }
 
-        _launcher.Stop();
-        IsServerStartedHere = false;
         ServerStatus = "Stopped";
-        AppendLog("[Automaton] Stopped the music server.");
+        RefreshServerOwnership();
+        AutomatonDebug.Log("MusicViewModel.StopServer: Exit - stopped");
     }
 
     [RelayCommand]
@@ -368,79 +374,86 @@ public partial class MusicViewModel : ObservableObject, IDisposable
             health = await client.GetHealthAsync(CancellationToken.None);
         }
 
+        var ours = _launcher.ReadLiveState();
         if (health == null)
         {
             _ = MusicServerLauncher.Plan(config, out var problem);
-            ServerStatus = problem.Length > 0
-                ? $"Not running. {problem}"
-                : "Not running. Press Start.";
+            ServerStatus = ours != null
+                ? "Starting…"
+                : problem.Length > 0 ? $"Not running. {problem}" : "Not running. Press Start.";
         }
         else
         {
-            ServerStatus = DescribeHealth(health, startedHere: _launcher.IsRunning);
+            ServerStatus = DescribeHealth(health, ours);
         }
 
+        IsServerStartedHere = ours != null;
         AutomatonDebug.Log($"MusicViewModel.RefreshServerStatusAsync: Exit - {ServerStatus}");
     }
 
+    /// <summary>Hides what the log holds so far; new lines still appear.</summary>
     [RelayCommand]
     private void ClearLog()
     {
-        lock (_logLock)
-        {
-            _log.Clear();
-        }
-
+        _logOffset = _launcher.LogLength();
         ServerLog = string.Empty;
     }
 
-    private static string DescribeHealth(MusicServerHealth? health, bool startedHere)
+    private static string DescribeHealth(MusicServerHealth? health, MusicServerState? ours)
     {
         if (health == null)
         {
             return "The server did not come up - see the log below.";
         }
 
-        var owner = startedHere ? string.Empty : " (started outside this window)";
+        var owner = ours == null
+            ? " (started outside Automaton)"
+            : ours.StartedBy == "desktop" ? string.Empty : $" (started by a {ours.StartedBy})";
         return health.ModelsInitialized
             ? $"Ready{owner} - {health.LoadedModel} loaded"
             : $"Ready{owner} - models load with the first song";
     }
 
-    private void OnServerOutput(string line)
+    private void RefreshServerOwnership()
     {
-        AppendLog(line);
+        IsServerStartedHere = _launcher.ReadLiveState() != null;
     }
 
-    private void OnServerExited(int code)
+    /// <summary>
+    /// Twice a second while the page exists: shows new server log lines, and every few seconds
+    /// re-reads who is running the server, since a chat's music_control can start or stop it.
+    /// </summary>
+    private void OnMonitorTick()
     {
-        AutomatonDebug.Log($"MusicViewModel.OnServerExited: code={code}");
-        AppendLog($"[Automaton] The music server exited (code {code}).");
-        Dispatcher.UIThread.Post(() =>
+        if (_disposed)
         {
-            IsServerStartedHere = false;
-            if (!IsServerStarting)
-            {
-                ServerStatus = $"Stopped (exit code {code})";
-            }
-        });
-    }
-
-    private void AppendLog(string line)
-    {
-        string text;
-        lock (_logLock)
-        {
-            _log.AppendLine(line);
-            if (_log.Length > MaxLogChars)
-            {
-                _log.Remove(0, _log.Length - MaxLogChars);
-            }
-
-            text = _log.ToString();
+            return;
         }
 
-        Dispatcher.UIThread.Post(() => ServerLog = text);
+        var length = _launcher.LogLength();
+        if (length < _logOffset)
+        {
+            // A new server rotated the log.
+            _logOffset = 0;
+        }
+
+        if (length != _lastLogLength)
+        {
+            _lastLogLength = length;
+            ServerLog = _launcher.ReadLogTail(MaxLogChars, _logOffset);
+        }
+
+        if (++_monitorTicks % 10 != 0 || IsServerStarting)
+        {
+            return;
+        }
+
+        var startedHere = _launcher.ReadLiveState() != null;
+        if (startedHere != IsServerStartedHere)
+        {
+            AutomatonDebug.Log($"MusicViewModel.OnMonitorTick: Automaton-started server is now {(startedHere ? "running" : "gone")}; refreshing");
+            _ = RefreshServerStatusAsync();
+        }
     }
 
     // =====================================================================
@@ -771,14 +784,13 @@ public partial class MusicViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
-        AutomatonDebug.Log($"MusicViewModel.Dispose: server started here={_launcher.IsRunning}");
+        AutomatonDebug.Log($"MusicViewModel.Dispose: server started by Automaton={_launcher.ReadLiveState() != null}");
+        _monitor.Stop();
         _generateCts?.Cancel();
         _readyCts?.Cancel();
         _watcher?.Dispose();
         _refreshDebounce?.Stop();
-        _launcher.OutputReceived -= OnServerOutput;
-        _launcher.Exited -= OnServerExited;
-        _launcher.Dispose();
+        _launcher.Stop();
         SongPlayer.Shared.Stop();
     }
 }

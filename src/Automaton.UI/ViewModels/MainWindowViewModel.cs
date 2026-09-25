@@ -1952,7 +1952,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 continue;
             }
 
-            if (toolId == Core.Music.MusicToolOutput.ToolId && !shouldExposeMusic)
+            if (Core.Music.MusicToolOutput.IsGatedTool(toolId) && !shouldExposeMusic)
             {
                 continue;
             }

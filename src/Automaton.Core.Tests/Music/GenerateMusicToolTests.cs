@@ -88,6 +88,7 @@ public sealed class GenerateMusicToolTests
     {
         var registry = new ToolRegistry();
         await registry.RegisterAsync(new GenerateMusicTool(new StubConfigService(new AppConfig())));
+        await registry.RegisterAsync(new MusicControlTool(new StubConfigService(new AppConfig())));
         await registry.RegisterAsync(new ProgressTool());
         var appConfig = new AppConfig { Music = new MusicConfig { Enabled = enabled } };
         var processor = new ConversationTurnProcessor(new NoProvider(), registry, new LlmConfig { Model = "m", MaxTokens = 1024 }, appConfig);
@@ -95,6 +96,7 @@ public sealed class GenerateMusicToolTests
         var schemas = await processor.BuildRequestToolSchemasAsync(new ToolContext(), null);
 
         Assert.Equal(offered, schemas.ContainsKey(MusicToolOutput.ToolId));
+        Assert.Equal(offered, schemas.ContainsKey(MusicToolOutput.ControlToolId));
         Assert.True(schemas.ContainsKey("progress_probe"));
     }
 

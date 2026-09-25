@@ -190,6 +190,13 @@ public partial class App : Application
                 AutomatonDebug.Log("App.StopSpawnedModelServers: Disposing the Music page to stop its music server");
                 music.Dispose();
             }
+            else
+            {
+                // A chat's music_control can start the server without the Music page ever being
+                // opened; it is found through its state file.
+                var stopped = new Automaton.Core.Music.MusicServerLauncher().Stop();
+                AutomatonDebug.Log($"App.StopSpawnedModelServers: music server started by a chat stopped={stopped}");
+            }
 
             var modelStudio = mainViewModel.ModelStudioViewModel;
             if (modelStudio == null)
@@ -395,6 +402,7 @@ public partial class App : Application
         services.AddSingleton<ITool, WriteTool>();
         services.AddSingleton<ITool, GetSecondOpinionTool>();
         services.AddSingleton<ITool, GenerateMusicTool>();
+        services.AddSingleton<ITool, MusicControlTool>();
         // Automaton control tools require IAutomatonControlService (CLI-specific feature)
         // services.AddSingleton<ITool, StartAutomatonTool>();
         // services.AddSingleton<ITool, StopAutomatonTool>();

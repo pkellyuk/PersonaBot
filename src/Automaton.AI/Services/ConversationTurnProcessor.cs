@@ -1005,7 +1005,7 @@ public sealed class ConversationTurnProcessor
                 continue;
             }
 
-            if (toolId == MusicToolOutput.ToolId && !shouldExposeMusic)
+            if (MusicToolOutput.IsGatedTool(toolId) && !shouldExposeMusic)
             {
                 continue;
             }

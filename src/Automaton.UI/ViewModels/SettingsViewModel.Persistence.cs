@@ -62,6 +62,7 @@ public partial class SettingsViewModel : ViewModelBase
                 StringComparison.Ordinal)
                 ? string.Empty
                 : DirectorSystemPrompt?.Trim() ?? string.Empty;
+            ApplyDirectorModelSettings();
 
             // Update providers from UI
             _config.Providers.Clear();
@@ -261,6 +262,7 @@ public partial class SettingsViewModel : ViewModelBase
             CheckSettingsResult(LoadConnectionSettings());
             CheckSettingsResult(LoadProviders());
             CheckSettingsResult(LoadRoles());
+            CheckSettingsResult(RunSettingsStep("[SETTINGS]->[DIRECTOR_MODEL]->[LOADING]", "Load the Director model", LoadDirectorModelSettings));
             CheckSettingsResult(LoadMcpServers());
             CheckSettingsResult(LoadMicrophoneDevices());
             CheckSettingsResult(LoadSttProviders());

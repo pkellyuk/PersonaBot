@@ -129,6 +129,39 @@ public class DirectorConfig
     /// </summary>
     [JsonPropertyName("voiceFilterEnabled")]
     public bool VoiceFilterEnabled { get; set; }
+
+    /// <summary>
+    /// Which model the Director's conversation runs on: empty for its own local server
+    /// (<see cref="BaseUrl"/> and <see cref="Model"/> above), or the key of one of the app's
+    /// providers - a hosted model such as DeepSeek V4 Flash, whose URL and key are reused
+    /// from that provider rather than copied here. The room watch and the voice filter stay on
+    /// the local server whichever is chosen: they need a vision model and a quick one.
+    /// </summary>
+    [JsonPropertyName("provider")]
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>The model id at <see cref="Provider"/>; empty uses that provider's default model.</summary>
+    [JsonPropertyName("providerModel")]
+    public string ProviderModel { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Thinking for the provider's model: none, low, medium, high, xhigh or max, as its ladder
+    /// allows. Empty leaves the provider's own request parameters alone. None by default: the
+    /// Director's replies are spoken, and a thinking pause before each one is felt.
+    /// </summary>
+    [JsonPropertyName("providerReasoningEffort")]
+    public string ProviderReasoningEffort { get; set; } = "none";
+
+    /// <summary>
+    /// The reply cap on a provider's model. <see cref="MaxTokens"/> (256) is sized for the small
+    /// local model; a hosted one planning several tool calls needs room to write them.
+    /// </summary>
+    [JsonPropertyName("providerMaxTokens")]
+    public int ProviderMaxTokens { get; set; } = 4096;
+
+    /// <summary>How much of its conversation the Director keeps before compacting, on a provider's model.</summary>
+    [JsonPropertyName("providerContextLimitTokens")]
+    public int ProviderContextLimitTokens { get; set; } = 65536;
 }
 
 public class LlmConfig

@@ -25,7 +25,7 @@ public sealed record DirectorConversationScope(
 /// </summary>
 public sealed class DirectorConversationService
 {
-    private const string DirectorProviderKey = "director-local";
+    private const string DirectorProviderKey = DirectorModelSetup.DirectorProviderKey;
 
     /// <summary>
     /// The Director's own conversation. One long-running session - it is the same
@@ -36,12 +36,21 @@ public sealed class DirectorConversationService
 
     private readonly DirectorGoalService _goals;
     private readonly VoiceDirectorService _director;
-    private readonly IRemoteConversationService _conversation;
     private readonly Func<string> _defaultWorkingDirectory;
     private readonly IProviderFactory _providerFactory;
-    private readonly LlmConfig _llmConfig;
-    private readonly AppConfig _appConfig;
-    private readonly DirectorConfig _directorConfig;
+    private readonly ConversationCompressionSettings _compressionSettings;
+    private readonly bool _fullToolAccess;
+    private readonly DirectorToolRegistry _registry;
+
+    // Swapped together, only while holding the turn gate (RefreshModelSetup).
+    private DirectorModelSetup _setup;
+    private DirectorModelSetup _localSetup;
+    private IRemoteConversationService _conversation;
+    private DirectorConfig _directorConfig;
+
+    // The "what your workers can do" section of the system prompt, rebuilt each turn; a change
+    // (a model switch, or MCP tools arriving) re-seeds the saved system message.
+    private string _workerToolsSection = string.Empty;
     private readonly IToolRegistry _sharedToolRegistry;
     private readonly IConfigService _configService;
 
@@ -185,48 +194,11 @@ public sealed class DirectorConversationService
         _providerFactory = providerFactory ?? throw new ArgumentNullException(nameof(providerFactory));
         _sharedToolRegistry = sharedToolRegistry ?? throw new ArgumentNullException(nameof(sharedToolRegistry));
         _configService = configService ?? throw new ArgumentNullException(nameof(configService));
+        _compressionSettings = compressionSettings ?? throw new ArgumentNullException(nameof(compressionSettings));
         ArgumentNullException.ThrowIfNull(appConfig);
         _directorConfig = appConfig.Director ?? new DirectorConfig();
+        _fullToolAccess = appConfig.EnableDirectorFullToolAccess;
 
-        var providerConfig = new ProviderConfig
-        {
-            Type = "openai-compatible",
-            BaseUrl = _directorConfig.BaseUrl,
-
-            // Empty for its own server, which is started without --api-key; set when the
-            // Director shares a server that was started with one.
-            ApiKey = string.IsNullOrWhiteSpace(_directorConfig.ApiKey) ? null : _directorConfig.ApiKey,
-            DefaultModel = _directorConfig.Model,
-            MaxContextTokens = _directorConfig.ContextLimitTokens,
-
-            // Thinking off per request. Its own server has the equivalent flags, but a
-            // shared chat server does not, and a thinking Director never gets to speaking.
-            RequestParameters = _directorConfig.RequestParameters ?? DirectorConfig.DefaultRequestParameters(),
-            Enabled = true
-        };
-        _llmConfig = new LlmConfig
-        {
-            Provider = DirectorProviderKey,
-            Model = _directorConfig.Model,
-            Temperature = _directorConfig.Temperature,
-            MaxTokens = _directorConfig.MaxTokens,
-            ContextLimitTokens = _directorConfig.ContextLimitTokens,
-            RecentMessagesToKeep = Math.Min(appConfig.Llm.RecentMessagesToKeep, 8),
-            SummaryMaxCharacters = Math.Min(appConfig.Llm.SummaryMaxCharacters, 2_000)
-        };
-        _appConfig = new AppConfig
-        {
-            EnableDirectorFullToolAccess = appConfig.EnableDirectorFullToolAccess,
-            DefaultProvider = DirectorProviderKey,
-            Llm = _llmConfig,
-            Providers = new Dictionary<string, ProviderConfig>
-            {
-                [DirectorProviderKey] = providerConfig
-            },
-            Director = _directorConfig
-        };
-
-        var aiProvider = _providerFactory.CreateProvider(DirectorProviderKey, providerConfig);
 
         _defaultWorkingDirectory = defaultWorkingDirectory ?? (() => Environment.CurrentDirectory);
 
@@ -238,22 +210,44 @@ public sealed class DirectorConversationService
 
         RoomWatch = new RoomWatchService(ResolveLocalModel);
 
-        var registry = BuildToolRegistry();
+        _registry = BuildToolRegistry();
 
-        // A private turn processor keeps the Director's local model and conversation
-        // settings. Its registry is orchestration-only unless compatibility access was
-        // explicitly enabled above.
-        var processor = new ConversationTurnProcessor(aiProvider, registry, _llmConfig, _appConfig);
+        // The model the Director talks to: its own local server, or one of the app's providers
+        // (DirectorConfig.Provider). Re-read at the start of every turn, so a change in
+        // Settings applies from the next turn without a restart.
+        _localSetup = DirectorModelSetup.BuildLocal(appConfig, _directorConfig, null);
+        _setup = DirectorModelSetup.Build(appConfig, _directorConfig);
+        _conversation = BuildConversation(_setup);
 
-        _conversation = new RemoteConversationService(
+        AutomatonDebug.Log(
+            $"DirectorConversationService: Constructor exit - talking to {_setup.Description}, " +
+            $"requestParameters=[{string.Join(", ", _setup.ProviderConfig.RequestParameters.Select(parameter => $"{parameter.Key}={parameter.Value}"))}], " +
+            $"voiceFilter={_directorConfig.VoiceFilterEnabled}");
+    }
+
+    /// <summary>Where the Director's conversation is talking now, for the status line and logs.</summary>
+    public string ModelDescription => Volatile.Read(ref _setup).Description;
+
+    /// <summary>
+    /// A turn processor and conversation service for <paramref name="setup"/>. Its private app
+    /// config knows only the Director's provider, and its registry is orchestration-only
+    /// unless compatibility access was explicitly enabled.
+    /// </summary>
+    private IRemoteConversationService BuildConversation(DirectorModelSetup setup)
+    {
+        var aiProvider = _providerFactory.CreateProvider(DirectorModelSetup.DirectorProviderKey, setup.ProviderConfig);
+        var processor = new ConversationTurnProcessor(aiProvider, _registry, setup.LlmConfig, setup.AppConfig);
+
+        return new RemoteConversationService(
             processor,
-            compressionSettings,
-            providerFactory,
-            _appConfig,
-            _llmConfig,
+            _compressionSettings,
+            _providerFactory,
+            setup.AppConfig,
+            setup.LlmConfig,
             // Eight exchanges still provides room for a normal inspect/edit/verify
-            // sequence without allowing a small model to spin indefinitely.
-            maxToolRoundTripsPerUserMessage: 8,
+            // sequence without allowing a small model to spin indefinitely. A hosted model
+            // managing several workers in one turn is given twice that.
+            maxToolRoundTripsPerUserMessage: setup.IsHosted ? 16 : 8,
             // No refills either: for the Director the eight is the leash itself, not a
             // guard against a runaway, so it must not be topped up the way a long
             // autonomous task's budget is.
@@ -268,12 +262,41 @@ public sealed class DirectorConversationService
             // has no director-local provider, and the Director would resolve another model.
             // Its conversation is FULL permission, and its own tools ask for none.
             filterToolSchemas: FilterDirectorToolSchemas);
+    }
 
-        AutomatonDebug.Log(
-            $"DirectorConversationService: Constructor exit - provider={_directorConfig.BaseUrl}, model={_directorConfig.Model}, " +
-            $"apiKey={(string.IsNullOrWhiteSpace(_directorConfig.ApiKey) ? "none" : "set")}, " +
-            $"requestParameters=[{string.Join(", ", providerConfig.RequestParameters.Select(parameter => $"{parameter.Key}={parameter.Value}"))}], " +
-            $"voiceFilter={_directorConfig.VoiceFilterEnabled}");
+    /// <summary>
+    /// Re-reads the Director's settings and, when the model choice changed, switches to it.
+    /// Called holding the turn gate, so no turn is using the conversation being replaced; the
+    /// conversation itself is persisted, and the new service picks it up where it was.
+    /// </summary>
+    private void RefreshModelSetup()
+    {
+        AppConfig latest;
+        try
+        {
+            latest = _configService.LoadOrCreateConfig();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"DirectorConversationService.RefreshModelSetup: could not read the settings, keeping {_setup.Description} - {ex.Message}");
+            return;
+        }
+
+        var director = latest.Director ?? new DirectorConfig();
+        var next = DirectorModelSetup.Build(latest, director);
+        _directorConfig = director;
+        _localSetup = DirectorModelSetup.BuildLocal(latest, director, null);
+        if (string.Equals(next.Signature, _setup.Signature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"DirectorConversationService.RefreshModelSetup: switching from {_setup.Description} to {next.Description}");
+        _conversation = BuildConversation(next);
+        Volatile.Write(ref _setup, next);
+
+        // The saved conversation names its model; EnsureSessionAsync brings that up to date.
+        _seeded = false;
     }
 
     /// <summary>
@@ -389,15 +412,20 @@ public sealed class DirectorConversationService
     /// </summary>
     public (IAIProvider Provider, string Model) ResolveLocalModel()
     {
-        var providerKey = string.IsNullOrWhiteSpace(_llmConfig.Provider)
-            ? _appConfig.DefaultProvider
-            : _llmConfig.Provider;
+        // Always the local server, whichever model the conversation runs on: the room watch
+        // needs a vision model, and the voice filter a quick one.
+        var local = _localSetup;
+        var llmConfig = local.LlmConfig;
+        var appConfig = local.AppConfig;
+        var providerKey = string.IsNullOrWhiteSpace(llmConfig.Provider)
+            ? appConfig.DefaultProvider
+            : llmConfig.Provider;
 
         if (string.IsNullOrWhiteSpace(providerKey) ||
-            !_appConfig.Providers.TryGetValue(providerKey, out var providerConfig) ||
+            !appConfig.Providers.TryGetValue(providerKey, out var providerConfig) ||
             !providerConfig.Enabled)
         {
-            var fallback = _appConfig.Providers.FirstOrDefault(item => item.Value.Enabled);
+            var fallback = appConfig.Providers.FirstOrDefault(item => item.Value.Enabled);
             if (string.IsNullOrWhiteSpace(fallback.Key))
             {
                 throw new InvalidOperationException("No enabled AI provider is available for the Director voice filter.");
@@ -409,9 +437,9 @@ public sealed class DirectorConversationService
 
         var model = !string.IsNullOrWhiteSpace(providerConfig.DefaultModel)
             ? providerConfig.DefaultModel.Trim()
-            : !string.IsNullOrWhiteSpace(_llmConfig.Model)
-                ? _llmConfig.Model.Trim()
-                : _appConfig.Llm.Model;
+            : !string.IsNullOrWhiteSpace(llmConfig.Model)
+                ? llmConfig.Model.Trim()
+                : appConfig.Llm.Model;
 
         return (_providerFactory.CreateProvider(providerKey, providerConfig), model);
     }
@@ -529,7 +557,7 @@ public sealed class DirectorConversationService
     {
         var turnTimer = Stopwatch.StartNew();
         long firstTokenMs = -1;
-        AutomatonDebug.Log($"[DirectorLatency] request-start length={userText?.Length ?? 0}, endpoint={_directorConfig.BaseUrl}");
+        AutomatonDebug.Log($"[DirectorLatency] request-start length={userText?.Length ?? 0}");
 
         if (string.IsNullOrWhiteSpace(userText))
         {
@@ -538,7 +566,17 @@ public sealed class DirectorConversationService
         }
 
         await AcquireTurnAsync(isHumanTurn, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            RefreshModelSetup();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"DirectorConversationService.SendAsync: switching model failed, keeping {_setup.Description} - {ex.GetType().Name}: {ex.Message}");
+        }
 
+        await RefreshWorkerToolsAsync().ConfigureAwait(false);
+        AutomatonDebug.Log($"[DirectorLatency] endpoint={_setup.Description}");
         var previousScope = CurrentScope;
         using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Volatile.Write(ref _currentTurnCts, turnCts);
@@ -788,7 +826,7 @@ public sealed class DirectorConversationService
     {
         var registry = new DirectorToolRegistry(
             _sharedToolRegistry,
-            includeSharedTools: _appConfig.EnableDirectorFullToolAccess);
+            includeSharedTools: _fullToolAccess);
 
         var tools = new ITool[]
         {
@@ -822,7 +860,7 @@ public sealed class DirectorConversationService
             registry.RegisterAsync(tool).GetAwaiter().GetResult();
         }
 
-        var accessMode = _appConfig.EnableDirectorFullToolAccess
+        var accessMode = _fullToolAccess
             ? "full historical shared-tool access enabled"
             : "worker-management-only access";
         AutomatonDebug.Log($"DirectorConversationService: Registered {tools.Length} director-only tool(s); {accessMode}");
@@ -849,7 +887,12 @@ public sealed class DirectorConversationService
         var effectiveSystemPrompt = (string.IsNullOrWhiteSpace(configuredPrompt)
             ? SystemPrompt
             : configuredPrompt.Trim()) + "\n\n" + OperatingRules;
-        AutomatonDebug.Log($"DirectorConversationService: system prompt is {(string.IsNullOrWhiteSpace(configuredPrompt) ? "built-in" : "configured")} + operating rules, {effectiveSystemPrompt.Length} chars");
+        if (!string.IsNullOrEmpty(_workerToolsSection))
+        {
+            effectiveSystemPrompt += "\n\n" + _workerToolsSection;
+        }
+
+        AutomatonDebug.Log($"DirectorConversationService: system prompt is {(string.IsNullOrWhiteSpace(configuredPrompt) ? "built-in" : "configured")} + operating rules + worker tools ({_workerToolsSection.Length} chars), {effectiveSystemPrompt.Length} chars");
 
         if (existing != null && HasRepetitiveReplyContamination(existing.Messages))
         {
@@ -863,10 +906,10 @@ public sealed class DirectorConversationService
             var stateChanged = false;
 
             if (!string.Equals(existing.SelectedProviderKey, DirectorProviderKey, StringComparison.Ordinal) ||
-                !string.Equals(existing.SelectedModelId, _directorConfig.Model, StringComparison.Ordinal))
+                !string.Equals(existing.SelectedModelId, _setup.ModelId, StringComparison.Ordinal))
             {
                 existing.SelectedProviderKey = DirectorProviderKey;
-                existing.SelectedModelId = _directorConfig.Model;
+                existing.SelectedModelId = _setup.ModelId;
                 stateChanged = true;
             }
 
@@ -913,7 +956,7 @@ public sealed class DirectorConversationService
             Worktree = directory,
             DisplayName = "Director",
             SelectedProviderKey = DirectorProviderKey,
-            SelectedModelId = _directorConfig.Model,
+            SelectedModelId = _setup.ModelId,
 
             // Nothing in the Director's registry needs guarding, and a permission
             // prompt it cannot answer would stall the conversation.
@@ -1135,6 +1178,104 @@ public sealed class DirectorConversationService
     /// built-in one or configured (GOALSUPDATE.md §25.2). Short on purpose: the Director may
     /// be a small model with an 8k window.
     /// </summary>
+    /// <summary>
+    /// Reads the workers' tool registry and, when the section it makes has changed, has the
+    /// next EnsureSessionAsync write it into the saved system message. Called holding the turn
+    /// gate. A failure keeps the previous section: knowing slightly stale tools beats none.
+    /// </summary>
+    private async Task RefreshWorkerToolsAsync()
+    {
+        try
+        {
+            var ids = await _sharedToolRegistry.GetToolIdsAsync().ConfigureAwait(false);
+            var tools = new List<(string Id, string Description)>(ids.Count);
+            foreach (var id in ids)
+            {
+                var tool = await _sharedToolRegistry.GetToolAsync(id).ConfigureAwait(false);
+                tools.Add((id, tool?.Description ?? string.Empty));
+            }
+
+            var section = DescribeWorkerTools(tools, detailed: _setup.IsHosted, directorCanCallThem: _fullToolAccess);
+            if (string.Equals(section, _workerToolsSection, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            AutomatonDebug.Log($"DirectorConversationService.RefreshWorkerToolsAsync: {tools.Count} worker tool(s), {(_setup.IsHosted ? "with descriptions" : "names only")}, {section.Length} chars; the system message will be refreshed");
+            _workerToolsSection = section;
+            _seeded = false;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"DirectorConversationService.RefreshWorkerToolsAsync: could not read the workers' tools, keeping the previous list - {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The system prompt's account of what workers can do, so the Director can delegate to
+    /// them knowingly. <paramref name="detailed"/> adds each tool's first sentence; without it
+    /// only the names are listed, which is what fits the local model's small window.
+    /// </summary>
+    public static string DescribeWorkerTools(IReadOnlyList<(string Id, string Description)> tools, bool detailed, bool directorCanCallThem)
+    {
+        if (tools == null || tools.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var ordered = tools
+            .Where(tool => !string.IsNullOrWhiteSpace(tool.Id))
+            .GroupBy(tool => tool.Id.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .OrderBy(tool => tool.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (ordered.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder();
+        builder.Append("What your workers can do. Every worker has these tools")
+            .Append(directorCanCallThem ? " (you can call them too, but delegate real work)" : " - you cannot call them yourself")
+            .Append(". Use this to decide what to delegate, and name the relevant tools in a worker's goal when it helps. ")
+            .Append("Never tell the human something cannot be done when a worker has a tool for it.");
+        if (!detailed)
+        {
+            builder.Append('\n').Append(string.Join(", ", ordered.Select(tool => tool.Id.Trim())));
+            return builder.ToString();
+        }
+
+        foreach (var (id, description) in ordered)
+        {
+            builder.Append("\n- ").Append(id.Trim());
+            var summary = FirstSentence(description, 160);
+            if (summary.Length > 0)
+            {
+                builder.Append(": ").Append(summary);
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>A description's first sentence on one line, cut at <paramref name="maxLength"/>.</summary>
+    private static string FirstSentence(string? text, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var line = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var end = line.IndexOf(". ", StringComparison.Ordinal);
+        if (end >= 0)
+        {
+            line = line[..(end + 1)];
+        }
+
+        return line.Length <= maxLength ? line : line[..(maxLength - 1)].TrimEnd() + "…";
+    }
+
     public const string OperatingRules =
         "How your tools work:\n" +
         "- The human's planned work lives in projects with tracked goals. When they mention a project or a goal, " +

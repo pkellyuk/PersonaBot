@@ -234,6 +234,53 @@
                     </StackPanel>
                 </Border>
 
+                <!-- The Director's model: its own local server, or one of the providers above (a hosted model). -->
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Director Model"
+                                   FontSize="14" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <TextBlock Text="Which model runs the Director's conversation. A hosted provider (such as DeepSeek) manages workers far better than a small local model. Applies from the Director's next turn after saving."
+                                   Foreground="{StaticResource TextDimBrush}" FontSize="11" TextWrapping="Wrap"/>
+                        <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Runs on" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <ComboBox Grid.Row="0" Grid.Column="1" MinWidth="260"
+                                      ItemsSource="{Binding DirectorModelChoices}"
+                                      SelectedItem="{Binding SelectedDirectorModelChoice}"/>
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Model" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"
+                                       IsVisible="{Binding IsDirectorOnProvider}"/>
+                            <TextBox Grid.Row="1" Grid.Column="1" MinWidth="260"
+                                     Text="{Binding DirectorProviderModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Watermark="{Binding DirectorProviderModelWatermark}"
+                                     IsVisible="{Binding IsDirectorOnProvider}"/>
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Thinking" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"
+                                       IsVisible="{Binding IsDirectorOnProvider}"/>
+                            <ComboBox Grid.Row="2" Grid.Column="1" MinWidth="160"
+                                      ItemsSource="{Binding DirectorReasoningChoices}"
+                                      SelectedItem="{Binding DirectorReasoningEffort}"
+                                      IsVisible="{Binding IsDirectorOnProvider}"
+                                      ToolTip.Tip="none answers at once, which suits speech. low or high thinks first: better plans, a pause before each spoken reply, and more tokens."/>
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Reply limit (tokens)" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"
+                                       IsVisible="{Binding IsDirectorOnProvider}"/>
+                            <NumericUpDown Grid.Row="3" Grid.Column="1" MinWidth="160" HorizontalAlignment="Left"
+                                           Value="{Binding DirectorProviderMaxTokens}" Minimum="256" Maximum="131072" Increment="512" FormatString="0"
+                                           IsVisible="{Binding IsDirectorOnProvider}"/>
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Context (tokens)" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"
+                                       IsVisible="{Binding IsDirectorOnProvider}"/>
+                            <NumericUpDown Grid.Row="4" Grid.Column="1" MinWidth="160" HorizontalAlignment="Left"
+                                           Value="{Binding DirectorProviderContextLimit}" Minimum="8192" Maximum="1000000" Increment="8192" FormatString="0"
+                                           IsVisible="{Binding IsDirectorOnProvider}"
+                                           ToolTip.Tip="How much of its conversation the Director keeps before compacting. More remembers more, and costs more per turn."/>
+                        </Grid>
+                        <TextBlock Text="{Binding DirectorModelSummary}"
+                                   Foreground="{StaticResource TextDimBrush}" FontSize="11" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
                 <Border Background="{StaticResource BgSecondaryBrush}"
                         BorderBrush="{StaticResource BorderPrimaryBrush}"
                         BorderThickness="1"

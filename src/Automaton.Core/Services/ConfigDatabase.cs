@@ -178,12 +178,52 @@ public sealed class ConfigDatabase : IDisposable
         return (T)Convert.ChangeType(scalarResult, typeof(T));
     }
 
+    /// <summary>
+    /// The transaction every statement on this database joins while one is open on this
+    /// async flow. Per instance, so a test's temporary database cannot see another's.
+    /// </summary>
+    private readonly AsyncLocal<AmbientTransaction?> _ambient = new();
+
+    private sealed record AmbientTransaction(SqliteConnection Connection, SqliteTransaction Transaction);
+
+    /// <summary>
+    /// Runs <paramref name="action"/> with every statement it makes — directly, or through
+    /// any method it calls — inside one transaction, so the work either lands whole or not
+    /// at all.
+    ///
+    /// The ambient is what makes that true of the whole call tree rather than only of
+    /// statements written here. Saving a conversation writes the JSON blob and then the
+    /// normalized projection through a web of helpers, each of which used to open its own
+    /// connection and commit alone; when one of them threw, the blob had already moved on
+    /// and the two disagreed permanently. That is how a live 168-message chat came to be
+    /// stored as one row and load as empty.
+    ///
+    /// The scope must be synchronous. A transaction holds SQLite's write lock, so awaiting
+    /// inside one would let another flow queue behind it.
+    /// </summary>
     internal void ExecuteInTransaction(Action<SqliteConnection, SqliteTransaction> action)
     {
+        // Already inside one: join it. Committing a nested scope would end the outer one
+        // early and leave the rest of its work outside any transaction.
+        if (_ambient.Value is { } joined)
+        {
+            action(joined.Connection, joined.Transaction);
+            return;
+        }
+
         using var connection = CreateOpenConnection();
         using var transaction = connection.BeginTransaction();
-        action(connection, transaction);
-        transaction.Commit();
+
+        _ambient.Value = new AmbientTransaction(connection, transaction);
+        try
+        {
+            action(connection, transaction);
+            transaction.Commit();
+        }
+        finally
+        {
+            _ambient.Value = null;
+        }
     }
 
     /// <summary>
@@ -1122,12 +1162,22 @@ public sealed class ConfigDatabase : IDisposable
     public List<Dictionary<string, object?>> Query(string sql, params SqliteParameter[] parameters)
     {
         AutomatonDebug.Log($"ConfigDatabase.Query: Entry - sql={(sql.Length > 100 ? sql.Substring(0, 100) + "..." : sql)}");
-        using var connection = CreateOpenConnection();
-        var results = ExecuteQuery(connection, transaction: null, sql, parameters);
+
+        // Joins the open transaction when there is one, so a read inside a save sees that
+        // save's own uncommitted writes rather than blocking on them.
+        var results = _ambient.Value is { } ambient
+            ? ExecuteQuery(ambient.Connection, ambient.Transaction, sql, parameters)
+            : QueryOnNewConnection(sql, parameters);
 
         var resultsJson = JsonSerializer.Serialize(SanitizeQueryResultsForLog(results));
         AutomatonDebug.Log($"ConfigDatabase.Query: Exit - {results.Count} rows returned: {resultsJson}");
         return results;
+    }
+
+    private List<Dictionary<string, object?>> QueryOnNewConnection(string sql, SqliteParameter[] parameters)
+    {
+        using var connection = CreateOpenConnection();
+        return ExecuteQuery(connection, transaction: null, sql, parameters);
     }
 
     private static object SanitizeQueryResultsForLog(List<Dictionary<string, object?>> results)
@@ -1174,10 +1224,19 @@ public sealed class ConfigDatabase : IDisposable
             ? $" params=[{string.Join(", ", parameters.Select(p => $"{p.ParameterName}={p.Value}"))}]" 
             : "";
         AutomatonDebug.Log($"ConfigDatabase.Execute: Entry - sql={truncatedSql}{paramsStr}");
-        using var connection = CreateOpenConnection();
-        var result = ExecuteNonQuery(connection, transaction: null, sql, parameters);
+
+        // Enlists in the open transaction when there is one; see ExecuteInTransaction.
+        var result = _ambient.Value is { } ambient
+            ? ExecuteNonQuery(ambient.Connection, ambient.Transaction, sql, parameters)
+            : ExecuteOnNewConnection(sql, parameters);
         AutomatonDebug.Log($"ConfigDatabase.Execute: Exit - {result} rows affected");
         return result;
+    }
+
+    private int ExecuteOnNewConnection(string sql, SqliteParameter[] parameters)
+    {
+        using var connection = CreateOpenConnection();
+        return ExecuteNonQuery(connection, transaction: null, sql, parameters);
     }
 
     /// <summary>
@@ -1186,8 +1245,17 @@ public sealed class ConfigDatabase : IDisposable
     public T? ExecuteScalar<T>(string sql, params SqliteParameter[] parameters)
     {
         AutomatonDebug.Log($"ConfigDatabase.ExecuteScalar: Entry - sql={(sql.Length > 100 ? sql.Substring(0, 100) + "..." : sql)}");
-        using var connection = CreateOpenConnection();
-        var result = ExecuteScalarInternal<T>(connection, transaction: null, sql, parameters);
+
+        T? result;
+        if (_ambient.Value is { } ambient)
+        {
+            result = ExecuteScalarInternal<T>(ambient.Connection, ambient.Transaction, sql, parameters);
+        }
+        else
+        {
+            using var connection = CreateOpenConnection();
+            result = ExecuteScalarInternal<T>(connection, transaction: null, sql, parameters);
+        }
         AutomatonDebug.Log($"ConfigDatabase.ExecuteScalar: Exit");
         return result;
     }
@@ -2177,6 +2245,39 @@ public sealed class ConfigDatabase : IDisposable
         var compressedCount = transcript.Count(r => Equals(r["Origin"], Search.SearchOrigins.Compressed));
         AutomatonDebug.Log($"ConfigDatabase.LoadFullTranscript: Exit - stateId={stateId}, raw={transcript.Count - compressedCount}, compressed={compressedCount}, fromLiveRows={usedLiveRows}");
         return transcript;
+    }
+
+    /// <summary>Rows the normalized projection holds for a conversation.</summary>
+    public int CountConversationMessages(string stateId)
+    {
+        var rows = Query("SELECT COUNT(*) AS Count FROM ConversationMessages WHERE StateId = @StateId",
+            new SqliteParameter("@StateId", stateId));
+
+        return rows.Count > 0 && rows[0]["Count"] is { } value ? Convert.ToInt32(value) : 0;
+    }
+
+    /// <summary>
+    /// Messages in the authoritative JSON blob, or -1 when that cannot be determined.
+    /// Counted in SQLite so a 700KB conversation is not deserialized just to be measured.
+    /// </summary>
+    public int CountStateBlobMessages(string stateId)
+    {
+        try
+        {
+            var rows = Query(
+                "SELECT COALESCE(json_array_length(json_extract(State, '$.messages')), json_array_length(json_extract(State, '$.Messages')), -1) AS Count " +
+                "FROM ConversationState WHERE Id = @Id",
+                new SqliteParameter("@Id", stateId));
+
+            return rows.Count > 0 && rows[0]["Count"] is { } value ? Convert.ToInt32(value) : -1;
+        }
+        catch (Exception ex)
+        {
+            // No JSON1 extension, or a blob that is not an object. Unknown, not zero: the
+            // callers treat -1 as "no opinion" and leave existing behaviour alone.
+            AutomatonDebug.LogWarning($"ConfigDatabase.CountStateBlobMessages: could not count messages for {stateId} - {ex.Message}");
+            return -1;
+        }
     }
 
     public List<Dictionary<string, object?>> LoadConversationMessages(string stateId)

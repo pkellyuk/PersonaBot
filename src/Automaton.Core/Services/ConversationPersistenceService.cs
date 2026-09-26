@@ -94,24 +94,32 @@ public class ConversationPersistenceService
                     return false;
                 }
 
-                db.Execute(@"
-                    INSERT INTO ConversationState (Id, ProjectId, ThreadId, State, Revision, CreatedAt, UpdatedAt)
-                    VALUES (@Id, @ProjectId, @ThreadId, @State, @Revision, @CreatedAt, @UpdatedAt)
-                    ON CONFLICT(Id) DO UPDATE SET
-                        ProjectId = excluded.ProjectId,
-                        ThreadId = excluded.ThreadId,
-                        State = excluded.State,
-                        Revision = MAX(ConversationState.Revision + 1, excluded.Revision),
-                        UpdatedAt = excluded.UpdatedAt",
-                    new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId),
-                    new Microsoft.Data.Sqlite.SqliteParameter("@ProjectId", _projectId ?? (object)DBNull.Value),
-                    new Microsoft.Data.Sqlite.SqliteParameter("@ThreadId", state.SessionId ?? (object)DBNull.Value),
-                    new Microsoft.Data.Sqlite.SqliteParameter("@State", stateJson),
-                    new Microsoft.Data.Sqlite.SqliteParameter("@Revision", state.Revision),
-                    new Microsoft.Data.Sqlite.SqliteParameter("@CreatedAt", state.LastSavedAt.ToString("O")),
-                    new Microsoft.Data.Sqlite.SqliteParameter("@UpdatedAt", now));
+                // One transaction for the blob and the projection it feeds. They were
+                // separate commits, on separate connections, so a failure between them left
+                // the blob ahead of the projection permanently: the blob kept all 168
+                // messages while the projection held one, and the chat then loaded as that
+                // one message. Either both land or neither does.
+                db.ExecuteInTransaction((_, _) =>
+                {
+                    db.Execute(@"
+                        INSERT INTO ConversationState (Id, ProjectId, ThreadId, State, Revision, CreatedAt, UpdatedAt)
+                        VALUES (@Id, @ProjectId, @ThreadId, @State, @Revision, @CreatedAt, @UpdatedAt)
+                        ON CONFLICT(Id) DO UPDATE SET
+                            ProjectId = excluded.ProjectId,
+                            ThreadId = excluded.ThreadId,
+                            State = excluded.State,
+                            Revision = MAX(ConversationState.Revision + 1, excluded.Revision),
+                            UpdatedAt = excluded.UpdatedAt",
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Id", _stateId),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ProjectId", _projectId ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@ThreadId", state.SessionId ?? (object)DBNull.Value),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@State", stateJson),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Revision", state.Revision),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@CreatedAt", state.LastSavedAt.ToString("O")),
+                        new Microsoft.Data.Sqlite.SqliteParameter("@UpdatedAt", now));
 
-                SaveNormalizedState(db, state, stateJson);
+                    SaveNormalizedState(db, state, stateJson);
+                });
 
                 OnStateSaved?.Invoke(state);
 
@@ -316,8 +324,34 @@ public class ConversationPersistenceService
         }
     }
 
+    /// <summary>
+    /// Whether a projection of this size, set against a blob of that size, has plainly lost
+    /// messages rather than legitimately shed them.
+    ///
+    /// The blob is the authority, so compaction - which genuinely shortens a conversation -
+    /// shortens the blob too and does not trip this. What does trip it is the projection
+    /// alone falling behind, which is how a 168-message chat came to be stored as one row.
+    /// </summary>
+    public static bool ProjectionLooksTruncated(int blobMessages, int projectionMessages) =>
+        blobMessages > 5 && projectionMessages < blobMessages / 2;
+
     private void PruneNormalizedMessagesToState(ConfigDatabase db, ConversationState state)
     {
+        var incoming = state.Messages?.Count ?? 0;
+        var blobMessages = db.CountStateBlobMessages(_stateId);
+
+        // UpdateStateAsync reaches here without rewriting the blob, so before this guard
+        // nothing stood between a short in-memory list and the deletion of every other row.
+        // The blob keeping 168 messages while the projection was pruned to 1 is exactly the
+        // state that made a live conversation load as empty.
+        if (ProjectionLooksTruncated(blobMessages, incoming))
+        {
+            AutomatonDebug.LogError(
+                $"ConversationPersistenceService.PruneNormalizedMessagesToState: refusing to prune {_stateId} to {incoming} message(s) " +
+                $"while the stored conversation holds {blobMessages}. The in-memory conversation is behind; the projection is left alone.");
+            return;
+        }
+
         db.PruneConversationMessagesExcept(
             _stateId,
             state.Messages?
@@ -553,7 +587,22 @@ public class ConversationPersistenceService
 
                     // Load messages from the normalized table
                     var msgDicts = db.LoadConversationMessages(_stateId);
-                    if ((msgDicts == null || msgDicts.Count == 0) &&
+
+                    // An empty projection was always read from the blob instead. A partial one
+                    // was not, and that is the worse case: one row standing in for 168 loads as
+                    // the whole conversation, and the next save is then refused for trying to
+                    // overwrite the blob with it. The blob is the authority either way.
+                    var normalizedCount = msgDicts?.Count ?? 0;
+                    var blobCount = db.CountStateBlobMessages(_stateId);
+                    var truncated = ProjectionLooksTruncated(blobCount, normalizedCount);
+
+                    if (truncated)
+                    {
+                        AutomatonDebug.LogWarning(
+                            $"ConversationPersistenceService.LoadStateAsync: projection holds {normalizedCount} message(s) against {blobCount} in the stored conversation; loading from the blob and rebuilding");
+                    }
+
+                    if ((normalizedCount == 0 || truncated) &&
                         TryLoadLegacyStateWithMessages(db, out var legacyStateWithMessages))
                     {
                         if (legacyStateWithMessages == null)

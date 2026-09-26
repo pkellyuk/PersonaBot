@@ -28,6 +28,20 @@
             <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
+        <!-- A library song; the one playing glows in the accent colour. -->
+        <Style Selector="Border.songCard">
+            <Setter Property="BorderBrush" Value="{StaticResource BorderPrimaryBrush}"/>
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.25"/>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.25"/>
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.songCard.playing">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBrush}"/>
+            <Setter Property="BoxShadow" Value="0 0 14 2 #B04F8CFF"/>
+        </Style>
         <Style Selector="TextBlock.hint">
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="Foreground" Value="{StaticResource TextDimBrush}"/>
@@ -262,13 +276,14 @@
                         <ItemsControl ItemsSource="{Binding Songs}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="models:SongViewModel">
-                                    <Border Background="{StaticResource BgTertiaryBrush}"
-                                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    <Border Classes="songCard"
+                                            Classes.playing="{Binding IsPlaying}"
+                                            Background="{StaticResource BgTertiaryBrush}"
                                             BorderThickness="1"
                                             CornerRadius="8"
                                             Padding="8,6"
-                                            Margin="0,0,0,8">
-                                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+                                            Margin="6,4,6,8">
+                                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto">
                                             <Button Grid.Row="0" Grid.Column="0"
                                                     Command="{Binding TogglePlayCommand}"
                                                     IsEnabled="{Binding Exists}"
@@ -306,7 +321,15 @@
                                                                Foreground="{StaticResource TextDimBrush}"/>
                                                 </StackPanel>
                                             </StackPanel>
-                                            <WrapPanel Grid.Row="1" Grid.Column="1" Margin="10,6,0,0" Orientation="Horizontal">
+                                            <!-- Seek bar: drag or click to move through the song (plays it from there). -->
+                                            <Slider Grid.Row="1" Grid.Column="1" Classes="scrub"
+                                                    Margin="10,2,0,0"
+                                                    Minimum="0"
+                                                    Maximum="{Binding LengthSeconds}"
+                                                    Value="{Binding PositionSeconds, Mode=TwoWay}"
+                                                    IsVisible="{Binding CanScrub}"
+                                                    ToolTip.Tip="Drag or click to move through the song"/>
+                                            <WrapPanel Grid.Row="2" Grid.Column="1" Margin="10,6,0,0" Orientation="Horizontal">
                                                 <Button Content="Use these settings" FontSize="11" Padding="8,3" Margin="0,0,6,0"
                                                         Command="{Binding #MusicRoot.DataContext.UseSettingsCommand}"
                                                         CommandParameter="{Binding}"

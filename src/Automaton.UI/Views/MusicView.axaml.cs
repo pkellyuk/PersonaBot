@@ -1,9 +1,13 @@
 using Automaton.Core.Services;
+using Automaton.UI.Models;
 using Automaton.UI.ViewModels;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 
 namespace Automaton.UI.Views;
 
@@ -16,6 +20,56 @@ public partial class MusicView : UserControl
     public MusicView()
     {
         InitializeComponent();
+
+        // The seek bars live in the song template; their press and release are caught here, on the
+        // way down (tunnel) and even when the slider has handled them, so a drag is one seek, made
+        // when it is let go, rather than a tug-of-war with the player's position updates.
+        AddHandler(PointerPressedEvent, OnScrubPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, OnScrubReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerCaptureLostEvent, OnScrubCaptureLost, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
+    private SongViewModel? _scrubbing;
+
+    private static SongViewModel? ScrubbedSong(object? source)
+    {
+        for (var visual = source as Visual; visual != null; visual = visual.GetVisualParent())
+        {
+            if (visual is Slider slider && slider.Classes.Contains("scrub"))
+            {
+                return slider.DataContext as SongViewModel;
+            }
+        }
+
+        return null;
+    }
+
+    private void OnScrubPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var song = ScrubbedSong(e.Source);
+        if (song == null)
+        {
+            return;
+        }
+
+        _scrubbing = song;
+        song.BeginScrub();
+    }
+
+    private void OnScrubReleased(object? sender, PointerReleasedEventArgs e) => FinishScrub();
+
+    private void OnScrubCaptureLost(object? sender, PointerCaptureLostEventArgs e) => FinishScrub();
+
+    private void FinishScrub()
+    {
+        var song = _scrubbing;
+        _scrubbing = null;
+
+        // Posted: the slider moves its value on the same release, and the seek must use the new one.
+        if (song != null)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(song.EndScrub);
+        }
     }
 
     private void InitializeComponent()

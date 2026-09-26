@@ -32,6 +32,19 @@ public partial class SongViewModel : ObservableObject, ISongPlaybackListener
     [ObservableProperty]
     private bool _isConfirmingDelete;
 
+    /// <summary>Where the song has got to, in seconds, for the seek bar.</summary>
+    [ObservableProperty]
+    private double _positionSeconds;
+
+    /// <summary>The song's length in seconds; 0 until known.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanScrub))]
+    private double _lengthSeconds;
+
+    // True while the seek bar is held: the player's own position updates would otherwise pull the
+    // handle back from under the pointer.
+    private bool _isScrubbing;
+
     public SongViewModel(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath))
@@ -44,6 +57,7 @@ public partial class SongViewModel : ObservableObject, ISongPlaybackListener
         Exists = Song != null;
         Title = Song?.DisplayTitle ?? Path.GetFileNameWithoutExtension(filePath);
         Detail = BuildDetail(Song, null);
+        LengthSeconds = Song?.Info.DurationSeconds is > 0 ? Song.Info.DurationSeconds.Value : 0;
         IsPlaying = SongPlayer.Shared.IsPlaying(filePath);
         SongPlayer.Shared.Register(this);
 
@@ -72,6 +86,9 @@ public partial class SongViewModel : ObservableObject, ISongPlaybackListener
         ? string.Empty
         : Song.Info.CreatedAt.ToLocalTime().ToString("d MMM yyyy HH:mm", CultureInfo.CurrentCulture);
 
+    /// <summary>The seek bar is shown once the length is known and the file is there.</summary>
+    public bool CanScrub => Exists && LengthSeconds > 0;
+
     public string PlayGlyph => IsPlaying ? "■" : "▶";
     public string PlayToolTip => IsPlaying ? "Stop" : Exists ? "Play" : "This song file is no longer there";
     public string DeleteButtonText => IsConfirmingDelete ? "Really delete?" : "Delete";
@@ -83,7 +100,38 @@ public partial class SongViewModel : ObservableObject, ISongPlaybackListener
         if (!value)
         {
             PositionText = string.Empty;
+            if (!_isScrubbing)
+            {
+                PositionSeconds = 0;
+            }
         }
+    }
+
+    partial void OnExistsChanged(bool value) => OnPropertyChanged(nameof(CanScrub));
+
+    /// <summary>The seek bar has been taken hold of.</summary>
+    public void BeginScrub()
+    {
+        _isScrubbing = true;
+        AutomatonDebug.Log($"SongViewModel.BeginScrub: {FileName} at {PositionSeconds:0.0}s");
+    }
+
+    /// <summary>The seek bar has been let go: play from where it was left (starting the song if it was not playing).</summary>
+    public void EndScrub()
+    {
+        if (!_isScrubbing)
+        {
+            return;
+        }
+
+        _isScrubbing = false;
+        if (!Exists)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"SongViewModel.EndScrub: {FileName} to {PositionSeconds:0.0}s");
+        SongPlayer.Shared.Seek(FilePath, TimeSpan.FromSeconds(Math.Clamp(PositionSeconds, 0, LengthSeconds > 0 ? LengthSeconds : PositionSeconds)));
     }
 
     partial void OnIsConfirmingDeleteChanged(bool value) => OnPropertyChanged(nameof(DeleteButtonText));
@@ -140,6 +188,15 @@ public partial class SongViewModel : ObservableObject, ISongPlaybackListener
         }
 
         PositionText = $"{Clock(position)} / {Clock(length)}";
+        if (length > TimeSpan.Zero)
+        {
+            LengthSeconds = length.TotalSeconds;
+        }
+
+        if (!_isScrubbing)
+        {
+            PositionSeconds = position.TotalSeconds;
+        }
     }
 
     private async Task ReadLengthAsync()
@@ -150,7 +207,14 @@ public partial class SongViewModel : ObservableObject, ISongPlaybackListener
             {
                 return AudioFileSource.ReadLength(FilePath);
             }).ConfigureAwait(false);
-            Dispatcher.UIThread.Post(() => Detail = BuildDetail(Song, length));
+            Dispatcher.UIThread.Post(() =>
+            {
+                Detail = BuildDetail(Song, length);
+                if (LengthSeconds <= 0 && length > TimeSpan.Zero)
+                {
+                    LengthSeconds = length.TotalSeconds;
+                }
+            });
         }
         catch (Exception ex)
         {

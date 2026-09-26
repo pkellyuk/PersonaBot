@@ -24,7 +24,8 @@ public sealed class SongPlayer : IDisposable
 
     private SongPlayer()
     {
-        _positionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        // Four times a second: often enough for a seek bar to move smoothly.
+        _positionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _positionTimer.Tick += (_, _) => NotifyPosition();
     }
 
@@ -149,6 +150,47 @@ public sealed class SongPlayer : IDisposable
         Dispatcher.UIThread.Post(_positionTimer.Start);
         AutomatonDebug.Log($"SongPlayer.Play: Exit - playing {Path.GetFileName(path)} ({reader.TotalTime:m\\:ss})");
         Notify();
+    }
+
+    /// <summary>
+    /// Moves <paramref name="path"/> to <paramref name="position"/> - the seek bar. A song that is not
+    /// playing is started there, so dragging a stopped song's bar plays it from that point.
+    /// </summary>
+    public void Seek(string path, TimeSpan position)
+    {
+        AutomatonDebug.Log($"SongPlayer.Seek: Entry - {path} to {position.TotalSeconds:0.0}s");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            AutomatonDebug.Log("SongPlayer.Seek: Exit - no path");
+            return;
+        }
+
+        if (!IsPlaying(path))
+        {
+            Play(path);
+        }
+
+        lock (_gate)
+        {
+            if (_reader == null || !string.Equals(_currentPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                AutomatonDebug.Log("SongPlayer.Seek: Exit - the song did not start");
+                return;
+            }
+
+            try
+            {
+                _reader.CurrentTime = position;
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"SongPlayer.Seek: {ex.GetType().Name}: {ex.Message}");
+                return;
+            }
+        }
+
+        NotifyPosition();
+        AutomatonDebug.Log("SongPlayer.Seek: Exit");
     }
 
     public void Stop()

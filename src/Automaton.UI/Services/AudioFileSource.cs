@@ -36,7 +36,20 @@ public sealed class AudioFileSource : IDisposable
 
     public TimeSpan TotalTime => _reader.TotalTime;
 
-    public TimeSpan CurrentTime => _reader.CurrentTime;
+    /// <summary>
+    /// Where playback has got to. Setting it seeks: Media Foundation repositions on its next read,
+    /// so it is safe while the player is pulling audio. Clamped to the file.
+    /// </summary>
+    public TimeSpan CurrentTime
+    {
+        get => _reader.CurrentTime;
+        set
+        {
+            var target = value < TimeSpan.Zero ? TimeSpan.Zero : value > _reader.TotalTime ? _reader.TotalTime : value;
+            _reader.CurrentTime = target;
+            AutomatonDebug.Log($"AudioFileSource.CurrentTime: seek to {target.TotalSeconds:0.0}s of {_reader.TotalTime.TotalSeconds:0.0}s");
+        }
+    }
 
     public float Volume
     {

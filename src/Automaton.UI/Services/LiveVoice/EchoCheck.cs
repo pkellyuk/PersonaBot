@@ -57,7 +57,7 @@ public sealed class EchoCheck
     {
         var captured = new List<float>();
         var gate = new object();
-        using var audio = new DuplexAudio(mode, warmUpMs, config.MicrophoneId, config.SpeakersId);
+        using var audio = new DuplexAudio(mode, warmUpMs, config.MicrophoneId, config.SpeakersId, fallBackFromWindowsAec: false);
         audio.FrameCaptured += frame =>
         {
             lock (gate)

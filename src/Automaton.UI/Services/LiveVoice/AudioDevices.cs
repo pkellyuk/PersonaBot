@@ -103,6 +103,38 @@ public static class AudioDevices
         }
     }
 
+    /// <summary>
+    /// Whether the output <paramref name="renderId"/> (or the default, when empty) is worn on the
+    /// head - headphones or a headset - so the microphone cannot hear it and no echo cancellation
+    /// is needed. Read from the endpoint's form factor (Headphones = 3, Headset = 5), else its name.
+    /// </summary>
+    public static bool IsWornOnTheHead(string? renderId)
+    {
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            using var device = Resolve(enumerator, DataFlow.Render, renderId);
+            var store = device.Properties;
+            if (store.Contains(PropertyKeys.PKEY_AudioEndpoint_FormFactor))
+            {
+                var formFactor = Convert.ToInt32(store[PropertyKeys.PKEY_AudioEndpoint_FormFactor].Value);
+                var worn = formFactor is 3 or 5;
+                AutomatonDebug.Log($"[LIVEVOICE] AudioDevices.IsWornOnTheHead: '{device.FriendlyName}' form factor {formFactor} -> {worn}");
+                return worn;
+            }
+
+            var byName = device.FriendlyName.Contains("Headphone", StringComparison.OrdinalIgnoreCase) ||
+                         device.FriendlyName.Contains("Headset", StringComparison.OrdinalIgnoreCase);
+            AutomatonDebug.Log($"[LIVEVOICE] AudioDevices.IsWornOnTheHead: '{device.FriendlyName}' has no form factor; by name -> {byName}");
+            return byName;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[LIVEVOICE] AudioDevices.IsWornOnTheHead: could not tell ({ex.GetType().Name}: {ex.Message}); assuming speakers");
+            return false;
+        }
+    }
+
     private static string? TryDefaultName(MMDeviceEnumerator enumerator, DataFlow flow)
     {
         try

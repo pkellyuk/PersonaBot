@@ -22,7 +22,7 @@ public sealed class DuplexAudio : IDisposable
     public const int CaptureRate = 16000;
     public const int PlaybackRate = 48000;
 
-    private readonly EchoCancellationMode _mode;
+    private EchoCancellationMode _mode;
     private readonly int _warmUpMs;
     private readonly FrameAccumulator _captureFrames = new(CaptureRate / 100);
     private readonly Stopwatch _sinceStart = new();
@@ -36,15 +36,22 @@ public sealed class DuplexAudio : IDisposable
 
     private readonly string? _microphoneId;
     private readonly string? _speakersId;
+    private readonly bool _fallBackFromWindowsAec;
 
     /// <param name="microphoneId">The capture endpoint to use; null or empty for the Windows default.</param>
     /// <param name="speakersId">The render endpoint to use; null or empty for the Windows default.</param>
-    public DuplexAudio(EchoCancellationMode mode, int warmUpMs, string? microphoneId = null, string? speakersId = null)
+    /// <param name="fallBackFromWindowsAec">
+    /// When the microphone cannot take Windows' echo cancellation (a Bluetooth headset, most USB
+    /// mics), start with WebRTC's instead of failing. The Echo check turns this off, since it is
+    /// measuring each mode as asked.
+    /// </param>
+    public DuplexAudio(EchoCancellationMode mode, int warmUpMs, string? microphoneId = null, string? speakersId = null, bool fallBackFromWindowsAec = true)
     {
         _mode = mode;
         _warmUpMs = Math.Max(0, warmUpMs);
         _microphoneId = microphoneId;
         _speakersId = speakersId;
+        _fallBackFromWindowsAec = fallBackFromWindowsAec;
     }
 
     /// <summary>A 10 ms frame (160 samples) of the mic at 16 kHz, echo removed. Only valid during the call.</summary>
@@ -76,6 +83,24 @@ public sealed class DuplexAudio : IDisposable
             return;
         }
 
+        try
+        {
+            StartStreams();
+        }
+        catch (NotSupportedException ex) when (_mode == EchoCancellationMode.Windows && _fallBackFromWindowsAec)
+        {
+            // Windows' AEC needs a capture endpoint whose effect takes a loopback reference; many
+            // do not. WebRTC's works on any microphone, because we hand it the reference ourselves.
+            var next = WebRtcAudioProcessor.IsAvailable ? EchoCancellationMode.WebRtc : EchoCancellationMode.Off;
+            AutomatonDebug.LogWarning($"[LIVEVOICE] DuplexAudio.Start: the microphone cannot take Windows echo cancellation ({ex.Message}); starting with {next}");
+            Stop();
+            _mode = next;
+            StartStreams();
+        }
+    }
+
+    private void StartStreams()
+    {
         _enumerator = new MMDeviceEnumerator();
         var mic = AudioDevices.Resolve(_enumerator, DataFlow.Capture, _microphoneId);
         var speakers = AudioDevices.Resolve(_enumerator, DataFlow.Render, _speakersId);
@@ -93,19 +118,27 @@ public sealed class DuplexAudio : IDisposable
         _player.Init(new SampleToWaveProvider(_queue));
         _player.Play();
 
-        var builder = new WasapiRecorderBuilder()
-            .WithDevice(mic)
-            .WithFormat(new WaveFormat(CaptureRate, 16, 1))
-            .WithBufferLength(40);
-        builder = _mode == EchoCancellationMode.Windows
-            ? builder.WithEchoCancellationReferenceEndpoint(speakers)
-            : builder.WithRawMode();
-        _recorder = builder.Build();
-        _recorder.DataAvailable += OnData;
-        _recorder.RecordingStopped += OnRecordingStopped;
+        // Raw mode (no Windows processing) for WebRTC's canceller and for none, so nothing on the
+        // device fights ours; Windows' mode takes the speakers as its echo reference instead.
+        var raw = _mode != EchoCancellationMode.Windows;
+        _recorder = BuildRecorder(mic, speakers, raw);
         _captureFrames.Reset();
         _sinceStart.Restart();
-        _recorder.StartRecording();
+        try
+        {
+            _recorder.StartRecording();
+        }
+        catch (Exception ex) when (raw && IsRawModeUnsupported(ex))
+        {
+            // A Bluetooth headset's hands-free mic, among others, offers only its processed
+            // stream. Recording that is still right: its own processing is the headset's business.
+            AutomatonDebug.LogWarning($"[LIVEVOICE] DuplexAudio.Start: '{MicrophoneName}' has no raw mode ({ex.Message}); recording its processed stream");
+            DisposeRecorder();
+            raw = false;
+            _recorder = BuildRecorder(mic, speakers, raw);
+            _sinceStart.Restart();
+            _recorder.StartRecording();
+        }
 
         if (_webRtc != null)
         {
@@ -113,8 +146,41 @@ public sealed class DuplexAudio : IDisposable
             _webRtc.StreamDelayMs = _player.LatencyMilliseconds + _recorder.LatencyMilliseconds;
         }
 
-        AutomatonDebug.Log($"[LIVEVOICE] DuplexAudio.Start: Exit - mic '{MicrophoneName}' as {_recorder.WaveFormat}, aecControl={_recorder.AcousticEchoCancellationControl != null}; speakers '{SpeakersName}' latency {_player.LatencyMilliseconds}ms; webrtc={_webRtc != null}");
+        AutomatonDebug.Log($"[LIVEVOICE] DuplexAudio.Start: Exit - mic '{MicrophoneName}' as {_recorder.WaveFormat}, raw={raw}, aecControl={_recorder.AcousticEchoCancellationControl != null}; speakers '{SpeakersName}' latency {_player.LatencyMilliseconds}ms; webrtc={_webRtc != null}");
     }
+
+    private WasapiRecorder BuildRecorder(MMDevice mic, MMDevice speakers, bool raw)
+    {
+        var builder = new WasapiRecorderBuilder()
+            .WithDevice(mic)
+            .WithFormat(new WaveFormat(CaptureRate, 16, 1))
+            .WithBufferLength(40);
+        builder = _mode == EchoCancellationMode.Windows
+            ? builder.WithEchoCancellationReferenceEndpoint(speakers)
+            : raw ? builder.WithRawMode() : builder;
+        var recorder = builder.Build();
+        recorder.DataAvailable += OnData;
+        recorder.RecordingStopped += OnRecordingStopped;
+        return recorder;
+    }
+
+    private void DisposeRecorder()
+    {
+        if (_recorder == null)
+        {
+            return;
+        }
+
+        _recorder.DataAvailable -= OnData;
+        _recorder.RecordingStopped -= OnRecordingStopped;
+        _recorder.Dispose();
+        _recorder = null;
+    }
+
+    /// <summary>AUDCLNT_E_RAW_MODE_UNSUPPORTED (0x88890027): the endpoint offers no unprocessed stream.</summary>
+    private static bool IsRawModeUnsupported(Exception ex) =>
+        ex.HResult == unchecked((int)0x88890027) ||
+        ex.Message.Contains("Raw mode is not supported", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Queues audio to play. Any rate or channel count; it is converted to 48 kHz mono. Returns where

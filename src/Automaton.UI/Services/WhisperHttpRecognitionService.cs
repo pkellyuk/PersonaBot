@@ -200,6 +200,12 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
     // regardless of capture state, so it measures the pause the user actually
     // took rather than time since the endpoint fired.
     private int _silenceSinceVoiceMs;
+
+    // How long the current run of voiced chunks has lasted. Only a run as long as the minimum
+    // speech length counts as the speaker talking again; a shorter one is a click or a burst of
+    // noise (a Bluetooth headset makes them every second or two), the same thing the utterance
+    // logic discards, and must not restart the pause.
+    private int _voicedRunMs;
     private bool _hasUndeliveredText;
     private bool _autoSubmitRaised;
     private int _pendingTranscriptions;
@@ -455,6 +461,7 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
             _maxRmsObserved = 0;
             _silenceWarningIssued = false;
             _silenceSinceVoiceMs = 0;
+            _voicedRunMs = 0;
             _hasUndeliveredText = false;
             _autoSubmitRaised = false;
             _bargeInRunMs = 0;
@@ -641,11 +648,24 @@ public class WhisperHttpRecognitionService : IVoiceRecognitionService, ICaptureG
     {
         if (isVoiced)
         {
+            _voicedRunMs += chunkMs;
+            if (_voicedRunMs < _options.MinSpeechMs)
+            {
+                // Too short to be speech yet: the pause is neither restarted nor extended.
+                return false;
+            }
+
+            if (_silenceSinceVoiceMs > 0)
+            {
+                AutomatonDebug.Log($"[WhisperHttp] Auto-submit: speech resumed after {_silenceSinceVoiceMs}ms of pause");
+            }
+
             _silenceSinceVoiceMs = 0;
             _autoSubmitRaised = false;
             return false;
         }
 
+        _voicedRunMs = 0;
         _silenceSinceVoiceMs += chunkMs;
 
         if (!_options.AutoSubmitOnSilence)

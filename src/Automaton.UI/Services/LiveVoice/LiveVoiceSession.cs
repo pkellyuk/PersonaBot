@@ -225,6 +225,16 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         _turnModel = new SmartTurnDetector();
 
         var mode = _config.ResolveEchoCancellation();
+        if (mode != EchoCancellationMode.Off &&
+            string.Equals(_config.EchoCancellation?.Trim(), LiveVoiceConfig.Automatic, StringComparison.OrdinalIgnoreCase) &&
+            AudioDevices.IsWornOnTheHead(_config.SpeakersId))
+        {
+            // Automatic echo cancellation, and the output is headphones or a headset: the mic
+            // cannot hear it, whatever the audio setup says, so there is no echo to cancel.
+            AutomatonDebug.Log("[LIVEVOICE] Session.StartAsync: the output is worn on the head; no echo cancellation needed");
+            mode = EchoCancellationMode.Off;
+        }
+
         _audio = new DuplexAudio(mode, _config.ResolveWarmUpMs(mode), _config.MicrophoneId, _config.SpeakersId);
         _speech = new SpeechOutput(_audio, new KokoroTextToSpeech(KokoroTextToSpeech.ServerFor(_config.TtsPort), _config.TtsVoice, _config.TtsSpeed));
         _speech.FirstAudio += ms => AutomatonDebug.Log($"[LIVEVOICE] Session: reply audible {ms} ms after its first text");
@@ -239,9 +249,12 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         _audio.Failed += ex => Fail($"The microphone stopped: {ex.Message}");
         _audio.Start();
 
-        _worker = Task.Run(() => WorkAsync(mode, _cts.Token));
-        await Task.Delay(_config.ResolveWarmUpMs(mode), cancellationToken).ConfigureAwait(false);
-        SetState(LiveVoiceState.Listening, $"Listening ({_audio.MicrophoneName}, {EchoCheck.Describe(mode)})");
+        // The mode actually running: Windows' echo cancellation falls back to WebRTC's on a
+        // microphone that cannot take it.
+        var running = _audio.Mode;
+        _worker = Task.Run(() => WorkAsync(running, _cts.Token));
+        await Task.Delay(_config.ResolveWarmUpMs(running), cancellationToken).ConfigureAwait(false);
+        SetState(LiveVoiceState.Listening, $"Listening ({_audio.MicrophoneName}, {EchoCheck.Describe(running)})");
         AutomatonDebug.Log($"[LIVEVOICE] Session.StartAsync: Exit - {ttsMessage} / {sttMessage}");
     }
 

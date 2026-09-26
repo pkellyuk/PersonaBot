@@ -46,6 +46,7 @@ public sealed class RemoteDirectorHost : IDisposable
     private readonly SemaphoreSlim _turnGate = new(1, 1);
 
     private string? _attachedDeviceId;
+    private string _attachedClientName = string.Empty;
     private bool _subscribedToDirector;
 
     // Live voice on the attached client (LIVEVOICE.md §10i): a remote-mode voice loop whose
@@ -187,11 +188,20 @@ public sealed class RemoteDirectorHost : IDisposable
             return;
         }
 
+        // What the client calls itself ("Automaton Director" on a phone, the Windows Director...),
+        // for live voice's status line.
+        var clientName = envelope.Body.ValueKind == JsonValueKind.Object &&
+                         envelope.Body.TryGetProperty("clientName", out var nameValue) &&
+                         nameValue.ValueKind == JsonValueKind.String
+            ? nameValue.GetString() ?? string.Empty
+            : string.Empty;
+
         string? displaced;
         lock (_stateLock)
         {
             displaced = _attachedDeviceId;
             _attachedDeviceId = envelope.SourceDeviceId;
+            _attachedClientName = clientName.Trim();
         }
 
         // One client at a time. A second one takes over rather than being refused: the
@@ -610,7 +620,13 @@ public sealed class RemoteDirectorHost : IDisposable
         var mode = string.Equals(body.Echo, DirectorLiveEcho.Platform, StringComparison.OrdinalIgnoreCase)
             ? EchoCancellationMode.Device
             : EchoCancellationMode.Off;
-        var name = string.IsNullOrWhiteSpace(body.Route) ? "the phone" : $"the phone, {body.Route}";
+        string client;
+        lock (_stateLock)
+        {
+            client = string.IsNullOrWhiteSpace(_attachedClientName) ? "the remote client" : _attachedClientName;
+        }
+
+        var name = string.IsNullOrWhiteSpace(body.Route) ? client : $"{client}, {body.Route}";
         var audio = new RemoteLiveVoiceAudio(_transport, device, name, mode);
         var loop = DirectorVoiceLoop.ForRemote(
             _director,

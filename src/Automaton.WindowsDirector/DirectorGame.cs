@@ -58,6 +58,10 @@ public sealed partial class DirectorGame : Game
     private DirectorSession? _session;
     private WindowsDirectorAudio? _audio;
     private WindowsWakePhraseActivation? _wake;
+
+    // Live voice (LIVEVOICE.md §10i): talk hands-free and talk over the Director.
+    private WindowsDirectorLive? _live;
+    private string _liveLine = string.Empty;
     private TextRenderer? _renderer;
     private SpatialSceneRenderer? _spatialScene;
     private RenderTarget2D? _panelSurface;
@@ -135,6 +139,10 @@ public sealed partial class DirectorGame : Game
         _session = new DirectorSession(_client, _settings, _audio);
 
         SubscribeToSession(_session);
+        _live = new WindowsDirectorLive(_session, InputDeviceName);
+        _live.Changed += (on, message) => Post(() => OnLiveChanged(on, message));
+        _live.StatusChanged += (state, line) => Post(() => _liveLine = line);
+        _live.Heard += text => Post(() => Add(TranscriptEntry.Create(TranscriptSpeaker.You, text)));
 
         if (!_settings.IsComplete)
         {
@@ -427,6 +435,7 @@ public sealed partial class DirectorGame : Game
             AutomatonDebug.LogWarning($"DirectorGame.OnExiting: detach failed: {ex.Message}");
         }
 
+        _live?.Dispose();
         DisposeRoomWatch();
         _wake?.Dispose();
         _session?.Dispose();

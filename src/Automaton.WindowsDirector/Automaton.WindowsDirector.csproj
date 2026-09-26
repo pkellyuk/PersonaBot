@@ -66,4 +66,16 @@
     <ProjectReference Include="..\Automaton.Core\Automaton.Core.csproj" />
   </ItemGroup>
 
+  <!--
+    Live voice (LIVEVOICE.md §10i) runs through the desktop's duplex audio: Windows' echo
+    cancellation with the WebRTC fallback, the raw-mode fallback, device resolution. Linked as
+    source rather than referencing Automaton.UI, which would bring Avalonia and the whole app;
+    Automaton.Core already carries the WebRTC processor and its DLL.
+  -->
+  <ItemGroup>
+    <Compile Include="..\Automaton.UI\Services\LiveVoice\ILiveVoiceAudio.cs" Link="LiveVoice\ILiveVoiceAudio.cs" />
+    <Compile Include="..\Automaton.UI\Services\LiveVoice\DuplexAudio.cs" Link="LiveVoice\DuplexAudio.cs" />
+    <Compile Include="..\Automaton.UI\Services\LiveVoice\AudioDevices.cs" Link="LiveVoice\AudioDevices.cs" />
+  </ItemGroup>
+
 </Project>

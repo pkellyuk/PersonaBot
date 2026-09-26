@@ -22,6 +22,9 @@ public interface ILiveVoiceAudio : IDisposable
     /// <summary>What to call the microphone in the status line.</summary>
     string MicrophoneName { get; }
 
+    /// <summary>What to call the speakers in the status line.</summary>
+    string SpeakersName { get; }
+
     /// <summary>The rate of the playback timeline that <see cref="Play"/> and <see cref="PlayedSamples"/> count in.</summary>
     int PlaybackRate { get; }
 

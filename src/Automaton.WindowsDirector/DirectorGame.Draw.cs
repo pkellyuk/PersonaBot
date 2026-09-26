@@ -729,6 +729,13 @@ public sealed partial class DirectorGame
         var statusLine = _dictationHint;
         var statusColor = _pendingDictations > 0 ? Theme.Amber : Theme.Cyan;
 
+        // While live voice runs, the line is its: what it is doing, or the words being heard.
+        if (_live?.IsOn == true)
+        {
+            statusLine = string.IsNullOrEmpty(_liveLine) ? "Live voice" : _liveLine;
+            statusColor = Theme.Lime;
+        }
+
         if (string.IsNullOrEmpty(statusLine))
         {
             statusLine = string.IsNullOrEmpty(_autoSendLine)
@@ -764,6 +771,23 @@ public sealed partial class DirectorGame
             autoLabel,
             new Vector2(_autoSendButtonBounds.X + 13, _autoSendButtonBounds.Y + (ButtonHeight - renderer.Body.LineHeight) / 2f),
             autoAccent);
+
+        // Live voice, left of the auto-send toggle: filled while on.
+        var liveOn = _live?.IsOn == true;
+        var liveLabel = liveOn ? $"Live ● ({LiveKey})" : $"Live ({LiveKey})";
+        var liveWidth = (int)renderer.Body.MeasureWidth(liveLabel) + 26;
+        _liveButtonBounds = new Rectangle(
+            _autoSendButtonBounds.X - 10 - liveWidth,
+            _autoSendButtonBounds.Y,
+            liveWidth,
+            ButtonHeight);
+        renderer.FillRectangle(_liveButtonBounds, liveOn ? Theme.Lime : Theme.PanelRaised);
+        renderer.DrawRectangleOutline(_liveButtonBounds, Theme.Lime);
+        renderer.DrawText(
+            renderer.Body,
+            liveLabel,
+            new Vector2(_liveButtonBounds.X + 13, _liveButtonBounds.Y + (ButtonHeight - renderer.Body.LineHeight) / 2f),
+            liveOn ? Theme.Background : Theme.Lime);
 
     }
 

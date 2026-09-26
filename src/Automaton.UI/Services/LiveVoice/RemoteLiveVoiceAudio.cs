@@ -59,6 +59,8 @@ public sealed class RemoteLiveVoiceAudio : ILiveVoiceAudio
 
     public string MicrophoneName { get; }
 
+    public string SpeakersName => MicrophoneName;
+
     public int PlaybackRate => DirectorLiveAudioFormats.SpeechSampleRate;
 
     /// <summary>The playback generation now current.</summary>

@@ -17,6 +17,9 @@ public sealed partial class DirectorGame
     /// <summary>Take a room snapshot now, without waiting for the interval.</summary>
     private const Keys LookNowKey = Keys.F3;
 
+    /// <summary>Live voice on and off: talk hands-free, and talk over the Director to interrupt.</summary>
+    private const Keys LiveKey = Keys.F4;
+
     /// <summary>What the mouse and keyboard currently mean.</summary>
     private enum SceneFocus
     {
@@ -57,6 +60,7 @@ public sealed partial class DirectorGame
     private float _transcriptContentHeight;
     private Rectangle _transcriptBounds;
     private Rectangle _autoSendButtonBounds;
+    private Rectangle _liveButtonBounds;
     private Rectangle _targetButtonBounds;
 
     /// <summary>
@@ -286,8 +290,18 @@ public sealed partial class DirectorGame
             CaptureRoomFrame("the look-now key");
         }
 
-        // Push-to-talk is a hold, so it is edge-detected in both directions.
-        if (WasPressed(keyboard, PushToTalkKey))
+        if (WasPressed(keyboard, LiveKey))
+        {
+            ToggleLive("the live key");
+        }
+
+        // Push-to-talk is a hold, so it is edge-detected in both directions. Pressing it while
+        // live voice runs is a wish to go back to push-to-talk.
+        if (WasPressed(keyboard, PushToTalkKey) && _live?.IsOn == true)
+        {
+            _live.Stop("You pressed the talk key.");
+        }
+        else if (WasPressed(keyboard, PushToTalkKey))
         {
             BeginRecording(fromWake: false);
         }
@@ -462,6 +476,11 @@ public sealed partial class DirectorGame
         if (WasClicked(mouse, _autoSendButtonBounds))
         {
             ToggleAutoSend();
+        }
+
+        if (WasClicked(mouse, _liveButtonBounds))
+        {
+            ToggleLive("the live button");
         }
 
         if (WasClicked(mouse, _targetButtonBounds))
@@ -687,6 +706,62 @@ public sealed partial class DirectorGame
         }
     }
 
+    /// <summary>Live voice on or off. Starting takes the microphone from push-to-talk and the wake phrase.</summary>
+    private void ToggleLive(string trigger)
+    {
+        AutomatonDebug.LogInfo($"DirectorGame.ToggleLive: Entry - {trigger}, on={_live?.IsOn}");
+        if (_live == null)
+        {
+            return;
+        }
+
+        if (_live.IsOn)
+        {
+            _live.Stop("You switched live voice off.");
+            return;
+        }
+
+        if (!_attached)
+        {
+            AddProblem("Not attached to a Director, so live voice cannot start.");
+            return;
+        }
+
+        if (_isRecording)
+        {
+            EndRecording(cancelled: true);
+        }
+
+        _wake?.Stop();
+        _audio?.StopPlayback();
+        _liveLine = "Starting live voice…";
+        _ = _live.StartAsync();
+        AutomatonDebug.LogInfo("DirectorGame.ToggleLive: Exit - starting");
+    }
+
+    private void OnLiveChanged(bool on, string message)
+    {
+        AutomatonDebug.LogInfo($"DirectorGame.OnLiveChanged: on={on} - {message}");
+        _liveLine = on ? "Listening" : string.Empty;
+        AddSystem(on ? $"Live voice on - just talk, and talk over the Director to interrupt. {LiveKey} ends it." : message);
+        if (!on)
+        {
+            StartWakeIfEligible();
+        }
+    }
+
+    /// <summary>The configured recording device's name, for live voice to open the same one; null for the default.</summary>
+    private string? InputDeviceName()
+    {
+        var index = _settings.InputDeviceIndex;
+        if (index == WindowsDirectorSettings.SystemDefaultInputDevice)
+        {
+            return null;
+        }
+
+        return WindowsDirectorAudio.DescribeInputDevices().FirstOrDefault(device => device.Index == index).Name;
+    }
+
     private void ToggleAutoSend()
     {
         _settings.AutoSendEnabled = !_settings.AutoSendEnabled;
@@ -881,6 +956,14 @@ public sealed partial class DirectorGame
             _wake?.Stop();
             _wakeState = VoiceActivationState.Stopped;
             _wakeDetail = string.Empty;
+            return;
+        }
+
+        if (_live?.IsOn == true)
+        {
+            // Live voice holds the microphone and hears everything anyway.
+            AutomatonDebug.Log("DirectorGame.StartWakeIfEligible: not arming, live voice is on");
+            _wake?.Stop();
             return;
         }
 

@@ -63,6 +63,16 @@ public partial class GeneratedImageViewModel : ObservableObject
     /// <summary>Raised after the file is deleted, so a list can drop the row.</summary>
     public event Action<GeneratedImageViewModel>? Deleted;
 
+    /// <summary>
+    /// Asked to be made again from (its prompt and seed). The page holding it listens; a card
+    /// template binds to <see cref="ReuseCommand"/> rather than reaching up to the page, which
+    /// Avalonia cannot resolve from inside the template.
+    /// </summary>
+    public event Action<GeneratedImageViewModel>? ReuseRequested;
+
+    [RelayCommand]
+    private void Reuse() => ReuseRequested?.Invoke(this);
+
     [RelayCommand]
     private void Open() => Launch(FilePath, "open");
 

@@ -295,6 +295,7 @@ public partial class ImagesViewModel : ViewModelBase
             Images.Remove(deleted);
             OnPropertyChanged(nameof(HasImages));
         };
+        image.ReuseRequested += reused => UsePrompt(reused);
         return image;
     }
 }

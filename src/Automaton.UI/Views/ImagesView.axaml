@@ -160,8 +160,7 @@
                                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                                         <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding !IsConfirmingDelete}">
                                             <Button Content="Reuse" FontSize="11" Padding="6,2"
-                                                    Command="{Binding #ImagesRoot.((vm:ImagesViewModel)DataContext).UsePromptCommand}"
-                                                    CommandParameter="{Binding}"
+                                                    Command="{Binding ReuseCommand}"
                                                     ToolTip.Tip="Put this image's prompt and seed in the Create box"/>
                                             <Button Content="Folder" FontSize="11" Padding="6,2" Command="{Binding ShowInFolderCommand}"/>
                                             <Button Content="Delete" FontSize="11" Padding="6,2" Command="{Binding AskDeleteCommand}"/>

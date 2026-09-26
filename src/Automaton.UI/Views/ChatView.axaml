@@ -879,7 +879,7 @@
         <Border Grid.Row="3" Background="{StaticResource BgSecondaryBrush}" Padding="10" BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,1,0,0">
             <Grid>
                 <Grid IsVisible="{Binding #ChatRoot.UseCompactComposer, Converter={StaticResource InverseBoolConverter}}"
-                      RowDefinitions="Auto,Auto"
+                      RowDefinitions="Auto,Auto,Auto"
                       ColumnDefinitions="Auto,*,Auto,Auto">
                     <ItemsControl Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="4"
                                   ItemsSource="{Binding PendingAttachments}"
@@ -927,6 +927,19 @@
                                         HorizontalContentAlignment="Center"
                                         VerticalAlignment="Center"/>
                     </StackPanel>
+                    <!-- Live voice's state and what it is hearing, under the box so the icon column stays narrow. -->
+                    <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3"
+                                Orientation="Horizontal"
+                                Spacing="10"
+                                Margin="0,6,0,0"
+                                IsVisible="{Binding LiveVoiceStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <TextBlock Text="{Binding LiveVoiceStatus}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="420"
+                                   Foreground="{StaticResource TextAccentBrush}"
+                                   ToolTip.Tip="{Binding LiveVoiceStatus}"/>
+                        <TextBlock Text="{Binding LiveVoiceTranscript}" FontSize="11" FontStyle="Italic" TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   IsVisible="{Binding LiveVoiceTranscript, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                    </StackPanel>
                     <TextBox Name="InputTextBox"
                              Grid.Row="1"
                              Grid.Column="1"
@@ -959,6 +972,7 @@
                         <Border Background="{Binding IsLiveVoiceOn, Converter={StaticResource BoolToVoiceColorConverter}}"
                                 CornerRadius="8"
                                 Padding="4"
+                                HorizontalAlignment="Center"
                                 Cursor="Hand">
                             <Button Command="{Binding ToggleLiveVoiceCommand}"
                                     Background="Transparent"
@@ -969,13 +983,6 @@
                                            Foreground="{Binding IsLiveVoiceOn, Converter={StaticResource BoolToVoiceIconColorConverter}}"/>
                             </Button>
                         </Border>
-                        <StackPanel VerticalAlignment="Center" MaxWidth="360" IsVisible="{Binding LiveVoiceStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                            <TextBlock Text="{Binding LiveVoiceStatus}" FontSize="11" TextTrimming="CharacterEllipsis"
-                                       Foreground="{StaticResource TextAccentBrush}"/>
-                            <TextBlock Text="{Binding LiveVoiceTranscript}" FontSize="11" FontStyle="Italic" TextTrimming="CharacterEllipsis"
-                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                       IsVisible="{Binding LiveVoiceTranscript, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                        </StackPanel>
                         <!-- Mic Button -->
                         <Border Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
                                 CornerRadius="8"

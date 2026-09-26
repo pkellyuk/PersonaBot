@@ -21,6 +21,7 @@ public partial class MainWindowViewModel
     private LiveVoiceSession? _liveVoice;
     private ChatSessionState? _liveVoiceChat;
     private MicrophoneLease? _liveVoiceMicrophone;
+    private CancellationTokenSource? _liveVoiceStartCts;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveVoiceToolTip))]
@@ -79,6 +80,8 @@ public partial class MainWindowViewModel
 
         _liveVoiceMicrophone = MicrophoneArbiter.Instance.Preempt(MicrophoneOwner.LiveVoice);
         _liveVoiceChat = session;
+        var startCts = new CancellationTokenSource();
+        _liveVoiceStartCts = startCts;
         IsLiveVoiceStarting = true;
         LiveVoiceStatus = "Starting live voice…";
         var live = new LiveVoiceSession(config, new LiveVoiceChat(this, session));
@@ -96,31 +99,52 @@ public partial class MainWindowViewModel
 
         try
         {
-            await Task.Run(() => live.StartAsync(CancellationToken.None));
-            IsLiveVoiceOn = true;
-            AutomatonDebug.Log("[LIVEVOICE] StartLiveVoiceAsync: Exit - on");
+            await Task.Run(() => live.StartAsync(startCts.Token));
+        }
+        catch (Exception ex) when (startCts.IsCancellationRequested)
+        {
+            // Switched off (or the Director took over) while the servers were starting: the stop
+            // has already tidied up; only this session is left to close.
+            AutomatonDebug.Log($"[LIVEVOICE] StartLiveVoiceAsync: Exit - stopped while starting ({ex.GetType().Name})");
+            await live.DisposeAsync();
+            return;
         }
         catch (Exception ex)
         {
             AutomatonDebug.LogError($"[LIVEVOICE] StartLiveVoiceAsync: failed {ex.GetType().Name}: {ex.Message}");
             await StopLiveVoiceAsync($"could not start: {ex.Message}");
+            return;
         }
-        finally
+
+        if (startCts.IsCancellationRequested || !ReferenceEquals(_liveVoice, live))
         {
-            IsLiveVoiceStarting = false;
+            AutomatonDebug.Log("[LIVEVOICE] StartLiveVoiceAsync: Exit - stopped as it finished starting; closing it");
+            await live.DisposeAsync();
+            return;
         }
+
+        IsLiveVoiceStarting = false;
+        IsLiveVoiceOn = true;
+        AutomatonDebug.Log("[LIVEVOICE] StartLiveVoiceAsync: Exit - on");
     }
 
     private async Task StopLiveVoiceAsync(string why)
     {
-        AutomatonDebug.Log($"[LIVEVOICE] StopLiveVoiceAsync: {why}");
+        AutomatonDebug.Log($"[LIVEVOICE] StopLiveVoiceAsync: {why} (on={IsLiveVoiceOn}, starting={IsLiveVoiceStarting})");
+        var wasOn = IsLiveVoiceOn;
         var live = _liveVoice;
         _liveVoice = null;
         _liveVoiceChat = null;
+
+        // A start still in progress is cancelled; it closes its own session when it notices, so
+        // it is not disposed here while StartAsync is still using it.
+        _liveVoiceStartCts?.Cancel();
+        _liveVoiceStartCts = null;
+        IsLiveVoiceStarting = false;
         IsLiveVoiceOn = false;
         LiveVoiceTranscript = string.Empty;
         LiveVoiceStatus = why.StartsWith("could not", StringComparison.Ordinal) ? $"Live voice {why}" : string.Empty;
-        if (live != null)
+        if (live != null && wasOn)
         {
             await live.DisposeAsync();
         }

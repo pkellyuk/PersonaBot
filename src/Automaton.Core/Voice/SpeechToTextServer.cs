@@ -71,7 +71,25 @@ public sealed class SpeechToTextServer
     }
 
     /// <summary>Starts the server on a card with room (or the CPU) and waits until it is ready.</summary>
+    // One start at a time in this process: the chat's Live button and the Director starting
+    // together each launched a server on the same port, and the loser died "before it was ready".
+    // The second caller now waits, then finds the first one's server already running.
+    private static readonly SemaphoreSlim StartGate = new(1, 1);
+
     public async Task<(bool Ready, string Message)> StartAsync(LiveVoiceConfig config, string startedBy, bool tieToThisProcess, CancellationToken cancellationToken)
+    {
+        await StartGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await StartCoreAsync(config, startedBy, tieToThisProcess, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            StartGate.Release();
+        }
+    }
+
+    private async Task<(bool Ready, string Message)> StartCoreAsync(LiveVoiceConfig config, string startedBy, bool tieToThisProcess, CancellationToken cancellationToken)
     {
         if (config == null)
         {

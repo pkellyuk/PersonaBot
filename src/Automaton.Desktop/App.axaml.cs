@@ -733,21 +733,34 @@ public partial class App : Application
 
             var masterServer = serviceProvider.GetRequiredService<MasterServerService>();
             masterServer.DirectorServiceable = serviceable;
-            _remoteDirectorHosts.Add(new Automaton.UI.Services.RemoteDirectorHost(
+            // A phone's live voice runs on the desktop's live voice servers and settings, and takes
+            // over from the desktop's own live voice (LIVEVOICE.md §10i).
+            Func<Automaton.Core.Voice.LiveVoiceConfig?> liveVoiceConfig = () =>
+                serviceProvider.GetService<IConfigService>()?.LoadOrCreateConfig().LiveVoice;
+            void OnPhoneGoingLive() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                serviceProvider.GetService<MainWindowViewModel>()?.OnRemoteLiveVoiceStarting());
+
+            var masterHost = new Automaton.UI.Services.RemoteDirectorHost(
                 new MasterDirectorTransport(masterServer, identity),
                 director,
                 voiceDirector,
                 renderer,
-                transcriber));
+                transcriber,
+                liveVoiceConfig);
+            masterHost.LiveVoiceStarting += OnPhoneGoingLive;
+            _remoteDirectorHosts.Add(masterHost);
 
             var slaveConnection = serviceProvider.GetRequiredService<SlaveConnectionService>();
             slaveConnection.DirectorServiceable = serviceable;
-            _remoteDirectorHosts.Add(new Automaton.UI.Services.RemoteDirectorHost(
+            var slaveHost = new Automaton.UI.Services.RemoteDirectorHost(
                 new SlaveDirectorTransport(slaveConnection, identity),
                 director,
                 voiceDirector,
                 renderer,
-                transcriber));
+                transcriber,
+                liveVoiceConfig);
+            slaveHost.LiveVoiceStarting += OnPhoneGoingLive;
+            _remoteDirectorHosts.Add(slaveHost);
 
             _serviceability = serviceability;
             AutomatonDebug.Log($"App.StartRemoteDirectorHosts: Exiting - {_remoteDirectorHosts.Count} host(s) listening");

@@ -19,10 +19,15 @@ CheckMasterIdAndEmptyAreOneTarget();
 CheckAutoSendClamp();
 CheckAutoSendRefusesToArm();
 CheckAutoSendCountsDownAndFiresOnce();
+CheckLiveAudioFlowsOnlyOnceAccepted();
+CheckRefusedLiveSendsNothing();
+CheckLiveSpeechAndFlushReachTheClient();
+CheckLiveEndsWhenTheHostStopsOrTheLineDrops();
+CheckStoppingLiveTellsTheHostAndIgnoresALateAnswer();
 
 if (failures.Count == 0)
 {
-    Console.WriteLine("PASS: Director client dictation ordering, target reconciliation and auto-send checks passed.");
+    Console.WriteLine("PASS: Director client dictation ordering, target reconciliation, auto-send and live voice checks passed.");
     return 0;
 }
 
@@ -258,6 +263,108 @@ static DirectorAutoSendConditions Conditions() => new()
 
 // ------------------------------------------------------------------------- plumbing
 
+// ---------------------------------------------------------------- live voice (LIVEVOICE.md §10i)
+
+// Audio is sent only once the host has accepted, and frames are numbered from zero in order.
+void CheckLiveAudioFlowsOnlyOnceAccepted()
+{
+    var (session, transport, _, _) = NewSession();
+    var started = new List<(bool, string)>();
+    session.LiveStarted += (accepted, message) => started.Add((accepted, message));
+
+    Expect(!session.SendLiveAudioAsync([1, 2]).GetAwaiter().GetResult(), "live: audio was sent before live voice started");
+    Expect(session.StartLiveAsync(DirectorLiveEcho.Platform, "speaker").GetAwaiter().GetResult(), "live: the start was not sent");
+    Expect(transport.Sent.Last().Type == ConnectionMessageTypes.DirectorLiveStart, "live: director_live_start was not the message sent");
+    Expect(!session.SendLiveAudioAsync([1, 2]).GetAwaiter().GetResult(), "live: audio was sent before the host accepted");
+
+    transport.Raise(ConnectionMessageTypes.DirectorLiveStarted, new DirectorLiveStartedBody { Accepted = true, Message = "Starting" });
+    Expect(session.IsLive && started.SequenceEqual([(true, "Starting")]), "live: an accepted start did not make the session live");
+
+    session.SendLiveAudioAsync([1, 2]).GetAwaiter().GetResult();
+    session.SendLiveAudioAsync([3, 4]).GetAwaiter().GetResult();
+    var seqs = transport.Sent.Where(m => m.Type == ConnectionMessageTypes.DirectorLiveAudio).Select(m => ((DirectorLiveAudioBody)m.Body).Seq).ToList();
+    Expect(seqs.SequenceEqual([0L, 1L]), $"live: frames were numbered [{string.Join(",", seqs)}], not [0,1]");
+}
+
+// A refused start leaves the session off, and says why.
+void CheckRefusedLiveSendsNothing()
+{
+    var (session, transport, _, _) = NewSession();
+    var started = new List<(bool, string)>();
+    session.LiveStarted += (accepted, message) => started.Add((accepted, message));
+
+    session.StartLiveAsync(DirectorLiveEcho.Platform, "speaker").GetAwaiter().GetResult();
+    transport.Raise(ConnectionMessageTypes.DirectorLiveStarted, new DirectorLiveStartedBody { Accepted = false, Message = "Attach first" });
+
+    Expect(!session.IsLive, "live: a refused start left the session live");
+    Expect(started.SequenceEqual([(false, "Attach first")]), "live: the refusal was not reported");
+    Expect(!session.SendLiveAudioAsync([1, 2]).GetAwaiter().GetResult(), "live: audio was sent after a refusal");
+}
+
+// Speech and flushes reach the client while live, and not after.
+void CheckLiveSpeechAndFlushReachTheClient()
+{
+    var (session, transport, _, _) = NewSession();
+    var speech = new List<(long, int)>();
+    var flushes = new List<int>();
+    var heard = new List<string>();
+    session.LiveSpeech += (body, pcm) => speech.Add((body.StartSample, pcm.Length));
+    session.LiveFlush += flushes.Add;
+    session.LiveHeard += heard.Add;
+    GoLive(session, transport);
+
+    transport.RaiseBinary(ConnectionMessageSerializer.CreateEnvelope(ConnectionMessageTypes.DirectorLiveSpeech, transport.MasterDeviceId,
+        new DirectorLiveSpeechBody { Generation = 0, StartSample = 0, Text = "Hello." }), new byte[4800]);
+    transport.Raise(ConnectionMessageTypes.DirectorLiveFlush, new DirectorLiveFlushBody { Generation = 1 });
+    transport.Raise(ConnectionMessageTypes.DirectorLiveHeard, new DirectorLiveHeardBody { Text = "Stop there." });
+
+    Expect(speech.SequenceEqual([(0L, 4800)]), "live: the speech did not arrive with its header");
+    Expect(flushes.SequenceEqual([1]), "live: the flush did not arrive with its generation");
+    Expect(heard.SequenceEqual(["Stop there."]), "live: the heard turn did not arrive");
+
+    session.StopLiveAsync("done").GetAwaiter().GetResult();
+    transport.RaiseBinary(ConnectionMessageSerializer.CreateEnvelope(ConnectionMessageTypes.DirectorLiveSpeech, transport.MasterDeviceId,
+        new DirectorLiveSpeechBody { Generation = 1 }), new byte[4800]);
+    Expect(speech.Count == 1, "live: speech was passed on after live voice stopped");
+}
+
+// The host stopping, or the connection dropping, ends live voice once each time.
+void CheckLiveEndsWhenTheHostStopsOrTheLineDrops()
+{
+    var (session, transport, _, _) = NewSession();
+    var stopped = new List<string>();
+    session.LiveStopped += stopped.Add;
+
+    GoLive(session, transport);
+    transport.Raise(ConnectionMessageTypes.DirectorLiveStop, new DirectorLiveStopBody { Reason = "Another device took over" });
+    transport.Raise(ConnectionMessageTypes.DirectorLiveStop, new DirectorLiveStopBody { Reason = "twice" });
+    Expect(!session.IsLive && stopped.SequenceEqual(["Another device took over"]), $"live: a host stop was reported as [{string.Join(" | ", stopped)}]");
+
+    GoLive(session, transport);
+    transport.RaiseStatus(DirectorConnectionState.Retrying, "gone");
+    Expect(!session.IsLive && stopped.Count == 2 && stopped[1].Contains("lost"), "live: a dropped connection did not end live voice");
+}
+
+// Stopping from the client tells the host, and an answer to a start that has since been
+// stopped does not turn live voice back on.
+void CheckStoppingLiveTellsTheHostAndIgnoresALateAnswer()
+{
+    var (session, transport, _, _) = NewSession();
+
+    session.StartLiveAsync(DirectorLiveEcho.Platform, "speaker").GetAwaiter().GetResult();
+    session.StopLiveAsync("changed my mind").GetAwaiter().GetResult();
+    Expect(transport.Sent.Last().Type == ConnectionMessageTypes.DirectorLiveStop, "live: stopping did not tell the host");
+
+    transport.Raise(ConnectionMessageTypes.DirectorLiveStarted, new DirectorLiveStartedBody { Accepted = true });
+    Expect(!session.IsLive, "live: a late acceptance turned live voice back on");
+}
+
+static void GoLive(DirectorSession session, FakeTransport transport)
+{
+    session.StartLiveAsync(DirectorLiveEcho.Platform, "speaker").GetAwaiter().GetResult();
+    transport.Raise(ConnectionMessageTypes.DirectorLiveStarted, new DirectorLiveStartedBody { Accepted = true });
+}
+
 void Expect(bool condition, string failure)
 {
     if (!condition)
@@ -319,7 +426,7 @@ internal sealed class FakeTransport : IDirectorTransport
         string? replyTo = null,
         CancellationToken cancellationToken = default)
     {
-        return Task.FromResult<string?>(Record(type, targetDeviceId));
+        return Task.FromResult<string?>(Record(type, targetDeviceId, body));
     }
 
     public Task<string?> SendBinaryAsync(
@@ -330,7 +437,7 @@ internal sealed class FakeTransport : IDirectorTransport
         string? replyTo = null,
         CancellationToken cancellationToken = default)
     {
-        return Task.FromResult<string?>(Record(type, targetDeviceId));
+        return Task.FromResult<string?>(Record(type, targetDeviceId, body));
     }
 
     public void RaiseTopology(params ConnectedDeviceInfo[] devices)
@@ -352,14 +459,18 @@ internal sealed class FakeTransport : IDirectorTransport
 
     public void RaiseBinary(ConnectionEnvelope envelope, byte[] payload) => BinaryReceived?.Invoke(envelope, payload);
 
-    private string Record(string type, string? targetDeviceId)
+    /// <summary>A message from the host.</summary>
+    public void Raise<TBody>(string type, TBody body) =>
+        EnvelopeReceived?.Invoke(ConnectionMessageSerializer.CreateEnvelope(type, MasterDeviceId, body));
+
+    private string Record(string type, string? targetDeviceId, object body)
     {
         var envelopeId = Guid.NewGuid().ToString();
-        Sent.Add(new SentMessage(type, targetDeviceId, envelopeId));
+        Sent.Add(new SentMessage(type, targetDeviceId, envelopeId, body));
         return envelopeId;
     }
 
-    internal sealed record SentMessage(string Type, string? Target, string EnvelopeId);
+    internal sealed record SentMessage(string Type, string? Target, string EnvelopeId, object Body);
 }
 
 /// <summary>Settings in memory. The real ones are SharedPreferences or a JSON file.</summary>

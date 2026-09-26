@@ -74,6 +74,9 @@ public class ChatDirectorActivity : Activity
     private Button? _clearButton;
     private Button? _autoSendButton;
     private TextView? _autoSendStatus;
+    private Button? _liveButton;
+    private DirectorLiveController? _live;
+    private string _liveLine = string.Empty;
     private NeonTalkButton? _talkButton;
     private TextView? _dictationHint;
 
@@ -119,9 +122,11 @@ public class ChatDirectorActivity : Activity
         _wakeActivation = new AndroidWakeWordActivation(this, DirectorApp.Settings(this).WakePhrase);
         _client = DirectorApp.Client(this);
         _session = DirectorApp.Session(this);
+        _live = DirectorApp.Live(this);
 
         Subscribe();
         SubscribeWakeActivation();
+        SubscribeLive();
         RenderTargets(_session.DirectorDevices);
         RenderStatus(DirectorConnectionState.Idle, "Starting…");
         RenderAutoSendButton();
@@ -148,6 +153,7 @@ public class ChatDirectorActivity : Activity
         }
 
         RenderAutoSendButton();
+        RenderLive();
 
         var settings = DirectorApp.Settings(this);
         if (!settings.IsComplete)
@@ -205,6 +211,7 @@ public class ChatDirectorActivity : Activity
         // running: a rotation must not cost a reconnect and a re-attach.
         CancelAutoSend();
         Unsubscribe();
+        UnsubscribeLive();
         UnsubscribeWakeActivation();
         _wakeActivation?.Dispose();
         _wakeActivation = null;
@@ -553,6 +560,11 @@ public class ChatDirectorActivity : Activity
         row.SetGravity(GravityFlags.CenterVertical);
         row.SetPadding(0, padding / 2, 0, 0);
 
+        // Live voice (LIVEVOICE.md §10i): talk hands-free and talk over the Director.
+        _liveButton = NeonTheme.StylePill(this, new Button(this) { Text = "Live" }, NeonTheme.Lime, 11f);
+        _liveButton.Click += OnLiveToggled;
+        row.AddView(_liveButton);
+
         _autoSendButton = NeonTheme.StylePill(this, new Button(this) { Text = "Auto" }, NeonTheme.Amber, 11f);
         _autoSendButton.Click += OnAutoSendToggled;
         _autoSendButton.LongClick += (_, _) => StartActivity(new Intent(this, typeof(SettingsActivity)));
@@ -612,6 +624,13 @@ public class ChatDirectorActivity : Activity
         {
             case MotionEventActions.Down:
                 e.Handled = true;
+                if (_live?.IsOn == true)
+                {
+                    // Holding the talk button is a clear wish to go back to push-to-talk.
+                    _live.Stop("You pressed the talk button.");
+                    break;
+                }
+
                 BeginRecording();
                 break;
 
@@ -1020,6 +1039,12 @@ public class ChatDirectorActivity : Activity
             return;
         }
 
+        // While live voice runs, this line is its status (RenderLive).
+        if (_live?.IsOn == true)
+        {
+            return;
+        }
+
         _autoSendStatus.Text = text ?? string.Empty;
     }
 
@@ -1168,6 +1193,13 @@ public class ChatDirectorActivity : Activity
 
         if (_isRecording || _audio?.IsPlaying == true || _session?.PendingDictationCount > 0 || _session?.IsAttached != true)
         {
+            return;
+        }
+
+        if (_live?.IsOn == true)
+        {
+            // Live voice holds the microphone and hears everything anyway.
+            _wakeActivation.Stop();
             return;
         }
 
@@ -1471,6 +1503,122 @@ public class ChatDirectorActivity : Activity
         }
 
         _dictationHint.Text = text ?? string.Empty;
+    }
+
+    private void SubscribeLive()
+    {
+        if (_live == null)
+        {
+            return;
+        }
+
+        _live.Changed += OnLiveChanged;
+        _live.StatusChanged += OnLiveStatus;
+        _live.Heard += OnLiveHeard;
+    }
+
+    private void UnsubscribeLive()
+    {
+        if (_live == null)
+        {
+            return;
+        }
+
+        _live.Changed -= OnLiveChanged;
+        _live.StatusChanged -= OnLiveStatus;
+        _live.Heard -= OnLiveHeard;
+    }
+
+    private void OnLiveToggled(object? sender, EventArgs e)
+    {
+        AutomatonDebug.LogInfo($"ChatDirectorActivity.OnLiveToggled: on={_live?.IsOn}");
+        if (_live == null || _session == null)
+        {
+            return;
+        }
+
+        if (_live.IsOn)
+        {
+            _live.Stop("You switched live voice off.");
+            return;
+        }
+
+        if (CheckSelfPermission(Manifest.Permission.RecordAudio) != Permission.Granted)
+        {
+            AutomatonDebug.LogInfo("ChatDirectorActivity.OnLiveToggled: requesting microphone permission");
+            RequestPermissions([Manifest.Permission.RecordAudio], RecordAudioRequestCode);
+            return;
+        }
+
+        if (_session.IsAttached != true)
+        {
+            Toast.MakeText(this, "Not connected to a Director yet.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        // Live voice takes the microphone and the speaker from push-to-talk and the wake word.
+        if (_isRecording)
+        {
+            EndRecording(cancelled: true);
+        }
+
+        _wakeActivation?.Stop();
+        _audio?.StopPlayback();
+        CancelAutoSend();
+        DismissKeyboard();
+        _liveLine = "Starting live voice…";
+        RenderLive();
+        _ = _live.StartAsync(_session);
+    }
+
+    private void OnLiveChanged(bool on, string message)
+    {
+        RunOnUiThread(() =>
+        {
+            AppendTranscript("Live", on ? "Live voice on - just talk, and talk over the Director to interrupt." : message, on ? NeonTheme.Lime : NeonTheme.Dim);
+            _liveLine = on ? "Listening" : string.Empty;
+            RenderLive();
+            if (!on)
+            {
+                RenderAutoSendButton();
+                StartWakeActivationIfEligible();
+            }
+        });
+    }
+
+    private void OnLiveStatus(string state, string line)
+    {
+        RunOnUiThread(() =>
+        {
+            _liveLine = line;
+            RenderLive();
+        });
+    }
+
+    private void OnLiveHeard(string text)
+    {
+        RunOnUiThread(() => AppendTranscript("You", text, NeonTheme.Magenta));
+    }
+
+    /// <summary>The Live button lit while on; the status beside it says what live voice is doing.</summary>
+    private void RenderLive()
+    {
+        var on = _live?.IsOn == true;
+        if (_liveButton != null)
+        {
+            _liveButton.Text = on ? "Live ●" : "Live";
+            _liveButton.Alpha = on ? 1f : 0.75f;
+        }
+
+        if (_talkButton != null)
+        {
+            _talkButton.Alpha = on ? 0.4f : 1f;
+        }
+
+        if (on && _autoSendStatus != null)
+        {
+            _autoSendStatus.Text = _liveLine;
+        }
     }
 
     private void AppendTranscript(string who, string text, Color accent)

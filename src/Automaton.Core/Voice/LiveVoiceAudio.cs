@@ -13,7 +13,13 @@ public enum EchoCancellationMode
     Windows,
 
     /// <summary>Raw capture through the vendored WebRTC AEC3, fed our own playback as the reference.</summary>
-    WebRtc
+    WebRtc,
+
+    /// <summary>
+    /// The capturing device's own, applied before the audio reaches us: a phone recording with
+    /// VOICE_COMMUNICATION (LIVEVOICE.md §10i). Nothing to warm up here.
+    /// </summary>
+    Device
 }
 
 /// <summary>Live voice settings, in AppConfig as <c>liveVoice</c>.</summary>
@@ -143,8 +149,12 @@ public class LiveVoiceConfig
         return mode;
     }
 
-    public int ResolveWarmUpMs(EchoCancellationMode mode) =>
-        mode == EchoCancellationMode.Windows ? Math.Clamp(WarmUpMs, 0, 5000) : Math.Clamp(WarmUpMs, 0, 5000) / 3;
+    public int ResolveWarmUpMs(EchoCancellationMode mode) => mode switch
+    {
+        EchoCancellationMode.Windows => Math.Clamp(WarmUpMs, 0, 5000),
+        EchoCancellationMode.Device => 0,
+        _ => Math.Clamp(WarmUpMs, 0, 5000) / 3
+    };
 }
 
 /// <summary>

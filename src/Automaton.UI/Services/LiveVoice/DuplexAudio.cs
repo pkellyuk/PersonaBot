@@ -17,10 +17,12 @@ namespace Automaton.UI.Services.LiveVoice;
 /// is nothing to say, so the WebRTC reference never has gaps, and <see cref="FlushPlayback"/> can
 /// silence Automaton mid-word for barge-in.
 /// </summary>
-public sealed class DuplexAudio : IDisposable
+public sealed class DuplexAudio : ILiveVoiceAudio
 {
     public const int CaptureRate = 16000;
     public const int PlaybackRate = 48000;
+
+    int ILiveVoiceAudio.PlaybackRate => PlaybackRate;
 
     private EchoCancellationMode _mode;
     private readonly int _warmUpMs;

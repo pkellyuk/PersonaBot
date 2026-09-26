@@ -40,6 +40,30 @@ public sealed class DirectorSession : IDisposable
     /// <summary>The device we last sent an attach to, so topology updates do not re-attach every time.</summary>
     private string? _attachedTargetId;
 
+    // Live voice (LIVEVOICE.md §10i): true from an accepted director_live_start until either end
+    // stops it or the connection drops.
+    private bool _live;
+    private bool _liveRequested;
+    private long _liveSeq;
+
+    /// <summary>The host answered director_live_start: accepted, and what it said.</summary>
+    public event Action<bool, string>? LiveStarted;
+
+    /// <summary>Live voice ended - the host stopped it, or the connection went. Says why.</summary>
+    public event Action<string>? LiveStopped;
+
+    /// <summary>A spoken sentence to queue: its header, then PCM16 mono at the header's rate.</summary>
+    public event Action<DirectorLiveSpeechBody, byte[]>? LiveSpeech;
+
+    /// <summary>Stop playing at once, drop everything queued, and count this new generation from zero.</summary>
+    public event Action<int>? LiveFlush;
+
+    /// <summary>What the live conversation is doing, and the words heard so far.</summary>
+    public event Action<DirectorLiveStateBody>? LiveState;
+
+    /// <summary>A finished turn, as the host heard it.</summary>
+    public event Action<string>? LiveHeard;
+
     /// <summary>Connection state for the status line.</summary>
     public event Action<DirectorConnectionState, string>? ConnectionChanged;
 
@@ -133,6 +157,109 @@ public sealed class DirectorSession : IDisposable
     }
 
     /// <summary>How many presses are waiting on a transcript.</summary>
+    /// <summary>True while live voice runs.</summary>
+    public bool IsLive
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _live;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Asks the host to start live voice. The answer arrives as <see cref="LiveStarted"/>; audio
+    /// may be sent from then on. False if the request could not be sent.
+    /// </summary>
+    /// <param name="echo">What echo cancellation the capture applies (<see cref="DirectorLiveEcho"/>).</param>
+    /// <param name="route">Where the sound comes out, for the host's status line.</param>
+    public async Task<bool> StartLiveAsync(string echo, string route)
+    {
+        AutomatonDebug.LogInfo($"DirectorSession.StartLiveAsync: Entry - echo={echo}, route={route}");
+        if (!_client.IsConnected)
+        {
+            AutomatonDebug.LogWarning("DirectorSession.StartLiveAsync: Exit - not connected");
+            return false;
+        }
+
+        lock (_stateLock)
+        {
+            _liveSeq = 0;
+            _liveRequested = true;
+        }
+
+        var sent = await _client.SendAsync(
+            ConnectionMessageTypes.DirectorLiveStart,
+            new DirectorLiveStartBody { Echo = echo ?? DirectorLiveEcho.Platform, Route = route ?? string.Empty },
+            ResolveTarget());
+        AutomatonDebug.LogInfo($"DirectorSession.StartLiveAsync: Exit - sent={sent != null}");
+        return sent != null;
+    }
+
+    /// <summary>Ends live voice from this side. Safe when not live.</summary>
+    public async Task StopLiveAsync(string reason)
+    {
+        bool wasLive;
+        lock (_stateLock)
+        {
+            wasLive = _live || _liveRequested;
+            _live = false;
+            _liveRequested = false;
+        }
+
+        AutomatonDebug.LogInfo($"DirectorSession.StopLiveAsync: {reason} (was live={wasLive})");
+        if (!wasLive || !_client.IsConnected)
+        {
+            return;
+        }
+
+        await _client.SendAsync(ConnectionMessageTypes.DirectorLiveStop, new DirectorLiveStopBody { Reason = reason ?? string.Empty }, ResolveTarget());
+    }
+
+    /// <summary>
+    /// Sends one frame of microphone audio (<see cref="DirectorLiveAudioFormats.CaptureFrameSamples"/>
+    /// of PCM16 mono at 16 kHz). Dropped while not live. Frames are numbered in the order sent.
+    /// </summary>
+    public async Task<bool> SendLiveAudioAsync(byte[] pcm16)
+    {
+        if (pcm16 == null || pcm16.Length == 0)
+        {
+            return false;
+        }
+
+        long seq;
+        lock (_stateLock)
+        {
+            if (!_live)
+            {
+                return false;
+            }
+
+            seq = _liveSeq++;
+        }
+
+        var sent = await _client.SendBinaryAsync(ConnectionMessageTypes.DirectorLiveAudio, new DirectorLiveAudioBody { Seq = seq }, pcm16, ResolveTarget());
+        if (sent == null)
+        {
+            AutomatonDebug.LogWarning($"DirectorSession.SendLiveAudioAsync: frame {seq} not sent");
+        }
+
+        return sent != null;
+    }
+
+    /// <summary>Tells the host how much of this generation's speech has been played.</summary>
+    public async Task ReportLivePlayedAsync(int generation, long played)
+    {
+        if (!IsLive)
+        {
+            return;
+        }
+
+        await _client.SendAsync(ConnectionMessageTypes.DirectorLivePlayed, new DirectorLivePlayedBody { Generation = generation, Played = played }, ResolveTarget());
+    }
+
     public int PendingDictationCount
     {
         get
@@ -351,10 +478,20 @@ public sealed class DirectorSession : IDisposable
     {
         if (state != DirectorConnectionState.Connected)
         {
+            bool wasLive;
             lock (_stateLock)
             {
                 _attached = false;
                 _attachedTargetId = null;
+                wasLive = _live || _liveRequested;
+                _live = false;
+                _liveRequested = false;
+            }
+
+            if (wasLive)
+            {
+                AutomatonDebug.LogWarning("DirectorSession: the connection went during live voice");
+                LiveStopped?.Invoke("The connection to the Director was lost.");
             }
         }
 
@@ -488,6 +625,82 @@ public sealed class DirectorSession : IDisposable
                     DirectorEvent?.Invoke(eventBody.Kind ?? string.Empty, eventBody.Text ?? string.Empty);
                 }
                 break;
+
+            case ConnectionMessageTypes.DirectorLiveStarted:
+                HandleLiveStarted(envelope);
+                break;
+
+            case ConnectionMessageTypes.DirectorLiveStop:
+                HandleLiveStop(envelope);
+                break;
+
+            case ConnectionMessageTypes.DirectorLiveFlush:
+                var flush = ConnectionMessageSerializer.DeserializeBody<DirectorLiveFlushBody>(envelope);
+                if (flush != null && IsLive)
+                {
+                    AutomatonDebug.LogInfo($"DirectorSession: flush to generation {flush.Generation}");
+                    LiveFlush?.Invoke(flush.Generation);
+                }
+                break;
+
+            case ConnectionMessageTypes.DirectorLiveState:
+                var state = ConnectionMessageSerializer.DeserializeBody<DirectorLiveStateBody>(envelope);
+                if (state != null)
+                {
+                    LiveState?.Invoke(state);
+                }
+                break;
+
+            case ConnectionMessageTypes.DirectorLiveHeard:
+                var heard = ConnectionMessageSerializer.DeserializeBody<DirectorLiveHeardBody>(envelope);
+                if (heard != null && !string.IsNullOrWhiteSpace(heard.Text))
+                {
+                    LiveHeard?.Invoke(heard.Text);
+                }
+                break;
+        }
+    }
+
+    private void HandleLiveStarted(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<DirectorLiveStartedBody>(envelope);
+        if (body == null)
+        {
+            AutomatonDebug.LogWarning("DirectorSession.HandleLiveStarted: empty body");
+            return;
+        }
+
+        lock (_stateLock)
+        {
+            if (!_liveRequested)
+            {
+                AutomatonDebug.LogWarning("DirectorSession.HandleLiveStarted: an answer nobody asked for (stopped meanwhile); ignored");
+                return;
+            }
+
+            _live = body.Accepted;
+            _liveRequested = body.Accepted;
+        }
+
+        AutomatonDebug.LogInfo($"DirectorSession.HandleLiveStarted: accepted={body.Accepted}, '{body.Message}'");
+        LiveStarted?.Invoke(body.Accepted, body.Message ?? string.Empty);
+    }
+
+    private void HandleLiveStop(ConnectionEnvelope envelope)
+    {
+        var body = ConnectionMessageSerializer.DeserializeBody<DirectorLiveStopBody>(envelope);
+        bool wasLive;
+        lock (_stateLock)
+        {
+            wasLive = _live || _liveRequested;
+            _live = false;
+            _liveRequested = false;
+        }
+
+        AutomatonDebug.LogInfo($"DirectorSession.HandleLiveStop: '{body?.Reason}' (was live={wasLive})");
+        if (wasLive)
+        {
+            LiveStopped?.Invoke(body?.Reason ?? "The Director stopped live voice.");
         }
     }
 
@@ -495,6 +708,19 @@ public sealed class DirectorSession : IDisposable
     {
         if (envelope == null)
         {
+            return;
+        }
+
+        if (envelope.Type == ConnectionMessageTypes.DirectorLiveSpeech)
+        {
+            var speech = ConnectionMessageSerializer.DeserializeBody<DirectorLiveSpeechBody>(envelope);
+            if (speech == null || !IsLive)
+            {
+                AutomatonDebug.LogWarning($"DirectorSession.OnBinaryReceived: live speech dropped (header={speech != null}, live={IsLive})");
+                return;
+            }
+
+            LiveSpeech?.Invoke(speech, payload);
             return;
         }
 

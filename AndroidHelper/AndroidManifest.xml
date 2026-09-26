@@ -17,6 +17,14 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
   <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
 
+  <!--
+    Live voice (LIVEVOICE.md §10i) keeps the microphone open with the screen off, which Android
+    14 allows only from a foreground service of type "microphone", started while the app is on
+    screen. The service takes that type only while live voice runs.
+  -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
   <!-- Only to show the service's own notification. The service runs either way. -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 

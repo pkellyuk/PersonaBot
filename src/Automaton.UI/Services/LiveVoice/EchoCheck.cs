@@ -50,6 +50,7 @@ public sealed class EchoCheck
     {
         EchoCancellationMode.Off => "no echo cancellation",
         EchoCancellationMode.Windows => "Windows echo cancellation",
+        EchoCancellationMode.Device => "the device's own echo cancellation",
         _ => "WebRTC echo cancellation"
     };
 

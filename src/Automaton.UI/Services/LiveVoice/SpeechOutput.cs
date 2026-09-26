@@ -8,13 +8,13 @@ namespace Automaton.UI.Services.LiveVoice;
 /// <summary>
 /// Automaton's side of a live conversation (LIVEVOICE.md §2.5, §2.6, §4): the reply's text streams
 /// in, <see cref="SentenceChunker"/> cuts it into speakable pieces, each piece is synthesised (the
-/// next while the current one plays) and queued on <see cref="DuplexAudio"/>'s speaker stream, and
+/// next while the current one plays) and queued on the <see cref="ILiveVoiceAudio"/>'s playback, and
 /// <see cref="SpokenTextTracker"/> notes where each piece starts - so an interruption can say
 /// exactly which words were heard.
 /// </summary>
 public sealed class SpeechOutput : IDisposable
 {
-    private readonly DuplexAudio _audio;
+    private readonly ILiveVoiceAudio _audio;
     private readonly ITextToSpeech _tts;
     private readonly SentenceChunker _chunker = new();
     private readonly SpokenTextTracker _tracker = new();
@@ -25,7 +25,7 @@ public sealed class SpeechOutput : IDisposable
     private Stopwatch? _sinceFirstText;
     private bool _firstAudioReported;
 
-    public SpeechOutput(DuplexAudio audio, ITextToSpeech tts)
+    public SpeechOutput(ILiveVoiceAudio audio, ITextToSpeech tts)
     {
         _audio = audio ?? throw new ArgumentNullException(nameof(audio));
         _tts = tts ?? throw new ArgumentNullException(nameof(tts));
@@ -190,7 +190,7 @@ public sealed class SpeechOutput : IDisposable
                 }
 
                 var (start, samples) = _audio.Play(audio.Samples, audio.SampleRate);
-                _tracker.Add(piece, audio.Words, start, samples, DuplexAudio.PlaybackRate);
+                _tracker.Add(piece, audio.Words, start, samples, _audio.PlaybackRate);
                 if (!_firstAudioReported)
                 {
                     _firstAudioReported = true;

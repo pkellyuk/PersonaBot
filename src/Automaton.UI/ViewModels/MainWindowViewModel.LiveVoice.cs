@@ -160,6 +160,24 @@ public partial class MainWindowViewModel
         Dispatcher.UIThread.Post(next);
     }
 
+    /// <summary>
+    /// A phone is going live with the Director (LIVEVOICE.md §10i). One live conversation at a
+    /// time: this PC's own Director voice and the chat's Live button end, as they end each other.
+    /// </summary>
+    public void OnRemoteLiveVoiceStarting()
+    {
+        AutomatonDebug.Log($"[LIVEVOICE] OnRemoteLiveVoiceStarting: chat live={IsLiveVoiceOn || IsLiveVoiceStarting}, director voice={IsDirectorActive}");
+        if (IsLiveVoiceOn || IsLiveVoiceStarting)
+        {
+            _ = StopLiveVoiceAsync("the phone went live with the Director");
+        }
+
+        if (IsDirectorActive && _directorVoiceLoop != null)
+        {
+            StopDirectorVoice(_directorVoiceLoop);
+        }
+    }
+
     /// <summary>A streamed piece of a reply, from either send path.</summary>
     private void OnLiveVoiceReplyText(ChatSessionState session, string delta)
     {

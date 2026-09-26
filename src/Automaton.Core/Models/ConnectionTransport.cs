@@ -119,6 +119,19 @@ public static class ConnectionMessageTypes
     /// than by a list of known types.
     /// </summary>
     public const string DirectorNamePerson = "director_name_person";
+
+    // Live voice on the client (LIVEVOICE.md §10i): the client streams its microphone up and
+    // plays what streams down; the host runs the turn taking, speech-to-text, the Director and
+    // speech. Bodies are in DirectorLiveProtocol.cs.
+    public const string DirectorLiveStart = "director_live_start";
+    public const string DirectorLiveStarted = "director_live_started";
+    public const string DirectorLiveStop = "director_live_stop";
+    public const string DirectorLiveAudio = "director_live_audio";
+    public const string DirectorLiveSpeech = "director_live_speech";
+    public const string DirectorLiveFlush = "director_live_flush";
+    public const string DirectorLivePlayed = "director_live_played";
+    public const string DirectorLiveState = "director_live_state";
+    public const string DirectorLiveHeard = "director_live_heard";
 }
 
 /// <summary>

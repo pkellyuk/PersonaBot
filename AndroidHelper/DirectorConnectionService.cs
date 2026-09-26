@@ -21,7 +21,7 @@ namespace AndroidHelper;
 /// </summary>
 [Service(
     Exported = false,
-    ForegroundServiceType = ForegroundService.TypeConnectedDevice)]
+    ForegroundServiceType = ForegroundService.TypeConnectedDevice | ForegroundService.TypeMicrophone)]
 public sealed class DirectorConnectionService : Service
 {
     private const string ChannelId = "automaton_director_link";
@@ -29,6 +29,47 @@ public sealed class DirectorConnectionService : Service
 
     /// <summary>Sent by the notification's own button when the user wants the link dropped.</summary>
     public const string ActionStop = "com.automaton.androidhelper.STOP_LINK";
+
+    /// <summary>Live voice started: hold the microphone as well as the link.</summary>
+    public const string ActionLiveOn = "com.automaton.androidhelper.LIVE_ON";
+
+    /// <summary>Live voice ended: back to holding the link only.</summary>
+    public const string ActionLiveOff = "com.automaton.androidhelper.LIVE_OFF";
+
+    /// <summary>Whether live voice holds the microphone - read when the service (re)starts foreground.</summary>
+    private static volatile bool _live;
+
+    /// <summary>
+    /// Switches the service's foreground type for live voice. Turning it on must happen while
+    /// the app is on screen: Android lets a microphone service begin only then.
+    /// </summary>
+    public static void SetLive(Context context, bool live)
+    {
+        AutomatonDebug.LogInfo($"DirectorConnectionService.SetLive: {live}");
+        if (context == null)
+        {
+            AutomatonDebug.LogError("DirectorConnectionService.SetLive: context is null");
+            return;
+        }
+
+        _live = live;
+        try
+        {
+            var intent = new Intent(context, typeof(DirectorConnectionService)).SetAction(live ? ActionLiveOn : ActionLiveOff);
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+            {
+                context.StartForegroundService(intent);
+            }
+            else
+            {
+                context.StartService(intent);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"DirectorConnectionService.SetLive: {ex.Message}");
+        }
+    }
 
     private DirectorSlaveClient? _client;
 
@@ -93,7 +134,7 @@ public sealed class DirectorConnectionService : Service
             return StartCommandResult.NotSticky;
         }
 
-        StartForeground(NotificationId, BuildNotification());
+        GoForeground();
 
         _client = DirectorApp.Client(this);
         _client.Start();
@@ -102,6 +143,37 @@ public sealed class DirectorConnectionService : Service
         // intent, which is exactly the case this service exists for.
         AutomatonDebug.LogInfo("DirectorConnectionService.OnStartCommand: Exit - foreground and connecting");
         return StartCommandResult.Sticky;
+    }
+
+    /// <summary>
+    /// Foreground with an explicit type. The manifest declares microphone as well, and calling
+    /// without a type would claim every declared type - including the microphone when live voice
+    /// is not running, which Android 14 refuses with a SecurityException.
+    /// </summary>
+    private void GoForeground()
+    {
+        var live = _live;
+        if (Build.VERSION.SdkInt < BuildVersionCodes.Q)
+        {
+            StartForeground(NotificationId, BuildNotification());
+            return;
+        }
+
+        var types = live
+            ? ForegroundService.TypeConnectedDevice | ForegroundService.TypeMicrophone
+            : ForegroundService.TypeConnectedDevice;
+        try
+        {
+            StartForeground(NotificationId, BuildNotification(), types);
+            AutomatonDebug.LogInfo($"DirectorConnectionService.GoForeground: {types}");
+        }
+        catch (Exception ex) when (live)
+        {
+            // Not allowed to hold the microphone right now (the app is not on screen): hold the
+            // link, and live voice keeps the microphone only while the screen is on.
+            AutomatonDebug.LogWarning($"DirectorConnectionService.GoForeground: microphone type refused ({ex.Message}); link only");
+            StartForeground(NotificationId, BuildNotification(), ForegroundService.TypeConnectedDevice);
+        }
     }
 
     public override IBinder? OnBind(Intent? intent)
@@ -182,7 +254,7 @@ public sealed class DirectorConnectionService : Service
 
         builder = builder
             .SetContentTitle("Automaton Director")!
-            .SetContentText("Holding the link to the master.")!
+            .SetContentText(_live ? "Live voice: talking with the Director." : "Holding the link to the master.")!
             .SetSmallIcon(Resource.Drawable.appicon_status)!
             .SetOngoing(true)!
             .SetContentIntent(open)!

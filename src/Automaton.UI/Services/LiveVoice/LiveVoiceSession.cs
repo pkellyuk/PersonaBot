@@ -62,7 +62,7 @@ public sealed class LiveVoiceSession : IAsyncDisposable
     private readonly Channel<float[]> _frames = Channel.CreateUnbounded<float[]>(new UnboundedChannelOptions { SingleReader = true });
     private readonly CancellationTokenSource _cts = new();
 
-    private DuplexAudio? _audio;
+    private ILiveVoiceAudio? _audio;
     private SpeechOutput? _speech;
     private IStreamingSpeechToText? _stt;
     private SileroVad? _vad;
@@ -77,16 +77,23 @@ public sealed class LiveVoiceSession : IAsyncDisposable
     private readonly List<string> _unpromptedWaiting = new();
 
     private readonly bool _listenToMicrophone;
+    private readonly Func<ILiveVoiceAudio>? _audioFactory;
 
     /// <param name="listenToMicrophone">
     /// False for testing: the mic is still opened (the speaker stream and echo cancellation need
     /// it) but what it hears is ignored, and <see cref="InjectAudio"/> supplies the person instead.
     /// </param>
-    public LiveVoiceSession(LiveVoiceConfig config, ILiveVoiceChat chat, bool listenToMicrophone = true)
+    /// <param name="audio">
+    /// Where the sound comes from and goes to. Null (the default) is this PC's microphone and
+    /// speakers, as the live voice settings choose them; a phone supplies its socket
+    /// (<see cref="RemoteLiveVoiceAudio"/>).
+    /// </param>
+    public LiveVoiceSession(LiveVoiceConfig config, ILiveVoiceChat chat, bool listenToMicrophone = true, Func<ILiveVoiceAudio>? audio = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _chat = chat ?? throw new ArgumentNullException(nameof(chat));
         _listenToMicrophone = listenToMicrophone;
+        _audioFactory = audio;
     }
 
     /// <summary>Feeds 16 kHz mono audio as if the mic had heard it (tests and harnesses).</summary>
@@ -224,18 +231,7 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         _vad = new SileroVad();
         _turnModel = new SmartTurnDetector();
 
-        var mode = _config.ResolveEchoCancellation();
-        if (mode != EchoCancellationMode.Off &&
-            string.Equals(_config.EchoCancellation?.Trim(), LiveVoiceConfig.Automatic, StringComparison.OrdinalIgnoreCase) &&
-            AudioDevices.IsWornOnTheHead(_config.SpeakersId))
-        {
-            // Automatic echo cancellation, and the output is headphones or a headset: the mic
-            // cannot hear it, whatever the audio setup says, so there is no echo to cancel.
-            AutomatonDebug.Log("[LIVEVOICE] Session.StartAsync: the output is worn on the head; no echo cancellation needed");
-            mode = EchoCancellationMode.Off;
-        }
-
-        _audio = new DuplexAudio(mode, _config.ResolveWarmUpMs(mode), _config.MicrophoneId, _config.SpeakersId);
+        _audio = _audioFactory?.Invoke() ?? CreateLocalAudio();
         _speech = new SpeechOutput(_audio, new KokoroTextToSpeech(KokoroTextToSpeech.ServerFor(_config.TtsPort), _config.TtsVoice, _config.TtsSpeed));
         _speech.FirstAudio += ms => AutomatonDebug.Log($"[LIVEVOICE] Session: reply audible {ms} ms after its first text");
         _audio.FrameCaptured += frame =>
@@ -256,6 +252,23 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         await Task.Delay(_config.ResolveWarmUpMs(running), cancellationToken).ConfigureAwait(false);
         SetState(LiveVoiceState.Listening, $"Listening ({_audio.MicrophoneName}, {EchoCheck.Describe(running)})");
         AutomatonDebug.Log($"[LIVEVOICE] Session.StartAsync: Exit - {ttsMessage} / {sttMessage}");
+    }
+
+    /// <summary>This PC's microphone and speakers, with the echo cancellation the settings and the output call for.</summary>
+    private DuplexAudio CreateLocalAudio()
+    {
+        var mode = _config.ResolveEchoCancellation();
+        if (mode != EchoCancellationMode.Off &&
+            string.Equals(_config.EchoCancellation?.Trim(), LiveVoiceConfig.Automatic, StringComparison.OrdinalIgnoreCase) &&
+            AudioDevices.IsWornOnTheHead(_config.SpeakersId))
+        {
+            // Automatic echo cancellation, and the output is headphones or a headset: the mic
+            // cannot hear it, whatever the audio setup says, so there is no echo to cancel.
+            AutomatonDebug.Log("[LIVEVOICE] Session.StartAsync: the output is worn on the head; no echo cancellation needed");
+            mode = EchoCancellationMode.Off;
+        }
+
+        return new DuplexAudio(mode, _config.ResolveWarmUpMs(mode), _config.MicrophoneId, _config.SpeakersId);
     }
 
     /// <summary>More text of the reply being generated.</summary>

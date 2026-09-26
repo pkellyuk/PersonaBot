@@ -4,6 +4,9 @@ using System.Threading.Tasks;
 using Automaton.AI.Director;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Voice;
+using Automaton.UI.Services.LiveVoice;
+using System.Text.Json;
 
 namespace Automaton.UI.Services;
 
@@ -45,17 +48,37 @@ public sealed class RemoteDirectorHost : IDisposable
     private string? _attachedDeviceId;
     private bool _subscribedToDirector;
 
+    // Live voice on the attached client (LIVEVOICE.md §10i): a remote-mode voice loop whose
+    // session's sound is the client's socket. Null when the client is not live.
+    private readonly Func<LiveVoiceConfig?>? _liveVoiceConfig;
+    private DirectorVoiceLoop? _liveLoop;
+    private RemoteLiveVoiceAudio? _liveAudio;
+    private string? _liveDeviceId;
+    private string _liveDetail = string.Empty;
+
     /// <summary>Raised when a client attaches or detaches, so a view can show it.</summary>
     public event Action<string?>? AttachedClientChanged;
 
+    /// <summary>
+    /// A client is starting live voice. One live conversation at a time: the desktop ends its
+    /// own Director voice and the chat Live button when this fires.
+    /// </summary>
+    public event Action? LiveVoiceStarting;
+
+    /// <param name="liveVoiceConfig">
+    /// The live voice settings (servers, voice, speed) a client's live voice runs with; null
+    /// means clients cannot go live here.
+    /// </param>
     public RemoteDirectorHost(
         IDirectorRemoteTransport transport,
         DirectorConversationService director,
         VoiceDirectorService voiceDirector,
         Func<ISpeechRenderer?> speechRenderer,
-        Func<IAudioTranscriber?> transcriber)
+        Func<IAudioTranscriber?> transcriber,
+        Func<LiveVoiceConfig?>? liveVoiceConfig = null)
     {
-        AutomatonDebug.Log("RemoteDirectorHost: Constructor entry");
+        AutomatonDebug.Log($"RemoteDirectorHost: Constructor entry - live voice {(liveVoiceConfig == null ? "not offered" : "offered")}");
+        _liveVoiceConfig = liveVoiceConfig;
 
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _director = director ?? throw new ArgumentNullException(nameof(director));
@@ -85,6 +108,21 @@ public sealed class RemoteDirectorHost : IDisposable
         if (envelope == null)
         {
             AutomatonDebug.LogWarning("RemoteDirectorHost.OnDirectorMessageReceived: envelope is null");
+            return;
+        }
+
+        // Live audio and playback reports are handled here, on the socket's own thread: they
+        // arrive 25 and 10 times a second, their order matters, and handling one is only a
+        // conversion and a hand-off. A Task.Run each would let them overtake one another.
+        if (envelope.Type == ConnectionMessageTypes.DirectorLiveAudio)
+        {
+            HandleLiveAudio(envelope, payload);
+            return;
+        }
+
+        if (envelope.Type == ConnectionMessageTypes.DirectorLivePlayed)
+        {
+            HandleLivePlayed(envelope);
             return;
         }
 
@@ -118,6 +156,14 @@ public sealed class RemoteDirectorHost : IDisposable
 
                 case ConnectionMessageTypes.DirectorView:
                     await HandleViewAsync(envelope, payload);
+                    break;
+
+                case ConnectionMessageTypes.DirectorLiveStart:
+                    await HandleLiveStartAsync(envelope);
+                    break;
+
+                case ConnectionMessageTypes.DirectorLiveStop:
+                    StopLive(envelope.SourceDeviceId, "the phone stopped live voice", tellClient: false);
                     break;
 
                 default:
@@ -155,6 +201,7 @@ public sealed class RemoteDirectorHost : IDisposable
             !string.Equals(displaced, envelope.SourceDeviceId, StringComparison.Ordinal))
         {
             AutomatonDebug.Log($"RemoteDirectorHost.HandleAttachAsync: displacing {displaced}");
+            StopLive(displaced, "another device took over the Director", tellClient: true);
             await SafeSendAsync(
                 ConnectionMessageTypes.DirectorAttached,
                 new DirectorAttachedBody
@@ -233,6 +280,7 @@ public sealed class RemoteDirectorHost : IDisposable
             _attachedDeviceId = null;
         }
 
+        StopLive(envelope.SourceDeviceId, "the phone detached", tellClient: false);
         UnsubscribeFromDirector();
         _director.NotificationsEnabled = false;
 
@@ -495,7 +543,268 @@ public sealed class RemoteDirectorHost : IDisposable
             return;
         }
 
+        if (IsLive)
+        {
+            // Live voice streamed it already, sentence by sentence; the loop's Said sends the
+            // text for the transcript.
+            AutomatonDebug.Log("RemoteDirectorHost.OnDirectorSaid: the client is live; not sending a whole clip");
+            return;
+        }
+
         _ = Task.Run(() => SpeakToClientAsync(text));
+    }
+
+    private bool IsLive
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _liveLoop != null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The attached client starts live voice: a remote-mode voice loop over its socket. The
+    /// servers can take a while; the client hears "starting" at once and the state as it goes.
+    /// </summary>
+    private async Task HandleLiveStartAsync(ConnectionEnvelope envelope)
+    {
+        var device = envelope.SourceDeviceId;
+        AutomatonDebug.Log($"RemoteDirectorHost.HandleLiveStartAsync: Entry - device={device}");
+        if (string.IsNullOrWhiteSpace(device))
+        {
+            AutomatonDebug.LogError("RemoteDirectorHost.HandleLiveStartAsync: source device id is empty");
+            return;
+        }
+
+        if (_liveVoiceConfig == null)
+        {
+            await SafeSendAsync(ConnectionMessageTypes.DirectorLiveStarted,
+                new DirectorLiveStartedBody { Accepted = false, Message = "This device does not offer live voice." }, device);
+            return;
+        }
+
+        if (!string.Equals(AttachedDeviceId, device, StringComparison.Ordinal))
+        {
+            AutomatonDebug.LogWarning($"RemoteDirectorHost.HandleLiveStartAsync: {device} is not the attached client ({AttachedDeviceId ?? "none"})");
+            await SafeSendAsync(ConnectionMessageTypes.DirectorLiveStarted,
+                new DirectorLiveStartedBody { Accepted = false, Message = "Attach to the Director before going live." }, device);
+            return;
+        }
+
+        var body = envelope.Body.ValueKind == System.Text.Json.JsonValueKind.Object
+            ? envelope.Body.Deserialize<DirectorLiveStartBody>() ?? new DirectorLiveStartBody()
+            : new DirectorLiveStartBody();
+        if (body.SampleRate != DirectorLiveAudioFormats.CaptureSampleRate)
+        {
+            await SafeSendAsync(ConnectionMessageTypes.DirectorLiveStarted,
+                new DirectorLiveStartedBody { Accepted = false, Message = $"Live audio must be {DirectorLiveAudioFormats.CaptureSampleRate} Hz, not {body.SampleRate}." }, device);
+            return;
+        }
+
+        StopLive(device, "live voice restarted", tellClient: false);
+        LiveVoiceStarting?.Invoke();
+
+        var mode = string.Equals(body.Echo, DirectorLiveEcho.Platform, StringComparison.OrdinalIgnoreCase)
+            ? EchoCancellationMode.Device
+            : EchoCancellationMode.Off;
+        var name = string.IsNullOrWhiteSpace(body.Route) ? "the phone" : $"the phone, {body.Route}";
+        var audio = new RemoteLiveVoiceAudio(_transport, device, name, mode);
+        var loop = DirectorVoiceLoop.ForRemote(
+            _director,
+            _liveVoiceConfig,
+            (config, chat) => new LiveVoiceSession(config, chat, audio: () => audio));
+
+        lock (_stateLock)
+        {
+            _liveLoop = loop;
+            _liveAudio = audio;
+            _liveDeviceId = device;
+            _liveDetail = "Starting live voice…";
+        }
+
+        loop.StatusChanged += status => OnLiveStatus(loop, status);
+        loop.RecognitionBufferChanged += partial => OnLivePartial(loop, partial);
+        loop.Heard += text => OnLiveHeard(loop, text);
+        loop.Said += text => OnLiveSaid(loop, text);
+        loop.Ignored += text => AutomatonDebug.Log($"RemoteDirectorHost: live turn ignored by the voice filter: {text}");
+        loop.RemoteEnded += reason => OnLiveEnded(loop, reason);
+
+        await SafeSendAsync(ConnectionMessageTypes.DirectorLiveStarted,
+            new DirectorLiveStartedBody { Accepted = true, Message = "Starting live voice…" }, device);
+        loop.Start();
+        AutomatonDebug.Log($"RemoteDirectorHost.HandleLiveStartAsync: Exit - live voice starting for {device} (echo {mode}, {name})");
+    }
+
+    /// <summary>Ends the client's live voice, if <paramref name="device"/> is the live one. Safe to call when not live.</summary>
+    private void StopLive(string? device, string reason, bool tellClient)
+    {
+        DirectorVoiceLoop? loop;
+        RemoteLiveVoiceAudio? audio;
+        string? liveDevice;
+        lock (_stateLock)
+        {
+            if (_liveLoop == null || (device != null && !string.Equals(_liveDeviceId, device, StringComparison.Ordinal)))
+            {
+                return;
+            }
+
+            loop = _liveLoop;
+            audio = _liveAudio;
+            liveDevice = _liveDeviceId;
+            _liveLoop = null;
+            _liveAudio = null;
+            _liveDeviceId = null;
+        }
+
+        AutomatonDebug.Log($"RemoteDirectorHost.StopLive: {liveDevice} - {reason}");
+        loop.Stop();
+        audio?.Dispose();
+        if (tellClient)
+        {
+            _ = SafeSendAsync(ConnectionMessageTypes.DirectorLiveStop, new DirectorLiveStopBody { Reason = reason }, liveDevice);
+        }
+    }
+
+    private void HandleLiveAudio(ConnectionEnvelope envelope, byte[]? payload)
+    {
+        RemoteLiveVoiceAudio? audio;
+        lock (_stateLock)
+        {
+            audio = string.Equals(_liveDeviceId, envelope.SourceDeviceId, StringComparison.Ordinal) ? _liveAudio : null;
+        }
+
+        if (audio == null)
+        {
+            return;
+        }
+
+        var seq = envelope.Body.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                  envelope.Body.TryGetProperty("seq", out var value) && value.TryGetInt64(out var number)
+            ? number
+            : -1;
+        audio.OnAudioFrame(seq, payload);
+    }
+
+    private void HandleLivePlayed(ConnectionEnvelope envelope)
+    {
+        RemoteLiveVoiceAudio? audio;
+        lock (_stateLock)
+        {
+            audio = string.Equals(_liveDeviceId, envelope.SourceDeviceId, StringComparison.Ordinal) ? _liveAudio : null;
+        }
+
+        if (audio == null || envelope.Body.ValueKind != System.Text.Json.JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var body = envelope.Body.Deserialize<DirectorLivePlayedBody>();
+        if (body != null)
+        {
+            audio.OnPlayed(body.Generation, body.Played);
+        }
+    }
+
+    private string? LiveTarget(DirectorVoiceLoop loop)
+    {
+        lock (_stateLock)
+        {
+            return ReferenceEquals(_liveLoop, loop) ? _liveDeviceId : null;
+        }
+    }
+
+    private void OnLiveStatus(DirectorVoiceLoop loop, string status)
+    {
+        var target = LiveTarget(loop);
+        if (target == null || string.IsNullOrWhiteSpace(status))
+        {
+            return;
+        }
+
+        lock (_stateLock)
+        {
+            _liveDetail = status;
+        }
+
+        _ = SafeSendAsync(ConnectionMessageTypes.DirectorLiveState, new DirectorLiveStateBody { State = StateOf(status), Detail = status }, target);
+    }
+
+    private void OnLivePartial(DirectorVoiceLoop loop, string partial)
+    {
+        var target = LiveTarget(loop);
+        if (target == null)
+        {
+            return;
+        }
+
+        string detail;
+        lock (_stateLock)
+        {
+            detail = _liveDetail;
+        }
+
+        _ = SafeSendAsync(ConnectionMessageTypes.DirectorLiveState,
+            new DirectorLiveStateBody { State = string.IsNullOrEmpty(partial) ? StateOf(detail) : "hearing", Detail = detail, Partial = partial }, target);
+    }
+
+    private void OnLiveHeard(DirectorVoiceLoop loop, string text)
+    {
+        var target = LiveTarget(loop);
+        if (target != null)
+        {
+            _ = SafeSendAsync(ConnectionMessageTypes.DirectorLiveHeard, new DirectorLiveHeardBody { Text = text }, target);
+        }
+    }
+
+    /// <summary>A reply, or a mid-turn say, already spoken over the stream: sent as text for the transcript.</summary>
+    private void OnLiveSaid(DirectorVoiceLoop loop, string text)
+    {
+        var target = LiveTarget(loop);
+        if (target != null && !string.IsNullOrWhiteSpace(text))
+        {
+            _ = SafeSendAsync(ConnectionMessageTypes.DirectorSay, new DirectorSayBody { Text = text, HasAudio = false }, target);
+        }
+    }
+
+    private void OnLiveEnded(DirectorVoiceLoop loop, string reason)
+    {
+        var target = LiveTarget(loop);
+        if (target == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.LogWarning($"RemoteDirectorHost.OnLiveEnded: {reason}");
+        StopLive(target, reason, tellClient: true);
+    }
+
+    /// <summary>The state word for a loop status line, for a client that wants to colour it.</summary>
+    private static string StateOf(string status)
+    {
+        if (status.StartsWith("Listening", StringComparison.OrdinalIgnoreCase) || status.StartsWith("Microphone muted", StringComparison.OrdinalIgnoreCase))
+        {
+            return "listening";
+        }
+
+        if (status.StartsWith("Hearing", StringComparison.OrdinalIgnoreCase))
+        {
+            return "hearing";
+        }
+
+        if (status.StartsWith("Thinking", StringComparison.OrdinalIgnoreCase))
+        {
+            return "thinking";
+        }
+
+        if (status.StartsWith("Speaking", StringComparison.OrdinalIgnoreCase))
+        {
+            return "speaking";
+        }
+
+        return status.StartsWith("Starting", StringComparison.OrdinalIgnoreCase) ? "starting" : string.Empty;
     }
 
     private void OnWorkerStatusChanged(string goalId, string status)
@@ -606,6 +915,7 @@ public sealed class RemoteDirectorHost : IDisposable
         AutomatonDebug.Log("RemoteDirectorHost.Dispose: Entry");
 
         _transport.DirectorMessageReceived -= OnDirectorMessageReceived;
+        StopLive(null, "the Director host is closing", tellClient: true);
         UnsubscribeFromDirector();
 
         AutomatonDebug.Log("RemoteDirectorHost.Dispose: Exit");

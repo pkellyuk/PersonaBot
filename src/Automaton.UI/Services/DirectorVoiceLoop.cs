@@ -34,8 +34,15 @@ namespace Automaton.UI.Services;
 public sealed class DirectorVoiceLoop
 {
     private readonly DirectorConversationService _director;
-    private readonly HalfDuplexSpeaker _speaker;
-    private readonly MicrophoneArbiter _arbiter;
+    // Null for a remote loop, which has no microphone or speakers here.
+    private readonly HalfDuplexSpeaker? _speaker;
+    private readonly MicrophoneArbiter? _arbiter;
+
+    // A phone's live voice (LIVEVOICE.md §10i): the session's audio is the phone's socket, there
+    // is no half-duplex to fall back to, no microphone to take, and the phone's host - not this
+    // loop - decides when the Director may volunteer news.
+    private readonly bool _remote;
+    private bool _active;
     private readonly Func<LiveVoiceConfig?>? _liveVoiceConfig;
 
     private readonly object _lock = new();
@@ -43,6 +50,9 @@ public sealed class DirectorVoiceLoop
     private readonly SemaphoreSlim _voiceTurnGate = new(1, 1);
 
     private MicrophoneLease? _lease;
+
+    /// <summary>A remote loop's live voice could not start, or failed, and the loop has stopped. Says why.</summary>
+    public event Action<string>? RemoteEnded;
     private CancellationTokenSource? _cts;
     private bool _isMuted;
     private bool _halfDuplexRunning;
@@ -122,13 +132,38 @@ public sealed class DirectorVoiceLoop
         AutomatonDebug.Log($"DirectorVoiceLoop: Constructor exit - live voice {(liveVoiceConfig == null ? "not offered" : "offered")}");
     }
 
+    private DirectorVoiceLoop(DirectorConversationService director, Func<LiveVoiceConfig?> liveVoiceConfig, Func<LiveVoiceConfig, ILiveVoiceChat, LiveVoiceSession> sessionFactory)
+    {
+        _director = director ?? throw new ArgumentNullException(nameof(director));
+        _liveVoiceConfig = liveVoiceConfig ?? throw new ArgumentNullException(nameof(liveVoiceConfig));
+        SessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
+        _remote = true;
+    }
+
+    /// <summary>
+    /// A loop for a phone's live voice: the Director side of the conversation - the voice filter,
+    /// the chat scope, the note of what was heard, barge-in, reply streaming - exactly as the
+    /// desktop's own, over a session whose audio is the phone (<paramref name="sessionFactory"/>).
+    /// </summary>
+    public static DirectorVoiceLoop ForRemote(
+        DirectorConversationService director,
+        Func<LiveVoiceConfig?> liveVoiceConfig,
+        Func<LiveVoiceConfig, ILiveVoiceChat, LiveVoiceSession> sessionFactory)
+    {
+        AutomatonDebug.Log("DirectorVoiceLoop.ForRemote: a loop for a phone's live voice");
+        return new DirectorVoiceLoop(director, liveVoiceConfig, sessionFactory);
+    }
+
+    /// <summary>True for a phone's loop (<see cref="ForRemote"/>).</summary>
+    public bool IsRemote => _remote;
+
     public bool IsActive
     {
         get
         {
             lock (_lock)
             {
-                return _lease != null;
+                return _active;
             }
         }
     }
@@ -152,7 +187,7 @@ public sealed class DirectorVoiceLoop
         {
             lock (_lock)
             {
-                return _lease != null && _isMuted;
+                return _active && _isMuted;
             }
         }
     }
@@ -236,15 +271,16 @@ public sealed class DirectorVoiceLoop
         CancellationToken token;
         lock (_lock)
         {
-            if (_lease != null)
+            if (_active)
             {
                 AutomatonDebug.Log("DirectorVoiceLoop.Start: Exit - already active");
                 return;
             }
 
+            _active = true;
             _cts = new CancellationTokenSource();
             token = _cts.Token;
-            _lease = _arbiter.Preempt(MicrophoneOwner.Director);
+            _lease = _remote ? null : _arbiter!.Preempt(MicrophoneOwner.Director);
             _heard.Clear();
             _isMuted = false;
         }
@@ -252,7 +288,9 @@ public sealed class DirectorVoiceLoop
         ActiveChanged?.Invoke(true);
         RecognitionBufferChanged?.Invoke(string.Empty);
 
-        var config = ReadLiveVoiceConfig();
+        // A phone has only live voice: the desktop's "Director on live voice" switch is about this
+        // PC's microphone, not the phone's.
+        var config = _remote ? ReadRemoteConfig() : ReadLiveVoiceConfig();
         if (config == null)
         {
             StartHalfDuplex("live voice is off for the Director");
@@ -265,6 +303,19 @@ public sealed class DirectorVoiceLoop
         StatusChanged?.Invoke("Starting live voice…");
         _ = Task.Run(() => StartLiveAsync(config, token), CancellationToken.None);
         AutomatonDebug.Log("DirectorVoiceLoop.Start: Exit - live voice starting");
+    }
+
+    private LiveVoiceConfig ReadRemoteConfig()
+    {
+        try
+        {
+            return _liveVoiceConfig?.Invoke() ?? new LiveVoiceConfig();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[DirectorVoiceLoop] ReadRemoteConfig: could not read the settings, using the defaults - {ex.Message}");
+            return new LiveVoiceConfig();
+        }
     }
 
     private LiveVoiceConfig? ReadLiveVoiceConfig()
@@ -292,6 +343,14 @@ public sealed class DirectorVoiceLoop
     {
         AutomatonDebug.Log($"[DirectorVoiceLoop] StartHalfDuplex: Entry - {why}");
 
+        if (_remote)
+        {
+            AutomatonDebug.LogWarning($"[DirectorVoiceLoop] StartHalfDuplex: a phone's loop has no half-duplex ({why}); stopping");
+            RemoteEnded?.Invoke(why);
+            Stop();
+            return;
+        }
+
         MicrophoneLease? lease;
         bool muted;
         lock (_lock)
@@ -315,7 +374,7 @@ public sealed class DirectorVoiceLoop
         // closes the microphone for the duration. Without that it would hear itself
         // and answer its own status reports.
         _director.DirectorSaid += OnDirectorSaid;
-        _speaker.BargedIn += OnBargedIn;
+        _speaker!.BargedIn += OnBargedIn;
 
         // Only now is there anyone to hear it, so let the Director volunteer news about
         // workers finishing and getting stuck.
@@ -394,14 +453,17 @@ public sealed class DirectorVoiceLoop
 
             AutomatonDebug.LogWarning($"[DirectorVoiceLoop] StartLiveAsync: live voice could not start ({ex.GetType().Name}: {ex.Message}); falling back to half-duplex");
             StartHalfDuplex($"live voice could not start: {ex.Message}");
-            StatusChanged?.Invoke($"Live voice could not start ({ex.Message}) - using the ordinary voice loop");
+            if (!_remote)
+            {
+                StatusChanged?.Invoke($"Live voice could not start ({ex.Message}) - using the ordinary voice loop");
+            }
             return;
         }
 
         bool keep;
         lock (_lock)
         {
-            keep = _lease != null && !token.IsCancellationRequested;
+            keep = _active && !token.IsCancellationRequested;
             if (keep)
             {
                 _live = live;
@@ -421,7 +483,11 @@ public sealed class DirectorVoiceLoop
         _director.ReplyEnded += OnLiveReplyEnded;
         _director.SaidMidTurn += OnLiveSaidMidTurn;
         _director.DirectorSaid += OnLiveDirectorSaid;
-        _director.NotificationsEnabled = true;
+        if (!_remote)
+        {
+            _director.NotificationsEnabled = true;
+        }
+
         AutomatonDebug.Log("[DirectorVoiceLoop] StartLiveAsync: Exit - live");
     }
 
@@ -465,7 +531,10 @@ public sealed class DirectorVoiceLoop
         DetachLive();
         await live.DisposeAsync().ConfigureAwait(false);
         StartHalfDuplex($"live voice failed: {reason}");
-        StatusChanged?.Invoke($"Live voice stopped ({reason}) - using the ordinary voice loop");
+        if (!_remote)
+        {
+            StatusChanged?.Invoke($"Live voice stopped ({reason}) - using the ordinary voice loop");
+        }
     }
 
     private void OnLiveStateChanged(LiveVoiceSession live, LiveVoiceState state, string detail)
@@ -563,7 +632,7 @@ public sealed class DirectorVoiceLoop
 
         lock (_lock)
         {
-            if (_lease == null)
+            if (!_active)
             {
                 AutomatonDebug.Log("DirectorVoiceLoop.ToggleMute: ignored - session is not active");
                 return;
@@ -582,7 +651,7 @@ public sealed class DirectorVoiceLoop
         {
             live.Muted = muted;
         }
-        else if (halfDuplex)
+        else if (halfDuplex && lease != null)
         {
             if (muted)
             {
@@ -620,12 +689,13 @@ public sealed class DirectorVoiceLoop
         bool wasMuted;
         lock (_lock)
         {
-            if (_lease == null)
+            if (!_active)
             {
                 AutomatonDebug.Log("DirectorVoiceLoop.Stop: Exit - not active");
                 return;
             }
 
+            _active = false;
             lease = _lease;
             cts = _cts;
             _lease = null;
@@ -638,12 +708,15 @@ public sealed class DirectorVoiceLoop
             _halfDuplexRunning = false;
         }
 
-        _director.NotificationsEnabled = false;
+        if (!_remote)
+        {
+            _director.NotificationsEnabled = false;
+        }
 
-        if (halfDuplex)
+        if (halfDuplex && lease != null)
         {
             _director.DirectorSaid -= OnDirectorSaid;
-            _speaker.BargedIn -= OnBargedIn;
+            _speaker!.BargedIn -= OnBargedIn;
             lease.TextRecognized -= OnTextRecognized;
             lease.SpeechEndedAfterSilence -= OnSpeechEnded;
 
@@ -671,8 +744,8 @@ public sealed class DirectorVoiceLoop
             }, CancellationToken.None);
         }
 
-        lease.Stop();
-        lease.Release();
+        lease?.Stop();
+        lease?.Release();
 
         try
         {
@@ -747,7 +820,7 @@ public sealed class DirectorVoiceLoop
 
         lock (_lock)
         {
-            if (_lease == null || _isMuted)
+            if (!_active || _isMuted)
             {
                 return;
             }
@@ -791,7 +864,7 @@ public sealed class DirectorVoiceLoop
 
         lock (_lock)
         {
-            if (_lease == null || _live == null)
+            if (!_active || _live == null)
             {
                 AutomatonDebug.Log("[DirectorVoiceLoop] DispatchLiveTurn: live voice is no longer running; dropped");
                 return Task.CompletedTask;
@@ -987,6 +1060,12 @@ public sealed class DirectorVoiceLoop
 
         try
         {
+            if (_speaker == null)
+            {
+                AutomatonDebug.LogWarning("[DirectorVoiceLoop] SpeakAsync: a phone's loop has no speaker here; not spoken");
+                return;
+            }
+
             await _speaker.SpeakAsync(text, cancellationToken).ConfigureAwait(false);
             Said?.Invoke(text);
             AutomatonDebug.Log($"[DirectorLatency] tts-complete={speechTimer.ElapsedMilliseconds}ms");

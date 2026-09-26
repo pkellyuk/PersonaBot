@@ -22,6 +22,7 @@ public static class DirectorApp
     private static DirectorSlaveClient? _client;
     private static DirectorSession? _session;
     private static DirectorAudio? _audio;
+    private static DirectorLiveController? _live;
     private static NetworkWatcher? _networkWatcher;
 
     public static DirectorSettings Settings(Context context)
@@ -228,6 +229,28 @@ public static class DirectorApp
         }
     }
 
+    /// <summary>Live voice (LIVEVOICE.md §10i). One per process, so it outlives the screen.</summary>
+    public static DirectorLiveController Live(Context context)
+    {
+        if (context == null)
+        {
+            AutomatonDebug.LogError("DirectorApp.Live: context is null");
+            throw new ArgumentNullException(nameof(context));
+        }
+
+        lock (Lock)
+        {
+            if (_live != null)
+            {
+                return _live;
+            }
+
+            AutomatonDebug.LogInfo("DirectorApp.Live: creating the live voice controller");
+            _live = new DirectorLiveController(context.ApplicationContext ?? context);
+            return _live;
+        }
+    }
+
     /// <summary>The microphone and speaker. One instance: the device has one of each.</summary>
     public static DirectorAudio Audio(Context context)
     {
@@ -258,6 +281,15 @@ public static class DirectorApp
     public static void ResetConnection()
     {
         AutomatonDebug.LogInfo("DirectorApp.ResetConnection: Entry");
+
+        // Live voice runs on the session about to be thrown away.
+        DirectorLiveController? live;
+        lock (Lock)
+        {
+            live = _live;
+        }
+
+        live?.Stop("The connection settings changed.");
 
         DirectorSlaveClient? client;
         DirectorSession? session;

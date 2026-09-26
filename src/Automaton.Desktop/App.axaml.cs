@@ -409,6 +409,8 @@ public partial class App : Application
         services.AddSingleton<ITool, GetSecondOpinionTool>();
         services.AddSingleton<ITool, GenerateMusicTool>();
         services.AddSingleton<ITool, MusicControlTool>();
+        services.AddSingleton<ITool, GenerateImageTool>();
+        services.AddSingleton<ITool, ImageControlTool>();
         // Automaton control tools require IAutomatonControlService (CLI-specific feature)
         // services.AddSingleton<ITool, StartAutomatonTool>();
         // services.AddSingleton<ITool, StopAutomatonTool>();

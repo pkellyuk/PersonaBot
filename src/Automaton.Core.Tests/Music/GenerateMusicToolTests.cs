@@ -101,6 +101,22 @@ public sealed class GenerateMusicToolTests
     }
 
     [Fact]
+    public async Task TheToolIsOffered_WhenMusicIsTurnedOnAfterTheProcessStarted()
+    {
+        // A chat host takes its AppConfig once, at startup. Turning Music (or Offer to chats on the
+        // Images page) on later must still reach its next turn, so the gate reads the live config.
+        var registry = new ToolRegistry();
+        await registry.RegisterAsync(new GenerateMusicTool(new StubConfigService(new AppConfig())));
+        var startup = new AppConfig { Music = new MusicConfig { Enabled = false } };
+        var live = new StubConfigService(new AppConfig { Music = new MusicConfig { Enabled = true } });
+        var processor = new ConversationTurnProcessor(new NoProvider(), registry, new LlmConfig { Model = "m", MaxTokens = 1024 }, startup, live);
+
+        var schemas = await processor.BuildRequestToolSchemasAsync(new ToolContext(), null);
+
+        Assert.True(schemas.ContainsKey(MusicToolOutput.ToolId));
+    }
+
+    [Fact]
     public async Task ToolProgress_ReachesTheHook_AndIsClearedAfterwards()
     {
         var registry = new ToolRegistry();

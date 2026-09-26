@@ -13,6 +13,11 @@ public sealed class ConversationTurnProcessor
     private readonly IToolRegistry _toolRegistry;
     private readonly LlmConfig _llmConfig;
     private readonly AppConfig _appConfig;
+
+    // Read each turn for the switches a person flips while chats are running (Offer to chats on the
+    // Images page, Music on). _appConfig is a snapshot from when this process started, so a chat
+    // host that was already up would otherwise never offer a tool turned on after it started.
+    private readonly IConfigService? _configService;
     private readonly LoopDetector _loopDetector;
     private int _ungroundedToolResponseNudgeCount;
     private int _toolOrderingRecoveryCount;
@@ -80,7 +85,8 @@ public sealed class ConversationTurnProcessor
         IAIProvider aiProvider,
         IToolRegistry toolRegistry,
         LlmConfig llmConfig,
-        AppConfig appConfig)
+        AppConfig appConfig,
+        IConfigService? configService = null)
     {
         if (llmConfig == null)
         {
@@ -92,6 +98,7 @@ public sealed class ConversationTurnProcessor
         _toolRegistry = toolRegistry;
         _llmConfig = llmConfig;
         _appConfig = appConfig;
+        _configService = configService;
         _loopDetector = new LoopDetector();
         AutomatonDebug.Log($"ConversationTurnProcessor: Constructor exit - model={_llmConfig.Model}");
     }
@@ -993,13 +1000,15 @@ public sealed class ConversationTurnProcessor
         var schemas = new Dictionary<string, JsonSchema>();
         var toolIds = await _toolRegistry.GetToolIdsAsync().ConfigureAwait(false);
         var shouldExposeSecondOpinion = _appConfig.Providers.Values.Count(provider => provider.Enabled) > 1;
+        var liveConfig = LoadLiveConfig();
 
         // Songs need the local ACE-Step server; the tool is offered only once Music is turned on
         // (MUSIC.md §4), so a chat is never handed a tool that can only fail.
-        var shouldExposeMusic = _appConfig.Music?.Enabled == true;
+        var shouldExposeMusic = liveConfig.Music?.Enabled == true;
 
         // Images need stable-diffusion.cpp's sd-cli; offered only once turned on and sd-cli is there.
-        var shouldExposeImages = Automaton.Core.Images.ImageGenerationService.IsOffered(_appConfig.Images);
+        var shouldExposeImages = Automaton.Core.Images.ImageGenerationService.IsOffered(liveConfig.Images);
+        AutomatonDebug.Log($"ConversationTurnProcessor.GetToolSchemasAsync: music={shouldExposeMusic}, images={shouldExposeImages} (images enabled={liveConfig.Images?.Enabled == true}, live config={!ReferenceEquals(liveConfig, _appConfig)})");
 
         foreach (var toolId in toolIds)
         {
@@ -1031,6 +1040,28 @@ public sealed class ConversationTurnProcessor
         }
 
         return schemas;
+    }
+
+    /// <summary>
+    /// The config as it is now on disk, for the per-turn tool switches; the startup snapshot when
+    /// there is no config service (tests, the Director) or it cannot be read.
+    /// </summary>
+    private AppConfig LoadLiveConfig()
+    {
+        if (_configService == null)
+        {
+            return _appConfig;
+        }
+
+        try
+        {
+            return _configService.LoadOrCreateConfig() ?? _appConfig;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationTurnProcessor.LoadLiveConfig: could not read the config, using the startup copy - {ex.Message}");
+            return _appConfig;
+        }
     }
 
     private static bool IsUngroundedToolResponse(

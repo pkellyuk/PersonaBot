@@ -736,6 +736,7 @@ public partial class MainWindowViewModel
             viewModel.IsDirectorActive = IsDirectorActive;
             viewModel.DirectorStatusText = DirectorStatusText;
             viewModel.InitialiseAudioDevices(_serviceProvider.GetService<Automaton.Core.Services.IConfigService>());
+            viewModel.InitialiseWorkerLimit(_serviceProvider.GetService<Automaton.Core.Services.IConfigService>());
 
             DirectorViewModel = viewModel;
 
@@ -975,8 +976,13 @@ public partial class MainWindowViewModel
 
             if (string.Equals(stateId, "desktop_default", StringComparison.OrdinalIgnoreCase))
             {
-                await SwitchToWelcomeAsync(selectMenuItem: true);
-                AutomatonDebug.Log("MainWindowViewModel.OpenConversationByStateIdAsync: Exit - opened workspace chat");
+                // The Workspace chat has no entry in the tree, and the Welcome page holds no chat
+                // (it clears the session), so it is shown the way a Director worker is: through a
+                // transient ProjectThread selection, which puts the chat view on screen.
+                var workspaceView = new MenuItemModel("Workspace Chat", UiIcons.Chat, "ProjectThread");
+                SelectMenuItem(workspaceView, suppressNavigation: true);
+                await SwitchToWorkspaceChatAsync();
+                AutomatonDebug.Log($"MainWindowViewModel.OpenConversationByStateIdAsync: Exit - opened workspace chat, {_currentChatSession?.Messages.Count ?? 0} message(s)");
                 return;
             }
 

@@ -134,6 +134,21 @@ public class DirectorConfig
     [JsonPropertyName("voiceFilterEnabled")]
     public bool VoiceFilterEnabled { get; set; }
 
+    /// <summary>The fewest and most workers the Director can be set to run at once.</summary>
+    public const int MinWorkers = 1;
+    public const int MaxWorkersLimit = 10;
+
+    /// <summary>
+    /// How many workers the Director runs at once; more goals wait in the queue until a slot
+    /// frees. Chosen on the Director page (1 to 10). Two by default, which keeps the spoken
+    /// status report followable.
+    /// </summary>
+    [JsonPropertyName("maxWorkers")]
+    public int MaxWorkers { get; set; } = 2;
+
+    /// <summary><see cref="MaxWorkers"/> held to 1..10, whatever the file says.</summary>
+    public static int ClampWorkers(int value) => Math.Clamp(value, MinWorkers, MaxWorkersLimit);
+
     /// <summary>
     /// Which model the Director's conversation runs on: empty for its own local server
     /// (<see cref="BaseUrl"/> and <see cref="Model"/> above), or the key of one of the app's

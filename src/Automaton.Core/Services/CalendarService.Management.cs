@@ -468,6 +468,20 @@ public partial class CalendarService
         return resolved;
     }
 
+    /// <summary>The saved conversation of a project chat thread (Threads.StateFilePath), or null if it has none.</summary>
+    public string? ResolveThreadStateId(string? threadId)
+    {
+        if (string.IsNullOrWhiteSpace(threadId))
+        {
+            return null;
+        }
+
+        var rows = Database.Query("SELECT StateFilePath FROM Threads WHERE Id=@Id LIMIT 1", P("Id", threadId));
+        var stateId = rows.FirstOrDefault()?["StateFilePath"] as string;
+        AutomatonDebug.Log($"CalendarService.ResolveThreadStateId: thread {threadId} -> {stateId ?? "(none)"}");
+        return string.IsNullOrWhiteSpace(stateId) ? null : ResolveStateId(stateId) ?? stateId;
+    }
+
     private static SqliteParameter P(string name, object? value)
     {
         return new SqliteParameter("@" + name, value ?? DBNull.Value);

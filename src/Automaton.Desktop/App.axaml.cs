@@ -497,7 +497,8 @@ public partial class App : Application
                 provider.GetRequiredService<AppConfig>(),
                 provider.GetRequiredService<IConfigService>(),
                 provider.GetRequiredService<ConversationCompressionSettings>(),
-                provider.GetRequiredService<IToolRegistry>()));
+                provider.GetRequiredService<IToolRegistry>(),
+                calendarService: provider.GetService<CalendarService>()));
         services.AddSingleton<VoiceDirectorService>(provider =>
             new VoiceDirectorService(
                 provider.GetRequiredService<DirectorGoalService>(),

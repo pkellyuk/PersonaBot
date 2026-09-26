@@ -41,6 +41,7 @@ public sealed class DirectorConversationService
     private readonly ConversationCompressionSettings _compressionSettings;
     private readonly bool _fullToolAccess;
     private readonly DirectorToolRegistry _registry;
+    private readonly CalendarService? _calendarService;
 
     // Swapped together, only while holding the turn gate (RefreshModelSetup).
     private DirectorModelSetup _setup;
@@ -185,9 +186,11 @@ public sealed class DirectorConversationService
         IConfigService configService,
         ConversationCompressionSettings compressionSettings,
         IToolRegistry sharedToolRegistry,
-        Func<string>? defaultWorkingDirectory = null)
+        Func<string>? defaultWorkingDirectory = null,
+        CalendarService? calendarService = null)
     {
-        AutomatonDebug.Log("DirectorConversationService: Constructor entry");
+        AutomatonDebug.Log($"DirectorConversationService: Constructor entry - calendar {(calendarService == null ? "not supplied" : "supplied")}");
+        _calendarService = calendarService;
 
         _goals = goals ?? throw new ArgumentNullException(nameof(goals));
         _director = director ?? throw new ArgumentNullException(nameof(director));
@@ -600,7 +603,7 @@ public sealed class DirectorConversationService
                 stateId: DirectorStateId,
                 displayName: "Director",
                 fallbackWorkingDirectory: _defaultWorkingDirectory(),
-                userMessage: userText.Trim(),
+                userMessage: WithNow(userText.Trim(), DateTimeOffset.Now, TimeZoneInfo.Local),
                 onTextDelta: delta =>
                 {
                     if (!string.IsNullOrEmpty(delta) && Interlocked.CompareExchange(ref firstTokenMs, turnTimer.ElapsedMilliseconds, -1) == -1)
@@ -851,7 +854,10 @@ public sealed class DirectorConversationService
             // room when the watch decided something was worth interrupting for, and could
             // not answer "what can you see?" at all.
             new RoomStateTool(RoomWatch),
-            new NamePersonTool(RoomWatch)
+            new NamePersonTool(RoomWatch),
+
+            // Full control of the calendar, through the workers' calendar_control.
+            new DirectorCalendarTool(_sharedToolRegistry, _calendarService, () => CurrentScope)
         };
 
         foreach (var tool in tools)
@@ -1070,6 +1076,10 @@ public sealed class DirectorConversationService
         // already in memory.
         Add("room_state", "name_person");
 
+        // Also always offered: scheduling is asked for as "remind me", "every morning", "on
+        // Friday", "stop that check" - no keyword list covers it.
+        Add("calendar");
+
         var messages = context.Messages ?? [];
         var latest = messages.LastOrDefault(message =>
             string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))?.Content ?? string.Empty;
@@ -1286,7 +1296,23 @@ public sealed class DirectorConversationService
         "a worker frees up.\n" +
         "- A worker that is blocked, or that stopped without saying how it ended, is not finished: ask the human its " +
         "question and pass the answer back with answer_worker.\n" +
-        "- When you say you will check something, call the tool in the same reply.";
+        "- When you say you will check something, call the tool in the same reply.\n" +
+        "- The calendar is yours to run: use calendar to schedule work in a chat, list what is scheduled, change, pause, " +
+        "resume, run now, skip or cancel it, and read its history. Work dates and times out from the Now line at the start " +
+        "of each message.";
+
+    /// <summary>
+    /// Puts the date and time in front of a message: the Director has no clock of its own, and
+    /// "tomorrow at nine" or "in an hour" cannot be scheduled without one.
+    /// </summary>
+    public static string WithNow(string message, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(zone);
+        var offset = now.Offset;
+        var sign = offset < TimeSpan.Zero ? "-" : "+";
+        var stamp = $"[Now: {now:dddd d MMMM yyyy, HH:mm} ({zone.Id}, UTC{sign}{offset:hh\\:mm})]";
+        return string.IsNullOrEmpty(message) ? stamp : $"{stamp}\n{message}";
+    }
 
     public const string SystemPrompt =
         "You are the Director: a responsive, proactive coordinator of AI workers. Do not perform project work " +

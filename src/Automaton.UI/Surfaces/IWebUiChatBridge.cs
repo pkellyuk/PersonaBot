@@ -214,6 +214,12 @@ public interface IWebUiChatBridge
     Task<string?> GetTranscriptSongPathAsync(string name) => Task.FromResult<string?>(null);
 
     /// <summary>
+    /// The file behind an image generate_image made in the conversation on show, by file name, if it
+    /// is inside the image library; null otherwise.
+    /// </summary>
+    Task<string?> GetTranscriptGeneratedPathAsync(string name) => Task.FromResult<string?>(null);
+
+    /// <summary>
     /// What clearing the current chat would destroy, so the browser can name it
     /// in its own confirmation rather than raising one on the desktop.
     /// </summary>

@@ -576,6 +576,16 @@
                             </ContentControl.ContentTemplate>
                         </ContentControl>
 
+                        <!-- Images View (workspace-level: making images and the library) -->
+                        <ContentControl Content="{Binding ImagesViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Images}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:ImagesViewModel">
+                                    <views:ImagesView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
                         <!-- Files View (both workspace-level and project-specific) -->
                         <ContentControl Content="{Binding FilesViewModel}"
                                         IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Files}">

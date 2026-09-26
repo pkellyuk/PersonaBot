@@ -243,7 +243,60 @@ public partial class MainWindowViewModel : IWebUiChatBridge
         return WebChatTranscript.BuildJson(
             session,
             attachment => "webui/image/" + Uri.EscapeDataString(attachment.Id),
-            song => "webui/audio/" + Uri.EscapeDataString(song.FileName));
+            song => "webui/audio/" + Uri.EscapeDataString(song.FileName),
+            image => "webui/generated/" + Uri.EscapeDataString(image.FileName));
+    }
+
+    /// <inheritdoc />
+    public Task<string?> GetTranscriptGeneratedPathAsync(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Task.FromResult<string?>(null);
+        }
+
+        var found = Dispatcher.UIThread.CheckAccess()
+            ? FindTranscriptGenerated(name)
+            : Dispatcher.UIThread.Invoke(() => FindTranscriptGenerated(name));
+        return Task.FromResult(found);
+    }
+
+    /// <summary>
+    /// An image generate_image made in the conversation on show, by file name, if its file is inside
+    /// the image library. A name is not a capability to read anything else.
+    /// </summary>
+    private string? FindTranscriptGenerated(string name)
+    {
+        var session = _webUiSession ?? _currentChatSession;
+        if (session is null)
+        {
+            return null;
+        }
+
+        var configService = _serviceProvider?.GetService<IConfigService>();
+        var folder = Core.Images.ImageGenerationService.Create(configService?.LoadOrCreateConfig().Images).OutputFolder;
+        var root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+        foreach (ChatMessage message in session.Messages)
+        {
+            foreach (var image in message.GeneratedImages)
+            {
+                if (!string.Equals(image.FileName, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!Path.GetFullPath(image.FilePath).StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(image.FilePath))
+                {
+                    AutomatonDebug.LogWarning($"[WebUi] image '{name}' is at {image.FilePath}, which is not a file in the image library {folder}; not serving it");
+                    return null;
+                }
+
+                return image.FilePath;
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc />

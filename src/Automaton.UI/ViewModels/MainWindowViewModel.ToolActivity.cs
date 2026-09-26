@@ -193,13 +193,22 @@ public partial class MainWindowViewModel
             AutomatonDebug.Log($"MainWindowViewModel.CreateToolResultActivityEntry: {toolName} result names {songPaths.Count} song(s): {string.Join(", ", songPaths.Select(Path.GetFileName))}");
         }
 
+        var imagePaths = Core.Images.ImageToolOutput.IsImageTool(toolName)
+            ? Core.Images.ImageToolOutput.ReadImagePaths(output)
+            : [];
+        if (imagePaths.Count > 0)
+        {
+            AutomatonDebug.Log($"MainWindowViewModel.CreateToolResultActivityEntry: {toolName} result names {imagePaths.Count} image(s): {string.Join(", ", imagePaths.Select(Path.GetFileName))}");
+        }
+
         return new ToolActivityEntry
         {
             Summary = $"<toolcall>{truncated}</toolcall>",
             Details = BuildToolResultDetails(toolName, result, truncated),
             ToolName = toolName,
             IsCall = false,
-            SongPaths = songPaths
+            SongPaths = songPaths,
+            ImagePaths = imagePaths
         };
     }
 

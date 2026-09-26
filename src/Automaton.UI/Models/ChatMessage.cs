@@ -73,6 +73,7 @@ public partial class ChatMessage : ObservableObject
     private List<string> _links = [];
     private readonly ObservableCollection<ToolActivityEntry> _toolEntries = new();
     private readonly ObservableCollection<SongViewModel> _songs = new();
+    private readonly ObservableCollection<GeneratedImageViewModel> _generatedImages = new();
     private readonly StringBuilder _pendingStreamingContent = new();
     private bool _appendParagraphBreakBeforeNextText;
     private bool _showThinking = true;
@@ -167,6 +168,11 @@ public partial class ChatMessage : ObservableObject
     public ObservableCollection<SongViewModel> Songs => _songs;
 
     public bool HasSongs => _songs.Count > 0;
+
+    /// <summary>Images generate_image made (or image_control showed) during this reply, shown as thumbnails under it.</summary>
+    public ObservableCollection<GeneratedImageViewModel> GeneratedImages => _generatedImages;
+
+    public bool HasGeneratedImages => _generatedImages.Count > 0;
     public bool HasLinks => _links.Count > 0;
 
     partial void OnIsStreamingChanged(bool value)
@@ -295,6 +301,33 @@ public partial class ChatMessage : ObservableObject
         OnPropertyChanged(nameof(HasSongs));
     }
 
+    private void AddGeneratedImages(IReadOnlyList<string> imagePaths)
+    {
+        if (imagePaths == null || imagePaths.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var path in imagePaths)
+        {
+            if (_generatedImages.Any(image => string.Equals(image.FilePath, path, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            try
+            {
+                _generatedImages.Add(new GeneratedImageViewModel(path));
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"ChatMessage.AddGeneratedImages: could not show {path} - {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        OnPropertyChanged(nameof(HasGeneratedImages));
+    }
+
     public void AddToolEntry(ToolActivityEntry entry)
     {
         FlushStreamingContent();
@@ -302,6 +335,7 @@ public partial class ChatMessage : ObservableObject
         OnPropertyChanged(nameof(ToolEntries));
         OnPropertyChanged(nameof(HasToolEntries));
         AddSongs(entry.SongPaths);
+        AddGeneratedImages(entry.ImagePaths);
 
         _pendingToolCount++;
         if (entry.IsCall)

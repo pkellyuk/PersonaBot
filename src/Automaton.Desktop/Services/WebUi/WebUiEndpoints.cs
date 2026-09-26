@@ -60,6 +60,7 @@ public static class WebUiEndpoints
         app.Map("/webui/attach", branch => branch.Run(context => HandleAttachAsync(context, sessions, hub)));
         app.Map("/webui/image", branch => branch.Run(context => HandleImageAsync(context, sessions, hub)));
         app.Map("/webui/audio", branch => branch.Run(context => HandleAudioAsync(context, sessions, hub)));
+        app.Map("/webui/generated", branch => branch.Run(context => HandleGeneratedAsync(context, sessions, hub)));
         app.Map("/webui/pair", branch => branch.Run(context => HandlePairAsync(context, sessions)));
         app.Map("/webui/wait", branch => branch.Run(context => HandleWaitAsync(context, sessions)));
         app.Map("/webui/signout", branch => branch.Run(HandleSignOutAsync));
@@ -305,6 +306,43 @@ public static class WebUiEndpoints
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         await Results.File(path, AudioMediaType(path), enableRangeProcessing: true).ExecuteAsync(context);
     }
+
+    /// <summary>
+    /// Serves an image (or video) generate_image made, by the file name the transcript gave it.
+    /// Range requests are honoured so a video can seek.
+    /// </summary>
+    private static async Task HandleGeneratedAsync(HttpContext context, WebUiSessionService sessions, WebUiHub hub)
+    {
+        if (!IsAuthenticated(context, sessions))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        var name = Uri.UnescapeDataString(context.Request.Path.Value?.Trim('/') ?? string.Empty);
+        var path = await hub.GetGeneratedPathAsync(name);
+        if (path is null)
+        {
+            AutomatonDebug.Log($"WebUiEndpoints.HandleGeneratedAsync: no image '{name}' in the conversation on show");
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        AutomatonDebug.Log($"WebUiEndpoints.HandleGeneratedAsync: serving {path}");
+        context.Response.Headers.CacheControl = "private, max-age=3600";
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        await Results.File(path, GeneratedMediaType(path), enableRangeProcessing: true).ExecuteAsync(context);
+    }
+
+    private static string GeneratedMediaType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".webp" => "image/webp",
+        ".mp4" => "video/mp4",
+        ".webm" => "video/webm",
+        ".avi" => "video/x-msvideo",
+        _ => "image/png"
+    };
 
     private static string AudioMediaType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {

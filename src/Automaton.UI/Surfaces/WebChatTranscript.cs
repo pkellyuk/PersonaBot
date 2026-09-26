@@ -41,7 +41,8 @@ public static class WebChatTranscript
     public static string BuildJson(
         ChatSessionState? session,
         Func<ChatAttachment, string>? imageSource = null,
-        Func<SongViewModel, string>? songSource = null)
+        Func<SongViewModel, string>? songSource = null,
+        Func<GeneratedImageViewModel, string>? generatedSource = null)
     {
         var messages = new List<object>();
 
@@ -97,6 +98,27 @@ public static class WebChatTranscript
                     if (songs.Count > 0)
                     {
                         entry["songs"] = songs;
+                    }
+                }
+
+                if (generatedSource is not null && message.GeneratedImages.Count > 0)
+                {
+                    // Only files on this machine, as for songs.
+                    var generated = message.GeneratedImages
+                        .Where(image => image.Exists)
+                        .Select(image => new
+                        {
+                            name = image.FileName,
+                            title = image.Title,
+                            detail = image.Detail,
+                            video = image.IsVideo,
+                            src = generatedSource(image),
+                        })
+                        .ToList();
+
+                    if (generated.Count > 0)
+                    {
+                        entry["generated"] = generated;
                     }
                 }
 

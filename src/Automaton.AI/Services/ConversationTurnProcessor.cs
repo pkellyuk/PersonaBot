@@ -998,6 +998,9 @@ public sealed class ConversationTurnProcessor
         // (MUSIC.md §4), so a chat is never handed a tool that can only fail.
         var shouldExposeMusic = _appConfig.Music?.Enabled == true;
 
+        // Images need stable-diffusion.cpp's sd-cli; offered only once turned on and sd-cli is there.
+        var shouldExposeImages = Automaton.Core.Images.ImageGenerationService.IsOffered(_appConfig.Images);
+
         foreach (var toolId in toolIds)
         {
             if (toolId == "get_second_opinion" && !shouldExposeSecondOpinion)
@@ -1006,6 +1009,11 @@ public sealed class ConversationTurnProcessor
             }
 
             if (MusicToolOutput.IsGatedTool(toolId) && !shouldExposeMusic)
+            {
+                continue;
+            }
+
+            if (Automaton.Core.Images.ImageToolOutput.IsGatedTool(toolId) && !shouldExposeImages)
             {
                 continue;
             }

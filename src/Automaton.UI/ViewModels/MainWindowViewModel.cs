@@ -88,6 +88,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly MenuItemModel _calendarMenuItem;
     private readonly MenuItemModel _modelsMenuItem;
     private readonly MenuItemModel _musicMenuItem;
+    private readonly MenuItemModel _imagesMenuItem;
     private readonly MenuItemModel _projectsMenuItem;
     private readonly MenuItemModel _devicesMenuItem;
     private readonly string? _localDeviceId;
@@ -517,6 +518,11 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private MusicViewModel? _musicViewModel;
 
+    // The Images page: generate_image offered to chats, making images by hand, and the library.
+    // Built on first navigation.
+    [ObservableProperty]
+    private ImagesViewModel? _imagesViewModel;
+
     // Files ViewModel (workspace-level)
     [ObservableProperty]
     private FilesViewModel? _filesViewModel;
@@ -805,6 +811,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _calendarMenuItem = new MenuItemModel("Calendar", UiIcons.Calendar, "Calendar");
         _modelsMenuItem = new MenuItemModel("Models", UiIcons.Models, "Models");
         _musicMenuItem = new MenuItemModel("Music", UiIcons.Music, "Music");
+        _imagesMenuItem = new MenuItemModel("Images", UiIcons.Image, "Images");
         _projectsMenuItem = new MenuItemModel("Projects", UiIcons.Projects, "Projects")
         {
             IsExpanded = true
@@ -821,6 +828,7 @@ public partial class MainWindowViewModel : ViewModelBase
             _calendarMenuItem,
             _modelsMenuItem,
             _musicMenuItem,
+            _imagesMenuItem,
             _projectsMenuItem,
             _devicesMenuItem,
             new MenuItemModel("Settings", UiIcons.Settings, "Settings")
@@ -1944,6 +1952,7 @@ public partial class MainWindowViewModel : ViewModelBase
         var toolIds = await toolRegistry.GetToolIdsAsync();
         var shouldExposeSecondOpinion = HasMultipleEnabledProviders();
         var shouldExposeMusic = IsMusicEnabled();
+        var shouldExposeImages = IsImagesOffered();
 
         foreach (var toolId in toolIds)
         {
@@ -1957,6 +1966,11 @@ public partial class MainWindowViewModel : ViewModelBase
                 continue;
             }
 
+            if (Core.Images.ImageToolOutput.IsGatedTool(toolId) && !shouldExposeImages)
+            {
+                continue;
+            }
+
             var tool = await toolRegistry.GetToolAsync(toolId);
             if (tool != null)
             {
@@ -1965,6 +1979,21 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         return schemas;
+    }
+
+    /// <summary>generate_image is offered only once turned on on the Images page, with sd-cli there.</summary>
+    private bool IsImagesOffered()
+    {
+        try
+        {
+            var config = _serviceProvider?.GetService<IConfigService>()?.LoadOrCreateConfig();
+            return Core.Images.ImageGenerationService.IsOffered(config?.Images);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"MainWindowViewModel.IsImagesOffered: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>generate_music is offered only once Music is turned on (MUSIC.md §4).</summary>

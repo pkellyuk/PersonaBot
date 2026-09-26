@@ -30,4 +30,10 @@ public partial class ToolActivityEntry : ObservableObject
     /// entry shows a player row for each, whether the result arrived live or was reloaded.
     /// </summary>
     public IReadOnlyList<string> SongPaths { get; init; } = [];
+
+    /// <summary>
+    /// Images a generate_image or image_control result names (its <c>image:</c> lines). The chat
+    /// message holding this entry shows them, whether the result arrived live or was reloaded.
+    /// </summary>
+    public IReadOnlyList<string> ImagePaths { get; init; } = [];
 }

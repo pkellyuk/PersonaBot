@@ -132,6 +132,43 @@
             A song generate_music made: play/stop, title, length and style, and the folder it
             is in. Play state is shared app-wide, so starting another song stops this one.
         -->
+        <!-- An image generate_image made: a thumbnail that opens full size, and what was asked for. -->
+        <DataTemplate x:Key="MessageGeneratedImage" x:DataType="models:GeneratedImageViewModel">
+            <Border Background="{StaticResource BgTertiaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="6"
+                    Margin="0,6,8,0"
+                    Width="372"
+                    ToolTip.Tip="{Binding Prompt}">
+                <StackPanel Spacing="4">
+                    <Button Command="{Binding OpenCommand}"
+                            IsEnabled="{Binding Exists}"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
+                            Cursor="Hand"
+                            ToolTip.Tip="Open full size">
+                        <Panel>
+                            <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxHeight="360"
+                                   IsVisible="{Binding !IsVideo}"/>
+                            <Border IsVisible="{Binding IsVideo}" Height="120" Background="{StaticResource BgPrimaryBrush}" CornerRadius="6">
+                                <TextBlock Text="▶ Video - click to play" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextAccentBrush}"/>
+                            </Border>
+                        </Panel>
+                    </Button>
+                    <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.75" TextTrimming="CharacterEllipsis"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Content="Open" Command="{Binding OpenCommand}" IsEnabled="{Binding Exists}" Padding="8,3" FontSize="11"/>
+                        <Button Content="Show in folder" Command="{Binding ShowInFolderCommand}" IsEnabled="{Binding Exists}" Padding="8,3" FontSize="11"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
         <DataTemplate x:Key="MessageSong" x:DataType="models:SongViewModel">
             <Border Background="{StaticResource BgTertiaryBrush}"
                     BorderBrush="{StaticResource BorderPrimaryBrush}"
@@ -721,6 +758,17 @@
                                                       IsVisible="{Binding HasSongs}"
                                                       ItemTemplate="{StaticResource MessageSong}"
                                                       Margin="0,4,0,0"/>
+                                        <!-- Images generate_image made in this reply. -->
+                                        <ItemsControl ItemsSource="{Binding GeneratedImages}"
+                                                      IsVisible="{Binding HasGeneratedImages}"
+                                                      ItemTemplate="{StaticResource MessageGeneratedImage}"
+                                                      Margin="0,4,0,0">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                        </ItemsControl>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>

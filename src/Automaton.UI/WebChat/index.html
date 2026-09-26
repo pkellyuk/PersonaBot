@@ -354,6 +354,14 @@
   .msg-song .song-title { font-weight: 600; }
   .msg-song .song-detail { font-size: 12px; opacity: .7; margin: 2px 0 6px; }
   .msg-song audio { width: 100%; display: block; }
+  /* Images generate_image made: thumbnails that open full size. */
+  .msg-generated { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
+  .msg-generated figure { margin: 0; max-width: 360px; }
+  .msg-generated img, .msg-generated video {
+    max-width: 360px; max-height: 360px; display: block;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--bg-elev-2);
+  }
+  .msg-generated figcaption { font-size: 12px; opacity: .7; margin-top: 4px; }
   .msg-images img {
     max-width: 100%; max-height: 420px;
     border: 1px solid var(--line); border-radius: 8px;
@@ -1186,6 +1194,50 @@
   // same element moved into the rebuilt message inside the same task keeps
   // playing (a media element is paused only if it is still out of the
   // document once the task ends).
+  function attachMessageGenerated(m, items) {
+    if (!m || !m.bodyEl) return;
+
+    var wrap = document.createElement("div");
+    wrap.className = "msg-generated";
+    for (var i = 0; i < items.length; i++) {
+      var spec = items[i] || {};
+      if (!spec.src) continue;
+
+      var figure = document.createElement("figure");
+      var media;
+      if (spec.video) {
+        media = document.createElement("video");
+        media.controls = true;
+        media.preload = "metadata";
+        media.src = spec.src;
+      } else {
+        var link = document.createElement("a");
+        link.href = spec.src;
+        link.target = "_blank";
+        link.rel = "noopener";
+        media = document.createElement("img");
+        media.loading = "lazy";
+        media.alt = safeStr(spec.title) || safeStr(spec.name) || "Generated image";
+        media.src = spec.src;
+        link.appendChild(media);
+        media = link;
+      }
+
+      figure.appendChild(media);
+      if (spec.detail) {
+        var caption = document.createElement("figcaption");
+        caption.textContent = safeStr(spec.detail);
+        figure.appendChild(caption);
+      }
+
+      wrap.appendChild(figure);
+    }
+
+    if (wrap.childNodes.length > 0) {
+      m.bodyEl.appendChild(wrap);
+    }
+  }
+
   var songAudioBySrc = Object.create(null);
   function attachMessageSongs(m, songs) {
     if (!m || !m.bodyEl) return;
@@ -1510,7 +1562,7 @@
             var content = renderToolMarkers(safeStr(mm.content));
             // A message can be nothing but a screenshot, so an empty body is
             // only a reason to skip when there are no images either.
-            if (!content && !(mm.images && mm.images.length) && !(mm.songs && mm.songs.length)) continue;
+            if (!content && !(mm.images && mm.images.length) && !(mm.songs && mm.songs.length) && !(mm.generated && mm.generated.length)) continue;
             var tm = getOrCreateMessage("t_" + ti, trole);
             if (tm) {
               // Snapshot now: the next message's renderToolMarkers resets the
@@ -1521,6 +1573,7 @@
               // a screenshot is fetched once rather than re-sent per token.
               if (mm.images && mm.images.length) { attachMessageImages(tm, mm.images); }
               if (mm.songs && mm.songs.length) { attachMessageSongs(tm, mm.songs); }
+              if (mm.generated && mm.generated.length) { attachMessageGenerated(tm, mm.generated); }
               tm.finished = true;
             }
           }

@@ -640,6 +640,11 @@ public partial class MainWindowViewModel
                     MusicViewModel?.LoadAsync().FireAndForget();
                     StatusText = "Music";
                     break;
+                case "Images":
+                    InitializeImages();
+                    ImagesViewModel?.LoadAsync().FireAndForget();
+                    StatusText = "Images";
+                    break;
                 case "FilesProject":
                     if (item.Project != null)
                     {
@@ -799,6 +804,25 @@ public partial class MainWindowViewModel
             ModelStudioViewModel.Images.LoadAsync().FireAndForget();
         }
 
+
+        /// <summary>Builds the Images page on first use.</summary>
+        private void InitializeImages()
+        {
+            if (ImagesViewModel != null)
+            {
+                return;
+            }
+
+            var configService = _serviceProvider?.GetService<IConfigService>();
+            if (configService == null)
+            {
+                AutomatonDebug.LogError("MainWindowViewModel.InitializeImages: no IConfigService; the Images page cannot be built");
+                return;
+            }
+
+            AutomatonDebug.LogInfo("MainWindowViewModel.InitializeImages: creating the Images page");
+            ImagesViewModel = new ImagesViewModel(configService);
+        }
 
         /// <summary>Builds the Music page on first use.</summary>
         private void InitializeMusic()

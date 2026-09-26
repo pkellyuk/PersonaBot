@@ -62,6 +62,10 @@ public class AppConfig
     [JsonPropertyName("music")]
     public MusicConfig Music { get; set; } = new();
 
+    /// <summary>Image generation through stable-diffusion.cpp's sd-cli, offered to chats.</summary>
+    [JsonPropertyName("images")]
+    public ImagesConfig Images { get; set; } = new();
+
     /// <summary>Full-duplex voice conversation (LIVEVOICE.md).</summary>
     [JsonPropertyName("liveVoice")]
     public Voice.LiveVoiceConfig LiveVoice { get; set; } = new();

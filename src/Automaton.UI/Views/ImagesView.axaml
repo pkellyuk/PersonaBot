@@ -1,0 +1,183 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:models="using:Automaton.UI.Models"
+             xmlns:ms="using:Automaton.Core.ModelStudio"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="760"
+             x:Name="ImagesRoot"
+             x:Class="Automaton.UI.Views.ImagesView"
+             x:DataType="vm:ImagesViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{StaticResource BgSecondaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderPrimaryBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="15"/>
+        </Style>
+        <Style Selector="TextBlock.cardTitle">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{StaticResource TextDimBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*">
+
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,15">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="15">
+                    <PathIcon Data="{x:Static shared:UiIcons.Image}"
+                              Width="24" Height="24"
+                              Foreground="{StaticResource AccentPrimaryBrush}"/>
+                    <TextBlock Text="Images"
+                               FontSize="20" FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Text="Pictures from a description, made on this PC by stable-diffusion.cpp"
+                               VerticalAlignment="Center"
+                               FontSize="12"
+                               Foreground="{StaticResource TextDimBrush}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <CheckBox Content="Offer to chats" IsChecked="{Binding OfferToChats}"
+                              ToolTip.Tip="Chats can make images (generate_image) and manage the library (image_control). A chat picks this up from its next turn."/>
+                    <Button Content="Refresh" Command="{Binding RefreshCommand}"/>
+                    <Button Content="Open folder" Command="{Binding OpenFolderCommand}" ToolTip.Tip="{Binding Folder}"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1" ColumnDefinitions="2*,3*">
+
+            <!-- ================================================= LEFT: create -->
+            <ScrollViewer Grid.Column="0" Padding="16,16,8,16">
+                <StackPanel Spacing="16">
+                    <Border Classes="card" IsVisible="{Binding HasProblem}" BorderBrush="{StaticResource AccentPrimaryBrush}">
+                        <StackPanel Spacing="6">
+                            <TextBlock Classes="cardTitle" Text="Not ready"/>
+                            <TextBlock Text="{Binding Problem}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <TextBlock Classes="hint" Text="sd-cli, the diffusion model folder and each model's settings are set on the Models page, Images tab."/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="card">
+                        <StackPanel Spacing="10">
+                            <TextBlock Classes="cardTitle" Text="Create an image"/>
+                            <Grid ColumnDefinitions="90,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Classes="label" Text="Model"/>
+                                <ComboBox Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}"
+                                          ToolTip.Tip="Also the model chats use when they name none">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="ms:DiffusionModelEntry">
+                                            <TextBlock>
+                                                <Run Text="{Binding Display}"/>
+                                                <Run Text="{Binding FamilyDisplay, StringFormat=' ({0})'}" Foreground="{StaticResource TextDimBrush}"/>
+                                            </TextBlock>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Classes="label" Text="Describe" VerticalAlignment="Top" Margin="0,6,0,0"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Prompt}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90"
+                                         Watermark="Subject, setting, style, lighting - e.g. a lighthouse on a cliff at dusk, stormy sea, oil painting"/>
+                                <TextBlock Grid.Row="2" Grid.Column="0" Classes="label" Text="Avoid"/>
+                                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding NegativePrompt}"
+                                         Watermark="Optional - e.g. blurry, text, watermark (empty uses the model's saved one)"/>
+                                <TextBlock Grid.Row="3" Grid.Column="0" Classes="label" Text="Size"/>
+                                <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                    <ComboBox ItemsSource="{Binding Sizes}" SelectedItem="{Binding Width}" MinWidth="80"/>
+                                    <TextBlock Text="×" VerticalAlignment="Center"/>
+                                    <ComboBox ItemsSource="{Binding Sizes}" SelectedItem="{Binding Height}" MinWidth="80"/>
+                                    <TextBlock Classes="label" Text="Count" Margin="12,0,0,0"/>
+                                    <ComboBox ItemsSource="{Binding CountChoices}" SelectedItem="{Binding Count}" MinWidth="60"/>
+                                </StackPanel>
+                                <TextBlock Grid.Row="4" Grid.Column="0" Classes="label" Text="Seed"/>
+                                <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding SeedText}" Width="160" HorizontalAlignment="Left"
+                                         Watermark="random"/>
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Generate" Command="{Binding GenerateCommand}" Classes="accent"/>
+                                <Button Content="Cancel" Command="{Binding CancelCommand}"/>
+                                <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsGenerating}" Width="80" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <TextBlock Classes="hint" Text="Steps, guidance, sampler and the other settings come from the model's saved settings on the Models page, Images tab. Video (Wan models) is made there or by a chat."/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- ================================================= RIGHT: library -->
+            <ScrollViewer Grid.Column="1" Padding="8,16,16,16">
+                <StackPanel Spacing="10">
+                    <TextBlock Classes="cardTitle" Text="Library"/>
+                    <TextBlock Classes="hint" Text="{Binding Folder}"/>
+                    <TextBlock Classes="hint" Text="Nothing made yet." IsVisible="{Binding !HasImages}"/>
+                    <ItemsControl ItemsSource="{Binding Images}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="models:GeneratedImageViewModel">
+                                <Border Background="{StaticResource BgSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,0,10,10" Width="252"
+                                        ToolTip.Tip="{Binding Prompt}">
+                                    <StackPanel Spacing="4">
+                                        <Button Command="{Binding OpenCommand}" Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand">
+                                            <Panel Height="240">
+                                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" IsVisible="{Binding !IsVideo}"/>
+                                                <Border IsVisible="{Binding IsVideo}" Background="{StaticResource BgPrimaryBrush}" CornerRadius="6">
+                                                    <TextBlock Text="▶ Video" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                               Foreground="{StaticResource TextAccentBrush}"/>
+                                                </Border>
+                                            </Panel>
+                                        </Button>
+                                        <TextBlock Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding Detail}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding !IsConfirmingDelete}">
+                                            <Button Content="Reuse" FontSize="11" Padding="6,2"
+                                                    Command="{Binding #ImagesRoot.((vm:ImagesViewModel)DataContext).UsePromptCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    ToolTip.Tip="Put this image's prompt and seed in the Create box"/>
+                                            <Button Content="Folder" FontSize="11" Padding="6,2" Command="{Binding ShowInFolderCommand}"/>
+                                            <Button Content="Delete" FontSize="11" Padding="6,2" Command="{Binding AskDeleteCommand}"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding IsConfirmingDelete}">
+                                            <TextBlock Text="Delete it?" FontSize="11" VerticalAlignment="Center"/>
+                                            <Button Content="Yes" FontSize="11" Padding="6,2" Command="{Binding ConfirmDeleteCommand}"/>
+                                            <Button Content="No" FontSize="11" Padding="6,2" Command="{Binding CancelDeleteCommand}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

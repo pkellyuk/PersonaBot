@@ -736,6 +736,7 @@ public partial class MainWindowViewModel
             viewModel.IsDirectorActive = IsDirectorActive;
             viewModel.DirectorStatusText = DirectorStatusText;
             viewModel.InitialiseAudioDevices(_serviceProvider.GetService<Automaton.Core.Services.IConfigService>());
+            viewModel.InitialiseWorkerLimit(_serviceProvider.GetService<Automaton.Core.Services.IConfigService>());
 
             DirectorViewModel = viewModel;
 

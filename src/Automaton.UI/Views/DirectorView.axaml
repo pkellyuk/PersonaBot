@@ -410,6 +410,13 @@
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
                                         VerticalAlignment="Center">
+                                <TextBlock Text="Max workers" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <ComboBox ItemsSource="{Binding WorkerLimitChoices}"
+                                          SelectedItem="{Binding SelectedWorkerLimit}"
+                                          IsEnabled="{Binding CanChooseWorkerLimit}"
+                                          MinWidth="64" FontSize="11" Margin="0,0,6,0"
+                                          ToolTip.Tip="How many workers the Director runs at once. More goals wait in the queue. Raising it starts queued goals now; lowering it lets running workers finish."/>
                                 <Border Background="{StaticResource BgTertiaryBrush}" CornerRadius="10" Padding="8,4">
                                     <TextBlock Text="{Binding RunningCount, StringFormat='{}{0} running'}" FontSize="10"
                                                Foreground="{StaticResource AccentPrimaryBrush}"/>

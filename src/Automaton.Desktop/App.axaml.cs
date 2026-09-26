@@ -502,9 +502,18 @@ public partial class App : Application
                 provider.GetRequiredService<IToolRegistry>(),
                 calendarService: provider.GetService<CalendarService>()));
         services.AddSingleton<VoiceDirectorService>(provider =>
-            new VoiceDirectorService(
+        {
+            var director = new VoiceDirectorService(
                 provider.GetRequiredService<DirectorGoalService>(),
-                provider.GetService<IRemoteConversationService>()));
+                provider.GetService<IRemoteConversationService>());
+
+            // The saved Max workers, read fresh: the AppConfig singleton is a startup copy.
+            var saved = provider.GetRequiredService<IConfigService>().LoadOrCreateConfig().Director?.MaxWorkers
+                ?? new DirectorConfig().MaxWorkers;
+            director.MaxConcurrentWorkers = DirectorConfig.ClampWorkers(saved);
+            AutomatonDebug.Log($"App.ConfigureServices: Director runs up to {director.MaxConcurrentWorkers} worker(s)");
+            return director;
+        });
         services.AddSingleton<IRemoteCommandHandler>(provider =>
             new DefaultRemoteCommandHandler(
                 provider.GetRequiredService<DeviceIdentityService>(),

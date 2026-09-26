@@ -371,6 +371,39 @@ public sealed class GoalDirectorTests : GoalTrackingTestBase
         Assert.Null((await _queue.GetAsync(queued.Id))!.PendingAnswer);
     }
 
+    // ── How many run at once ──────────────────────────────────────────────
+
+    [Fact]
+    public async Task RaisingMaxWorkers_StartsAQueuedGoalAtOnce_AndTheLimitIsHeldToOneToTen()
+    {
+        var goal = CreateGoal();
+        _director.MaxConcurrentWorkers = 1;
+        _conversations.OnMessageAsync = async (call, token) => await Task.Delay(Timeout.Infinite, token);
+
+        var first = await QueueTaskAsync(goal, "T1");
+        var second = await QueueTaskAsync(goal, "T3");
+        await _director.DispatchNextAsync();
+        await WaitForAsync(() => Task.FromResult(_conversations.Calls.Count >= 1));
+        Assert.Null(await _director.DispatchNextAsync());
+        Assert.Equal(DirectorGoalStatus.Queued, (await _queue.GetAsync(second.Id))!.Status);
+
+        _director.SetMaxConcurrentWorkers(2);
+
+        await WaitForAsync(async () => (await _queue.GetAsync(second.Id))?.Status == DirectorGoalStatus.Running);
+        Assert.Equal(2, _director.RunningCount);
+
+        _director.SetMaxConcurrentWorkers(0);
+        Assert.Equal(1, _director.MaxConcurrentWorkers);
+        Assert.Equal(2, _director.RunningCount);
+        _director.SetMaxConcurrentWorkers(99);
+        Assert.Equal(10, _director.MaxConcurrentWorkers);
+
+        _director.StopGoal(first.Id);
+        _director.StopGoal(second.Id);
+        await WaitUntilAsync(first.Id, NotRunning);
+        await WaitUntilAsync(second.Id, NotRunning);
+    }
+
     // ── Working down a plan ───────────────────────────────────────────────
 
     [Fact]

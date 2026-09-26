@@ -40,9 +40,49 @@ public sealed class VoiceDirectorService
 
     /// <summary>
     /// How many goals may run at once. Two is enough to keep things moving without
-    /// making the spoken status report unfollowable.
+    /// making the spoken status report unfollowable; the Director page's Max workers
+    /// (<see cref="Models.DirectorConfig.MaxWorkers"/>) changes it through
+    /// <see cref="SetMaxConcurrentWorkers"/>.
     /// </summary>
     public int MaxConcurrentWorkers { get; set; } = 2;
+
+    /// <summary>
+    /// Changes how many workers may run at once (held to 1..10). Raising it starts queued goals
+    /// in the new slots straight away; lowering it stops nothing - running workers finish, and
+    /// no more start until the count is under the new limit.
+    /// </summary>
+    public void SetMaxConcurrentWorkers(int value)
+    {
+        var limit = Models.DirectorConfig.ClampWorkers(value);
+        var previous = MaxConcurrentWorkers;
+        AutomatonDebug.Log($"VoiceDirectorService.SetMaxConcurrentWorkers: Entry - {previous} -> {limit} (asked {value}), running={RunningCount}");
+        if (limit == previous)
+        {
+            AutomatonDebug.Log("VoiceDirectorService.SetMaxConcurrentWorkers: Exit - unchanged");
+            return;
+        }
+
+        MaxConcurrentWorkers = limit;
+        if (limit < previous)
+        {
+            AutomatonDebug.Log($"VoiceDirectorService.SetMaxConcurrentWorkers: Exit - lowered; {RunningCount} running worker(s) carry on");
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await FillAvailableSlotsAsync().ConfigureAwait(false);
+                AutomatonDebug.Log($"VoiceDirectorService.SetMaxConcurrentWorkers: filled the new slots - {RunningCount} running");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"VoiceDirectorService.SetMaxConcurrentWorkers: starting queued goals failed - {ex.GetType().Name}: {ex.Message}");
+            }
+        });
+        AutomatonDebug.Log("VoiceDirectorService.SetMaxConcurrentWorkers: Exit - raised; starting queued goals");
+    }
 
     /// <summary>
     /// Raised when a goal's stored state changes (dispatched, finished, failed).

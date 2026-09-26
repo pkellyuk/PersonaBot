@@ -88,6 +88,17 @@ public class LiveVoiceConfig
     [JsonPropertyName("directorUsesLiveVoice")]
     public bool DirectorUsesLiveVoice { get; set; } = true;
 
+    /// <summary>
+    /// The microphone live voice records from, as a Windows endpoint id; empty means the Windows
+    /// default. Chosen on the Director page. A device that has gone away falls back to the default.
+    /// </summary>
+    [JsonPropertyName("microphoneId")]
+    public string MicrophoneId { get; set; } = string.Empty;
+
+    /// <summary>The speakers or headphones live voice plays through, as a Windows endpoint id; empty means the default.</summary>
+    [JsonPropertyName("speakersId")]
+    public string SpeakersId { get; set; } = string.Empty;
+
     public string ResolveTtsFolder() =>
         !string.IsNullOrWhiteSpace(TtsFolder)
             ? Environment.ExpandEnvironmentVariables(TtsFolder.Trim())

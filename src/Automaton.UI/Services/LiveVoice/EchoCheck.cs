@@ -37,7 +37,7 @@ public sealed class EchoCheck
         {
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Invoke($"Testing {Describe(mode)}…");
-            var result = await MeasureAsync(mode, config.ResolveWarmUpMs(mode), phrase, cancellationToken).ConfigureAwait(false);
+            var result = await MeasureAsync(config, mode, config.ResolveWarmUpMs(mode), phrase, cancellationToken).ConfigureAwait(false);
             AutomatonDebug.Log($"[LIVEVOICE] EchoCheck: {result.Describe()}");
             results.Add(result);
         }
@@ -53,11 +53,11 @@ public sealed class EchoCheck
         _ => "WebRTC echo cancellation"
     };
 
-    private static async Task<EchoCheckResult> MeasureAsync(EchoCancellationMode mode, int warmUpMs, (float[] Samples, int Rate) phrase, CancellationToken cancellationToken)
+    private static async Task<EchoCheckResult> MeasureAsync(LiveVoiceConfig config, EchoCancellationMode mode, int warmUpMs, (float[] Samples, int Rate) phrase, CancellationToken cancellationToken)
     {
         var captured = new List<float>();
         var gate = new object();
-        using var audio = new DuplexAudio(mode, warmUpMs);
+        using var audio = new DuplexAudio(mode, warmUpMs, config.MicrophoneId, config.SpeakersId);
         audio.FrameCaptured += frame =>
         {
             lock (gate)

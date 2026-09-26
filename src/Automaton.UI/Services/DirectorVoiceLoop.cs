@@ -307,6 +307,7 @@ public sealed class DirectorVoiceLoop
             muted = _isMuted;
         }
 
+        ApplyChosenMicrophone(lease);
         lease.TextRecognized += OnTextRecognized;
         lease.SpeechEndedAfterSilence += OnSpeechEnded;
 
@@ -327,6 +328,46 @@ public sealed class DirectorVoiceLoop
 
         StatusChanged?.Invoke(muted ? "Microphone muted" : "Listening…");
         AutomatonDebug.Log("[DirectorVoiceLoop] StartHalfDuplex: Exit - listening");
+    }
+
+    /// <summary>
+    /// The half-duplex loop records through the Whisper service, whose devices are WaveIn ones
+    /// with ids of their own; the microphone chosen on the Director page (a Windows endpoint id)
+    /// is matched to one of them by name. Nothing chosen, or no match, leaves the service's own
+    /// device alone.
+    /// </summary>
+    private void ApplyChosenMicrophone(MicrophoneLease lease)
+    {
+        string? chosenId;
+        try
+        {
+            chosenId = _liveVoiceConfig?.Invoke()?.MicrophoneId;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[DirectorVoiceLoop] ApplyChosenMicrophone: could not read the settings - {ex.Message}");
+            return;
+        }
+
+        var name = AudioDevices.NameOf(chosenId);
+        if (name == null)
+        {
+            AutomatonDebug.Log("[DirectorVoiceLoop] ApplyChosenMicrophone: no microphone chosen (or it is gone); keeping the recogniser's own");
+            return;
+        }
+
+        // WaveIn names are cut to 31 characters, so either may contain the other.
+        var match = lease.AvailableDevices.FirstOrDefault(device =>
+            !string.IsNullOrWhiteSpace(device.Name) &&
+            (name.Contains(device.Name, StringComparison.OrdinalIgnoreCase) || device.Name.Contains(name, StringComparison.OrdinalIgnoreCase)));
+        if (match == null)
+        {
+            AutomatonDebug.LogWarning($"[DirectorVoiceLoop] ApplyChosenMicrophone: '{name}' is not among the recogniser's {lease.AvailableDevices.Count} device(s); keeping its own");
+            return;
+        }
+
+        lease.SelectedDeviceId = match.Id;
+        AutomatonDebug.Log($"[DirectorVoiceLoop] ApplyChosenMicrophone: '{name}' -> recogniser device '{match.Name}' ({match.Id})");
     }
 
     private async Task StartLiveAsync(LiveVoiceConfig config, CancellationToken token)

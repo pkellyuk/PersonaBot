@@ -225,7 +225,7 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         _turnModel = new SmartTurnDetector();
 
         var mode = _config.ResolveEchoCancellation();
-        _audio = new DuplexAudio(mode, _config.ResolveWarmUpMs(mode));
+        _audio = new DuplexAudio(mode, _config.ResolveWarmUpMs(mode), _config.MicrophoneId, _config.SpeakersId);
         _speech = new SpeechOutput(_audio, new KokoroTextToSpeech(KokoroTextToSpeech.ServerFor(_config.TtsPort), _config.TtsVoice, _config.TtsSpeed));
         _speech.FirstAudio += ms => AutomatonDebug.Log($"[LIVEVOICE] Session: reply audible {ms} ms after its first text");
         _audio.FrameCaptured += frame =>

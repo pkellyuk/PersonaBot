@@ -34,10 +34,17 @@ public sealed class DuplexAudio : IDisposable
     private WebRtcAudioProcessor? _webRtc;
     private bool _disposed;
 
-    public DuplexAudio(EchoCancellationMode mode, int warmUpMs)
+    private readonly string? _microphoneId;
+    private readonly string? _speakersId;
+
+    /// <param name="microphoneId">The capture endpoint to use; null or empty for the Windows default.</param>
+    /// <param name="speakersId">The render endpoint to use; null or empty for the Windows default.</param>
+    public DuplexAudio(EchoCancellationMode mode, int warmUpMs, string? microphoneId = null, string? speakersId = null)
     {
         _mode = mode;
         _warmUpMs = Math.Max(0, warmUpMs);
+        _microphoneId = microphoneId;
+        _speakersId = speakersId;
     }
 
     /// <summary>A 10 ms frame (160 samples) of the mic at 16 kHz, echo removed. Only valid during the call.</summary>
@@ -70,8 +77,8 @@ public sealed class DuplexAudio : IDisposable
         }
 
         _enumerator = new MMDeviceEnumerator();
-        var mic = _enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
-        var speakers = _enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console);
+        var mic = AudioDevices.Resolve(_enumerator, DataFlow.Capture, _microphoneId);
+        var speakers = AudioDevices.Resolve(_enumerator, DataFlow.Render, _speakersId);
         MicrophoneName = mic.FriendlyName;
         SpeakersName = speakers.FriendlyName;
 

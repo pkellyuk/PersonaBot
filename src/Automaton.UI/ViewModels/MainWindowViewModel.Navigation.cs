@@ -730,6 +730,7 @@ public partial class MainWindowViewModel
             viewModel.OpenWorkerSessionRequested += stateId => OpenWorkerConversationAsync(stateId).FireAndForget();
             viewModel.IsDirectorActive = IsDirectorActive;
             viewModel.DirectorStatusText = DirectorStatusText;
+            viewModel.InitialiseAudioDevices(_serviceProvider.GetService<Automaton.Core.Services.IConfigService>());
 
             DirectorViewModel = viewModel;
 

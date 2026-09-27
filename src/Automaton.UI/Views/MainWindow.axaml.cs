@@ -192,6 +192,10 @@ public partial class MainWindow : Window
         // Update the context menu items based on the selected item
         if (NavigationTree?.ContextMenu == null || _attachedViewModel == null)
         {
+            // Returning here leaves every item exactly as XAML declared it: nothing is
+            // hidden, nothing is filled in, and the menu looks normal while doing nothing.
+            AutomatonDebug.LogWarning(
+                $"MainWindow.OnContextMenuOpening: nothing to configure - contextMenu={(NavigationTree?.ContextMenu == null ? "null" : "present")}, viewModel={(_attachedViewModel == null ? "null" : "attached")}");
             return;
         }
 
@@ -315,19 +319,25 @@ public partial class MainWindow : Window
         }
 
         parent.IsVisible = isVisible;
-        if (!isVisible || _attachedViewModel == null)
+        if (!isVisible)
         {
+            return;
+        }
+
+        // Cleared before any decision below, so the XAML placeholder is never what is left
+        // on screen: every path from here replaces it, including the ones that failed.
+        // "Looking for devices" still showing means this method did not run at all.
+        parent.Items.Clear();
+
+        if (_attachedViewModel == null)
+        {
+            AutomatonDebug.LogWarning($"MainWindow.FillDeviceSubmenu: {menuItemName} has no view model attached");
+            parent.Items.Add(new MenuItem { Header = "Unavailable - no view model", IsEnabled = false });
             return;
         }
 
         var targets = _attachedViewModel.SendToTargets();
         AutomatonDebug.Log($"MainWindow.FillDeviceSubmenu: {menuItemName} offering {targets.Count} device(s)");
-
-        // Added to Items rather than handed over as ItemsSource. A MenuItem is an
-        // ItemsControl and setting both is an error; building the children directly is
-        // what a submenu made in code expects, and it leaves the parent's submenu arrow
-        // and keyboard navigation working.
-        parent.Items.Clear();
 
         if (targets.Count == 0)
         {

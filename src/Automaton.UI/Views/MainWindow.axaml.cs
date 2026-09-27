@@ -256,7 +256,7 @@ public partial class MainWindow : Window
                 viewScreenItem.CommandParameter = selectedItem;
             }
 
-            PopulateSendToMenu(selectedItem, isProjectNode);
+            PopulateSendToMenu(selectedItem, isProjectNode || isThreadNode);
 
             var killDeviceItem = NavigationTree.ContextMenu.Find<MenuItem>("KillDeviceMenuItem");
             if (killDeviceItem != null)
@@ -274,18 +274,23 @@ public partial class MainWindow : Window
     /// menu opens rather than bound once, because which machines are reachable changes
     /// while the app is running, and a stale list offers a machine that has gone.
     /// </summary>
-    private void PopulateSendToMenu(MenuItemModel selectedItem, bool isProjectNode)
+    /// <param name="canSend">
+    /// True for a project node and for a thread inside one. A thread carries its project,
+    /// so it knows the same folder, and wanting to push that project across with a chat
+    /// selected is as natural as doing it from the project itself.
+    /// </param>
+    private void PopulateSendToMenu(MenuItemModel selectedItem, bool canSend)
     {
         // "Send to" takes the whole project; "Send files to" opens a picker first. Same
         // device list under both, built the same way.
         FillDeviceSubmenu(
             "SendToMenuItem",
-            isProjectNode,
+            canSend,
             (viewModel, deviceId, deviceName) => viewModel.SendProjectToDeviceAsync(selectedItem, deviceId, deviceName));
 
         FillDeviceSubmenu(
             "SendFilesToMenuItem",
-            isProjectNode,
+            canSend,
             (viewModel, deviceId, deviceName) => viewModel.SendFilesToDeviceAsync(selectedItem, deviceId, deviceName));
     }
 
@@ -304,34 +309,52 @@ public partial class MainWindow : Window
         }
 
         var targets = _attachedViewModel.SendToTargets();
-        var items = new List<MenuItem>();
+        AutomatonDebug.Log($"MainWindow.FillDeviceSubmenu: {menuItemName} offering {targets.Count} device(s)");
+
+        // Added to Items rather than handed over as ItemsSource. A MenuItem is an
+        // ItemsControl and setting both is an error; building the children directly is
+        // what a submenu made in code expects, and it leaves the parent's submenu arrow
+        // and keyboard navigation working.
+        parent.Items.Clear();
 
         if (targets.Count == 0)
         {
-            items.Add(new MenuItem { Header = "No other devices connected", IsEnabled = false });
+            parent.Items.Add(new MenuItem { Header = "No other devices connected", IsEnabled = false });
+            return;
         }
-        else
+
+        foreach (var device in targets)
         {
-            foreach (var device in targets)
+            var deviceId = device.DeviceId;
+            var deviceName = string.IsNullOrWhiteSpace(device.DeviceName) ? deviceId : device.DeviceName;
+            var item = new MenuItem { Header = deviceName };
+
+            item.Click += async (_, _) =>
             {
-                var deviceId = device.DeviceId;
-                var deviceName = string.IsNullOrWhiteSpace(device.DeviceName) ? deviceId : device.DeviceName;
-                var item = new MenuItem { Header = deviceName };
+                AutomatonDebug.Log($"MainWindow.FillDeviceSubmenu: {menuItemName} clicked for {deviceName} ({deviceId})");
 
-                item.Click += async (_, _) =>
+                var viewModel = _attachedViewModel;
+                if (viewModel == null)
                 {
-                    var viewModel = _attachedViewModel;
-                    if (viewModel != null)
-                    {
-                        await send(viewModel, deviceId, deviceName);
-                    }
-                };
+                    AutomatonDebug.LogWarning("MainWindow.FillDeviceSubmenu: no view model attached, nothing sent");
+                    return;
+                }
 
-                items.Add(item);
-            }
+                try
+                {
+                    await send(viewModel, deviceId, deviceName);
+                }
+                catch (Exception ex)
+                {
+                    // A click handler that throws would otherwise fail silently and look
+                    // exactly like a menu that does nothing.
+                    AutomatonDebug.LogError($"MainWindow.FillDeviceSubmenu: send to {deviceName} failed - {ex.GetType().Name}: {ex.Message}");
+                    viewModel.StatusText = $"Could not send to {deviceName}: {ex.Message}";
+                }
+            };
+
+            parent.Items.Add(item);
         }
-
-        parent.ItemsSource = items;
     }
 
     private async void OnCopyConversationJsonClick(object? sender, RoutedEventArgs e)

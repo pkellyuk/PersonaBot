@@ -104,15 +104,7 @@ public partial class MainWindowViewModel
             return;
         }
 
-        StatusText = $"Offering {offer.Files.Count} file(s) of {label} to {deviceName}…";
-
-        var result = await _fileTransferHub.SendAsync(offer, deviceId);
-
-        StatusText = result.Succeeded
-            ? $"Sent {label} to {deviceName}: {result.FilesWritten} written, {result.FilesSkipped} already there."
-            : $"Could not send {label} to {deviceName}: {result.Error}";
-
-        AutomatonDebug.Log($"[MainWindowViewModel] SendProjectToDeviceAsync: Exit - {StatusText}");
+        await SendWithProgressAsync(offer, deviceId, deviceName, $"Sending {label}");
     }
 
     /// <summary>
@@ -164,16 +156,55 @@ public partial class MainWindowViewModel
             return;
         }
 
-        StatusText = $"Offering {offer.Files.Count} file(s) to {deviceName}…";
-
-        var result = await _fileTransferHub.SendAsync(offer, deviceId);
-
-        StatusText = result.Succeeded
-            ? $"Sent {offer.Label} to {deviceName}: {result.FilesWritten} written, {result.FilesSkipped} already there."
-            : $"Could not send to {deviceName}: {result.Error}";
-
-        AutomatonDebug.Log($"[MainWindowViewModel] SendFilesToDeviceAsync: Exit - {StatusText}");
+        await SendWithProgressAsync(offer, deviceId, deviceName, $"Sending {offer.Label}");
     }
+
+    /// <summary>
+    /// Runs a send in front of a progress window.
+    ///
+    /// A transfer is otherwise several seconds of silence followed by either files on
+    /// another machine or nothing at all, and the two look identical from here. The
+    /// window names the step it is on, so a refusal or a timeout reads as itself.
+    /// </summary>
+    private async Task SendWithProgressAsync(FileTransferOfferBody offer, string deviceId, string deviceName, string title)
+    {
+        var megabytes = offer.TotalBytes / 1024d / 1024d;
+        var progress = new FileTransferProgressViewModel(
+            offer.TransferId,
+            title,
+            $"to {deviceName} · {offer.Files.Count} file(s), {megabytes:0.#} MB");
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            Views.FileTransferProgressWindow.Show(MainWindowForDialogs(), progress));
+
+        void OnProgress(FileTransferProgress update) => progress.Apply(update);
+        _fileTransferHub!.SendProgress += OnProgress;
+
+        try
+        {
+            progress.Waiting($"Waiting for {deviceName} to accept…");
+            StatusText = $"Offering {offer.Files.Count} file(s) to {deviceName}…";
+
+            var result = await _fileTransferHub.SendAsync(offer, deviceId);
+
+            progress.Finish(result);
+            StatusText = result.Succeeded
+                ? $"Sent {offer.Label} to {deviceName}: {result.FilesWritten} written, {result.FilesSkipped} already there."
+                : $"Could not send to {deviceName}: {result.Error}";
+        }
+        finally
+        {
+            _fileTransferHub.SendProgress -= OnProgress;
+        }
+
+        AutomatonDebug.Log($"[MainWindowViewModel] SendWithProgressAsync: Exit - {StatusText}");
+    }
+
+    private static Avalonia.Controls.Window? MainWindowForDialogs() =>
+        Avalonia.Application.Current?.ApplicationLifetime
+            is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.MainWindow
+            : null;
 
     /// <summary>
     /// The receiving machine's prompt. Shares the permission dialog rather than adding a
@@ -186,6 +217,20 @@ public partial class MainWindowViewModel
         AutomatonDebug.Log($"[MainWindowViewModel] ConfirmIncomingFilesAsync: {offer.Files.Count} file(s) from {offer.SourceDeviceName} into {offer.Root}");
 
         var megabytes = offer.TotalBytes / 1024d / 1024d;
+
+        // The same decision the tool prompts make: the global override from Settings sits
+        // above the Perm button, and only desktop control is exempt from it. An incoming
+        // transfer is no more dangerous than the file writes FULL mode already allows
+        // without asking, so it is not a second exception.
+        var permissionOverride = CurrentPermissionOverride();
+        if (PermissionOverride.AllowsWithoutAsking(permissionOverride, _fullPermissionMode))
+        {
+            AutomatonDebug.Log(
+                $"[MainWindowViewModel] ConfirmIncomingFilesAsync: accepting {offer.TransferId} without asking - override={permissionOverride ?? "none"}, fullMode={_fullPermissionMode}");
+            ShowIncomingProgress(offer);
+            return true;
+        }
+
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
@@ -221,6 +266,46 @@ public partial class MainWindowViewModel
 
         var accepted = await completion.Task.ConfigureAwait(false);
         AutomatonDebug.Log($"[MainWindowViewModel] ConfirmIncomingFilesAsync: {(accepted ? "accepted" : "declined")} {offer.TransferId}");
+
+        if (accepted)
+        {
+            ShowIncomingProgress(offer);
+        }
+
         return accepted;
+    }
+
+    /// <summary>
+    /// The same window the sender gets, on the receiving machine. Worth having: the
+    /// receiver is the one that actually has to trust what arrived, and a list of the
+    /// files is the plainest statement of what that was.
+    /// </summary>
+    private void ShowIncomingProgress(FileTransferOfferBody offer)
+    {
+        var megabytes = offer.TotalBytes / 1024d / 1024d;
+        var progress = new FileTransferProgressViewModel(
+            offer.TransferId,
+            $"Receiving {offer.Label}",
+            $"from {offer.SourceDeviceName} · {offer.Files.Count} file(s), {megabytes:0.#} MB into {offer.Root}");
+
+        void OnProgress(FileTransferProgress update) => progress.Apply(update);
+
+        void OnCompleted(FileTransferResultBody result)
+        {
+            if (result.TransferId != offer.TransferId)
+            {
+                return;
+            }
+
+            progress.Finish(result);
+            _fileTransferHub!.ReceiveProgress -= OnProgress;
+            _fileTransferHub.TransferCompleted -= OnCompleted;
+        }
+
+        _fileTransferHub!.ReceiveProgress += OnProgress;
+        _fileTransferHub.TransferCompleted += OnCompleted;
+
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            Views.FileTransferProgressWindow.Show(MainWindowForDialogs(), progress));
     }
 }

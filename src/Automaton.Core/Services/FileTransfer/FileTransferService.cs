@@ -35,7 +35,17 @@ public sealed class FileTransferService
     /// </summary>
     private const int ConcurrentFiles = 4;
 
-    /// <summary>How long to wait for the other end to answer an offer, or to report a result.</summary>
+    /// <summary>
+    /// How long to wait for the other end to answer the offer.
+    ///
+    /// Short, because the common reason for silence is that the other machine is running
+    /// a build without this feature: its master has nothing listening for file messages
+    /// and drops them, so no answer is ever coming. Five minutes of that looks like a
+    /// hang; three quarters of a minute looks like the answer it is.
+    /// </summary>
+    private static readonly TimeSpan OfferTimeout = TimeSpan.FromSeconds(45);
+
+    /// <summary>How long to wait for the receiver to report what it wrote.</summary>
     private static readonly TimeSpan ReplyTimeout = TimeSpan.FromMinutes(5);
 
     /// <summary>Suffix for a file still arriving, so a half-written file is never mistaken for a whole one.</summary>
@@ -168,10 +178,12 @@ public sealed class FileTransferService
         {
             await _transport.SendAsync(FileTransferMessageTypes.Offer, offer, targetDeviceId, cancellationToken).ConfigureAwait(false);
 
-            var decision = await WaitFor(decisionWaiter.Task, cancellationToken).ConfigureAwait(false);
+            var decision = await WaitFor(decisionWaiter.Task, OfferTimeout, cancellationToken).ConfigureAwait(false);
             if (decision is null)
             {
-                return Failed(offer.TransferId, $"The other device did not answer within {ReplyTimeout.TotalMinutes:0} minutes.");
+                return Failed(
+                    offer.TransferId,
+                    $"{targetDeviceId} did not answer within {OfferTimeout.TotalSeconds:0} seconds. It is connected, so the likeliest reason is that it is running a build without file transfer.");
             }
 
             if (!decision.Accepted)
@@ -196,7 +208,7 @@ public sealed class FileTransferService
                 targetDeviceId,
                 cancellationToken).ConfigureAwait(false);
 
-            var result = await WaitFor(resultWaiter.Task, cancellationToken).ConfigureAwait(false)
+            var result = await WaitFor(resultWaiter.Task, ReplyTimeout, cancellationToken).ConfigureAwait(false)
                          ?? Failed(offer.TransferId, "The other device did not report a result.");
 
             AutomatonDebug.Log($"FileTransferService.SendAsync: Exit - transferId={offer.TransferId}, written={result.FilesWritten}, skipped={result.FilesSkipped}, error={result.Error ?? "(none)"}");
@@ -514,9 +526,9 @@ public sealed class FileTransferService
         }
     }
 
-    private async Task<T?> WaitFor<T>(Task<T> task, CancellationToken cancellationToken) where T : class
+    private static async Task<T?> WaitFor<T>(Task<T> task, TimeSpan timeout, CancellationToken cancellationToken) where T : class
     {
-        var finished = await Task.WhenAny(task, Task.Delay(ReplyTimeout, cancellationToken)).ConfigureAwait(false);
+        var finished = await Task.WhenAny(task, Task.Delay(timeout, cancellationToken)).ConfigureAwait(false);
         return ReferenceEquals(finished, task) ? await task.ConfigureAwait(false) : null;
     }
 

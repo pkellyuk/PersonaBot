@@ -1,0 +1,56 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Automaton.UI.Views.FileTransferProgressWindow"
+        Title="File transfer"
+        Width="560"
+        Height="420"
+        MinWidth="380"
+        MinHeight="260"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDialogBrush}">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="16">
+
+        <TextBlock Grid.Row="0"
+                   Text="{Binding Title}"
+                   FontSize="18"
+                   FontWeight="SemiBold"
+                   Foreground="{StaticResource TextPrimaryBrush}"/>
+
+        <TextBlock Grid.Row="1"
+                   Text="{Binding Subtitle}"
+                   Margin="0,2,0,12"
+                   TextWrapping="Wrap"
+                   Foreground="{StaticResource TextTertiaryBrush}"/>
+
+        <StackPanel Grid.Row="2" Spacing="6" Margin="0,0,0,12">
+            <ProgressBar Minimum="0" Maximum="1" Value="{Binding Fraction}" Height="6"/>
+            <TextBlock Text="{Binding State}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
+        </StackPanel>
+
+        <!-- The files themselves, appended as each one completes. -->
+        <Border Grid.Row="3"
+                BorderBrush="{StaticResource BgBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Background="{StaticResource BgPrimaryBrush}">
+            <ScrollViewer Padding="8">
+                <ItemsControl ItemsSource="{Binding Files}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}"
+                                       FontFamily="Consolas, monospace"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+
+        <Button Grid.Row="4"
+                Content="Close"
+                HorizontalAlignment="Right"
+                Margin="0,12,0,0"
+                Click="OnCloseClick"/>
+    </Grid>
+</Window>

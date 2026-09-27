@@ -553,6 +553,44 @@
                                            TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0"
                                            Foreground="{StaticResource WarningBrush}"/>
 
+                                <!-- Video, shown only for a family that can produce it -->
+                                <Border IsVisible="{Binding CanGenerateVideo}"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1" CornerRadius="4"
+                                        Padding="10" Margin="0,10,0,0">
+                                    <StackPanel Spacing="6">
+                                        <CheckBox IsChecked="{Binding GenerateVideo}"
+                                                  Content="Generate video instead of a still"/>
+                                        <Grid ColumnDefinitions="*,8,*,8,*">
+                                            <StackPanel Grid.Column="0" Spacing="4">
+                                                <TextBlock Text="Frames" FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                                <NumericUpDown Value="{Binding VideoFrames}" Minimum="1"
+                                                               Maximum="513" Increment="4" FormatString="0"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Spacing="4">
+                                                <TextBlock Text="FPS" FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                                <NumericUpDown Value="{Binding Fps}" Minimum="1" Maximum="60"
+                                                               Increment="1" FormatString="0"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="4" Spacing="4">
+                                                <TextBlock Text="Flow shift" FontSize="11"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                                <NumericUpDown Value="{Binding FlowShift}" Minimum="0"
+                                                               Maximum="20" Increment="0.5" FormatString="0.0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="Wan is trained for 81 frames at 16 fps - five seconds. Frames must be one more than a multiple of four, which is what the arrows step by."
+                                                   FontSize="11" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                        <TextBlock Text="Video is written as .avi and transcoded to .mp4 with ffmpeg where available."
+                                                   FontSize="11" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextDimBrush}"/>
+                                    </StackPanel>
+                                </Border>
+
                                 <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
                                     <StackPanel Grid.Column="0" Spacing="4">
                                         <TextBlock Text="Steps" FontSize="11"
@@ -627,41 +665,6 @@
                                     <Button Grid.Column="2" Content="Clear" Margin="6,0,0,0"
                                             Command="{Binding ClearInitImageCommand}"/>
                                 </Grid>
-
-                                <!-- Video, shown only for a family that can produce it -->
-                                <Border IsVisible="{Binding CanGenerateVideo}"
-                                        Background="{StaticResource BgTertiaryBrush}"
-                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                        BorderThickness="1" CornerRadius="4"
-                                        Padding="10" Margin="0,10,0,0">
-                                    <StackPanel Spacing="6">
-                                        <CheckBox IsChecked="{Binding GenerateVideo}"
-                                                  Content="Generate video instead of a still"/>
-                                        <Grid ColumnDefinitions="*,8,*,8,*">
-                                            <StackPanel Grid.Column="0" Spacing="4">
-                                                <TextBlock Text="Frames" FontSize="11"
-                                                           Foreground="{StaticResource TextDimBrush}"/>
-                                                <NumericUpDown Value="{Binding VideoFrames}" Minimum="1"
-                                                               Maximum="513" Increment="4" FormatString="0"/>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="2" Spacing="4">
-                                                <TextBlock Text="FPS" FontSize="11"
-                                                           Foreground="{StaticResource TextDimBrush}"/>
-                                                <NumericUpDown Value="{Binding Fps}" Minimum="1" Maximum="60"
-                                                               Increment="1" FormatString="0"/>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="4" Spacing="4">
-                                                <TextBlock Text="Flow shift" FontSize="11"
-                                                           Foreground="{StaticResource TextDimBrush}"/>
-                                                <NumericUpDown Value="{Binding FlowShift}" Minimum="0"
-                                                               Maximum="20" Increment="0.5" FormatString="0.0"/>
-                                            </StackPanel>
-                                        </Grid>
-                                        <TextBlock Text="Video is written as .avi and transcoded to .mp4 with ffmpeg where available."
-                                                   FontSize="11" TextWrapping="Wrap"
-                                                   Foreground="{StaticResource TextDimBrush}"/>
-                                    </StackPanel>
-                                </Border>
 
                                 <Expander Header="Memory and advanced" Margin="0,10,0,0">
                                     <StackPanel Spacing="6" Margin="0,6,0,0">

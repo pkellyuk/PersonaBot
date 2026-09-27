@@ -18,6 +18,9 @@ public partial class GeneratedImageViewModel : ObservableObject
     public const int ThumbnailWidth = 360;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPreview))]
+    [NotifyPropertyChangedFor(nameof(ShowVideoPlaceholder))]
+    [NotifyPropertyChangedFor(nameof(ShowVideoBadge))]
     private Bitmap? _thumbnail;
 
     [ObservableProperty]
@@ -40,7 +43,7 @@ public partial class GeneratedImageViewModel : ObservableObject
         Title = Image?.DisplayTitle ?? Path.GetFileNameWithoutExtension(filePath);
         Detail = BuildDetail(Image);
 
-        if (Exists && !IsVideo)
+        if (Exists)
         {
             _ = LoadThumbnailAsync();
         }
@@ -53,6 +56,15 @@ public partial class GeneratedImageViewModel : ObservableObject
     public LibraryImage? Image { get; }
 
     public bool IsVideo { get; }
+
+    /// <summary>There is something to show: a still, or a video's poster frame.</summary>
+    public bool HasPreview => Thumbnail != null;
+
+    /// <summary>A video with no poster - ffmpeg was missing, or it predates posters.</summary>
+    public bool ShowVideoPlaceholder => IsVideo && Thumbnail == null;
+
+    /// <summary>A video with a poster, which needs the play mark to read as a clip.</summary>
+    public bool ShowVideoBadge => IsVideo && Thumbnail != null;
 
     public string Title { get; }
 
@@ -118,20 +130,29 @@ public partial class GeneratedImageViewModel : ObservableObject
         }
     }
 
+    /// <summary>A video shows its poster frame; without one there is nothing to decode.</summary>
+    private string? PreviewPath => IsVideo ? ImageLibrary.FindPoster(FilePath) : FilePath;
+
     private async Task LoadThumbnailAsync()
     {
+        var path = PreviewPath;
+        if (path == null)
+        {
+            return;
+        }
+
         try
         {
             var bitmap = await Task.Run(() =>
             {
-                using var stream = File.OpenRead(FilePath);
+                using var stream = File.OpenRead(path);
                 return Bitmap.DecodeToWidth(stream, ThumbnailWidth, BitmapInterpolationMode.MediumQuality);
             }).ConfigureAwait(false);
             Dispatcher.UIThread.Post(() => Thumbnail = bitmap);
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogWarning($"GeneratedImageViewModel.LoadThumbnailAsync: {FilePath} could not be decoded - {ex.GetType().Name}: {ex.Message}");
+            AutomatonDebug.LogWarning($"GeneratedImageViewModel.LoadThumbnailAsync: {path} could not be decoded - {ex.GetType().Name}: {ex.Message}");
         }
     }
 

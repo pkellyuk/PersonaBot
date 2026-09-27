@@ -763,7 +763,7 @@ public sealed class GeneratedItem
     public string Prompt { get; }
     public bool IsVideo { get; }
 
-    /// <summary>Null for video, which has no still to show without decoding a frame.</summary>
+    /// <summary>Null for a video with no poster frame beside it.</summary>
     public Bitmap? Thumbnail
     {
         get
@@ -779,7 +779,7 @@ public sealed class GeneratedItem
         }
     }
 
-    /// <summary>The full-size image for the preview pane. Null for video.</summary>
+    /// <summary>The full-size image for the preview pane. A video's poster frame, or null.</summary>
     public Bitmap? FullImage
     {
         get
@@ -797,14 +797,17 @@ public sealed class GeneratedItem
 
     private Bitmap? Decode(Func<Stream, Bitmap> decode)
     {
-        if (IsVideo || !File.Exists(Path))
+        // A video has no pixels of its own to decode, but ffmpeg leaves its first frame
+        // beside it; that is what the grid and the preview show.
+        var source = IsVideo ? Automaton.Core.Images.ImageLibrary.FindPoster(Path) : Path;
+        if (source == null || !File.Exists(source))
         {
             return null;
         }
 
         try
         {
-            using var stream = File.OpenRead(Path);
+            using var stream = File.OpenRead(source);
             return decode(stream);
         }
         catch (Exception ex)

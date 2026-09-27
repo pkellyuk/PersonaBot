@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 using Automaton.Core.Services;
 
 namespace Automaton.Core.ModelStudio;
@@ -67,7 +67,7 @@ public sealed partial class DiffusionModelScanner
         var results = new List<DiffusionModelEntry>(models.Count);
         foreach (var model in models)
         {
-            results.Add(BuildEntry(model, components, highNoise));
+            results.Add(BuildEntry(rootDir, model, components, highNoise));
         }
 
         results = results
@@ -284,6 +284,7 @@ public sealed partial class DiffusionModelScanner
     }
 
     private DiffusionModelEntry BuildEntry(
+        string rootDir,
         DiffusionComponent model,
         List<DiffusionComponent> all,
         List<DiffusionComponent> highNoiseCandidates)
@@ -301,7 +302,12 @@ public sealed partial class DiffusionModelScanner
         var baseName = quantMatch.Success ? stem[..quantMatch.Index] : stem;
         var quant = quantMatch.Success ? quantMatch.Value.TrimStart('-', '_') : string.Empty;
 
-        var family = ClassifyFamily(model.Name, [dir]);
+        // The family is read from the model's path *relative to the model root*, never the
+        // absolute path. The absolute path carries the user's own folder names, so a root
+        // as ordinary as "D:\AI\Wan Models" would otherwise make every model in the tree -
+        // Flux included - classify as Wan, and offer video generation for models that
+        // cannot do it.
+        var family = ClassifyFamily(model.Name, GetRelativeSegments(rootDir, model.Path));
 
         // A checkpoint already contains its VAE and encoders. Resolving companions for it
         // would pass flags that override what is baked in, which is a way to make a model
@@ -450,6 +456,19 @@ public sealed partial class DiffusionModelScanner
             {
                 score += 5;
             }
+        }
+
+        // Wan conditions on umT5 and nothing else in a Wan tree is one. A umT5 encoder
+        // named the way its model card names it - "umt5-xxl-encoder-Q5_K_M.gguf" - carries
+        // no family token, so it scores the same as a Flux T5-v1.1 encoder sitting beside
+        // it and loses the alphabetical tie-break to "t5-v1_1-...". Wan then conditions on
+        // the wrong encoder and emits noise, with nothing in the failure pointing back at
+        // the file name. Same shape of trap as the Flux VAE below.
+        if (family == DiffusionFamily.Wan
+            && candidate.Role == DiffusionComponentRole.T5
+            && (name.Contains("umt5") || name.Contains("mt5")))
+        {
+            score += 8;
         }
 
         // The Flux VAE ships as a bare "ae.safetensors" with nothing to match on.

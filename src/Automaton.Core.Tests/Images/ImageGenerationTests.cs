@@ -196,6 +196,61 @@ public sealed class ImageGenerationTests : IDisposable
         Assert.Contains("Default model", set.Title);
     }
 
+    [Fact]
+    public void List_leaves_a_poster_frame_out_of_the_library()
+    {
+        Directory.CreateDirectory(_output);
+        var video = Path.Combine(_output, "clip.mp4");
+        File.WriteAllText(video, "video");
+        File.WriteAllText(ImageLibrary.PosterFor(video), "poster");
+
+        var items = new ImageLibrary(_output).List();
+
+        Assert.Equal([video], items.Select(item => item.FilePath));
+    }
+
+    [Fact]
+    public void Poster_sits_beside_its_own_container()
+    {
+        // Appended, not substituted: an .avi and an .mp4 of the same name each keep their own.
+        Assert.Equal(@"C:\out\clip.mp4.poster.png", ImageLibrary.PosterFor(@"C:\out\clip.mp4"));
+        Assert.NotEqual(ImageLibrary.PosterFor(@"C:\out\clip.avi"), ImageLibrary.PosterFor(@"C:\out\clip.mp4"));
+        Assert.True(ImageLibrary.IsPosterFile(ImageLibrary.PosterFor(@"C:\out\clip.mp4")));
+        Assert.False(ImageLibrary.IsPosterFile(@"C:\out\clip.png"));
+    }
+
+    [Fact]
+    public void FindPoster_returns_null_when_ffmpeg_made_none()
+    {
+        Directory.CreateDirectory(_output);
+        var video = Path.Combine(_output, "silent.mp4");
+        File.WriteAllText(video, "video");
+
+        Assert.Null(ImageLibrary.FindPoster(video));
+
+        File.WriteAllText(ImageLibrary.PosterFor(video), "poster");
+        Assert.Equal(ImageLibrary.PosterFor(video), ImageLibrary.FindPoster(video));
+    }
+
+    [Fact]
+    public void Delete_takes_the_poster_with_the_video()
+    {
+        Directory.CreateDirectory(_output);
+        var avi = Path.Combine(_output, "clip.avi");
+        var mp4 = Path.Combine(_output, "clip.mp4");
+        File.WriteAllText(avi, "video");
+        File.WriteAllText(mp4, "video");
+        File.WriteAllText(ImageLibrary.PosterFor(mp4), "poster");
+        File.WriteAllText(ImageLibrary.PosterFor(avi), "poster");
+
+        new ImageLibrary(_output).Delete(mp4);
+
+        Assert.False(File.Exists(mp4));
+        Assert.False(File.Exists(avi));
+        Assert.False(File.Exists(ImageLibrary.PosterFor(mp4)));
+        Assert.False(File.Exists(ImageLibrary.PosterFor(avi)));
+    }
+
     private sealed class FixedConfig(ImagesConfig images) : IConfigService
     {
         public AppConfig? Saved { get; private set; }

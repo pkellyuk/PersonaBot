@@ -16,6 +16,9 @@ public sealed class DiffusionResult
     /// <summary>An mp4 transcode of <see cref="OutputFiles"/>, when one was made.</summary>
     public string? PlayableVideoPath { get; init; }
 
+    /// <summary>The still pulled from the video's first frame, when ffmpeg was there to pull it.</summary>
+    public string? PosterFramePath { get; init; }
+
     public TimeSpan Duration { get; init; }
     public string CommandLine { get; init; } = string.Empty;
     public string Log { get; init; } = string.Empty;
@@ -241,18 +244,22 @@ public sealed partial class SdCliRunner : IDisposable
                 };
             }
 
-            string? playable = null;
-            if (transcodeVideo)
-            {
-                var video = files.FirstOrDefault(f =>
-                    SdCliCommandBuilder.VideoExtensions.Contains(
-                        Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
+            var video = files.FirstOrDefault(f =>
+                SdCliCommandBuilder.VideoExtensions.Contains(
+                    Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
 
-                if (video is not null)
-                {
-                    playable = await TryTranscodeAsync(video, ffmpegPath, cancellationToken);
-                }
+            string? playable = null;
+            if (transcodeVideo && video is not null)
+            {
+                playable = await TryTranscodeAsync(video, ffmpegPath, cancellationToken);
             }
+
+            // The poster goes with whichever file the library will list, so the chat can find
+            // it from the path alone.
+            var posterFor = playable ?? video;
+            var poster = posterFor is null
+                ? null
+                : await TryPosterFrameAsync(posterFor, ffmpegPath, cancellationToken);
 
             AutomatonDebug.LogInfo($"SdCliRunner.RunAsync: Exit - {files.Count} file(s) in {stopwatch.Elapsed}");
 
@@ -264,7 +271,8 @@ public sealed partial class SdCliRunner : IDisposable
                 CommandLine = commandLine,
                 Log = log.ToString(),
                 OutputFiles = files,
-                PlayableVideoPath = playable
+                PlayableVideoPath = playable,
+                PosterFramePath = poster
             };
         }
         catch (Exception ex)
@@ -403,6 +411,66 @@ public sealed partial class SdCliRunner : IDisposable
         {
             // Almost always "ffmpeg is not installed", which is a fine thing to be.
             AutomatonDebug.LogWarning($"SdCliRunner.TryTranscodeAsync: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Pulls the first frame out of a video as a PNG beside it.
+    ///
+    /// Without one a clip shows up in the chat as a grey rectangle, which says nothing
+    /// about what was generated - and a two-second clip is quicker to judge from a still
+    /// than from opening a player. The poster is a convenience like the transcode: a
+    /// missing ffmpeg costs the still, not the video.
+    /// </summary>
+    private static async Task<string?> TryPosterFrameAsync(
+        string videoPath,
+        string? ffmpegPath,
+        CancellationToken cancellationToken)
+    {
+        var ffmpeg = string.IsNullOrWhiteSpace(ffmpegPath) ? "ffmpeg" : ffmpegPath;
+        var target = Images.ImageLibrary.PosterFor(videoPath);
+
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = ffmpeg,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+
+            // -update 1 because a single-frame output to a plain .png name is otherwise
+            // treated as an image sequence, which ffmpeg warns about and some builds refuse.
+            foreach (var arg in (string[])
+                     ["-y", "-i", videoPath, "-frames:v", "1", "-update", "1", target])
+            {
+                startInfo.ArgumentList.Add(arg);
+            }
+
+            using var process = new Process { StartInfo = startInfo };
+            process.Start();
+            ChildProcessJob.Shared.TryAssign(process);
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromMinutes(1));
+
+            await process.WaitForExitAsync(timeout.Token);
+
+            if (process.ExitCode == 0 && File.Exists(target))
+            {
+                AutomatonDebug.LogInfo($"SdCliRunner.TryPosterFrameAsync: wrote '{target}'");
+                return target;
+            }
+
+            AutomatonDebug.LogWarning($"SdCliRunner.TryPosterFrameAsync: ffmpeg exited {process.ExitCode}");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"SdCliRunner.TryPosterFrameAsync: {ex.GetType().Name}: {ex.Message}");
             return null;
         }
     }

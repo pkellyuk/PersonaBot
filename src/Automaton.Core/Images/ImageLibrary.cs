@@ -80,6 +80,14 @@ public sealed class ImageLibrary
     public static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".webp"];
     public static readonly string[] VideoExtensions = [".mp4", ".webm", ".avi"];
 
+    /// <summary>
+    /// What a video's first frame is saved as, beside it: "clip.mp4.poster.png".
+    ///
+    /// Appended rather than substituted, like the .json sidecar, so the poster belongs to
+    /// exactly one video and an .avi and an .mp4 of the same name cannot collide.
+    /// </summary>
+    public const string PosterSuffix = ".poster.png";
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public ImageLibrary(string folder)
@@ -98,6 +106,19 @@ public sealed class ImageLibrary
 
     public static bool IsVideoFile(string path) => VideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Where <paramref name="videoPath"/>'s poster frame goes, whether or not one was made.</summary>
+    public static string PosterFor(string videoPath) => videoPath + PosterSuffix;
+
+    /// <summary>A poster is a sidecar, not a library item: it is never listed in its own right.</summary>
+    public static bool IsPosterFile(string path) => path.EndsWith(PosterSuffix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The poster frame for a video, or null when ffmpeg was not there to make one.</summary>
+    public static string? FindPoster(string videoPath)
+    {
+        var poster = PosterFor(videoPath);
+        return File.Exists(poster) ? poster : null;
+    }
+
     /// <summary>
     /// Everything in the library, newest first. A video's .avi is left out when an .mp4 of the same
     /// name sits beside it (the .mp4 is the one that plays).
@@ -111,7 +132,7 @@ public sealed class ImageLibrary
         }
 
         var files = Directory.EnumerateFiles(Folder)
-            .Where(path => IsImageFile(path) || IsVideoFile(path))
+            .Where(path => (IsImageFile(path) || IsVideoFile(path)) && !IsPosterFile(path))
             .ToList();
         var mp4Stems = files
             .Where(path => string.Equals(Path.GetExtension(path), ".mp4", StringComparison.OrdinalIgnoreCase))
@@ -211,8 +232,13 @@ public sealed class ImageLibrary
             throw new ArgumentException($"{path} is not in the image library ({Folder}).");
         }
 
+        var containers = IsVideoFile(full)
+            ? VideoExtensions.Select(extension => Path.ChangeExtension(full, extension)).ToList()
+            : [];
+
         foreach (var file in new[] { full, SidecarFor(full) }
-                     .Concat(IsVideoFile(full) ? VideoExtensions.Select(extension => Path.ChangeExtension(full, extension)) : []))
+                     .Concat(containers)
+                     .Concat(containers.Select(PosterFor)))
         {
             if (File.Exists(file))
             {

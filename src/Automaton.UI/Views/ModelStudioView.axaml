@@ -715,13 +715,17 @@
                                 <Grid>
                                     <Image Source="{Binding SelectedResult.FullImage}"
                                            Stretch="Uniform"/>
-                                    <!-- Video has no still to show, and Avalonia has no
-                                         player, so the file is offered to the OS instead. -->
-                                    <TextBlock Text="{Binding SelectedResult.FileName}"
-                                               IsVisible="{Binding SelectedResult.IsVideo, FallbackValue=False}"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               Foreground="{StaticResource TextDimBrush}"/>
+                                    <!-- A video shows its poster frame; Avalonia has no player,
+                                         so the file itself is still offered to the OS. The name
+                                         sits under the frame rather than over it. -->
+                                    <Border IsVisible="{Binding SelectedResult.IsVideo, FallbackValue=False}"
+                                            VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                                            Background="#99000000" Padding="6,3">
+                                        <TextBlock Text="{Binding SelectedResult.FileName}"
+                                                   HorizontalAlignment="Center"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="White"/>
+                                    </Border>
                                 </Grid>
                             </Border>
 

@@ -225,25 +225,25 @@ public partial class MainWindow : Window
         if (selectedItem != null)
         {
             // Thread node menu items
-            var renameItem = NavigationTree.ContextMenu.Find<MenuItem>("RenameMenuItem");
+            var renameItem = FindContextMenuItem("RenameMenuItem");
             if (renameItem != null)
             {
                 renameItem.IsVisible = isThreadNode || isRemoteThreadNode;
                 renameItem.CommandParameter = selectedItem;
             }
-            var cloneItem = NavigationTree.ContextMenu.Find<MenuItem>("CloneMenuItem");
+            var cloneItem = FindContextMenuItem("CloneMenuItem");
             if (cloneItem != null)
             {
                 cloneItem.IsVisible = isThreadNode;
                 cloneItem.CommandParameter = selectedItem;
             }
-            var openFolderItem = NavigationTree.ContextMenu.Find<MenuItem>("OpenFolderMenuItem");
+            var openFolderItem = FindContextMenuItem("OpenFolderMenuItem");
             if (openFolderItem != null)
             {
                 openFolderItem.IsVisible = isThreadNode && selectedItem.HasFolderContext;
                 openFolderItem.CommandParameter = selectedItem;
             }
-            var deleteItem = NavigationTree.ContextMenu.Find<MenuItem>("DeleteMenuItem");
+            var deleteItem = FindContextMenuItem("DeleteMenuItem");
             if (deleteItem != null)
             {
                 deleteItem.IsVisible = isThreadNode || isRemoteThreadNode;
@@ -251,7 +251,7 @@ public partial class MainWindow : Window
             }
 
             // Device node menu items
-            var viewScreenItem = NavigationTree.ContextMenu.Find<MenuItem>("ViewScreenMenuItem");
+            var viewScreenItem = FindContextMenuItem("ViewScreenMenuItem");
             if (viewScreenItem != null)
             {
                 // Unchanged except on the node type that had no menu before this.
@@ -271,7 +271,7 @@ public partial class MainWindow : Window
                 AutomatonDebug.LogError($"MainWindow.OnContextMenuOpening: building the send menus failed - {ex.GetType().Name}: {ex.Message}");
             }
 
-            var killDeviceItem = NavigationTree.ContextMenu.Find<MenuItem>("KillDeviceMenuItem");
+            var killDeviceItem = FindContextMenuItem("KillDeviceMenuItem");
             if (killDeviceItem != null)
             {
                 // Kill is only honest for a host we own the process id of. For a phone or
@@ -307,9 +307,29 @@ public partial class MainWindow : Window
             (viewModel, deviceId, deviceName) => viewModel.SendFilesToDeviceAsync(selectedItem, deviceId, deviceName));
     }
 
+    /// <summary>
+    /// A context-menu item by name.
+    ///
+    /// <c>Find</c> resolves through a name scope, and a ContextMenu declared inside a
+    /// TreeView does not reliably share the window's — which is why the send submenu kept
+    /// its placeholder: the item was never located, so it was never filled in and never
+    /// hidden either. Scanning the menu's own items depends on no name scope at all.
+    /// </summary>
+    private MenuItem? FindContextMenuItem(string name)
+    {
+        var menu = NavigationTree?.ContextMenu;
+        if (menu == null)
+        {
+            return null;
+        }
+
+        return menu.Find<MenuItem>(name)
+               ?? menu.Items.OfType<MenuItem>().FirstOrDefault(item => item.Name == name);
+    }
+
     private void FillDeviceSubmenu(string menuItemName, bool isVisible, Func<MainWindowViewModel, string, string, Task> send)
     {
-        var parent = NavigationTree?.ContextMenu?.Find<MenuItem>(menuItemName);
+        var parent = FindContextMenuItem(menuItemName);
         if (parent == null)
         {
             // Said out loud: a menu item that cannot be found is never populated and never

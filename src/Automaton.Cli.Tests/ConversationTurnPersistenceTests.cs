@@ -154,6 +154,51 @@ public sealed class ConversationTurnPersistenceTests
         Assert.Equal(4096, provider.LastMaxTokens);
     }
 
+    [Fact]
+    public async Task AModelLoopingInsideItsThinkingHasThinkingTakenAway()
+    {
+        // The reasoning channel is where these spirals live - "Let me go. Let me check the
+        // file and update. Brief." several hundred times - so when the nudges run out, the
+        // channel goes rather than the turn.
+        var provider = new AlwaysLoopsMidStream();
+        var processor = Build(provider);
+        var incomplete = new List<string>();
+        var hooks = new ConversationTurnProcessorHooks
+        {
+            MaxToolRoundTripsPerUserMessage = 10,
+            MaxRoundTripBudgetRefills = 0,
+            EnforceToolUseGrounding = false,
+            OnTurnIncomplete = incomplete.Add
+        };
+
+        // Answers once thinking is off, which is the whole point of taking it away.
+        provider.StopLoopingWhen = () => hooks.SuppressThinking;
+
+        await processor.ProcessAsync(new ToolContext(), hooks);
+
+        Assert.True(hooks.SuppressThinking);
+        Assert.Contains(incomplete, note => note.Contains("thinking switched off"));
+    }
+
+    [Fact]
+    public async Task AModelStillLoopingWithThinkingOffEndsTheTurn()
+    {
+        // Nothing left to take away, so it stops rather than spiralling for ever.
+        var provider = new AlwaysLoopsMidStream();
+        var processor = Build(provider);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => processor.ProcessAsync(
+            new ToolContext(),
+            new ConversationTurnProcessorHooks
+            {
+                MaxToolRoundTripsPerUserMessage = 10,
+                MaxRoundTripBudgetRefills = 0,
+                EnforceToolUseGrounding = false
+            }));
+
+        Assert.Contains("including with thinking off", error.Message);
+    }
+
     private static ConversationTurnProcessor Build(IAIProvider provider) =>
         new(provider, new NoTools(), new LlmConfig { Model = "test", MaxTokens = 4096 }, new AppConfig());
 
@@ -213,6 +258,38 @@ public sealed class ConversationTurnPersistenceTests
 
             Calls++;
             return Task.FromResult(new AIResponse { Text = "All done.", FinishReason = "stop" });
+        }
+    }
+
+    /// <summary>Aborts mid-stream as a loop every time, until told it may stop.</summary>
+    private sealed class AlwaysLoopsMidStream : IAIProvider
+    {
+        public Func<bool>? StopLoopingWhen;
+
+        public string Id => "fake";
+
+        public Task<AIResponse> GenerateResponseAsync(
+            List<Message> messages,
+            Dictionary<string, JsonSchema> tools,
+            string model,
+            double? temperature = null,
+            int? maxTokens = null,
+            CancellationToken cancellationToken = default,
+            Action<string>? textDeltaCallback = null,
+            RawStreamRecorder? rawStreamRecorder = null)
+        {
+            if (StopLoopingWhen?.Invoke() == true)
+            {
+                return Task.FromResult(new AIResponse { Text = "Done.", FinishReason = "stop" });
+            }
+
+            return Task.FromResult(new AIResponse
+            {
+                Text = "Let me go. Let me check the file and update. Brief.",
+                FinishReason = "length",
+                LoopAborted = true,
+                LoopAbortDiagnosis = "98% of 12-word phrases recur, one repeated 132 times"
+            });
         }
     }
 

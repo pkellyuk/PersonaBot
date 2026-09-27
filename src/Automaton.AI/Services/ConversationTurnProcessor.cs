@@ -181,6 +181,10 @@ public sealed class ConversationTurnProcessor
         _contextOverflowRecoveryCount = 0;
         _streamingLoopAbortCount = 0;
         _nullResponseRetryCount = 0;
+
+        // A fresh turn thinks again: the suppression is a recovery within one turn, not a
+        // setting the user chose.
+        hooks.SuppressThinking = false;
         _effectiveMaxOutputTokens = hooks.MaxOutputTokens ?? _llmConfig.MaxTokens;
 
         // The round-trip budget is a runaway guard, not a measure of how long a job is
@@ -312,7 +316,34 @@ public sealed class ConversationTurnProcessor
 
                 if (_streamingLoopAbortCount >= MaxStreamingLoopAborts)
                 {
-                    var error = $"The model looped mid-response {_streamingLoopAbortCount + 1} times and was stopped each time. Last detection: {response.LoopAbortDiagnosis}.";
+                    // Out of nudges. The spiral lives entirely in the reasoning channel -
+                    // "Let me go. Let me check the file and update. Brief." several hundred
+                    // times - so rather than fail the turn, take the channel away and ask
+                    // again. A model that cannot think its way out of a loop usually answers
+                    // the question fine when it is not thinking.
+                    if (!hooks.SuppressThinking)
+                    {
+                        hooks.SuppressThinking = true;
+                        _streamingLoopAbortCount++;
+
+                        AutomatonDebug.LogWarning(
+                            $"ConversationTurnProcessor.ProcessAsync: looped mid-response {_streamingLoopAbortCount} times; retrying with thinking off. Last detection: {response.LoopAbortDiagnosis}");
+                        hooks.OnTurnIncomplete?.Invoke(
+                            "The model kept repeating itself while thinking, so the rest of this turn runs with thinking switched off.");
+
+                        context.Messages.Add(new Message
+                        {
+                            Id = Guid.NewGuid().ToString(),
+                            Role = "user",
+                            Content = "[SYSTEM] Thinking has been switched off for this turn because it was repeating itself. " +
+                                      "Answer directly, or make the tool call, without reasoning it through first."
+                        });
+
+                        continue;
+                    }
+
+                    // Already thinking-free and still looping: nothing left to take away.
+                    var error = $"The model looped mid-response {_streamingLoopAbortCount + 1} times and was stopped each time, including with thinking off. Last detection: {response.LoopAbortDiagnosis}.";
                     AutomatonDebug.LogError($"ConversationTurnProcessor.ProcessAsync: {error}");
                     hooks.OnAssistantResponseRejected?.Invoke(response, error);
                     throw new InvalidOperationException(error);
@@ -1350,6 +1381,17 @@ public sealed class ConversationTurnProcessorHooks
     /// Null uses the global <c>Llm.MaxTokens</c>.
     /// </summary>
     public int? MaxOutputTokens { get; set; }
+
+    /// <summary>
+    /// Set by the processor, read by the host: make the remaining requests of this turn with
+    /// thinking switched off.
+    ///
+    /// It is raised when a model has looped inside its reasoning channel until the nudges ran
+    /// out, which is the one failure that taking the channel away reliably fixes. A host that
+    /// cannot vary the setting may ignore it; the turn then fails as it did before, rather
+    /// than looping indefinitely. Reset at the start of every turn.
+    /// </summary>
+    public bool SuppressThinking { get; set; }
     public bool EnforceToolUseGrounding { get; set; } = true;
     public Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? FilterToolSchemas { get; set; }
     public Func<List<Message>, Dictionary<string, JsonSchema>, Action<string>?, CancellationToken, Task<AIResponse?>>? GenerateResponseAsync { get; set; }

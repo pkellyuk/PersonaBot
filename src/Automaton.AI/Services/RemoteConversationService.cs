@@ -232,10 +232,16 @@ public sealed class RemoteConversationService : IRemoteConversationService
 
         Exception? processingException = null;
 
+        // Built only if the turn ever needs it; see SuppressThinking.
+        AI.Interfaces.IAIProvider? thinkingFreeProvider = null;
+
         // Hoisted out of the ProcessAsync call so the post-role continuation turn
         // further down can reuse exactly the same streaming and permission plumbing
         // as the main turn instead of duplicating it.
-        var turnHooks = new ConversationTurnProcessorHooks
+        // Declared before it is built so the generate hook below can read the flags the
+        // processor sets on it during the turn.
+        ConversationTurnProcessorHooks turnHooks = null!;
+        turnHooks = new ConversationTurnProcessorHooks
                 {
                     MaxToolRoundTripsPerUserMessage = _maxToolRoundTripsPerUserMessage,
                     MaxRoundTripBudgetRefills = _maxRoundTripBudgetRefills,
@@ -375,7 +381,17 @@ public sealed class RemoteConversationService : IRemoteConversationService
                             };
                         }
 
-                        var response = await modelSelection.Provider.GenerateResponseAsync(
+                        // The processor raises SuppressThinking once a model has looped inside
+                        // its reasoning channel until the nudges ran out. Take the channel
+                        // away for the rest of the turn by asking the same model again with
+                        // thinking off, built once and reused.
+                        var provider = turnHooks.SuppressThinking
+                            ? thinkingFreeProvider ??= _providerFactory.CreateProvider(
+                                modelSelection.ProviderKey,
+                                ReasoningEffortSettings.ApplyTo(modelSelection.EffectiveConfig, ReasoningEffortSettings.None))
+                            : modelSelection.Provider;
+
+                        var response = await provider.GenerateResponseAsync(
                             messages,
                             toolSchemas,
                             modelSelection.ModelId,
@@ -1104,7 +1120,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
             _providerFactory.CreateProvider(resolution.ProviderKey, effectiveConfig),
             BuildCompressionSettings(effectiveConfig),
             resolution,
-            effectiveConfig.MaxOutputTokens);
+            effectiveConfig.MaxOutputTokens,
+            effectiveConfig);
     }
 
     private static void NormalizeConversationMessages(List<Message> messages)
@@ -1248,5 +1265,6 @@ public sealed class RemoteConversationService : IRemoteConversationService
         AI.Interfaces.IAIProvider Provider,
         ConversationCompressionSettings CompressionSettings,
         ConversationModelResolution Resolution,
-        int? MaxOutputTokens);
+        int? MaxOutputTokens,
+        ProviderConfig EffectiveConfig);
 }

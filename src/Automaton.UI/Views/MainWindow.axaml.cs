@@ -256,7 +256,16 @@ public partial class MainWindow : Window
                 viewScreenItem.CommandParameter = selectedItem;
             }
 
-            PopulateSendToMenu(selectedItem, isProjectNode || isThreadNode);
+            try
+            {
+                PopulateSendToMenu(selectedItem, isProjectNode || isThreadNode);
+            }
+            catch (Exception ex)
+            {
+                // Thrown out of a menu-opening handler this would be swallowed by the
+                // framework, leaving two menu items that look fine and do nothing.
+                AutomatonDebug.LogError($"MainWindow.OnContextMenuOpening: building the send menus failed - {ex.GetType().Name}: {ex.Message}");
+            }
 
             var killDeviceItem = NavigationTree.ContextMenu.Find<MenuItem>("KillDeviceMenuItem");
             if (killDeviceItem != null)

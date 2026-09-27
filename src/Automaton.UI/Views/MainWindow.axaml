@@ -168,12 +168,17 @@
                                         <MenuItem.Icon>
                                             <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"/>
                                         </MenuItem.Icon>
+                                        <!-- A placeholder so this is built as a submenu parent. A MenuItem with no
+                                             children is realised as a leaf, and children added later do not give it
+                                             the popup it never had. Replaced when the menu opens. -->
+                                        <MenuItem Header="Looking for devices..." IsEnabled="False"/>
                                     </MenuItem>
                                     <MenuItem Header="Send files to"
                                               x:Name="SendFilesToMenuItem">
                                         <MenuItem.Icon>
                                             <PathIcon Data="{x:Static shared:UiIcons.OpenFolder}"/>
                                         </MenuItem.Icon>
+                                        <MenuItem Header="Looking for devices..." IsEnabled="False"/>
                                     </MenuItem>
                                     <Separator x:Name="DeviceContextMenuSeparator"/>
                                     <MenuItem Header="View Screen"

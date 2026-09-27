@@ -299,6 +299,9 @@ public partial class MainWindow : Window
         var parent = NavigationTree?.ContextMenu?.Find<MenuItem>(menuItemName);
         if (parent == null)
         {
+            // Said out loud: a menu item that cannot be found is never populated and never
+            // hidden either, so it sits there looking enabled and does nothing at all.
+            AutomatonDebug.LogWarning($"MainWindow.FillDeviceSubmenu: {menuItemName} not found in the context menu");
             return;
         }
 

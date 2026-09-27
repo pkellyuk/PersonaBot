@@ -276,14 +276,29 @@ public partial class MainWindow : Window
     /// </summary>
     private void PopulateSendToMenu(MenuItemModel selectedItem, bool isProjectNode)
     {
-        var sendToItem = NavigationTree?.ContextMenu?.Find<MenuItem>("SendToMenuItem");
-        if (sendToItem == null)
+        // "Send to" takes the whole project; "Send files to" opens a picker first. Same
+        // device list under both, built the same way.
+        FillDeviceSubmenu(
+            "SendToMenuItem",
+            isProjectNode,
+            (viewModel, deviceId, deviceName) => viewModel.SendProjectToDeviceAsync(selectedItem, deviceId, deviceName));
+
+        FillDeviceSubmenu(
+            "SendFilesToMenuItem",
+            isProjectNode,
+            (viewModel, deviceId, deviceName) => viewModel.SendFilesToDeviceAsync(selectedItem, deviceId, deviceName));
+    }
+
+    private void FillDeviceSubmenu(string menuItemName, bool isVisible, Func<MainWindowViewModel, string, string, Task> send)
+    {
+        var parent = NavigationTree?.ContextMenu?.Find<MenuItem>(menuItemName);
+        if (parent == null)
         {
             return;
         }
 
-        sendToItem.IsVisible = isProjectNode;
-        if (!isProjectNode || _attachedViewModel == null)
+        parent.IsVisible = isVisible;
+        if (!isVisible || _attachedViewModel == null)
         {
             return;
         }
@@ -308,7 +323,7 @@ public partial class MainWindow : Window
                     var viewModel = _attachedViewModel;
                     if (viewModel != null)
                     {
-                        await viewModel.SendProjectToDeviceAsync(selectedItem, deviceId, deviceName);
+                        await send(viewModel, deviceId, deviceName);
                     }
                 };
 
@@ -316,7 +331,7 @@ public partial class MainWindow : Window
             }
         }
 
-        sendToItem.ItemsSource = items;
+        parent.ItemsSource = items;
     }
 
     private async void OnCopyConversationJsonClick(object? sender, RoutedEventArgs e)

@@ -149,6 +149,46 @@ public sealed class FileTransferTests : IDisposable
     }
 
     [Fact]
+    public async Task PickedFilesKeepTheirStructureRatherThanBeingFlattened()
+    {
+        // The manifest is rooted at the common directory of what was picked, so two files
+        // from different folders of one project arrive in those same folders.
+        Write("src/main.lua", "code");
+        Write("assets/map.json", "data");
+        Write("untouched.txt", "not picked");
+
+        var picked = new[]
+        {
+            Path.Combine(_sourceRoot, "src", "main.lua"),
+            Path.Combine(_sourceRoot, "assets", "map.json")
+        };
+
+        var offer = FileTransferService.BuildOfferForFiles(picked, "RELAY");
+
+        Assert.Equal(_sourceRoot, offer.Root);
+        Assert.Equal(new[] { "assets/map.json", "src/main.lua" }, offer.Files.Select(file => file.Path).OrderBy(path => path));
+        Assert.Equal("2 files", offer.Label);
+
+        var result = await _sender.SendAsync(offer, "receiver-device");
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal("code", File.ReadAllText(Path.Combine(_targetRoot, "src", "main.lua")));
+        Assert.Equal("data", File.ReadAllText(Path.Combine(_targetRoot, "assets", "map.json")));
+        Assert.False(File.Exists(Path.Combine(_targetRoot, "untouched.txt")));
+    }
+
+    [Fact]
+    public void OneFileIsNamedAfterItself()
+    {
+        Write("notes.md", "x");
+
+        var offer = FileTransferService.BuildOfferForFiles(new[] { Path.Combine(_sourceRoot, "notes.md") }, "RELAY");
+
+        Assert.Equal("notes.md", offer.Label);
+        Assert.Equal("notes.md", Assert.Single(offer.Files).Path);
+    }
+
+    [Fact]
     public void BuildOutputAndVersionControlAreLeftBehind()
     {
         Write("src/main.lua", "code");

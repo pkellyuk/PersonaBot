@@ -116,6 +116,66 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Sends a hand-picked set of files rather than a whole project.
+    ///
+    /// The picker starts in the project's folder and takes as many files as you like. The
+    /// manifest is rooted at their common directory, so picking two files from different
+    /// folders of the same project keeps that structure on the other machine rather than
+    /// flattening them together.
+    /// </summary>
+    public async Task SendFilesToDeviceAsync(MenuItemModel? node, string deviceId, string deviceName)
+    {
+        var startAt = node?.FolderPath;
+        AutomatonDebug.Log($"[MainWindowViewModel] SendFilesToDeviceAsync: Entry - startAt={startAt}, target={deviceName}");
+
+        var picked = await Services.StoragePickers.PickFilesAsync($"Send files to {deviceName}", startAt);
+        if (picked.Count == 0)
+        {
+            AutomatonDebug.Log("[MainWindowViewModel] SendFilesToDeviceAsync: Exit - nothing chosen");
+            return;
+        }
+
+        // A common root is what the mirrored paths hang off; files from two drives have
+        // none, and the manifest would be meaningless.
+        var roots = picked
+            .Select(file => System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(file)) ?? string.Empty)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (roots.Count > 1)
+        {
+            StatusText = "Those files are on different drives — send them in separate batches.";
+            return;
+        }
+
+        AttachFileTransfer();
+        if (_fileTransferHub is null)
+        {
+            StatusText = "This device cannot send files.";
+            return;
+        }
+
+        var localName = _serviceProvider?.GetService<DeviceIdentityService>()?.LoadOrCreate().DeviceName ?? "this device";
+        var offer = FileTransferService.BuildOfferForFiles(picked, localName);
+
+        if (offer.Files.Count == 0)
+        {
+            StatusText = "None of those files could be read.";
+            return;
+        }
+
+        StatusText = $"Offering {offer.Files.Count} file(s) to {deviceName}…";
+
+        var result = await _fileTransferHub.SendAsync(offer, deviceId);
+
+        StatusText = result.Succeeded
+            ? $"Sent {offer.Label} to {deviceName}: {result.FilesWritten} written, {result.FilesSkipped} already there."
+            : $"Could not send to {deviceName}: {result.Error}";
+
+        AutomatonDebug.Log($"[MainWindowViewModel] SendFilesToDeviceAsync: Exit - {StatusText}");
+    }
+
+    /// <summary>
     /// The receiving machine's prompt. Shares the permission dialog rather than adding a
     /// second modal: the question has the same shape — another device wants to do
     /// something here, say yes or no — and the same countdown so an unattended machine is

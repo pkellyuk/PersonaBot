@@ -169,6 +169,12 @@
                                             <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"/>
                                         </MenuItem.Icon>
                                     </MenuItem>
+                                    <MenuItem Header="Send files to"
+                                              x:Name="SendFilesToMenuItem">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.OpenFolder}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
                                     <Separator x:Name="DeviceContextMenuSeparator"/>
                                     <MenuItem Header="View Screen"
                                               x:Name="ViewScreenMenuItem"

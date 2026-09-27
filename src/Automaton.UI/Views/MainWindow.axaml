@@ -162,6 +162,13 @@
                                             <PathIcon Data="{x:Static shared:UiIcons.Delete}"/>
                                         </MenuItem.Icon>
                                     </MenuItem>
+                                    <!-- Sub-items are the connected devices, filled in when the menu opens. -->
+                                    <MenuItem Header="Send to"
+                                              x:Name="SendToMenuItem">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
                                     <Separator x:Name="DeviceContextMenuSeparator"/>
                                     <MenuItem Header="View Screen"
                                               x:Name="ViewScreenMenuItem"

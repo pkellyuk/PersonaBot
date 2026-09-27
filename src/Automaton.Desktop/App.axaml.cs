@@ -14,6 +14,7 @@ using Automaton.AI.Interfaces;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.FileTransfer;
 using Automaton.Core.Services.Search;
 using Automaton.Core.Services.WebUi;
 using Automaton.Tools.DependencyInjection;
@@ -536,6 +537,19 @@ public partial class App : Application
         services.AddSingleton<CertificateService>();
         services.AddSingleton<IMasterCertificateService, DesktopMasterCertificateService>();
         services.AddSingleton<MasterServerService>();
+        // Sending a project to another machine. Both transports are built because a
+        // device is master or slave depending on how it is configured, and an arriving
+        // transfer must be handled on whichever socket it came down; the hub picks
+        // between them when this device is the one sending.
+        services.AddSingleton<FileTransferHub>(provider => new FileTransferHub(
+            new MasterFileTransferTransport(
+                provider.GetRequiredService<MasterServerService>(),
+                provider.GetRequiredService<DeviceIdentityService>()),
+            new SlaveFileTransferTransport(
+                provider.GetRequiredService<SlaveConnectionService>(),
+                provider.GetRequiredService<DeviceIdentityService>()),
+            () => provider.GetRequiredService<ConnectionConfigService>().LoadOrCreate().Mode));
+
         services.AddSingleton<WebUiSessionService>(_ => new WebUiSessionService(ConfigDatabase.Instance));
         services.AddSingleton<ScreenViewCoordinator>();
         services.AddSingleton<IScreenViewCoordinator>(sp => sp.GetRequiredService<ScreenViewCoordinator>());

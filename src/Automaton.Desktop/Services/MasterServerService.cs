@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.FileTransfer;
 using Automaton.Core.Services.WebUi;
 using Automaton.Desktop.Services.WebUi;
 using Automaton.UI.Surfaces;
@@ -43,6 +44,9 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
     /// sender is told so rather than being left waiting.
     /// </summary>
     public event Action<ConnectionEnvelope, byte[]?>? DirectorMessageReceived;
+
+    /// <summary>A file-transfer message addressed to this device rather than relayed on.</summary>
+    public event Action<ConnectionEnvelope, byte[]?>? FileTransferMessageReceived;
 
     /// <summary>
     /// Asked, each time the topology is described, whether this device can actually
@@ -330,6 +334,15 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                         continue;
                     }
 
+                    // File chunks are binary for the same reason audio is, and are either
+                    // for us or for another device. Without this they fall through to the
+                    // screen-frame handler below and are silently discarded.
+                    if (FileTransferMessageTypes.IsFileTransferMessage(result.Envelope?.Type))
+                    {
+                        await RouteFileTransferAsync(result.Envelope!, result.BinaryData, cancellationToken);
+                        continue;
+                    }
+
                     await HandleScreenViewFrameBinaryAsync(result.BinaryData!, result.SourceDeviceId, cancellationToken);
                     continue;
                 }
@@ -388,6 +401,10 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                 else if (DirectorProtocol.IsDirectorMessage(envelope.Type))
                 {
                     await RouteDirectorEnvelopeAsync(envelope, cancellationToken);
+                }
+                else if (FileTransferMessageTypes.IsFileTransferMessage(envelope.Type))
+                {
+                    await RouteFileTransferAsync(envelope, null, cancellationToken);
                 }
                 else if (envelope.Type == ConnectionMessageTypes.ScreenViewRequest)
                 {
@@ -592,6 +609,55 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
 
         await SendAsync(target, System.Text.Json.JsonSerializer.Serialize(envelope), cancellationToken);
         AutomatonDebug.Log("MasterServerService.RouteDirectorEnvelopeAsync: Exiting - forwarded");
+    }
+
+    /// <summary>
+    /// A file transfer, to this device or through it. One method for both text and binary
+    /// because the routing decision is identical and the payload is simply carried along.
+    ///
+    /// Unlike a Director message, an undeliverable one is not answered with an
+    /// "unavailable" reply: the sender is already waiting on its own timeout, and a device
+    /// that is not listening for files must not look like one that refused them.
+    /// </summary>
+    private async Task RouteFileTransferAsync(ConnectionEnvelope envelope, byte[]? payload, CancellationToken cancellationToken)
+    {
+        if (envelope == null)
+        {
+            AutomatonDebug.LogError("MasterServerService.RouteFileTransferAsync: envelope is null");
+            return;
+        }
+
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId) ||
+            string.Equals(envelope.TargetDeviceId, masterIdentity.DeviceId, StringComparison.Ordinal))
+        {
+            var handler = FileTransferMessageReceived;
+            if (handler == null)
+            {
+                AutomatonDebug.LogWarning($"MasterServerService.RouteFileTransferAsync: nothing on this device receives files, dropping {envelope.Type}");
+                return;
+            }
+
+            handler.Invoke(envelope, payload);
+            return;
+        }
+
+        if (!_connections.TryGetValue(envelope.TargetDeviceId, out var target))
+        {
+            AutomatonDebug.LogWarning($"MasterServerService.RouteFileTransferAsync: target {envelope.TargetDeviceId} is not connected");
+            return;
+        }
+
+        var json = System.Text.Json.JsonSerializer.Serialize(envelope);
+
+        if (payload is { Length: > 0 })
+        {
+            await SendBinaryAsync(target, ConnectionBinaryFrame.Combine(json, payload), cancellationToken);
+        }
+        else
+        {
+            await SendAsync(target, json, cancellationToken);
+        }
     }
 
     private async Task RouteDirectorBinaryAsync(ConnectionEnvelope envelope, byte[] payload, CancellationToken cancellationToken)

@@ -208,8 +208,11 @@ public partial class MainWindow : Window
         var isDeviceNode = selectedItem?.ViewType == "DeviceDetails" && selectedItem?.Device != null;
         var isRemoteThreadNode = selectedItem?.ViewType == "RemoteConversation" && !string.IsNullOrEmpty(selectedItem?.RemoteThreadId);
 
-        // Cancel the context menu if not a thread or device node
-        if (!isThreadNode && !isDeviceNode && !isRemoteThreadNode)
+        // A project node had no menu at all until "Send to" gave it one.
+        var isProjectNode = selectedItem?.ViewType == "Projects" && selectedItem?.Project != null;
+
+        // Cancel the context menu if not a thread, project or device node
+        if (!isThreadNode && !isDeviceNode && !isRemoteThreadNode && !isProjectNode)
         {
             e.Cancel = true;
             return;
@@ -247,10 +250,13 @@ public partial class MainWindow : Window
             var viewScreenItem = NavigationTree.ContextMenu.Find<MenuItem>("ViewScreenMenuItem");
             if (viewScreenItem != null)
             {
-                viewScreenItem.IsVisible = true;
+                // Unchanged except on the node type that had no menu before this.
+                viewScreenItem.IsVisible = !isProjectNode;
                 viewScreenItem.IsEnabled = true;
                 viewScreenItem.CommandParameter = selectedItem;
             }
+
+            PopulateSendToMenu(selectedItem, isProjectNode);
 
             var killDeviceItem = NavigationTree.ContextMenu.Find<MenuItem>("KillDeviceMenuItem");
             if (killDeviceItem != null)
@@ -261,6 +267,56 @@ public partial class MainWindow : Window
                 killDeviceItem.CommandParameter = selectedItem;
             }
         }
+    }
+
+    /// <summary>
+    /// Fills "Send to" with the devices this project could go to. Rebuilt each time the
+    /// menu opens rather than bound once, because which machines are reachable changes
+    /// while the app is running, and a stale list offers a machine that has gone.
+    /// </summary>
+    private void PopulateSendToMenu(MenuItemModel selectedItem, bool isProjectNode)
+    {
+        var sendToItem = NavigationTree?.ContextMenu?.Find<MenuItem>("SendToMenuItem");
+        if (sendToItem == null)
+        {
+            return;
+        }
+
+        sendToItem.IsVisible = isProjectNode;
+        if (!isProjectNode || _attachedViewModel == null)
+        {
+            return;
+        }
+
+        var targets = _attachedViewModel.SendToTargets();
+        var items = new List<MenuItem>();
+
+        if (targets.Count == 0)
+        {
+            items.Add(new MenuItem { Header = "No other devices connected", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var device in targets)
+            {
+                var deviceId = device.DeviceId;
+                var deviceName = string.IsNullOrWhiteSpace(device.DeviceName) ? deviceId : device.DeviceName;
+                var item = new MenuItem { Header = deviceName };
+
+                item.Click += async (_, _) =>
+                {
+                    var viewModel = _attachedViewModel;
+                    if (viewModel != null)
+                    {
+                        await viewModel.SendProjectToDeviceAsync(selectedItem, deviceId, deviceName);
+                    }
+                };
+
+                items.Add(item);
+            }
+        }
+
+        sendToItem.ItemsSource = items;
     }
 
     private async void OnCopyConversationJsonClick(object? sender, RoutedEventArgs e)

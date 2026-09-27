@@ -898,6 +898,10 @@ public partial class MainWindowViewModel : ViewModelBase
             var remoteSessionService = serviceProvider.GetRequiredService<RemoteSessionService>();
             _localDeviceId = serviceProvider.GetRequiredService<DeviceIdentityService>().LoadOrCreate().DeviceId;
             _deviceTopologyService.TopologyChanged += OnTopologyChanged;
+
+            // Ready to receive before anything is ever sent from here: a machine that has
+            // not itself sent a project must still accept one.
+            AttachFileTransfer();
             remoteSessionService.ProviderShareReceived += OnProviderShareReceived;
 
             // Request/Response event handlers for new protocol

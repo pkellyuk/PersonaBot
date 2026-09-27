@@ -196,6 +196,52 @@ public sealed class ImageGenerationTests : IDisposable
         Assert.Contains("Default model", set.Title);
     }
 
+    /// <summary>A service whose model root also holds a Wan bundle, for the video settings.</summary>
+    private ImageGenerationService WanService()
+    {
+        Write("diffusion_models/wan2.1-t2v-1.3b-Q8_0.gguf", 1_500_000_000);
+        Write("vae/wan_2.1_vae.safetensors", 250_000_000);
+        Write("text_encoders/umt5-xxl-encoder-Q5_K_M.gguf", 4_000_000_000);
+        return Service();
+    }
+
+    [Fact]
+    public void Video_frames_are_rounded_to_what_Wan_accepts()
+    {
+        // 4n+1, because the VAE compresses time by four.
+        Assert.Equal(81, ImageGenerationService.VideoFrameCount(81));
+        Assert.Equal(81, ImageGenerationService.VideoFrameCount(84));
+        Assert.Equal(33, ImageGenerationService.VideoFrameCount(35));
+        Assert.Equal(1, ImageGenerationService.VideoFrameCount(1));
+        Assert.Equal(1, ImageGenerationService.VideoFrameCount(0));
+        Assert.Equal(513, ImageGenerationService.VideoFrameCount(100_000));
+    }
+
+    [Fact]
+    public void A_request_can_ask_for_more_frames_than_the_model_has_saved()
+    {
+        var service = WanService();
+        var wan = service.Models().First(model => model.SupportsVideo);
+
+        var asked = service.BuildSettings(wan, new ImageRequest { Prompt = "p", Video = true, VideoFrames = 81 });
+        Assert.Equal(81, asked.VideoFrames);
+
+        // Left alone, the model's own setting stands.
+        var saved = service.BuildSettings(wan, new ImageRequest { Prompt = "p", Video = true });
+        Assert.Equal(33, saved.VideoFrames);
+    }
+
+    [Fact]
+    public void Frames_are_ignored_for_a_still()
+    {
+        var service = WanService();
+        var wan = service.Models().First(model => model.SupportsVideo);
+
+        var settings = service.BuildSettings(wan, new ImageRequest { Prompt = "p", VideoFrames = 81 });
+
+        Assert.Equal(33, settings.VideoFrames);
+    }
+
     [Fact]
     public void List_leaves_a_poster_frame_out_of_the_library()
     {

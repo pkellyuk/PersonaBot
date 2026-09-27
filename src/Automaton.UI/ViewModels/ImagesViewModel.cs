@@ -34,7 +34,13 @@ public partial class ImagesViewModel : ViewModelBase
 
     public ObservableCollection<GeneratedImageViewModel> Images { get; } = [];
 
-    public IReadOnlyList<int> Sizes => SizeChoices;
+    /// <summary>
+    /// The sizes the combo offers. Starts as <see cref="SizeChoices"/> and grows to hold
+    /// whatever a model actually wants: Wan's 832x480 is in no round-numbers list, and a
+    /// value the combo does not contain shows as an empty box while the real width sits
+    /// underneath it, which reads as a broken control.
+    /// </summary>
+    public ObservableCollection<int> Sizes { get; } = new(SizeChoices);
 
     public IReadOnlyList<int> CountChoices { get; } = Enumerable.Range(1, ImageRequest.MaxCount).ToList();
 
@@ -61,6 +67,24 @@ public partial class ImagesViewModel : ViewModelBase
     [ObservableProperty]
     private int _count = 1;
 
+    /// <summary>
+    /// Making a clip rather than a still. Only offered for a model that can, and the
+    /// checkbox disappears rather than refusing when another model is picked.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VideoLengthText))]
+    private bool _makeVideo;
+
+    /// <summary>
+    /// Wan's own length: 81 frames at 16 fps is five seconds, which is what it was
+    /// trained for. The model's saved setting is 33 - the stable-diffusion.cpp example -
+    /// and that is a choice about how long a demo takes, not about what Wan can do, so the
+    /// page asking for a clip asks for the whole five seconds.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VideoLengthText))]
+    private int _videoFrames = 81;
+
     [ObservableProperty]
     private string _seedText = string.Empty;
 
@@ -79,6 +103,14 @@ public partial class ImagesViewModel : ViewModelBase
     private string _folder = string.Empty;
 
     public bool HasProblem => Problem.Length > 0;
+
+    /// <summary>Whether to offer video at all: a Wan model is selected.</summary>
+    public bool CanMakeVideo => SelectedModel?.SupportsVideo == true;
+
+    /// <summary>What the frame count comes to in seconds, at Wan's 16 fps.</summary>
+    public string VideoLengthText => MakeVideo
+        ? $"{ImageGenerationService.VideoFrameCount(VideoFrames) / 16.0:0.#} seconds at 16 fps"
+        : string.Empty;
 
     public bool HasImages => Images.Count > 0;
 
@@ -141,9 +173,35 @@ public partial class ImagesViewModel : ViewModelBase
 
         // The model's usual size, as the Images tab would use it.
         var settings = DiffusionGenerationConfig.ForFamily(value.Family, value.Model.Name);
+        OfferSize(settings.Width);
+        OfferSize(settings.Height);
         Width = settings.Width;
         Height = settings.Height;
+
+        if (!CanMakeVideo)
+        {
+            MakeVideo = false;
+        }
+
+        OnPropertyChanged(nameof(CanMakeVideo));
         Save(images => images.DefaultModel = value.Key, $"default model {value.Key}");
+    }
+
+    /// <summary>Makes sure the combo can show <paramref name="side"/>, keeping the list in order.</summary>
+    private void OfferSize(int side)
+    {
+        if (side <= 0 || Sizes.Contains(side))
+        {
+            return;
+        }
+
+        var at = 0;
+        while (at < Sizes.Count && Sizes[at] < side)
+        {
+            at++;
+        }
+
+        Sizes.Insert(at, side);
     }
 
     private void Save(Action<ImagesConfig> apply, string what)
@@ -179,7 +237,7 @@ public partial class ImagesViewModel : ViewModelBase
             return;
         }
 
-        AutomatonDebug.Log($"ImagesViewModel.Generate: Entry - {model.Display}, {Width}x{Height}, count={Count}");
+        AutomatonDebug.Log($"ImagesViewModel.Generate: Entry - {model.Display}, {Width}x{Height}, count={Count}, video={MakeVideo && CanMakeVideo}, frames={VideoFrames}");
         IsGenerating = true;
         Status = $"Starting {model.Display}…";
         _generateCts = new CancellationTokenSource();
@@ -197,6 +255,8 @@ public partial class ImagesViewModel : ViewModelBase
                 Height = Height,
                 Count = Count,
                 Seed = seed,
+                Video = MakeVideo && CanMakeVideo,
+                VideoFrames = MakeVideo ? VideoFrames : null,
                 SourceChat = "Images page"
             };
 
@@ -204,7 +264,9 @@ public partial class ImagesViewModel : ViewModelBase
                 request,
                 progress => Dispatcher.UIThread.Post(() => Status = progress),
                 _generateCts.Token));
-            Status = $"Made {result.Images.Count} image(s) in {result.Elapsed.TotalSeconds:0} s.";
+            Status = request.Video
+                ? $"Made a {ImageGenerationService.VideoFrameCount(VideoFrames) / 16.0:0.#} second clip in {result.Elapsed.TotalSeconds:0} s."
+                : $"Made {result.Images.Count} image(s) in {result.Elapsed.TotalSeconds:0} s.";
             foreach (var image in result.Images.Reverse())
             {
                 Images.Insert(0, Track(new GeneratedImageViewModel(image.FilePath)));

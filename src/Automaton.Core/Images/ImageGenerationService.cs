@@ -32,6 +32,15 @@ public sealed class ImageRequest
     /// <summary>A short video instead of an image (Wan models only).</summary>
     public bool Video { get; init; }
 
+    /// <summary>
+    /// How many frames of video, or null for the model's saved setting.
+    ///
+    /// Wan's frame count has to be one more than a multiple of four - its VAE compresses
+    /// time by four - so a count that is not is rounded down to one that is rather than
+    /// handed to sd-cli to reject.
+    /// </summary>
+    public int? VideoFrames { get; init; }
+
     /// <summary>An image to start from (image-to-image, or the first frame of a video).</summary>
     public string? SourceImagePath { get; init; }
 
@@ -298,8 +307,24 @@ public sealed class ImageGenerationService
 
         settings.Seed = request.Seed is >= 0 ? request.Seed.Value : Random.Shared.NextInt64(0, int.MaxValue);
         settings.BatchCount = request.Video ? 1 : Math.Clamp(request.Count, 1, ImageRequest.MaxCount);
+
+        if (request.Video && request.VideoFrames is > 0)
+        {
+            settings.VideoFrames = VideoFrameCount(request.VideoFrames.Value);
+        }
+
         return settings;
     }
+
+    /// <summary>A frame count Wan accepts: 4n+1, within range.</summary>
+    public static int VideoFrameCount(int value)
+    {
+        var clamped = Math.Clamp(value, 1, MaxVideoFrames);
+        return clamped - (clamped - 1) % 4;
+    }
+
+    /// <summary>The most sd-cli will take; well past anything Wan was trained for.</summary>
+    public const int MaxVideoFrames = 513;
 
     /// <summary>A side length sd-cli accepts: within range and a multiple of 64.</summary>
     internal static int Side(int value) => Math.Clamp((int)Math.Round(value / 64.0) * 64, ImageRequest.MinSide, ImageRequest.MaxSide);

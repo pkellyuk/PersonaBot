@@ -13,6 +13,7 @@ public static class SystemEvents
     private static event Action<ConversationSavedEventInfo>? _onConversationSavedDetailed;
     private static event Action<ConversationState>? _onDreamConversationSaved;
     private static event Action<ConversationStreamingEventInfo>? _onConversationStreamingUpdated;
+    private static event Action<ConversationContextUsageEventInfo>? _onConversationContextUsage;
     private static event Action<ConversationStreamEventInfo>? _onConversationStreamEvent;
     private static event Action<ConversationGenerationStatusEventInfo>? _onConversationGenerationStatusChanged;
     private static event Action? _onProjectTreeChanged;
@@ -87,6 +88,47 @@ public static class SystemEvents
                 _onConversationSavedDetailed -= value;
             }
         }
+    }
+
+    /// <summary>
+    /// A conversation's context figure, raised by the process running its turn before every
+    /// model request - so the context ring moves during a long turn, not only when it ends.
+    /// </summary>
+    public static event Action<ConversationContextUsageEventInfo>? OnConversationContextUsage
+    {
+        add
+        {
+            AutomatonDebug.Log("SystemEvents: OnConversationContextUsage event handler added");
+            lock (_lock)
+            {
+                _onConversationContextUsage += value;
+            }
+        }
+        remove
+        {
+            AutomatonDebug.Log("SystemEvents: OnConversationContextUsage event handler removed");
+            lock (_lock)
+            {
+                _onConversationContextUsage -= value;
+            }
+        }
+    }
+
+    /// <summary>Public, unlike its neighbours: the turn runs in Automaton.AI.</summary>
+    public static void RaiseConversationContextUsage(ConversationContextUsageEventInfo info)
+    {
+        if (info == null || string.IsNullOrWhiteSpace(info.StateId) || string.IsNullOrWhiteSpace(info.ContextUsage))
+        {
+            return;
+        }
+
+        Action<ConversationContextUsageEventInfo>? handlers;
+        lock (_lock)
+        {
+            handlers = _onConversationContextUsage;
+        }
+
+        handlers?.Invoke(info);
     }
 
     public static event Action<ConversationStreamingEventInfo>? OnConversationStreamingUpdated
@@ -447,6 +489,9 @@ public static class SystemEvents
 }
 
 public sealed record ConversationSavedEventInfo(string StateId, ConversationState State);
+
+/// <summary>A conversation's context figure mid-turn, in the "Context: N tokens / Max: M  P%" form.</summary>
+public sealed record ConversationContextUsageEventInfo(string StateId, string ContextUsage);
 
 public sealed record ConversationStreamingEventInfo(
     string StateId,

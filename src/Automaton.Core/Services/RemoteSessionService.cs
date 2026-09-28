@@ -117,6 +117,7 @@ public sealed class RemoteSessionService
         SystemEvents.OnProjectTreeChanged += PublishCurrentTreeSnapshot;
         SystemEvents.OnConversationSavedDetailed += OnConversationSavedDetailed;
         SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
+        SystemEvents.OnConversationContextUsage += OnConversationContextUsage;
         SystemEvents.OnConversationStreamEvent += OnConversationStreamEvent;
         SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
 
@@ -2121,6 +2122,30 @@ public sealed class RemoteSessionService
             identity.DeviceId,
             body));
         AutomatonDebug.Log($"[REMOTECHAT] OnConversationSavedDetailed: Done");
+    }
+
+    /// <summary>
+    /// Sends a mid-turn context figure to every connected device, on the conversation_updated
+    /// message a save already sends - so a chat in a headless host, or on another machine,
+    /// moves its viewer's ring as the turn goes, through the handling that already exists.
+    /// </summary>
+    private void OnConversationContextUsage(ConversationContextUsageEventInfo info)
+    {
+        if (info == null || string.IsNullOrWhiteSpace(info.StateId))
+        {
+            return;
+        }
+
+        var identity = _deviceIdentityService.LoadOrCreate();
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+            ConnectionMessageTypes.ConversationUpdated,
+            identity.DeviceId,
+            new ConversationUpdatedBody
+            {
+                StateId = ResolveConversationBroadcastKey(info.StateId),
+                Messages = [],
+                ContextUsage = info.ContextUsage
+            }));
     }
 
     private void OnConversationStreamingUpdated(ConversationStreamingEventInfo info)

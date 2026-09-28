@@ -248,10 +248,11 @@ public sealed class RemoteConversationService : IRemoteConversationService
                     MaxOutputTokens = modelSelection.MaxOutputTokens,
                     EnforceToolUseGrounding = _enforceToolUseGrounding,
                     FilterToolSchemas = _filterToolSchemas,
-                    BeforeRoundTripAsync = (_, _, _) =>
+                    BeforeRoundTripAsync = (roundTripContext, roundTrip, _) =>
                     {
                         streamingState = null;
                         streamingMessageId = null;
+                        RaiseLiveContextUsage(stateId, roundTripContext, modelSelection.CompressionSettings, roundTrip);
                         return Task.CompletedTask;
                     },
                     CreateAssistantMessageId = () => streamingMessageId ?? Guid.NewGuid().ToString(),
@@ -1246,6 +1247,32 @@ public sealed class RemoteConversationService : IRemoteConversationService
             .Select(part => part.CallId)
             .Where(callId => !string.IsNullOrWhiteSpace(callId))
             .Cast<string>() ?? [];
+    }
+
+    /// <summary>
+    /// Tells every viewer how full the context is, before each model request of a turn. The
+    /// chat is saved only when a turn starts and ends, so without this the context ring sat
+    /// still through a long run of tool calls and then jumped. Measured over the messages
+    /// about to be sent - tool results as the model gets them - with the settings compaction
+    /// uses, so it is the same figure the turn-end transcript reports.
+    /// </summary>
+    private static void RaiseLiveContextUsage(string stateId, ToolContext? context, ConversationCompressionSettings settings, int roundTrip)
+    {
+        if (string.IsNullOrWhiteSpace(stateId) || context?.Messages == null)
+        {
+            return;
+        }
+
+        try
+        {
+            var usage = RemoteConversationTranscript.BuildContextUsage(context.Messages, settings);
+            AutomatonDebug.Log($"[ContextUsage] RemoteConversationService.RaiseLiveContextUsage: {stateId} round trip {roundTrip} - {usage.Replace(Environment.NewLine, " | ")}");
+            SystemEvents.RaiseConversationContextUsage(new ConversationContextUsageEventInfo(stateId, usage));
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[ContextUsage] RemoteConversationService.RaiseLiveContextUsage: {stateId} - {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private ConversationCompressionSettings BuildCompressionSettings(ProviderConfig providerConfig)

@@ -946,6 +946,7 @@ public partial class MainWindowViewModel : ViewModelBase
             SystemEvents.OnConversationSavedDetailed += OnConversationStateSavedDetailed;
             CalendarService.Changed += OnChatCalendarChanged;
             SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
+            SystemEvents.OnConversationContextUsage += OnConversationContextUsage;
             SystemEvents.OnConversationStreamEvent += OnConversationStreamEvent;
             SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
             SystemEvents.OnRemoteThreadRenamed += OnRemoteThreadRenamed;

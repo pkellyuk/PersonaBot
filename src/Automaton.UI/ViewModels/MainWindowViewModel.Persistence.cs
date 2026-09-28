@@ -40,6 +40,8 @@ public partial class MainWindowViewModel
             return;
         }
 
+        PostLiveContextUsage(info);
+
         Core.Models.ConversationState snapshot;
         try
         {
@@ -53,6 +55,73 @@ public partial class MainWindowViewModel
 
         var stateId = info.StateId;
         Dispatcher.UIThread.Post(() => ApplySavedConversationStateToCurrentLocalSession(stateId, snapshot));
+    }
+
+    /// <summary>
+    /// Moves the context ring on every save of the chat on screen, mid-turn included.
+    /// </summary>
+    /// <remarks>
+    /// A chat whose turns run in this process is saved after every tool round trip, but the
+    /// only other feeds of its figure are the transcript at the end of the turn and the
+    /// conversation_updated broadcast - which comes from this device and is dropped as a local
+    /// echo. Once a transcript has marked the figure host-reported the local estimate stands
+    /// aside too, so the ring sat still for a whole turn and then jumped. The figure is worked
+    /// out here, on the saving thread, from the same state and settings the broadcast uses, so
+    /// it matches what other devices see.
+    /// </remarks>
+    private void PostLiveContextUsage(ConversationSavedEventInfo info)
+    {
+        string usage;
+        try
+        {
+            usage = Core.Models.RemoteConversationTranscript.BuildContextUsage(info.State.Messages ?? [], info.State.CompressionSettings);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[ContextUsage] live figure for {info.StateId} not worked out: {ex.GetType().Name}: {ex.Message}");
+            return;
+        }
+
+        ApplyLiveContextUsage(info.StateId, usage, "save");
+    }
+
+    /// <summary>The figure raised before each model request of a turn running in this process.</summary>
+    private void OnConversationContextUsage(ConversationContextUsageEventInfo info)
+    {
+        if (info == null)
+        {
+            return;
+        }
+
+        ApplyLiveContextUsage(info.StateId, info.ContextUsage, "turn");
+    }
+
+    /// <summary>Shows a live context figure if it belongs to the local chat on screen.</summary>
+    private void ApplyLiveContextUsage(string stateId, string usage, string source)
+    {
+        if (string.IsNullOrWhiteSpace(stateId) || string.IsNullOrWhiteSpace(usage))
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            var session = _currentChatSession;
+            if (session == null ||
+                session.IsRemoteConversation ||
+                !IsSavedConversationStateForSession(session, stateId))
+            {
+                return;
+            }
+
+            session.ContextUsage = usage;
+            session.ContextUsageFromHost = true;
+            LogContextUsageChange(
+                session,
+                usage,
+                $"[ContextUsage] {session.Key}: live from {source} {usage.Replace(Environment.NewLine, " | ")} (generating={session.GenerationCancellation != null || session.IsProcessing})");
+            ContextUsage = usage;
+        }, DispatcherPriority.Background);
     }
 
     private void OnConversationStreamingUpdated(ConversationStreamingEventInfo info)

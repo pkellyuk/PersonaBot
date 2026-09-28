@@ -763,6 +763,55 @@
                 </Grid>
             </TabItem>
 
+            <!-- ==================================================== CONTROL -->
+            <!-- Start and Stop for every local model server, and all at once. Each row carries its
+                 own commands, so the template never reaches up to the page's DataContext. -->
+            <TabItem Header="Control">
+                <Grid Margin="16" RowDefinitions="Auto,Auto,*" DataContext="{Binding Control}">
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+                        <Button Content="Start all" Command="{Binding StartAllCommand}"
+                                ToolTip.Tip="Start every server that is not already running, one at a time"/>
+                        <Button Content="Stop all" Command="{Binding StopAllCommand}"
+                                ToolTip.Tip="Stop every server Automaton started. Servers something else started are left running."/>
+                        <Button Content="Refresh" Command="{Binding RefreshAllCommand}"/>
+                    </StackPanel>
+                    <TextBlock Grid.Row="1" Text="{Binding StatusText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"
+                               Foreground="{StaticResource TextDimBrush}"/>
+
+                    <ScrollViewer Grid.Row="2">
+                        <ItemsControl ItemsSource="{Binding Servers}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ServerControlRow">
+                                    <Border Background="{StaticResource BgSecondaryBrush}"
+                                            BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                            BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,8">
+                                        <Grid ColumnDefinitions="Auto,220,*,Auto,Auto" ColumnSpacing="10">
+                                            <Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center"
+                                                     Fill="{StaticResource AccentPrimaryBrush}" IsVisible="{Binding IsRunning}"/>
+                                            <Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center"
+                                                     Stroke="{StaticResource TextDimBrush}" StrokeThickness="1.5" IsVisible="{Binding !IsRunning}"/>
+                                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                <TextBlock Text="{Binding What}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource TextDimBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="2" Text="{Binding Status}" FontSize="12" TextWrapping="Wrap"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                                            <Button Grid.Column="3" Content="Start" MinWidth="64" VerticalAlignment="Center"
+                                                    Command="{Binding StartCommand}"/>
+                                            <Button Grid.Column="4" Content="Stop" MinWidth="64" VerticalAlignment="Center"
+                                                    Command="{Binding StopCommand}"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
         </TabControl>
     </Grid>
 </UserControl>

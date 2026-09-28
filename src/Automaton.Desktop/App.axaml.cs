@@ -443,6 +443,7 @@ public partial class App : Application
         services.AddSingleton<ITool, GenerateImageTool>();
         services.AddSingleton<ITool, ImageControlTool>();
         services.AddSingleton<ITool, FaceDetectTool>();
+        services.AddSingleton<ITool, CameraLookTool>();
         // Automaton control tools require IAutomatonControlService (CLI-specific feature)
         // services.AddSingleton<ITool, StartAutomatonTool>();
         // services.AddSingleton<ITool, StopAutomatonTool>();

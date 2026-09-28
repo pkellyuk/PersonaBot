@@ -1042,7 +1042,8 @@ public sealed class ConversationTurnProcessor
 
         // Faces need the local face server; offered once "Offer to chats" is ticked on the Faces tab.
         var shouldExposeFaces = Automaton.Core.Faces.FaceDetectToolInfo.IsOffered(liveConfig.FaceDetect);
-        AutomatonDebug.Log($"ConversationTurnProcessor.GetToolSchemasAsync: music={shouldExposeMusic}, images={shouldExposeImages}, faces={shouldExposeFaces} (images enabled={liveConfig.Images?.Enabled == true}, live config={!ReferenceEquals(liveConfig, _appConfig)})");
+        var shouldExposeCamera = Automaton.Core.Faces.FaceDetectToolInfo.IsCameraOffered(liveConfig.FaceDetect);
+        AutomatonDebug.Log($"ConversationTurnProcessor.GetToolSchemasAsync: music={shouldExposeMusic}, images={shouldExposeImages}, faces={shouldExposeFaces}, camera={shouldExposeCamera} (images enabled={liveConfig.Images?.Enabled == true}, live config={!ReferenceEquals(liveConfig, _appConfig)})");
 
         foreach (var toolId in toolIds)
         {
@@ -1062,6 +1063,11 @@ public sealed class ConversationTurnProcessor
             }
 
             if (Automaton.Core.Faces.FaceDetectToolInfo.IsGatedTool(toolId) && !shouldExposeFaces)
+            {
+                continue;
+            }
+
+            if (Automaton.Core.Faces.FaceDetectToolInfo.IsCameraTool(toolId) && !shouldExposeCamera)
             {
                 continue;
             }

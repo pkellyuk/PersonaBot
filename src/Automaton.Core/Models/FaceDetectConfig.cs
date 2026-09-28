@@ -52,6 +52,14 @@ public class FaceDetectConfig
     [JsonPropertyName("matchThreshold")]
     public double MatchThreshold { get; set; } = 0.35;
 
+    /// <summary>
+    /// Offer the camera_look tool to chats: a plain picture of the room for the chat's own
+    /// vision to look at. Separate from <see cref="Enabled"/> because it lets the model see
+    /// the room whenever it chooses, and needs no face models at all.
+    /// </summary>
+    [JsonPropertyName("cameraLookEnabled")]
+    public bool CameraLookEnabled { get; set; }
+
     /// <summary>The desktop starts the server when Automaton opens.</summary>
     [JsonPropertyName("autoStart")]
     public bool AutoStart { get; set; }

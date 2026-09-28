@@ -89,6 +89,7 @@ public sealed partial class FaceDetectViewModel : ObservableObject, IDisposable
     // ---------------------------------------------------------------- settings
 
     [ObservableProperty] private bool _offerToChats;
+    [ObservableProperty] private bool _offerCameraLook;
     [ObservableProperty] private bool _autoStart;
     [ObservableProperty] private string _folder = string.Empty;
     [ObservableProperty] private string _pythonPath = string.Empty;
@@ -111,6 +112,7 @@ public sealed partial class FaceDetectViewModel : ObservableObject, IDisposable
     [NotifyCanExecuteChangedFor(nameof(StopCameraCommand))]
     [NotifyCanExecuteChangedFor(nameof(LookCommand))]
     [NotifyCanExecuteChangedFor(nameof(RegisterCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SnapshotCommand))]
     private bool _isBusy;
 
     [ObservableProperty] private bool _isServerUp;
@@ -176,6 +178,7 @@ public sealed partial class FaceDetectViewModel : ObservableObject, IDisposable
         try
         {
             OfferToChats = config.Enabled;
+            OfferCameraLook = config.CameraLookEnabled;
             AutoStart = config.AutoStart;
             Folder = config.Folder;
             PythonPath = config.PythonPath;
@@ -224,6 +227,8 @@ public sealed partial class FaceDetectViewModel : ObservableObject, IDisposable
     }
 
     partial void OnOfferToChatsChanged(bool value) => Save(c => c.Enabled = value, $"offer to chats {value}");
+
+    partial void OnOfferCameraLookChanged(bool value) => Save(c => c.CameraLookEnabled = value, $"offer camera snapshots {value}");
 
     partial void OnAutoStartChanged(bool value) => Save(c => c.AutoStart = value, $"auto start {value}");
 
@@ -402,6 +407,37 @@ public sealed partial class FaceDetectViewModel : ObservableObject, IDisposable
         });
         return detections.Identified.Count > 0 ? $"Sees {string.Join(", ", detections.Identified)}." : $"Sees {detections.PeopleSeen} people.";
     });
+
+    /// <summary>
+    /// The plain picture a chat's camera_look gets - from the face server when it is running,
+    /// otherwise one frame from the helper. Needs no models, so it works with the server off.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanSnapshot))]
+    private async Task Snapshot()
+    {
+        AutomatonDebug.Log("FaceDetectViewModel.Snapshot: Entry");
+        IsBusy = true;
+        ActionStatus = "Taking a snapshot...";
+        try
+        {
+            var config = ReadConfig();
+            var snapshot = await Task.Run(() => new CameraSnapshotService().TakeAsync(config)).ConfigureAwait(true);
+            ShowFrame(snapshot.Jpeg);
+            ActionStatus = $"Snapshot {snapshot.TakenAt:HH:mm:ss}, {snapshot.Jpeg.Length / 1024}KB ({snapshot.Source}) - what a chat's camera_look sees.";
+            AutomatonDebug.Log($"FaceDetectViewModel.Snapshot: Exit - {snapshot.Jpeg.Length / 1024}KB from {snapshot.Source}");
+        }
+        catch (Exception ex)
+        {
+            ActionStatus = $"Could not take a snapshot: {ex.Message}";
+            AutomatonDebug.LogWarning($"FaceDetectViewModel.Snapshot: {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private bool CanSnapshot() => !IsBusy;
 
     // ---------------------------------------------------------------- people
 

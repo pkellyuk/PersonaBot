@@ -829,6 +829,8 @@
                             <Button Content="Stop camera" Command="{Binding StopCameraCommand}"/>
                             <Button Content="Look once" Command="{Binding LookCommand}"
                                     ToolTip.Tip="Take one frame (the camera closes again if it was off) and show who is there"/>
+                            <Button Content="Snapshot" Command="{Binding SnapshotCommand}"
+                                    ToolTip.Tip="The plain picture a chat's camera_look gets. Works with the face server stopped."/>
                         </StackPanel>
                         <StackPanel Grid.Row="1" Spacing="2" Margin="0,0,0,8">
                             <TextBlock Text="{Binding ServerStatus}" FontSize="12" TextWrapping="Wrap"
@@ -905,6 +907,9 @@
                                 <CheckBox Content="Auto start" IsChecked="{Binding AutoStart}"
                                           ToolTip.Tip="Start the face server when Automaton opens (the camera stays off)"/>
                             </StackPanel>
+                            <CheckBox Content="Offer camera snapshots to chats" IsChecked="{Binding OfferCameraLook}"
+                                      IsEnabled="{Binding CanChangeSettings}"
+                                      ToolTip.Tip="Chats get camera_look: a photo of the room for the model's own vision to look at, whenever it chooses. Needs a model that can see images."/>
                             <Grid ColumnDefinitions="100,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                   RowSpacing="6" IsEnabled="{Binding CanChangeSettings}">
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="FaceDetect folder" FontSize="11" VerticalAlignment="Center"

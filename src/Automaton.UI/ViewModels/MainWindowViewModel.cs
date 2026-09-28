@@ -1959,10 +1959,16 @@ public partial class MainWindowViewModel : ViewModelBase
         var shouldExposeMusic = IsMusicEnabled();
         var shouldExposeImages = IsImagesOffered();
         var shouldExposeFaces = IsFaceDetectOffered();
+        var shouldExposeCamera = IsCameraLookOffered();
 
         foreach (var toolId in toolIds)
         {
             if (Core.Faces.FaceDetectToolInfo.IsGatedTool(toolId) && !shouldExposeFaces)
+            {
+                continue;
+            }
+
+            if (Core.Faces.FaceDetectToolInfo.IsCameraTool(toolId) && !shouldExposeCamera)
             {
                 continue;
             }
@@ -1990,6 +1996,21 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         return schemas;
+    }
+
+    /// <summary>camera_look is offered only once "Offer camera snapshots to chats" is ticked on the Faces tab.</summary>
+    private bool IsCameraLookOffered()
+    {
+        try
+        {
+            var config = _serviceProvider?.GetService<IConfigService>()?.LoadOrCreateConfig();
+            return Core.Faces.FaceDetectToolInfo.IsCameraOffered(config?.FaceDetect);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"MainWindowViewModel.IsCameraLookOffered: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>face_detect is offered only once "Offer to chats" is ticked on the Models page, Faces tab.</summary>

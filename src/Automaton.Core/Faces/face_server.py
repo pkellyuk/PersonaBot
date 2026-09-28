@@ -34,6 +34,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
+from camera_snapshot import encode_within_budget, grab_frame
+
 # --- Drawing, as FaceDetect draws it ---------------------------------------------------------
 
 PERSON_COLOR = (0, 255, 0)
@@ -506,6 +508,29 @@ def build_app(args):
         if jpeg is None:
             raise HTTPException(status_code=404, detail="No frame yet.")
         return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/snapshot.jpg")
+    def snapshot(max_bytes: int = 180 * 1024):
+        """A plain picture of the room for a chat to look at - no boxes, no models needed.
+
+        The camera can only be open once, so while the live loop runs this is its latest
+        raw frame; otherwise one frame is taken and the camera closed again.
+        """
+        worker = state["camera"]
+        raw = None
+        source = "single frame"
+        if worker is not None and worker.running:
+            _, _, raw, _ = worker.snapshot()
+            source = "running camera"
+        if raw is None:
+            try:
+                raw = grab_frame(args.camera, args.width, args.height)
+            except RuntimeError as ex:
+                raise HTTPException(status_code=409, detail=str(ex))
+        jpeg, width, height = encode_within_budget(raw, max_bytes)
+        log(f"snapshot: {width}x{height}, {len(jpeg) // 1024}KB from the {source}")
+        return Response(content=jpeg, media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store", "X-Snapshot-Source": source})
 
     @app.get("/detections")
     def detections():

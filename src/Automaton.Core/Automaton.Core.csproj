@@ -31,6 +31,7 @@
     <None Include="Native\voice-models\*.onnx" Link="voice-models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <!-- The face server (FACEUI.md): run by FaceServerLauncher from beside every Automaton executable. -->
     <None Include="Faces\face_server.py" Link="face-server\face_server.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Faces\camera_snapshot.py" Link="face-server\camera_snapshot.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- ONNX Runtime for live voice's VAD and turn detector: the managed API only. The native runtime

@@ -154,6 +154,41 @@ public sealed class FaceDetectTests : IDisposable
         Assert.Contains("Offer to chats", ex.Message);
     }
 
+    [Theory]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, true, false, true)]
+    [InlineData(true, true, true, true)]
+    public async Task EachToolIsOffered_ByItsOwnTickbox(bool faces, bool camera, bool facesOffered, bool cameraOffered)
+    {
+        var appConfig = new AppConfig { FaceDetect = new FaceDetectConfig { Enabled = faces, CameraLookEnabled = camera } };
+        var registry = new ToolRegistry();
+        await registry.RegisterAsync(new FaceDetectTool(new StubConfigService(appConfig)));
+        await registry.RegisterAsync(new CameraLookTool(new StubConfigService(appConfig)));
+        var processor = new ConversationTurnProcessor(new NoProvider(), registry, new LlmConfig { Model = "m", MaxTokens = 1024 }, appConfig);
+
+        var schemas = await processor.BuildRequestToolSchemasAsync(new ToolContext(), null);
+
+        Assert.Equal(facesOffered, schemas.ContainsKey(FaceDetectToolInfo.ToolId));
+        Assert.Equal(cameraOffered, schemas.ContainsKey(FaceDetectToolInfo.CameraToolId));
+    }
+
+    [Fact]
+    public async Task CameraLook_RefusesWhenTurnedOff_AndSaysWhereToTurnItOn()
+    {
+        var tool = new CameraLookTool(new StubConfigService(new AppConfig { FaceDetect = new FaceDetectConfig { CameraLookEnabled = false } }));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => tool.ExecuteAsync("{}", new ToolContext()));
+
+        Assert.Contains("Offer camera snapshots to chats", ex.Message);
+    }
+
+    [Fact]
+    public void TheSnapshotHelper_IsCopiedBesideTheBuild()
+    {
+        Assert.True(File.Exists(CameraSnapshotService.HelperPath), CameraSnapshotService.HelperPath);
+    }
+
     [Fact]
     public void Detections_AreReported_NamedLargestFirst_WithWhereTheyAre()
     {

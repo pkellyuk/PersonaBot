@@ -196,6 +196,19 @@ public sealed class FaceDetectClient : IDisposable
         return SendAsync<JsonElement>(HttpMethod.Post, $"people/{Uri.EscapeDataString(name.Trim())}/rename", new { newName = newName.Trim() }, cancellationToken);
     }
 
+    /// <summary>
+    /// A plain picture of the room (no boxes): the running camera's latest frame, or one frame the
+    /// server takes itself. Returns the JPEG and where it came from.
+    /// </summary>
+    public async Task<(byte[] Jpeg, string Source)> GetSnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await SendRawAsync(HttpMethod.Get, "snapshot.jpg", null, cancellationToken).ConfigureAwait(false);
+        await ThrowIfFailedAsync(response, "snapshot.jpg", cancellationToken).ConfigureAwait(false);
+        var jpeg = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        var source = response.Headers.TryGetValues("X-Snapshot-Source", out var values) ? values.FirstOrDefault() ?? "camera" : "camera";
+        return (jpeg, source);
+    }
+
     /// <summary>The latest annotated frame as JPEG, or null when there is none yet.</summary>
     public async Task<byte[]?> GetFrameAsync(CancellationToken cancellationToken = default)
     {

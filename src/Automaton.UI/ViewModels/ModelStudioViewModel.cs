@@ -53,7 +53,8 @@ public sealed partial class ModelStudioViewModel : ObservableObject, IDisposable
         Launch = new ModelLaunchViewModel(_configService, _config, appConfig, appConfigService);
         Download = new ModelDownloadViewModel(_configService, _config, Launch);
         Images = new DiffusionViewModel(_configService, _config);
-        Control = new ModelControlViewModel(Launch, appConfigService);
+        Faces = new FaceDetectViewModel(appConfigService);
+        Control = new ModelControlViewModel(Launch, appConfigService, Faces);
 
         AutomatonDebug.LogInfo($"ModelStudioViewModel: Constructor exit - config {_configService.ConfigPath}");
     }
@@ -68,10 +69,20 @@ public sealed partial class ModelStudioViewModel : ObservableObject, IDisposable
     /// <summary>The Control tab: Start and Stop for every model server, and all of them at once.</summary>
     public ModelControlViewModel Control { get; }
 
+    /// <summary>The Faces tab: the face server (FaceDetect's YOLO26 + InsightFace), its camera and the registered people.</summary>
+    public FaceDetectViewModel Faces { get; }
+
     /// <summary>The Control tab's position in the tab strip.</summary>
     public const int ControlTabIndex = 3;
 
-    partial void OnSelectedTabIndexChanged(int value) => Control.SetVisible(value == ControlTabIndex);
+    /// <summary>The Faces tab's position in the tab strip.</summary>
+    public const int FacesTabIndex = 4;
+
+    partial void OnSelectedTabIndexChanged(int value)
+    {
+        Control.SetVisible(value == ControlTabIndex);
+        Faces.SetVisible(value == FacesTabIndex);
+    }
 
     /// <summary>The file both tabs read and write. Shown in the UI because it is not obvious.</summary>
     public string ConfigPath => _configService.ConfigPath;
@@ -188,6 +199,7 @@ public sealed partial class ModelStudioViewModel : ObservableObject, IDisposable
         Download.Dispose();
         Images.Dispose();
         Control.Dispose();
+        Faces.Dispose();
 
         AutomatonDebug.LogInfo("ModelStudioViewModel.Dispose: Exit");
     }

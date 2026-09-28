@@ -1958,9 +1958,15 @@ public partial class MainWindowViewModel : ViewModelBase
         var shouldExposeSecondOpinion = HasMultipleEnabledProviders();
         var shouldExposeMusic = IsMusicEnabled();
         var shouldExposeImages = IsImagesOffered();
+        var shouldExposeFaces = IsFaceDetectOffered();
 
         foreach (var toolId in toolIds)
         {
+            if (Core.Faces.FaceDetectToolInfo.IsGatedTool(toolId) && !shouldExposeFaces)
+            {
+                continue;
+            }
+
             if (toolId == "get_second_opinion" && !shouldExposeSecondOpinion)
             {
                 continue;
@@ -1984,6 +1990,21 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         return schemas;
+    }
+
+    /// <summary>face_detect is offered only once "Offer to chats" is ticked on the Models page, Faces tab.</summary>
+    private bool IsFaceDetectOffered()
+    {
+        try
+        {
+            var config = _serviceProvider?.GetService<IConfigService>()?.LoadOrCreateConfig();
+            return Core.Faces.FaceDetectToolInfo.IsOffered(config?.FaceDetect);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"MainWindowViewModel.IsFaceDetectOffered: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>generate_image is offered only once turned on on the Images page, with sd-cli there.</summary>

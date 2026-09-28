@@ -812,6 +812,142 @@
                 </Grid>
             </TabItem>
 
+            <!-- ==================================================== FACES -->
+            <!-- FaceDetect's pipeline (YOLO26 people + InsightFace faces) through the local face server.
+                 Each registered person carries its own Remove commands, so the template never reaches
+                 up to the page's DataContext. -->
+            <TabItem Header="Faces">
+                <Grid Margin="16" ColumnDefinitions="3*,12,2*" DataContext="{Binding Faces}">
+
+                    <!-- Camera -->
+                    <Grid Grid.Column="0" RowDefinitions="Auto,Auto,*,Auto,Auto">
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+                            <Button Content="Start server" Command="{Binding StartServerCommand}"
+                                    ToolTip.Tip="Start the face server and load its models (about ten seconds)"/>
+                            <Button Content="Stop server" Command="{Binding StopServerCommand}"/>
+                            <Button Content="Start camera" Command="{Binding StartCameraCommand}"/>
+                            <Button Content="Stop camera" Command="{Binding StopCameraCommand}"/>
+                            <Button Content="Look once" Command="{Binding LookCommand}"
+                                    ToolTip.Tip="Take one frame (the camera closes again if it was off) and show who is there"/>
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Spacing="2" Margin="0,0,0,8">
+                            <TextBlock Text="{Binding ServerStatus}" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <TextBlock Text="{Binding CameraStatus}" FontSize="12"
+                                       Foreground="{StaticResource TextDimBrush}"/>
+                            <TextBlock Text="{Binding ActionStatus}" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{StaticResource AccentPrimaryBrush}"/>
+                        </StackPanel>
+
+                        <Border Grid.Row="2" Background="{StaticResource BgPrimaryBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                BorderThickness="1" CornerRadius="6" MinHeight="240">
+                            <Panel>
+                                <Image Source="{Binding CameraFrame}" Stretch="Uniform" IsVisible="{Binding HasFrame}"/>
+                                <TextBlock Text="No picture yet. Start the server, then the camera or Look once."
+                                           IsVisible="{Binding !HasFrame}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                            </Panel>
+                        </Border>
+
+                        <TextBlock Grid.Row="3" Text="What it sees" FontWeight="SemiBold" Margin="0,10,0,4"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <TextBlock Grid.Row="4" Text="{Binding DetectionText}" FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Grid>
+
+                    <!-- People and settings -->
+                    <ScrollViewer Grid.Column="2">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="Registered people" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBox Grid.Column="0" Text="{Binding RegisterName}" Watermark="Name of the person facing the camera"/>
+                                <Button Grid.Column="1" Content="Register" Margin="6,0,0,0" Command="{Binding RegisterCommand}"
+                                        ToolTip.Tip="Register the largest face in view under this name"/>
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding People}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:FacePersonItem">
+                                        <Border Background="{StaticResource BgSecondaryBrush}"
+                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                BorderThickness="1" CornerRadius="5" Padding="8,5" Margin="0,0,0,5">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <StackPanel Grid.Column="0" Spacing="1">
+                                                    <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                    <TextBlock Text="{Binding Registered}" FontSize="10"
+                                                               Foreground="{StaticResource TextDimBrush}"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Content="Remove" FontSize="11" Padding="6,2"
+                                                        VerticalAlignment="Center"
+                                                        IsVisible="{Binding !IsConfirmingRemove}"
+                                                        Command="{Binding AskRemoveCommand}"/>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                                                            VerticalAlignment="Center" IsVisible="{Binding IsConfirmingRemove}">
+                                                    <TextBlock Text="Forget?" FontSize="11" VerticalAlignment="Center"/>
+                                                    <Button Content="Yes" FontSize="11" Padding="6,2" Command="{Binding ConfirmRemoveCommand}"/>
+                                                    <Button Content="No" FontSize="11" Padding="6,2" Command="{Binding CancelRemoveCommand}"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding ResolvedDatabase, StringFormat='Stored in {0} (shared with FaceDetect)'}"
+                                       FontSize="10" TextWrapping="Wrap" Foreground="{StaticResource TextDimBrush}"/>
+
+                            <TextBlock Text="Settings" FontWeight="SemiBold" Margin="0,10,0,0"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <StackPanel Orientation="Horizontal" Spacing="14" IsEnabled="{Binding CanChangeSettings}">
+                                <CheckBox Content="Offer to chats" IsChecked="{Binding OfferToChats}"
+                                          ToolTip.Tip="Chats get the face_detect tool (look, register, start/stop). A chat picks this up from its next turn."/>
+                                <CheckBox Content="Auto start" IsChecked="{Binding AutoStart}"
+                                          ToolTip.Tip="Start the face server when Automaton opens (the camera stays off)"/>
+                            </StackPanel>
+                            <Grid ColumnDefinitions="100,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                                  RowSpacing="6" IsEnabled="{Binding CanChangeSettings}">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="FaceDetect folder" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Folder}" Watermark="{Binding ResolvedFolder}"/>
+                                <Button Grid.Row="0" Grid.Column="2" Content="..." Margin="6,0,0,0" Command="{Binding BrowseFolderCommand}"/>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="python.exe" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding PythonPath}" Watermark="{Binding ResolvedPython}"/>
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Server" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <TextBox Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding ServerUrl}"/>
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="Camera index" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <TextBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding CameraIndexText}" Width="80" HorizontalAlignment="Left"/>
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="YOLO device" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <TextBox Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding YoloDevice}" Width="120" HorizontalAlignment="Left"
+                                         ToolTip.Tip="cuda:1 is the RTX 3060, as FaceDetect uses; cpu keeps it off the cards"/>
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="Face GPU" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <TextBox Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding FaceGpuText}" Width="80" HorizontalAlignment="Left"
+                                         ToolTip.Tip="InsightFace's GPU index; -1 runs it on the CPU"/>
+                                <TextBlock Grid.Row="6" Grid.Column="0" Text="Match at" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextDimBrush}"/>
+                                <TextBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding ThresholdText}" Width="80" HorizontalAlignment="Left"
+                                         ToolTip.Tip="Cosine similarity a face needs to be named (FaceDetect uses 0.35). Takes effect when the server next starts."/>
+                            </Grid>
+                            <TextBlock Text="Changes to the device, camera or threshold apply the next time the server starts."
+                                       FontSize="10" TextWrapping="Wrap" Foreground="{StaticResource TextDimBrush}"/>
+
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,10,0,0">
+                                <TextBlock Grid.Column="0" Text="Server log" FontWeight="SemiBold" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <Button Grid.Column="1" Content="Open log" FontSize="11" Padding="6,2" Command="{Binding OpenLogCommand}"/>
+                            </Grid>
+                            <TextBox Text="{Binding LogTail}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                                     FontFamily="Consolas" FontSize="10" MinHeight="120"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
         </TabControl>
     </Grid>
 </UserControl>

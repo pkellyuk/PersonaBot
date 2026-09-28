@@ -130,6 +130,7 @@ public sealed partial class ModelControlViewModel : ObservableObject, IDisposabl
     private readonly SpeechToTextServer _stt = new();
     private readonly TextToSpeechServer _tts = new();
     private readonly MusicServerLauncher _music = new();
+    private readonly FaceDetectViewModel? _faces;
     private readonly DispatcherTimer _refreshTimer;
     private bool _disposed;
 
@@ -143,11 +144,12 @@ public sealed partial class ModelControlViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     private string _statusText = "Start or stop each model server, or all of them at once.";
 
-    public ModelControlViewModel(ModelLaunchViewModel launch, IConfigService? appConfigService)
+    public ModelControlViewModel(ModelLaunchViewModel launch, IConfigService? appConfigService, FaceDetectViewModel? faces = null)
     {
-        AutomatonDebug.Log($"ModelControlViewModel: Constructor entry - app config {(appConfigService == null ? "missing" : "supplied")}");
+        AutomatonDebug.Log($"ModelControlViewModel: Constructor entry - app config {(appConfigService == null ? "missing" : "supplied")}, faces {(faces == null ? "missing" : "supplied")}");
         _launch = launch ?? throw new ArgumentNullException(nameof(launch));
         _appConfigService = appConfigService;
+        _faces = faces;
 
         Servers.Add(new ServerControlRow("Main model", "llama-server with the model ticked Infer",
             () => _launch.StartMainServerAsync(),
@@ -183,6 +185,15 @@ public sealed partial class ModelControlViewModel : ObservableObject, IDisposabl
             StartMusicAsync,
             () => { StopDetached("music", _music.Stop); return Task.CompletedTask; },
             () => DetachedState(_music.ReadLiveState() != null, MusicPort())));
+
+        if (_faces != null)
+        {
+            var faceTab = _faces;
+            Servers.Add(new ServerControlRow("Face detection", "YOLO26 people + InsightFace faces (FaceDetect)",
+                () => faceTab.StartServer(),
+                () => faceTab.StopServer(),
+                () => DetachedState(faceTab.IsStartedByAutomaton, faceTab.ServerPort)));
+        }
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _refreshTimer.Tick += (_, _) => RefreshAll();

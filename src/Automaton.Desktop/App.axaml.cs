@@ -110,6 +110,11 @@ public partial class App : Application
             // Not awaited either; returns at once when it is off.
             _ = mainViewModel.AutoStartMusicServerAsync();
 
+            // The face server, when the Faces tab's Auto start is ticked (FACEUI.md). The camera
+            // stays off; only the models load. Off the UI thread, and returns at once when off.
+            var faceConfigService = _serviceProvider.GetService<IConfigService>();
+            _ = Task.Run(() => AutoStartFaceServer(faceConfigService));
+
             // The computer-use viewer opens itself the moment the model takes control,
             // so the operator sees what is happening on their machine without having to
             // know a window exists. Resolved lazily so it always owns the live main
@@ -171,6 +176,27 @@ public partial class App : Application
     /// The Models section is built lazily on first navigation, so a session that never
     /// opened it has nothing to stop and this is a no-op.
     /// </summary>
+    /// <summary>Starts the face server at launch when its Auto start is ticked.</summary>
+    private static void AutoStartFaceServer(IConfigService? configService)
+    {
+        try
+        {
+            var config = configService?.LoadOrCreateConfig().FaceDetect;
+            if (config?.AutoStart != true)
+            {
+                AutomatonDebug.Log("App.AutoStartFaceServer: auto start is off");
+                return;
+            }
+
+            var result = new Automaton.Core.Faces.FaceServerLauncher().Start(config, "desktop", tieToThisProcess: true);
+            AutomatonDebug.Log($"App.AutoStartFaceServer: {result.Outcome} - {result.Message}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"App.AutoStartFaceServer: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
     private void StopSpawnedModelServers()
     {
         AutomatonDebug.Log("App.StopSpawnedModelServers: Entry");
@@ -204,6 +230,10 @@ public partial class App : Application
             AutomatonDebug.Log($"App.StopSpawnedModelServers: speech-to-text server stopped={sttStopped}");
             var ttsStopped = new Automaton.Core.Voice.TextToSpeechServer().Stop();
             AutomatonDebug.Log($"App.StopSpawnedModelServers: text-to-speech server stopped={ttsStopped}");
+
+            // The face server (FACEUI.md), found through its state file whoever started it.
+            var facesStopped = new Automaton.Core.Faces.FaceServerLauncher().Stop();
+            AutomatonDebug.Log($"App.StopSpawnedModelServers: face server stopped={facesStopped}");
 
             var modelStudio = mainViewModel.ModelStudioViewModel;
             if (modelStudio == null)
@@ -412,6 +442,7 @@ public partial class App : Application
         services.AddSingleton<ITool, MusicControlTool>();
         services.AddSingleton<ITool, GenerateImageTool>();
         services.AddSingleton<ITool, ImageControlTool>();
+        services.AddSingleton<ITool, FaceDetectTool>();
         // Automaton control tools require IAutomatonControlService (CLI-specific feature)
         // services.AddSingleton<ITool, StartAutomatonTool>();
         // services.AddSingleton<ITool, StopAutomatonTool>();

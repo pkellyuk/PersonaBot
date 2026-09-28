@@ -1039,7 +1039,10 @@ public sealed class ConversationTurnProcessor
 
         // Images need stable-diffusion.cpp's sd-cli; offered only once turned on and sd-cli is there.
         var shouldExposeImages = Automaton.Core.Images.ImageGenerationService.IsOffered(liveConfig.Images);
-        AutomatonDebug.Log($"ConversationTurnProcessor.GetToolSchemasAsync: music={shouldExposeMusic}, images={shouldExposeImages} (images enabled={liveConfig.Images?.Enabled == true}, live config={!ReferenceEquals(liveConfig, _appConfig)})");
+
+        // Faces need the local face server; offered once "Offer to chats" is ticked on the Faces tab.
+        var shouldExposeFaces = Automaton.Core.Faces.FaceDetectToolInfo.IsOffered(liveConfig.FaceDetect);
+        AutomatonDebug.Log($"ConversationTurnProcessor.GetToolSchemasAsync: music={shouldExposeMusic}, images={shouldExposeImages}, faces={shouldExposeFaces} (images enabled={liveConfig.Images?.Enabled == true}, live config={!ReferenceEquals(liveConfig, _appConfig)})");
 
         foreach (var toolId in toolIds)
         {
@@ -1054,6 +1057,11 @@ public sealed class ConversationTurnProcessor
             }
 
             if (Automaton.Core.Images.ImageToolOutput.IsGatedTool(toolId) && !shouldExposeImages)
+            {
+                continue;
+            }
+
+            if (Automaton.Core.Faces.FaceDetectToolInfo.IsGatedTool(toolId) && !shouldExposeFaces)
             {
                 continue;
             }

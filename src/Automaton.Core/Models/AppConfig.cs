@@ -66,6 +66,10 @@ public class AppConfig
     [JsonPropertyName("images")]
     public ImagesConfig Images { get; set; } = new();
 
+    /// <summary>Person detection and face identification through the local face server (the FaceDetect pipeline).</summary>
+    [JsonPropertyName("faceDetect")]
+    public FaceDetectConfig FaceDetect { get; set; } = new();
+
     /// <summary>Full-duplex voice conversation (LIVEVOICE.md).</summary>
     [JsonPropertyName("liveVoice")]
     public Voice.LiveVoiceConfig LiveVoice { get; set; } = new();

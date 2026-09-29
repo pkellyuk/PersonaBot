@@ -1059,10 +1059,39 @@ public partial class MainWindowViewModel
             _stopGenerationCommand?.NotifyCanExecuteChanged();
         }
 
+        /// <summary>
+        /// How long a send may go without any sign of life before it is given up on.
+        ///
+        /// Once a fixed 20 minutes from the start. That was one turn's worth when a send was one
+        /// turn; with role rounds a single send carries turn after turn, and on 29 Sep 2026 one was
+        /// cut off at exactly 20:00 while round 12 was in the middle of a tool call - silently, so
+        /// the chat just looked as if it had stopped. Every streamed word and stream event now
+        /// restarts the clock (<see cref="KeepRemoteSendAlive"/>), so a send that is working is
+        /// never cut off and one that has gone quiet still is.
+        /// </summary>
+        private static readonly TimeSpan RemoteSendInactivityTimeout = TimeSpan.FromMinutes(20);
+
+        /// <summary>Restarts the inactivity clock: the send just showed it is still working.</summary>
+        private static void KeepRemoteSendAlive(CancellationTokenSource cancellationTokenSource)
+        {
+            try
+            {
+                if (!cancellationTokenSource.IsCancellationRequested)
+                {
+                    cancellationTokenSource.CancelAfter(RemoteSendInactivityTimeout);
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                // The send has already finished; a late event has nothing to keep alive.
+            }
+        }
+
         private CancellationTokenSource StartRemoteSendAttempt(ChatSessionState session, int attempt)
         {
-            var cts = new CancellationTokenSource(TimeSpan.FromMinutes(20));
-            AutomatonDebug.Log($"[StartRemoteSendAttempt] attempt={attempt}, session={session.Key}, timeout=20min");
+            var cts = new CancellationTokenSource();
+            cts.CancelAfter(RemoteSendInactivityTimeout);
+            AutomatonDebug.Log($"[StartRemoteSendAttempt] attempt={attempt}, session={session.Key}, gives up after {RemoteSendInactivityTimeout.TotalMinutes:0} min with no activity");
 
             session.GenerationCancellation = cts;
             if (ReferenceEquals(session, _currentChatSession))
@@ -1116,13 +1145,18 @@ public partial class MainWindowViewModel
                     inputBody,
                     onTextDelta: CreateStreamingDeltaHandler(state.BufferedAssistantText, delta =>
                     {
+                        KeepRemoteSendAlive(cancellationTokenSource);
                         var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref state.StreamingMessage);
                         assistantMessage.AppendStreamingContent(delta);
                         OnLiveVoiceReplyText(session, delta);
                         UpdateStreamingContextUsage(session);
                         ScrollIfActive(session);
                     }),
-                    onStreamEvent: streamEvent => HandleRemoteStreamEvent(session, state, streamEvent),
+                    onStreamEvent: streamEvent =>
+                    {
+                        KeepRemoteSendAlive(cancellationTokenSource);
+                        HandleRemoteStreamEvent(session, state, streamEvent);
+                    },
                     recordInSession: false,
                     cancellationToken: cancellationTokenSource.Token);
 

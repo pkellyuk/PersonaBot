@@ -618,6 +618,11 @@ public sealed class RemoteConversationService : IRemoteConversationService
             : modelSelection.Provider;
         AutomatonDebug.Log($"[Roles] {nameof(RunConfiguredRolesAsync)}: {modelSelection.ProviderKey}:{modelSelection.ModelId}, thinking {(thinkingOff ? "off for the roles" : "left as the chat has it")}");
 
+        // Roles look at the work where it lives: the goal's folder when the chat is on a goal,
+        // since a chat's own directory (often the home folder) is not a repository and a Code
+        // Critic there had no changes to read.
+        var roleDirectory = ResolveRoleDirectory(toolContext);
+
         // Round after round until every role passes: a "keep going" role can then carry the chat
         // through a plan instead of stopping at the first "Next: ..." (RoleExecutionService.RunRoundsAsync).
         var rounds = await RoleExecutionService.RunRoundsAsync(
@@ -627,7 +632,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 modelSelection.ModelId,
                 _llmConfig?.MaxTokens,
                 toolContext.Messages,
-                toolContext.Directory,
+                roleDirectory,
                 toolContext.ProjectPath,
                 userMessage,
                 isAutomationTurn: false,
@@ -647,6 +652,26 @@ public sealed class RemoteConversationService : IRemoteConversationService
             cancellationToken).ConfigureAwait(false);
 
         AutomatonDebug.Log($"[Roles] Exit {nameof(RunConfiguredRolesAsync)} - {rounds} round(s) of role feedback, messageCount={toolContext.Messages.Count}");
+    }
+
+    /// <summary>The folder roles review: the chat's goal folder when there is one, else the chat's directory.</summary>
+    private static string? ResolveRoleDirectory(ToolContext toolContext)
+    {
+        try
+        {
+            var goalFolder = Automaton.Core.Services.Goals.GoalChatFolder.Resolve(
+                new Automaton.Core.Services.Goals.GoalTrackingService(),
+                toolContext.ProjectId,
+                toolContext.SessionId);
+            AutomatonDebug.Log($"[Roles] {nameof(ResolveRoleDirectory)}: {(goalFolder != null ? $"goal folder {goalFolder}" : $"chat directory {toolContext.Directory}")}");
+            return goalFolder ?? toolContext.Directory;
+        }
+        catch (Exception ex)
+        {
+            // Roles still run on the chat's own directory; a goal lookup must not stop them.
+            AutomatonDebug.LogWarning($"[Roles] {nameof(ResolveRoleDirectory)}: goal folder lookup failed, using the chat directory - {ex.GetType().Name}: {ex.Message}");
+            return toolContext.Directory;
+        }
     }
 
     /// <summary>

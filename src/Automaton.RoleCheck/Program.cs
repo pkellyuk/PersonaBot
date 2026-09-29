@@ -171,6 +171,127 @@ if (silentResponses.Count != 0)
     failures.Add("empty replies: a whitespace-only role reply was kept");
 }
 
+// ── a role that thinks until the budget runs out is reported, not skipped ──────
+// DeepSeek V4 Flash, 29 Sep 2026: 6,014 characters of reasoning, no text,
+// finish_reason=length - and "Use roles" looked switched off because nothing said so.
+var thinkingProvider = new RecordingProvider { ReplyText = null, Reasoning = new string('x', 6014), FinishReason = "length" };
+var thinkingFailures = new List<string>();
+var thinkingResponses = await RoleExecutionService.RunRolesAsync(
+    criticConfig, thinkingProvider, "test-model", 32000, conversation,
+    repositoryDirectory, null, "hi", false, (role, error) => thinkingFailures.Add($"{role}: {error}"), CancellationToken.None);
+
+if (thinkingResponses.Count != 0 || thinkingFailures.Count != 1 || !thinkingFailures[0].Contains("budget thinking and gave no answer"))
+{
+    failures.Add($"thinking budget: expected one reported failure, got responses={thinkingResponses.Count}, failures=[{string.Join("; ", thinkingFailures)}]");
+}
+
+// ── roles get room to think, unless thinking is off for them ───────────────────
+if (thinkingProvider.MaxTokensSeen.LastOrDefault() != 1400 + RoleExecutionService.RoleThinkingAllowanceTokens)
+{
+    failures.Add($"thinking budget: a thinking role should get {1400 + RoleExecutionService.RoleThinkingAllowanceTokens} tokens, got {thinkingProvider.MaxTokensSeen.LastOrDefault()}");
+}
+
+var plainProvider = new RecordingProvider();
+await RoleExecutionService.RunRolesAsync(
+    criticConfig, plainProvider, "test-model", 32000, conversation,
+    repositoryDirectory, null, "hi", false, null, CancellationToken.None, thinkingOff: true);
+if (plainProvider.MaxTokensSeen.LastOrDefault() != 1400)
+{
+    failures.Add($"thinking budget: a role with thinking off should get 1400 tokens, got {plainProvider.MaxTokensSeen.LastOrDefault()}");
+}
+
+if (RoleExecutionService.RoleTokenBudget(4096, thinkingOff: false) != 4096)
+{
+    failures.Add("thinking budget: the chat's own max tokens must still cap the role");
+}
+
+// ── NO_ACTION is a pass, however the model dresses it ─────────────────────────
+foreach (var pass in new[] { "NO_ACTION", "no_action", "`NO_ACTION`", "**NO_ACTION**", "NO_ACTION.", "\"NO_ACTION\"", " [NO_ACTION] ", "no action" })
+{
+    if (!RoleExecutionService.IsNoAction(pass))
+    {
+        failures.Add($"no action: '{pass}' should count as a pass");
+    }
+}
+
+foreach (var feedback in new[] { "NO_ACTION needed, but rename x", "Proceed with T17 now.", "No action is needed on the tests, but finish T17." })
+{
+    if (RoleExecutionService.IsNoAction(feedback))
+    {
+        failures.Add($"no action: '{feedback}' is feedback, not a pass");
+    }
+}
+
+var passingProvider = new RecordingProvider { ReplyText = "NO_ACTION." };
+var passing = await RoleExecutionService.RunRolesAsync(
+    criticConfig, passingProvider, "test-model", 4096, conversation,
+    repositoryDirectory, null, "hi", false, null, CancellationToken.None);
+if (passing.Count != 0)
+{
+    failures.Add("no action: a NO_ACTION reply was kept as feedback");
+}
+
+if (!passingProvider.Calls[0][1].Content.Contains($"reply with exactly {RoleExecutionService.NoActionReply}"))
+{
+    failures.Add("no action: the role prompt does not say how to pass");
+}
+
+// ── rounds: keep going while a role speaks, stop when they all pass ──────────
+var scripted = new Queue<List<RoleResponse>>(new[]
+{
+    new List<RoleResponse> { new("Proceed", "Proceed", "Do T17 now.") },
+    new List<RoleResponse> { new("Proceed", "Proceed", "Now do T18.") },
+    new List<RoleResponse>()
+});
+var acted = new List<int>();
+var rounds = await RoleExecutionService.RunRoundsAsync(
+    _ => Task.FromResult(scripted.Dequeue()),
+    (_, round) => { acted.Add(round); return Task.FromResult(true); },
+    null,
+    CancellationToken.None);
+if (rounds != 2 || acted.Count != 2 || scripted.Count != 0)
+{
+    failures.Add($"rounds: expected 2 rounds of feedback then a pass, got rounds={rounds}, acted={acted.Count}, left={scripted.Count}");
+}
+
+// ── rounds: the same feedback twice means the assistant is not moving ─────────
+var stuckReasons = new List<string>();
+var stuckActs = 0;
+var stuck = await RoleExecutionService.RunRoundsAsync(
+    _ => Task.FromResult(new List<RoleResponse> { new("Proceed", "Proceed", "Do  T17 now.") }),
+    (_, _) => { stuckActs++; return Task.FromResult(true); },
+    stuckReasons.Add,
+    CancellationToken.None);
+if (stuck != 1 || stuckActs != 1 || stuckReasons.Count != 1 || !stuckReasons[0].Contains("same feedback twice"))
+{
+    failures.Add($"rounds: repeated feedback should stop after one act, got rounds={stuck}, acts={stuckActs}, reasons=[{string.Join("; ", stuckReasons)}]");
+}
+
+// ── rounds: a turn that could not run ends them ───────────────────────────────
+var failedTurnRounds = await RoleExecutionService.RunRoundsAsync(
+    round => Task.FromResult(new List<RoleResponse> { new("Proceed", "Proceed", $"Step {round}") }),
+    (_, _) => Task.FromResult(false),
+    null,
+    CancellationToken.None);
+if (failedTurnRounds != 1)
+{
+    failures.Add($"rounds: a failed turn should end the rounds after one, got {failedTurnRounds}");
+}
+
+// ── rounds: Stop ends them ────────────────────────────────────────────────────
+using (var stop = new CancellationTokenSource())
+{
+    var stoppedRounds = await RoleExecutionService.RunRoundsAsync(
+        round => Task.FromResult(new List<RoleResponse> { new("Proceed", "Proceed", $"Step {round}") }),
+        (_, round) => { if (round == 3) { stop.Cancel(); } return Task.FromResult(true); },
+        null,
+        stop.Token);
+    if (stoppedRounds != 3)
+    {
+        failures.Add($"rounds: Stop should end the rounds at 3, got {stoppedRounds}");
+    }
+}
+
 // ── missing provider or model degrades quietly rather than throwing ───────────
 var withoutProvider = await RoleExecutionService.RunRolesAsync(
     criticConfig, null, "test-model", 4096, conversation,
@@ -263,6 +384,12 @@ internal sealed class RecordingProvider : IAIProvider
 
     public Exception? ThrowThis { get; set; }
 
+    public string? Reasoning { get; set; }
+
+    public string FinishReason { get; set; } = "stop";
+
+    public List<int?> MaxTokensSeen { get; } = new();
+
     public Task<AIResponse> GenerateResponseAsync(
         List<Message> messages,
         Dictionary<string, JsonSchema> tools,
@@ -274,12 +401,13 @@ internal sealed class RecordingProvider : IAIProvider
         RawStreamRecorder? rawStreamRecorder = null)
     {
         Calls.Add(messages);
+        MaxTokensSeen.Add(maxTokens);
 
         if (ThrowThis != null)
         {
             throw ThrowThis;
         }
 
-        return Task.FromResult(new AIResponse { Text = ReplyText });
+        return Task.FromResult(new AIResponse { Text = ReplyText, Reasoning = Reasoning, FinishReason = FinishReason });
     }
 }

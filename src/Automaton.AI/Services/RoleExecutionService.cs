@@ -56,6 +56,110 @@ public static class RoleExecutionService
     /// <summary>Cap on role output so a chatty role cannot swamp the conversation.</summary>
     private const int MaxRoleResponseTokens = 1400;
 
+    /// <summary>
+    /// Extra room for a model that thinks before it answers. On a thinking model the reasoning
+    /// counts against max_tokens, and a critic handed only <see cref="MaxRoleResponseTokens"/>
+    /// spent it all thinking and answered nothing - DeepSeek V4 Flash, 29 Sep 2026: 6,014
+    /// characters of reasoning, no text, finish_reason=length, and the role silently skipped.
+    /// </summary>
+    public const int RoleThinkingAllowanceTokens = 6000;
+
+    /// <summary>The token budget for one role call: the answer alone, or the answer plus room to think.</summary>
+    public static int RoleTokenBudget(int? chatMaxTokens, bool thinkingOff)
+    {
+        var wanted = thinkingOff ? MaxRoleResponseTokens : MaxRoleResponseTokens + RoleThinkingAllowanceTokens;
+        return chatMaxTokens is > 0 ? Math.Min(chatMaxTokens.Value, wanted) : wanted;
+    }
+
+    /// <summary>
+    /// What a role replies when it has nothing for the assistant to act on. Told to every role,
+    /// because a model asked to "say nothing" almost always says something ("No action needed."),
+    /// and any text is feedback that costs the chat another turn.
+    /// </summary>
+    public const string NoActionReply = "NO_ACTION";
+
+    private static readonly char[] NoActionWrapping = ['`', '*', '"', '\'', '.', '!', ' ', '\t', '\r', '\n', '[', ']', '(', ')'];
+
+    /// <summary>True when a role's reply is a pass: NO_ACTION, allowing quotes, markdown and a full stop around it.</summary>
+    public static bool IsNoAction(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return true;
+        }
+
+        var bare = text.Trim(NoActionWrapping);
+        return string.Equals(bare, NoActionReply, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(bare.Replace(' ', '_'), NoActionReply, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Runs roles, lets the assistant act on what they said, and does it again, until a round in
+    /// which every role passes. This is what lets a "keep going" role carry a chat through a plan
+    /// without the human typing "proceed" at each step - where the automaton loop's fixed prompt
+    /// on a timer had the model complaining about the repetition, a role speaks only when the turn
+    /// actually stopped short.
+    ///
+    /// No round cap (a recoverable stop is worked through until Stop). What ends a stuck run is a
+    /// role saying exactly what it said the round before: the assistant did not move, so asking
+    /// again would only repeat, and <paramref name="onStopped"/> says so in the chat.
+    /// </summary>
+    /// <param name="runRoles">One round of roles against the conversation as it now stands (given the round number).</param>
+    /// <param name="actOnFeedback">Adds the replies to the conversation and runs the assistant's turn; false when that turn could not run.</param>
+    /// <returns>How many rounds produced feedback.</returns>
+    public static async Task<int> RunRoundsAsync(
+        Func<int, Task<List<RoleResponse>>> runRoles,
+        Func<List<RoleResponse>, int, Task<bool>> actOnFeedback,
+        Action<string>? onStopped,
+        CancellationToken cancellationToken)
+    {
+        if (runRoles == null)
+        {
+            throw new ArgumentNullException(nameof(runRoles));
+        }
+
+        if (actOnFeedback == null)
+        {
+            throw new ArgumentNullException(nameof(actOnFeedback));
+        }
+
+        string? previousFeedback = null;
+        var round = 0;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var responses = await runRoles(round + 1).ConfigureAwait(false);
+            if (responses.Count == 0)
+            {
+                AutomatonDebug.Log($"[Roles] {nameof(RunRoundsAsync)}: round {round + 1} - every role passed; done after {round} round(s) of feedback");
+                return round;
+            }
+
+            var feedback = string.Join("\n", responses.Select(response => $"{response.RoleKey}:{NormaliseFeedback(response.Text)}"));
+            if (string.Equals(feedback, previousFeedback, StringComparison.Ordinal))
+            {
+                var roles = string.Join(", ", responses.Select(response => response.RoleName).Distinct());
+                AutomatonDebug.LogWarning($"[Roles] {nameof(RunRoundsAsync)}: round {round + 1} - {roles} repeated the last round's feedback word for word; stopping");
+                onStopped?.Invoke($"{roles} gave the same feedback twice in a row, so the assistant is not acting on it. Stopped here rather than repeat it.");
+                return round;
+            }
+
+            previousFeedback = feedback;
+            round++;
+            AutomatonDebug.Log($"[Roles] {nameof(RunRoundsAsync)}: round {round} - {responses.Count} role(s) spoke; the assistant acts on it");
+            if (!await actOnFeedback(responses, round).ConfigureAwait(false))
+            {
+                AutomatonDebug.LogWarning($"[Roles] {nameof(RunRoundsAsync)}: round {round} - the assistant's turn did not run; stopping");
+                return round;
+            }
+        }
+
+        AutomatonDebug.Log($"[Roles] {nameof(RunRoundsAsync)}: stopped by cancellation after {round} round(s)");
+        return round;
+    }
+
+    private static string NormaliseFeedback(string? text) =>
+        string.Join(' ', (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+
     /// <summary>Renders a role reply the way it is stored in the conversation.</summary>
     public static string FormatRoleContent(string? roleName, string? text)
     {
@@ -110,9 +214,10 @@ public static class RoleExecutionService
         string? latestUserMessage,
         bool isAutomationTurn,
         Action<string, string>? onRoleFailed,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool thinkingOff = false)
     {
-        AutomatonDebug.Log($"[Roles] Enter {nameof(RunRolesAsync)} - providerNull={provider == null}, model={model}, isAutomationTurn={isAutomationTurn}, workingDirectory={workingDirectory}, messageCount={conversationMessages?.Count ?? 0}");
+        AutomatonDebug.Log($"[Roles] Enter {nameof(RunRolesAsync)} - providerNull={provider == null}, model={model}, isAutomationTurn={isAutomationTurn}, thinkingOff={thinkingOff}, workingDirectory={workingDirectory}, messageCount={conversationMessages?.Count ?? 0}");
         var responses = new List<RoleResponse>();
 
         if (provider == null)
@@ -152,9 +257,7 @@ public static class RoleExecutionService
             return responses;
         }
 
-        var roleTokenBudget = maxTokens.HasValue
-            ? Math.Min(maxTokens.Value, MaxRoleResponseTokens)
-            : MaxRoleResponseTokens;
+        var roleTokenBudget = RoleTokenBudget(maxTokens, thinkingOff);
 
         foreach (var role in rolesToRun)
         {
@@ -182,7 +285,24 @@ public static class RoleExecutionService
                 var text = response?.Text?.Trim();
                 if (string.IsNullOrWhiteSpace(text))
                 {
-                    AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' returned no text, skipping");
+                    // A role that thought until the budget ran out has not declined to comment;
+                    // it failed, and saying so is what stops "Use roles" looking switched off.
+                    var reasoningChars = response?.Reasoning?.Length ?? 0;
+                    if (string.Equals(response?.FinishReason, "length", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AutomatonDebug.LogWarning($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' hit its {roleTokenBudget}-token budget with no answer ({reasoningChars} reasoning chars, thinkingOff={thinkingOff})");
+                        var spentOn = reasoningChars > 0 ? " thinking" : string.Empty;
+                        onRoleFailed?.Invoke(role.Key, $"it used its whole {roleTokenBudget}-token budget{spentOn} and gave no answer");
+                        continue;
+                    }
+
+                    AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' returned no text (finish={response?.FinishReason}, reasoning={reasoningChars} chars), skipping");
+                    continue;
+                }
+
+                if (IsNoAction(text))
+                {
+                    AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' passed ({NoActionReply})");
                     continue;
                 }
 
@@ -288,7 +408,8 @@ public static class RoleExecutionService
                     $"\nLatest user message:\n{TruncateForRoleContext(context.LatestUserMessage, 6000)}\n" +
                     $"\nLatest assistant response:\n{TruncateForRoleContext(context.LatestAssistantMessage, 6000)}\n" +
                     $"\nWorkspace state:\n{gitSection}\n" +
-                    "\nRespond according to your system prompt. Be concise and concrete."
+                    "\nRespond according to your system prompt. Be concise and concrete.\n" +
+                    $"If there is nothing the assistant needs to act on, reply with exactly {NoActionReply} and nothing else - any other reply is sent to the assistant as feedback to act on."
             }
         };
 

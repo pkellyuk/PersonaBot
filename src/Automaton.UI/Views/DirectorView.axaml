@@ -340,8 +340,10 @@
                                        Foreground="{StaticResource TextTertiaryBrush}"/>
                         </StackPanel>
 
-                        <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                      IsVisible="{Binding HasTranscript}">
+                        <ScrollViewer x:Name="TranscriptScroller"
+                                      VerticalScrollBarVisibility="Auto"
+                                      IsVisible="{Binding HasTranscript}"
+                                      ScrollChanged="OnTranscriptScrollChanged">
                             <ItemsControl ItemsSource="{Binding Transcript}" Margin="14">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate DataType="{x:Type vm:DirectorTranscriptItemViewModel}">

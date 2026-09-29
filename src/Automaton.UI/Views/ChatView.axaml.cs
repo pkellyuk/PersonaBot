@@ -345,6 +345,12 @@ public partial class ChatView : UserControl
         if (extentGrew && !userMovedOffset && viewModel.IsAtBottom)
         {
             isAtBottom = true;
+
+            // And follow it. A message's own scroll request runs before its bubble's final
+            // layout, so a system or error line - which asks once, unlike a streaming reply that
+            // asks on every delta - stopped short of the bottom until the next append moved it.
+            // Growth while pinned is the one signal every path produces, remote ones included.
+            ScrollToBottom();
         }
 
         viewModel.UpdateCurrentSessionScrollState(

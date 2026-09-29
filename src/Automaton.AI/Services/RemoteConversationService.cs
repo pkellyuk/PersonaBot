@@ -606,29 +606,61 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // Read the current config at the point roles run so a newly enabled or edited
         // after_each_turn role takes effect immediately, without restarting Automaton.
         var currentConfig = CurrentConfig;
-        var roleResponses = await RoleExecutionService.RunRolesAsync(
-            currentConfig,
-            modelSelection.Provider,
-            modelSelection.ModelId,
-            _llmConfig?.MaxTokens,
-            toolContext.Messages,
-            toolContext.Directory,
-            toolContext.ProjectPath,
-            userMessage,
-            isAutomationTurn: false,
-            onRoleFailed: (roleKey, error) => onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+
+        // A role is a short critique, not a task: ask for it without thinking where the model
+        // and endpoint allow that (as the reply suggestion does), so the whole budget goes on the
+        // answer. Where they do not, RunRolesAsync gives the role room to think first.
+        var thinkingOff = ReplySuggestions.CanTurnThinkingOff(modelSelection.Resolution.ProviderConfig, state.ReasoningEffort);
+        var roleProvider = thinkingOff
+            ? _providerFactory.CreateProvider(
+                modelSelection.ProviderKey,
+                ReasoningEffortSettings.ApplyTo(modelSelection.Resolution.ProviderConfig, ReasoningEffortSettings.None))
+            : modelSelection.Provider;
+        AutomatonDebug.Log($"[Roles] {nameof(RunConfiguredRolesAsync)}: {modelSelection.ProviderKey}:{modelSelection.ModelId}, thinking {(thinkingOff ? "off for the roles" : "left as the chat has it")}");
+
+        // Round after round until every role passes: a "keep going" role can then carry the chat
+        // through a plan instead of stopping at the first "Next: ..." (RoleExecutionService.RunRoundsAsync).
+        var rounds = await RoleExecutionService.RunRoundsAsync(
+            round => RoleExecutionService.RunRolesAsync(
+                currentConfig,
+                roleProvider,
+                modelSelection.ModelId,
+                _llmConfig?.MaxTokens,
+                toolContext.Messages,
+                toolContext.Directory,
+                toolContext.ProjectPath,
+                userMessage,
+                isAutomationTurn: false,
+                onRoleFailed: (roleKey, error) => onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                {
+                    Kind = "role_failed",
+                    ErrorMessage = $"Role '{roleKey}' failed: {error}"
+                }),
+                cancellationToken,
+                thinkingOff),
+            (roleResponses, round) => ActOnRoleFeedbackAsync(roleResponses, round, toolContext, turnHooks, onStreamEvent, cancellationToken),
+            reason => onStreamEvent?.Invoke(new RemoteConversationStreamEvent
             {
                 Kind = "role_failed",
-                ErrorMessage = $"Role '{roleKey}' failed: {error}"
+                ErrorMessage = reason
             }),
             cancellationToken).ConfigureAwait(false);
 
-        if (roleResponses.Count == 0)
-        {
-            AutomatonDebug.Log($"[Roles] Exit {nameof(RunConfiguredRolesAsync)} - no role produced a response");
-            return;
-        }
+        AutomatonDebug.Log($"[Roles] Exit {nameof(RunConfiguredRolesAsync)} - {rounds} round(s) of role feedback, messageCount={toolContext.Messages.Count}");
+    }
 
+    /// <summary>
+    /// Writes one round's role replies into the conversation and runs the assistant's turn on
+    /// them. Returns false when that turn did not run, which ends the rounds.
+    /// </summary>
+    private async Task<bool> ActOnRoleFeedbackAsync(
+        List<RoleResponse> roleResponses,
+        int round,
+        ToolContext toolContext,
+        ConversationTurnProcessorHooks turnHooks,
+        Action<RemoteConversationStreamEvent>? onStreamEvent,
+        CancellationToken cancellationToken)
+    {
         foreach (var roleResponse in roleResponses)
         {
             var content = RoleExecutionService.FormatRoleContent(roleResponse.RoleName, roleResponse.Text);
@@ -639,7 +671,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 Content = content
             });
 
-            AutomatonDebug.Log($"[Roles] {nameof(RunConfiguredRolesAsync)}: appended reply from role '{roleResponse.RoleKey}' ({content.Length} chars)");
+            AutomatonDebug.Log($"[Roles] {nameof(ActOnRoleFeedbackAsync)}: round {round} - appended reply from role '{roleResponse.RoleKey}' ({content.Length} chars)");
             onStreamEvent?.Invoke(new RemoteConversationStreamEvent
             {
                 Kind = "role_response",
@@ -648,8 +680,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
             });
         }
 
-        // Let the main model act on the feedback. This turn deliberately does not run
-        // roles again — otherwise each role response would trigger another round.
+        // Let the main model act on the feedback. The turn itself does not run roles - the
+        // rounds loop runs them again afterwards, until they have nothing left to say.
         toolContext.Messages.Add(new Message
         {
             Id = Guid.NewGuid().ToString(),
@@ -659,29 +691,30 @@ public sealed class RemoteConversationService : IRemoteConversationService
 
         try
         {
-            AutomatonDebug.Log($"[Roles] {nameof(RunConfiguredRolesAsync)}: running continuation turn after {roleResponses.Count} role response(s)");
+            AutomatonDebug.Log($"[Roles] {nameof(ActOnRoleFeedbackAsync)}: round {round} - running the assistant's turn on {roleResponses.Count} role response(s)");
             await _conversationTurnProcessor.ProcessAsync(
                 toolContext,
                 turnHooks,
                 cancellationToken).ConfigureAwait(false);
+            return !cancellationToken.IsCancellationRequested;
         }
         catch (OperationCanceledException)
         {
-            AutomatonDebug.LogWarning($"[Roles] {nameof(RunConfiguredRolesAsync)}: continuation turn cancelled");
+            AutomatonDebug.LogWarning($"[Roles] {nameof(ActOnRoleFeedbackAsync)}: round {round} - the turn was stopped");
+            return false;
         }
         catch (Exception ex)
         {
             // The role replies are already in the conversation and worth keeping, so a
             // failed continuation must not take the whole turn down with it.
-            AutomatonDebug.LogError($"[Roles] {nameof(RunConfiguredRolesAsync)}: continuation turn failed - {ex.GetType().Name}: {ex.Message}");
+            AutomatonDebug.LogError($"[Roles] {nameof(ActOnRoleFeedbackAsync)}: round {round} - continuation turn failed - {ex.GetType().Name}: {ex.Message}");
             onStreamEvent?.Invoke(new RemoteConversationStreamEvent
             {
                 Kind = "role_failed",
                 ErrorMessage = $"Continuing after role feedback failed: {ex.Message}"
             });
+            return false;
         }
-
-        AutomatonDebug.Log($"[Roles] Exit {nameof(RunConfiguredRolesAsync)} - roleResponses={roleResponses.Count}, messageCount={toolContext.Messages.Count}");
     }
 
     private List<RemoteConversationModelOption> BuildRemoteModelOptions()

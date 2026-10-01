@@ -18,6 +18,27 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
     private static readonly TimeSpan KeepAlivePing = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan KeepAliveTimeout = TimeSpan.FromSeconds(20);
 
+    /// <summary>
+    /// The WebSocket keepalive above only proves the socket is alive. A master can
+    /// keep the socket open, keep reading from it, and still have lost this device
+    /// from its routing table - then nothing is ever sent here again and every
+    /// remote request times out while the status reads "Connected". So an
+    /// application-level ping is sent as well, which the master answers through that
+    /// routing table, and a connection that has heard nothing at all for
+    /// <see cref="DeafnessTimeout"/> is dropped and re-registered.
+    /// </summary>
+    private static readonly TimeSpan DeafnessPingInterval = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DeafnessTimeout = TimeSpan.FromSeconds(45);
+
+    private long _lastInboundTicks;
+
+    /// <summary>
+    /// Set once the master has answered a ping on the current connection. A master
+    /// that predates the ping never answers, and silence from it proves nothing, so
+    /// the deafness check stays off until this is true.
+    /// </summary>
+    private volatile bool _masterAnswersPings;
+
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly DeviceIdentityService _deviceIdentityService;
@@ -204,7 +225,19 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 await RegisterAsync(client, identity, config, cancellationToken);
                 _remoteSessionService.PublishCurrentTreeSnapshot();
                 _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Connected, $"Connected to master as {identity.DeviceName}.", uri.ToString());
-                await ReceiveLoopAsync(client, cancellationToken);
+
+                using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                var watchdog = WatchForDeafnessAsync(client, identity.DeviceId, watchdogCts.Token);
+                try
+                {
+                    await ReceiveLoopAsync(client, cancellationToken);
+                }
+                finally
+                {
+                    watchdogCts.Cancel();
+                    await watchdog;
+                }
+
                 _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Idle, "Connection closed. Retrying...", uri.ToString());
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -280,6 +313,43 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         }
     }
 
+    /// <summary>
+    /// Pings the master and drops the connection when it has gone silent. Never
+    /// throws: it runs beside the receive loop, which owns the connection's outcome.
+    /// </summary>
+    private async Task WatchForDeafnessAsync(ClientWebSocket client, string deviceId, CancellationToken cancellationToken)
+    {
+        _masterAnswersPings = false;
+        Volatile.Write(ref _lastInboundTicks, Environment.TickCount64);
+
+        try
+        {
+            while (client.State == WebSocketState.Open)
+            {
+                await Task.Delay(DeafnessPingInterval, cancellationToken);
+
+                var silentFor = TimeSpan.FromMilliseconds(Environment.TickCount64 - Volatile.Read(ref _lastInboundTicks));
+                if (_masterAnswersPings && silentFor > DeafnessTimeout)
+                {
+                    AutomatonDebug.LogError($"[SlaveConnectionService] Nothing received from the master for {silentFor.TotalSeconds:0}s although the socket is open; dropping the connection to re-register.");
+                    client.Abort();
+                    return;
+                }
+
+                await SendAsync(client,
+                    ConnectionMessageSerializer.Serialize(ConnectionMessageTypes.Ping, deviceId, new { ok = true }),
+                    cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[SlaveConnectionService] Deafness watchdog stopped: {ex.Message}");
+        }
+    }
+
     private async Task ReceiveLoopAsync(ClientWebSocket client, CancellationToken cancellationToken)
     {
         while (client.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
@@ -289,6 +359,8 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
             {
                 continue;
             }
+
+            Volatile.Write(ref _lastInboundTicks, Environment.TickCount64);
 
             if (result.IsBinary)
             {
@@ -345,6 +417,9 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                     await SendAsync(client,
                         ConnectionMessageSerializer.Serialize(ConnectionMessageTypes.Pong, identity.DeviceId, new { ok = true }, targetDeviceId: envelope.SourceDeviceId, replyTo: envelope.Id),
                         cancellationToken);
+                    break;
+                case ConnectionMessageTypes.Pong:
+                    _masterAnswersPings = true;
                     break;
                 case ConnectionMessageTypes.Error:
                     var error = ConnectionMessageSerializer.DeserializeBody<ErrorBody>(envelope);

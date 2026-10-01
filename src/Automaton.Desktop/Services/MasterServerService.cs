@@ -360,6 +360,26 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                     continue;
                 }
 
+                if (envelope.Type == ConnectionMessageTypes.Ping)
+                {
+                    // Answered through the connection table rather than this socket,
+                    // on purpose: the slave uses the pong to check that the master
+                    // can still route to it, not merely that the socket is open.
+                    if (_connections.TryGetValue(authenticatedDeviceId, out var pinger))
+                    {
+                        await SendAsync(pinger,
+                            ConnectionMessageSerializer.Serialize(
+                                ConnectionMessageTypes.Pong,
+                                masterIdentity.DeviceId,
+                                new { ok = true },
+                                targetDeviceId: authenticatedDeviceId,
+                                replyTo: envelope.Id),
+                            cancellationToken);
+                    }
+
+                    continue;
+                }
+
                 if (envelope.Type is ConnectionMessageTypes.SessionOpen
                     or ConnectionMessageTypes.SessionOpened
                     or ConnectionMessageTypes.SessionInput

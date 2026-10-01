@@ -179,6 +179,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
     private async Task HandleSocketAsync(WebSocket socket, CancellationToken cancellationToken)
     {
         string? authenticatedDeviceId = null;
+        AuthenticatedSocket? registered = null;
 
         try
         {
@@ -239,12 +240,13 @@ public sealed class CliMasterServerService : IAsyncDisposable
                 return;
             }
 
-            _connections[authenticatedDeviceId] = new AuthenticatedSocket(
+            registered = new AuthenticatedSocket(
                 authenticatedDeviceId,
                 helloBody.DeviceName,
                 helloBody.Platform,
                 socket,
                 helloBody.Capabilities);
+            _connections[authenticatedDeviceId] = registered;
 
             await SendAsync(socket,
                 ConnectionMessageSerializer.Serialize(
@@ -290,6 +292,26 @@ public sealed class CliMasterServerService : IAsyncDisposable
 
                 if (envelope.Type == ConnectionMessageTypes.Pong)
                 {
+                    continue;
+                }
+
+                if (envelope.Type == ConnectionMessageTypes.Ping)
+                {
+                    // Answered through the connection table rather than this socket,
+                    // on purpose: the slave uses the pong to check that the master
+                    // can still route to it, not merely that the socket is open.
+                    if (_connections.TryGetValue(authenticatedDeviceId, out var pinger))
+                    {
+                        await SendAsync(pinger,
+                            ConnectionMessageSerializer.Serialize(
+                                ConnectionMessageTypes.Pong,
+                                masterIdentity.DeviceId,
+                                new { ok = true },
+                                targetDeviceId: authenticatedDeviceId,
+                                replyTo: envelope.Id),
+                            cancellationToken);
+                    }
+
                     continue;
                 }
 
@@ -366,10 +388,16 @@ public sealed class CliMasterServerService : IAsyncDisposable
         }
         finally
         {
-            if (authenticatedDeviceId != null && _connections.TryRemove(authenticatedDeviceId, out var conn))
+            // Remove only the entry this socket registered. A device that reconnects
+            // registers a new socket under the same id; when the old socket's handler
+            // (or one rejected as a duplicate) ends afterwards it must not take the
+            // live entry with it, or the master stops sending to that device while
+            // still receiving from it.
+            if (registered != null &&
+                _connections.TryRemove(new KeyValuePair<string, AuthenticatedSocket>(registered.DeviceId, registered)))
             {
                 _ = BroadcastTopologyAsync(CancellationToken.None);
-                _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{conn.DeviceName}' disconnected.", null);
+                _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{registered.DeviceName}' disconnected.", null);
             }
         }
     }

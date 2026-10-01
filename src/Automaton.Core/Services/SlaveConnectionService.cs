@@ -9,6 +9,15 @@ namespace Automaton.Core.Services;
 
 public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator, ISlaveScreenViewTransport
 {
+    /// <summary>
+    /// How often the socket proves the master is still there, and how long an
+    /// unanswered proof is tolerated. Without a timeout a connection that died
+    /// silently leaves the receive loop waiting forever and the status at
+    /// "Connected"; with one the socket aborts and RunAsync reconnects.
+    /// </summary>
+    private static readonly TimeSpan KeepAlivePing = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan KeepAliveTimeout = TimeSpan.FromSeconds(20);
+
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly DeviceIdentityService _deviceIdentityService;
@@ -184,6 +193,8 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 var identity = _deviceIdentityService.LoadOrCreate();
                 using var client = new ClientWebSocket();
                 client.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+                client.Options.KeepAliveInterval = KeepAlivePing;
+                client.Options.KeepAliveTimeout = KeepAliveTimeout;
                 _client = client;
 
                 var uri = new Uri($"wss://{config.Slave.Server}:{config.Slave.Port}/ws");

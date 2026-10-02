@@ -434,13 +434,15 @@ public sealed class ConversationTurnProcessor
                 if (response.Truncated && _autoContinueCount < MaxAutoContinues)
                 {
                     _autoContinueCount++;
-                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} response truncated with no tool calls, continuing automatically ({_autoContinueCount}/{MaxAutoContinues})");
+                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} response truncated with no tool calls, continuing automatically ({_autoContinueCount}/{MaxAutoContinues}), cut-off tool calls=[{string.Join(", ", response.TruncatedToolCalls)}]");
 
                     context.Messages.Add(new Message
                     {
                         Id = Guid.NewGuid().ToString(),
                         Role = "user",
-                        Content = BuildAutoContinueNudge()
+                        Content = response.TruncatedToolCalls.Count > 0
+                            ? BuildTruncatedToolCallNudge(response.TruncatedToolCalls, _effectiveMaxOutputTokens)
+                            : BuildAutoContinueNudge()
                     });
 
                     continue;
@@ -451,6 +453,15 @@ public sealed class ConversationTurnProcessor
             }
 
             AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: {response.ToolCalls.Count} tool call(s) this round trip");
+
+            // The continues are there to stop a model that keeps running into the limit, not to
+            // ration a long turn: one that got a whole response out has recovered, so a later
+            // cut-off in the same turn gets its own continues rather than what was left over.
+            if (!response.Truncated && _autoContinueCount > 0)
+            {
+                AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} completed within the output limit, automatic continues reset (were {_autoContinueCount}/{MaxAutoContinues})");
+                _autoContinueCount = 0;
+            }
 
             for (var callIndex = 0; callIndex < response.ToolCalls.Count; callIndex++)
             {
@@ -677,7 +688,9 @@ public sealed class ConversationTurnProcessor
                     {
                         Id = Guid.NewGuid().ToString(),
                         Role = "user",
-                        Content = BuildTruncationRecoveryNudge()
+                        Content = response.TruncatedToolCalls.Count > 0
+                            ? BuildTruncatedToolCallNudge(response.TruncatedToolCalls, _effectiveMaxOutputTokens)
+                            : BuildTruncationRecoveryNudge()
                     });
 
                     continue;
@@ -832,6 +845,30 @@ public sealed class ConversationTurnProcessor
                "where it ended. Do not repeat, summarise or re-introduce anything you have already written, and do " +
                "not start the response again: what you wrote has already been shown and the next part will be " +
                "joined directly onto it.";
+    }
+
+    /// <summary>
+    /// What to say when the output limit cut a tool call off mid-arguments.
+    ///
+    /// "Continue from where you stopped" is wrong here: the call was dropped, nothing ran, and
+    /// the model cannot resume half a JSON argument. Told only to continue, it made the same
+    /// oversized call again - on 2 Oct 2026 a chat tried to write one large file three times
+    /// running, used up its automatic continues and stopped with nothing written.
+    /// </summary>
+    public static string BuildTruncatedToolCallNudge(IReadOnlyList<string> toolNames, int? maxOutputTokens)
+    {
+        if (toolNames == null)
+        {
+            throw new ArgumentNullException(nameof(toolNames));
+        }
+
+        var tools = string.Join(", ", toolNames.Distinct(StringComparer.OrdinalIgnoreCase).Select(name => $"'{name}'"));
+        return $"[SYSTEM] Your {tools} tool call did NOT run: its arguments were longer than the output token limit " +
+               $"({(maxOutputTokens.HasValue ? $"{maxOutputTokens.Value} tokens" : "a fixed budget")} for the whole response, thinking included), so the call was cut off and " +
+               "discarded. Nothing was written or changed. Making the same call again will fail the same way. " +
+               "Do the work in smaller calls instead: for a large file, write only the first part now (a few hundred " +
+               "lines at most), then add the rest section by section with further edit calls. Keep your thinking " +
+               "short and make the first smaller call now.";
     }
 
     private static string BuildTruncationRecoveryNudge()

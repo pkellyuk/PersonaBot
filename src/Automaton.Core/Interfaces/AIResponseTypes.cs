@@ -60,6 +60,13 @@ public class AIResponse
     /// assistant is finished and silently hands control back to the user.
     /// </summary>
     public bool Truncated { get; set; }
+
+    /// <summary>
+    /// The tools whose calls were dropped because the output limit cut their arguments off
+    /// (see <see cref="Truncated"/>). The model does not know this happened - from its side it
+    /// made the call - so the agent loop has to say so, or it makes the same oversized call again.
+    /// </summary>
+    public List<string> TruncatedToolCalls { get; set; } = new();
 }
 
 /// <summary>

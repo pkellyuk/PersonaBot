@@ -803,6 +803,7 @@ public class LlamaCppHttpProvider : IAIProvider
             if (aiResponse.Truncated && !HasCompleteArguments(toolCall!))
             {
                 droppedToolCalls++;
+                aiResponse.TruncatedToolCalls.Add(toolCall!.Tool);
                 AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.FinalizeStreamingResponse] Discarding tool call '{toolCall!.Tool}' (id={toolCall.Id}): arguments truncated by the token limit and do not parse as JSON.");
                 continue;
             }

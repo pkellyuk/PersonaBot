@@ -675,7 +675,7 @@ public partial class MainWindowViewModel
                 {
                     await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                     {
-                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage(result.Output)]);
+                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage(result.Output, isLocalOnly: false)]);
                     });
                     UpdateSessionStatus(session, result.Output, false);
                     return false;
@@ -686,7 +686,7 @@ public partial class MainWindowViewModel
                 {
                     await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                     {
-                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage("Remote conversation payload was empty.")]);
+                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage("Remote conversation payload was empty.", isLocalOnly: false)]);
                     });
                     UpdateSessionStatus(session, "Remote conversation payload was empty.", false);
                     return false;
@@ -741,7 +741,7 @@ public partial class MainWindowViewModel
                 {
                     await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                     {
-                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage("Timed out loading conversation.")]);
+                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage("Timed out loading conversation.", isLocalOnly: false)]);
                     });
                     UpdateSessionStatus(session, "Timed out loading conversation.", false);
                 }
@@ -753,7 +753,7 @@ public partial class MainWindowViewModel
                 {
                     await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                     {
-                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage($"Failed to load conversation: {ex.Message}")]);
+                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage($"Failed to load conversation: {ex.Message}", isLocalOnly: false)]);
                     });
                     UpdateSessionStatus(session, $"Failed to load conversation: {ex.Message}", false);
                 }

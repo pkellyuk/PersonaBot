@@ -719,19 +719,27 @@ public partial class ChatMessage : ObservableObject
             Role = role,
             Content = content,
             Kind = ChatMessageKind.System,
+            IsLocalOnly = true,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
         };
         message.RefreshThemeColors();
         return message;
     }
 
-    public static ChatMessage ErrorMessage(string content)
+    /// <summary>
+    /// An error shown in the chat. It is never part of the conversation transcript, so it is
+    /// local-only by default - see <see cref="IsLocalOnly"/>. Pass false for a placeholder that
+    /// stands in for the whole conversation ("Timed out loading conversation.") and should be
+    /// replaced when the transcript does arrive.
+    /// </summary>
+    public static ChatMessage ErrorMessage(string content, bool isLocalOnly = true)
     {
         var message = new ChatMessage
         {
             Role = UiText.ErrorRole,
             Content = content,
             Kind = ChatMessageKind.Error,
+            IsLocalOnly = isLocalOnly,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
         };
         message.RefreshThemeColors();

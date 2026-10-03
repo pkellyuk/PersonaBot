@@ -349,6 +349,39 @@ public partial class MainWindowViewModel
         }
     }
 
+    /// <summary>
+    /// Whether a saved copy that could not be merged should leave the visible chat alone.
+    ///
+    /// A live chat draws more bubbles than its saved copy does: a tool's status rows split one
+    /// long assistant turn into many segments, where the saved copy draws that turn as a single
+    /// bubble, and compaction removes older messages from the saved copy altogether. On
+    /// 3 Oct 2026 a chat showing 34 rows was rebuilt from a saved copy that draws 4 when its
+    /// owner came back from Settings - the job notices, the errors and the shape of the turn
+    /// all went. A shorter saved copy has nothing the screen lacks, so the screen is kept; the
+    /// remote-transcript path has always done the same. An empty one is a cleared chat and
+    /// is still applied.
+    /// </summary>
+    private static bool ShouldKeepVisibleMessages(ChatSessionState session, IReadOnlyList<ChatMessage> incomingMessages)
+    {
+        if (session == null || incomingMessages == null)
+        {
+            AutomatonDebug.LogError($"[RECONCILE] ShouldKeepVisibleMessages: null arg session={session != null} incoming={incomingMessages != null}");
+            return false;
+        }
+
+        if (incomingMessages.Count == 0)
+        {
+            AutomatonDebug.Log($"[RECONCILE] ShouldKeepVisibleMessages: no - the saved copy is empty (sessionKey={session.Key})");
+            return false;
+        }
+
+        var syncableCount = CollectSyncablePositions(session.Messages).Count;
+        var keep = incomingMessages.Count < syncableCount;
+        AutomatonDebug.LogWarning(
+            $"[RECONCILE] ShouldKeepVisibleMessages: {(keep ? "yes - keeping the visible messages" : "no")} (sessionKey={session.Key}, incomingCount={incomingMessages.Count}, syncableCount={syncableCount}, visibleCount={session.Messages.Count})");
+        return keep;
+    }
+
     private void ApplySavedConversationStateToCurrentLocalSession(string stateId, Core.Models.ConversationState savedState)
     {
         // Observer-only saved-state reconciliation. Active sends, including local
@@ -394,7 +427,13 @@ public partial class MainWindowViewModel
         RefreshSystemPromptIfSafe(session);
 
         var uiMessages = BuildRestoredMessagesFromSavedState(savedState, includeRestorationNotice: false);
-        if (!TryApplyRemoteMessagesWithoutReset(session, uiMessages))
+        var merged = TryApplyRemoteMessagesWithoutReset(session, uiMessages);
+        if (!merged && ShouldKeepVisibleMessages(session, uiMessages))
+        {
+            // What is on screen shows more than the saved copy draws, and replacing it would
+            // only take things away. The model's context was set from the saved copy above.
+        }
+        else if (!merged)
         {
             // This path used to replace silently. A reset that arrived through the saved-state
             // restore therefore left no cause anywhere in the syslog - only the merge's own

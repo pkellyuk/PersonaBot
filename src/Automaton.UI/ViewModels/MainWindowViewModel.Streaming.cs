@@ -153,7 +153,11 @@ public partial class MainWindowViewModel
                     break;
                 default:
                     AutomatonDebug.Log($"[UIUPDATE] Appending system message: {message.Content}");
-                    session.Messages.Add(ChatMessage.SystemMessage(message.Content, isLocalOnly: false));
+                    // A tool's status line ("Background job started: ...") is shown here and
+                    // nowhere else: the transcript never holds it. Marked as a transcript
+                    // message it made every later reconcile count rows the saved copy could
+                    // not have, and the view was rebuilt without them (3 Oct 2026).
+                    session.Messages.Add(ChatMessage.SystemMessage(message.Content));
                     break;
             }
 

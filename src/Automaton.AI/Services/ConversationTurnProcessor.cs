@@ -902,7 +902,11 @@ public sealed class ConversationTurnProcessor
         return TryParseContextOverflow(ex, out _, out _);
     }
 
-    private static bool TryParseContextOverflow(Exception ex, out int promptTokens, out int contextSize)
+    private static readonly Regex StrataContextOverflowRegex = new(
+        @"prompt \((?<prompt>\d+) tokens\) \+ max tokens \((?<max>\d+)\) exceeds the context \((?<context>\d+)\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    public static bool TryParseContextOverflow(Exception ex, out int promptTokens, out int contextSize)
     {
         promptTokens = 0;
         contextSize = 0;
@@ -920,8 +924,23 @@ public sealed class ConversationTurnProcessor
                 continue;
             }
 
-            var matchesType = message.Contains("exceed_context_size_error", StringComparison.OrdinalIgnoreCase);
-            var matchesText = message.Contains("exceeds the available context size", StringComparison.OrdinalIgnoreCase);
+            // Strata says it differently, with no error type of its own and the counts only in
+            // the sentence: "prompt (121087 tokens) + max tokens (10000) exceeds the context
+            // (131072); requests are never truncated". Unrecognised, that was a plain failed
+            // send on 3 Oct 2026 instead of a compact-and-resend.
+            var strata = StrataContextOverflowRegex.Match(message);
+            if (strata.Success)
+            {
+                int.TryParse(strata.Groups["prompt"].Value, out promptTokens);
+                int.TryParse(strata.Groups["context"].Value, out contextSize);
+                return true;
+            }
+
+            var matchesType = message.Contains("exceed_context_size_error", StringComparison.OrdinalIgnoreCase) ||
+                              message.Contains("context_length_exceeded", StringComparison.OrdinalIgnoreCase);
+            var matchesText = message.Contains("exceeds the available context size", StringComparison.OrdinalIgnoreCase) ||
+                              message.Contains("exceeds the context", StringComparison.OrdinalIgnoreCase) ||
+                              message.Contains("maximum context length", StringComparison.OrdinalIgnoreCase);
             if (!matchesType && !matchesText)
             {
                 continue;

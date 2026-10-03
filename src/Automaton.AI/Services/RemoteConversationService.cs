@@ -240,6 +240,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // as the main turn instead of duplicating it.
         // Declared before it is built so the generate hook below can read the flags the
         // processor sets on it during the turn.
+        var lastMidTurnCompactionRoundTrip = -MinRoundTripsBetweenMidTurnCompactions;
         ConversationTurnProcessorHooks turnHooks = null!;
         turnHooks = new ConversationTurnProcessorHooks
                 {
@@ -248,12 +249,35 @@ public sealed class RemoteConversationService : IRemoteConversationService
                     MaxOutputTokens = modelSelection.MaxOutputTokens,
                     EnforceToolUseGrounding = _enforceToolUseGrounding,
                     FilterToolSchemas = _filterToolSchemas,
-                    BeforeRoundTripAsync = (roundTripContext, roundTrip, _) =>
+                    BeforeRoundTripAsync = async (roundTripContext, roundTrip, token) =>
                     {
                         streamingState = null;
                         streamingMessageId = null;
+
+                        // A send is compacted before its first request, and that used to be the
+                        // only time. One long turn then grew far past the limit it was started
+                        // under - on 3 Oct 2026 from 13 messages to a 121,209 token prompt the
+                        // server refused - so the limit is checked before every later request too.
+                        //
+                        // Not on consecutive requests: when what is left after compacting is
+                        // still over the trigger (one enormous tool result), compacting again
+                        // straight away frees nothing and summarises the model's own last
+                        // steps out from under it. The provider's refusal is the backstop then.
+                        if (roundTrip > 0 && roundTrip - lastMidTurnCompactionRoundTrip >= MinRoundTripsBetweenMidTurnCompactions)
+                        {
+                            var compacted = await CompressConversationIfNeededAsync(
+                                roundTripContext,
+                                modelSelection,
+                                onStreamEvent,
+                                token).ConfigureAwait(false);
+                            if (compacted)
+                            {
+                                lastMidTurnCompactionRoundTrip = roundTrip;
+                                AutomatonDebug.LogWarning($"RemoteConversationService.BeforeRoundTripAsync: compacted mid-turn before round trip {roundTrip} (stateId={stateId}, messageCount={roundTripContext.Messages.Count})");
+                            }
+                        }
+
                         RaiseLiveContextUsage(stateId, roundTripContext, modelSelection.CompressionSettings, roundTrip);
-                        return Task.CompletedTask;
                     },
                     CreateAssistantMessageId = () => streamingMessageId ?? Guid.NewGuid().ToString(),
                     OnTextDelta = onTextDelta,
@@ -864,6 +888,9 @@ public sealed class RemoteConversationService : IRemoteConversationService
         AutomatonDebug.Log($"[ReplySuggestion] RemoteConversationService.SuggestNextUserMessageAsync: Exit - stateId={stateId}, suggestion='{suggestion}'");
         return new ReplySuggestionBody { Suggestion = suggestion };
     }
+
+    /// <summary>How many requests must pass before a turn may be compacted mid-flight again.</summary>
+    private const int MinRoundTripsBetweenMidTurnCompactions = 3;
 
     /// <param name="force">
     /// Compacts regardless of the local estimate. Set when the provider itself

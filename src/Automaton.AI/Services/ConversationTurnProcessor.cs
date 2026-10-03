@@ -41,6 +41,14 @@ public sealed class ConversationTurnProcessor
     private int _nullResponseRetryCount;
 
     /// <summary>
+    /// Times in a row the model wrote a tool call as text instead of making it, before the turn
+    /// is allowed to end. Reset by any response that carries a real call.
+    /// </summary>
+    private const int MaxToolCallAsTextNudges = 3;
+
+    private int _toolCallAsTextNudgeCount;
+
+    /// <summary>
     /// The output cap in force for this turn: the model's own setting when it has one,
     /// otherwise the global default. Held per turn so the truncation messages quote the
     /// number that was actually sent rather than the global one.
@@ -181,6 +189,7 @@ public sealed class ConversationTurnProcessor
         _contextOverflowRecoveryCount = 0;
         _streamingLoopAbortCount = 0;
         _nullResponseRetryCount = 0;
+        _toolCallAsTextNudgeCount = 0;
 
         // A fresh turn thinks again: the suppression is a recovery within one turn, not a
         // setting the user chose.
@@ -448,6 +457,25 @@ public sealed class ConversationTurnProcessor
                     continue;
                 }
 
+                // The model wrote its tool call out as text - usually inside its thinking - so
+                // the server parsed no call, nothing ran, and the response looks like a finished
+                // turn with nothing to say. Tell it, rather than stopping in silence.
+                if (!response.Truncated && WroteToolCallAsText(response) && _toolCallAsTextNudgeCount < MaxToolCallAsTextNudges)
+                {
+                    _toolCallAsTextNudgeCount++;
+                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} the model wrote a tool call as text (textChars={response.Text?.Length ?? 0}, reasoningChars={response.Reasoning?.Length ?? 0}); nothing ran, asking it to make the call ({_toolCallAsTextNudgeCount}/{MaxToolCallAsTextNudges})");
+                    hooks.OnTurnIncomplete?.Invoke($"The model wrote a tool call inside its thinking, so it did not run — asking it to make the call properly ({_toolCallAsTextNudgeCount}/{MaxToolCallAsTextNudges}).");
+
+                    context.Messages.Add(new Message
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        Role = "user",
+                        Content = BuildToolCallAsTextNudge()
+                    });
+
+                    continue;
+                }
+
                 AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: No tool calls, breaking");
                 break;
             }
@@ -457,6 +485,7 @@ public sealed class ConversationTurnProcessor
             // The continues are there to stop a model that keeps running into the limit, not to
             // ration a long turn: one that got a whole response out has recovered, so a later
             // cut-off in the same turn gets its own continues rather than what was left over.
+            _toolCallAsTextNudgeCount = 0;
             if (!response.Truncated && _autoContinueCount > 0)
             {
                 AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} completed within the output limit, automatic continues reset (were {_autoContinueCount}/{MaxAutoContinues})");
@@ -869,6 +898,55 @@ public sealed class ConversationTurnProcessor
                "Do the work in smaller calls instead: for a large file, write only the first part now (a few hundred " +
                "lines at most), then add the rest section by section with further edit calls. Keep your thinking " +
                "short and make the first smaller call now.";
+    }
+
+    private static readonly Regex ToolCallAsTextRegex = new(
+        @"<tool_call>|<function=[\w.-]+>|<\|tool_call\|>",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Whether a response with no tool calls nevertheless contains one written out as text.
+    ///
+    /// On 3 Oct 2026 Qwen, served by Strata, wrote a complete edit call as
+    /// "&lt;tool_call&gt;&lt;function=edit&gt;&lt;parameter=...&gt;" inside its thinking. The server parses calls from
+    /// the answer, not the thinking, so the response came back as finish_reason "stop" with no
+    /// call and no visible text, and the chat simply stopped.
+    /// </summary>
+    public static bool WroteToolCallAsText(AIResponse response)
+    {
+        if (response == null)
+        {
+            return false;
+        }
+
+        if (response.ToolCalls != null && response.ToolCalls.Count > 0)
+        {
+            return false;
+        }
+
+        // Only when there is no answer besides the thinking: a reply that talks about tool-call
+        // markup, or quotes some, is a finished reply.
+        var text = response.Text ?? string.Empty;
+        var visible = ThinkBlockRegex.Replace(text, string.Empty);
+        if (!string.IsNullOrWhiteSpace(visible))
+        {
+            return false;
+        }
+
+        return ToolCallAsTextRegex.IsMatch(response.Reasoning ?? string.Empty) ||
+               ToolCallAsTextRegex.IsMatch(text);
+    }
+
+    private static readonly Regex ThinkBlockRegex = new(
+        @"<think>.*?(</think>|$)",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
+
+    private static string BuildToolCallAsTextNudge()
+    {
+        return "[SYSTEM] Your last response contained a tool call written out as text (inside your thinking), not an " +
+               "actual tool call, so it did NOT run and nothing was changed. Finish thinking first, then make the " +
+               "call as a real tool call - do not write <tool_call> or <function=...> markup yourself. Make that " +
+               "call now.";
     }
 
     private static string BuildTruncationRecoveryNudge()

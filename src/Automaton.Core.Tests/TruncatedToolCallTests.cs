@@ -82,6 +82,46 @@ public sealed class TruncatedToolCallTests
         Assert.Contains("24576", nudge);
     }
 
+    private const string CallInThinking =
+        "<think>\nEdit the thresholds right now.\n\n<tool_call>\n<function=edit>\n<parameter=filePath>\nqa_frames.py\n</parameter>\n</function>\n</tool_call>\n</think>";
+
+    [Fact]
+    public async Task AToolCallWrittenInsideTheThinking_IsAskedForAgain_InsteadOfEndingTheTurn()
+    {
+        // 3 Oct 2026: Qwen on Strata wrote its edit call as text in its thinking; no call was
+        // parsed, the response had no visible text, and the chat stopped without a word.
+        var provider = new Scripted(
+            new AIResponse { Text = CallInThinking, Reasoning = CallInThinking, FinishReason = "stop" },
+            new AIResponse { Text = "Thresholds updated.", FinishReason = "stop" });
+        var chat = Chat();
+
+        await Processor(provider).ProcessAsync(chat);
+
+        var nudge = chat.Messages.Single(message => message.Role == "user" && message.Content.StartsWith("[SYSTEM]", StringComparison.Ordinal));
+        Assert.Contains("did NOT run", nudge.Content);
+        Assert.Equal("Thresholds updated.", chat.Messages.Last().Content);
+    }
+
+    [Fact]
+    public async Task AModelThatKeepsWritingTheCallAsText_IsNotAskedForever()
+    {
+        var provider = new Scripted(new AIResponse { Text = CallInThinking, Reasoning = CallInThinking, FinishReason = "stop" });
+        var chat = Chat();
+
+        await Processor(provider).ProcessAsync(chat);
+
+        Assert.Equal(3, chat.Messages.Count(message => message.Role == "user" && message.Content.StartsWith("[SYSTEM]", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("Use <tool_call> markup like this: <function=edit>.", null)]
+    [InlineData("<think>plan</think>All done.", "I could write <tool_call> here")]
+    [InlineData("Finished.", null)]
+    public void AReplyWithAnAnswer_IsNotMistakenForOne(string text, string? reasoning)
+    {
+        Assert.False(ConversationTurnProcessor.WroteToolCallAsText(new AIResponse { Text = text, Reasoning = reasoning, FinishReason = "stop" }));
+    }
+
     /// <summary>Returns its responses in order, repeating the last.</summary>
     private sealed class Scripted : IAIProvider
     {

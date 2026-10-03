@@ -476,6 +476,26 @@ public sealed class ConversationTurnProcessor
                     continue;
                 }
 
+                // Thinking and nothing else: no answer, no call. On 3 Oct 2026 Qwen repeated "I
+                // need to look into this more. Let me check the details." forty times in its
+                // thinking and stopped, and the chat ended without a word. That is not a
+                // finished turn, so it shares the count above.
+                if (!response.Truncated && ThoughtButDidNotAnswer(response) && _toolCallAsTextNudgeCount < MaxToolCallAsTextNudges)
+                {
+                    _toolCallAsTextNudgeCount++;
+                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: RoundTrip={roundTrip} the response was thinking only (reasoningChars={response.Reasoning?.Length ?? 0}), no answer and no tool call; asking the model to act ({_toolCallAsTextNudgeCount}/{MaxToolCallAsTextNudges})");
+                    hooks.OnTurnIncomplete?.Invoke($"The model thought but gave no answer and made no tool call — asking it to carry on ({_toolCallAsTextNudgeCount}/{MaxToolCallAsTextNudges}).");
+
+                    context.Messages.Add(new Message
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        Role = "user",
+                        Content = BuildThinkingOnlyNudge()
+                    });
+
+                    continue;
+                }
+
                 AutomatonDebug.Log("ConversationTurnProcessor.ProcessAsync: No tool calls, breaking");
                 break;
             }
@@ -940,6 +960,38 @@ public sealed class ConversationTurnProcessor
     private static readonly Regex ThinkBlockRegex = new(
         @"<think>.*?(</think>|$)",
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Whether a response is thinking with nothing after it: no tool call and no visible answer.
+    /// A response with no thinking either is left to the caller - there is nothing to go on.
+    /// </summary>
+    public static bool ThoughtButDidNotAnswer(AIResponse response)
+    {
+        if (response == null)
+        {
+            return false;
+        }
+
+        if (response.ToolCalls != null && response.ToolCalls.Count > 0)
+        {
+            return false;
+        }
+
+        var text = response.Text ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(ThinkBlockRegex.Replace(text, string.Empty)))
+        {
+            return false;
+        }
+
+        return !string.IsNullOrWhiteSpace(response.Reasoning) || text.Contains("<think>", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string BuildThinkingOnlyNudge()
+    {
+        return "[SYSTEM] Your last response was thinking only: it gave no answer and made no tool call, so nothing " +
+               "happened. If you were repeating yourself, stop - do not restate the plan. Decide the single next " +
+               "step and make that tool call now, or, if the work is finished, say so in a short answer.";
+    }
 
     private static string BuildToolCallAsTextNudge()
     {

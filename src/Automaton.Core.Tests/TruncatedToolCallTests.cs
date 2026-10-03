@@ -113,6 +113,32 @@ public sealed class TruncatedToolCallTests
         Assert.Equal(3, chat.Messages.Count(message => message.Role == "user" && message.Content.StartsWith("[SYSTEM]", StringComparison.Ordinal)));
     }
 
+    [Fact]
+    public async Task AResponseThatIsOnlyThinking_IsAskedToAct_InsteadOfEndingTheTurn()
+    {
+        // 3 Oct 2026: forty repeats of one sentence in the thinking, then stop - no answer, no call.
+        const string loop = "<think>\nI need to look into this more. Let me check the details.\nI need to look into this more\n</think>";
+        var provider = new Scripted(
+            new AIResponse { Text = loop, Reasoning = "I need to look into this more.", FinishReason = "stop" },
+            new AIResponse { Text = "Checked: the thresholds are right.", FinishReason = "stop" });
+        var chat = Chat();
+
+        await Processor(provider).ProcessAsync(chat);
+
+        var nudge = chat.Messages.Single(message => message.Role == "user" && message.Content.StartsWith("[SYSTEM]", StringComparison.Ordinal));
+        Assert.Contains("thinking only", nudge.Content);
+        Assert.Equal("Checked: the thresholds are right.", chat.Messages.Last().Content);
+    }
+
+    [Theory]
+    [InlineData("<think>plan</think>All done.", "plan")]
+    [InlineData("All done.", null)]
+    [InlineData("", null)]
+    public void AnAnswer_OrNothingAtAll_IsNotThinkingOnly(string text, string? reasoning)
+    {
+        Assert.False(ConversationTurnProcessor.ThoughtButDidNotAnswer(new AIResponse { Text = text, Reasoning = reasoning, FinishReason = "stop" }));
+    }
+
     [Theory]
     [InlineData("Use <tool_call> markup like this: <function=edit>.", null)]
     [InlineData("<think>plan</think>All done.", "I could write <tool_call> here")]

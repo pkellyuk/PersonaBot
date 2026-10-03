@@ -49,7 +49,11 @@ public sealed class LiveVoiceSession : IAsyncDisposable
     private const int ChunkSamples = SileroVad.ChunkSamples;
     private const int ChunkMs = 32;
 
-    /// <summary>Speech while Automaton talks counts as an interruption after this long even with no words yet.</summary>
+    /// <summary>
+    /// Speech while Automaton talks counts as an interruption after this long even with no words yet.
+    /// Only while it can actually be heard: when it is still thinking there is nothing to talk over,
+    /// and a cough or the television must not cancel the reply.
+    /// </summary>
     private const int BargeInWithoutWordsMs = 600;
 
     private static readonly HashSet<string> Backchannels = new(StringComparer.OrdinalIgnoreCase)
@@ -377,7 +381,7 @@ public sealed class LiveVoiceSession : IAsyncDisposable
                     if (bargeInCandidate && !bargeInConfirmed && taker.InTurn)
                     {
                         bargeInMs += ChunkMs;
-                        if (IsRealInterruption(_latestPartial) || bargeInMs >= BargeInWithoutWordsMs)
+                        if (IsRealInterruption(_latestPartial) || (bargeInMs >= BargeInWithoutWordsMs && _speech!.IsAudible))
                         {
                             bargeInConfirmed = true;
                             BargeIn(bargeInMs);
@@ -386,7 +390,7 @@ public sealed class LiveVoiceSession : IAsyncDisposable
 
                     if (completed != null)
                     {
-                        await OnTurnCompletedAsync(completed, bargeInCandidate && !bargeInConfirmed, cancellationToken).ConfigureAwait(false);
+                        await OnTurnCompletedAsync(completed, bargeInCandidate && !bargeInConfirmed, bargeInMs, cancellationToken).ConfigureAwait(false);
                         sttOpen = false;
                         bargeInCandidate = false;
                         bargeInConfirmed = false;
@@ -430,20 +434,27 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         SetState(LiveVoiceState.UserSpeaking, "Hearing you…");
     }
 
-    private async Task OnTurnCompletedAsync(CompletedTurn turn, bool unconfirmedBargeIn, CancellationToken cancellationToken)
+    private async Task OnTurnCompletedAsync(CompletedTurn turn, bool unconfirmedBargeIn, int bargeInMs, CancellationToken cancellationToken)
     {
-        if (unconfirmedBargeIn)
-        {
-            // "Mm-hm" while Automaton talked: not an interruption, and not a message either.
-            AutomatonDebug.Log($"[LIVEVOICE] Session: '{_latestPartial}' while Automaton spoke was a backchannel; carrying on");
-            await _stt!.CancelTurnAsync().ConfigureAwait(false);
-            return;
-        }
-
         var stopwatch = Stopwatch.StartNew();
         var text = (await _stt!.FinishTurnAsync(cancellationToken).ConfigureAwait(false)).Trim();
         AutomatonDebug.Log($"[LIVEVOICE] Session: turn ended ({turn.Reason}, p={turn.Probability:0.00}), text in {stopwatch.ElapsedMilliseconds} ms: '{text}'");
         Transcript?.Invoke(string.Empty);
+
+        if (unconfirmedBargeIn)
+        {
+            if (!IsRealInterruption(text))
+            {
+                // "Mm-hm" or a noise while Automaton was busy: not an interruption, and not a message either.
+                AutomatonDebug.Log($"[LIVEVOICE] Session: '{text}' while Automaton was busy was not an interruption; carrying on");
+                return;
+            }
+
+            // The words only arrived with the final transcript: it was an interruption after all.
+            _latestPartial = text;
+            BargeIn(bargeInMs);
+        }
+
         if (text.Length == 0 || !text.Any(char.IsLetterOrDigit))
         {
             SetState(LiveVoiceState.Listening, "Listening");

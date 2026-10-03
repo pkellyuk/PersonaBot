@@ -37,6 +37,9 @@ public sealed class SpeechOutput : IDisposable
     /// <summary>Whether this reply still has anything to say or play.</summary>
     public bool IsSpeaking => _audio.IsPlaying || !_worker.IsCompleted;
 
+    /// <summary>Whether sound is coming out right now - not merely a reply waiting for its text.</summary>
+    public bool IsAudible => _audio.IsPlaying;
+
     /// <summary>
     /// Starts a new reply. By default anything left of the previous one is dropped. With
     /// <paramref name="afterCurrent"/> the previous reply's text is ended instead and the new one

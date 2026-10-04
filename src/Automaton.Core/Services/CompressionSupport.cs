@@ -663,6 +663,53 @@ public static class CompressionSupport
     }
 
     /// <summary>
+    /// Everything compaction merged into a message - the summary and the contents page under
+    /// it - exactly as merged, or null when the message carries none.
+    /// </summary>
+    public static string? ExtractSummaryBlock(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return null;
+        }
+
+        var index = FindFirstSummaryIndex(content);
+        if (index < 0)
+        {
+            return null;
+        }
+
+        var block = content[index..].Trim();
+        return block.Length == 0 ? null : block;
+    }
+
+    /// <summary>
+    /// A system prompt with the compaction summary of the messages it stands in for.
+    /// </summary>
+    /// <remarks>
+    /// The summary lives inside the system message, so anything that rewrites the system
+    /// message - a refreshed prompt, a settings update, one copy of the conversation being
+    /// laid over another - deletes the summary unless it carries it across. That happened
+    /// silently for a long time: a conversation was compacted, and a few seconds later the
+    /// only record of what had been compacted was gone. Every place that replaces a system
+    /// message goes through here.
+    ///
+    /// <paramref name="authoritative"/> wins over a summary already on
+    /// <paramref name="prompt"/>: it is the newer state, and a copy that kept its own older
+    /// summary would quietly roll the conversation back a chapter.
+    /// </remarks>
+    public static string AdoptSummary(string? prompt, IEnumerable<string?> authoritative)
+    {
+        var block = (authoritative ?? []).Select(ExtractSummaryBlock).LastOrDefault(found => found != null);
+        if (block == null)
+        {
+            return prompt ?? string.Empty;
+        }
+
+        return MergeSummary(prompt ?? string.Empty, block);
+    }
+
+    /// <summary>
     /// The compaction summary carried by a message, or null when the message carries none. The
     /// summary starts at its header and runs to the end of the content, which is how
     /// <see cref="MergeSummary"/> lays it out.

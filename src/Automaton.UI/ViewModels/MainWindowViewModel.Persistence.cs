@@ -501,11 +501,31 @@ public partial class MainWindowViewModel
             .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
+        var savedSystemContents = savedState.Messages
+            .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
+            .Select(message => message.Content)
+            .ToList();
+
         if (systemMessages.Count == 0)
         {
             systemMessages = savedState.Messages
                 .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
                 .ToList();
+        }
+        else
+        {
+            // This copy's system prompt is kept, but the saved state's compaction summary
+            // is not this copy's to drop. The saved state is the conversation as the turn
+            // left it: when it was compacted, its system message carries the summary of
+            // everything that is no longer in the message list below. Keeping the bare
+            // prompt here and then saving wrote that summary out of existence.
+            var host = systemMessages[^1];
+            var adopted = CompressionSupport.AdoptSummary(host.Content, savedSystemContents);
+            if (!string.Equals(adopted, host.Content, StringComparison.Ordinal))
+            {
+                AutomatonDebug.Log($"[Summaries] BuildContextMessagesForSavedState: took the saved state's compaction summary onto this session's system prompt (sessionKey={session.Key})");
+                host.Content = adopted;
+            }
         }
 
         return systemMessages
@@ -655,6 +675,10 @@ public partial class MainWindowViewModel
         }
 
         var success = await session.PersistenceService.SaveStateAsync(state);
+
+        // A save is when a new compaction summary reaches the store, so it is when a
+        // Summaries node can first appear or its count change. Debounced.
+        ScheduleSummaryNodeRefresh();
 
         if (!success)
         {

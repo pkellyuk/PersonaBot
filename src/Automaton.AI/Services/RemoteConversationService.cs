@@ -933,6 +933,11 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // turn and the chat looks permanently stuck in compaction.
         var triggerTokensAtCompletion = triggerTokens;
         var applied = false;
+
+        // Compaction hands back a new list. The conversation state holds the old one, and
+        // anything saved from the state before the turn ends would save the conversation as
+        // it was before compacting - so the result is written back into the list both share.
+        var shared = context.Messages;
         try
         {
             var result = await CompressionSupport.CompressAsync(
@@ -944,6 +949,14 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 buildSummaryAsync: async (messages, settings, estTokens, trigTokens, token) =>
                     await GenerateSummaryAsync(messages, settings, estTokens, trigTokens, modelSelection, token),
                 cancellationToken).ConfigureAwait(false);
+
+            if (shared != null && !ReferenceEquals(shared, context.Messages))
+            {
+                var compactedMessages = context.Messages.ToList();
+                shared.Clear();
+                shared.AddRange(compactedMessages);
+                context.Messages = shared;
+            }
 
             triggerTokensAtCompletion = result.TriggerTokens;
             applied = result.Applied;
@@ -1157,6 +1170,16 @@ public sealed class RemoteConversationService : IRemoteConversationService
         }
 
         var systemMessageToKeep = systemMessages.Last();
+
+        // The one that is kept may be a bare prompt added after the one holding the
+        // compaction summary; dropping the others must not drop the summary with them.
+        if (CompressionSupport.ExtractSummaryBlock(systemMessageToKeep.Content) == null)
+        {
+            systemMessageToKeep.Content = CompressionSupport.AdoptSummary(
+                systemMessageToKeep.Content,
+                systemMessages.Take(systemMessages.Count - 1).Select(message => message.Content));
+        }
+
         messages.RemoveAll(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase));
         messages.Insert(0, systemMessageToKeep);
     }

@@ -4929,9 +4929,22 @@ public sealed class RemoteSessionService
 
     private static void UpsertSystemPrompt(List<Message> messages, string systemPrompt)
     {
+        // The compaction summary is merged into the system message, and this runs on every
+        // send. Replacing the message outright deleted the summary a turn after it was
+        // written; it is carried onto the new prompt instead.
+        var replaced = messages
+            .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
+            .Select(message => message.Content)
+            .ToList();
+        var content = CompressionSupport.AdoptSummary(systemPrompt, replaced);
+        if (replaced.Any(text => CompressionSupport.ExtractSummaryBlock(text) != null))
+        {
+            AutomatonDebug.Log("RemoteSessionService.UpsertSystemPrompt: carried the compaction summary onto the new system prompt");
+        }
+
         messages.RemoveAll(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase));
 
-        if (string.IsNullOrWhiteSpace(systemPrompt))
+        if (string.IsNullOrWhiteSpace(content))
         {
             return;
         }
@@ -4940,7 +4953,7 @@ public sealed class RemoteSessionService
         {
             Id = Guid.NewGuid().ToString(),
             Role = "system",
-            Content = systemPrompt
+            Content = content
         });
     }
 

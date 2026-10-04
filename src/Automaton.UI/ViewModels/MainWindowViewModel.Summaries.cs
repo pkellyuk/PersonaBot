@@ -120,6 +120,13 @@ public partial class MainWindowViewModel
     /// </summary>
     private void ScheduleSummaryNodeRefresh()
     {
+        // Called from saves and stream events, which do not all arrive on the UI thread.
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(ScheduleSummaryNodeRefresh);
+            return;
+        }
+
         if (_summaryNodeRefreshTimer == null)
         {
             _summaryNodeRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };

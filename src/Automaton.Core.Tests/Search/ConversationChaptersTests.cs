@@ -192,6 +192,52 @@ public sealed class ConversationChaptersTests : IDisposable
         Assert.Equal(expected, ConversationChapters.TitleOf(summary));
     }
 
+    // ── The summary survives the system message being rewritten ────────────
+
+    [Fact]
+    public void AFreshPrompt_TakesTheSummary_OfTheSystemMessageItReplaces()
+    {
+        // What happened on 4 Oct 2026: a chat compacted, and the next thing to rewrite its
+        // system message - a settings update, the desktop laying its own copy over the saved
+        // one - put a bare prompt in its place. The summary was gone before it was ever stored.
+        var context = ContextAbout("the parcel for order 88213");
+        Compact(context);
+        Continue(context, "the invoice for the Lisbon office");
+        Compact(context);
+        var compacted = context.Messages[0].Content;
+
+        var rewritten = CompressionSupport.AdoptSummary("You are Automaton, with a new prompt.", [compacted]);
+
+        Assert.StartsWith("You are Automaton, with a new prompt.", rewritten);
+        Assert.Equal(CompressionSupport.ExtractSummary(compacted), CompressionSupport.ExtractSummary(rewritten));
+        Assert.Equal(CompressionSupport.ExtractSummaryBlock(compacted), CompressionSupport.ExtractSummaryBlock(rewritten));
+        Assert.Contains(ConversationChapters.IndexHeader, rewritten);
+        Assert.Equal("You are Automaton, with a new prompt.", CompressionSupport.StripSummary(rewritten));
+    }
+
+    [Fact]
+    public void TheNewerSummary_Wins_OverOneACopyWasStillHolding()
+    {
+        var stale = CompressionSupport.MergeSummary(Prompt, SummaryHeader + "\n- chapter one, long superseded");
+        var current = CompressionSupport.MergeSummary(Prompt, SummaryHeader + "\n- chapter two, what the turn left");
+
+        var adopted = CompressionSupport.AdoptSummary(stale, [current]);
+
+        Assert.Contains("chapter two", adopted);
+        Assert.DoesNotContain("chapter one", adopted);
+        Assert.Equal(1, adopted.Split(SummaryHeader).Length - 1);
+    }
+
+    [Fact]
+    public void WithNothingToAdopt_ThePromptIsLeftAsItIs()
+    {
+        var withOwn = CompressionSupport.MergeSummary(Prompt, SummaryHeader + "\n- its own summary");
+
+        Assert.Equal(Prompt, CompressionSupport.AdoptSummary(Prompt, [Prompt, null, string.Empty]));
+        Assert.Equal(withOwn, CompressionSupport.AdoptSummary(withOwn, [Prompt]));
+        Assert.Null(CompressionSupport.ExtractSummaryBlock(Prompt));
+    }
+
     // ── The store is the authority on numbering ────────────────────────────
 
     [Fact]

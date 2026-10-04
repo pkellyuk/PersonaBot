@@ -72,6 +72,14 @@ public sealed class SdCliCommandBuilder
                 $"{entry.Display} is a {entry.FamilyDisplay} model and cannot generate video.");
         }
 
+        if (!isVideo && entry.VideoOnly)
+        {
+            throw new InvalidOperationException(
+                $"{entry.Display} is a {entry.FamilyDisplay} model and only generates video.");
+        }
+
+        var isMiniMax = entry.Family == DiffusionFamily.MiniMaxH3;
+
         var args = new List<string>
         {
             "-M",
@@ -102,6 +110,8 @@ public sealed class SdCliCommandBuilder
             AddPath(args, "--t5xxl", entry.T5?.Path);
             AddPath(args, "--clip_l", entry.ClipL?.Path);
             AddPath(args, "--clip_g", entry.ClipG?.Path);
+            AddPath(args, "--llm", entry.Llm?.Path);
+            AddPath(args, "--audio-vae", entry.AudioVae?.Path);
 
             // clip_vision conditions on the init frame, so it is only meaningful when
             // there is one. Wan2.1 image-to-video needs it; text-to-video rejects it.
@@ -124,7 +134,8 @@ public sealed class SdCliCommandBuilder
 
         if (!string.IsNullOrWhiteSpace(request.InitImagePath))
         {
-            args.Add("-i");
+            // The H3 reference denoiser rejects a first frame; its picture is a reference.
+            args.Add(entry.TakesReferenceImage ? "-r" : "-i");
             args.Add(request.InitImagePath);
         }
 
@@ -133,7 +144,10 @@ public sealed class SdCliCommandBuilder
         args.Add("--steps");
         args.Add(settings.Steps.ToString());
         args.Add("--cfg-scale");
-        args.Add(Format(settings.CfgScale));
+
+        // H3 is distilled and CFG-free, and sd-cli aborts the run for any other value - so a
+        // setting carried over from another model must not be what costs the user the run.
+        args.Add(Format(isMiniMax ? 1.0 : settings.CfgScale));
 
         // Empty means "let the tool use its model-specific default", which is a better
         // answer than anything this builder could pick - sd.cpp knows the model, we only
@@ -203,6 +217,14 @@ public sealed class SdCliCommandBuilder
             args.Add("--offload-to-cpu");
         }
 
+        // H3's text encoder is 12-17 GB on its own. On the card it leaves no room for the
+        // denoiser, so it runs from system RAM unless the user has placed things themselves.
+        if (isMiniMax && !PlacesBackends(settings.ExtraArgs))
+        {
+            args.Add("--backend");
+            args.Add("te=cpu");
+        }
+
         if (settings.VaeTiling)
         {
             args.Add("--vae-tiling");
@@ -236,6 +258,11 @@ public sealed class SdCliCommandBuilder
         AutomatonDebug.LogInfo($"SdCliCommandBuilder.BuildArguments: Exit - {args.Count} argument(s)");
         return args;
     }
+
+    /// <summary>Whether the user's extra arguments already say which device runs what.</summary>
+    private static bool PlacesBackends(string? extraArgs) =>
+        !string.IsNullOrWhiteSpace(extraArgs)
+        && LlamaCommandBuilder.SplitArgs(extraArgs).Any(arg => arg is "--backend" or "--clip-on-cpu");
 
     private static void AddPath(List<string> args, string flag, string? path)
     {

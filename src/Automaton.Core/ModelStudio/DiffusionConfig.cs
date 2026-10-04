@@ -159,6 +159,20 @@ public sealed class DiffusionGenerationConfig
                 config.OffloadToCpu = true;
                 break;
 
+            case DiffusionFamily.MiniMaxH3:
+                // Distilled and CFG-free: 4-8 steps at CFG 1, and it aborts above 1. The
+                // size is the small end of its range, which is what a 16 GB card manages;
+                // frames sit on its 17k+5 grid, and 12 is its own flow shift.
+                config.Steps = 8;
+                config.CfgScale = 1.0;
+                config.Width = 640;
+                config.Height = 384;
+                config.VideoFrames = 56;
+                config.Fps = 24;
+                config.FlowShift = 12.0;
+                config.OffloadToCpu = true;
+                break;
+
             case DiffusionFamily.StableDiffusion1:
             default:
                 config.Steps = 20;

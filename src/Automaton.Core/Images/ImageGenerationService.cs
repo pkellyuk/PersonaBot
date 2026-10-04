@@ -200,6 +200,11 @@ public sealed class ImageGenerationService
             throw new ArgumentException($"{entry.Display} makes still images only; video needs a Wan model.");
         }
 
+        if (!request.Video && entry.VideoOnly)
+        {
+            throw new ArgumentException($"{entry.Display} makes video only; ask for a video, or pick an image model for a still.");
+        }
+
         var settings = BuildSettings(entry, request);
         Directory.CreateDirectory(OutputFolder);
         var stem = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Slug(request.Prompt)}";

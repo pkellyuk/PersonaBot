@@ -34,6 +34,12 @@ public enum DiffusionComponentRole
     /// <summary>A tiny autoencoder standing in for a VAE that will not fit in VRAM.</summary>
     Taesd,
 
+    /// <summary>A language model used as the text encoder, passed behind <c>--llm</c>.</summary>
+    Llm,
+
+    /// <summary>The VAE that decodes a video model's soundtrack, passed behind <c>--audio-vae</c>.</summary>
+    AudioVae,
+
     Lora,
     Upscaler,
     Unknown
@@ -52,7 +58,10 @@ public enum DiffusionFamily
     ZImage,
     Wan,
     Ltx,
-    HunyuanVideo
+    HunyuanVideo,
+
+    /// <summary>MiniMax H3: video with a jointly generated stereo soundtrack.</summary>
+    MiniMaxH3
 }
 
 /// <summary>One weight file on disk, with the role the scanner assigned it.</summary>
@@ -93,6 +102,12 @@ public sealed class DiffusionModelEntry
     public DiffusionComponent? ClipG { get; init; }
     public DiffusionComponent? ClipVision { get; init; }
 
+    /// <summary>The language-model text encoder, for the families conditioned by one.</summary>
+    public DiffusionComponent? Llm { get; init; }
+
+    /// <summary>Decodes the soundtrack. Without it the video is still made, silent.</summary>
+    public DiffusionComponent? AudioVae { get; init; }
+
     /// <summary>True when this is a single-file checkpoint that needs no companions.</summary>
     public bool IsCheckpoint => Model.Role == DiffusionComponentRole.Checkpoint;
 
@@ -104,7 +119,18 @@ public sealed class DiffusionModelEntry
     /// </summary>
     public bool SupportsVideo => Family is DiffusionFamily.Wan
         or DiffusionFamily.Ltx
-        or DiffusionFamily.HunyuanVideo;
+        or DiffusionFamily.HunyuanVideo
+        or DiffusionFamily.MiniMaxH3;
+
+    /// <summary>True when the family has no still-image mode at all, so only <c>vid_gen</c> will run.</summary>
+    public bool VideoOnly => Family == DiffusionFamily.MiniMaxH3;
+
+    /// <summary>
+    /// True for the MiniMax H3 reference denoiser (ref2va), which takes its picture as a
+    /// reference behind <c>-r</c>; the other one (fl2va) takes it as the first frame.
+    /// </summary>
+    public bool TakesReferenceImage => Family == DiffusionFamily.MiniMaxH3
+        && Model.Name.Contains("ref2va", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Stable identity, used to remember the selection and key per-model settings.
@@ -128,6 +154,7 @@ public sealed class DiffusionModelEntry
         DiffusionFamily.Wan => "Wan (video)",
         DiffusionFamily.Ltx => "LTX (video)",
         DiffusionFamily.HunyuanVideo => "HunyuanVideo (video)",
+        DiffusionFamily.MiniMaxH3 => "MiniMax H3 (video with sound)",
         _ => "Unknown"
     };
 
@@ -147,6 +174,23 @@ public sealed class DiffusionModelEntry
 
         if (IsCheckpoint)
         {
+            return missing;
+        }
+
+        if (Family == DiffusionFamily.MiniMaxH3)
+        {
+            // H3 is conditioned by its own cut of Qwen3-VL, not a T5, and nothing else in a
+            // model tree loads in place of its VAE - so the file to fetch is named outright.
+            if (Vae is null)
+            {
+                missing.Add("MiniMax H3 video VAE (minimax_h3_video_vae)");
+            }
+
+            if (Llm is null)
+            {
+                missing.Add("MiniMax H3 text encoder (qwen3vl_32b_minimax_h3)");
+            }
+
             return missing;
         }
 

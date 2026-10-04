@@ -160,6 +160,13 @@ public sealed partial class DiffusionViewModel : ObservableObject, IDisposable
             }
 
             lines.Add($"VAE:     {entry.Vae?.Name ?? "(none found)"}");
+            if (entry.Family == DiffusionFamily.MiniMaxH3)
+            {
+                lines.Add($"Text encoder: {entry.Llm?.Name ?? "(none found)"}");
+                lines.Add($"Audio VAE: {entry.AudioVae?.Name ?? "(none found - the video will be silent)"}");
+                return string.Join(Environment.NewLine, lines);
+            }
+
             lines.Add($"T5:      {entry.T5?.Name ?? "(none found)"}");
 
             if (entry.ClipL is not null) lines.Add($"clip_l:  {entry.ClipL.Name}");
@@ -491,6 +498,10 @@ public sealed partial class DiffusionViewModel : ObservableObject, IDisposable
         if (!value.SupportsVideo)
         {
             GenerateVideo = false;
+        }
+        else if (value.VideoOnly)
+        {
+            GenerateVideo = true;
         }
 
         LoadSettingsFor(value);

@@ -170,6 +170,13 @@ public sealed partial class DiffusionModelScanner
             return DiffusionComponentRole.HighNoiseDiffusionModel;
         }
 
+        // Before the folder test: the audio VAE ships in vae/ beside the video one, and
+        // passed behind --vae it is simply the wrong model.
+        if (lower.Contains("audio_vae") || lower.Contains("audio-vae"))
+        {
+            return DiffusionComponentRole.AudioVae;
+        }
+
         foreach (var segment in relativeDirSegments)
         {
             var dir = segment.ToLowerInvariant();
@@ -225,6 +232,14 @@ public sealed partial class DiffusionModelScanner
             return DiffusionComponentRole.Vae;
         }
 
+        // The MiniMax H3 GGUF repos are flat: the denoisers sit loose beside the text
+        // encoder, in no diffusion_models/ folder. Left to the size test below they would be
+        // taken for all-in-one checkpoints and passed behind -m with no VAE or encoder.
+        if (lower.Contains("minimax"))
+        {
+            return DiffusionComponentRole.DiffusionModel;
+        }
+
         // Nothing named it, so fall back to size. An all-in-one checkpoint carries a VAE
         // and text encoders inside it and is never small; a loose file of a few hundred
         // megabytes at this point is a component this scanner has no name for, and
@@ -240,6 +255,11 @@ public sealed partial class DiffusionModelScanner
         if (lowerName.Contains("clip_vision") || lowerName.Contains("clip-vision"))
         {
             return DiffusionComponentRole.ClipVision;
+        }
+
+        if (lowerName.Contains("qwen3vl") || lowerName.Contains("qwen3-vl") || lowerName.Contains("qwen3_vl"))
+        {
+            return DiffusionComponentRole.Llm;
         }
 
         if (lowerName.Contains("umt5") || lowerName.Contains("t5xxl") || lowerName.Contains("t5-xxl")
@@ -267,6 +287,9 @@ public sealed partial class DiffusionModelScanner
     {
         var haystack = (string.Join('/', relativeDirSegments) + "/" + fileName).ToLowerInvariant();
 
+        // First, because its files borrow other families' tokens: the text encoder is a
+        // "qwen3vl" and the unsloth quants end in "_XL".
+        if (haystack.Contains("minimax")) return DiffusionFamily.MiniMaxH3;
         if (haystack.Contains("wan")) return DiffusionFamily.Wan;
         if (haystack.Contains("ltx")) return DiffusionFamily.Ltx;
         if (haystack.Contains("hunyuan")) return DiffusionFamily.HunyuanVideo;
@@ -321,6 +344,29 @@ public sealed partial class DiffusionModelScanner
                 Dir = dir,
                 BaseName = baseName,
                 Quant = quant
+            };
+        }
+
+        if (family == DiffusionFamily.MiniMaxH3)
+        {
+            // H3 loads only its own VAE pair and its own cut of Qwen3-VL (50 layers, no
+            // final norm). A Wan VAE or a stock Qwen3-VL in the same tree is a near miss
+            // that fails deep in the loader, so only files carrying the family name are
+            // candidates and anything else is reported as missing.
+            var own = all
+                .Where(c => c.Name.Contains("minimax", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            return new DiffusionModelEntry
+            {
+                Model = model,
+                Family = family,
+                Dir = dir,
+                BaseName = baseName,
+                Quant = quant,
+                Vae = PickBest(own, DiffusionComponentRole.Vae, family, model.Name),
+                AudioVae = PickBest(own, DiffusionComponentRole.AudioVae, family, model.Name),
+                Llm = PickBest(own, DiffusionComponentRole.Llm, family, model.Name)
             };
         }
 
@@ -436,6 +482,7 @@ public sealed partial class DiffusionModelScanner
             DiffusionFamily.QwenImage => "qwen",
             DiffusionFamily.Ltx => "ltx",
             DiffusionFamily.HunyuanVideo => "hunyuan",
+            DiffusionFamily.MiniMaxH3 => "minimax",
             DiffusionFamily.StableDiffusion3 => "sd3",
             DiffusionFamily.StableDiffusionXl => "xl",
             DiffusionFamily.Chroma => "chroma",

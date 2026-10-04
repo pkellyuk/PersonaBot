@@ -30,6 +30,11 @@ public partial class MainWindowViewModel
 
     private static string GetMenuItemSelectionKey(MenuItemModel item)
     {
+        if (item.SummaryStateId != null)
+        {
+            return $"selection:summaries:{item.SummaryStateId}";
+        }
+
         if (item.Project != null && item.Thread != null)
         {
             return $"selection:thread:{item.Project.Id}:{item.Thread.Id}";
@@ -53,6 +58,11 @@ public partial class MainWindowViewModel
 
     private static string GetMenuItemExpandedKey(MenuItemModel item)
     {
+        if (item.SummaryStateId != null)
+        {
+            return $"summaries:{item.SummaryStateId}";
+        }
+
         // For thread items (project-specific chat threads)
         if (item.Project != null && item.Thread != null)
         {

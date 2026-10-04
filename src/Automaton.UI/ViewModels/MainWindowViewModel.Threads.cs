@@ -1197,6 +1197,7 @@ public partial class MainWindowViewModel
                 case "compaction_completed":
                     Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
+                        ScheduleSummaryNodeRefresh();
                         ShowCompactionNotificationDialog(
                             streamEvent.EstimatedTokens ?? 0,
                             streamEvent.FinalTokens ?? 0,

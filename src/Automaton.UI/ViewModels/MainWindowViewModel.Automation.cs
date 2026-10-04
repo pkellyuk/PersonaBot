@@ -121,73 +121,7 @@ public partial class MainWindowViewModel
 
         private static string BuildCompactionTranscript(IReadOnlyList<Message> messages, ConversationCompressionSettings settings)
         {
-            var builder = new StringBuilder();
-            var maxCharacters = Math.Max(settings.SummaryMaxCharacters * 4, 12000);
-
-            foreach (var message in messages)
-            {
-                var role = string.IsNullOrWhiteSpace(message.Role) ? "message" : message.Role;
-                builder.Append(role);
-                builder.AppendLine(":");
-
-                if (!string.IsNullOrWhiteSpace(message.Content))
-                {
-                    builder.AppendLine(message.Content.Trim());
-                }
-
-                foreach (var part in message.Parts)
-                {
-                    if (!string.IsNullOrWhiteSpace(part.Text))
-                    {
-                        builder.Append('[');
-                        builder.Append(part.Type ?? "part");
-                        builder.Append("] ");
-                        builder.AppendLine(part.Text.Trim());
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(part.Tool))
-                    {
-                        builder.Append("[tool] ");
-                        builder.Append(part.Tool);
-
-                        var inputSummary = CompressionSupport.SummarizeToolInput(part.State?.Input);
-                        if (!string.IsNullOrWhiteSpace(inputSummary))
-                        {
-                            builder.Append(" ");
-                            builder.Append(inputSummary);
-                        }
-
-                        if (!string.IsNullOrWhiteSpace(part.State?.Title))
-                        {
-                            builder.Append(" title=");
-                            builder.Append(CompressionSupport.Truncate(part.State.Title, 80));
-                        }
-
-                        builder.AppendLine();
-
-                        if (!string.IsNullOrWhiteSpace(part.State?.Output))
-                        {
-                            builder.AppendLine(CompressionSupport.Truncate(part.State.Output, 800));
-                        }
-
-                        if (!string.IsNullOrWhiteSpace(part.State?.Error))
-                        {
-                            builder.Append("[tool-error] ");
-                            builder.AppendLine(CompressionSupport.Truncate(part.State.Error, 400));
-                        }
-                    }
-                }
-
-                builder.AppendLine();
-
-                if (builder.Length >= maxCharacters)
-                {
-                    builder.AppendLine("[Transcript truncated for compaction prompt]");
-                    break;
-                }
-            }
-
-            return builder.ToString().Trim();
+            return CompressionSupport.BuildCompressionTranscript(messages, settings);
         }
 
         private async Task<(bool Applied, int StartingTokens, int FinalTokens, int TriggerTokens, int LimitTokens, int Passes, bool StillOverLimit)> CompactContextToFitIfNeededAsync(

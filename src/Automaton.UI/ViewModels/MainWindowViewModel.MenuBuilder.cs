@@ -201,6 +201,9 @@ public partial class MainWindowViewModel
 
         SyncMenuItemProcessingStates();
 
+        // The thread items were just rebuilt without their Summaries nodes.
+        RefreshSummaryNodes();
+
         // Restore expanded states for main menu items (like Projects menu item itself)
         if (hasSavedExpandedStates && savedExpandedToClear != null)
         {

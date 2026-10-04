@@ -132,6 +132,7 @@ public static class AutomatonToolRegistration
         services.AddSingleton<ITool, RememberTool>();
         services.AddSingleton<ITool, RememberGlobalTool>();
         services.AddSingleton<ITool, GetConversationTool>();
+        services.AddSingleton<ITool, ConversationSummariesTool>();
         services.AddSingleton<ITool, RebuildSearchIndexTool>();
         services.AddSingleton<ITool, CalendarControlTool>();
         services.AddSingleton<ITool, DreamWriteTool>();

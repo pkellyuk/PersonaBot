@@ -458,6 +458,7 @@ public partial class App : Application
         services.AddSingleton<ITool, RememberTool>();
         services.AddSingleton<ITool, RememberGlobalTool>();
         services.AddSingleton<ITool, GetConversationTool>();
+        services.AddSingleton<ITool, ConversationSummariesTool>();
         services.AddSingleton<ITool, RebuildSearchIndexTool>();
         // Dream curation tools — only useful inside a chat with the Dream toggle on.
         services.AddSingleton<ITool, DreamWriteTool>();

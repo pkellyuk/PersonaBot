@@ -209,6 +209,7 @@ public class Application
         services.AddSingleton<ITool, RememberTool>();
         services.AddSingleton<ITool, RememberGlobalTool>();
         services.AddSingleton<ITool, GetConversationTool>();
+        services.AddSingleton<ITool, ConversationSummariesTool>();
         services.AddSingleton<ITool, RebuildSearchIndexTool>();
         services.AddSingleton<ITool, DreamWriteTool>();
         services.AddSingleton<ITool, DreamReadTool>();

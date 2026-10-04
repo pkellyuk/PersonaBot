@@ -630,6 +630,10 @@ public partial class MainWindowViewModel
                     InitializeDirector();
                     DirectorViewModel?.LoadAsync().FireAndForget();
                     StatusText = "Director";
+                    RefreshSummaryNodes();
+                    break;
+                case SummariesViewType:
+                    ShowSummaries(item);
                     break;
                 case "Models":
                     InitializeModelStudio();

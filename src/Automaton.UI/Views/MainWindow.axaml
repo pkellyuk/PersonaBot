@@ -574,6 +574,16 @@
                             </ContentControl.ContentTemplate>
                         </ContentControl>
 
+                        <!-- Summaries View (one conversation's compaction summaries, opened from the node beside its chat) -->
+                        <ContentControl Content="{Binding SummariesViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Summaries}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:SummariesViewModel">
+                                    <views:SummariesView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
                         <!-- Models View (workspace-level: local GGUF models and the HF downloader) -->
                         <ContentControl Content="{Binding ModelStudioViewModel}"
                                         IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Models}">

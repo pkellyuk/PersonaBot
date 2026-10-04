@@ -71,6 +71,16 @@ public partial class MenuItemModel : ObservableObject
     public string? RemoteThreadId { get; init; }
 
     /// <summary>
+    /// For a Summaries node: the conversation whose compaction summaries it opens. The node
+    /// deliberately carries no <see cref="Thread"/> - it sits under a chat but is not one,
+    /// and everything that finds "the item for this thread" must keep finding the chat.
+    /// </summary>
+    public string? SummaryStateId { get; init; }
+
+    /// <summary>For a Summaries node: the name of the conversation, for the page's heading.</summary>
+    public string? SummaryTitle { get; init; }
+
+    /// <summary>
     /// Gets the view type for this menu item, considering both the base ViewType 
     /// and any project-specific override.
     /// For project-specific items (Goals, Files, Tools), this returns "GoalsProject", etc.

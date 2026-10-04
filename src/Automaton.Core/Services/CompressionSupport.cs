@@ -119,7 +119,7 @@ public static class CompressionSupport
             return false;
         }
 
-        context.Messages = ApplySummary(slices, summary);
+        context.Messages = ApplySummary(slices, summary, context.SessionId, OffersChapterTool(context));
         return true;
     }
 
@@ -174,7 +174,7 @@ public static class CompressionSupport
             return new CompressionOperationResult(false, estimatedTokens, triggerTokens, usedFallback);
         }
 
-        context.Messages = ApplySummary(slices, summary);
+        context.Messages = ApplySummary(slices, summary, context.SessionId, OffersChapterTool(context));
         return new CompressionOperationResult(true, estimatedTokens, triggerTokens, usedFallback);
     }
 
@@ -241,6 +241,136 @@ public static class CompressionSupport
                 .Distinct(StringComparer.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// The stretch about to be compacted, written out for the model that will summarise it.
+    /// </summary>
+    /// <remarks>
+    /// The prompt has room for only so much, and what does not fit has to be left out
+    /// somewhere. It used to be everything after the first <c>max(4 x summary, 12000)</c>
+    /// characters, so the summary of a long stretch described how it began and nothing of
+    /// how it ended - and the end is what the conversation carries on from. Now the opening
+    /// keeps a quarter of the room and the close three quarters, with the gap marked.
+    /// </remarks>
+    public static string BuildCompressionTranscript(IReadOnlyList<Message> messages, ConversationCompressionSettings settings)
+    {
+        var maxCharacters = Math.Max(settings.SummaryMaxCharacters * 4, 12000);
+        var blocks = (messages ?? []).Where(message => message != null).Select(DescribeForTranscript).ToList();
+
+        if (blocks.Sum(block => block.Length) <= maxCharacters)
+        {
+            return string.Concat(blocks).Trim();
+        }
+
+        var headBudget = maxCharacters / 4;
+        var tailBudget = maxCharacters - headBudget;
+
+        var head = 0;
+        var headLength = 0;
+        while (head < blocks.Count && headLength + blocks[head].Length <= headBudget)
+        {
+            headLength += blocks[head].Length;
+            head++;
+        }
+
+        var tail = blocks.Count;
+        var tailLength = 0;
+        while (tail > head && tailLength + blocks[tail - 1].Length <= tailBudget)
+        {
+            tailLength += blocks[tail - 1].Length;
+            tail--;
+        }
+
+        // One message larger than its whole share would otherwise leave that end empty.
+        var builder = new StringBuilder();
+        if (head == 0 && blocks.Count > 0)
+        {
+            builder.AppendLine(Truncate(blocks[0], headBudget));
+            head = 1;
+            tail = Math.Max(tail, head);
+        }
+        else
+        {
+            builder.Append(string.Concat(blocks.Take(head)));
+        }
+
+        if (tail > head)
+        {
+            builder.AppendLine($"[... {tail - head} message(s) from the middle of this stretch are not shown ...]");
+            builder.AppendLine();
+        }
+
+        if (tail == blocks.Count && tail > head)
+        {
+            var last = blocks[^1];
+            builder.AppendLine(last.Length <= tailBudget ? last : "..." + last[^Math.Max(tailBudget - 3, 0)..]);
+        }
+        else
+        {
+            builder.Append(string.Concat(blocks.Skip(tail)));
+        }
+
+        AutomatonDebug.Log($"CompressionSupport.BuildCompressionTranscript: {blocks.Count} message(s) over the {maxCharacters}-character budget; kept the first {head} and the last {blocks.Count - tail}");
+        return builder.ToString().Trim();
+    }
+
+    private static string DescribeForTranscript(Message message)
+    {
+        var builder = new StringBuilder();
+        builder.Append(string.IsNullOrWhiteSpace(message.Role) ? "message" : message.Role);
+        builder.AppendLine(":");
+
+        if (!string.IsNullOrWhiteSpace(message.Content))
+        {
+            builder.AppendLine(message.Content.Trim());
+        }
+
+        foreach (var part in message.Parts ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(part.Text))
+            {
+                builder.Append('[');
+                builder.Append(part.Type ?? "part");
+                builder.Append("] ");
+                builder.AppendLine(part.Text.Trim());
+            }
+
+            if (!string.IsNullOrWhiteSpace(part.Tool))
+            {
+                builder.Append("[tool] ");
+                builder.Append(part.Tool);
+
+                var inputSummary = SummarizeToolInput(part.State?.Input);
+                if (!string.IsNullOrWhiteSpace(inputSummary))
+                {
+                    builder.Append(' ');
+                    builder.Append(inputSummary);
+                }
+
+                if (!string.IsNullOrWhiteSpace(part.State?.Title))
+                {
+                    builder.Append(" title=");
+                    builder.Append(Truncate(part.State.Title, 80));
+                }
+
+                builder.AppendLine();
+
+                if (!string.IsNullOrWhiteSpace(part.State?.Output))
+                {
+                    builder.AppendLine(Truncate(part.State.Output, 800));
+                }
+
+                if (!string.IsNullOrWhiteSpace(part.State?.Error))
+                {
+                    builder.Append("[tool-error] ");
+                    builder.AppendLine(Truncate(part.State.Error, 400));
+                }
+            }
+        }
+
+        builder.AppendLine();
+        return builder.ToString();
+    }
+
     public static List<Message> CompressMessages(
         IReadOnlyList<Message> messages,
         ConversationCompressionSettings settings,
@@ -260,7 +390,7 @@ public static class CompressionSupport
             return messages.ToList();
         }
 
-        return ApplySummary(slices, summary);
+        return ApplySummary(slices, summary, sessionId: null, toolOffered: true);
     }
 
     public static string MergeSummaryBodyWithHeader(string header, string body, int estimatedTokens, int triggerTokens)
@@ -455,18 +585,29 @@ public static class CompressionSupport
         return Math.Max(1, recentToKeep);
     }
 
-    private static List<Message> ApplySummary(CompressionSlices slices, string summary)
+    /// <summary>Unknown counts as offered: only a turn that has said what it offers can say it does not.</summary>
+    private static bool OffersChapterTool(ToolContext context) =>
+        context.AvailableToolIds == null || context.AvailableToolIds.Contains(ConversationChapters.ToolId, StringComparer.OrdinalIgnoreCase);
+
+    private static List<Message> ApplySummary(CompressionSlices slices, string summary, string? sessionId, bool toolOffered)
     {
         var result = new List<Message>(slices.PreservedPrefix.Count + slices.PreservedSuffix.Count);
         if (slices.PreservedPrefix.Count > 0)
         {
             result.AddRange(slices.PreservedPrefix.Take(slices.PreservedPrefix.Count - 1));
             var summaryHost = slices.PreservedPrefix[^1];
+
+            // The summary this one replaces is not thrown away: it stays stored as a chapter,
+            // and the new summary carries a contents page pointing back at it and the ones
+            // before it. See ConversationChapters.
+            var earlier = ConversationChapters.EarlierTitles(summaryHost.Content, sessionId);
+            AutomatonDebug.Log($"CompressionSupport.ApplySummary: writing chapter {earlier.Count + 1} with {earlier.Count} earlier chapter(s) on its contents page");
+
             result.Add(new Message
             {
                 Id = summaryHost.Id,
                 Role = summaryHost.Role,
-                Content = MergeSummary(summaryHost.Content, summary),
+                Content = MergeSummary(summaryHost.Content, ConversationChapters.WithIndex(summary, earlier, toolOffered)),
                 Parts = summaryHost.Parts
             });
         }
@@ -539,7 +680,9 @@ public static class CompressionSupport
             return null;
         }
 
-        var summary = content[index..].Trim();
+        // The contents page of earlier chapters rides under the summary but is not part of
+        // it: what is stored and searched is the chapter's own text.
+        var summary = ConversationChapters.StripIndex(content[index..]).Trim();
         if (summary.Length == 0)
         {
             return null;

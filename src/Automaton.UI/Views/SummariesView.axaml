@@ -1,0 +1,118 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="600"
+             x:Class="Automaton.UI.Views.SummariesView"
+             x:DataType="vm:SummariesViewModel">
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSecondaryBrush}"
+                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,15">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="15">
+                    <PathIcon Data="{x:Static shared:UiIcons.Document}"
+                              Width="24" Height="24"
+                              Foreground="{StaticResource AccentPrimaryBrush}"/>
+                    <TextBlock Text="{Binding Title}"
+                               FontSize="20" FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <Border Background="{StaticResource BgTertiaryBrush}"
+                            CornerRadius="12" Padding="10,4"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding CountText}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Border>
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Command="{Binding RefreshCommand}"
+                        Background="{StaticResource BgTertiaryBrush}"
+                        Padding="12,8" CornerRadius="6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <PathIcon Data="{x:Static shared:UiIcons.Refresh}"
+                                  Width="14" Height="14"
+                                  Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <TextBlock Text="Refresh" FontSize="13"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- Chapters -->
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      Background="{StaticResource BgPrimaryBrush}">
+            <StackPanel Margin="15" Spacing="10">
+                <TextBlock Text="Each time this conversation is compacted, the messages that leave the model's context are summarised as a chapter and kept here. The model sees the newest chapter and a contents page of the rest, and can read any of them back."
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Foreground="{StaticResource TextTertiaryBrush}"
+                           Margin="5,0,5,6"/>
+
+                <TextBlock Text="{Binding ErrorMessage}"
+                           FontSize="13"
+                           TextWrapping="Wrap"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Margin="5,10"
+                           IsVisible="{Binding HasError}"/>
+
+                <TextBlock Text="This conversation has not been compacted yet, so nothing has been summarised: everything said in it is still in the model's context."
+                           FontSize="13"
+                           TextWrapping="Wrap"
+                           Foreground="{StaticResource TextTertiaryBrush}"
+                           Margin="5,20"
+                           IsVisible="{Binding IsEmpty}"/>
+
+                <ItemsControl ItemsSource="{Binding Chapters}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:SummaryChapterItem}">
+                            <Border Background="{StaticResource BgCardBrush}"
+                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Margin="0,0,0,10"
+                                    Padding="14">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Heading}"
+                                                   FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                                            <TextBlock Text="{Binding Size}"
+                                                       FontSize="10"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{StaticResource TextDim}"/>
+                                            <TextBlock Text="{Binding WrittenAt}"
+                                                       FontSize="10"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{StaticResource TextDim}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="{Binding Title}"
+                                               FontSize="13" FontWeight="SemiBold"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <SelectableTextBlock Text="{Binding Content}"
+                                                         FontSize="13"
+                                                         TextWrapping="Wrap"
+                                                         Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

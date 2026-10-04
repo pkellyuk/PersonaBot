@@ -1058,78 +1058,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         IReadOnlyList<Message> messages,
         ConversationCompressionSettings settings)
     {
-        var sb = new System.Text.StringBuilder();
-        var maxCharacters = Math.Max(settings.SummaryMaxCharacters * 4, 12000);
-
-        foreach (var message in messages ?? [])
-        {
-            if (message == null)
-            {
-                continue;
-            }
-
-            var role = string.IsNullOrWhiteSpace(message.Role) ? "message" : message.Role;
-            sb.Append(role);
-            sb.AppendLine(":");
-
-            if (!string.IsNullOrWhiteSpace(message.Content))
-            {
-                sb.AppendLine(message.Content.Trim());
-            }
-
-            foreach (var part in message.Parts ?? [])
-            {
-                if (!string.IsNullOrWhiteSpace(part.Text))
-                {
-                    sb.Append('[');
-                    sb.Append(part.Type ?? "part");
-                    sb.Append("] ");
-                    sb.AppendLine(part.Text.Trim());
-                }
-
-                if (!string.IsNullOrWhiteSpace(part.Tool))
-                {
-                    sb.Append("[tool] ");
-                    sb.Append(part.Tool);
-
-                    var inputSummary = CompressionSupport.SummarizeToolInput(part.State?.Input);
-                    if (!string.IsNullOrWhiteSpace(inputSummary))
-                    {
-                        sb.Append(" ");
-                        sb.Append(inputSummary);
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(part.State?.Title))
-                    {
-                        sb.Append(" title=");
-                        sb.Append(CompressionSupport.Truncate(part.State.Title, 80));
-                    }
-
-                    sb.AppendLine();
-
-                    if (!string.IsNullOrWhiteSpace(part.State?.Output))
-                    {
-                        sb.AppendLine(CompressionSupport.Truncate(part.State.Output, 800));
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(part.State?.Error))
-                    {
-                        sb.Append("[tool-error] ");
-                        sb.AppendLine(CompressionSupport.Truncate(part.State.Error, 400));
-                    }
-                }
-            }
-
-            sb.AppendLine();
-
-            if (sb.Length >= maxCharacters)
-            {
-                sb.AppendLine("[Transcript truncated for compaction prompt]");
-                break;
-            }
-        }
-
-        return sb.ToString().Trim();
+        return CompressionSupport.BuildCompressionTranscript(messages, settings);
     }
 
     private static string ClampCompressionResponse(string? text, int maxCharacters)

@@ -1080,6 +1080,11 @@ public sealed class DirectorConversationService
         // Friday", "stop that check" - no keyword list covers it.
         Add("calendar");
 
+        // Always offered as well. The Director's conversation runs for days and is compacted
+        // many times; its summary carries a contents page of the chapters before it, and a
+        // contents page that names a tool the turn was not given is worse than none.
+        Add(ConversationChapters.ToolId);
+
         var messages = context.Messages ?? [];
         var latest = messages.LastOrDefault(message =>
             string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))?.Content ?? string.Empty;

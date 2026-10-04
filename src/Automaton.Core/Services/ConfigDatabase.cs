@@ -2126,6 +2126,42 @@ public sealed class ConfigDatabase : IDisposable
         return rows;
     }
 
+    /// <summary>
+    /// The conversation a session belongs to, or null. A tool is handed the session and the
+    /// summaries are filed under the conversation, so this is the step between them.
+    /// </summary>
+    public string? FindStateIdBySession(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return null;
+        }
+
+        var row = Query(@"
+            SELECT Id
+            FROM ConversationState
+            WHERE SessionId = @SessionId
+            ORDER BY IsArchived ASC, UpdatedAt DESC
+            LIMIT 1",
+            new SqliteParameter("@SessionId", sessionId)).FirstOrDefault();
+        return row?["Id"] as string;
+    }
+
+    /// <summary>How many compaction summaries each conversation has, for the ones that have any.</summary>
+    public Dictionary<string, int> LoadConversationSummaryCounts()
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in Query("SELECT StateId, COUNT(*) AS Chapters FROM ConversationSummaries GROUP BY StateId"))
+        {
+            if (row["StateId"] is string stateId)
+            {
+                counts[stateId] = Convert.ToInt32(row["Chapters"] ?? 0);
+            }
+        }
+
+        return counts;
+    }
+
     /// <summary>Every distinct compaction summary recorded for a conversation, oldest first.</summary>
     public List<Dictionary<string, object?>> LoadConversationSummaries(string stateId)
     {

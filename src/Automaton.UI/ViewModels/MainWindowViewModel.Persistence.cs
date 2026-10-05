@@ -674,6 +674,19 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // A chat is opened showing its latest 100 messages, with the rest behind "load more".
+        // This copy is then a window onto the conversation, not the conversation, and saving
+        // its message list would delete every stored message outside the window - which is
+        // what happened: opening a long chat and touching anything that saves cut it to its
+        // last 100 messages, with no summary of what went and nothing said. The host owns the
+        // messages; a partial copy writes the settings and leaves them alone.
+        if (session.HasOlderMessages)
+        {
+            AutomatonDebug.LogWarning($"[MainWindowViewModel] SaveConversationStateAsync: {session.Key} holds {session.RemoteLoadedCount} of {session.RemoteTotalMessageCount} messages, saving metadata only so the rest are not pruned");
+            session.PersistenceService.UpdateMetadataOnly(state);
+            return;
+        }
+
         var success = await session.PersistenceService.SaveStateAsync(state);
 
         // A save is when a new compaction summary reaches the store, so it is when a

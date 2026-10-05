@@ -603,6 +603,9 @@ public static class CompressionSupport
             var earlier = ConversationChapters.EarlierTitles(summaryHost.Content, sessionId);
             AutomatonDebug.Log($"CompressionSupport.ApplySummary: writing chapter {earlier.Count + 1} with {earlier.Count} earlier chapter(s) on its contents page");
 
+            // After the earlier titles are read, or this chapter would list itself among them.
+            ConversationChapters.TryStore(sessionId, summary);
+
             result.Add(new Message
             {
                 Id = summaryHost.Id,

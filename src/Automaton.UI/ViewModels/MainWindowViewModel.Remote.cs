@@ -683,7 +683,7 @@ public partial class MainWindowViewModel
     /// <summary>
     /// After a remote transcript load finishes, call this instead of UpdateSessionStatus
     /// directly so the cached live busy state wins over any stale "done loading" defaults.
-    /// If no cache entry exists, falls back to (idle, defaultIdleStatusText).
+    /// If no cache entry exists, falls back to what the transcript just reported.
     /// </summary>
     private void UpdateRemoteSessionStatusFromCache(ChatSessionState session, string defaultIdleStatusText)
     {
@@ -711,9 +711,18 @@ public partial class MainWindowViewModel
         }
         else
         {
-            isProcessing = false;
-            statusText = defaultIdleStatusText;
-            AutomatonDebug.Log($"[REMOTE_BUSY] UpdateRemoteSessionStatusFromCache: sessionKey={session.Key} cache MISS -> using default isProcessing=False statusText='{statusText}'");
+            // No cached status. A chat hosted on this machine never has one - the cache is
+            // keyed by remote device - so "nothing cached" used to mean "idle" for every
+            // local chat, and leaving a chat mid-turn and coming back switched its busy
+            // indicator off while the turn carried on. The transcript that has just been
+            // applied carries the host's live answer; that is what the session holds now.
+            isProcessing = session.IsProcessing;
+            statusText = isProcessing
+                ? (string.IsNullOrWhiteSpace(session.StatusText) || session.StatusText.StartsWith("Loading", StringComparison.OrdinalIgnoreCase)
+                    ? "LLM busy"
+                    : session.StatusText)
+                : defaultIdleStatusText;
+            AutomatonDebug.Log($"[REMOTE_BUSY] UpdateRemoteSessionStatusFromCache: sessionKey={session.Key} cache MISS -> using the transcript's isProcessing={isProcessing} statusText='{statusText}'");
         }
 
         UpdateSessionStatus(session, statusText, isProcessing);

@@ -205,6 +205,48 @@ public static partial class ConversationChapters
     }
 
     /// <summary>
+    /// Stores a chapter the moment it is written, rather than leaving it to the next save.
+    /// </summary>
+    /// <remarks>
+    /// A chapter used to reach the store only when the whole conversation was next saved by
+    /// whoever was running the turn, and that is at the end of the turn. A long agentic turn
+    /// compacts in its first minutes and runs for another hour; until it ended there was no
+    /// chapter to list, no node in the tree, and - if the turn was stopped or the app closed
+    /// first - no chapter ever. The later save finds the same text already stored and adds
+    /// nothing.
+    /// </remarks>
+    /// <returns>True when a new chapter was stored.</returns>
+    public static bool TryStore(string? sessionId, string? summary, ConfigDatabase? database = null)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(summary))
+        {
+            return false;
+        }
+
+        try
+        {
+            var source = database ?? ConfigDatabase.Instance;
+            var stateId = source.FindStateIdBySession(sessionId);
+            if (stateId == null)
+            {
+                AutomatonDebug.Log($"ConversationChapters.TryStore: session {sessionId} has no stored conversation yet; the chapter will be stored with its first save");
+                return false;
+            }
+
+            // Trimmed the way the save path reads it back out of the system message, so the
+            // two are the same text and the save does not store it a second time.
+            var stored = source.RecordConversationSummary(stateId, StripIndex(summary).Trim());
+            AutomatonDebug.Log($"ConversationChapters.TryStore: stateId={stateId}, stored={stored}");
+            return stored;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationChapters.TryStore: could not store the chapter for session {sessionId}: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
     /// The store, read without letting it break a compaction: a summary with a contents page
     /// that carried itself forward is far better than a turn that failed on a database lock.
     /// </summary>

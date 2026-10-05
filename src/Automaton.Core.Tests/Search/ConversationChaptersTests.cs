@@ -295,6 +295,33 @@ public sealed class ConversationChaptersTests : IDisposable
         Assert.Equal("the director's first stretch", chapter.Title);
     }
 
+    [Fact]
+    public void AChapter_IsStoredWhenItIsWritten_AndTheLaterSaveDoesNotStoreItAgain()
+    {
+        // A turn that compacts in its first minutes and runs for an hour: the chapter must be
+        // in the store, and so in the tree, long before the turn's own save.
+        SaveStateRow("state-1", "session-1");
+        var summary = SummaryHeader + "\nTOK 9>4; older ctx compacted.\n- the parcel for order 88213\n";
+
+        Assert.True(ConversationChapters.TryStore("session-1", summary, _source));
+
+        var chapter = Assert.Single(ConversationChapters.LoadForSession("session-1", _source)!);
+        Assert.Contains("88213", chapter.Title);
+
+        // What the save path later reads back out of the compacted system message.
+        var merged = CompressionSupport.MergeSummary(Prompt, ConversationChapters.WithIndex(summary, []));
+        Assert.False(_source.RecordConversationSummary("state-1", CompressionSupport.ExtractSummary(merged)!));
+        Assert.Single(_source.LoadConversationSummaries("state-1"));
+    }
+
+    [Fact]
+    public void StoringAChapter_ForASessionNobodyHasSaved_DoesNothing()
+    {
+        Assert.False(ConversationChapters.TryStore("never-saved", SummaryHeader + "\n- something", _source));
+        Assert.False(ConversationChapters.TryStore(null, SummaryHeader + "\n- something", _source));
+        Assert.False(ConversationChapters.TryStore("session-1", "  ", _source));
+    }
+
     // ── What the summariser is shown ───────────────────────────────────────
 
     [Fact]

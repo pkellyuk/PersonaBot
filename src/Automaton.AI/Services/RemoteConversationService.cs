@@ -1020,13 +1020,29 @@ public sealed class RemoteConversationService : IRemoteConversationService
             }
         };
 
-        var response = await modelSelection.Provider.GenerateResponseAsync(
+        // Asked for without thinking where the endpoint allows it, and with no reply limit of
+        // its own. The limit used to be the summary's size in tokens (500), which a model that
+        // reasons first spent entirely on reasoning: the reply came back empty and the stub
+        // fallback became the chapter. The prompt already names the size and the reply is
+        // clipped to it below, so the limit bought nothing.
+        var withoutThinking = ReasoningEffortSettings.WithThinkingOff(modelSelection.EffectiveConfig);
+        var provider = withoutThinking != null
+            ? _providerFactory.CreateProvider(modelSelection.ProviderKey, withoutThinking)
+            : modelSelection.Provider;
+        AutomatonDebug.Log($"RemoteConversationService.GenerateSummaryAsync: {modelSelection.ProviderKey}:{modelSelection.ModelId}, thinking {(withoutThinking != null ? "off" : "left as the chat has it")}");
+
+        var response = await provider.GenerateResponseAsync(
             promptMessages,
             new Dictionary<string, JsonSchema>(),
             modelSelection.ModelId,
             temperature: 0.1,
-            maxTokens: GetCompressionResponseTokenBudget(targetCharacters),
+            maxTokens: modelSelection.MaxOutputTokens ?? _llmConfig.MaxTokens,
             cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(response.Text))
+        {
+            AutomatonDebug.LogWarning($"RemoteConversationService.GenerateSummaryAsync: the summariser returned no text ({response.Reasoning?.Length ?? 0} reasoning characters); the chapter will be the fallback stub, not a summary");
+        }
 
         return ClampCompressionResponse(response.Text, targetCharacters);
     }
@@ -1084,12 +1100,6 @@ public sealed class RemoteConversationService : IRemoteConversationService
         return text.Length <= maxCharacters
             ? text
             : text[..(maxCharacters - 3)] + "...";
-    }
-
-    private static int GetCompressionResponseTokenBudget(int targetCharacters)
-    {
-        // Rough estimate: 4 characters per token
-        return Math.Max(targetCharacters / 4, 100);
     }
 
     /// <summary>

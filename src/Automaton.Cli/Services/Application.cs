@@ -1188,12 +1188,12 @@ public class Application
             }
         };
 
-        var response = await aiProvider.GenerateResponseAsync(
+        var response = await SummaryProvider(aiProvider).GenerateResponseAsync(
             promptMessages,
             new Dictionary<string, JsonSchema>(),
             _llmConfig.Model,
             temperature: 0.1,
-            maxTokens: GetCompressionResponseTokenBudget(targetCharacters),
+            maxTokens: _llmConfig.MaxTokens,
             cancellationToken: cancellationToken);
 
         return ClampCompressionResponse(response.Text, targetCharacters);
@@ -1238,12 +1238,12 @@ public class Application
             }
         };
 
-        var response = await aiProvider.GenerateResponseAsync(
+        var response = await SummaryProvider(aiProvider).GenerateResponseAsync(
             promptMessages,
             new Dictionary<string, JsonSchema>(),
             _llmConfig.Model,
             temperature: 0.1,
-            maxTokens: GetCompressionResponseTokenBudget(targetCharacters),
+            maxTokens: _llmConfig.MaxTokens,
             cancellationToken: cancellationToken);
 
         return ClampCompressionResponse(response.Text, targetCharacters);
@@ -1292,9 +1292,32 @@ public class Application
         return result.UsedFallback ? ", fallback formatter used" : string.Empty;
     }
 
-    private static int GetCompressionResponseTokenBudget(int targetCharacters)
+    /// <summary>
+    /// The provider a compaction summary is asked of: the chat's own, with thinking off where
+    /// the endpoint is known to take that (ReasoningEffortSettings.WithThinkingOff). A summary
+    /// has no reply limit of its own either - the old one, the summary's size in tokens, was
+    /// spent on reasoning by any model that thinks first, leaving no summary.
+    /// </summary>
+    private IAIProvider SummaryProvider(IAIProvider chatProvider)
     {
-        return Math.Clamp((int)Math.Ceiling(targetCharacters / 4.0), 256, 768);
+        var providerId = string.IsNullOrWhiteSpace(_llmConfig.Provider)
+            ? _appConfig.DefaultProvider
+            : _llmConfig.Provider;
+
+        if (!_appConfig.Providers.TryGetValue(providerId, out var providerConfig))
+        {
+            return chatProvider;
+        }
+
+        var withoutThinking = ReasoningEffortSettings.WithThinkingOff(
+            ReasoningEffortSettings.ApplyTo(providerConfig, _reasoningEffort));
+        if (withoutThinking == null)
+        {
+            return chatProvider;
+        }
+
+        var providerFactory = _serviceProvider.GetRequiredService<Automaton.AI.Interfaces.IProviderFactory>();
+        return providerFactory.CreateProvider(providerId, withoutThinking);
     }
 
     private static string? ClampCompressionResponse(string? text, int targetCharacters)

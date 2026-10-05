@@ -29,6 +29,30 @@ public sealed class ConversationCompressionSettings
         return Math.Clamp(SummaryMaxCharacters / 4, 800, 1600);
     }
 
+    /// <summary>
+    /// How much of the stretch being compacted the summarising model is shown, in characters.
+    /// </summary>
+    /// <remarks>
+    /// Half the model's own context, counted at four characters a token. The summary is
+    /// written by the same model, so its context is the room there is; half of it leaves the
+    /// other half for the prompt, the reply, and text that runs denser than four characters
+    /// a token (code does). This was a fixed 24,000 characters whatever the model, which on
+    /// a million-token context showed the summariser 13 of the 703 messages it was
+    /// summarising. The fixed figure is kept as the floor, and as the answer when the
+    /// context size is not known.
+    /// </remarks>
+    public int GetSummaryTranscriptCharacterBudget()
+    {
+        var floor = Math.Max(SummaryMaxCharacters * 4, 12000);
+        if (ContextLimitTokens <= 0)
+        {
+            return floor;
+        }
+
+        var halfTheContext = Math.Min((long)ContextLimitTokens / 2 * 4, int.MaxValue);
+        return (int)Math.Max(floor, halfTheContext);
+    }
+
     public int GetCompressionTriggerTokens()
     {
         if (ContextLimitTokens <= 0)

@@ -245,15 +245,17 @@ public static class CompressionSupport
     /// The stretch about to be compacted, written out for the model that will summarise it.
     /// </summary>
     /// <remarks>
-    /// The prompt has room for only so much, and what does not fit has to be left out
-    /// somewhere. It used to be everything after the first <c>max(4 x summary, 12000)</c>
-    /// characters, so the summary of a long stretch described how it began and nothing of
-    /// how it ended - and the end is what the conversation carries on from. Now the opening
-    /// keeps a quarter of the room and the close three quarters, with the gap marked.
+    /// The prompt has room for only so much - half the model's context, see
+    /// <see cref="ConversationCompressionSettings.GetSummaryTranscriptCharacterBudget"/> -
+    /// and what does not fit has to be left out somewhere. It used to be everything after
+    /// the first stretch that fitted, so the summary of a long stretch described how it began
+    /// and nothing of how it ended - and the end is what the conversation carries on from.
+    /// Now the opening keeps a quarter of the room and the close three quarters, with the
+    /// gap marked.
     /// </remarks>
     public static string BuildCompressionTranscript(IReadOnlyList<Message> messages, ConversationCompressionSettings settings)
     {
-        var maxCharacters = Math.Max(settings.SummaryMaxCharacters * 4, 12000);
+        var maxCharacters = settings.GetSummaryTranscriptCharacterBudget();
         var blocks = (messages ?? []).Where(message => message != null).Select(DescribeForTranscript).ToList();
 
         if (blocks.Sum(block => block.Length) <= maxCharacters)

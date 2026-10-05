@@ -2134,7 +2134,9 @@ public partial class MainWindowViewModel : ViewModelBase
             new Dictionary<string, JsonSchema>(),
             model: _llmConfig?.Model ?? "claude-sonnet-4-20250514",
             temperature: 0.2,
-            maxTokens: Math.Max(512, settings.GetAdaptiveSummaryCharacterLimit() / 2),
+            // No reply limit sized to the summary: a model that reasons first spent one on
+            // reasoning and returned nothing. The prompt names the size.
+            maxTokens: _llmConfig?.MaxTokens,
             cancellationToken: cancellationToken);
 
         return response.Text;

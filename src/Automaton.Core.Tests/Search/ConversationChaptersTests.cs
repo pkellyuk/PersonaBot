@@ -54,6 +54,14 @@ public sealed class ConversationChaptersTests : IDisposable
         SummaryMaxCharacters = 6000
     };
 
+    /// <summary>A model small enough that the transcript budget is its 24,000-character floor.</summary>
+    private static ConversationCompressionSettings SmallBudget => new()
+    {
+        ContextLimitTokens = 8_000,
+        RecentMessagesToKeep = 2,
+        SummaryMaxCharacters = 6000
+    };
+
     private static Message Say(string role, string text) => new() { Id = Guid.NewGuid().ToString(), Role = role, Content = text };
 
     /// <summary>A context with a system prompt and one exchange about <paramref name="topic"/>, plus a tail to keep.</summary>
@@ -346,7 +354,7 @@ public sealed class ConversationChaptersTests : IDisposable
             .Select(number => Say(number % 2 == 1 ? "user" : "assistant", $"message-{number:000} " + new string('x', 980)))
             .ToList();
 
-        var transcript = CompressionSupport.BuildCompressionTranscript(messages, Settings);
+        var transcript = CompressionSupport.BuildCompressionTranscript(messages, SmallBudget);
 
         Assert.Contains("message-001", transcript);
         Assert.Contains("message-060", transcript);
@@ -365,7 +373,7 @@ public sealed class ConversationChaptersTests : IDisposable
     {
         var messages = new List<Message> { Say("user", "opening"), Say("tool", new string('y', 90_000) + " the-very-end") };
 
-        var transcript = CompressionSupport.BuildCompressionTranscript(messages, Settings);
+        var transcript = CompressionSupport.BuildCompressionTranscript(messages, SmallBudget);
 
         Assert.Contains("opening", transcript);
         Assert.Contains("the-very-end", transcript);
@@ -383,5 +391,17 @@ public sealed class ConversationChaptersTests : IDisposable
             new SqliteParameter("@State", JsonSerializer.Serialize(state)),
             new SqliteParameter("@Session", sessionId),
             new SqliteParameter("@Now", now));
+    }
+
+    [Theory]
+    [InlineData(0, 24000)]          // context size unknown: the old fixed figure
+    [InlineData(8000, 24000)]       // a small model: never below it
+    [InlineData(105000, 210000)]    // a local 105k model: 52,500 tokens' worth
+    [InlineData(1000000, 2000000)]  // a million-token model: half a million tokens' worth
+    public void TheSummariserIsShownHalfTheModelsContext(int contextLimitTokens, int expectedCharacters)
+    {
+        var settings = new ConversationCompressionSettings { ContextLimitTokens = contextLimitTokens, SummaryMaxCharacters = 6000 };
+
+        Assert.Equal(expectedCharacters, settings.GetSummaryTranscriptCharacterBudget());
     }
 }

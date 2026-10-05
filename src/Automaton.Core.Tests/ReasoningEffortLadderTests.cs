@@ -87,4 +87,25 @@ public sealed class ReasoningEffortLadderTests
         // default one - the same trap every other field on this config has.
         Assert.Equal(new[] { "none", "max" }, applied.ReasoningEffortLevels);
     }
+
+    [Fact]
+    public void ASummaryIsAskedForWithoutThinkingOnlyWhereTheEndpointIsKnownToTakeIt()
+    {
+        // The provider names its ladder and "none" is on it: thinking goes off.
+        var named = ReasoningEffortSettings.WithThinkingOff(
+            new ProviderConfig { ReasoningEffortLevels = new List<string> { "none", "low", "high", "max" } });
+        Assert.NotNull(named);
+        Assert.Equal("none", named!.RequestParameters["reasoning_effort"].GetString());
+
+        // Its requests already carry a level: the field is understood, so it can be set to none.
+        var sending = ReasoningEffortSettings.WithThinkingOff(
+            ReasoningEffortSettings.ApplyTo(new ProviderConfig(), "high"));
+        Assert.Equal("none", sending!.RequestParameters["reasoning_effort"].GetString());
+
+        // Nothing says the endpoint knows the field, or its ladder has no off rung: left alone.
+        Assert.Null(ReasoningEffortSettings.WithThinkingOff(new ProviderConfig()));
+        Assert.Null(ReasoningEffortSettings.WithThinkingOff(
+            new ProviderConfig { ReasoningEffortLevels = new List<string> { "low", "high" } }));
+        Assert.Null(ReasoningEffortSettings.WithThinkingOff(null));
+    }
 }

@@ -180,6 +180,32 @@ public static class ReasoningEffortSettings
     }
 
     /// <summary>
+    /// The provider's config with thinking switched off, for a compaction summary; null when
+    /// the endpoint is not known to take the switch, and the caller keeps the config it has.
+    /// </summary>
+    /// <remarks>
+    /// A summary is a rewrite of text already in front of the model, and reasoning tokens are
+    /// billed against the same reply as the summary itself: a 900,000-token compaction came
+    /// back as 1,588 characters of thought and no summary at all. The switch is only sent
+    /// where it is known to be understood - the provider names its own ladder and "none" is
+    /// on it, or its requests already carry these fields - because an endpoint that rejects
+    /// unknown fields would fail the request instead.
+    /// </remarks>
+    public static ProviderConfig? WithThinkingOff(ProviderConfig? config)
+    {
+        if (config == null || !LevelsFor(config).Contains(None))
+        {
+            return null;
+        }
+
+        var namesItsLadder = config.ReasoningEffortLevels is { Count: > 0 };
+        var alreadySendsLevel = config.RequestParameters != null &&
+            (config.RequestParameters.ContainsKey("reasoning_effort") || config.RequestParameters.ContainsKey("chat_template_kwargs"));
+
+        return namesItsLadder || alreadySendsLevel ? ApplyTo(config, None) : null;
+    }
+
+    /// <summary>
     /// The template arguments, keeping any keys the provider was already configured with so
     /// a hand-written kwarg is not lost the moment the user clicks the effort control.
     /// </summary>

@@ -14,7 +14,8 @@ public readonly record struct CompressionOperationResult(
     bool Applied,
     int EstimatedTokens,
     int TriggerTokens,
-    bool UsedFallback = false);
+    bool UsedFallback = false,
+    string? SummaryError = null);
 
 public static class ContextCompressor
 {
@@ -148,6 +149,11 @@ public static class CompressionSupport
         var usedFallback = false;
         string? summary = null;
 
+        // Why there is no real summary, when there is none. It travels with the result so
+        // whoever shows the compaction can say so: a stub that passes for a summary is the
+        // loss nobody sees.
+        string? summaryError = null;
+
         try
         {
             summary = await buildSummaryAsync(
@@ -156,10 +162,16 @@ public static class CompressionSupport
                 estimatedTokens,
                 triggerTokens,
                 cancellationToken);
+
+            if (string.IsNullOrWhiteSpace(summary))
+            {
+                summaryError = "the model returned no summary text";
+            }
         }
         catch (Exception ex)
         {
             AutomatonDebug.LogError($"CompressionSupport.CompressAsync: AI summary generation failed: {ex.Message}. Falling back to simple summary.");
+            summaryError = ex.Message;
             // Fall through to use fallback summary
         }
 
@@ -171,11 +183,11 @@ public static class CompressionSupport
 
         if (string.IsNullOrWhiteSpace(summary))
         {
-            return new CompressionOperationResult(false, estimatedTokens, triggerTokens, usedFallback);
+            return new CompressionOperationResult(false, estimatedTokens, triggerTokens, usedFallback, summaryError);
         }
 
         context.Messages = ApplySummary(slices, summary, context.SessionId, OffersChapterTool(context));
-        return new CompressionOperationResult(true, estimatedTokens, triggerTokens, usedFallback);
+        return new CompressionOperationResult(true, estimatedTokens, triggerTokens, usedFallback, summaryError);
     }
 
     public static int EstimateTokens(IEnumerable<Message> messages)

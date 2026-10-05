@@ -145,6 +145,20 @@ public partial class MainWindowViewModel
 
         Dispatcher.UIThread.Post(() =>
         {
+            // A compaction is shown on its own chat wherever that chat is, on screen or not:
+            // a turn the goal scheduler started in a chat nobody is looking at compacts too,
+            // and its spinner in the tree is the only place that can be seen.
+            if (info.StreamEvent.Kind is "compaction_started" or "compaction_completed")
+            {
+                var compacting = FindSessionForStateId(info.StateId);
+                if (compacting != null && !compacting.IsRemoteConversation && compacting.GenerationCancellation == null)
+                {
+                    ApplyObservedConversationStreamEvent(compacting, info.StreamEvent);
+                }
+
+                return;
+            }
+
             var session = _currentChatSession;
             if (session == null ||
                 session.IsRemoteConversation ||
@@ -280,6 +294,14 @@ public partial class MainWindowViewModel
     {
         switch (streamEvent.Kind)
         {
+            case "compaction_started":
+                SetSessionCompacting(session, true);
+                break;
+
+            case "compaction_completed":
+                ReportCompaction(session, streamEvent);
+                break;
+
             case "tool_call_started":
                 AddToolActivityEntry(session, CreateToolCallActivityEntry(
                     streamEvent.ToolName ?? "unknown",

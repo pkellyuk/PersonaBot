@@ -37,7 +37,13 @@ public sealed class RemoteConversationService : IRemoteConversationService
     /// Optional callback for UI status messages during tool execution.
     /// When null, UI messages are silently dropped.
     /// </summary>
-    public Action<UIMessage>? UIMessageCallback { get; set; }
+    /// <summary>
+    /// Receives a tool's notices ("Background job started: ...") with the id of the
+    /// conversation the tool ran for. This service runs every chat's turns; without the id the
+    /// only place a listener could put a notice was the chat on screen, so one chat's
+    /// background jobs and errors turned up in whichever chat was being looked at.
+    /// </summary>
+    public Action<string, UIMessage>? UIMessageCallback { get; set; }
 
     public RemoteConversationService(
         ConversationTurnProcessor conversationTurnProcessor,
@@ -212,7 +218,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                     "Click the 'Perm: ASK' button in Chat Controls to switch to FULL mode and allow tool execution.");
             },
             AskQuestionCallback = effectiveAskQuestion,
-            UIMessageCallback = uiMessage ?? (_ => { })
+            UIMessageCallback = uiMessage == null ? _ => { } : message => uiMessage(stateId, message)
         };
 
         // Save user message BEFORE processing so it's preserved even if processing fails
@@ -933,6 +939,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // turn and the chat looks permanently stuck in compaction.
         var triggerTokensAtCompletion = triggerTokens;
         var applied = false;
+        var outcome = CompactionOutcomes.Failed;
+        string? outcomeError = null;
 
         // Compaction hands back a new list. The conversation state holds the old one, and
         // anything saved from the state before the turn ends would save the conversation as
@@ -960,7 +968,16 @@ public sealed class RemoteConversationService : IRemoteConversationService
 
             triggerTokensAtCompletion = result.TriggerTokens;
             applied = result.Applied;
-            AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: applied={result.Applied}");
+            outcome = !result.Applied
+                ? CompactionOutcomes.NotApplied
+                : result.UsedFallback ? CompactionOutcomes.Stub : CompactionOutcomes.Summarised;
+            outcomeError = result.SummaryError;
+            AutomatonDebug.Log($"RemoteConversationService.CompressConversationIfNeededAsync: applied={result.Applied}, outcome={outcome}, summaryError={outcomeError ?? "(none)"}");
+        }
+        catch (Exception ex)
+        {
+            outcomeError = ex.Message;
+            throw;
         }
         finally
         {
@@ -975,7 +992,9 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 EstimatedTokens = estimatedTokens,
                 FinalTokens = finalTokens,
                 TriggerTokens = triggerTokensAtCompletion,
-                LimitTokens = modelSelection.CompressionSettings.ContextLimitTokens
+                LimitTokens = modelSelection.CompressionSettings.ContextLimitTokens,
+                CompactionOutcome = outcome,
+                ErrorMessage = outcomeError
             });
         }
 

@@ -129,6 +129,10 @@ public partial class MenuItemModel : ObservableObject
     [ObservableProperty]
     private bool _isProcessing;
 
+    /// <summary>True while this chat's context is being compacted: its spinner shows amber.</summary>
+    [ObservableProperty]
+    private bool _isCompacting;
+
     /// <summary>
     /// Sets the IsProcessing property. This method is used by the ViewModel to update
     /// the processing state for this menu item from outside the class.

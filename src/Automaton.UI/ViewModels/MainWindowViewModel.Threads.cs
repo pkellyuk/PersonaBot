@@ -1191,19 +1191,11 @@ public partial class MainWindowViewModel
             switch (streamEvent.Kind)
             {
                 case "compaction_started":
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => BeginCompactionNotificationDialog());
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => SetSessionCompacting(session, true));
                     return;
 
                 case "compaction_completed":
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    {
-                        ScheduleSummaryNodeRefresh();
-                        ShowCompactionNotificationDialog(
-                            streamEvent.EstimatedTokens ?? 0,
-                            streamEvent.FinalTokens ?? 0,
-                            streamEvent.TriggerTokens ?? 0,
-                            streamEvent.LimitTokens ?? 0);
-                    });
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => ReportCompaction(session, streamEvent));
                     return;
 
                 case "tool_call_started":

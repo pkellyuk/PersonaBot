@@ -97,6 +97,15 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // The Send button is off while this chat compacts; Enter and a spoken turn come
+        // straight here. What was typed stays in the box for when it has finished.
+        if (session.IsCompacting)
+        {
+            AutomatonDebug.Log($"[ChatFlow] Exit {nameof(SendMessageAsync)} (chat {session.Key} is compacting; input held)");
+            StatusText = "Compacting context - send again when it has finished";
+            return;
+        }
+
         // Director mode is an explicit alternate destination for the shared composer.
         // It exits before slash commands, protocol dispatch, context insertion, or the
         // normal chat provider can observe the text.

@@ -637,6 +637,12 @@ public partial class MainWindowViewModel
                 OnLiveVoiceReplyFinished(session);
             }
 
+            // A turn that has ended is not compacting, whether or not its completion arrived.
+            if (!isProcessing)
+            {
+                SetSessionCompacting(session, false);
+            }
+
             // Update the corresponding menu item's IsProcessing state
             var menuItem = FindMenuItemForSession(session.Key);
             AutomatonDebug.Log($"[REMOTE_BUSY] UpdateSessionStatus: FindMenuItemForSession({session.Key}) -> {(menuItem == null ? "NULL" : $"label='{menuItem.Label}' viewType={menuItem.ViewType}")}");
@@ -669,6 +675,7 @@ public partial class MainWindowViewModel
             _persistenceService = session.PersistenceService;
             _generationCancellation = session.GenerationCancellation;
             IsProcessing = session.IsProcessing;
+            IsCompacting = session.IsCompacting;
             StatusText = session.StatusText;
             ContextUsage = session.ContextUsage;
             IsAtBottom = session.IsAtBottom;

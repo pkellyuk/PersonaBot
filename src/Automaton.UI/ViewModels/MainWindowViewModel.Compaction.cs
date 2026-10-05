@@ -40,6 +40,10 @@ public partial class MainWindowViewModel
 
     public void CloseCompactionNotification()
     {
+        // A compaction started from this window that ended without reporting.
+        SetSessionCompacting(_locallyCompactingSession, false);
+        _locallyCompactingSession = null;
+
         NotificationViewModel?.Dispose();
         ShowNotification = false;
         NotificationViewModel = null;

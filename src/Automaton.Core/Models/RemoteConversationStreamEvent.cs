@@ -43,4 +43,29 @@ public sealed class RemoteConversationStreamEvent
     /// senders.
     [JsonPropertyName("limitTokens")]
     public int? LimitTokens { get; set; }
+
+    /// How a compaction ended, on `compaction_completed`: one of the
+    /// <see cref="CompactionOutcomes"/>. With <see cref="ErrorMessage"/> for the reason when
+    /// it is not <see cref="CompactionOutcomes.Summarised"/>. Null on legacy senders.
+    [JsonPropertyName("compactionOutcome")]
+    public string? CompactionOutcome { get; set; }
+}
+
+/// <summary>How a compaction ended.</summary>
+public static class CompactionOutcomes
+{
+    /// <summary>The older messages were replaced by a summary the model wrote.</summary>
+    public const string Summarised = "summarised";
+
+    /// <summary>
+    /// The older messages were replaced, but by the stub fallback: the model's summary
+    /// failed or came back empty. The context is smaller and nothing describes what left it.
+    /// </summary>
+    public const string Stub = "stub";
+
+    /// <summary>Nothing was changed.</summary>
+    public const string NotApplied = "not_applied";
+
+    /// <summary>Compaction itself threw.</summary>
+    public const string Failed = "failed";
 }

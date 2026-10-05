@@ -238,7 +238,7 @@
                                         <PathIcon x:Name="SpinnerIcon"
                                                   Grid.Column="0"
                                                   Data="{x:Static shared:UiIcons.Spinner}"
-                                                  Foreground="{StaticResource ProcessingBrush}"
+                                                  Foreground="{Binding IsCompacting, Converter={x:Static converters:BusyBrushConverter.Instance}}"
                                                   Width="12"
                                                   Height="12"
                                                   VerticalAlignment="Center"

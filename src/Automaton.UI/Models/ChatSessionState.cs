@@ -45,6 +45,12 @@ public class ChatSessionState
     public bool IsProcessing { get; set; }
 
     /// <summary>
+    /// True while this chat's context is being compacted. The chat takes no new input until
+    /// it is over, and its busy indicator shows amber.
+    /// </summary>
+    public bool IsCompacting { get; set; }
+
+    /// <summary>
     /// Transcript-only sessions, such as Director workers opened from the roster, must not
     /// accept input or apply chat-model settings back to the underlying worker state.
     /// </summary>

@@ -187,6 +187,10 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isProcessing;
 
+    /// <summary>The chat on screen is compacting its context (MainWindowViewModel.CompactionStatus.cs).</summary>
+    [ObservableProperty]
+    private bool _isCompacting;
+
     [ObservableProperty]
     private string _statusText = "Connecting...";
 
@@ -665,8 +669,11 @@ public partial class MainWindowViewModel : ViewModelBase
 
     // Normal chat input can queue while its LLM is busy. A Director turn owns the
     // shared composer until its serialized private reply completes.
+    // A chat that is compacting takes nothing until it has finished: what it is sent would
+    // land on a context that is being rewritten underneath it.
     public bool CanSend => IsConnected &&
         _currentChatSession is { IsReadOnly: false } &&
+        !IsCompacting &&
         !IsChatDirectorTypedTurnRunning;
 
     // Input is always enabled (even when LLM is busy)
@@ -932,14 +939,20 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 remoteConvService.AskPermissionCallback = RequestPermissionAsync;
                 remoteConvService.AskQuestionCallback = RequestQuestionAsync;
-                remoteConvService.UIMessageCallback = message =>
-                {
-                    var session = _currentChatSession;
-                    if (session != null)
+                // To the chat the tool ran for. This used to be the chat on screen, so one
+                // chat's background jobs and errors appeared in whichever chat was open.
+                remoteConvService.UIMessageCallback = (stateId, message) =>
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
+                        var session = FindSessionForStateId(stateId);
+                        if (session == null)
+                        {
+                            AutomatonDebug.Log($"[MainWindowViewModel] Tool notice for {stateId} not shown: that chat is not open here ({message.Content})");
+                            return;
+                        }
+
                         _ = HandleUIMessage(session, message);
-                    }
-                };
+                    });
                 AutomatonDebug.Log("[MainWindowViewModel] Wired interactive callbacks to RemoteConversationService");
             }
 
@@ -2363,33 +2376,34 @@ public partial class MainWindowViewModel : ViewModelBase
     /// Toggles the automaton (autonomous) mode
     /// </summary>
 
+    // The two below were a dialog over the whole window; the names are kept for the callers
+    // that compact from this window rather than through the host. They now mark the chat as
+    // compacting and report into it (MainWindowViewModel.CompactionStatus.cs).
     private void BeginCompactionNotificationDialog()
     {
+        var session = _currentChatSession;
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
-            NotificationViewModel?.Dispose();
-            NotificationViewModel = new CompactionNotificationDialogViewModel
-            {
-                OnClose = CloseCompactionNotification
-            };
-            ShowNotification = true;
+            _locallyCompactingSession = session;
+            SetSessionCompacting(session, true);
         });
     }
 
     private void ShowCompactionNotificationDialog(int estimatedTokens, int finalTokens, int triggerTokens, int limitTokens)
     {
+        var current = _currentChatSession;
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
-            if (NotificationViewModel == null)
+            var session = _locallyCompactingSession ?? current;
+            _locallyCompactingSession = null;
+            ReportCompaction(session, new RemoteConversationStreamEvent
             {
-                NotificationViewModel = new CompactionNotificationDialogViewModel
-                {
-                    OnClose = CloseCompactionNotification
-                };
-            }
-
-            ShowNotification = true;
-            NotificationViewModel.SetCompleted(estimatedTokens, finalTokens, triggerTokens, limitTokens);
+                Kind = "compaction_completed",
+                EstimatedTokens = estimatedTokens,
+                FinalTokens = finalTokens,
+                TriggerTokens = triggerTokens,
+                LimitTokens = limitTokens
+            });
         });
     }
 

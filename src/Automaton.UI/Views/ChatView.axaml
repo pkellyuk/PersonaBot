@@ -1085,15 +1085,16 @@
                         <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
                             <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                                 <TextBlock Grid.Column="0"
-                                           Text="LLM busy"
+                                           Text="{Binding BusyLabel}"
                                            FontSize="12"
                                            FontWeight="SemiBold"
                                            VerticalAlignment="Center"
-                                           Foreground="{StaticResource TextAccentBrush}"
+                                           Foreground="{Binding BusyBrush}"
                                            IsVisible="{Binding IsProcessing}"/>
                                 <ProgressBar Grid.Column="1"
                                              IsIndeterminate="True"
                                              Height="8"
+                                             Foreground="{Binding BusyBrush}"
                                              MinWidth="100"
                                              VerticalAlignment="Center"
                                              IsVisible="{Binding IsProcessing}"/>
@@ -1291,14 +1292,15 @@
                             IsVisible="{Binding IsProcessing}">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                             <TextBlock Grid.Column="0"
-                                       Text="LLM busy"
+                                       Text="{Binding BusyLabel}"
                                        FontSize="12"
                                        FontWeight="SemiBold"
                                        VerticalAlignment="Center"
-                                       Foreground="{StaticResource TextAccentBrush}"/>
+                                       Foreground="{Binding BusyBrush}"/>
                             <ProgressBar Grid.Column="1"
                                          IsIndeterminate="True"
                                          Height="8"
+                                             Foreground="{Binding BusyBrush}"
                                          VerticalAlignment="Center"/>
                         </Grid>
                     </Border>

@@ -2203,6 +2203,29 @@ public sealed class RemoteSessionService
             }));
     }
 
+    /// <summary>
+    /// Whether a turn is running on this machine for the conversation right now.
+    /// </summary>
+    /// <remarks>
+    /// While one is, the conversation's messages belong to that turn: it holds the only
+    /// complete copy, and writes it when it ends. Anything else holding a copy - the desktop's
+    /// view of the chat above all - is behind it for as long as the turn runs.
+    /// </remarks>
+    public bool IsGenerationActive(string? stateId)
+    {
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            return false;
+        }
+
+        var resolved = ResolveConversationStateId(stateId);
+        lock (_lock)
+        {
+            return _activeGenerationStateIds.ContainsKey(stateId)
+                || (!string.IsNullOrWhiteSpace(resolved) && _activeGenerationStateIds.ContainsKey(resolved));
+        }
+    }
+
     private void OnConversationGenerationStatusChanged(ConversationGenerationStatusEventInfo info)
     {
         AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationGenerationStatusChanged: ENTRY stateId='{info.StateId}' isProcessing={info.IsProcessing} statusText='{info.StatusText}'");

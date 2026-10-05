@@ -619,6 +619,23 @@ public partial class MainWindowViewModel
     }
 
 
+    /// <summary>
+    /// Whether the host on this machine is in the middle of a turn for this chat. Asked of the
+    /// host itself rather than read off this side's busy flag, which is a display of the same
+    /// fact and has been wrong before.
+    /// </summary>
+    private bool IsHostTurnRunning(ChatSessionState session)
+    {
+        var host = _serviceProvider?.GetService<RemoteSessionService>() ?? RemoteSessionService.Current;
+        if (host == null)
+        {
+            return false;
+        }
+
+        return host.IsGenerationActive(session.PersistencePath)
+            || host.IsGenerationActive(GetConversationStateId(session));
+    }
+
     private async Task SaveConversationStateAsync(ChatSessionState? session, bool updateMetadata = true)
     {
         if (session == null)
@@ -670,6 +687,18 @@ public partial class MainWindowViewModel
         if (session.ContextResyncPending)
         {
             AutomatonDebug.LogWarning($"[MainWindowViewModel] SaveConversationStateAsync: context resync pending for {session.Key}, saving metadata only ({session.Context.Messages.Count} local messages held back)");
+            session.PersistenceService.UpdateMetadataOnly(state);
+            return;
+        }
+
+        // A turn is running for this chat. The host that runs it holds the conversation as it
+        // really is - every tool call and reply since the turn began - and this copy was last
+        // brought up to date before it started. Saving the messages from here, which leaving
+        // the chat or closing the app both do, replaced a 79-message turn in progress with the
+        // 3 messages this side knew about. The host writes its own copy when the turn ends.
+        if (IsHostTurnRunning(session))
+        {
+            AutomatonDebug.LogWarning($"[MainWindowViewModel] SaveConversationStateAsync: a turn is running for {session.Key}, saving metadata only ({session.Context.Messages.Count} local messages held back)");
             session.PersistenceService.UpdateMetadataOnly(state);
             return;
         }

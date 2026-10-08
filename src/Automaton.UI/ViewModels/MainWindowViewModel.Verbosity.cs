@@ -96,6 +96,19 @@ public partial class MainWindowViewModel
         try
         {
             await SaveConversationStateAsync(session, updateMetadata: false);
+
+            // A remote chat is answered by another device, which sends back the settings it
+            // holds. One on a build from before this existed ignores the level and reports
+            // none, and the dropdown follows it back to normal - say why, or the control just
+            // looks broken.
+            if (!string.Equals(ResponseVerbosity.Normalize(session.Verbosity), level, System.StringComparison.Ordinal))
+            {
+                var device = session.RemoteDevice?.DeviceName ?? "the device answering this chat";
+                StatusText = $"Reply length not changed: {device} needs a newer Automaton build to support it";
+                AutomatonDebug.LogWarning($"[MainWindowViewModel] Exit {nameof(ApplyActiveChatVerbosityAsync)} - {device} did not keep verbosity={ResponseVerbosity.Display(level)} (it reported {ResponseVerbosity.Display(session.Verbosity)}); it is on an older build");
+                return;
+            }
+
             StatusText = $"Reply length: {ResponseVerbosity.Display(level)}";
             AutomatonDebug.Log($"[MainWindowViewModel] Exit {nameof(ApplyActiveChatVerbosityAsync)} - saved verbosity={ResponseVerbosity.Display(level)}, remote={session.IsRemoteConversation}");
         }

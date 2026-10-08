@@ -1219,6 +1219,10 @@
                             </ScrollViewer>
                         </Border>
 
+                        <CheckBox Content="Suppress until next restart"
+                                  IsChecked="{Binding SuppressAppErrorDialog}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"/>
+
                         <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                             <TextBlock Grid.Column="0"
                                        Text="This is an application error, not a permission request."

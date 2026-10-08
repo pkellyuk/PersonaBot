@@ -434,6 +434,19 @@ public partial class MainWindowViewModel : ViewModelBase
     private string _appErrorDialogCountdownText = string.Empty;
 
     /// <summary>
+    /// "Suppress until next restart" on the application error overlay. Held in memory only, so
+    /// a restart shows errors again. Errors raised while it is set still reach the syslog and
+    /// the status line; only the overlay is withheld.
+    /// </summary>
+    [ObservableProperty]
+    private bool _suppressAppErrorDialog;
+
+    partial void OnSuppressAppErrorDialogChanged(bool value)
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] Application error overlay {(value ? "suppressed until the next restart" : "no longer suppressed")}");
+    }
+
+    /// <summary>
     /// How long the application error overlay stays on screen before it
     /// dismisses itself. Long enough that Operator can walk away, read it later
     /// and still copy the stack trace out of it.
@@ -1600,6 +1613,13 @@ public partial class MainWindowViewModel : ViewModelBase
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (SuppressAppErrorDialog)
+            {
+                AutomatonDebug.LogWarning($"[MainWindowViewModel] {nameof(OnAppErrorReported)}: overlay suppressed until the next restart - '{report.Title}': {report.Summary}");
+                StatusText = report.Title;
+                return;
+            }
+
             AppErrorDialogTitle = report.Title;
             AppErrorDialogMessage = report.Summary;
             AppErrorDialogDetails = report.Details;

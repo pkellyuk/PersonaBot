@@ -345,6 +345,14 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                         continue;
                     }
 
+                    // A frame from one device for a viewer on another passes through; only a
+                    // frame for this device is shown here.
+                    if (IsForAnotherDevice(result.Envelope))
+                    {
+                        await ForwardScreenViewAsync(result.Envelope!, result.BinaryData, cancellationToken);
+                        continue;
+                    }
+
                     await HandleScreenViewFrameBinaryAsync(result.BinaryData!, result.SourceDeviceId, cancellationToken);
                     continue;
                 }
@@ -439,6 +447,11 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                 else if (envelope.Type == ConnectionMessageTypes.ScreenViewInput)
                 {
                     await HandleScreenViewInputAsync(envelope, cancellationToken);
+                }
+                else if (envelope.Type == ConnectionMessageTypes.ScreenViewAccept)
+                {
+                    // A device answering a viewer that reached it through us.
+                    await ForwardScreenViewAsync(envelope, null, cancellationToken);
                 }
             }
         }
@@ -922,6 +935,16 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
             return;
         }
 
+        // A request to view another device's screen is that device's to answer. It used to be
+        // answered here whoever it was for: on 8 Oct 2026 DESKTOP-DEMO asked for TEST-PC's screen,
+        // this master (a Linux box that cannot capture) accepted on TEST-PC's behalf, TEST-PC never
+        // heard of it, and the viewer sat on "Connecting to remote screen..." for good.
+        if (IsForAnotherDevice(envelope))
+        {
+            await ForwardScreenViewAsync(envelope, null, cancellationToken);
+            return;
+        }
+
         var masterIdentity = _deviceIdentityService.LoadOrCreate();
         var sourceDeviceId = envelope.SourceDeviceId;
 
@@ -959,7 +982,12 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
 
     private async Task HandleScreenViewStopAsync(ConnectionEnvelope envelope, CancellationToken cancellationToken)
     {
-        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        // Someone else's viewing session ending must not end one of this device's own.
+        if (IsForAnotherDevice(envelope))
+        {
+            await ForwardScreenViewAsync(envelope, null, cancellationToken);
+            return;
+        }
 
         lock (_screenViewStateLock)
         {
@@ -967,14 +995,54 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         }
 
         _screenViewService.StopCapture();
+        AutomatonDebug.Log("[MasterServerService] ScreenViewStop processed");
+    }
 
-        if (!string.IsNullOrWhiteSpace(envelope.TargetDeviceId) &&
-            !string.Equals(envelope.TargetDeviceId, masterIdentity.DeviceId, StringComparison.Ordinal))
+    /// <summary>Whether a message names a device other than this one as its destination.</summary>
+    private bool IsForAnotherDevice(ConnectionEnvelope? envelope)
+    {
+        if (envelope == null || string.IsNullOrWhiteSpace(envelope.TargetDeviceId))
         {
-            await RouteEnvelopeAsync(envelope, cancellationToken);
+            return false;
         }
 
-        AutomatonDebug.Log("[MasterServerService] ScreenViewStop processed");
+        var masterIdentity = _deviceIdentityService.LoadOrCreate();
+        return !string.Equals(envelope.TargetDeviceId, masterIdentity.DeviceId, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Passes a screen-view message between two devices that both connect through this one:
+    /// the request, the accept, the stop, and each frame with its picture.
+    /// </summary>
+    private async Task ForwardScreenViewAsync(ConnectionEnvelope envelope, byte[]? payload, CancellationToken cancellationToken)
+    {
+        if (envelope == null)
+        {
+            AutomatonDebug.LogError("[MasterServerService] ForwardScreenViewAsync: envelope is null");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId) || !_connections.TryGetValue(envelope.TargetDeviceId, out var target))
+        {
+            AutomatonDebug.LogWarning($"[MasterServerService] ForwardScreenViewAsync: {envelope.Type} from {envelope.SourceDeviceId} dropped - target {envelope.TargetDeviceId ?? "(none)"} is not connected");
+            return;
+        }
+
+        var json = System.Text.Json.JsonSerializer.Serialize(envelope);
+        if (payload is { Length: > 0 })
+        {
+            await SendBinaryAsync(target, ConnectionBinaryFrame.Combine(json, payload), cancellationToken);
+        }
+        else
+        {
+            await SendAsync(target, json, cancellationToken);
+        }
+
+        // Frames arrive many times a second; the rest are worth a line each.
+        if (envelope.Type != ConnectionMessageTypes.ScreenViewFrame)
+        {
+            AutomatonDebug.Log($"[MasterServerService] ForwardScreenViewAsync: {envelope.Type} forwarded {envelope.SourceDeviceId} -> {envelope.TargetDeviceId}");
+        }
     }
 
     private async Task HandleScreenViewInputAsync(ConnectionEnvelope envelope, CancellationToken cancellationToken)

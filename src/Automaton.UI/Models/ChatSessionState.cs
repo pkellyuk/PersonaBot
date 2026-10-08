@@ -134,6 +134,9 @@ public class ChatSessionState
     /// </summary>
     public string? ReasoningEffort { get; set; }
 
+    /// <summary>Per-chat reply length, <c>terse</c> or <c>verbose</c>; null is normal.</summary>
+    public string? Verbosity { get; set; }
+
     public List<ChatModelOption> RemoteAvailableModels { get; set; } = [];
 
     public string? ThreadId { get; set; }

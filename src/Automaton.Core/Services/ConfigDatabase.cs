@@ -300,6 +300,7 @@ public sealed class ConfigDatabase : IDisposable
                 SelectedProviderKey TEXT,
                 SelectedModelId TEXT,
                 ReasoningEffort TEXT,
+                Verbosity TEXT,
                 CompressionSettings TEXT,
                 Revision INTEGER DEFAULT 0,
                 CreatedAt TEXT NOT NULL,
@@ -495,6 +496,9 @@ public sealed class ConfigDatabase : IDisposable
             // Per-chat thinking level. Null on every pre-existing row, which reads as
             // "leave the provider's configured effort alone".
             ("ReasoningEffort", "TEXT"),
+            // Per-chat reply length (terse / verbose). Null on every pre-existing row, which
+            // reads as normal.
+            ("Verbosity", "TEXT"),
             ("CompressionSettings", "TEXT"),
             ("Revision", "INTEGER DEFAULT 0"),
             // Archive flags: when the user clears or deletes a chat, the row is renamed
@@ -1654,7 +1658,8 @@ public sealed class ConfigDatabase : IDisposable
         bool collapseThinkingEnabled, bool collapseToolCallsEnabled,
         string? selectedProviderKey, string? selectedModelId, string? reasoningEffort,
         string? compressionSettingsJson,
-        string? projectId, string? threadId, long revision, bool fullPermissionMode)
+        string? projectId, string? threadId, long revision, bool fullPermissionMode,
+        string? verbosity)
     {
         Execute(@"
             UPDATE ConversationState
@@ -1670,6 +1675,7 @@ public sealed class ConfigDatabase : IDisposable
                 SelectedProviderKey = @SelectedProviderKey,
                 SelectedModelId = @SelectedModelId,
                 ReasoningEffort = @ReasoningEffort,
+                Verbosity = @Verbosity,
                 CompressionSettings = @CompressionSettings,
                 ProjectId = @ProjectId,
                 ThreadId = @ThreadId,
@@ -1690,6 +1696,7 @@ public sealed class ConfigDatabase : IDisposable
             new SqliteParameter("@SelectedProviderKey", selectedProviderKey ?? (object)DBNull.Value),
             new SqliteParameter("@SelectedModelId", selectedModelId ?? (object)DBNull.Value),
             new SqliteParameter("@ReasoningEffort", reasoningEffort ?? (object)DBNull.Value),
+            new SqliteParameter("@Verbosity", verbosity ?? (object)DBNull.Value),
             new SqliteParameter("@CompressionSettings", compressionSettingsJson ?? (object)DBNull.Value),
             new SqliteParameter("@ProjectId", projectId ?? (object)DBNull.Value),
             new SqliteParameter("@ThreadId", threadId ?? (object)DBNull.Value),
@@ -2355,7 +2362,7 @@ public sealed class ConfigDatabase : IDisposable
             SELECT Id, ProjectId, ThreadId, SessionId, Agent, Directory, Worktree,
                    UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
                    CollapseThinkingEnabled, CollapseToolCallsEnabled,
-                   SelectedProviderKey, SelectedModelId, ReasoningEffort, CompressionSettings, Revision,
+                   SelectedProviderKey, SelectedModelId, ReasoningEffort, Verbosity, CompressionSettings, Revision,
                    FullPermissionMode, UpdatedAt
             FROM ConversationState
             WHERE Id = @Id",
@@ -2392,6 +2399,9 @@ public sealed class ConfigDatabase : IDisposable
             var providerKey = root.TryGetProperty("selectedProviderKey", out var provProp) ? provProp.GetString() : null;
             var modelId = root.TryGetProperty("selectedModelId", out var modelProp) ? modelProp.GetString() : null;
             var reasoningEffort = root.TryGetProperty("reasoningEffort", out var effortProp) ? effortProp.GetString() : null;
+            var verbosity = root.TryGetProperty("verbosity", out var verbosityProp) && verbosityProp.ValueKind == System.Text.Json.JsonValueKind.String
+                ? verbosityProp.GetString()
+                : null;
             var compressionSettings = root.TryGetProperty("compressionSettings", out var compProp) ? compProp.GetRawText() : null;
             var revision = root.TryGetProperty("revision", out var revisionProp) && revisionProp.TryGetInt64(out var parsedRevision)
                 ? parsedRevision
@@ -2420,7 +2430,7 @@ public sealed class ConfigDatabase : IDisposable
             UpdateConversationStateMetadata(
                 stateId, sessionId, agent, directory, worktree,
                 useRoles, showThinking, showTools, collapseThinking, collapseTools,
-                providerKey, modelId, reasoningEffort, compressionSettings, null, null, revision, fullPermissionMode);
+                providerKey, modelId, reasoningEffort, compressionSettings, null, null, revision, fullPermissionMode, verbosity);
 
             if (messages.Count > 0)
             {

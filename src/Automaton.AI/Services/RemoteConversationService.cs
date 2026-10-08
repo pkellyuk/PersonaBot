@@ -184,6 +184,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
             Worktree = state.Worktree,
             ProjectId = state.ProjectId,
             CalendarTaskId = calendarTaskId,
+            ResponseVerbosity = state.Verbosity,
             CancellationToken = cancellationToken,
             Messages = state.Messages ?? [],
             AskPermissionCallback = async request =>
@@ -576,6 +577,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
             ResolvedBaseUrl = modelSelection.Resolution.BaseUrl,
             ModelSubstitutionReason = modelSelection.Resolution.SubstitutionReason,
             ReasoningEffort = state.ReasoningEffort,
+            Verbosity = state.Verbosity,
             IsProcessing = state.IsProcessing,
             StatusText = state.StatusText,
             ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], modelSelection.CompressionSettings),

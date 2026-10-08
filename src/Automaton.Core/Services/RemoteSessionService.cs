@@ -1658,6 +1658,7 @@ public sealed class RemoteSessionService
             ResolvedBaseUrl = resolvedModel?.BaseUrl,
             ModelSubstitutionReason = resolvedModel?.SubstitutionReason,
             ReasoningEffort = state.ReasoningEffort,
+            Verbosity = state.Verbosity,
             IsProcessing = effectiveIsProcessing,
             StatusText = effectiveStatusText,
             ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),
@@ -4879,6 +4880,7 @@ public sealed class RemoteSessionService
             input.SelectedProviderKey is null &&
             input.SelectedModelId is null &&
             input.ReasoningEffort is null &&
+            input.Verbosity is null &&
             input.SystemPrompt is null)
         {
             return new RemoteCommandResult { Success = true, Output = string.Empty };
@@ -4937,6 +4939,11 @@ public sealed class RemoteSessionService
             state.ReasoningEffort = string.IsNullOrWhiteSpace(input.ReasoningEffort)
                 ? null
                 : input.ReasoningEffort.Trim().ToLowerInvariant();
+        }
+
+        if (input.Verbosity != null)
+        {
+            state.Verbosity = ResponseVerbosity.Normalize(input.Verbosity);
         }
 
         if (input.SystemPrompt != null)

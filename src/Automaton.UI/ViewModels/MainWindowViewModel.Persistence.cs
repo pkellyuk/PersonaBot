@@ -427,6 +427,7 @@ public partial class MainWindowViewModel
         session.SelectedProviderKey = string.IsNullOrWhiteSpace(savedState.SelectedProviderKey) ? null : savedState.SelectedProviderKey;
         session.SelectedModelId = string.IsNullOrWhiteSpace(savedState.SelectedModelId) ? null : savedState.SelectedModelId;
         session.ReasoningEffort = ReasoningEffortSettings.Normalize(savedState.ReasoningEffort);
+        session.Verbosity = ResponseVerbosity.Normalize(savedState.Verbosity);
         session.ContextResyncPending = false;
 
         session.Context.SessionId = string.IsNullOrWhiteSpace(savedState.SessionId)
@@ -476,6 +477,7 @@ public partial class MainWindowViewModel
         SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
         SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
         SyncActiveChatReasoningEffort(session);
+        SyncActiveChatVerbosity(session);
         RefreshChatModelOptions(session);
         UpdateDisplayedModelName(session);
         UpdateSessionContextUsage(session);
@@ -511,6 +513,7 @@ public partial class MainWindowViewModel
             SelectedProviderKey = state.SelectedProviderKey,
             SelectedModelId = state.SelectedModelId,
             ReasoningEffort = state.ReasoningEffort,
+            Verbosity = state.Verbosity,
             LastSavedAt = state.LastSavedAt,
             Revision = state.Revision,
             Version = state.Version
@@ -615,7 +618,8 @@ public partial class MainWindowViewModel
                 CollapseToolCallsEnabled = session.CollapseToolCallsEnabled,
                 SelectedProviderKey = session.SelectedProviderKey ?? string.Empty,
                 SelectedModelId = session.SelectedModelId ?? string.Empty,
-                ReasoningEffort = session.ReasoningEffort ?? string.Empty
+                ReasoningEffort = session.ReasoningEffort ?? string.Empty,
+                Verbosity = session.Verbosity ?? string.Empty
             },
             recordInSession: false,
             cancellationToken: cancellationTokenSource.Token);
@@ -698,6 +702,7 @@ public partial class MainWindowViewModel
             SelectedProviderKey = session.SelectedProviderKey,
             SelectedModelId = session.SelectedModelId,
             ReasoningEffort = session.ReasoningEffort,
+            Verbosity = session.Verbosity,
             Revision = session.RemoteConversationRevision,
             Version = 1
         };

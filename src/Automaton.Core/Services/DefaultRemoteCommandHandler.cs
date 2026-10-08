@@ -536,6 +536,7 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
                 ResolvedBaseUrl = resolvedModel?.BaseUrl,
                 ModelSubstitutionReason = resolvedModel?.SubstitutionReason,
                 ReasoningEffort = state.ReasoningEffort,
+                Verbosity = state.Verbosity,
                 IsProcessing = state.IsProcessing,
                 StatusText = state.StatusText,
                 ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),

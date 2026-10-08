@@ -185,6 +185,13 @@ public class ToolContext
     [JsonPropertyName("calendarTaskId")]
     public string? CalendarTaskId { get; set; }
 
+    /// <summary>
+    /// The chat's reply length, <c>terse</c> or <c>verbose</c>; null is normal. Turned into one
+    /// instruction on each request by <c>VerbosityContextProvider</c>.
+    /// </summary>
+    [JsonPropertyName("responseVerbosity")]
+    public string? ResponseVerbosity { get; set; }
+
     [JsonPropertyName("abort")]
     [JsonIgnore]
     public CancellationToken CancellationToken { get; set; }

@@ -330,12 +330,12 @@ public partial class MainWindowViewModel
                                 Id, ProjectId, ThreadId, State, SessionId, Agent, Directory, Worktree,
                                 UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
                                 CollapseThinkingEnabled, CollapseToolCallsEnabled,
-                                SelectedProviderKey, SelectedModelId, ReasoningEffort, CompressionSettings,
+                                SelectedProviderKey, SelectedModelId, ReasoningEffort, Verbosity, CompressionSettings,
                                 Revision, CreatedAt, UpdatedAt)
                             SELECT @NewId, ProjectId, @NewSessionId, @NewState, @NewSessionId, Agent, Directory, Worktree,
                                 UseRolesEnabled, ShowThinkingEnabled, ShowToolCallsEnabled,
                                 CollapseThinkingEnabled, CollapseToolCallsEnabled,
-                                SelectedProviderKey, SelectedModelId, ReasoningEffort, CompressionSettings,
+                                SelectedProviderKey, SelectedModelId, ReasoningEffort, Verbosity, CompressionSettings,
                                 0, @CreatedAt, @UpdatedAt
                             FROM ConversationState WHERE Id = @SourceId",
                             new Microsoft.Data.Sqlite.SqliteParameter("@NewId", newStateId),
@@ -1125,7 +1125,8 @@ public partial class MainWindowViewModel
                 ShowToolCallsEnabled = session.ShowToolCallsEnabled,
                 SelectedProviderKey = session.SelectedProviderKey ?? string.Empty,
                 SelectedModelId = session.SelectedModelId ?? string.Empty,
-                ReasoningEffort = session.ReasoningEffort ?? string.Empty
+                ReasoningEffort = session.ReasoningEffort ?? string.Empty,
+                Verbosity = session.Verbosity ?? string.Empty
             };
         }
 
@@ -1615,6 +1616,7 @@ public partial class MainWindowViewModel
             session.ResolvedBaseUrl = string.IsNullOrWhiteSpace(transcript.ResolvedBaseUrl) ? null : transcript.ResolvedBaseUrl;
             session.ModelSubstitutionReason = string.IsNullOrWhiteSpace(transcript.ModelSubstitutionReason) ? null : transcript.ModelSubstitutionReason;
             session.ReasoningEffort = ReasoningEffortSettings.Normalize(transcript.ReasoningEffort);
+            session.Verbosity = ResponseVerbosity.Normalize(transcript.Verbosity);
 
             if (!string.IsNullOrWhiteSpace(session.ResolvedModelId))
             {
@@ -1742,6 +1744,7 @@ public partial class MainWindowViewModel
                 SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
                 SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
                 SyncActiveChatReasoningEffort(session);
+                SyncActiveChatVerbosity(session);
                 RefreshChatModelOptions(session);
                 UpdateDisplayedModelName(session);
                 // Any conversation whose turns run in another process reports its own figure,

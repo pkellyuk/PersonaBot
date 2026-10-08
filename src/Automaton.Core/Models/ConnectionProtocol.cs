@@ -122,6 +122,13 @@ public sealed class SessionInputBody
     public string? ReasoningEffort { get; set; }
 
     /// <summary>
+    /// Per-chat reply length (<c>terse</c>, <c>normal</c> or <c>verbose</c>). An empty string or
+    /// <c>normal</c> clears it; null leaves it untouched.
+    /// </summary>
+    [JsonPropertyName("verbosity")]
+    public string? Verbosity { get; set; }
+
+    /// <summary>
     /// When set for <c>KindConversationGet</c>, the server returns only the latest <c>MaxMessages</c> messages
     /// and signals via <see cref="RemoteConversationTranscript.HasMore"/> whether older messages exist.
     /// </summary>

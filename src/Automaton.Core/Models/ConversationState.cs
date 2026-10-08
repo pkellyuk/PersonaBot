@@ -106,6 +106,13 @@ public class ConversationState
     public string? ReasoningEffort { get; set; }
 
     /// <summary>
+    /// Optional per-chat reply length, <c>terse</c> or <c>verbose</c>; null is normal. See
+    /// <see cref="ResponseVerbosity"/>.
+    /// </summary>
+    [JsonPropertyName("verbosity")]
+    public string? Verbosity { get; set; }
+
+    /// <summary>
     /// Whether tool permissions are auto-approved (true) or require user confirmation (false).
     /// </summary>
     [JsonPropertyName("fullPermissionMode")]

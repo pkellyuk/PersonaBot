@@ -1310,7 +1310,7 @@
 
         <!-- Status Bar -->
         <Border Grid.Row="4" Background="{StaticResource BgInputBrush}" Padding="10,5">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                 <Border Grid.Column="0"
                         Width="18"
                         Height="18"
@@ -1335,7 +1335,16 @@
                               VerticalAlignment="Center"/>
                     </Grid>
                 </Border>
+                <!-- Reply length for this chat: terse, normal or verbose. -->
                 <ComboBox Grid.Column="1"
+                          ItemsSource="{Binding VerbosityOptions}"
+                          SelectedItem="{Binding ActiveChatVerbosity}"
+                          IsVisible="{Binding CanUseRolesForCurrentChat}"
+                          MinWidth="110"
+                          HorizontalAlignment="Right"
+                          FontSize="11"
+                          ToolTip.Tip="How much this chat's model writes in its replies"/>
+                <ComboBox Grid.Column="2"
                           ItemsSource="{Binding AvailableChatModels}"
                           SelectedItem="{Binding SelectedChatModel}"
                           DisplayMemberBinding="{Binding Label}"
@@ -1346,7 +1355,7 @@
                           HorizontalAlignment="Right"
                           FontSize="11"
                           ToolTip.Tip="Choose which enabled LLM this chat should use"/>
-                <TextBlock Grid.Column="1"
+                <TextBlock Grid.Column="2"
                            Text="{Binding ModelName}"
                            IsVisible="{Binding CanUseRolesForCurrentChat, Converter={StaticResource InverseBoolConverter}}"
                            FontSize="11"

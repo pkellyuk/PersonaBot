@@ -23,12 +23,40 @@ public interface IRequestContextProvider
 }
 
 /// <summary>
+/// The chat's reply length (terse / verbose) as one instruction on each request. Nothing for
+/// normal, so a chat that never touched the control sends what it always did.
+/// </summary>
+public sealed class VerbosityContextProvider : IRequestContextProvider
+{
+    public string? BuildTransientContext(ToolContext context, IReadOnlyCollection<string> toolIds)
+    {
+        if (context == null)
+        {
+            return null;
+        }
+
+        var instruction = Automaton.Core.Models.ResponseVerbosity.InstructionFor(context.ResponseVerbosity);
+        if (instruction != null)
+        {
+            AutomatonDebug.Log($"VerbosityContextProvider.BuildTransientContext: chat {context.SessionId} replies {Automaton.Core.Models.ResponseVerbosity.Normalize(context.ResponseVerbosity)}");
+        }
+
+        return instruction;
+    }
+}
+
+/// <summary>
 /// The registered providers, and the one rule for where their text goes in a request.
 /// </summary>
 public static class RequestContextProviders
 {
     private static readonly object Lock = new();
-    private static List<IRequestContextProvider> _providers = new() { new GoalDigestProvider() };
+    private static List<IRequestContextProvider> _providers = Defaults();
+
+    private static List<IRequestContextProvider> Defaults()
+    {
+        return new List<IRequestContextProvider> { new GoalDigestProvider(), new VerbosityContextProvider() };
+    }
 
     /// <summary>Replaces the provider list. Pass null to restore the default.</summary>
     public static void Use(IEnumerable<IRequestContextProvider>? providers)
@@ -36,7 +64,7 @@ public static class RequestContextProviders
         lock (Lock)
         {
             _providers = providers == null
-                ? new List<IRequestContextProvider> { new GoalDigestProvider() }
+                ? Defaults()
                 : providers.Where(provider => provider != null).ToList();
         }
     }

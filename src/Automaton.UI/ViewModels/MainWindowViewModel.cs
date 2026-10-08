@@ -2659,6 +2659,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 session.SelectedProviderKey = string.IsNullOrWhiteSpace(savedState.SelectedProviderKey) ? null : savedState.SelectedProviderKey;
                 session.SelectedModelId = string.IsNullOrWhiteSpace(savedState.SelectedModelId) ? null : savedState.SelectedModelId;
                 session.ReasoningEffort = ReasoningEffortSettings.Normalize(savedState.ReasoningEffort);
+                session.Verbosity = ResponseVerbosity.Normalize(savedState.Verbosity);
                 session.ContextResyncPending = false;
                 if (ReferenceEquals(session, _currentChatSession))
                 {
@@ -2668,6 +2669,7 @@ public partial class MainWindowViewModel : ViewModelBase
                     SetActiveChatCollapseThinking(session.CollapseThinkingEnabled);
                     SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
                     SyncActiveChatReasoningEffort(session);
+                    SyncActiveChatVerbosity(session);
                     RefreshChatModelOptions(session);
                 }
 

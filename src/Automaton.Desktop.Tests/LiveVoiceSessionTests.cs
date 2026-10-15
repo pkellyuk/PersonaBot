@@ -36,4 +36,30 @@ public sealed class LiveVoiceSessionTests
     {
         Assert.Equal("Make it jazzy.", LiveVoiceSession.WithInterruptionNote("Make it jazzy.", heard));
     }
+
+    [Theory]
+    [InlineData("Stop listening.", false)]
+    [InlineData("stop listening", false)]
+    [InlineData("Automaton, stop listening!", false)]
+    [InlineData("OK, stop listening please", false)]
+    [InlineData("Start listening.", true)]
+    [InlineData("start listening again", true)]
+    [InlineData("Hey Automaton, start listening", true)]
+    public void TheTwoCommands_AreRecognised(string said, bool startListening)
+    {
+        Assert.True(LiveVoiceSession.TryParseListeningCommand(said, out var start));
+        Assert.Equal(startListening, start);
+    }
+
+    [Theory]
+    [InlineData("I'll stop listening to that podcast")]
+    [InlineData("Can you stop listening to the TV and start listening to me")]
+    [InlineData("listening")]
+    [InlineData("stop")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void AnythingElse_IsAnOrdinaryTurn(string? said)
+    {
+        Assert.False(LiveVoiceSession.TryParseListeningCommand(said, out _));
+    }
 }

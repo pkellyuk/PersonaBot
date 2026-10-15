@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Automaton.Core.Services;
 using Automaton.Core.Voice;
@@ -77,6 +78,7 @@ public sealed class LiveVoiceSession : IAsyncDisposable
     private string? _interruptedHeard;
     private volatile bool _replyExpected;
     private volatile bool _muted;
+    private volatile bool _holding;
     private readonly object _replyGate = new();
     private readonly List<string> _unpromptedWaiting = new();
 
@@ -139,6 +141,47 @@ public sealed class LiveVoiceSession : IAsyncDisposable
             _muted = value;
             AutomatonDebug.Log($"[LIVEVOICE] Session: microphone {(value ? "muted" : "unmuted")}");
         }
+    }
+
+    /// <summary>
+    /// "Stop listening" was said: everything is still heard, transcribed and shown, but a finished
+    /// turn is not sent to the chat and talking does not interrupt Automaton, until "start
+    /// listening" is said. Unlike <see cref="Muted"/> the microphone stays live - it has to, to
+    /// hear the command that ends it.
+    /// </summary>
+    public bool IsHolding => _holding;
+
+    /// <summary>Raised when "stop listening" or "start listening" changes <see cref="IsHolding"/>.</summary>
+    public event Action<bool>? HoldingChanged;
+
+    private const string HoldingDetail = "Not listening - say \"start listening\" to carry on";
+
+    private static readonly Regex ListeningCommand = new(
+        @"^(?:(?:hey|ok|okay)\s+)?(?:automaton\s+)?(?<verb>stop|start)\s+listening(?:\s+(?:again|now|please))?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Whether a whole turn was one of the two listening commands, and which. Only the entire
+    /// utterance counts - "I'll stop listening to that podcast" is a message, not a command.
+    /// </summary>
+    public static bool TryParseListeningCommand(string? text, out bool startListening)
+    {
+        startListening = false;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var words = Regex.Replace(text.ToLowerInvariant(), @"[^a-z\s]", " ");
+        words = Regex.Replace(words, @"\s+", " ").Trim();
+        var match = ListeningCommand.Match(words);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        startListening = string.Equals(match.Groups["verb"].Value, "start", StringComparison.OrdinalIgnoreCase);
+        return true;
     }
 
     /// <summary>
@@ -360,7 +403,7 @@ public sealed class LiveVoiceSession : IAsyncDisposable
                         _stt.PushAudio(chunk);
                         preRoll.Clear();
                         AutomatonDebug.Log($"[LIVEVOICE] Session: speech started (Automaton busy={automatonBusy})");
-                        if (!automatonBusy)
+                        if (!automatonBusy && !_holding)
                         {
                             SetState(LiveVoiceState.UserSpeaking, "Hearing you…");
                         }
@@ -378,7 +421,8 @@ public sealed class LiveVoiceSession : IAsyncDisposable
                         }
                     }
 
-                    if (bargeInCandidate && !bargeInConfirmed && taker.InTurn)
+                    // Not listening: talk in the room is not for Automaton, so it does not cut it off.
+                    if (bargeInCandidate && !bargeInConfirmed && taker.InTurn && !_holding)
                     {
                         bargeInMs += ChunkMs;
                         if (IsRealInterruption(_latestPartial) || (bargeInMs >= BargeInWithoutWordsMs && _speech!.IsAudible))
@@ -441,6 +485,20 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         AutomatonDebug.Log($"[LIVEVOICE] Session: turn ended ({turn.Reason}, p={turn.Probability:0.00}), text in {stopwatch.ElapsedMilliseconds} ms: '{text}'");
         Transcript?.Invoke(string.Empty);
 
+        // The two commands are acted on whether or not Automaton is listening, and never sent.
+        if (TryParseListeningCommand(text, out var startListening))
+        {
+            _interruptedHeard = null;
+            SetHolding(!startListening, text);
+            return;
+        }
+
+        if (_holding)
+        {
+            AutomatonDebug.Log($"[LIVEVOICE] Session: not listening - '{text}' heard and shown but not sent");
+            return;
+        }
+
         if (unconfirmedBargeIn)
         {
             if (!IsRealInterruption(text))
@@ -495,8 +553,41 @@ public sealed class LiveVoiceSession : IAsyncDisposable
         Transcript?.Invoke(text);
     }
 
+    /// <summary>Starts or ends "not listening", and says so on the status line.</summary>
+    private void SetHolding(bool holding, string heard)
+    {
+        if (_holding == holding)
+        {
+            AutomatonDebug.Log($"[LIVEVOICE] Session: '{heard}' - already {(holding ? "not listening" : "listening")}");
+            return;
+        }
+
+        _holding = holding;
+        AutomatonDebug.Log($"[LIVEVOICE] Session: '{heard}' - {(holding ? "stopped listening: turns are shown but not sent" : "listening again")}");
+        HoldingChanged?.Invoke(holding);
+
+        // The state itself may not change (Listening either way), so the status is pushed directly.
+        var state = _state is LiveVoiceState.UserSpeaking ? LiveVoiceState.Listening : _state;
+        _state = state;
+        StateChanged?.Invoke(state, holding ? HoldingDetail : DetailFor(state));
+    }
+
+    private static string DetailFor(LiveVoiceState state) => state switch
+    {
+        LiveVoiceState.Thinking => "Thinking…",
+        LiveVoiceState.Speaking => "Speaking - talk to interrupt",
+        LiveVoiceState.UserSpeaking => "Hearing you…",
+        _ => "Listening"
+    };
+
     private void SetState(LiveVoiceState state, string detail)
     {
+        // While not listening, the resting status says how to get back.
+        if (_holding && state == LiveVoiceState.Listening)
+        {
+            detail = HoldingDetail;
+        }
+
         if (_state == state && state != LiveVoiceState.Starting)
         {
             return;

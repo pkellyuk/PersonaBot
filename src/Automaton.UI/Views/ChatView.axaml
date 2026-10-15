@@ -1038,8 +1038,10 @@
                                            Foreground="{Binding IsLiveVoiceOn, Converter={StaticResource BoolToVoiceIconColorConverter}}"/>
                             </Button>
                         </Border>
-                        <!-- Mic Button -->
-                        <Border Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
+                        <!-- Mic Button: hidden, the Live button above replaced it. Kept rather than
+                             deleted so it can come back by removing IsVisible. -->
+                        <Border IsVisible="False"
+                                Background="{Binding IsVoiceListening, Converter={StaticResource BoolToVoiceColorConverter}}"
                                 CornerRadius="8"
                                 Padding="4"
                                 Cursor="Hand">

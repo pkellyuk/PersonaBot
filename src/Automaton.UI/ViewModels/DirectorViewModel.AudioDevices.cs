@@ -20,6 +20,7 @@ public partial class DirectorViewModel
 {
     private IConfigService? _configService;
     private bool _loadingAudioDevices;
+    private bool _savingAudioDevice;
 
     public ObservableCollection<AudioDeviceChoice> MicrophoneChoices { get; } = new();
 
@@ -57,6 +58,15 @@ public partial class DirectorViewModel
 
         RefreshAudioDevices(capture: true);
         RefreshAudioDevices(capture: false);
+
+        // The chat's status bar has pickers over the same two settings; follow a change made there.
+        AudioDevicePickers.Saved += capture =>
+        {
+            if (!_savingAudioDevice)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => RefreshAudioDevices(capture));
+            }
+        };
         AutomatonDebug.Log("DirectorViewModel.InitialiseAudioDevices: Exit");
     }
 
@@ -147,6 +157,16 @@ public partial class DirectorViewModel
             }
 
             _configService.SaveConfig(config);
+            _savingAudioDevice = true;
+            try
+            {
+                AudioDevicePickers.RaiseSaved(capture);
+            }
+            finally
+            {
+                _savingAudioDevice = false;
+            }
+
             AudioDevicesStatus = $"{(capture ? "Microphone" : "Output")}: {value.Name}. Applies the next time voice starts.";
             AutomatonDebug.Log($"DirectorViewModel.SaveDeviceChoice: {kind} -> '{value.Name}' ({(string.IsNullOrEmpty(value.Id) ? "default" : value.Id)})");
         }

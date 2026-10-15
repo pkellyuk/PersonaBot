@@ -1310,7 +1310,7 @@
 
         <!-- Status Bar -->
         <Border Grid.Row="4" Background="{StaticResource BgInputBrush}" Padding="10,5">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="12">
                 <Border Grid.Column="0"
                         Width="18"
                         Height="18"
@@ -1335,8 +1335,26 @@
                               VerticalAlignment="Center"/>
                     </Grid>
                 </Border>
-                <!-- Reply length for this chat: terse, normal or verbose. -->
+                <!-- Microphone and speakers for live voice and the Director (saved app-wide). -->
                 <ComboBox Grid.Column="1"
+                          ItemsSource="{Binding ChatAudioDevices.MicrophoneChoices}"
+                          SelectedItem="{Binding ChatAudioDevices.SelectedMicrophone}"
+                          IsVisible="{Binding ChatAudioDevices.IsAvailable}"
+                          MinWidth="150"
+                          MaxWidth="220"
+                          HorizontalAlignment="Right"
+                          FontSize="11"
+                          ToolTip.Tip="Microphone for live voice and the Director. Applies the next time voice starts."/>
+                <ComboBox Grid.Column="2"
+                          ItemsSource="{Binding ChatAudioDevices.SpeakerChoices}"
+                          SelectedItem="{Binding ChatAudioDevices.SelectedSpeakers}"
+                          IsVisible="{Binding ChatAudioDevices.IsAvailable}"
+                          MinWidth="150"
+                          MaxWidth="220"
+                          FontSize="11"
+                          ToolTip.Tip="Speakers for live voice and the Director. Applies the next time voice starts."/>
+                <!-- Reply length for this chat: terse, normal or verbose. -->
+                <ComboBox Grid.Column="3"
                           ItemsSource="{Binding VerbosityOptions}"
                           SelectedItem="{Binding ActiveChatVerbosity}"
                           IsVisible="{Binding CanUseRolesForCurrentChat}"
@@ -1344,7 +1362,7 @@
                           HorizontalAlignment="Right"
                           FontSize="11"
                           ToolTip.Tip="How much this chat's model writes in its replies"/>
-                <ComboBox Grid.Column="2"
+                <ComboBox Grid.Column="4"
                           ItemsSource="{Binding AvailableChatModels}"
                           SelectedItem="{Binding SelectedChatModel}"
                           DisplayMemberBinding="{Binding Label}"
@@ -1355,7 +1373,7 @@
                           HorizontalAlignment="Right"
                           FontSize="11"
                           ToolTip.Tip="Choose which enabled LLM this chat should use"/>
-                <TextBlock Grid.Column="2"
+                <TextBlock Grid.Column="4"
                            Text="{Binding ModelName}"
                            IsVisible="{Binding CanUseRolesForCurrentChat, Converter={StaticResource InverseBoolConverter}}"
                            FontSize="11"

@@ -524,6 +524,12 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private DirectorViewModel? _directorViewModel;
 
+    /// <summary>
+    /// The microphone and speakers dropdowns in the chat's status bar. Same settings as the
+    /// Director page's pickers; a choice applies the next time voice starts.
+    /// </summary>
+    public AudioDevicePickers ChatAudioDevices { get; } = new();
+
     // Model Studio ViewModel (workspace-level: local GGUF models and the Hugging Face
     // downloader). Created on first navigation rather than at startup, because building it
     // scans the whole model root from disk and most sessions never open it.
@@ -981,6 +987,9 @@ public partial class MainWindowViewModel : ViewModelBase
             InitializeAutomationLoopTimer();
             InitializeDreamLoopTimer();
             InitializeUiStateAsync().FireAndForget();
+
+            ChatAudioDevices.StatusChanged += text => StatusText = text;
+            ChatAudioDevices.Initialise(_serviceProvider.GetService<Automaton.Core.Services.IConfigService>());
 
             // Initialize screen viewing services
             _screenViewCoordinator = serviceProvider.GetService<IScreenViewCoordinator>();

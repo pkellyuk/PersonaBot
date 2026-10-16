@@ -310,6 +310,7 @@ public partial class MainWindowViewModel
 
             case "tool_call_completed" when streamEvent.ToolResult != null:
                 ApplyMusicPlaybackRequest(streamEvent.ToolName, streamEvent.ToolResult);
+                OnTaskListToolResult(session, streamEvent.ToolName, streamEvent.ToolResult);
                 AddToolActivityEntry(session, CreateToolResultActivityEntry(
                     streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
                     streamEvent.ToolResult));
@@ -478,6 +479,7 @@ public partial class MainWindowViewModel
         SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
         SyncActiveChatReasoningEffort(session);
         SyncActiveChatVerbosity(session);
+        SyncActiveTaskList(session);
         RefreshChatModelOptions(session);
         UpdateDisplayedModelName(session);
         UpdateSessionContextUsage(session);

@@ -1215,6 +1215,7 @@ public partial class MainWindowViewModel
                     ApplyMusicPlaybackRequest(streamEvent.ToolName, streamEvent.ToolResult);
                     Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
+                        OnTaskListToolResult(session, streamEvent.ToolName, streamEvent.ToolResult);
                         var assistantMessage = GetOrCreateStreamingAssistantUiMessage(session, ref state.StreamingMessage);
                         assistantMessage.AddToolEntry(CreateToolResultActivityEntry(
                             streamEvent.ToolName ?? streamEvent.ToolResult.Title ?? "unknown",
@@ -1617,6 +1618,7 @@ public partial class MainWindowViewModel
             session.ModelSubstitutionReason = string.IsNullOrWhiteSpace(transcript.ModelSubstitutionReason) ? null : transcript.ModelSubstitutionReason;
             session.ReasoningEffort = ReasoningEffortSettings.Normalize(transcript.ReasoningEffort);
             session.Verbosity = ResponseVerbosity.Normalize(transcript.Verbosity);
+            session.TaskItems = transcript.TaskList ?? [];
 
             if (!string.IsNullOrWhiteSpace(session.ResolvedModelId))
             {
@@ -1745,6 +1747,7 @@ public partial class MainWindowViewModel
                 SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
                 SyncActiveChatReasoningEffort(session);
                 SyncActiveChatVerbosity(session);
+                SyncActiveTaskList(session);
                 RefreshChatModelOptions(session);
                 UpdateDisplayedModelName(session);
                 // Any conversation whose turns run in another process reports its own figure,

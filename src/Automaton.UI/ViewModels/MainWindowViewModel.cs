@@ -2679,6 +2679,7 @@ public partial class MainWindowViewModel : ViewModelBase
                     SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
                     SyncActiveChatReasoningEffort(session);
                     SyncActiveChatVerbosity(session);
+                    SyncActiveTaskList(session);
                     RefreshChatModelOptions(session);
                 }
 

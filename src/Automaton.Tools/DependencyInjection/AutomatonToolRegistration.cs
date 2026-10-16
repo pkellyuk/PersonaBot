@@ -148,6 +148,7 @@ public static class AutomatonToolRegistration
         services.AddSingleton<ITool, ImageControlTool>();
         services.AddSingleton<ITool, FaceDetectTool>();
         services.AddSingleton<ITool, CameraLookTool>();
+        services.AddSingleton<ITool, TaskListTool>();
 
         if (options.IncludeUiTools)
         {

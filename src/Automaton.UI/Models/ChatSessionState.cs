@@ -137,6 +137,9 @@ public class ChatSessionState
     /// <summary>Per-chat reply length, <c>terse</c> or <c>verbose</c>; null is normal.</summary>
     public string? Verbosity { get; set; }
 
+    /// <summary>The model's working task list for this chat (the task_list tool); empty when it has none.</summary>
+    public List<Automaton.Core.Services.TaskLists.TaskListItem> TaskItems { get; set; } = [];
+
     public List<ChatModelOption> RemoteAvailableModels { get; set; } = [];
 
     public string? ThreadId { get; set; }

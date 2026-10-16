@@ -55,7 +55,7 @@ public static class RequestContextProviders
 
     private static List<IRequestContextProvider> Defaults()
     {
-        return new List<IRequestContextProvider> { new GoalDigestProvider(), new VerbosityContextProvider() };
+        return new List<IRequestContextProvider> { new GoalDigestProvider(), new TaskLists.TaskListContextProvider(), new VerbosityContextProvider() };
     }
 
     /// <summary>Replaces the provider list. Pass null to restore the default.</summary>

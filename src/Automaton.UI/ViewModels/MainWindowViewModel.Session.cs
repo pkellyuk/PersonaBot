@@ -342,6 +342,7 @@ public partial class MainWindowViewModel
                 SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
                 SyncActiveChatReasoningEffort(session);
                 SyncActiveChatVerbosity(session);
+                SyncActiveTaskList(session);
 
                 // Update _compressionSettings before RefreshChatModelOptions so the correct
                 // provider's MaxContextTokens is used when computing context usage display
@@ -689,6 +690,7 @@ public partial class MainWindowViewModel
             SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
             SyncActiveChatReasoningEffort(session);
             SyncActiveChatVerbosity(session);
+            SyncActiveTaskList(session);
 
             // Update _compressionSettings for non-remote sessions before RefreshChatModelOptions
             // This ensures UpdateSessionContextUsage has correct maxContextTokens
@@ -835,6 +837,7 @@ public partial class MainWindowViewModel
             SetActiveChatCollapseToolCalls(session.CollapseToolCallsEnabled);
             SyncActiveChatReasoningEffort(session);
             SyncActiveChatVerbosity(session);
+            SyncActiveTaskList(session);
             RefreshChatModelOptions(session);
 
             IsProjectThreadActive = true;

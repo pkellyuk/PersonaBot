@@ -825,110 +825,161 @@
             </Grid>
         </Border>
 
-        <!-- Queue Panel -->
-        <Border Grid.Row="2" 
-                Background="{StaticResource BgTertiaryBrush}" 
-                Padding="10,8" 
-                BorderBrush="{StaticResource BorderPrimaryBrush}" 
-                BorderThickness="0,1,0,0"
-                IsVisible="{Binding HasQueuedItems}">
-            <StackPanel>
-                <!-- Queue Header -->
-                <Grid ColumnDefinitions="Auto,*">
-                    <TextBlock Grid.Column="0" 
-                               Text="{Binding QueueStatusText}" 
-                               FontSize="12" 
-                               FontWeight="SemiBold" 
-                               Foreground="{StaticResource TextAccentBrush}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,10,0"/>
-                    <TextBlock Grid.Column="1"
-                               Text="You can continue typing. Messages will be sent in order."
-                               FontSize="11"
-                               Foreground="{StaticResource TextTertiaryBrush}"
-                               VerticalAlignment="Center"/>
-                </Grid>
+        <!-- Above the composer: the queue, voice dictation's status and the task list, stacked. -->
+        <StackPanel Grid.Row="2">
+            <!-- Queue Panel -->
+            <Border Grid.Row="2" 
+                    Background="{StaticResource BgTertiaryBrush}" 
+                    Padding="10,8" 
+                    BorderBrush="{StaticResource BorderPrimaryBrush}" 
+                    BorderThickness="0,1,0,0"
+                    IsVisible="{Binding HasQueuedItems}">
+                <StackPanel>
+                    <!-- Queue Header -->
+                    <Grid ColumnDefinitions="Auto,*">
+                        <TextBlock Grid.Column="0" 
+                                   Text="{Binding QueueStatusText}" 
+                                   FontSize="12" 
+                                   FontWeight="SemiBold" 
+                                   Foreground="{StaticResource TextAccentBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,10,0"/>
+                        <TextBlock Grid.Column="1"
+                                   Text="You can continue typing. Messages will be sent in order."
+                                   FontSize="11"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   VerticalAlignment="Center"/>
+                    </Grid>
                 
-                <!-- Queue Items -->
-                <ItemsControl ItemsSource="{Binding QueuedMessages}" Margin="0,8,0,0">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Background="{StaticResource BgSecondaryBrush}"
-                                    BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="10,6"
-                                    Margin="0,0,0,6">
-                                <Grid ColumnDefinitions="*,Auto,Auto">
-                                    <!-- Queue number and preview -->
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <Border Background="{StaticResource AccentPrimaryBrush}"
-                                                CornerRadius="4"
-                                                Padding="6,2"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Index, StringFormat='#{0}'}" 
-                                                       FontSize="10" 
-                                                       FontWeight="Bold"
-                                                       Foreground="{StaticResource WhiteBrush}"/>
-                                        </Border>
-                                        <TextBlock Text="{Binding Preview}"
-                                                   FontSize="12"
-                                                   Foreground="{StaticResource TextSecondaryBrush}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   MaxWidth="400"
-                                                   VerticalAlignment="Center"/>
-                                    </StackPanel>
+                    <!-- Queue Items -->
+                    <ItemsControl ItemsSource="{Binding QueuedMessages}" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{StaticResource BgSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="10,6"
+                                        Margin="0,0,0,6">
+                                    <Grid ColumnDefinitions="*,Auto,Auto">
+                                        <!-- Queue number and preview -->
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Border Background="{StaticResource AccentPrimaryBrush}"
+                                                    CornerRadius="4"
+                                                    Padding="6,2"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Index, StringFormat='#{0}'}" 
+                                                           FontSize="10" 
+                                                           FontWeight="Bold"
+                                                           Foreground="{StaticResource WhiteBrush}"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding Preview}"
+                                                       FontSize="12"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxWidth="400"
+                                                       VerticalAlignment="Center"/>
+                                        </StackPanel>
                                     
-                                    <!-- Immediate Button -->
-                                    <Button Grid.Column="1"
-                                            Content="Immediate"
-                                            Command="{Binding #ChatRoot.DataContext.MakeQueuedInputImmediateCommand}"
-                                            CommandParameter="{Binding Id}"
-                                            Background="{StaticResource AccentPrimaryBrush}"
-                                            Foreground="{StaticResource WhiteBrush}"
-                                            Padding="10,4"
-                                            Margin="0,0,6,0"
-                                            ToolTip.Tip="Stop current LLM and process this message immediately"/>
+                                        <!-- Immediate Button -->
+                                        <Button Grid.Column="1"
+                                                Content="Immediate"
+                                                Command="{Binding #ChatRoot.DataContext.MakeQueuedInputImmediateCommand}"
+                                                CommandParameter="{Binding Id}"
+                                                Background="{StaticResource AccentPrimaryBrush}"
+                                                Foreground="{StaticResource WhiteBrush}"
+                                                Padding="10,4"
+                                                Margin="0,0,6,0"
+                                                ToolTip.Tip="Stop current LLM and process this message immediately"/>
                                     
-                                    <!-- Cancel Button -->
-                                    <Button Grid.Column="2"
-                                            Content="Cancel"
-                                            Command="{Binding #ChatRoot.DataContext.CancelQueuedInputCommand}"
-                                            CommandParameter="{Binding Id}"
-                                            Background="{StaticResource BgTertiaryBrush}"
-                                            Foreground="{StaticResource TextSecondaryBrush}"
-                                            BorderBrush="{StaticResource BorderPrimaryBrush}"
-                                            BorderThickness="1"
-                                            Padding="10,4"
-                                            ToolTip.Tip="Remove this message from the queue"/>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
-        </Border>
+                                        <!-- Cancel Button -->
+                                        <Button Grid.Column="2"
+                                                Content="Cancel"
+                                                Command="{Binding #ChatRoot.DataContext.CancelQueuedInputCommand}"
+                                                CommandParameter="{Binding Id}"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                Foreground="{StaticResource TextSecondaryBrush}"
+                                                BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                                BorderThickness="1"
+                                                Padding="10,4"
+                                                ToolTip.Tip="Remove this message from the queue"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
 
-        <!-- Voice Recognition Status Bar - shows feedback between conversation and input -->
-        <Border Grid.Row="2"
-                IsVisible="{Binding IsVoiceListening}"
-                Background="{StaticResource BgTertiaryBrush}"
-                BorderBrush="{StaticResource BorderPrimaryBrush}"
-                BorderThickness="0,1,0,0"
-                Padding="10,6"
-                HorizontalAlignment="Stretch">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
-                          Width="14"
-                          Height="14"
-                          Foreground="{StaticResource AccentPrimaryBrush}"
-                          VerticalAlignment="Center"/>
-                <TextBlock Text="{Binding VoiceStatusText}"
-                           FontSize="12"
-                           Foreground="{StaticResource TextSecondaryBrush}"
-                           VerticalAlignment="Center"/>
-            </StackPanel>
-        </Border>
+            <!-- Voice Recognition Status Bar - shows feedback between conversation and input -->
+            <Border Grid.Row="2"
+                    IsVisible="{Binding IsVoiceListening}"
+                    Background="{StaticResource BgTertiaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="10,6"
+                    HorizontalAlignment="Stretch">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <PathIcon Data="{x:Static shared:UiIcons.Microphone}"
+                              Width="14"
+                              Height="14"
+                              Foreground="{StaticResource AccentPrimaryBrush}"
+                              VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding VoiceStatusText}"
+                               FontSize="12"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+
+            <!-- The model's task list for the job in hand (task_list tool). Shown while it has items;
+                 the model decides when it is cleared. The header folds it to one line. -->
+            <Border IsVisible="{Binding HasActiveTaskList}"
+                    Background="{StaticResource BgTertiaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="12,6">
+                <StackPanel Spacing="2">
+                    <Button Command="{Binding ToggleTaskListExpandedCommand}"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            ToolTip.Tip="Show or hide the task list">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="Tasks"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding ActiveTaskListSummary}"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+                    </Button>
+                    <ItemsControl ItemsSource="{Binding ActiveTaskList}"
+                                  IsVisible="{Binding IsTaskListExpanded}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TaskListLine">
+                                <Grid ColumnDefinitions="22,*" Opacity="{Binding LineOpacity}" Margin="0,1">
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding Mark}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource AccentPrimaryBrush}"
+                                               VerticalAlignment="Top"/>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Text}"
+                                               FontSize="12"
+                                               FontWeight="{Binding LineWeight}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </StackPanel>
 
         <!-- Input Area -->
         <Border Grid.Row="3" Background="{StaticResource BgSecondaryBrush}" Padding="10" BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,1,0,0">

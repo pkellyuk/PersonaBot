@@ -444,6 +444,7 @@ public partial class App : Application
         services.AddSingleton<ITool, ImageControlTool>();
         services.AddSingleton<ITool, FaceDetectTool>();
         services.AddSingleton<ITool, CameraLookTool>();
+        services.AddSingleton<ITool, TaskListTool>();
         // Automaton control tools require IAutomatonControlService (CLI-specific feature)
         // services.AddSingleton<ITool, StartAutomatonTool>();
         // services.AddSingleton<ITool, StopAutomatonTool>();

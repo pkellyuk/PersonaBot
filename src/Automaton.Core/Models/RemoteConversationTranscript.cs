@@ -27,6 +27,9 @@ public sealed class RemoteConversationTranscript
     /// <summary>The chat's reply length, <c>terse</c> or <c>verbose</c>; null is normal.</summary>
     public string? Verbosity { get; set; }
 
+    /// <summary>The model's working task list for this chat; empty when it has none.</summary>
+    public List<Automaton.Core.Services.TaskLists.TaskListItem> TaskList { get; set; } = [];
+
     /// <summary>
     /// The provider that actually serves this conversation on the host, which is
     /// not always <see cref="SelectedProviderKey"/>: that field is what the client

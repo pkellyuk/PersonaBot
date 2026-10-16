@@ -1659,6 +1659,7 @@ public sealed class RemoteSessionService
             ModelSubstitutionReason = resolvedModel?.SubstitutionReason,
             ReasoningEffort = state.ReasoningEffort,
             Verbosity = state.Verbosity,
+            TaskList = Automaton.Core.Services.TaskLists.ChatTaskListStore.ReadSafely(state.SessionId),
             IsProcessing = effectiveIsProcessing,
             StatusText = effectiveStatusText,
             ContextUsage = RemoteConversationTranscript.BuildContextUsage(state.Messages ?? [], state.CompressionSettings),

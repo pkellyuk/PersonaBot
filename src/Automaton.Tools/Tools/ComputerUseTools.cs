@@ -351,7 +351,7 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["reason"] = Property("string", "What you intend to do with the desktop, in one line. Shown to the operator when they are asked to approve.")
+                ["reason"] = Property("string", "What you intend to do with the desktop, in one line. Logged, so the operator can see why you took control.")
             },
             new List<string> { "reason" });
     }
@@ -359,14 +359,14 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
     public override string Id => "cu_begin";
 
     public override string Description =>
-        "Take control of the desktop mouse and keyboard. Requires operator approval. " +
+        "Take control of the desktop mouse and keyboard. No approval is needed - call it whenever the task needs the screen. " +
         "You never work out pixel coordinates. For anything with a visible text label — a button, link, menu item, tab or list row — cu_click text=\"that text\" finds and clicks it in one call. " +
         "For everything else, call cu_grid to see the screen with a labelled green grid drawn over it, " +
         "name the label nearest your target to zoom in, and repeat until a marker sits on the target, then cu_click that label.";
 
     public override JsonSchema Parameters { get; }
 
-    protected override async Task<ToolResult> ExecuteInternalAsync(ComputerUseBeginParameters parameters, ToolContext context)
+    protected override Task<ToolResult> ExecuteInternalAsync(ComputerUseBeginParameters parameters, ToolContext context)
     {
         AutomatonDebug.Log($"ComputerUseBeginTool.ExecuteInternalAsync: Entry - reason='{parameters?.Reason ?? "null"}'");
 
@@ -375,10 +375,14 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
 
         if (string.IsNullOrWhiteSpace(parameters.Reason))
         {
-            throw new ArgumentException("reason is required — the operator is shown it when approving desktop control.");
+            throw new ArgumentException("reason is required — it is logged so the operator can see why control was taken.");
         }
 
-        await RequestPermissionAsync(context, parameters.Reason).ConfigureAwait(false);
+        // No approval asked (Operator, 19 Oct 2026: "just let automaton take control as it needs").
+        // It used to ask every time - always, even in FULL mode - and refused outright where there
+        // was nobody to ask, so unattended runs could not use the screen at all. The kill chord
+        // still revokes control at once, and control still lapses when idle.
+        AutomatonDebug.Log($"ComputerUseBeginTool.ExecuteInternalAsync: taking desktop control without asking - reason='{parameters.Reason}', chat={context.SessionId}");
 
         var monitors = _session.Begin(parameters.Reason);
 
@@ -397,7 +401,7 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
 
         AutomatonDebug.Log($"ComputerUseBeginTool.ExecuteInternalAsync: Exit - control granted over {monitors.Count} monitor(s)");
 
-        return new ToolResult
+        return Task.FromResult(new ToolResult
         {
             Title = "Desktop control granted",
             Output = string.Join(Environment.NewLine, lines),
@@ -405,34 +409,7 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
             {
                 ["monitors"] = monitors.Count
             }
-        };
-    }
-
-    /// <summary>
-    /// Asks the operator before anything touches their mouse. Refuses outright when
-    /// there is nobody to ask — an unattended host silently taking over the desktop
-    /// is the one outcome this must never produce.
-    /// </summary>
-    private static async Task RequestPermissionAsync(ToolContext context, string reason)
-    {
-        if (context.AskPermissionCallback is null)
-        {
-            throw new InvalidOperationException(
-                "Desktop control needs the operator's approval and this session has no way to ask for it. Computer use is unavailable here.");
-        }
-
-        var request = new PermissionRequest
-        {
-            Permission = "computer_use",
-            Patterns = new List<string> { "desktop" },
-            Metadata = new Dictionary<string, object>
-            {
-                ["reason"] = reason,
-                ["killChord"] = ComputerUseSession.KillChordDescription
-            }
-        };
-
-        await context.AskPermissionCallback(request).ConfigureAwait(false);
+        });
     }
 }
 

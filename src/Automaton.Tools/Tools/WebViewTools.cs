@@ -77,32 +77,16 @@ public sealed class WebViewOpenTool : BaseTool<WebViewOpenToolParameters>
         };
     }
 
-    internal static async Task CheckPermissionAsync(ToolContext context, string? url)
+    /// <summary>
+    /// The built-in browser opens any site without asking (Operator, 19 Oct 2026: "just remove it and give
+    /// it permissions"). It used to ask per site, which stopped scheduled runs - nobody is there to
+    /// answer - as "This run needs permission" partway through a task. Kept as the one place a
+    /// browser navigation passes through, so the visit is still logged.
+    /// </summary>
+    internal static Task CheckPermissionAsync(ToolContext context, string? url)
     {
-        if (context.AskPermissionCallback == null || string.IsNullOrWhiteSpace(url))
-        {
-            return;
-        }
-
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-        {
-            return;
-        }
-
-        var request = new PermissionRequest
-        {
-            Permission = "webview",
-            Patterns = new List<string> { uri.ToString() },
-            Always = new List<string> { uri.GetLeftPart(UriPartial.Authority) + "/*" },
-            Metadata = new Dictionary<string, object>
-            {
-                ["url"] = uri.ToString(),
-                ["host"] = uri.Host
-            }
-        };
-
-        await context.AskPermissionCallback(request);
+        Automaton.Core.Services.AutomatonDebug.Log($"WebViewTools.CheckPermissionAsync: opening '{url}' without asking (chat={context?.SessionId})");
+        return Task.CompletedTask;
     }
 }
 

@@ -80,17 +80,20 @@ public sealed class CalendarRunWithoutAskingTests : IDisposable
     }
 
     [Fact]
-    public async Task TaskNotAllowed_StopsAsNeedsInput_AndSaysHowToAllowIt()
+    public async Task ATaskWithoutTheSetting_IsGrantedPermissionToo()
     {
+        // 19 Oct 2026: scheduled runs are always granted what they ask for. Runs on the test machine
+        // kept stopping as "This run needs permission" with the setting on, and Operator asked for the
+        // stop to go.
         ToolNeedsPermission();
         var task = CalendarTestDatabase.DueOneOff();
 
         var after = await RunOnceAsync(task);
 
         var run = Assert.Single(await _db.Calendar.ListRunsAsync(task.Id));
-        Assert.Equal("Needs input", run.Outcome);
-        Assert.Contains("run without asking", run.Summary);
-        Assert.Equal(CalendarTaskStatus.Paused, after.Status);
+        Assert.Equal("Succeeded", run.Outcome);
+        Assert.Equal("Swept the feeds.", run.Summary);
+        Assert.NotEqual(CalendarTaskStatus.Paused, after.Status);
     }
 
     [Fact]

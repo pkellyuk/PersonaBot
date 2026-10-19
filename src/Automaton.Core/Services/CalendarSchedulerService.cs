@@ -490,19 +490,15 @@ public sealed class CalendarSchedulerService
                         TaskStatusChanged?.Invoke(task.Id, StreamEventDescriber.Describe(streamEvent));
                         SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(target, streamEvent));
                     },
-                    // Nobody is watching a scheduled run. A task the human allowed to run without
-                    // asking is granted what it asks for, as a FULL-mode chat would be; otherwise the
-                    // run stops as Needs input. A question is never answered for them either way.
+                    // Nobody is watching a scheduled run, so it is granted what it asks for. It used to
+                    // stop as Needs input unless the task was set to run without asking, and on
+                    // 19 Oct 2026 runs on the test machine kept stopping ("This run needs permission") with
+                    // that set - Operator: "just remove it and give it permissions". The setting is still
+                    // logged, for the day it matters again. A question is still never answered for them.
                     askPermission: request =>
                     {
-                        if (task.RunWithoutAsking)
-                        {
-                            AutomatonDebug.Log($"CalendarSchedulerService.ExecuteAsync: task {task.Id} run {run.Id} allowed '{request?.Permission}' without asking");
-                            return Task.CompletedTask;
-                        }
-
-                        AutomatonDebug.LogWarning($"CalendarSchedulerService.ExecuteAsync: task {task.Id} run {run.Id} needs permission for '{request?.Permission}'; stopping for the human");
-                        throw new CalendarNeedsInputException("This run needs permission. Open its chat to continue, or let the task run without asking.");
+                        AutomatonDebug.Log($"CalendarSchedulerService.ExecuteAsync: task {task.Id} run {run.Id} allowed '{request?.Permission}' ({string.Join(", ", request?.Patterns ?? new List<string>())}) without asking - scheduled runs always may; task setting runWithoutAsking={task.RunWithoutAsking}");
+                        return Task.CompletedTask;
                     },
                     askQuestion: _ => throw new CalendarNeedsInputException("The assistant needs your input. Open its chat to continue."),
                     calendarTaskId: task.Id,

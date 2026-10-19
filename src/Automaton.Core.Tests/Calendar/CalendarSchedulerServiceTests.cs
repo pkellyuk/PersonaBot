@@ -133,23 +133,23 @@ public sealed class CalendarSchedulerServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task PermissionRequest_BecomesNeedsInputAndPauses()
+    public async Task PermissionRequest_IsGranted_AndTheRunCarriesOn()
     {
+        // Scheduled runs are granted what they ask for (19 Oct 2026); they used to stop as Needs input.
         _runner.OnTurn = async (_, askPermission, _) =>
         {
             await askPermission!(new PermissionRequest { Permission = "bash" });
-            return "unreachable";
+            return "Ran the command.";
         };
         var scheduler = NewScheduler();
         var task = CalendarTestDatabase.DueOneOff();
 
         var after = await RunOnceAsync(scheduler, task);
 
-        Assert.Equal(CalendarTaskStatus.Paused, after.Status);
+        Assert.NotEqual(CalendarTaskStatus.Paused, after.Status);
         var run = Assert.Single(await _db.Calendar.ListRunsAsync(task.Id));
-        Assert.Equal("Needs input", run.Outcome);
-        Assert.Contains("permission", run.Summary, StringComparison.OrdinalIgnoreCase);
-        Assert.Single(await _db.Inbox.ListAsync());
+        Assert.Equal("Succeeded", run.Outcome);
+        Assert.Equal("Ran the command.", run.Summary);
     }
 
     [Fact]

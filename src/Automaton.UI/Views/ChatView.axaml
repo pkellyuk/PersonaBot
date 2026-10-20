@@ -405,7 +405,9 @@
                                         HorizontalAlignment="Stretch"
                                         FontSize="10"
                                         ToolTip.Tip="Clear the conversation"/>
+                                <!-- Open Web Chat and Web view: hidden at Operator's request (20 Oct 2026). Kept so they can come back. -->
                                 <Button Content="Open Web Chat"
+                                        IsVisible="False"
                                         Classes="androidChatDiagnosticAction"
                                         Command="{Binding OpenLiveWebChatCommand}"
                                         Background="{StaticResource BgTertiaryBrush}"
@@ -417,6 +419,7 @@
                                         FontSize="10"
                                         ToolTip.Tip="Open the live web chat shell in the WebView"/>
                                 <ToggleButton Content="Web view"
+                                              IsVisible="False"
                                               Classes="androidChatDiagnosticAction"
                                               IsChecked="{Binding ShowWebChat}"
                                               Background="{StaticResource BgTertiaryBrush}"

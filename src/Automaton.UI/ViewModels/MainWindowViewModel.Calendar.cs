@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Avalonia.Threading;
+using Microsoft.Extensions.DependencyInjection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -139,6 +140,44 @@ public partial class MainWindowViewModel
         {
             AutomatonDebug.LogError($"MainWindowViewModel.DeleteChatCalendarTaskAsync: could not delete {taskId}: {ex.Message}");
             AddErrorMessage($"Could not delete the scheduled task: {ex.Message}");
+        }
+    }
+
+    /// <summary>Runs the task now, whatever its schedule, as the Calendar page's Run now does.</summary>
+    [RelayCommand]
+    private async Task RunChatCalendarTaskNowAsync(string taskId)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"MainWindowViewModel.RunChatCalendarTaskNowAsync: Entry - taskId={taskId}");
+        try
+        {
+            var scheduler = _serviceProvider?.GetService<CalendarSchedulerService>();
+            if (scheduler == null)
+            {
+                AutomatonDebug.LogWarning($"MainWindowViewModel.RunChatCalendarTaskNowAsync: Exit - taskId={taskId}, no scheduler");
+                StatusText = "The scheduler is not available, so the task cannot run now.";
+                return;
+            }
+
+            if (scheduler.IsTaskRunning(taskId))
+            {
+                AutomatonDebug.Log($"MainWindowViewModel.RunChatCalendarTaskNowAsync: Exit - taskId={taskId} is already running");
+                StatusText = "That task is already running.";
+                return;
+            }
+
+            var started = await scheduler.RunNowAsync(taskId);
+            StatusText = started ? "Scheduled task started." : "The task could not be started - it may already be running.";
+            AutomatonDebug.Log($"MainWindowViewModel.RunChatCalendarTaskNowAsync: Exit - taskId={taskId}, started={started}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MainWindowViewModel.RunChatCalendarTaskNowAsync: {ex.Message}");
+            AddErrorMessage(ex.Message);
         }
     }
 

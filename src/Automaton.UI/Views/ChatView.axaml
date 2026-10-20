@@ -446,6 +446,8 @@
                                         <TextBlock Text="{Binding StateText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                         <TextBlock Text="Runs in this chat" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                         <WrapPanel>
+                                            <Button Content="Run now" Command="{Binding #ChatRoot.DataContext.RunChatCalendarTaskNowCommand}" CommandParameter="{Binding Task.Id}" Margin="0,0,6,0"
+                                                    ToolTip.Tip="Run this task now, whatever its schedule. It counts as one of its runs, and a failed run pauses the schedule as usual."/>
                                             <Button Content="Open in Calendar" Command="{Binding #ChatRoot.DataContext.OpenChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}" Margin="0,0,6,0"/>
                                             <Button Content="Edit" Command="{Binding #ChatRoot.DataContext.EditChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}" Margin="0,0,6,0"/>
                                             <Button Content="Pause / resume" Command="{Binding #ChatRoot.DataContext.PauseChatCalendarTaskCommand}" CommandParameter="{Binding Task.Id}" Margin="0,0,6,0"/>

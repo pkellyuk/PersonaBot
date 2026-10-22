@@ -1,0 +1,47 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             x:Class="Automaton.UI.Views.VpsScreenView"
+             x:DataType="vm:MainWindowViewModel">
+    <!-- The VPS's screen live, with a ring where the model last aimed. While Operator has control,
+         his mouse and keyboard on it go to the VPS (VpsScreenView.axaml.cs); the accent border
+         and hand pointer say so. Used in the Computer pane and in its pop-out window. -->
+    <UserControl.Styles>
+        <Style Selector="Border.vpsSurface">
+            <Setter Property="BorderBrush" Value="Transparent"/>
+        </Style>
+        <Style Selector="Border.vpsSurface.operator">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBrush}"/>
+        </Style>
+        <Style Selector="Canvas.operator">
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Border HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            BorderThickness="2"
+            Classes="vpsSurface"
+            Classes.operator="{Binding IsOperatorOnVps}">
+        <Viewbox Stretch="Uniform">
+            <Canvas x:Name="Surface"
+                    Width="{Binding VpsScreenWidth}"
+                    Height="{Binding VpsScreenHeight}"
+                    Background="Transparent"
+                    Focusable="True"
+                    Classes.operator="{Binding IsOperatorOnVps}">
+                <Image Source="{Binding VpsScreen}"
+                       Width="{Binding VpsScreenWidth}"
+                       Height="{Binding VpsScreenHeight}"/>
+                <Ellipse IsVisible="{Binding HasVpsPointer}"
+                         Canvas.Left="{Binding VpsPointerLeft}"
+                         Canvas.Top="{Binding VpsPointerTop}"
+                         Width="36"
+                         Height="36"
+                         Stroke="{StaticResource AccentPrimaryBrush}"
+                         StrokeThickness="5"
+                         ToolTip.Tip="{Binding VpsPointerLabel}"/>
+            </Canvas>
+        </Viewbox>
+    </Border>
+</UserControl>

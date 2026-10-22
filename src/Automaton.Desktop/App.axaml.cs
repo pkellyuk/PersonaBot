@@ -139,6 +139,7 @@ public partial class App : Application
             {
                 Automaton.UI.Views.ComputerUseViewerHotkey.Unregister();
                 Automaton.UI.Views.ComputerUseViewerWindow.CloseIfOpen();
+                Automaton.UI.Views.VpsScreenWindow.CloseIfOpen();
                 Automaton.UI.Views.ComputerUseGhostCursorWindow.CloseIfOpen();
             };
 

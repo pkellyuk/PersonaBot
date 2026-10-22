@@ -105,18 +105,31 @@ public sealed class VirtualBoxVps : IVpsConnector
     public string Name { get; }
 
     // ------------------------------------------------------------------------------------------
-    // Operator takes control (XVPS.md §4.4). A VirtualBox window is attached to the running machine;
-    // while it is open the model's mouse and keyboard on the VPS are refused (screenshots still
-    // work), so the two never fight over the pointer. Closing the window, by Give back or by
-    // hand, hands it back; the machine keeps running either way.
+    // Operator takes control (XVPS.md §4.4). His mouse and keyboard on the Computer pane's picture go
+    // to the guest through a VpsOperatorConsole; while he has it the model's mouse and keyboard on
+    // the VPS are refused (screenshots still work), so the two never fight over the pointer.
+    // (A VirtualBox window attached to the machine was tried first: it sometimes quit ten seconds
+    // after opening, and otherwise showed black on this headless machine - 22 Oct 2026.)
     // ------------------------------------------------------------------------------------------
 
     private readonly object _operatorGate = new();
-    private Process? _operatorWindow;
+    private VpsOperatorConsole? _operatorConsole;
     private volatile bool _operatorHasControl;
 
-    /// <summary>Operator has the VPS: a VirtualBox window is open on it and the model's input is refused.</summary>
+    /// <summary>Operator has the VPS: his input comes from the Computer pane and the model's is refused.</summary>
     public bool OperatorHasControl => _operatorHasControl;
+
+    /// <summary>Operator's mouse and keyboard on the VPS while he has control; null otherwise.</summary>
+    public VpsOperatorConsole? OperatorConsole
+    {
+        get
+        {
+            lock (_operatorGate)
+            {
+                return _operatorConsole;
+            }
+        }
+    }
 
     /// <summary>Raised when Operator takes control or gives it back, on whichever thread did it.</summary>
     public event EventHandler? OperatorControlChanged;
@@ -125,8 +138,8 @@ public sealed class VirtualBoxVps : IVpsConnector
     public event EventHandler? OperatorControlRefusedInput;
 
     /// <summary>
-    /// Opens a VirtualBox window on the VPS for Operator and stops the model's input until he gives
-    /// it back. Starts the machine first if it is off. A no-op when he already has it.
+    /// Gives Operator the VPS's mouse and keyboard through the Computer pane and stops the model's
+    /// until he gives it back. Starts the machine first if it is off. A no-op when he already has it.
     /// </summary>
     public void TakeControlForOperator(CancellationToken cancellationToken = default)
     {
@@ -135,34 +148,14 @@ public sealed class VirtualBoxVps : IVpsConnector
 
         lock (_operatorGate)
         {
-            if (_operatorHasControl && _operatorWindow is { HasExited: false })
+            if (_operatorHasControl && _operatorConsole != null)
             {
                 AutomatonDebug.Log("[VBOX] VirtualBoxVps.TakeControlForOperator: Exit - Operator already has it");
                 return;
             }
 
-            // The window refuses the machine's name (it starts and quits ten seconds later without
-            // a word, 22 Oct 2026); VirtualBox's own launcher passes the UUID, and that works.
-            var uuid = ReadMachineInfo().GetValueOrDefault("UUID") ?? throw new InvalidOperationException($"VirtualBox did not give the VPS's id.");
-            var frontEnd = Path.Combine(Path.GetDirectoryName(VirtualBoxMachine.VBoxManagePath)!, "VirtualBoxVM.exe");
-            if (!File.Exists(frontEnd))
-            {
-                throw new InvalidOperationException($"VirtualBox's window program is missing ({frontEnd}).");
-            }
-
-            var info = new ProcessStartInfo(frontEnd) { UseShellExecute = false };
-            foreach (var argument in new[] { "--comment", Name, "--startvm", uuid, "--no-startvm-errormsgbox", "--separate" })
-            {
-                info.ArgumentList.Add(argument);
-            }
-
-            // Input is refused from here on, before the window is even up: Operator pressed the button.
             _operatorHasControl = true;
-            var window = Process.Start(info) ?? throw new InvalidOperationException("Could not open VirtualBox's window on the VPS.");
-            window.EnableRaisingEvents = true;
-            window.Exited += (_, _) => OnOperatorWindowExited(window);
-            _operatorWindow = window;
-            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.TakeControlForOperator: window process {window.Id} opened on {uuid}");
+            _operatorConsole = new VpsOperatorConsole(Name);
         }
 
         RaiseOperatorControlChanged();
@@ -170,13 +163,13 @@ public sealed class VirtualBoxVps : IVpsConnector
     }
 
     /// <summary>
-    /// Gives the VPS back to the model: closes Operator's window (the machine keeps running) and puts
-    /// the screen back to the VPS size, in case the window resized it. A no-op when he does not have it.
+    /// Gives the VPS back to the model: closes Operator's console and puts the screen back to the VPS
+    /// size, should anything have changed it. A no-op when he does not have it.
     /// </summary>
     public void ReturnControlFromOperator(string why)
     {
         AutomatonDebug.Log($"[VBOX] VirtualBoxVps.ReturnControlFromOperator: Entry - '{Name}', why='{why}', had={_operatorHasControl}");
-        Process? window;
+        VpsOperatorConsole? console;
         lock (_operatorGate)
         {
             if (!_operatorHasControl)
@@ -185,28 +178,12 @@ public sealed class VirtualBoxVps : IVpsConnector
                 return;
             }
 
-            window = _operatorWindow;
-            _operatorWindow = null;
+            console = _operatorConsole;
+            _operatorConsole = null;
             _operatorHasControl = false;
         }
 
-        // The window is only a viewer in "separate" mode: ending its process detaches it and the
-        // machine runs on (checked 22 Oct 2026). Closing it politely would ask Operator what to do.
-        if (window is { HasExited: false })
-        {
-            try
-            {
-                // The whole tree: VirtualBox's hardened programs can respawn themselves as children.
-                window.Kill(entireProcessTree: true);
-                window.WaitForExit(5000);
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogWarning($"[VBOX] VirtualBoxVps.ReturnControlFromOperator: could not close the window: {ex.Message}");
-            }
-        }
-
-        window?.Dispose();
+        console?.Dispose();
         if (string.Equals(GetStateQuietly(), "running", StringComparison.OrdinalIgnoreCase))
         {
             Run(new[] { "controlvm", Name, "setvideomodehint", ScreenWidth.ToString(), ScreenHeight.ToString(), "32" }, TimeSpan.FromMinutes(1), CancellationToken.None);
@@ -230,23 +207,6 @@ public sealed class VirtualBoxVps : IVpsConnector
         }
 
         throw new VpsOperatorControlException();
-    }
-
-    private void OnOperatorWindowExited(Process window)
-    {
-        bool ours;
-        lock (_operatorGate)
-        {
-            ours = ReferenceEquals(window, _operatorWindow);
-        }
-
-        if (!ours)
-        {
-            return;
-        }
-
-        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.OnOperatorWindowExited: Operator closed the window (process {window.Id}); giving the VPS back");
-        ReturnControlFromOperator("Operator closed the window");
     }
 
     private void RaiseOperatorControlChanged()

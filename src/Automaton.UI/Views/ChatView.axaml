@@ -1108,13 +1108,13 @@
                                     Padding="8,2"
                                     IsVisible="{Binding CanTakeVpsControl}"
                                     Command="{Binding TakeVpsControlCommand}"
-                                    ToolTip.Tip="Open the VPS in a VirtualBox window and use it yourself. The model's mouse and keyboard there stop until you give it back; it can still look."/>
+                                    ToolTip.Tip="Use the VPS yourself: click and type on its picture below. The model's mouse and keyboard there stop until you give it back; it can still look."/>
                             <Button Content="Give back"
                                     FontSize="11"
                                     Padding="8,2"
                                     IsVisible="{Binding CanGiveVpsBack}"
                                     Command="{Binding GiveVpsBackCommand}"
-                                    ToolTip.Tip="Close the VirtualBox window (the VPS keeps running) and let the model carry on. Closing the window yourself does the same."/>
+                                    ToolTip.Tip="Hand the VPS back to the model; a chat that was working on it is told to carry on."/>
                             <Button Content="Start"
                                     FontSize="11"
                                     Padding="8,2"
@@ -1133,6 +1133,18 @@
                                     IsEnabled="{Binding CanStopOrResetVps}"
                                     Command="{Binding ResetVpsCommand}"
                                     ToolTip.Tip="Put the VPS back to its clean snapshot - everything since is lost. Click twice."/>
+                            <Button Content="Pop out"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    IsVisible="{Binding !IsVpsPoppedOut}"
+                                    Command="{Binding PopOutVpsScreenCommand}"
+                                    ToolTip.Tip="Show the VPS's screen in its own window, as large as you like"/>
+                            <Button Content="Pop back in"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    IsVisible="{Binding IsVpsPoppedOut}"
+                                    Command="{Binding PopVpsBackInCommand}"
+                                    ToolTip.Tip="Close the window and show the VPS's screen here again"/>
                             <Button Content="✕"
                                     FontSize="11"
                                     Padding="8,2"
@@ -1140,25 +1152,9 @@
                                     ToolTip.Tip="Close this pane. The VPS keeps running; the VPS button in the status bar opens it again."/>
                         </StackPanel>
                     </Grid>
-                    <Viewbox IsVisible="{Binding ShowVpsScreen}"
-                             Stretch="Uniform"
-                             MaxHeight="420"
-                             HorizontalAlignment="Center">
-                        <Canvas Width="{Binding VpsScreenWidth}"
-                                Height="{Binding VpsScreenHeight}">
-                            <Image Source="{Binding VpsScreen}"
-                                   Width="{Binding VpsScreenWidth}"
-                                   Height="{Binding VpsScreenHeight}"/>
-                            <Ellipse IsVisible="{Binding HasVpsPointer}"
-                                     Canvas.Left="{Binding VpsPointerLeft}"
-                                     Canvas.Top="{Binding VpsPointerTop}"
-                                     Width="36"
-                                     Height="36"
-                                     Stroke="{StaticResource AccentPrimaryBrush}"
-                                     StrokeThickness="5"
-                                     ToolTip.Tip="{Binding VpsPointerLabel}"/>
-                        </Canvas>
-                    </Viewbox>
+                    <!-- The VPS's screen; while Operator has control his mouse and keyboard on it go to the VPS. -->
+                    <local:VpsScreenView IsVisible="{Binding ShowVpsScreen}"
+                                         MaxHeight="420"/>
                     <TextBlock IsVisible="{Binding ShowVpsPlaceholder}"
                                Text="{Binding VpsPlaceholderText}"
                                FontSize="12"

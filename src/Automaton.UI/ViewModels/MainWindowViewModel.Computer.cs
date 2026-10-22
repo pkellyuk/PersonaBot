@@ -26,6 +26,9 @@ public partial class MainWindowViewModel
     // ============================================================================
 
     private static readonly TimeSpan VpsFrameInterval = TimeSpan.FromMilliseconds(1500);
+
+    /// <summary>While Operator drives the VPS from the pane: quick enough that his own clicks and typing show promptly.</summary>
+    private static readonly TimeSpan VpsOperatorFrameInterval = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan ResetConfirmWindow = TimeSpan.FromSeconds(5);
 
     private object? _vpsWatcher;
@@ -106,11 +109,17 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanGiveVpsBack));
     }
 
-    public bool ShowVpsScreen => IsComputerPaneExpanded && IsVpsRunning && VpsScreen != null;
+    /// <summary>The screen is in its own window (VpsScreenWindow) rather than the pane.</summary>
+    [ObservableProperty]
+    private bool _isVpsPoppedOut;
+
+    public bool ShowVpsScreen => IsComputerPaneExpanded && IsVpsRunning && VpsScreen != null && !IsVpsPoppedOut;
 
     public bool ShowVpsPlaceholder => IsComputerPaneExpanded && !ShowVpsScreen;
 
-    public string VpsPlaceholderText => IsVpsBusy
+    public string VpsPlaceholderText => IsVpsPoppedOut && IsVpsRunning
+        ? "The screen is in its own window. Pop back in to show it here."
+        : IsVpsBusy
         ? VpsBusyText
         : IsVpsRunning ? "Waiting for the VPS's screen…" : $"The VPS is {VpsStateText}. Start it to see its screen.";
 
@@ -131,6 +140,12 @@ public partial class MainWindowViewModel
     partial void OnVpsScreenChanged(Bitmap? value) => RaiseComputerPaneDerived();
 
     partial void OnIsComputerPaneOpenChanged(bool value)
+    {
+        UpdateVpsFramesWanted();
+        RaiseComputerPaneDerived();
+    }
+
+    partial void OnIsVpsPoppedOutChanged(bool value)
     {
         UpdateVpsFramesWanted();
         RaiseComputerPaneDerived();
@@ -190,9 +205,14 @@ public partial class MainWindowViewModel
         vps.OperatorControlChanged += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             IsOperatorOnVps = vps.OperatorHasControl;
+            if (_vpsWatcher is VpsScreenWatcher watcher)
+            {
+                watcher.FrameInterval = IsOperatorOnVps ? VpsOperatorFrameInterval : VpsFrameInterval;
+            }
+
             AutomatonDebug.Log($"[MainWindowViewModel] OperatorControlChanged: Operator {(IsOperatorOnVps ? "has" : "gave back")} the VPS");
             StatusText = IsOperatorOnVps
-                ? "You have the VPS. The model can look but not touch until you press Give back (or close its window)."
+                ? "You have the VPS: click and type on its picture in the Computer pane. The model can look but not touch until you press Give back."
                 : "The VPS is the model's again.";
         });
         var watcher = new VpsScreenWatcher(vps, VpsFrameInterval);
@@ -265,7 +285,7 @@ public partial class MainWindowViewModel
         {
             try
             {
-                if (!IsVpsRunning || !IsComputerPaneOpen)
+                if (!IsVpsRunning || !(IsComputerPaneOpen || IsVpsPoppedOut))
                 {
                     bitmap.Dispose();
                     return;
@@ -341,7 +361,7 @@ public partial class MainWindowViewModel
             return;
         }
 
-        watcher.FramesWanted = IsComputerPaneOpen && IsComputerPaneExpanded;
+        watcher.FramesWanted = IsVpsPoppedOut || (IsComputerPaneOpen && IsComputerPaneExpanded);
         if (!watcher.FramesWanted)
         {
             var old = VpsScreen;
@@ -368,6 +388,33 @@ public partial class MainWindowViewModel
             IsComputerPaneExpanded = true;
             PokeVpsWatcher();
         }
+    }
+
+    /// <summary>Shows the VPS's screen in its own window; the pane keeps its header and buttons.</summary>
+    [RelayCommand]
+    private void PopOutVpsScreen()
+    {
+        AutomatonDebug.Log("[MainWindowViewModel] PopOutVpsScreen: Entry");
+        IsVpsPoppedOut = true;
+        IsComputerPaneOpen = true;
+        Views.VpsScreenWindow.ShowFor(this);
+        PokeVpsWatcher();
+    }
+
+    /// <summary>Closes the window; its Closed handler puts the screen back in the pane.</summary>
+    [RelayCommand]
+    private void PopVpsBackIn()
+    {
+        AutomatonDebug.Log("[MainWindowViewModel] PopVpsBackIn: Entry");
+        Views.VpsScreenWindow.CloseIfOpen();
+        IsVpsPoppedOut = false;
+    }
+
+    /// <summary>Called when the pop-out window closes, by Pop back in or its own close button.</summary>
+    public void OnVpsScreenWindowClosed()
+    {
+        IsVpsPoppedOut = false;
+        IsComputerPaneExpanded = true;
     }
 
     [RelayCommand]
@@ -451,7 +498,7 @@ public partial class MainWindowViewModel
         }
 
         handover.TakeControl(ct);
-        return "You have the VPS - its window is open. Press Give back when you are done.";
+        return "You have the VPS: click and type on its picture. Press Give back when you are done.";
     });
 
     /// <summary>Give back: closes the window and tells the chat working on the VPS that it can carry on.</summary>
@@ -537,4 +584,61 @@ public partial class MainWindowViewModel
             PokeVpsWatcher();
         }
     }
+
+    // ---- Operator's own input on the pane's picture, while he has control (forwarded by ChatView) ----
+
+    /// <summary>Pointer at a VPS pixel with these buttons held (1 left, 2 right, 4 middle).</summary>
+    public void SendVpsOperatorPointer(double x, double y, int buttons)
+    {
+        if (!OperatingSystem.IsWindows() || !IsOperatorOnVps || _vps is not VirtualBoxVps vps)
+        {
+            return;
+        }
+
+        vps.OperatorConsole?.Pointer(ClampX(x), ClampY(y), buttons);
+    }
+
+    /// <summary>The wheel at a VPS pixel; positive notches scroll up.</summary>
+    public void SendVpsOperatorWheel(double x, double y, int buttons, int notchesUp)
+    {
+        if (!OperatingSystem.IsWindows() || !IsOperatorOnVps || _vps is not VirtualBoxVps vps)
+        {
+            return;
+        }
+
+        vps.OperatorConsole?.Wheel(ClampX(x), ClampY(y), buttons, notchesUp);
+    }
+
+    /// <summary>Typed text: each character on the guest's UK layout. Characters it has no key for are skipped.</summary>
+    public void SendVpsOperatorText(string text)
+    {
+        if (!OperatingSystem.IsWindows() || !IsOperatorOnVps || _vps is not VirtualBoxVps vps || string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        var console = vps.OperatorConsole;
+        foreach (var character in text)
+        {
+            if (!char.IsControl(character))
+            {
+                console?.Type(character);
+            }
+        }
+    }
+
+    /// <summary>A key or combination such as "enter", "ctrl+c". True when it was sent, so the view marks the key handled.</summary>
+    public bool SendVpsOperatorKeys(string combination)
+    {
+        if (!OperatingSystem.IsWindows() || !IsOperatorOnVps || _vps is not VirtualBoxVps vps || string.IsNullOrWhiteSpace(combination))
+        {
+            return false;
+        }
+
+        return vps.OperatorConsole?.Keys(combination) ?? false;
+    }
+
+    private int ClampX(double x) => (int)Math.Clamp(Math.Round(x), 0, Math.Max(0, VpsScreenWidth - 1));
+
+    private int ClampY(double y) => (int)Math.Clamp(Math.Round(y), 0, Math.Max(0, VpsScreenHeight - 1));
 }

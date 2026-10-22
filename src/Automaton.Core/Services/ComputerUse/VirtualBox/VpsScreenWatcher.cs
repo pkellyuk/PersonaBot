@@ -36,7 +36,7 @@ public sealed class VpsScreenWatcher : IDisposable
     private static readonly TimeSpan StateInterval = TimeSpan.FromSeconds(4);
 
     private readonly VirtualBoxVps _vps;
-    private readonly TimeSpan _frameInterval;
+    private long _frameIntervalTicks;
     private readonly object _gate = new();
     private CancellationTokenSource? _cts;
     private Thread? _thread;
@@ -51,7 +51,7 @@ public sealed class VpsScreenWatcher : IDisposable
             throw new ArgumentOutOfRangeException(nameof(frameInterval), frameInterval, "The frame interval must be positive.");
         }
 
-        _frameInterval = frameInterval;
+        _frameIntervalTicks = frameInterval.Ticks;
     }
 
     /// <summary>The machine's state changed: "running", "poweroff", "restoring" ..., or null when there is no VPS.</summary>
@@ -59,6 +59,26 @@ public sealed class VpsScreenWatcher : IDisposable
 
     /// <summary>A new picture of the screen. Only while frames are wanted and the machine is running.</summary>
     public event EventHandler<VpsScreenFrame>? FrameCaptured;
+
+    /// <summary>
+    /// Time between pictures. Shortened while Operator drives the VPS from the pane, so what he does
+    /// shows up promptly; the usual pace is plenty for watching the model.
+    /// </summary>
+    public TimeSpan FrameInterval
+    {
+        get => TimeSpan.FromTicks(Interlocked.Read(ref _frameIntervalTicks));
+        set
+        {
+            if (value <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The frame interval must be positive.");
+            }
+
+            Interlocked.Exchange(ref _frameIntervalTicks, value.Ticks);
+            AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.FrameInterval: {value.TotalMilliseconds:0} ms");
+            _poke.Set();
+        }
+    }
 
     /// <summary>The state last seen; null before the first check or when there is no VPS.</summary>
     public string? State
@@ -156,7 +176,7 @@ public sealed class VpsScreenWatcher : IDisposable
                     machine = CaptureFrame(machine, ref frameFailures);
                 }
 
-                var wait = running && FramesWanted ? _frameInterval : StateInterval;
+                var wait = running && FramesWanted ? FrameInterval : StateInterval;
                 if (WaitHandle.WaitAny(new[] { token.WaitHandle, _poke }, wait) == 1)
                 {
                     nextStateCheck = DateTime.MinValue;

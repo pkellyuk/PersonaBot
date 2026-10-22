@@ -1,0 +1,60 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Automaton.UI.ViewModels"
+        xmlns:local="using:Automaton.UI.Views"
+        x:Class="Automaton.UI.Views.VpsScreenWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="VPS - the model's own computer"
+        Width="1340" Height="900"
+        MinWidth="480" MinHeight="360"
+        Background="{StaticResource BgTertiaryBrush}">
+    <!-- The Computer pane's screen, popped out. Closing it pops it back in. -->
+    <DockPanel Margin="12,8">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock Text="Computer"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                <TextBlock Text="{Binding VpsStateText, StringFormat='VPS {0}'}"
+                           FontSize="13"
+                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                <TextBlock Text="· the model has the screen"
+                           IsVisible="{Binding IsModelOnVps}"
+                           FontSize="13"
+                           Foreground="{StaticResource AccentPrimaryBrush}"/>
+                <TextBlock Text="· you have control - click and type on the screen"
+                           IsVisible="{Binding IsOperatorOnVps}"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource AccentPrimaryBrush}"/>
+                <TextBlock Text="{Binding VpsBusyText}"
+                           IsVisible="{Binding IsVpsBusy}"
+                           FontSize="13"
+                           Foreground="{StaticResource TextTertiaryBrush}"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                <Button Content="Take control"
+                        IsVisible="{Binding CanTakeVpsControl}"
+                        Command="{Binding TakeVpsControlCommand}"
+                        ToolTip.Tip="Use the VPS yourself: click and type on its screen. The model's mouse and keyboard there stop until you give it back."/>
+                <Button Content="Give back"
+                        IsVisible="{Binding CanGiveVpsBack}"
+                        Command="{Binding GiveVpsBackCommand}"
+                        ToolTip.Tip="Hand the VPS back to the model; a chat that was working on it is told to carry on."/>
+                <Button Content="Start"
+                        IsVisible="{Binding CanStartVps}"
+                        Command="{Binding StartVpsCommand}"/>
+                <Button Content="Pop back in"
+                        Command="{Binding PopVpsBackInCommand}"
+                        ToolTip.Tip="Close this window and show the screen in the chat's Computer pane again"/>
+            </StackPanel>
+        </Grid>
+        <TextBlock DockPanel.Dock="Bottom"
+                   IsVisible="{Binding !IsVpsRunning}"
+                   Text="{Binding VpsPlaceholderText}"
+                   Foreground="{StaticResource TextTertiaryBrush}"
+                   Margin="0,6,0,0"/>
+        <local:VpsScreenView IsVisible="{Binding IsVpsRunning}"/>
+    </DockPanel>
+</Window>

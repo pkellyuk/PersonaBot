@@ -1,13 +1,36 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace Automaton.Core.Services.ComputerUse.VirtualBox;
 
+/// <summary>A snapshot of the VPS, as VirtualBox lists it.</summary>
+public sealed record VpsSnapshot(string Name, string Description, bool IsCurrent);
+
+/// <summary>What the VPS is doing, for the <c>vps</c> tool's status.</summary>
+public sealed record VpsStatus(
+    string Name,
+    string State,
+    DateTime? StateSinceUtc,
+    int AdditionsRunLevel,
+    IReadOnlyList<VpsSnapshot> Snapshots,
+    bool CanRunCommands)
+{
+    public bool IsRunning => string.Equals(State, "running", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>The outcome of a command run inside the VPS.</summary>
+public sealed record VpsCommandResult(int ExitCode, string StandardOutput, string StandardError, TimeSpan Elapsed, bool TimedOut);
+
 /// <summary>
-/// The model's own computer: the VirtualBox machine set up in XVPS.md, opened for computer use.
-/// Starts it when it is off (in "separate" mode, so Operator can open a window onto it without stopping
-/// it), waits for its desktop, and hands back its screen and input.
+/// The model's own computer: the VirtualBox machine set up in XVPS.md. Opens it for computer use
+/// (<see cref="Connect"/>), and manages it for the <c>vps</c> tool (XVPS.md §4.3): start, stop,
+/// snapshots, commands and file copies. Everything goes through VBoxManage; the screen and input
+/// go through COM (<see cref="VirtualBoxMachine"/>).
+///
+/// Starting, stopping and snapshot changes take one lock, so two chats cannot reset the machine
+/// under each other. Commands and copies do not: the guest runs them side by side.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class VirtualBoxVps : IVpsConnector
@@ -15,11 +38,23 @@ public sealed class VirtualBoxVps : IVpsConnector
     /// <summary>The machine phase 0 built. A setting in phase 6.</summary>
     public const string DefaultMachineName = "automaton-vps";
 
+    /// <summary>The snapshot "reset" goes back to. It cannot be deleted from here.</summary>
+    public const string CleanSnapshotName = "clean";
+
     /// <summary>The display the VPS is driven at (XVPS.md §2).</summary>
     public const int ScreenWidth = 1280;
     public const int ScreenHeight = 800;
 
+    /// <summary>
+    /// The guest account's name and password, beside the machine's folder (XVPS.md §0). Read when
+    /// needed and never put in a tool result: the password goes to VBoxManage in a temporary file.
+    /// </summary>
+    public const string CredentialsFileName = "guest-credentials.txt";
+
     private static readonly TimeSpan StartTimeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan CleanShutdownTimeout = TimeSpan.FromSeconds(60);
+
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
 
     public VirtualBoxVps(string machineName = DefaultMachineName)
     {
@@ -36,26 +71,8 @@ public sealed class VirtualBoxVps : IVpsConnector
     public VpsConnection Connect(CancellationToken cancellationToken = default)
     {
         AutomatonDebug.Log($"[VBOX] VirtualBoxVps.Connect: Entry - '{Name}'");
-        if (!File.Exists(VirtualBoxMachine.VBoxManagePath))
-        {
-            throw new InvalidOperationException($"VirtualBox is not installed (no {VirtualBoxMachine.VBoxManagePath}), so there is no VPS. Use the desktop instead.");
-        }
 
-        var state = ReadState();
-        if (state.VmState == null)
-        {
-            throw new InvalidOperationException($"VirtualBox has no machine called '{Name}'. The VPS has not been set up on this computer (see XVPS.md).");
-        }
-
-        var started = false;
-        if (!string.Equals(state.VmState, "running", StringComparison.OrdinalIgnoreCase))
-        {
-            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.Connect: '{Name}' is {state.VmState}; starting it");
-            Run($"startvm \"{Name}\" --type separate");
-            started = true;
-        }
-
-        WaitForDesktop(started, cancellationToken);
+        var started = EnsureRunning(cancellationToken);
 
         var machine = new VirtualBoxMachine(Name);
         try
@@ -72,6 +89,436 @@ public sealed class VirtualBoxVps : IVpsConnector
         }
     }
 
+    /// <summary>Starts the VPS when it is not running and waits for its desktop. True when it had to start it.</summary>
+    public bool EnsureRunning(CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.EnsureRunning: Entry - '{Name}'");
+        RequireMachine();
+
+        _lifecycle.Wait(cancellationToken);
+        try
+        {
+            var started = StartIfStopped(cancellationToken);
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.EnsureRunning: Exit - '{Name}' running{(started ? " (started it)" : " (already was)")}");
+            return started;
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    public VpsStatus GetStatus()
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.GetStatus: Entry - '{Name}'");
+        RequireMachine();
+
+        var info = ReadMachineInfo();
+        var state = info.GetValueOrDefault("VMState") ?? "unknown";
+        DateTime? since = null;
+        if (info.TryGetValue("VMStateChangeTime", out var changed)
+            && DateTime.TryParse(changed, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            since = parsed;
+        }
+
+        int.TryParse(info.GetValueOrDefault("GuestAdditionsRunLevel"), out var level);
+        var status = new VpsStatus(Name, state, since, level, ListSnapshots(), File.Exists(CredentialsPath(info)));
+
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.GetStatus: Exit - state={status.State}, additions level {status.AdditionsRunLevel}, {status.Snapshots.Count} snapshot(s), credentials {(status.CanRunCommands ? "found" : "missing")}");
+        return status;
+    }
+
+    /// <summary>
+    /// Shuts the VPS down: the ACPI power button first, so Ubuntu closes cleanly, then the power
+    /// cord if it is still up after a minute. With <paramref name="force"/>, the power cord at once.
+    /// </summary>
+    public void Stop(bool force, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.Stop: Entry - '{Name}', force={force}");
+        RequireMachine();
+
+        _lifecycle.Wait(cancellationToken);
+        try
+        {
+            StopLocked(force, cancellationToken);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.Stop: Exit - '{Name}' is off");
+    }
+
+    /// <summary>
+    /// Puts the VPS back to a snapshot and starts it again. Whatever was not in that snapshot is
+    /// gone, which is the point: the machine is disposable. The current state is discarded with a
+    /// power-off, not shut down, because nothing in it is being kept.
+    /// </summary>
+    public void RestoreSnapshot(string snapshotName, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.RestoreSnapshot: Entry - '{Name}' to '{snapshotName}'");
+        if (string.IsNullOrWhiteSpace(snapshotName))
+        {
+            throw new ArgumentException("A snapshot name is required.", nameof(snapshotName));
+        }
+
+        RequireMachine();
+        var wanted = snapshotName.Trim();
+        if (!ListSnapshots().Any(s => string.Equals(s.Name, wanted, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException($"The VPS has no snapshot called '{wanted}'. Its snapshots: {DescribeSnapshotNames()}.");
+        }
+
+        _lifecycle.Wait(cancellationToken);
+        try
+        {
+            StopLocked(force: true, cancellationToken);
+
+            // The machine's session lock is let go a moment after it reports powered off, and a
+            // restore inside that moment fails with "locked"; a few tries a second apart cover it.
+            var restore = Run(new[] { "snapshot", Name, "restore", wanted }, TimeSpan.FromMinutes(5), cancellationToken);
+            for (var attempt = 1; attempt < 10 && restore.ExitCode != 0 && restore.StandardError.Contains("lock", StringComparison.OrdinalIgnoreCase); attempt++)
+            {
+                AutomatonDebug.Log($"[VBOX] VirtualBoxVps.RestoreSnapshot: machine still locked after power-off (try {attempt}); waiting");
+                Thread.Sleep(1000);
+                restore = Run(new[] { "snapshot", Name, "restore", wanted }, TimeSpan.FromMinutes(5), cancellationToken);
+            }
+
+            restore.ThrowIfFailed("restore the snapshot");
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.RestoreSnapshot: '{Name}' restored to '{wanted}'; starting it");
+            StartIfStopped(cancellationToken);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.RestoreSnapshot: Exit - '{Name}' running from '{wanted}'");
+    }
+
+    /// <summary>Saves the VPS as it is now under a new name. A running VPS is paused for the few seconds it takes.</summary>
+    public void TakeSnapshot(string snapshotName, string? description, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.TakeSnapshot: Entry - '{Name}' as '{snapshotName}'");
+        if (string.IsNullOrWhiteSpace(snapshotName))
+        {
+            throw new ArgumentException("A snapshot name is required.", nameof(snapshotName));
+        }
+
+        RequireMachine();
+        var wanted = snapshotName.Trim();
+
+        // VirtualBox allows two snapshots of one name, but then "restore" by name picks one of
+        // them silently, so names are kept unique here.
+        if (ListSnapshots().Any(s => string.Equals(s.Name, wanted, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException($"The VPS already has a snapshot called '{wanted}'. Pick another name, or delete that one first.");
+        }
+
+        _lifecycle.Wait(cancellationToken);
+        try
+        {
+            var arguments = new List<string> { "snapshot", Name, "take", wanted };
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                arguments.Add($"--description={description.Trim()}");
+            }
+
+            // Not --live: a live snapshot of this machine hung in RUNNING_LS with nothing saved,
+            // and would not even power off (22 Oct 2026). The ordinary kind pauses the VM while it
+            // saves - about 6 s - and works.
+            Run(arguments, TimeSpan.FromMinutes(10), cancellationToken).ThrowIfFailed("take the snapshot");
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.TakeSnapshot: Exit - '{Name}' saved as '{wanted}'");
+    }
+
+    /// <summary>Deletes a snapshot the model took. <see cref="CleanSnapshotName"/> is refused.</summary>
+    public void DeleteSnapshot(string snapshotName, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.DeleteSnapshot: Entry - '{Name}' snapshot '{snapshotName}'");
+        if (string.IsNullOrWhiteSpace(snapshotName))
+        {
+            throw new ArgumentException("A snapshot name is required.", nameof(snapshotName));
+        }
+
+        RequireMachine();
+        var wanted = snapshotName.Trim();
+        if (string.Equals(wanted, CleanSnapshotName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"'{CleanSnapshotName}' is the snapshot reset goes back to, so it cannot be deleted from here.");
+        }
+
+        if (!ListSnapshots().Any(s => string.Equals(s.Name, wanted, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException($"The VPS has no snapshot called '{wanted}'. Its snapshots: {DescribeSnapshotNames()}.");
+        }
+
+        _lifecycle.Wait(cancellationToken);
+        try
+        {
+            Run(new[] { "snapshot", Name, "delete", wanted }, TimeSpan.FromMinutes(10), cancellationToken).ThrowIfFailed("delete the snapshot");
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.DeleteSnapshot: Exit - '{wanted}' deleted");
+    }
+
+    /// <summary>
+    /// Runs a bash command line in the guest as its user, or as root through sudo, and returns what
+    /// it printed. Starts the VPS first if it is off.
+    /// </summary>
+    public VpsCommandResult RunCommand(string command, bool asRoot, TimeSpan timeout, string? workingDirectory, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.RunCommand: Entry - '{Name}', asRoot={asRoot}, timeout {timeout.TotalSeconds:0}s, cwd='{workingDirectory ?? "(home)"}', command='{command}'");
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            throw new ArgumentException("A command is required.", nameof(command));
+        }
+
+        if (timeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "The timeout must be positive.");
+        }
+
+        EnsureRunning(cancellationToken);
+        var credentials = ReadCredentials();
+
+        using var passwordFile = new PasswordFile(credentials.Password);
+        var arguments = new List<string>
+        {
+            "guestcontrol", Name, "run",
+            $"--username={credentials.User}",
+            $"--passwordfile={passwordFile.Path}",
+            // With --exe, the arguments after -- are argv[1] onwards; VBoxManage sets argv[0] itself.
+            "--exe=/bin/bash",
+            "--wait-stdout", "--wait-stderr",
+            $"--timeout={(long)timeout.TotalMilliseconds}"
+        };
+
+        if (!string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            arguments.Add($"--cwd={workingDirectory.Trim()}");
+        }
+
+        // The command runs in a child bash, so its own "exit" cannot skip the status line after it.
+        // VBoxManage's exit code cannot carry the guest's (it reports 32 + status, but 126 for
+        // anything from about 94 up and 18 for a kill), so the guest reports it on stderr instead.
+        string script;
+        if (asRoot)
+        {
+            // sudo reads the password from stdin (-S), which guestcontrol cannot supply, so the
+            // guest shell pipes it in from an environment variable. It never reaches the model:
+            // -p '' keeps sudo's prompt out of the output, and sudo's env_reset keeps the variable
+            // from the command it runs. The pipeline's status is sudo's, so the command's.
+            arguments.Add($"--putenv=AUTOMATON_SUDO_PASSWORD={credentials.Password}");
+            script = "printf '%s\\n' \"$AUTOMATON_SUDO_PASSWORD\" | sudo -S -p '' -- bash -c \"$1\"";
+        }
+        else
+        {
+            script = "bash -c \"$1\"";
+        }
+
+        script += $"; s=$?; printf '\\n{ExitStatusMarker}%d]\\n' \"$s\" >&2; exit 0";
+        arguments.AddRange(new[] { "--", "-c", script, "automaton", command });
+
+        // The host waits a little longer than the guest's own timeout, so the guest's verdict wins.
+        var result = Run(arguments, timeout + TimeSpan.FromSeconds(30), cancellationToken, redactArgument: credentials.Password);
+        var (standardError, guestStatus) = TakeExitStatus(result.StandardError);
+
+        // No status line means the command never finished: the guest killed it at the timeout
+        // (VBoxManage then exits 20), or the host gave up waiting.
+        var timedOut = guestStatus == null && (result.TimedOut || result.ExitCode == 20 || result.Elapsed >= timeout);
+        if (guestStatus == null && !timedOut)
+        {
+            var detail = string.IsNullOrWhiteSpace(standardError) ? result.StandardOutput.Trim() : standardError.Trim();
+            throw new InvalidOperationException($"Could not run the command in the VPS (VBoxManage exit {result.ExitCode}): {detail}");
+        }
+
+        var commandResult = new VpsCommandResult(guestStatus ?? -1, result.StandardOutput, standardError, result.Elapsed, timedOut);
+
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.RunCommand: Exit - exit code {commandResult.ExitCode}, {commandResult.StandardOutput.Length} chars out, {commandResult.StandardError.Length} chars err, {commandResult.Elapsed.TotalSeconds:0.0}s{(commandResult.TimedOut ? ", timed out" : string.Empty)}");
+        return commandResult;
+    }
+
+    private const string ExitStatusMarker = "[automaton-exit-status:";
+
+    /// <summary>Takes the status line the wrapper script wrote off the end of stderr.</summary>
+    private static (string StandardError, int? Status) TakeExitStatus(string standardError)
+    {
+        var at = standardError.LastIndexOf(ExitStatusMarker, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            return (standardError, null);
+        }
+
+        var digits = new string(standardError[(at + ExitStatusMarker.Length)..].TakeWhile(char.IsDigit).ToArray());
+        if (!int.TryParse(digits, out var status))
+        {
+            return (standardError, null);
+        }
+
+        // The wrapper writes a newline before the marker, in case the command's stderr did not end with one.
+        var before = standardError[..at];
+        if (before.EndsWith('\n'))
+        {
+            before = before[..^1];
+        }
+
+        return (before.TrimEnd('\r'), status);
+    }
+
+    /// <summary>Copies a host file or folder into the guest. Starts the VPS first if it is off.</summary>
+    public void CopyToGuest(string hostPath, string guestPath, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.CopyToGuest: Entry - '{hostPath}' -> '{guestPath}'");
+        if (string.IsNullOrWhiteSpace(hostPath) || !Path.IsPathFullyQualified(hostPath))
+        {
+            throw new ArgumentException("host_path must be a full Windows path, e.g. C:\\Users\\developer\\file.txt.", nameof(hostPath));
+        }
+
+        if (string.IsNullOrWhiteSpace(guestPath) || !guestPath.Trim().StartsWith('/'))
+        {
+            throw new ArgumentException("guest_path must be a full Linux path, e.g. /home/automaton/file.txt.", nameof(guestPath));
+        }
+
+        var isFolder = Directory.Exists(hostPath);
+        if (!isFolder && !File.Exists(hostPath))
+        {
+            throw new FileNotFoundException($"There is no file or folder at {hostPath}.", hostPath);
+        }
+
+        EnsureRunning(cancellationToken);
+        Copy("copyto", hostPath, guestPath.Trim(), isFolder, cancellationToken);
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.CopyToGuest: Exit - copied {(isFolder ? "folder" : "file")}");
+    }
+
+    /// <summary>Copies a guest file or folder out to the host. Starts the VPS first if it is off.</summary>
+    public void CopyFromGuest(string guestPath, string hostPath, bool isFolder, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.CopyFromGuest: Entry - '{guestPath}' -> '{hostPath}', folder={isFolder}");
+        if (string.IsNullOrWhiteSpace(guestPath) || !guestPath.Trim().StartsWith('/'))
+        {
+            throw new ArgumentException("guest_path must be a full Linux path, e.g. /home/automaton/file.txt.", nameof(guestPath));
+        }
+
+        if (string.IsNullOrWhiteSpace(hostPath) || !Path.IsPathFullyQualified(hostPath))
+        {
+            throw new ArgumentException("host_path must be a full Windows path, e.g. C:\\Users\\developer\\file.txt.", nameof(hostPath));
+        }
+
+        var parent = Path.GetDirectoryName(Path.GetFullPath(hostPath));
+        if (!string.IsNullOrEmpty(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
+
+        EnsureRunning(cancellationToken);
+        Copy("copyfrom", guestPath.Trim(), hostPath, isFolder, cancellationToken);
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.CopyFromGuest: Exit - copied {(isFolder ? "folder" : "file")}");
+    }
+
+    private void Copy(string verb, string source, string destination, bool recursive, CancellationToken cancellationToken)
+    {
+        var credentials = ReadCredentials();
+        using var passwordFile = new PasswordFile(credentials.Password);
+        var arguments = new List<string>
+        {
+            "guestcontrol", Name, verb,
+            $"--username={credentials.User}",
+            $"--passwordfile={passwordFile.Path}"
+        };
+
+        if (recursive)
+        {
+            arguments.Add("--recursive");
+        }
+
+        // Full destination paths, not --target-directory, which VBoxManage 7.2 rejected (XVPS.md §0).
+        arguments.Add(source);
+        arguments.Add(destination);
+        Run(arguments, TimeSpan.FromMinutes(30), cancellationToken).ThrowIfFailed(verb == "copyto" ? "copy into the VPS" : "copy out of the VPS");
+    }
+
+    /// <summary>Starts the machine if it is not running and waits for its desktop. Call holding <see cref="_lifecycle"/>.</summary>
+    private bool StartIfStopped(CancellationToken cancellationToken)
+    {
+        var state = ReadMachineInfo().GetValueOrDefault("VMState");
+        var started = false;
+        if (!string.Equals(state, "running", StringComparison.OrdinalIgnoreCase))
+        {
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.StartIfStopped: '{Name}' is {state}; starting it");
+            if (string.Equals(state, "paused", StringComparison.OrdinalIgnoreCase))
+            {
+                Run(new[] { "controlvm", Name, "resume" }, TimeSpan.FromMinutes(1), cancellationToken).ThrowIfFailed("resume the VPS");
+            }
+            else
+            {
+                Run(new[] { "startvm", Name, "--type", "separate" }, TimeSpan.FromMinutes(2), cancellationToken).ThrowIfFailed("start the VPS");
+                started = true;
+            }
+        }
+
+        WaitForDesktop(started, cancellationToken);
+        return started;
+    }
+
+    /// <summary>Turns the machine off. Call holding <see cref="_lifecycle"/>.</summary>
+    private void StopLocked(bool force, CancellationToken cancellationToken)
+    {
+        var state = ReadMachineInfo().GetValueOrDefault("VMState");
+        if (IsOff(state))
+        {
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.StopLocked: '{Name}' is already {state}");
+            return;
+        }
+
+        if (!force)
+        {
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.StopLocked: pressing '{Name}''s power button");
+            Run(new[] { "controlvm", Name, "acpipowerbutton" }, TimeSpan.FromMinutes(1), cancellationToken);
+            var deadline = DateTime.UtcNow + CleanShutdownTimeout;
+            while (DateTime.UtcNow < deadline)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Thread.Sleep(2000);
+                state = ReadMachineInfo().GetValueOrDefault("VMState");
+                if (IsOff(state))
+                {
+                    AutomatonDebug.Log($"[VBOX] VirtualBoxVps.StopLocked: '{Name}' shut down cleanly ({state})");
+                    return;
+                }
+            }
+
+            AutomatonDebug.LogWarning($"[VBOX] VirtualBoxVps.StopLocked: '{Name}' still {state} {CleanShutdownTimeout.TotalSeconds:0}s after the power button; powering it off");
+        }
+
+        Run(new[] { "controlvm", Name, "poweroff" }, TimeSpan.FromMinutes(1), cancellationToken).ThrowIfFailed("power off the VPS");
+
+        var off = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (DateTime.UtcNow < off && !IsOff(ReadMachineInfo().GetValueOrDefault("VMState")))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Thread.Sleep(500);
+        }
+
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.StopLocked: '{Name}' powered off");
+    }
+
+    private static bool IsOff(string? state) =>
+        state is not null && (state.Equals("poweroff", StringComparison.OrdinalIgnoreCase)
+                              || state.Equals("aborted", StringComparison.OrdinalIgnoreCase)
+                              || state.Equals("saved", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Waits until the guest is up and its screen has settled at the VPS size. Guest Additions say
     /// "running" (level 2) long before the desktop is drawn, and never report the logged-in level
@@ -83,8 +530,8 @@ public sealed class VirtualBoxVps : IVpsConnector
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var state = ReadState();
-            if (state.AdditionsRunLevel >= 2)
+            int.TryParse(ReadMachineInfo().GetValueOrDefault("GuestAdditionsRunLevel"), out var level);
+            if (level >= 2)
             {
                 break;
             }
@@ -98,7 +545,7 @@ public sealed class VirtualBoxVps : IVpsConnector
         }
 
         // Ask for the VPS size; a no-op when it is already that.
-        Run($"controlvm \"{Name}\" setvideomodehint {ScreenWidth} {ScreenHeight} 32", throwOnError: false);
+        Run(new[] { "controlvm", Name, "setvideomodehint", ScreenWidth.ToString(), ScreenHeight.ToString(), "32" }, TimeSpan.FromMinutes(1), cancellationToken);
         if (!justStarted)
         {
             return;
@@ -133,46 +580,238 @@ public sealed class VirtualBoxVps : IVpsConnector
         throw new TimeoutException($"The VPS '{Name}' started but its desktop did not settle within {StartTimeout.TotalMinutes:0} minutes.");
     }
 
-    private (string? VmState, int AdditionsRunLevel) ReadState()
+    /// <summary>Throws plainly when there is no VirtualBox or no machine of this name.</summary>
+    private void RequireMachine()
     {
-        var output = Run($"showvminfo \"{Name}\" --machinereadable", throwOnError: false);
-        string? vmState = null;
-        var level = 0;
+        if (!File.Exists(VirtualBoxMachine.VBoxManagePath))
+        {
+            throw new InvalidOperationException($"VirtualBox is not installed (no {VirtualBoxMachine.VBoxManagePath}), so there is no VPS. Use the desktop instead.");
+        }
+
+        if (ReadMachineInfo().GetValueOrDefault("VMState") == null)
+        {
+            throw new InvalidOperationException($"VirtualBox has no machine called '{Name}'. The VPS has not been set up on this computer (see XVPS.md).");
+        }
+    }
+
+    private Dictionary<string, string> ReadMachineInfo()
+    {
+        var result = Run(new[] { "showvminfo", Name, "--machinereadable" }, TimeSpan.FromMinutes(1), CancellationToken.None);
+        return ParseMachineReadable(result.StandardOutput);
+    }
+
+    private IReadOnlyList<VpsSnapshot> ListSnapshots()
+    {
+        var result = Run(new[] { "snapshot", Name, "list", "--machinereadable" }, TimeSpan.FromMinutes(1), CancellationToken.None);
+        if (result.ExitCode != 0)
+        {
+            // "This machine does not have any snapshots" is an error exit, not an empty list.
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.ListSnapshots: none ({result.StandardError.Trim()})");
+            return Array.Empty<VpsSnapshot>();
+        }
+
+        var values = ParseMachineReadable(result.StandardOutput);
+        var currentUuid = values.GetValueOrDefault("CurrentSnapshotUUID");
+        var snapshots = new List<VpsSnapshot>();
+
+        // Keys are SnapshotName, SnapshotName-1, SnapshotName-1-1 ... one per node of the tree.
+        foreach (var (key, name) in values.Where(kv => kv.Key.StartsWith("SnapshotName", StringComparison.Ordinal)))
+        {
+            var suffix = key["SnapshotName".Length..];
+            var description = values.GetValueOrDefault("SnapshotDescription" + suffix) ?? string.Empty;
+            var uuid = values.GetValueOrDefault("SnapshotUUID" + suffix);
+            snapshots.Add(new VpsSnapshot(name, description, uuid != null && uuid == currentUuid));
+        }
+
+        return snapshots;
+    }
+
+    private string DescribeSnapshotNames()
+    {
+        var names = ListSnapshots().Select(s => s.Name).ToList();
+        return names.Count == 0 ? "none" : string.Join(", ", names);
+    }
+
+    private static Dictionary<string, string> ParseMachineReadable(string output)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var line in output.Split('\n'))
         {
-            var trimmed = line.Trim();
-            if (trimmed.StartsWith("VMState=", StringComparison.Ordinal))
+            var trimmed = line.TrimEnd('\r');
+            var equals = trimmed.IndexOf('=');
+            if (equals <= 0)
             {
-                vmState = trimmed["VMState=".Length..].Trim('"');
+                continue;
             }
-            else if (trimmed.StartsWith("GuestAdditionsRunLevel=", StringComparison.Ordinal))
+
+            var key = trimmed[..equals].Trim('"');
+            var value = trimmed[(equals + 1)..];
+            if (value.Length >= 2 && value.StartsWith('"') && value.EndsWith('"'))
             {
-                int.TryParse(trimmed["GuestAdditionsRunLevel=".Length..], out level);
+                value = value[1..^1].Replace("\\\\", "\\").Replace("\\n", "\n");
+            }
+
+            values.TryAdd(key, value);
+        }
+
+        return values;
+    }
+
+    private string CredentialsPath(IReadOnlyDictionary<string, string> info)
+    {
+        // CfgFile is ...\VPS\automaton-vps\automaton-vps.vbox; the credentials sit in ...\VPS.
+        var config = info.GetValueOrDefault("CfgFile");
+        var machineFolder = string.IsNullOrEmpty(config) ? null : Path.GetDirectoryName(config);
+        var vpsFolder = machineFolder == null ? null : Path.GetDirectoryName(machineFolder);
+        return vpsFolder == null ? CredentialsFileName : Path.Combine(vpsFolder, CredentialsFileName);
+    }
+
+    private (string User, string Password) ReadCredentials()
+    {
+        var path = CredentialsPath(ReadMachineInfo());
+        if (!File.Exists(path))
+        {
+            throw new InvalidOperationException($"The VPS's guest login is not on this computer (no {path}), so commands and copies cannot run in it. Computer use still works.");
+        }
+
+        string? user = null;
+        string? password = null;
+        foreach (var line in File.ReadAllLines(path))
+        {
+            var equals = line.IndexOf('=');
+            if (equals <= 0)
+            {
+                continue;
+            }
+
+            var key = line[..equals].Trim();
+            var value = line[(equals + 1)..].Trim();
+            if (key.Equals("user", StringComparison.OrdinalIgnoreCase))
+            {
+                user = value;
+            }
+            else if (key.Equals("password", StringComparison.OrdinalIgnoreCase))
+            {
+                password = value;
             }
         }
 
-        return (vmState, level);
+        if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(password))
+        {
+            throw new InvalidOperationException($"{path} needs a user= line and a password= line.");
+        }
+
+        return (user, password);
     }
 
-    private static string Run(string arguments, bool throwOnError = true)
+    private sealed record ProcessResult(string Arguments, int ExitCode, string StandardOutput, string StandardError, TimeSpan Elapsed, bool TimedOut)
     {
-        var info = new ProcessStartInfo(VirtualBoxMachine.VBoxManagePath, arguments)
+        public void ThrowIfFailed(string what)
+        {
+            if (TimedOut)
+            {
+                throw new TimeoutException($"Could not {what}: VBoxManage did not finish within {Elapsed.TotalSeconds:0}s.");
+            }
+
+            if (ExitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(StandardError) ? StandardOutput.Trim() : StandardError.Trim();
+                throw new InvalidOperationException($"Could not {what}: {detail}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs VBoxManage with each argument passed as-is (no shell, no quoting to get wrong), killing
+    /// it on timeout or cancellation. <paramref name="redactArgument"/> is kept out of the log.
+    /// </summary>
+    private static ProcessResult Run(IEnumerable<string> arguments, TimeSpan timeout, CancellationToken cancellationToken, string? redactArgument = null)
+    {
+        var info = new ProcessStartInfo(VirtualBoxMachine.VBoxManagePath)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
         };
 
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not run VBoxManage.");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        if (process.ExitCode != 0 && throwOnError)
+        foreach (var argument in arguments)
         {
-            throw new InvalidOperationException($"VBoxManage {arguments} failed: {error.Trim()}");
+            info.ArgumentList.Add(argument);
         }
 
-        return output;
+        var shown = string.Join(' ', info.ArgumentList);
+        if (!string.IsNullOrEmpty(redactArgument))
+        {
+            shown = shown.Replace(redactArgument, "***");
+        }
+
+        var clock = Stopwatch.StartNew();
+        using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not run VBoxManage.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+
+        var timedOut = false;
+        try
+        {
+            if (!process.WaitForExitAsync(cancellationToken).Wait(timeout))
+            {
+                timedOut = true;
+            }
+        }
+        catch (AggregateException ex) when (ex.InnerException is OperationCanceledException)
+        {
+            KillQuietly(process);
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.Run: cancelled after {clock.Elapsed.TotalSeconds:0.0}s - {shown}");
+            throw new OperationCanceledException(cancellationToken);
+        }
+
+        if (timedOut)
+        {
+            KillQuietly(process);
+            process.WaitForExit(5000);
+        }
+
+        var result = new ProcessResult(shown, timedOut ? -1 : process.ExitCode, output.Result, error.Result, clock.Elapsed, timedOut);
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.Run: exit {result.ExitCode} in {result.Elapsed.TotalSeconds:0.0}s{(timedOut ? " (timed out)" : string.Empty)} - {shown}");
+        return result;
+    }
+
+    private static void KillQuietly(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.KillQuietly: {ex.Message}");
+        }
+    }
+
+    /// <summary>The guest password in a temporary file for --passwordfile, deleted when disposed.</summary>
+    private sealed class PasswordFile : IDisposable
+    {
+        public PasswordFile(string password)
+        {
+            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"automaton-vps-{Guid.NewGuid():N}.txt");
+            File.WriteAllText(Path, password);
+        }
+
+        public string Path { get; }
+
+        public void Dispose()
+        {
+            try
+            {
+                File.Delete(Path);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"[VBOX] VirtualBoxVps.PasswordFile: could not delete {Path}: {ex.Message}");
+            }
+        }
     }
 }

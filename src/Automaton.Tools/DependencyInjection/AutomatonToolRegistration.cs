@@ -212,7 +212,9 @@ public static class AutomatonToolRegistration
         services.AddSingleton<DesktopInputService>();
         // The model's own computer (XVPS.md). Always registered on Windows: it reports plainly when
         // VirtualBox or the machine is missing, at the moment a chat asks for it.
-        services.AddSingleton<IVpsConnector>(_ => new Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps());
+        // One instance for both: its lock keeps a cu_begin start and a vps reset from crossing.
+        services.AddSingleton<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(_ => new Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps());
+        services.AddSingleton<IVpsConnector>(sp => sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>());
         services.AddSingleton<ComputerUseSession>();
 
         services.AddSingleton<ITool, ComputerUseBeginTool>();
@@ -231,8 +233,9 @@ public static class AutomatonToolRegistration
         services.AddSingleton<ITool, ComputerUseFindTextTool>();
         services.AddSingleton<ITool, ComputerUsePeekTool>();
         services.AddSingleton<ITool, ComputerUseClickAtTool>();
+        services.AddSingleton<ITool, VpsTool>();
 
-        AutomatonDebug.Log("AutomatonToolRegistration.AddComputerUseTools: Exit - 16 computer-use tools registered");
+        AutomatonDebug.Log("AutomatonToolRegistration.AddComputerUseTools: Exit - 16 computer-use tools and the vps tool registered");
         return true;
     }
 }

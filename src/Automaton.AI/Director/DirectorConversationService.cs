@@ -1125,6 +1125,9 @@ public sealed class DirectorConversationService
 
         if (ContainsAny(latest, "calendar", "appointment", "meeting", "schedule")) Add("calendar_control");
         if (ContainsAny(latest, "ssh", "remote machine", "remote server")) Add("ssh_exec");
+
+        // "vps" is too short for the tool-name word match below, which skips words under four letters.
+        if (ContainsAny(latest, "vps", "virtual machine", "your own computer", "your computer")) Add("vps");
         if (ContainsAny(latest, "second opinion", "another model")) Add("get_second_opinion");
 
         // MCP and future tools remain reachable when the human names them. Match a

@@ -16,7 +16,7 @@ namespace Automaton.Core.Services.ComputerUse;
 /// from any host that references Core, so the platform check is at runtime.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class DesktopCaptureService
+public sealed class DesktopCaptureService : IComputerScreen
 {
     private const int SM_XVIRTUALSCREEN = 76;
     private const int SM_YVIRTUALSCREEN = 77;

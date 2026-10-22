@@ -14,7 +14,7 @@ namespace Automaton.Core.Services.ComputerUse;
 /// pointer can arrive somewhere other than where the label said.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class DesktopInputService
+public sealed class DesktopInputService : IComputerInput
 {
     private const uint INPUT_MOUSE = 0;
     private const uint INPUT_KEYBOARD = 1;

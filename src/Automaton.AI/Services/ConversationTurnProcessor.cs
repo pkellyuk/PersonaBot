@@ -1206,6 +1206,14 @@ public sealed class ConversationTurnProcessor
             AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: report_outcome withheld from agent '{context.Agent}'");
         }
 
+        // Background workers are for chats on a cloud model only: a local server is one slot, and
+        // workers would queue behind each other on it. A worker never starts workers of its own.
+        if (!Automaton.Core.Services.Workers.BackgroundWorkerInfo.IsOffered(context) &&
+            toolSchemas.Remove(Automaton.Core.Services.Workers.BackgroundWorkerInfo.ToolId))
+        {
+            AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: {Automaton.Core.Services.Workers.BackgroundWorkerInfo.ToolId} withheld (cloud model={context.IsCloudModel}, worker chat={Automaton.Core.Services.Workers.BackgroundWorkerInfo.IsWorkerChat(context.ConversationStateId)})");
+        }
+
         // Tools consult this so their messages never name a tool this chat was not given.
         context.AvailableToolIds = toolSchemas.Keys.ToList();
         AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: Exit - {toolSchemas.Count} tool(s)");

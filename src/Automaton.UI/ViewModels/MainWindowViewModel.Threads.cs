@@ -1748,6 +1748,7 @@ public partial class MainWindowViewModel
                 SyncActiveChatReasoningEffort(session);
                 SyncActiveChatVerbosity(session);
                 SyncActiveTaskList(session);
+                SyncChatWorkers(session);
                 RefreshChatModelOptions(session);
                 UpdateDisplayedModelName(session);
                 // Any conversation whose turns run in another process reports its own figure,

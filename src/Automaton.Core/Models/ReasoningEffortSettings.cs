@@ -172,6 +172,7 @@ public static class ReasoningEffortSettings
             ReasoningEffortLevels = config.ReasoningEffortLevels,
             Enabled = config.Enabled,
             SuggestReplies = config.SuggestReplies,
+            IsCloud = config.IsCloud,
             RequestParameters = parameters
         };
 

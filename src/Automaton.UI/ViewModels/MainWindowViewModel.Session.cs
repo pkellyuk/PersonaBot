@@ -343,6 +343,7 @@ public partial class MainWindowViewModel
                 SyncActiveChatReasoningEffort(session);
                 SyncActiveChatVerbosity(session);
                 SyncActiveTaskList(session);
+                SyncChatWorkers(session);
 
                 // Update _compressionSettings before RefreshChatModelOptions so the correct
                 // provider's MaxContextTokens is used when computing context usage display
@@ -691,6 +692,7 @@ public partial class MainWindowViewModel
             SyncActiveChatReasoningEffort(session);
             SyncActiveChatVerbosity(session);
             SyncActiveTaskList(session);
+            SyncChatWorkers(session);
 
             // Update _compressionSettings for non-remote sessions before RefreshChatModelOptions
             // This ensures UpdateSessionContextUsage has correct maxContextTokens
@@ -838,6 +840,7 @@ public partial class MainWindowViewModel
             SyncActiveChatReasoningEffort(session);
             SyncActiveChatVerbosity(session);
             SyncActiveTaskList(session);
+            SyncChatWorkers(session);
             RefreshChatModelOptions(session);
 
             IsProjectThreadActive = true;

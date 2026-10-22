@@ -185,6 +185,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
             ProjectId = state.ProjectId,
             CalendarTaskId = calendarTaskId,
             ResponseVerbosity = state.Verbosity,
+            ConversationStateId = stateId,
+            IsCloudModel = modelSelection.Resolution.ProviderConfig?.IsCloud == true,
             CancellationToken = cancellationToken,
             Messages = state.Messages ?? [],
             AskPermissionCallback = async request =>

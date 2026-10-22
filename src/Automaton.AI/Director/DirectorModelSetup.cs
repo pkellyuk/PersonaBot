@@ -103,6 +103,7 @@ public sealed record DirectorModelSetup(
             ReasoningEffortLevels = source.ReasoningEffortLevels?.ToList(),
             Enabled = true,
             SuggestReplies = false,
+            IsCloud = source.IsCloud,
             RequestParameters = source.RequestParameters == null
                 ? new Dictionary<string, JsonElement>()
                 : new Dictionary<string, JsonElement>(source.RequestParameters)

@@ -480,6 +480,7 @@ public partial class MainWindowViewModel
         SyncActiveChatReasoningEffort(session);
         SyncActiveChatVerbosity(session);
         SyncActiveTaskList(session);
+        SyncChatWorkers(session);
         RefreshChatModelOptions(session);
         UpdateDisplayedModelName(session);
         UpdateSessionContextUsage(session);

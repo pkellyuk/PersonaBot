@@ -445,6 +445,11 @@ public partial class App : Application
         services.AddSingleton<ITool, FaceDetectTool>();
         services.AddSingleton<ITool, CameraLookTool>();
         services.AddSingleton<ITool, TaskListTool>();
+        // Background workers (cloud-model chats only). The conversation service is resolved when a worker
+        // starts, not here: it needs the tools, so taking it now would be a circular dependency.
+        services.AddSingleton(provider => new Automaton.Core.Services.Workers.BackgroundWorkerService(
+            () => provider.GetService<Automaton.Core.Services.IRemoteConversationService>()));
+        services.AddSingleton<ITool, BackgroundWorkerTool>();
         // Automaton control tools require IAutomatonControlService (CLI-specific feature)
         // services.AddSingleton<ITool, StartAutomatonTool>();
         // services.AddSingleton<ITool, StopAutomatonTool>();

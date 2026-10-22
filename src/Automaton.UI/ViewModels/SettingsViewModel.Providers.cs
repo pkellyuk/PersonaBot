@@ -46,6 +46,7 @@ public partial class SettingsViewModel : ViewModelBase
                     MaxOutputTokens = provider.Value.MaxOutputTokens,
                     ReasoningEffortLevels = provider.Value.ReasoningEffortLevels is { Count: > 0 } levels ? string.Join(", ", levels) : string.Empty,
                     SuggestReplies = provider.Value.SuggestReplies,
+                    IsCloud = provider.Value.IsCloud,
                     IsEnabled = provider.Value.Enabled,
                     IsDefault = string.Equals(provider.Key, _config.DefaultProvider, StringComparison.OrdinalIgnoreCase),
                     OnPropertyChange = item =>
@@ -269,6 +270,7 @@ public partial class SettingsViewModel : ViewModelBase
             ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(item.ReasoningEffortLevels),
             Enabled = item.IsEnabled,
             SuggestReplies = item.SuggestReplies,
+            IsCloud = item.IsCloud,
             RequestParameters = BuildRequestParameters(item)
         };
     }

@@ -54,6 +54,15 @@ public class ProviderConfig
     [JsonPropertyName("suggestReplies")]
     public bool SuggestReplies { get; set; }
 
+    /// <summary>
+    /// The provider is a hosted (cloud) model. Set by hand in Settings, because nothing about a
+    /// provider says where it runs - the local llama-server is reached through relay.example.com. A chat
+    /// on a cloud provider may start background workers (the background_worker tool); one on a
+    /// local model never does, since its single server would be shared by every worker.
+    /// </summary>
+    [JsonPropertyName("isCloud")]
+    public bool IsCloud { get; set; }
+
     [JsonPropertyName("requestParameters")]
     public Dictionary<string, JsonElement> RequestParameters { get; set; } = new();
 }

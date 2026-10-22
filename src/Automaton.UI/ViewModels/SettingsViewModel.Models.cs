@@ -57,6 +57,10 @@ public partial class ProviderItem : ObservableObject
     [ObservableProperty]
     private bool _suggestReplies;
 
+    /// <summary>A hosted model: its chats may start background workers (ProviderConfig.IsCloud).</summary>
+    [ObservableProperty]
+    private bool _isCloud;
+
     public ObservableCollection<ProviderRequestParameterItem> RequestParameters { get; } = new();
 
     // Reference to notify ViewModel of changes

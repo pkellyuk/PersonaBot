@@ -2680,6 +2680,7 @@ public partial class MainWindowViewModel : ViewModelBase
                     SyncActiveChatReasoningEffort(session);
                     SyncActiveChatVerbosity(session);
                     SyncActiveTaskList(session);
+                    SyncChatWorkers(session);
                     RefreshChatModelOptions(session);
                 }
 

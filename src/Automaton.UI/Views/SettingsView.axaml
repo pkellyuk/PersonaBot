@@ -674,6 +674,16 @@
                                        Foreground="{StaticResource TextTertiaryBrush}"/>
                         </StackPanel>
 
+                        <StackPanel Spacing="2">
+                            <CheckBox Content="Cloud model"
+                                      IsChecked="{Binding SelectedProvider.IsCloud}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="A hosted model rather than one running on your own machines. Chats on a cloud model can start background workers that run in parallel; chats on a local model never do."
+                                       FontSize="11"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+
                         <StackPanel Spacing="4">
                             <TextBlock Text="Name"
                                        Foreground="{StaticResource TextTertiaryBrush}"/>

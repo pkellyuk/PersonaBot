@@ -242,6 +242,13 @@
             <StackPanel Spacing="8">
                 <StackPanel Spacing="2">
                     <StackPanel Orientation="Horizontal" Spacing="6">
+                        <!-- Shown on a background worker's chat opened from the workers panel. -->
+                        <Button Content="{Binding WorkerReturnLabel}"
+                                Command="{Binding ReturnFromWorkerCommand}"
+                                IsVisible="{Binding CanReturnFromWorker}"
+                                FontSize="10"
+                                Padding="8,1"
+                                ToolTip.Tip="Go back to the chat that started this worker"/>
                         <Border Background="{StaticResource AccentPrimaryBrush}"
                                 CornerRadius="999"
                                 Padding="6,2">
@@ -934,6 +941,75 @@
                                FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}"
                                VerticalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Background workers this chat started (background_worker tool, cloud models only):
+                 what each is doing, and Open / Stop. Their reports arrive in the chat as messages. -->
+            <Border IsVisible="{Binding HasChatWorkers}"
+                    Background="{StaticResource BgTertiaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="12,6">
+                <StackPanel Spacing="2">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBlock Text="Background workers"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding ChatWorkersSummary}"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Content="Clear finished"
+                                FontSize="11"
+                                Padding="8,2"
+                                IsVisible="{Binding HasFinishedChatWorkers}"
+                                Command="{Binding ClearFinishedWorkersCommand}"
+                                ToolTip.Tip="Remove finished workers from this list. Running workers stay, and every worker's chat is kept."/>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding ChatWorkers}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:BackgroundWorkerLine">
+                                <Grid ColumnDefinitions="22,*,Auto,Auto" Margin="0,1">
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding Mark}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource AccentPrimaryBrush}"
+                                               VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontSize="12"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding Detail}"
+                                                   FontSize="11"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2"
+                                            Content="Open"
+                                            FontSize="11"
+                                            Padding="8,2"
+                                            Margin="6,0,0,0"
+                                            Command="{Binding #ChatRoot.DataContext.OpenBackgroundWorkerCommand}"
+                                            CommandParameter="{Binding WorkerStateId}"
+                                            ToolTip.Tip="Open this worker's chat"/>
+                                    <Button Grid.Column="3"
+                                            Content="Stop"
+                                            FontSize="11"
+                                            Padding="8,2"
+                                            Margin="6,0,0,0"
+                                            IsVisible="{Binding IsRunning}"
+                                            Command="{Binding #ChatRoot.DataContext.StopBackgroundWorkerCommand}"
+                                            CommandParameter="{Binding Id}"
+                                            ToolTip.Tip="Stop this worker. It reports back that it was stopped."/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
             </Border>
 

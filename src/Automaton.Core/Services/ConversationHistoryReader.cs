@@ -458,6 +458,11 @@ public static class ConversationHistoryReader
             return $"Director session ({stateId["director/".Length..]})";
         }
 
+        if (Workers.BackgroundWorkerInfo.IsWorkerChat(stateId))
+        {
+            return $"Background worker ({stateId[Workers.BackgroundWorkerInfo.WorkerStatePrefix.Length..]})";
+        }
+
         if (IsArchivedStateId(stateId))
         {
             return "Archived conversation";

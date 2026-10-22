@@ -192,6 +192,17 @@ public class ToolContext
     [JsonPropertyName("responseVerbosity")]
     public string? ResponseVerbosity { get; set; }
 
+    /// <summary>
+    /// The id the chat is saved under - what a tool needs to send something back into this chat
+    /// later (a background worker's result). Null where a turn is not run for a saved chat.
+    /// </summary>
+    [JsonPropertyName("conversationStateId")]
+    public string? ConversationStateId { get; set; }
+
+    /// <summary>The chat's model is on a provider marked as a cloud model (ProviderConfig.IsCloud).</summary>
+    [JsonPropertyName("isCloudModel")]
+    public bool IsCloudModel { get; set; }
+
     [JsonPropertyName("abort")]
     [JsonIgnore]
     public CancellationToken CancellationToken { get; set; }

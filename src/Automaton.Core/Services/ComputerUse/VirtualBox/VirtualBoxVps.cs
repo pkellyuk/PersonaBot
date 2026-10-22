@@ -56,7 +56,16 @@ public sealed class VirtualBoxVps : IVpsConnector
 
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
 
+    private readonly Func<Models.VpsConfig?>? _config;
+
     public VirtualBoxVps(string machineName = DefaultMachineName)
+        : this(machineName, null)
+    {
+    }
+
+    /// <param name="machineName">The VirtualBox machine. Fixed for the life of this object: a new name in Settings applies after a restart.</param>
+    /// <param name="config">The live VPS settings - whether it is offered, and the guest login - read each time they matter.</param>
+    public VirtualBoxVps(string machineName, Func<Models.VpsConfig?>? config)
     {
         if (string.IsNullOrWhiteSpace(machineName))
         {
@@ -64,6 +73,33 @@ public sealed class VirtualBoxVps : IVpsConnector
         }
 
         Name = machineName.Trim();
+        _config = config;
+    }
+
+    /// <summary>Whether chats may use the VPS (Settings). Always true without settings, as in a test harness.</summary>
+    public bool IsOffered
+    {
+        get
+        {
+            try
+            {
+                return _config == null || Models.VpsToolInfo.IsOffered(_config());
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogWarning($"[VBOX] VirtualBoxVps.IsOffered: could not read the settings ({ex.Message}); treating the VPS as offered");
+                return true;
+            }
+        }
+    }
+
+    /// <summary>Refuses plainly when the VPS is switched off in Settings.</summary>
+    public void RequireOffered()
+    {
+        if (!IsOffered)
+        {
+            throw new InvalidOperationException("The VPS is switched off in Automaton's settings (Settings, VPS). Use the desktop, or ask Operator to switch it on.");
+        }
     }
 
     public string Name { get; }
@@ -241,6 +277,7 @@ public sealed class VirtualBoxVps : IVpsConnector
     public VpsConnection Connect(CancellationToken cancellationToken = default)
     {
         AutomatonDebug.Log($"[VBOX] VirtualBoxVps.Connect: Entry - '{Name}'");
+        RequireOffered();
 
         var started = EnsureRunning(cancellationToken);
 
@@ -306,6 +343,59 @@ public sealed class VirtualBoxVps : IVpsConnector
         throw new InvalidOperationException($"VirtualBox did not give the VPS's state (exit {result.ExitCode}): {result.StandardError.Trim()}");
     }
 
+    /// <summary>The VPS's memory (MB) and processor count, as VirtualBox has them.</summary>
+    public (int MemoryMb, int Cpus) GetHardware()
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.GetHardware: Entry - '{Name}'");
+        RequireMachine();
+
+        var info = ReadMachineInfo();
+        int.TryParse(info.GetValueOrDefault("memory"), out var memory);
+        int.TryParse(info.GetValueOrDefault("cpus"), out var cpus);
+
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.GetHardware: Exit - {memory} MB, {cpus} CPU(s)");
+        return (memory, cpus);
+    }
+
+    /// <summary>
+    /// Changes the VPS's memory and processor count. VirtualBox only allows it while the machine
+    /// is off, so this refuses plainly otherwise rather than stopping it behind Operator's back.
+    /// </summary>
+    public void SetHardware(int memoryMb, int cpus, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.SetHardware: Entry - '{Name}' to {memoryMb} MB, {cpus} CPU(s)");
+        if (memoryMb < 1024 || memoryMb > 65536)
+        {
+            throw new ArgumentOutOfRangeException(nameof(memoryMb), memoryMb, "Memory must be between 1024 and 65536 MB.");
+        }
+
+        if (cpus < 1 || cpus > Environment.ProcessorCount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cpus), cpus, $"Processors must be between 1 and {Environment.ProcessorCount} (this PC's count).");
+        }
+
+        RequireMachine();
+        _lifecycle.Wait(cancellationToken);
+        try
+        {
+            var state = ReadMachineInfo().GetValueOrDefault("VMState");
+            // Not "saved": a saved machine is off but holds its memory, and VirtualBox will not resize it.
+            if (state is not ("poweroff" or "aborted"))
+            {
+                throw new InvalidOperationException($"The VPS is {state}. Stop it first: VirtualBox only changes memory and processors while it is off.");
+            }
+
+            Run(new[] { "modifyvm", Name, "--memory", memoryMb.ToString(), "--cpus", cpus.ToString() }, TimeSpan.FromMinutes(1), cancellationToken)
+                .ThrowIfFailed("change the VPS's memory and processors");
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+
+        AutomatonDebug.Log("[VBOX] VirtualBoxVps.SetHardware: Exit - changed");
+    }
+
     public VpsStatus GetStatus()
     {
         AutomatonDebug.Log($"[VBOX] VirtualBoxVps.GetStatus: Entry - '{Name}'");
@@ -321,7 +411,7 @@ public sealed class VirtualBoxVps : IVpsConnector
         }
 
         int.TryParse(info.GetValueOrDefault("GuestAdditionsRunLevel"), out var level);
-        var status = new VpsStatus(Name, state, since, level, ListSnapshots(), File.Exists(CredentialsPath(info)));
+        var status = new VpsStatus(Name, state, since, level, ListSnapshots(), ConfiguredCredentials() != null || File.Exists(CredentialsPath(info)));
 
         AutomatonDebug.Log($"[VBOX] VirtualBoxVps.GetStatus: Exit - state={status.State}, additions level {status.AdditionsRunLevel}, {status.Snapshots.Count} snapshot(s), credentials {(status.CanRunCommands ? "found" : "missing")}");
         return status;
@@ -539,7 +629,7 @@ public sealed class VirtualBoxVps : IVpsConnector
         if (guestStatus == null && !timedOut)
         {
             var detail = string.IsNullOrWhiteSpace(standardError) ? result.StandardOutput.Trim() : standardError.Trim();
-            throw new InvalidOperationException($"Could not run the command in the VPS (VBoxManage exit {result.ExitCode}): {detail}");
+            throw new InvalidOperationException($"Could not run the command in the VPS (VBoxManage exit {result.ExitCode}): {detail}{LoginHint(detail)}");
         }
 
         var commandResult = new VpsCommandResult(guestStatus ?? -1, result.StandardOutput, standardError, result.Elapsed, timedOut);
@@ -549,6 +639,12 @@ public sealed class VirtualBoxVps : IVpsConnector
     }
 
     private const string ExitStatusMarker = "[automaton-exit-status:";
+
+    /// <summary>VirtualBox's words for a refused guest login, turned into what to do about it.</summary>
+    private static string LoginHint(string detail) =>
+        detail.Contains("not able to logon", StringComparison.OrdinalIgnoreCase) || detail.Contains("authentication", StringComparison.OrdinalIgnoreCase)
+            ? " - the VPS refused its guest login: check the user and password in Settings, VPS (or guest-credentials.txt when those are empty)."
+            : string.Empty;
 
     /// <summary>Takes the status line the wrapper script wrote off the end of stderr.</summary>
     private static (string StandardError, int? Status) TakeExitStatus(string standardError)
@@ -644,7 +740,15 @@ public sealed class VirtualBoxVps : IVpsConnector
         // Full destination paths, not --target-directory, which VBoxManage 7.2 rejected (XVPS.md §0).
         arguments.Add(source);
         arguments.Add(destination);
-        Run(arguments, TimeSpan.FromMinutes(30), cancellationToken).ThrowIfFailed(verb == "copyto" ? "copy into the VPS" : "copy out of the VPS");
+        var result = Run(arguments, TimeSpan.FromMinutes(30), cancellationToken);
+        var detail = result.StandardError.Trim();
+        var hint = LoginHint(detail);
+        if (hint.Length > 0)
+        {
+            throw new InvalidOperationException($"Could not {(verb == "copyto" ? "copy into" : "copy out of")} the VPS: {detail}{hint}");
+        }
+
+        result.ThrowIfFailed(verb == "copyto" ? "copy into the VPS" : "copy out of the VPS");
     }
 
     /// <summary>Starts the machine if it is not running and waits for its desktop. Call holding <see cref="_lifecycle"/>.</summary>
@@ -866,12 +970,37 @@ public sealed class VirtualBoxVps : IVpsConnector
         return vpsFolder == null ? CredentialsFileName : Path.Combine(vpsFolder, CredentialsFileName);
     }
 
+    /// <summary>The guest login set in Settings, when both halves are; null to fall back to the file.</summary>
+    private (string User, string Password)? ConfiguredCredentials()
+    {
+        try
+        {
+            var config = _config?.Invoke();
+            if (config != null && !string.IsNullOrWhiteSpace(config.GuestUser) && !string.IsNullOrEmpty(config.GuestPassword))
+            {
+                return (config.GuestUser.Trim(), config.GuestPassword);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[VBOX] VirtualBoxVps.ConfiguredCredentials: could not read the settings ({ex.Message}); using the file");
+        }
+
+        return null;
+    }
+
     private (string User, string Password) ReadCredentials()
     {
+        if (ConfiguredCredentials() is { } configured)
+        {
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.ReadCredentials: using the login from Settings (user '{configured.User}')");
+            return configured;
+        }
+
         var path = CredentialsPath(ReadMachineInfo());
         if (!File.Exists(path))
         {
-            throw new InvalidOperationException($"The VPS's guest login is not on this computer (no {path}), so commands and copies cannot run in it. Computer use still works.");
+            throw new InvalidOperationException($"The VPS's guest login is not on this computer (not in Settings, and no {path}), so commands and copies cannot run in it. Computer use still works.");
         }
 
         string? user = null;

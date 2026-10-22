@@ -94,6 +94,8 @@ public class VpsTool : BaseTool<VpsToolParameters>
             throw new ArgumentException($"action must be one of {string.Join(", ", Actions)}, not '{parameters.Action}'.");
         }
 
+        // Schemas are pinned per chat, so an older chat can still call this after it is switched off.
+        _vps.RequireOffered();
         _handover?.NoteDrivingChat(context);
 
         // While Operator has the VPS, nothing may pull it out from under him. Commands and copies do

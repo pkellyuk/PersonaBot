@@ -1237,7 +1237,10 @@ public sealed class ConversationTurnProcessor
         // Faces need the local face server; offered once "Offer to chats" is ticked on the Faces tab.
         var shouldExposeFaces = Automaton.Core.Faces.FaceDetectToolInfo.IsOffered(liveConfig.FaceDetect);
         var shouldExposeCamera = Automaton.Core.Faces.FaceDetectToolInfo.IsCameraOffered(liveConfig.FaceDetect);
-        AutomatonDebug.Log($"ConversationTurnProcessor.GetToolSchemasAsync: music={shouldExposeMusic}, images={shouldExposeImages}, faces={shouldExposeFaces}, camera={shouldExposeCamera} (images enabled={liveConfig.Images?.Enabled == true}, live config={!ReferenceEquals(liveConfig, _appConfig)})");
+
+        // The model's own computer; on unless switched off in Settings (XVPS.md).
+        var shouldExposeVps = VpsToolInfo.IsOffered(liveConfig.Vps);
+        AutomatonDebug.Log($"ConversationTurnProcessor.GetToolSchemasAsync: music={shouldExposeMusic}, images={shouldExposeImages}, faces={shouldExposeFaces}, camera={shouldExposeCamera}, vps={shouldExposeVps} (images enabled={liveConfig.Images?.Enabled == true}, live config={!ReferenceEquals(liveConfig, _appConfig)})");
 
         foreach (var toolId in toolIds)
         {
@@ -1262,6 +1265,11 @@ public sealed class ConversationTurnProcessor
             }
 
             if (Automaton.Core.Faces.FaceDetectToolInfo.IsCameraTool(toolId) && !shouldExposeCamera)
+            {
+                continue;
+            }
+
+            if (VpsToolInfo.IsGatedTool(toolId) && !shouldExposeVps)
             {
                 continue;
             }

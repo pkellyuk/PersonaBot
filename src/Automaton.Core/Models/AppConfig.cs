@@ -70,6 +70,10 @@ public class AppConfig
     [JsonPropertyName("faceDetect")]
     public FaceDetectConfig FaceDetect { get; set; } = new();
 
+    /// <summary>The model's own computer, a VirtualBox VPS (XVPS.md).</summary>
+    [JsonPropertyName("vps")]
+    public VpsConfig Vps { get; set; } = new();
+
     /// <summary>Full-duplex voice conversation (LIVEVOICE.md).</summary>
     [JsonPropertyName("liveVoice")]
     public Voice.LiveVoiceConfig LiveVoice { get; set; } = new();

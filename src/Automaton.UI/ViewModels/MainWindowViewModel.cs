@@ -2003,9 +2003,15 @@ public partial class MainWindowViewModel : ViewModelBase
         var shouldExposeImages = IsImagesOffered();
         var shouldExposeFaces = IsFaceDetectOffered();
         var shouldExposeCamera = IsCameraLookOffered();
+        var shouldExposeVps = IsVpsOffered();
 
         foreach (var toolId in toolIds)
         {
+            if (VpsToolInfo.IsGatedTool(toolId) && !shouldExposeVps)
+            {
+                continue;
+            }
+
             if (Core.Faces.FaceDetectToolInfo.IsGatedTool(toolId) && !shouldExposeFaces)
             {
                 continue;
@@ -2042,6 +2048,21 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     /// <summary>camera_look is offered only once "Offer camera snapshots to chats" is ticked on the Faces tab.</summary>
+    /// <summary>The vps tool is offered unless switched off in the VPS settings.</summary>
+    private bool IsVpsOffered()
+    {
+        try
+        {
+            var config = _serviceProvider?.GetService<IConfigService>()?.LoadOrCreateConfig();
+            return VpsToolInfo.IsOffered(config?.Vps);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"MainWindowViewModel.IsVpsOffered: {ex.Message}");
+            return true;
+        }
+    }
+
     private bool IsCameraLookOffered()
     {
         try

@@ -1643,6 +1643,100 @@
                     </StackPanel>
                 </Border>
 
+                <!-- The model's own computer (XVPS.md): offered to chats or not, which VirtualBox
+                     machine, the guest login; memory and processors are changed on VirtualBox directly. -->
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15"
+                        Margin="0,15,0,0"
+                        IsVisible="{Binding IsVpsSupported}">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="VPS (the model's own computer)"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <CheckBox Grid.Column="1"
+                                      Content="Offer to chats"
+                                      IsChecked="{Binding VpsEnabled}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      ToolTip.Tip="The vps tool and cu_begin machine=vps. Off: chats only get your desktop."/>
+                        </Grid>
+
+                        <TextBlock Text="An Ubuntu desktop in VirtualBox that only the model uses: it runs commands there, copies files in and out, snapshots and resets it, and drives its screen with computer use. Open it from the VPS button under any chat."
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="11"/>
+
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="VirtualBox machine"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding VpsMachineName, Mode=TwoWay}"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         ToolTip.Tip="A new name applies after Automaton restarts."/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Text="Guest user"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding VpsGuestUser, Mode=TwoWay}"
+                                         Watermark="from guest-credentials.txt"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Spacing="4">
+                                <TextBlock Text="Guest password"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding VpsGuestPassword, Mode=TwoWay}"
+                                         PasswordChar="•"
+                                         Watermark="from guest-credentials.txt"
+                                         Background="{StaticResource BgPrimaryBrush}"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         BorderBrush="{StaticResource BgBorderBrush}"
+                                         ToolTip.Tip="Never shown to the model. Leave both empty to use guest-credentials.txt beside the machine's folder."/>
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*" ColumnSpacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Memory (MB)"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <NumericUpDown Value="{Binding VpsMemoryMb}"
+                                               Minimum="1024" Maximum="65536" Increment="1024" FormatString="0"
+                                               Width="150"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Text="Processors"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <NumericUpDown Value="{Binding VpsCpus}"
+                                               Minimum="1" Maximum="{Binding VpsMaxCpus}" Increment="1" FormatString="0"
+                                               Width="120"/>
+                            </StackPanel>
+                            <Button Grid.Column="2"
+                                    Content="Apply to the machine"
+                                    VerticalAlignment="Bottom"
+                                    IsEnabled="{Binding !IsVpsHardwareBusy}"
+                                    Command="{Binding ApplyVpsHardwareCommand}"
+                                    ToolTip.Tip="Changes the machine on VirtualBox now (not on Save). Only while the VPS is off."/>
+                            <Button Grid.Column="3"
+                                    Content="Refresh"
+                                    VerticalAlignment="Bottom"
+                                    IsEnabled="{Binding !IsVpsHardwareBusy}"
+                                    Command="{Binding RefreshVpsHardwareCommand}"/>
+                        </Grid>
+
+                        <TextBlock Text="{Binding VpsHardwareStatus}"
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="11"/>
+                    </StackPanel>
+                </Border>
+
                 <!-- Syslog Settings -->
                 <Border Background="{StaticResource BgSecondaryBrush}"
                         BorderBrush="{StaticResource BorderPrimaryBrush}"

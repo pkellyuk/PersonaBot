@@ -210,18 +210,8 @@ public static class AutomatonToolRegistration
         services.AddSingleton<DesktopCaptureService>();
         services.AddSingleton<GridOverlayRenderer>();
         services.AddSingleton<DesktopInputService>();
-        // The model's own computer (XVPS.md). Always registered on Windows: it reports plainly when
-        // VirtualBox or the machine is missing, at the moment a chat asks for it.
-        // One instance for both: its lock keeps a cu_begin start and a vps reset from crossing.
-        services.AddSingleton<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(_ => new Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps());
-        services.AddSingleton<IVpsConnector>(sp => sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>());
         services.AddSingleton<ComputerUseSession>();
-        // Take control / Give back. The conversation service is resolved when it is needed, not
-        // here: it needs the tools, so taking it now would be a circular dependency.
-        services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsHandover(
-            sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(),
-            sp.GetRequiredService<ComputerUseSession>(),
-            () => sp.GetService<IRemoteConversationService>()));
+        AddVps(services);
 
         services.AddSingleton<ITool, ComputerUseBeginTool>();
         services.AddSingleton<ITool, ComputerUseEndTool>();
@@ -243,5 +233,38 @@ public static class AutomatonToolRegistration
 
         AutomatonDebug.Log("AutomatonToolRegistration.AddComputerUseTools: Exit - 16 computer-use tools and the vps tool registered");
         return true;
+    }
+
+    /// <summary>
+    /// The model's own computer (XVPS.md). Always registered on Windows: it reports plainly when
+    /// VirtualBox or the machine is missing, at the moment a chat asks for it. A method of its own
+    /// so its factories are marked Windows-only, as their types are.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void AddVps(IServiceCollection services)
+    {
+        // One instance for both: its lock keeps a cu_begin start and a vps reset from crossing.
+        // Its settings (Settings, VPS): the machine name is read once here, so a new one applies
+        // after a restart; whether it is offered and the guest login are read live.
+        services.AddSingleton<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(sp =>
+        {
+            var configService = sp.GetService<IConfigService>();
+            Automaton.Core.Models.VpsConfig? Live()
+            {
+                return configService?.LoadOrCreateConfig()?.Vps;
+            }
+
+            var name = Live()?.MachineName;
+            return new Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps(
+                string.IsNullOrWhiteSpace(name) ? Automaton.Core.Models.VpsConfig.DefaultMachineName : name,
+                Live);
+        });
+        services.AddSingleton<IVpsConnector>(sp => sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>());
+        // Take control / Give back. The conversation service is resolved when it is needed, not
+        // here: it needs the tools, so taking it now would be a circular dependency.
+        services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsHandover(
+            sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(),
+            sp.GetRequiredService<ComputerUseSession>(),
+            () => sp.GetService<IRemoteConversationService>()));
     }
 }

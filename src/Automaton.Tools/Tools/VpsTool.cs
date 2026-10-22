@@ -33,9 +33,12 @@ public class VpsTool : BaseTool<VpsToolParameters>
 
     private readonly VirtualBoxVps _vps;
     private readonly ComputerUseSession _session;
+    private readonly VpsHandover? _handover;
 
-    public VpsTool(VirtualBoxVps vps, ComputerUseSession session)
+    /// <param name="handover">Take control / Give back; null where there is no VPS wiring.</param>
+    public VpsTool(VirtualBoxVps vps, ComputerUseSession session, VpsHandover? handover = null)
     {
+        _handover = handover;
         _vps = vps ?? throw new ArgumentNullException(nameof(vps));
         _session = session ?? throw new ArgumentNullException(nameof(session));
 
@@ -91,6 +94,17 @@ public class VpsTool : BaseTool<VpsToolParameters>
             throw new ArgumentException($"action must be one of {string.Join(", ", Actions)}, not '{parameters.Action}'.");
         }
 
+        _handover?.NoteDrivingChat(context);
+
+        // While Operator has the VPS, nothing may pull it out from under him. Commands and copies do
+        // not touch his screen, so they still run.
+        if (_vps.OperatorHasControl && action is "stop" or "reset" or "restore" or "snapshot" or "delete_snapshot")
+        {
+            _handover?.NoteModelWaiting();
+            AutomatonDebug.Log($"VpsTool.ExecuteInternalAsync: Exit - refused {action}: Operator has control");
+            throw new InvalidOperationException($"Operator has taken control of the VPS, so {action} is not possible now. run and copy still work; otherwise end your turn - you will get a message when he gives it back.");
+        }
+
         var ct = context.CancellationToken;
         var result = await Task.Run(() => action switch
         {
@@ -128,7 +142,9 @@ public class VpsTool : BaseTool<VpsToolParameters>
             lines.Add(status.AdditionsRunLevel >= 2 ? "Its guest services are up: run and copy work." : "Its guest services are not up yet: it is still starting.");
         }
 
-        lines.Add(_session.IsOnVps ? "You have its screen now (cu_begin machine=vps)." : "Nobody is using its screen.");
+        lines.Add(_vps.OperatorHasControl
+            ? "Operator has taken control of it: you can look, but your mouse and keyboard there are refused until he gives it back."
+            : _session.IsOnVps ? "You have its screen now (cu_begin machine=vps)." : "Nobody is using its screen.");
         lines.Add(status.Snapshots.Count == 0 ? "No snapshots." : "Snapshots (* = the one it was last restored to or saved as):");
         foreach (var snapshot in status.Snapshots)
         {

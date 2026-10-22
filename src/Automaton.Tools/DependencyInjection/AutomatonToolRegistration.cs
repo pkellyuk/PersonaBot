@@ -216,6 +216,12 @@ public static class AutomatonToolRegistration
         services.AddSingleton<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(_ => new Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps());
         services.AddSingleton<IVpsConnector>(sp => sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>());
         services.AddSingleton<ComputerUseSession>();
+        // Take control / Give back. The conversation service is resolved when it is needed, not
+        // here: it needs the tools, so taking it now would be a circular dependency.
+        services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsHandover(
+            sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(),
+            sp.GetRequiredService<ComputerUseSession>(),
+            () => sp.GetService<IRemoteConversationService>()));
 
         services.AddSingleton<ITool, ComputerUseBeginTool>();
         services.AddSingleton<ITool, ComputerUseEndTool>();

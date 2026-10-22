@@ -1091,6 +1091,11 @@
                                            IsVisible="{Binding IsModelOnVps}"
                                            FontSize="12"
                                            Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                <TextBlock Text="· you have control - the model can only look"
+                                           IsVisible="{Binding IsOperatorOnVps}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
                                 <TextBlock Text="{Binding VpsBusyText}"
                                            IsVisible="{Binding IsVpsBusy}"
                                            FontSize="12"
@@ -1098,6 +1103,18 @@
                             </StackPanel>
                         </Button>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                            <Button Content="Take control"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    IsVisible="{Binding CanTakeVpsControl}"
+                                    Command="{Binding TakeVpsControlCommand}"
+                                    ToolTip.Tip="Open the VPS in a VirtualBox window and use it yourself. The model's mouse and keyboard there stop until you give it back; it can still look."/>
+                            <Button Content="Give back"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    IsVisible="{Binding CanGiveVpsBack}"
+                                    Command="{Binding GiveVpsBackCommand}"
+                                    ToolTip.Tip="Close the VirtualBox window (the VPS keeps running) and let the model carry on. Closing the window yourself does the same."/>
                             <Button Content="Start"
                                     FontSize="11"
                                     Padding="8,2"

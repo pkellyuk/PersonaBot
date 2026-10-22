@@ -30,6 +30,7 @@ public partial class MainWindowViewModel
 
     private object? _vpsWatcher;
     private object? _vps;
+    private object? _vpsHandover;
     private int _vpsFrameInFlight;
     private DateTime _resetArmedUntilUtc = DateTime.MinValue;
 
@@ -91,6 +92,20 @@ public partial class MainWindowViewModel
 
     public bool CanStopOrResetVps => IsVpsAvailable && !IsVpsBusy && IsVpsRunning;
 
+    /// <summary>Operator has the VPS in a VirtualBox window; the model's input there is refused.</summary>
+    [ObservableProperty]
+    private bool _isOperatorOnVps;
+
+    public bool CanTakeVpsControl => IsVpsAvailable && !IsVpsBusy && !IsOperatorOnVps;
+
+    public bool CanGiveVpsBack => IsOperatorOnVps && !IsVpsBusy;
+
+    partial void OnIsOperatorOnVpsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanTakeVpsControl));
+        OnPropertyChanged(nameof(CanGiveVpsBack));
+    }
+
     public bool ShowVpsScreen => IsComputerPaneExpanded && IsVpsRunning && VpsScreen != null;
 
     public bool ShowVpsPlaceholder => IsComputerPaneExpanded && !ShowVpsScreen;
@@ -129,6 +144,8 @@ public partial class MainWindowViewModel
 
     private void RaiseComputerPaneDerived()
     {
+        OnPropertyChanged(nameof(CanTakeVpsControl));
+        OnPropertyChanged(nameof(CanGiveVpsBack));
         OnPropertyChanged(nameof(CanStartVps));
         OnPropertyChanged(nameof(CanStopOrResetVps));
         OnPropertyChanged(nameof(ShowVpsScreen));
@@ -168,6 +185,16 @@ public partial class MainWindowViewModel
         }
 
         _vps = vps;
+        var handover = _serviceProvider?.GetService<VpsHandover>();
+        _vpsHandover = handover;
+        vps.OperatorControlChanged += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            IsOperatorOnVps = vps.OperatorHasControl;
+            AutomatonDebug.Log($"[MainWindowViewModel] OperatorControlChanged: Operator {(IsOperatorOnVps ? "has" : "gave back")} the VPS");
+            StatusText = IsOperatorOnVps
+                ? "You have the VPS. The model can look but not touch until you press Give back (or close its window)."
+                : "The VPS is the model's again.";
+        });
         var watcher = new VpsScreenWatcher(vps, VpsFrameInterval);
         watcher.StateChanged += (_, state) => Dispatcher.UIThread.Post(() => OnVpsStateChanged(state));
         watcher.FrameCaptured += OnVpsFrameCaptured;
@@ -370,6 +397,7 @@ public partial class MainWindowViewModel
             throw new PlatformNotSupportedException("There is no VPS on this computer.");
         }
 
+        ReleaseOperatorQuietly("Operator stopped the VPS");
         EndModelSessionOnVps("Operator stopped the VPS");
         vps.Stop(force: false, ct);
         return "The VPS is off.";
@@ -403,10 +431,49 @@ public partial class MainWindowViewModel
                 throw new PlatformNotSupportedException("There is no VPS on this computer.");
             }
 
+            ReleaseOperatorQuietly("Operator reset the VPS");
             EndModelSessionOnVps("Operator reset the VPS");
             vps.RestoreSnapshot(VirtualBoxVps.CleanSnapshotName, ct);
             return "The VPS is back to clean.";
         });
+    }
+
+    /// <summary>
+    /// Take control: a VirtualBox window on the VPS for Operator, and the model's mouse and keyboard
+    /// there refused until Give back (XVPS.md §4.4). Starts the VPS if it is off.
+    /// </summary>
+    [RelayCommand]
+    private Task TakeVpsControlAsync() => RunVpsActionAsync("Opening the VPS for you…", "take control of", ct =>
+    {
+        if (!OperatingSystem.IsWindows() || _vpsHandover is not VpsHandover handover)
+        {
+            throw new PlatformNotSupportedException("There is no VPS on this computer.");
+        }
+
+        handover.TakeControl(ct);
+        return "You have the VPS - its window is open. Press Give back when you are done.";
+    });
+
+    /// <summary>Give back: closes the window and tells the chat working on the VPS that it can carry on.</summary>
+    [RelayCommand]
+    private Task GiveVpsBackAsync() => RunVpsActionAsync("Giving the VPS back…", "give back", ct =>
+    {
+        if (!OperatingSystem.IsWindows() || _vpsHandover is not VpsHandover handover)
+        {
+            throw new PlatformNotSupportedException("There is no VPS on this computer.");
+        }
+
+        handover.GiveBack();
+        return "The VPS is the model's again.";
+    });
+
+    /// <summary>Ends Operator's control before Stop or Reset, without telling the chat it has the VPS back.</summary>
+    private void ReleaseOperatorQuietly(string why)
+    {
+        if (OperatingSystem.IsWindows() && _vpsHandover is VpsHandover handover)
+        {
+            handover.ReleaseQuietly(why);
+        }
     }
 
     /// <summary>

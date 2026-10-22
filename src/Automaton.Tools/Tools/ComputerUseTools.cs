@@ -343,10 +343,13 @@ internal static class ComputerUseToolSupport
 public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
 {
     private readonly ComputerUseSession _session;
+    private readonly Automaton.Core.Services.ComputerUse.VirtualBox.VpsHandover? _handover;
 
-    public ComputerUseBeginTool(ComputerUseSession session)
+    /// <param name="handover">Take control / Give back on the VPS; null where there is no VPS wiring.</param>
+    public ComputerUseBeginTool(ComputerUseSession session, Automaton.Core.Services.ComputerUse.VirtualBox.VpsHandover? handover = null)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        _handover = handover;
 
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
@@ -416,6 +419,12 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
         if (_session.IsOnVps)
         {
             lines.Add("On the VPS: there is no cu_focus_window (click the window, or alt+tab with cu_key), and Ubuntu's own shortcuts work - ctrl+alt+t opens a terminal.");
+            _handover?.NoteDrivingChat(context);
+            if (_handover?.OperatorHasControl == true)
+            {
+                _handover.NoteModelWaiting();
+                lines.Add("Operator has control of the VPS right now: you can look (cu_grid, cu_screenshot) but your mouse and keyboard are refused. End your turn - you will get a message when he gives it back.");
+            }
         }
 
         lines.Add("Call cu_grid to see the screen.");

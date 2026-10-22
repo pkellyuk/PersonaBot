@@ -80,13 +80,36 @@ public static class ComputerUseViewFeed
         }
     }
 
-    public static void PublishSessionStarted(string reason)
+    /// <summary>
+    /// Raised when the model aims at a point on the VPS (XVPS.md). Kept apart from
+    /// <see cref="PointerAimed"/>, whose ghost cursor is drawn over Operator's own screen: this
+    /// one is drawn over the VPS picture in the Computer pane. Target is in VPS screen pixels.
+    /// </summary>
+    public static event EventHandler<ComputerUsePointerEventArgs>? VpsPointerAimed;
+
+    public static void PublishVpsPointer(ComputerUsePointerEventArgs args)
     {
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ComputerUseViewFeed] PublishSessionStarted: reason='{reason}'");
+        ArgumentNullException.ThrowIfNull(args);
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ComputerUseViewFeed] PublishVpsPointer: {args.Action} -> {args.Target}, label={args.Label}");
 
         try
         {
-            SessionStarted?.Invoke(null, new ComputerUseSessionEventArgs { Reason = reason ?? string.Empty });
+            VpsPointerAimed?.Invoke(null, args);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[ComputerUseViewFeed] PublishVpsPointer: a subscriber threw, ignoring: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    public static void PublishSessionStarted(string reason, bool onVps = false)
+    {
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ComputerUseViewFeed] PublishSessionStarted: reason='{reason}', onVps={onVps}");
+
+        try
+        {
+            SessionStarted?.Invoke(null, new ComputerUseSessionEventArgs { Reason = reason ?? string.Empty, OnVps = onVps });
         }
         catch (Exception ex)
         {
@@ -94,13 +117,13 @@ public static class ComputerUseViewFeed
         }
     }
 
-    public static void PublishSessionEnded(string reason)
+    public static void PublishSessionEnded(string reason, bool onVps = false)
     {
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ComputerUseViewFeed] PublishSessionEnded: reason='{reason}'");
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ComputerUseViewFeed] PublishSessionEnded: reason='{reason}', onVps={onVps}");
 
         try
         {
-            SessionEnded?.Invoke(null, new ComputerUseSessionEventArgs { Reason = reason ?? string.Empty });
+            SessionEnded?.Invoke(null, new ComputerUseSessionEventArgs { Reason = reason ?? string.Empty, OnVps = onVps });
         }
         catch (Exception ex)
         {
@@ -219,6 +242,9 @@ public sealed class ComputerUsePointerEventArgs : EventArgs
 public sealed class ComputerUseSessionEventArgs : EventArgs
 {
     public string Reason { get; set; } = string.Empty;
+
+    /// <summary>The session drives (or drove) the VPS rather than Operator's desktop.</summary>
+    public bool OnVps { get; set; }
 
     public DateTimeOffset TimestampUtc { get; set; } = DateTimeOffset.UtcNow;
 }

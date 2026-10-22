@@ -390,7 +390,7 @@ public sealed class ComputerUseSession : IDisposable
         Monitors = _capture.GetMonitors();
 
         StartWatchdog();
-        ComputerUseViewFeed.PublishSessionStarted(reason);
+        ComputerUseViewFeed.PublishSessionStarted(reason, IsOnVps);
 
         // The ghost starts where the operator's real pointer is, so its first move
         // visibly comes from somewhere they recognise.
@@ -424,7 +424,7 @@ public sealed class ComputerUseSession : IDisposable
         ClearStaleness();
 
         StopWatchdog();
-        ComputerUseViewFeed.PublishSessionEnded(EndedReason);
+        ComputerUseViewFeed.PublishSessionEnded(EndedReason, IsOnVps);
         ReleaseVps();
 
         AutomatonDebug.Log($"ComputerUseSession.End: Exit - control released ({EndedReason})");
@@ -1413,9 +1413,10 @@ public sealed class ComputerUseSession : IDisposable
         };
 
         // The ghost cursor is drawn over Operator's own screen, so it shows the desktop session only.
-        // On the VPS the pointer moves inside the guest, where the Computer pane shows it.
+        // On the VPS the pointer moves inside the guest, where the Computer pane marks it.
         if (IsOnVps)
         {
+            ComputerUseViewFeed.PublishVpsPointer(args);
             return (args.PlanPath(), TimeSpan.Zero);
         }
 

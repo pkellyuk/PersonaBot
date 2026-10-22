@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:shared="using:Automaton.UI"
              xmlns:vm="using:Automaton.UI.ViewModels"
@@ -1060,6 +1060,95 @@
                     </ItemsControl>
                 </StackPanel>
             </Border>
+
+            <!-- The model's own computer (XVPS.md): the VPS's screen live, where the model last aimed,
+                 and Start / Stop / Reset. Opened from the VPS button in the status bar, and by itself
+                 when the model takes the VPS's screen. The header folds it to one line. -->
+            <Border IsVisible="{Binding IsComputerPaneOpen}"
+                    Background="{StaticResource BgTertiaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="12,6">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Button Grid.Column="0"
+                                Command="{Binding ToggleComputerPaneExpandedCommand}"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Padding="0"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                ToolTip.Tip="Show or hide the VPS's screen">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="Computer"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding VpsStateText, StringFormat='VPS {0}'}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBlock Text="· the model has the screen"
+                                           IsVisible="{Binding IsModelOnVps}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                <TextBlock Text="{Binding VpsBusyText}"
+                                           IsVisible="{Binding IsVpsBusy}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                            </StackPanel>
+                        </Button>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                            <Button Content="Start"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    IsVisible="{Binding CanStartVps}"
+                                    Command="{Binding StartVpsCommand}"
+                                    ToolTip.Tip="Start the VPS and wait for its desktop"/>
+                            <Button Content="Stop"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    IsEnabled="{Binding CanStopOrResetVps}"
+                                    Command="{Binding StopVpsCommand}"
+                                    ToolTip.Tip="Shut the VPS down. If the model has its screen, that ends."/>
+                            <Button Content="{Binding ResetVpsButtonText}"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    IsEnabled="{Binding CanStopOrResetVps}"
+                                    Command="{Binding ResetVpsCommand}"
+                                    ToolTip.Tip="Put the VPS back to its clean snapshot - everything since is lost. Click twice."/>
+                            <Button Content="✕"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    Command="{Binding ToggleComputerPaneCommand}"
+                                    ToolTip.Tip="Close this pane. The VPS keeps running; the VPS button in the status bar opens it again."/>
+                        </StackPanel>
+                    </Grid>
+                    <Viewbox IsVisible="{Binding ShowVpsScreen}"
+                             Stretch="Uniform"
+                             MaxHeight="420"
+                             HorizontalAlignment="Center">
+                        <Canvas Width="{Binding VpsScreenWidth}"
+                                Height="{Binding VpsScreenHeight}">
+                            <Image Source="{Binding VpsScreen}"
+                                   Width="{Binding VpsScreenWidth}"
+                                   Height="{Binding VpsScreenHeight}"/>
+                            <Ellipse IsVisible="{Binding HasVpsPointer}"
+                                     Canvas.Left="{Binding VpsPointerLeft}"
+                                     Canvas.Top="{Binding VpsPointerTop}"
+                                     Width="36"
+                                     Height="36"
+                                     Stroke="{StaticResource AccentPrimaryBrush}"
+                                     StrokeThickness="5"
+                                     ToolTip.Tip="{Binding VpsPointerLabel}"/>
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock IsVisible="{Binding ShowVpsPlaceholder}"
+                               Text="{Binding VpsPlaceholderText}"
+                               FontSize="12"
+                               Margin="0,4"
+                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                </StackPanel>
+            </Border>
         </StackPanel>
 
         <!-- Input Area -->
@@ -1445,8 +1534,8 @@
         <!-- Status Bar -->
         <Border Grid.Row="4" Background="{StaticResource BgInputBrush}" Padding="10,5">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="12">
-                <Border Grid.Column="0"
-                        Width="18"
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                <Border Width="18"
                         Height="18"
                         Background="{StaticResource TransparentBrush}"
                         ToolTip.Tip="{Binding ContextUsage}">
@@ -1469,6 +1558,32 @@
                               VerticalAlignment="Center"/>
                     </Grid>
                 </Border>
+                <!-- The model's own computer: opens the Computer pane; the dot is green while it runs. -->
+                <Button IsVisible="{Binding IsVpsAvailable}"
+                        Command="{Binding ToggleComputerPaneCommand}"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="2,0"
+                        VerticalAlignment="Center"
+                        ToolTip.Tip="{Binding VpsButtonTip}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <Ellipse Width="7"
+                                 Height="7"
+                                 VerticalAlignment="Center"
+                                 Fill="{StaticResource TextDimBrush}"
+                                 IsVisible="{Binding !IsVpsRunning}"/>
+                        <Ellipse Width="7"
+                                 Height="7"
+                                 VerticalAlignment="Center"
+                                 Fill="LimeGreen"
+                                 IsVisible="{Binding IsVpsRunning}"/>
+                        <TextBlock Text="VPS"
+                                   FontSize="11"
+                                   VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                </Button>
+                </StackPanel>
                 <!-- Microphone and speakers for live voice and the Director (saved app-wide). -->
                 <ComboBox Grid.Column="1"
                           ItemsSource="{Binding ChatAudioDevices.MicrophoneChoices}"

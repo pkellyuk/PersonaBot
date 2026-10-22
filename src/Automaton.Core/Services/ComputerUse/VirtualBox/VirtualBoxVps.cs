@@ -108,6 +108,34 @@ public sealed class VirtualBoxVps : IVpsConnector
         }
     }
 
+    /// <summary>
+    /// Just the machine's state ("running", "poweroff", "restoring" ...), one VBoxManage call, for
+    /// something that asks every few seconds. Null when VirtualBox or the machine is not there.
+    /// Throws when VirtualBox could not say - it briefly cannot while it starts the machine - so a
+    /// caller can keep what it knew instead of deciding the VPS has gone.
+    /// </summary>
+    public string? GetState()
+    {
+        if (!File.Exists(VirtualBoxMachine.VBoxManagePath))
+        {
+            return null;
+        }
+
+        var result = Run(new[] { "showvminfo", Name, "--machinereadable" }, TimeSpan.FromMinutes(1), CancellationToken.None);
+        var state = ParseMachineReadable(result.StandardOutput).GetValueOrDefault("VMState");
+        if (state != null)
+        {
+            return state;
+        }
+
+        if (result.StandardError.Contains("Could not find a registered machine", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        throw new InvalidOperationException($"VirtualBox did not give the VPS's state (exit {result.ExitCode}): {result.StandardError.Trim()}");
+    }
+
     public VpsStatus GetStatus()
     {
         AutomatonDebug.Log($"[VBOX] VirtualBoxVps.GetStatus: Entry - '{Name}'");

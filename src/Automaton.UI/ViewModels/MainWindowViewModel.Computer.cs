@@ -1,0 +1,473 @@
+using System;
+using System.IO;
+using System.Runtime.Versioning;
+using System.Threading;
+using System.Threading.Tasks;
+using Automaton.Core.Services;
+using Automaton.Core.Services.ComputerUse;
+using Automaton.Core.Services.ComputerUse.VirtualBox;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Automaton.UI.ViewModels;
+
+public partial class MainWindowViewModel
+{
+    // ============================================================================
+    // COMPUTER PANE (XVPS.md §4.5)
+    //
+    // The model's own computer - the VirtualBox VPS - shown above the message box: its screen
+    // live, where the model last aimed, and Start / Stop / Reset. Opened from the VPS button in
+    // the status bar, and by itself when the model takes the VPS's screen. One machine, so one
+    // pane state for every chat. Windows only; elsewhere the button never shows.
+    // ============================================================================
+
+    private static readonly TimeSpan VpsFrameInterval = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan ResetConfirmWindow = TimeSpan.FromSeconds(5);
+
+    private object? _vpsWatcher;
+    private object? _vps;
+    private int _vpsFrameInFlight;
+    private DateTime _resetArmedUntilUtc = DateTime.MinValue;
+
+    /// <summary>VirtualBox and the VPS machine exist on this computer.</summary>
+    [ObservableProperty]
+    private bool _isVpsAvailable;
+
+    /// <summary>The pane is shown.</summary>
+    [ObservableProperty]
+    private bool _isComputerPaneOpen;
+
+    /// <summary>The pane shows the screen, not just its header.</summary>
+    [ObservableProperty]
+    private bool _isComputerPaneExpanded = true;
+
+    [ObservableProperty]
+    private string _vpsStateText = "unknown";
+
+    [ObservableProperty]
+    private bool _isVpsRunning;
+
+    /// <summary>A Start, Stop or Reset pressed here is still going.</summary>
+    [ObservableProperty]
+    private bool _isVpsBusy;
+
+    [ObservableProperty]
+    private string _vpsBusyText = string.Empty;
+
+    /// <summary>A computer-use session is driving the VPS.</summary>
+    [ObservableProperty]
+    private bool _isModelOnVps;
+
+    [ObservableProperty]
+    private Bitmap? _vpsScreen;
+
+    [ObservableProperty]
+    private double _vpsScreenWidth = 1280;
+
+    [ObservableProperty]
+    private double _vpsScreenHeight = 800;
+
+    [ObservableProperty]
+    private bool _hasVpsPointer;
+
+    /// <summary>Left and top of the pointer marker, in VPS screen pixels (the marker is 36 across).</summary>
+    [ObservableProperty]
+    private double _vpsPointerLeft;
+
+    [ObservableProperty]
+    private double _vpsPointerTop;
+
+    [ObservableProperty]
+    private string _vpsPointerLabel = string.Empty;
+
+    [ObservableProperty]
+    private string _resetVpsButtonText = "Reset to clean";
+
+    public bool CanStartVps => IsVpsAvailable && !IsVpsBusy && !IsVpsRunning;
+
+    public bool CanStopOrResetVps => IsVpsAvailable && !IsVpsBusy && IsVpsRunning;
+
+    public bool ShowVpsScreen => IsComputerPaneExpanded && IsVpsRunning && VpsScreen != null;
+
+    public bool ShowVpsPlaceholder => IsComputerPaneExpanded && !ShowVpsScreen;
+
+    public string VpsPlaceholderText => IsVpsBusy
+        ? VpsBusyText
+        : IsVpsRunning ? "Waiting for the VPS's screen…" : $"The VPS is {VpsStateText}. Start it to see its screen.";
+
+    public string VpsButtonTip => IsVpsAvailable
+        ? $"The model's own computer (VPS) is {VpsStateText}. Click to {(IsComputerPaneOpen ? "hide" : "show")} it."
+        : "No VPS on this computer";
+
+    partial void OnIsVpsAvailableChanged(bool value) => RaiseComputerPaneDerived();
+
+    partial void OnIsVpsBusyChanged(bool value) => RaiseComputerPaneDerived();
+
+    partial void OnIsVpsRunningChanged(bool value) => RaiseComputerPaneDerived();
+
+    partial void OnVpsStateTextChanged(string value) => RaiseComputerPaneDerived();
+
+    partial void OnVpsBusyTextChanged(string value) => RaiseComputerPaneDerived();
+
+    partial void OnVpsScreenChanged(Bitmap? value) => RaiseComputerPaneDerived();
+
+    partial void OnIsComputerPaneOpenChanged(bool value)
+    {
+        UpdateVpsFramesWanted();
+        RaiseComputerPaneDerived();
+    }
+
+    partial void OnIsComputerPaneExpandedChanged(bool value)
+    {
+        UpdateVpsFramesWanted();
+        RaiseComputerPaneDerived();
+    }
+
+    private void RaiseComputerPaneDerived()
+    {
+        OnPropertyChanged(nameof(CanStartVps));
+        OnPropertyChanged(nameof(CanStopOrResetVps));
+        OnPropertyChanged(nameof(ShowVpsScreen));
+        OnPropertyChanged(nameof(ShowVpsPlaceholder));
+        OnPropertyChanged(nameof(VpsPlaceholderText));
+        OnPropertyChanged(nameof(VpsButtonTip));
+    }
+
+    /// <summary>Starts watching the VPS, when this computer has one. Called once from the constructor.</summary>
+    private void InitializeComputerPane()
+    {
+        AutomatonDebug.Log("[MainWindowViewModel] InitializeComputerPane: Entry");
+        if (!OperatingSystem.IsWindows())
+        {
+            AutomatonDebug.Log("[MainWindowViewModel] InitializeComputerPane: Exit - not Windows, no VPS");
+            return;
+        }
+
+        try
+        {
+            StartVpsWatcher();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindowViewModel] InitializeComputerPane: could not start watching the VPS: {ex.Message}");
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void StartVpsWatcher()
+    {
+        var vps = _serviceProvider?.GetService<VirtualBoxVps>();
+        if (vps == null)
+        {
+            AutomatonDebug.Log("[MainWindowViewModel] StartVpsWatcher: Exit - computer use is not registered here, so no VPS");
+            return;
+        }
+
+        _vps = vps;
+        var watcher = new VpsScreenWatcher(vps, VpsFrameInterval);
+        watcher.StateChanged += (_, state) => Dispatcher.UIThread.Post(() => OnVpsStateChanged(state));
+        watcher.FrameCaptured += OnVpsFrameCaptured;
+        _vpsWatcher = watcher;
+
+        ComputerUseViewFeed.SessionStarted += OnComputerUseSessionStartedForPane;
+        ComputerUseViewFeed.SessionEnded += OnComputerUseSessionEndedForPane;
+        ComputerUseViewFeed.VpsPointerAimed += OnVpsPointerAimed;
+
+        watcher.Start();
+        AutomatonDebug.Log($"[MainWindowViewModel] StartVpsWatcher: Exit - watching '{vps.Name}'");
+    }
+
+    private void OnVpsStateChanged(string? state)
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] OnVpsStateChanged: '{state ?? "(no VPS)"}'");
+        IsVpsAvailable = state != null;
+        IsVpsRunning = string.Equals(state, "running", StringComparison.OrdinalIgnoreCase);
+        VpsStateText = DescribeVpsState(state);
+        if (!IsVpsRunning)
+        {
+            HasVpsPointer = false;
+            var old = VpsScreen;
+            VpsScreen = null;
+            old?.Dispose();
+        }
+    }
+
+    private static string DescribeVpsState(string? state) => (state ?? string.Empty).ToLowerInvariant() switch
+    {
+        "" => "not set up",
+        "running" => "running",
+        "poweroff" => "off",
+        "aborted" => "off",
+        "saved" => "off (state saved)",
+        "paused" => "paused",
+        "starting" => "starting",
+        "stopping" => "shutting down",
+        "restoring" => "being restored",
+        "restoringsnapshot" => "being reset",
+        "settingup" => "being set up",
+        _ => state!
+    };
+
+    [SupportedOSPlatform("windows")]
+    private void OnVpsFrameCaptured(object? sender, VpsScreenFrame frame)
+    {
+        // Drop a frame rather than queue them when the UI thread is behind.
+        if (Interlocked.Exchange(ref _vpsFrameInFlight, 1) == 1)
+        {
+            return;
+        }
+
+        Bitmap bitmap;
+        try
+        {
+            using var stream = new MemoryStream(frame.Png);
+            bitmap = new Bitmap(stream);
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Exchange(ref _vpsFrameInFlight, 0);
+            AutomatonDebug.Log($"[MainWindowViewModel] OnVpsFrameCaptured: could not decode a frame: {ex.Message}");
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            try
+            {
+                if (!IsVpsRunning || !IsComputerPaneOpen)
+                {
+                    bitmap.Dispose();
+                    return;
+                }
+
+                var old = VpsScreen;
+                VpsScreenWidth = frame.Width;
+                VpsScreenHeight = frame.Height;
+                VpsScreen = bitmap;
+                old?.Dispose();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _vpsFrameInFlight, 0);
+            }
+        });
+    }
+
+    private void OnComputerUseSessionStartedForPane(object? sender, ComputerUseSessionEventArgs e)
+    {
+        if (!e.OnVps)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] OnComputerUseSessionStartedForPane: the model took the VPS's screen ('{e.Reason}'); opening the Computer pane");
+            IsModelOnVps = true;
+            IsComputerPaneOpen = true;
+            IsComputerPaneExpanded = true;
+            PokeVpsWatcher();
+        });
+    }
+
+    private void OnComputerUseSessionEndedForPane(object? sender, ComputerUseSessionEventArgs e)
+    {
+        if (!e.OnVps)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] OnComputerUseSessionEndedForPane: the model let go of the VPS ('{e.Reason}')");
+            IsModelOnVps = false;
+            HasVpsPointer = false;
+        });
+    }
+
+    private void OnVpsPointerAimed(object? sender, ComputerUsePointerEventArgs e)
+    {
+        // "Appear" places the desktop ghost where Operator's own pointer is; on the VPS that is only
+        // the session's starting guess, so the marker waits for a real aim.
+        if (e.Action == ComputerUsePointerAction.Appear)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            VpsPointerLeft = e.Target.X - 18;
+            VpsPointerTop = e.Target.Y - 18;
+            VpsPointerLabel = string.IsNullOrWhiteSpace(e.Label) ? e.Action.ToString().ToLowerInvariant() : $"{e.Action.ToString().ToLowerInvariant()} {e.Label}";
+            HasVpsPointer = true;
+        });
+    }
+
+    private void UpdateVpsFramesWanted()
+    {
+        if (!OperatingSystem.IsWindows() || _vpsWatcher is not VpsScreenWatcher watcher)
+        {
+            return;
+        }
+
+        watcher.FramesWanted = IsComputerPaneOpen && IsComputerPaneExpanded;
+        if (!watcher.FramesWanted)
+        {
+            var old = VpsScreen;
+            VpsScreen = null;
+            old?.Dispose();
+        }
+    }
+
+    private void PokeVpsWatcher()
+    {
+        if (OperatingSystem.IsWindows() && _vpsWatcher is VpsScreenWatcher watcher)
+        {
+            watcher.Poke();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleComputerPane()
+    {
+        IsComputerPaneOpen = !IsComputerPaneOpen;
+        AutomatonDebug.Log($"[MainWindowViewModel] ToggleComputerPane: open={IsComputerPaneOpen}");
+        if (IsComputerPaneOpen)
+        {
+            IsComputerPaneExpanded = true;
+            PokeVpsWatcher();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleComputerPaneExpanded()
+    {
+        IsComputerPaneExpanded = !IsComputerPaneExpanded;
+        AutomatonDebug.Log($"[MainWindowViewModel] ToggleComputerPaneExpanded: expanded={IsComputerPaneExpanded}");
+    }
+
+    [RelayCommand]
+    private Task StartVpsAsync() => RunVpsActionAsync("Starting the VPS…", "start", ct =>
+    {
+        if (!OperatingSystem.IsWindows() || _vps is not VirtualBoxVps vps)
+        {
+            throw new PlatformNotSupportedException("There is no VPS on this computer.");
+        }
+
+        vps.EnsureRunning(ct);
+        return "The VPS is running.";
+    });
+
+    [RelayCommand]
+    private Task StopVpsAsync() => RunVpsActionAsync("Shutting the VPS down…", "stop", ct =>
+    {
+        if (!OperatingSystem.IsWindows() || _vps is not VirtualBoxVps vps)
+        {
+            throw new PlatformNotSupportedException("There is no VPS on this computer.");
+        }
+
+        EndModelSessionOnVps("Operator stopped the VPS");
+        vps.Stop(force: false, ct);
+        return "The VPS is off.";
+    });
+
+    /// <summary>Two clicks: the first arms it for a few seconds, the second resets.</summary>
+    [RelayCommand]
+    private Task ResetVpsAsync()
+    {
+        if (DateTime.UtcNow > _resetArmedUntilUtc)
+        {
+            _resetArmedUntilUtc = DateTime.UtcNow + ResetConfirmWindow;
+            ResetVpsButtonText = "Click again to reset";
+            AutomatonDebug.Log("[MainWindowViewModel] ResetVpsAsync: armed; waiting for the second click");
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (DateTime.UtcNow >= _resetArmedUntilUtc)
+                {
+                    ResetVpsButtonText = "Reset to clean";
+                }
+            }, ResetConfirmWindow);
+            return Task.CompletedTask;
+        }
+
+        _resetArmedUntilUtc = DateTime.MinValue;
+        ResetVpsButtonText = "Reset to clean";
+        return RunVpsActionAsync("Resetting the VPS to clean…", "reset", ct =>
+        {
+            if (!OperatingSystem.IsWindows() || _vps is not VirtualBoxVps vps)
+            {
+                throw new PlatformNotSupportedException("There is no VPS on this computer.");
+            }
+
+            EndModelSessionOnVps("Operator reset the VPS");
+            vps.RestoreSnapshot(VirtualBoxVps.CleanSnapshotName, ct);
+            return "The VPS is back to clean.";
+        });
+    }
+
+    /// <summary>
+    /// Ends the model's computer-use session when it is on the VPS, before the machine goes away
+    /// under it - as the vps tool does. Its next cu_* call then says control was released.
+    /// </summary>
+    private void EndModelSessionOnVps(string reason)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var session = _serviceProvider?.GetService<ComputerUseSession>();
+        if (session == null || !session.IsOnVps)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[MainWindowViewModel] EndModelSessionOnVps: ending the model's VPS session - {reason}");
+        session.End(reason);
+    }
+
+    private async Task RunVpsActionAsync(string busyText, string what, Func<CancellationToken, string> action)
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] RunVpsActionAsync: Entry - {what}");
+        if (_vps == null)
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] RunVpsActionAsync: Exit - no VPS here, cannot {what}");
+            return;
+        }
+
+        if (IsVpsBusy)
+        {
+            AutomatonDebug.Log($"[MainWindowViewModel] RunVpsActionAsync: Exit - already busy with '{VpsBusyText}', ignoring {what}");
+            return;
+        }
+
+        IsVpsBusy = true;
+        VpsBusyText = busyText;
+        StatusText = busyText;
+        try
+        {
+            var done = await Task.Run(() =>
+            {
+                PokeVpsWatcher();
+                return action(CancellationToken.None);
+            });
+            StatusText = done;
+            AutomatonDebug.Log($"[MainWindowViewModel] RunVpsActionAsync: Exit - {what} done");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Could not {what} the VPS: {ex.Message}";
+            AutomatonDebug.LogError($"[MainWindowViewModel] RunVpsActionAsync: {what} failed: {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            IsVpsBusy = false;
+            VpsBusyText = string.Empty;
+            PokeVpsWatcher();
+        }
+    }
+}

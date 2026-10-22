@@ -1,0 +1,274 @@
+using System.Runtime.Versioning;
+
+namespace Automaton.Core.Services.ComputerUse.VirtualBox;
+
+/// <summary>A picture of the VPS's screen, as the Computer pane shows it.</summary>
+public sealed class VpsScreenFrame
+{
+    public VpsScreenFrame(byte[] png, int width, int height, DateTime capturedUtc)
+    {
+        Png = png ?? throw new ArgumentNullException(nameof(png));
+        Width = width;
+        Height = height;
+        CapturedUtc = capturedUtc;
+    }
+
+    public byte[] Png { get; }
+
+    public int Width { get; }
+
+    public int Height { get; }
+
+    public DateTime CapturedUtc { get; }
+}
+
+/// <summary>
+/// Watches the VPS for the Computer pane (XVPS.md §4.5): its state every few seconds, and while it
+/// runs, its screen every second or so. Uses its own connection to the machine - VirtualBox lets
+/// several share one - so it shows the VPS whichever process (desktop or chat host) is driving it,
+/// and never touches a computer-use session.
+///
+/// One background thread; events are raised on it, so subscribers marshal to their UI thread.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public sealed class VpsScreenWatcher : IDisposable
+{
+    private static readonly TimeSpan StateInterval = TimeSpan.FromSeconds(4);
+
+    private readonly VirtualBoxVps _vps;
+    private readonly TimeSpan _frameInterval;
+    private readonly object _gate = new();
+    private CancellationTokenSource? _cts;
+    private Thread? _thread;
+    private string? _lastState;
+    private int _framesWanted;
+
+    public VpsScreenWatcher(VirtualBoxVps vps, TimeSpan frameInterval)
+    {
+        _vps = vps ?? throw new ArgumentNullException(nameof(vps));
+        if (frameInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(frameInterval), frameInterval, "The frame interval must be positive.");
+        }
+
+        _frameInterval = frameInterval;
+    }
+
+    /// <summary>The machine's state changed: "running", "poweroff", "restoring" ..., or null when there is no VPS.</summary>
+    public event EventHandler<string?>? StateChanged;
+
+    /// <summary>A new picture of the screen. Only while frames are wanted and the machine is running.</summary>
+    public event EventHandler<VpsScreenFrame>? FrameCaptured;
+
+    /// <summary>The state last seen; null before the first check or when there is no VPS.</summary>
+    public string? State
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lastState;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether pictures are captured. State is always watched; screenshots only while something is
+    /// showing them, since each costs a quarter of a second of the VM's display.
+    /// </summary>
+    public bool FramesWanted
+    {
+        get => Volatile.Read(ref _framesWanted) == 1;
+        set
+        {
+            Volatile.Write(ref _framesWanted, value ? 1 : 0);
+            AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.FramesWanted: {value}");
+        }
+    }
+
+    public void Start()
+    {
+        AutomatonDebug.Log("[VBOX] VpsScreenWatcher.Start: Entry");
+        lock (_gate)
+        {
+            if (_thread != null)
+            {
+                AutomatonDebug.Log("[VBOX] VpsScreenWatcher.Start: Exit - already running");
+                return;
+            }
+
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+            _thread = new Thread(() => Run(token))
+            {
+                IsBackground = true,
+                Name = "VPS screen watcher"
+            };
+            _thread.Start();
+        }
+
+        AutomatonDebug.Log("[VBOX] VpsScreenWatcher.Start: Exit - watching");
+    }
+
+    /// <summary>Checks the state now instead of at the next interval, e.g. straight after Start or Stop was pressed.</summary>
+    public void Poke()
+    {
+        lock (_gate)
+        {
+            _poke.Set();
+        }
+    }
+
+    private readonly AutoResetEvent _poke = new(false);
+
+    private void Run(CancellationToken token)
+    {
+        AutomatonDebug.Log("[VBOX] VpsScreenWatcher.Run: Entry");
+        VirtualBoxMachine? machine = null;
+        var nextStateCheck = DateTime.MinValue;
+        string? state = null;
+        var frameFailures = 0;
+
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                if (DateTime.UtcNow >= nextStateCheck)
+                {
+                    nextStateCheck = DateTime.UtcNow + StateInterval;
+                    if (TryReadState(out var read))
+                    {
+                        state = read;
+                        PublishState(state);
+                    }
+                }
+
+                var running = string.Equals(state, "running", StringComparison.OrdinalIgnoreCase);
+                if (!running && machine != null)
+                {
+                    AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.Run: the VPS is {state}; letting go of it");
+                    machine.Dispose();
+                    machine = null;
+                }
+
+                if (running && FramesWanted)
+                {
+                    machine = CaptureFrame(machine, ref frameFailures);
+                }
+
+                var wait = running && FramesWanted ? _frameInterval : StateInterval;
+                if (WaitHandle.WaitAny(new[] { token.WaitHandle, _poke }, wait) == 1)
+                {
+                    nextStateCheck = DateTime.MinValue;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[VBOX] VpsScreenWatcher.Run: stopped by {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            machine?.Dispose();
+            AutomatonDebug.Log("[VBOX] VpsScreenWatcher.Run: Exit");
+        }
+    }
+
+    /// <summary>False when VirtualBox could not say, which it briefly cannot while starting the machine; the last state stands.</summary>
+    private bool TryReadState(out string? state)
+    {
+        try
+        {
+            state = _vps.GetState();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.TryReadState: no state this time, keeping '{State ?? "(none)"}' ({ex.Message})");
+            state = null;
+            return false;
+        }
+    }
+
+    private void PublishState(string? state)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(state, _lastState, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.PublishState: '{_lastState ?? "(none)"}' -> '{state ?? "(no VPS)"}'");
+            _lastState = state;
+        }
+
+        try
+        {
+            StateChanged?.Invoke(this, state);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[VBOX] VpsScreenWatcher.PublishState: a subscriber threw, ignoring: {ex.Message}");
+        }
+    }
+
+    /// <summary>Takes one picture, connecting first if needed. Returns the connection to keep, or null after a failure.</summary>
+    private VirtualBoxMachine? CaptureFrame(VirtualBoxMachine? machine, ref int failures)
+    {
+        try
+        {
+            if (machine == null)
+            {
+                machine = new VirtualBoxMachine(_vps.Name);
+                machine.Connect();
+                AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.CaptureFrame: connected to '{_vps.Name}'");
+            }
+
+            var (width, height) = machine.GetScreenSize();
+            var png = machine.TakeScreenshotPng();
+            failures = 0;
+
+            try
+            {
+                FrameCaptured?.Invoke(this, new VpsScreenFrame(png, width, height, DateTime.UtcNow));
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[VBOX] VpsScreenWatcher.CaptureFrame: a subscriber threw, ignoring: {ex.Message}");
+            }
+
+            return machine;
+        }
+        catch (Exception ex)
+        {
+            // Booting, restoring or mid-resize: the screen is not there for a moment. Reconnect next
+            // time; log the first failure of a run and every 20th so a stuck one still shows up.
+            failures++;
+            if (failures == 1 || failures % 20 == 0)
+            {
+                AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.CaptureFrame: no picture ({failures} in a row): {ex.Message}");
+            }
+
+            machine?.Dispose();
+            return null;
+        }
+    }
+
+    public void Dispose()
+    {
+        AutomatonDebug.Log("[VBOX] VpsScreenWatcher.Dispose: Entry");
+        Thread? thread;
+        lock (_gate)
+        {
+            _cts?.Cancel();
+            thread = _thread;
+            _thread = null;
+        }
+
+        thread?.Join(TimeSpan.FromSeconds(5));
+        _cts?.Dispose();
+        _cts = null;
+        AutomatonDebug.Log("[VBOX] VpsScreenWatcher.Dispose: Exit");
+    }
+}

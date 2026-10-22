@@ -990,6 +990,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
             ChatAudioDevices.StatusChanged += text => StatusText = text;
             ChatAudioDevices.Initialise(_serviceProvider.GetService<Automaton.Core.Services.IConfigService>());
+            InitializeComputerPane();
 
             // Initialize screen viewing services
             _screenViewCoordinator = serviceProvider.GetService<IScreenViewCoordinator>();

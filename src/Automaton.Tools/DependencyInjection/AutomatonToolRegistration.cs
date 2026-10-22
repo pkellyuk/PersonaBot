@@ -210,6 +210,9 @@ public static class AutomatonToolRegistration
         services.AddSingleton<DesktopCaptureService>();
         services.AddSingleton<GridOverlayRenderer>();
         services.AddSingleton<DesktopInputService>();
+        // The model's own computer (XVPS.md). Always registered on Windows: it reports plainly when
+        // VirtualBox or the machine is missing, at the moment a chat asks for it.
+        services.AddSingleton<IVpsConnector>(_ => new Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps());
         services.AddSingleton<ComputerUseSession>();
 
         services.AddSingleton<ITool, ComputerUseBeginTool>();

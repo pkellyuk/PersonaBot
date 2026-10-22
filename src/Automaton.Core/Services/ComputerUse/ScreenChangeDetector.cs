@@ -31,10 +31,10 @@ public sealed class ScreenChangeDetector
     /// </summary>
     public static readonly TimeSpan ResponseWindow = TimeSpan.FromMilliseconds(1200);
 
-    private readonly DesktopCaptureService _capture;
-    private readonly DesktopWindowService _windows;
+    private readonly IComputerScreen _capture;
+    private readonly IComputerWindows _windows;
 
-    public ScreenChangeDetector(DesktopCaptureService capture, DesktopWindowService windows)
+    public ScreenChangeDetector(IComputerScreen capture, IComputerWindows windows)
     {
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         _windows = windows ?? throw new ArgumentNullException(nameof(windows));

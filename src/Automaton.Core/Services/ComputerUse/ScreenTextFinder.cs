@@ -102,15 +102,30 @@ public sealed class ScreenTextFinder
     /// </summary>
     private const int UpscaleBelowEdge = 2048;
 
+    /// <summary>The usual enlargement for regions under <see cref="UpscaleBelowEdge"/>.</summary>
+    public const int DefaultUpscale = 2;
+
     private static int? _maxImageDimension;
 
-    private readonly DesktopCaptureService _capture;
-    private readonly DesktopWindowService _windows;
+    private readonly IComputerScreen _capture;
+    private readonly IComputerWindows _windows;
+    private readonly int _upscale;
 
-    public ScreenTextFinder(DesktopCaptureService capture, DesktopWindowService windows)
+    /// <param name="upscale">
+    /// How much to enlarge a region before reading it. The VPS draws its text at about half the
+    /// pixel size of Operator's monitors: at 2x Windows OCR read its "Home" icon as "HOfl", at 4x
+    /// correctly (22 Oct 2026).
+    /// </param>
+    public ScreenTextFinder(IComputerScreen capture, IComputerWindows windows, int upscale = DefaultUpscale)
     {
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         _windows = windows ?? throw new ArgumentNullException(nameof(windows));
+        if (upscale < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(upscale), upscale, "The upscale must be at least 1.");
+        }
+
+        _upscale = upscale;
     }
 
     /// <summary>
@@ -152,7 +167,7 @@ public sealed class ScreenTextFinder
         var clock = Stopwatch.StartNew();
 
         using var bitmap = _capture.CaptureRegion(region);
-        var scale = ChooseScale(region);
+        var scale = ChooseScale(region, _upscale);
 
         IReadOnlyList<OcrTextLine> read;
         if (Math.Abs(scale - 1) < 0.001)
@@ -229,15 +244,20 @@ public sealed class ScreenTextFinder
         return search;
     }
 
-    private static double ChooseScale(ScreenRect region)
+    private static double ChooseScale(ScreenRect region, int upscale)
     {
         _maxImageDimension ??= WindowsOcr.MaxImageDimension();
 
         var longest = Math.Max(region.Width, region.Height);
 
-        if (longest <= UpscaleBelowEdge && longest * 2 <= _maxImageDimension)
+        if (longest <= UpscaleBelowEdge && longest * upscale <= _maxImageDimension)
         {
-            return 2;
+            return upscale;
+        }
+
+        if (longest <= UpscaleBelowEdge && longest * DefaultUpscale <= _maxImageDimension)
+        {
+            return DefaultUpscale;
         }
 
         return longest > _maxImageDimension ? (double)_maxImageDimension.Value / longest : 1;

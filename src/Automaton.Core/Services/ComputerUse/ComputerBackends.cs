@@ -41,3 +41,60 @@ public interface IComputerInput
     /// <summary>Where the pointer is, as far as this side knows.</summary>
     ScreenPoint GetCursorPosition();
 }
+
+/// <summary>
+/// The windows on the machine computer use is driving - listed, found by point, brought to the front.
+/// Only the Windows desktop has these (<see cref="DesktopWindowService"/>); the VPS's windows live inside
+/// its guest, out of the host's reach, so it gets <see cref="NoComputerWindows"/>.
+/// </summary>
+public interface IComputerWindows
+{
+    WindowSnapshot Capture();
+
+    (IntPtr Handle, uint ProcessId) TopLevelWindowAt(ScreenPoint point);
+
+    bool BringToFront(IntPtr handle);
+}
+
+/// <summary>A machine whose windows cannot be seen from here: no windows, nothing to focus.</summary>
+public sealed class NoComputerWindows : IComputerWindows
+{
+    public static readonly NoComputerWindows Instance = new();
+
+    public WindowSnapshot Capture() => new();
+
+    public (IntPtr Handle, uint ProcessId) TopLevelWindowAt(ScreenPoint point) => (IntPtr.Zero, 0);
+
+    public bool BringToFront(IntPtr handle) => false;
+}
+
+/// <summary>An open connection to the VPS: its screen and input, released when disposed.</summary>
+public sealed class VpsConnection : IDisposable
+{
+    private readonly IDisposable? _owner;
+
+    public VpsConnection(string name, IComputerScreen screen, IComputerInput input, IDisposable? owner)
+    {
+        Name = name ?? throw new ArgumentNullException(nameof(name));
+        Screen = screen ?? throw new ArgumentNullException(nameof(screen));
+        Input = input ?? throw new ArgumentNullException(nameof(input));
+        _owner = owner;
+    }
+
+    public string Name { get; }
+
+    public IComputerScreen Screen { get; }
+
+    public IComputerInput Input { get; }
+
+    public void Dispose() => _owner?.Dispose();
+}
+
+/// <summary>Opens the VPS for computer use, starting it first when it is off (XVPS.md §4.2).</summary>
+public interface IVpsConnector
+{
+    /// <summary>The machine's name, for messages.</summary>
+    string Name { get; }
+
+    VpsConnection Connect(CancellationToken cancellationToken = default);
+}

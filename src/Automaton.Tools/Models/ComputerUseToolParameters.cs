@@ -13,6 +13,10 @@ public class ComputerUseBeginParameters
 {
     [JsonPropertyName("reason")]
     public string? Reason { get; set; }
+
+    /// <summary>"desktop" (Operator's own screen, the default) or "vps" (the model's own computer, XVPS.md).</summary>
+    [JsonPropertyName("machine")]
+    public string? Machine { get; set; }
 }
 
 public class ComputerUseEndParameters

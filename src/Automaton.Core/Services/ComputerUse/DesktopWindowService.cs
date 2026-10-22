@@ -16,7 +16,7 @@ namespace Automaton.Core.Services.ComputerUse;
 /// than clicking a sliver of a partly covered window to bring it forward.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class DesktopWindowService
+public sealed class DesktopWindowService : IComputerWindows
 {
     /// <summary>
     /// Lists the windows, topmost first — EnumWindows walks the z-order, so the first

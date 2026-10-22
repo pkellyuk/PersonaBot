@@ -351,7 +351,15 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["reason"] = Property("string", "What you intend to do with the desktop, in one line. Logged, so the operator can see why you took control.")
+                ["reason"] = Property("string", "What you intend to do with the desktop, in one line. Logged, so the operator can see why you took control."),
+                ["machine"] = new JsonSchemaProperty
+                {
+                    Type = "string",
+                    Description = "Which computer to control. desktop (default): Operator's own Windows screen. vps: your own computer, " +
+                                  "an Ubuntu desktop in a virtual machine that only you use - started for you if it is off. Use the one Operator asks for; " +
+                                  "for anything that does not need Operator's own apps or files, prefer the vps.",
+                    Enum = new List<string> { "desktop", "vps" }
+                }
             },
             new List<string> { "reason" });
     }
@@ -359,7 +367,7 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
     public override string Id => "cu_begin";
 
     public override string Description =>
-        "Take control of the desktop mouse and keyboard. No approval is needed - call it whenever the task needs the screen. " +
+        "Take control of a computer's mouse and keyboard - Operator's desktop, or your own VPS with machine=vps. No approval is needed - call it whenever the task needs the screen. " +
         "You never work out pixel coordinates. For anything with a visible text label — a button, link, menu item, tab or list row — cu_click text=\"that text\" finds and clicks it in one call. " +
         "For everything else, call cu_grid to see the screen with a labelled green grid drawn over it, " +
         "name the label nearest your target to zoom in, and repeat until a marker sits on the target, then cu_click that label.";
@@ -384,11 +392,19 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
         // still revokes control at once, and control still lapses when idle.
         AutomatonDebug.Log($"ComputerUseBeginTool.ExecuteInternalAsync: taking desktop control without asking - reason='{parameters.Reason}', chat={context.SessionId}");
 
-        var monitors = _session.Begin(parameters.Reason);
+        var machine = (parameters.Machine ?? "desktop").Trim().ToLowerInvariant();
+        if (machine is not ("desktop" or "vps"))
+        {
+            throw new ArgumentException($"machine must be desktop or vps, not '{parameters.Machine}'.");
+        }
+
+        var monitors = _session.Begin(parameters.Reason, onVps: machine == "vps", context.CancellationToken);
 
         var lines = new List<string>
         {
-            $"Desktop control granted. {monitors.Count} monitor(s):"
+            _session.IsOnVps
+                ? $"Control of {_session.MachineDescription} granted - an Ubuntu desktop that is yours alone. {monitors.Count} screen:"
+                : $"Desktop control granted. {monitors.Count} monitor(s):"
         };
 
         foreach (var monitor in monitors)
@@ -397,17 +413,23 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
         }
 
         lines.Add($"The operator can revoke control at any time with {ComputerUseSession.KillChordDescription}, and it lapses after {_session.IdleTimeout.TotalMinutes:0.#} minutes of inactivity.");
+        if (_session.IsOnVps)
+        {
+            lines.Add("On the VPS: there is no cu_focus_window (click the window, or alt+tab with cu_key), and Ubuntu's own shortcuts work - ctrl+alt+t opens a terminal.");
+        }
+
         lines.Add("Call cu_grid to see the screen.");
 
-        AutomatonDebug.Log($"ComputerUseBeginTool.ExecuteInternalAsync: Exit - control granted over {monitors.Count} monitor(s)");
+        AutomatonDebug.Log($"ComputerUseBeginTool.ExecuteInternalAsync: Exit - control of {_session.MachineDescription} granted over {monitors.Count} monitor(s)");
 
         return Task.FromResult(new ToolResult
         {
-            Title = "Desktop control granted",
+            Title = _session.IsOnVps ? "VPS control granted" : "Desktop control granted",
             Output = string.Join(Environment.NewLine, lines),
             Metadata = new Dictionary<string, object>
             {
-                ["monitors"] = monitors.Count
+                ["monitors"] = monitors.Count,
+                ["machine"] = _session.IsOnVps ? "vps" : "desktop"
             }
         });
     }

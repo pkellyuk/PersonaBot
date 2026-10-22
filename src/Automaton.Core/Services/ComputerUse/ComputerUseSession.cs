@@ -42,9 +42,16 @@ public sealed class ComputerUseSession : IDisposable
     private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromMinutes(20);
     private static readonly TimeSpan WatchdogInterval = TimeSpan.FromMilliseconds(100);
 
-    private readonly DesktopCaptureService _capture;
+    // The machine being driven: the Windows desktop, or the VPS for a session begun on it
+    // (XVPS.md section 4.2). Swapped in Begin and put back in End.
+    private readonly IComputerScreen _desktopScreen;
+    private readonly IComputerInput _desktopInput;
+    private readonly IComputerWindows _desktopWindows = new DesktopWindowService();
+    private readonly IVpsConnector? _vps;
+    private VpsConnection? _vpsConnection;
+    private IComputerScreen _capture;
     private readonly GridOverlayRenderer _renderer;
-    private readonly DesktopInputService _input;
+    private IComputerInput _input;
     private readonly object _gate = new();
     private readonly List<GridView> _zoomStack = new();
 
@@ -70,9 +77,9 @@ public sealed class ComputerUseSession : IDisposable
     /// </summary>
     private static readonly TimeSpan HoverSettle = TimeSpan.FromMilliseconds(150);
 
-    private readonly ScreenChangeDetector _changes;
-    private readonly DesktopWindowService _windows = new();
-    private readonly ScreenTextFinder _textFinder;
+    private ScreenChangeDetector _changes;
+    private IComputerWindows _windows;
+    private ScreenTextFinder _textFinder;
 
     /// <summary>
     /// Slack added to the ghost's travel time before real input is injected. The ghost
@@ -93,12 +100,64 @@ public sealed class ComputerUseSession : IDisposable
         DesktopCaptureService capture,
         GridOverlayRenderer renderer,
         DesktopInputService input)
+        : this(capture, renderer, input, null)
     {
-        _capture = capture ?? throw new ArgumentNullException(nameof(capture));
+    }
+
+    /// <param name="vps">The model's own computer, when this machine has one; null for the desktop only.</param>
+    public ComputerUseSession(
+        DesktopCaptureService capture,
+        GridOverlayRenderer renderer,
+        DesktopInputService input,
+        IVpsConnector? vps)
+    {
+        _desktopScreen = capture ?? throw new ArgumentNullException(nameof(capture));
         _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
-        _input = input ?? throw new ArgumentNullException(nameof(input));
-        _changes = new ScreenChangeDetector(capture, _windows);
-        _textFinder = new ScreenTextFinder(capture, _windows);
+        _desktopInput = input ?? throw new ArgumentNullException(nameof(input));
+        _vps = vps;
+        _capture = _desktopScreen;
+        _input = _desktopInput;
+        _windows = _desktopWindows;
+        _changes = new ScreenChangeDetector(_capture, _windows);
+        _textFinder = new ScreenTextFinder(_capture, _windows);
+    }
+
+    /// <summary>True while the session drives the VPS rather than the Windows desktop.</summary>
+    public bool IsOnVps => _vpsConnection != null;
+
+    /// <summary>Whether this machine has a VPS to offer.</summary>
+    public bool HasVps => _vps != null;
+
+    /// <summary>"the desktop" or "the VPS (name)", for messages.</summary>
+    public string MachineDescription => _vpsConnection is { } vps ? $"the VPS ({vps.Name})" : "the desktop";
+
+    /// <summary>
+    /// How much cu_find enlarges the VPS's screen before reading it: its 1280x800 desktop draws
+    /// text too small for Windows OCR at the desktop's usual 2x (see <see cref="ScreenTextFinder"/>).
+    /// </summary>
+    private const int VpsOcrUpscale = 4;
+
+    /// <summary>Points the session at a machine: its screen, input and windows, and the helpers built on them.</summary>
+    private void UseMachine(IComputerScreen screen, IComputerInput input, IComputerWindows windows, int ocrUpscale)
+    {
+        _capture = screen;
+        _input = input;
+        _windows = windows;
+        _changes = new ScreenChangeDetector(screen, windows);
+        _textFinder = new ScreenTextFinder(screen, windows, ocrUpscale);
+    }
+
+    /// <summary>Back to the desktop, releasing the VPS connection if there was one.</summary>
+    private void ReleaseVps()
+    {
+        var connection = _vpsConnection;
+        _vpsConnection = null;
+        UseMachine(_desktopScreen, _desktopInput, _desktopWindows, ScreenTextFinder.DefaultUpscale);
+        if (connection != null)
+        {
+            connection.Dispose();
+            AutomatonDebug.Log($"ComputerUseSession.ReleaseVps: released the VPS '{connection.Name}'; back on the desktop");
+        }
     }
 
     /// <summary>How long control survives with no tool call before it lapses.</summary>
@@ -288,12 +347,13 @@ public sealed class ComputerUseSession : IDisposable
     public ScreenRect DesktopBounds => _capture.GetVirtualDesktopBounds();
 
     /// <summary>
-    /// Takes control of the desktop. The caller is responsible for having obtained the
-    /// operator's permission first — this only records that it happened.
+    /// Takes control of the desktop, or with <paramref name="onVps"/> of the model's own VPS
+    /// (starting it if it is off). Nothing is asked of the operator: computer use takes control
+    /// as it needs (19 Oct 2026).
     /// </summary>
-    public IReadOnlyList<MonitorInfo> Begin(string reason)
+    public IReadOnlyList<MonitorInfo> Begin(string reason, bool onVps = false, CancellationToken cancellationToken = default)
     {
-        AutomatonDebug.Log($"ComputerUseSession.Begin: Entry - reason='{reason}'");
+        AutomatonDebug.Log($"ComputerUseSession.Begin: Entry - reason='{reason}', machine={(onVps ? "vps" : "desktop")}");
 
         if (string.IsNullOrWhiteSpace(reason))
         {
@@ -301,6 +361,19 @@ public sealed class ComputerUseSession : IDisposable
         }
 
         ObjectDisposedException.ThrowIf(_disposed, this);
+
+        // A new session starts on the machine it names, whatever the last one used.
+        ReleaseVps();
+        if (onVps)
+        {
+            if (_vps == null)
+            {
+                throw new InvalidOperationException("This computer has no VPS set up. Use machine=desktop.");
+            }
+
+            _vpsConnection = _vps.Connect(cancellationToken);
+            UseMachine(_vpsConnection.Screen, _vpsConnection.Input, NoComputerWindows.Instance, VpsOcrUpscale);
+        }
 
         lock (_gate)
         {
@@ -352,6 +425,7 @@ public sealed class ComputerUseSession : IDisposable
 
         StopWatchdog();
         ComputerUseViewFeed.PublishSessionEnded(EndedReason);
+        ReleaseVps();
 
         AutomatonDebug.Log($"ComputerUseSession.End: Exit - control released ({EndedReason})");
     }
@@ -948,6 +1022,10 @@ public sealed class ComputerUseSession : IDisposable
         }
 
         EnsureUsable();
+        if (IsOnVps)
+        {
+            throw new InvalidOperationException("cu_focus_window works only on the desktop: the VPS's windows are inside it, out of reach from here. Click the window, or press alt+tab with cu_key.");
+        }
 
         var wanted = title.Trim();
         var candidates = _windows.Capture().Windows.Where(w => !w.IsAutomaton).ToList();
@@ -1334,6 +1412,13 @@ public sealed class ComputerUseSession : IDisposable
             ScrollHorizontal = scrollHorizontal
         };
 
+        // The ghost cursor is drawn over Operator's own screen, so it shows the desktop session only.
+        // On the VPS the pointer moves inside the guest, where the Computer pane shows it.
+        if (IsOnVps)
+        {
+            return (args.PlanPath(), TimeSpan.Zero);
+        }
+
         ComputerUseViewFeed.PublishPointer(args);
 
         if (waitForArrival && travel > TimeSpan.Zero && ComputerUseViewFeed.HasPointerSubscribers)
@@ -1458,6 +1543,13 @@ public sealed class ComputerUseSession : IDisposable
     /// </summary>
     public (ScreenPoint Point, string Description)? ForegroundWindowCentre()
     {
+        if (IsOnVps)
+        {
+            // Its windows cannot be seen from here; the middle of its screen is the best guess.
+            var screen = DesktopBounds;
+            return (new ScreenPoint(screen.X + screen.Width / 2, screen.Y + screen.Height / 2), $"the middle of {MachineDescription}'s screen");
+        }
+
         var snapshot = _windows.Capture();
         var window = snapshot.Foreground;
 

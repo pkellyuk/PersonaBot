@@ -4754,7 +4754,8 @@ public sealed class RemoteSessionService
         }
     }
 
-    private static RemoteTreeSnapshot BuildCurrentTreeSnapshot()
+    /// <summary>This device's projects and chats, as tree_snapshot and Chat mode's director_chat_tree carry them.</summary>
+    public static RemoteTreeSnapshot BuildCurrentTreeSnapshot()
     {
         var db = ConfigDatabase.Instance;
         var projects = db.Query(@"

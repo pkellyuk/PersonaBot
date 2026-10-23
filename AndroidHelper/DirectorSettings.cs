@@ -29,6 +29,10 @@ public sealed class DirectorSettings : IDirectorClientSettings
     private const string KeyAutoSendPauseMs = "auto_send_pause_ms";
     private const string KeyWakeWordEnabled = "wake_word_enabled";
     private const string KeyWakePhrase = "wake_phrase";
+    private const string KeyChatMode = "chat_mode";
+    private const string KeyChatDeviceId = "chat_device_id";
+    private const string KeyChatStateId = "chat_state_id";
+    private const string KeyChatName = "chat_name";
 
     // The auto-send bounds are the shared ones. Named here as well because the settings
     // screen reads them, but defined once, in the class that enforces them.
@@ -116,6 +120,40 @@ public sealed class DirectorSettings : IDirectorClientSettings
     {
         get => _preferences.GetString(KeyTargetDeviceId, string.Empty) ?? string.Empty;
         set => Put(KeyTargetDeviceId, value ?? string.Empty);
+    }
+
+    /// <summary>Chat mode (XADVPS.md §2): talking straight to one chat rather than to the Director. Remembered.</summary>
+    public bool ChatMode
+    {
+        get => _preferences.GetBoolean(KeyChatMode, false);
+        set
+        {
+            var editor = _preferences.Edit();
+            editor?.PutBoolean(KeyChatMode, value);
+            Commit(editor);
+            AutomatonDebug.LogInfo($"DirectorSettings.ChatMode: set to {value}");
+        }
+    }
+
+    /// <summary>The device the chosen chat lives on.</summary>
+    public string ChatDeviceId
+    {
+        get => _preferences.GetString(KeyChatDeviceId, string.Empty) ?? string.Empty;
+        set => Put(KeyChatDeviceId, value ?? string.Empty);
+    }
+
+    /// <summary>The chosen chat's state id (its thread id in the device's tree).</summary>
+    public string ChatStateId
+    {
+        get => _preferences.GetString(KeyChatStateId, string.Empty) ?? string.Empty;
+        set => Put(KeyChatStateId, value ?? string.Empty);
+    }
+
+    /// <summary>The chosen chat's name, for the header before the chat has loaded.</summary>
+    public string ChatName
+    {
+        get => _preferences.GetString(KeyChatName, string.Empty) ?? string.Empty;
+        set => Put(KeyChatName, value ?? string.Empty);
     }
 
     /// <summary>

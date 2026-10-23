@@ -40,6 +40,9 @@ public partial class App : Application
     /// <summary>Remote Director hosts, kept alive for the process lifetime. See StartRemoteDirectorHosts.</summary>
     private static readonly List<Automaton.UI.Services.RemoteDirectorHost> _remoteDirectorHosts = new();
 
+    // Answers a Director client's "send me your chats" (XADVPS.md §2); held for the app's life.
+    private static Automaton.Core.Services.DirectorChatTreeHost? _chatTreeHost;
+
     /// <summary>Cached "can this machine serve a Director" probe, shared by both hosts.</summary>
     private static Automaton.UI.Services.DirectorServiceability? _serviceability;
     private static List<Avalonia.Styling.Style>? _activeFontStyles;
@@ -828,6 +831,12 @@ public partial class App : Application
                 liveVoiceConfig);
             slaveHost.LiveVoiceStarting += OnPhoneGoingLive;
             _remoteDirectorHosts.Add(slaveHost);
+
+            // Chat mode's "send me your chats" (XADVPS.md §2), on the same two transports.
+            var chatTrees = new Automaton.Core.Services.DirectorChatTreeHost();
+            chatTrees.AddTransport(masterTransport);
+            chatTrees.AddTransport(slaveTransport);
+            _chatTreeHost = chatTrees;
 
             // The VPS for a Director client (XADVPS.md) listens on the same two transports, and
             // answers whether or not the Director itself can serve.

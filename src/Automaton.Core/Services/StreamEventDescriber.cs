@@ -13,7 +13,7 @@ namespace Automaton.Core.Services;
 public static class StreamEventDescriber
 {
     /// <summary>Fallback text when the event says nothing useful.</summary>
-    public const string Working = "Working…";
+    public const string Working = StreamActivityText.Working;
 
     public static string Describe(RemoteConversationStreamEvent? streamEvent)
     {
@@ -22,26 +22,7 @@ public static class StreamEventDescriber
             return Working;
         }
 
-        var tool = string.IsNullOrWhiteSpace(streamEvent.ToolName) ? "tool" : streamEvent.ToolName;
-
-        return streamEvent.Kind switch
-        {
-            "tool_call_started" => $"Running {tool}…",
-            "tool_call_completed" => $"Finished {tool}",
-            "tool_call_failed" => $"{tool} failed",
-            "role_response" => string.IsNullOrWhiteSpace(streamEvent.RoleName)
-                ? "Role feedback received"
-                : $"{streamEvent.RoleName} responded",
-            "assistant_response_rejected" => "Response rejected",
-            "streaming_loop_aborted" => "Stopped a looping response",
-            "provider_retrying" => "Connection lost - retrying…",
-            "tool_progress" => string.IsNullOrWhiteSpace(streamEvent.ErrorMessage)
-                ? $"Running {tool}…"
-                : streamEvent.ErrorMessage.Trim(),
-            "turn_incomplete" => "Turn ended early",
-            "compaction_started" => "Compacting context…",
-            "compaction_completed" => "Context compacted",
-            _ => Working
-        };
+        // The wording lives in StreamActivityText, which the Director app links too.
+        return StreamActivityText.Describe(streamEvent.Kind, streamEvent.ToolName, streamEvent.RoleName, streamEvent.ErrorMessage);
     }
 }

@@ -77,6 +77,18 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
         _entries.Clear();
     }
 
+    /// <summary>Replaces the newest row - a reply still being written grows in place.</summary>
+    public void ReplaceLast(TranscriptEntry entry)
+    {
+        if (entry == null || _entries.Count == 0)
+        {
+            AutomatonDebug.LogError("TranscriptAdapter.ReplaceLast: nothing to replace");
+            return;
+        }
+
+        _entries[^1] = entry;
+    }
+
     public override View GetView(int position, View? convertView, ViewGroup? parent)
     {
         if (position < 0 || position >= _entries.Count)

@@ -131,6 +131,13 @@ public class ChatDirectorActivity : Activity
         RenderStatus(DirectorConnectionState.Idle, "Starting…");
         RenderAutoSendButton();
 
+        // Left in Chat mode last time: straight back to the chat.
+        if (DirectorApp.Settings(this).ChatMode)
+        {
+            AutomatonDebug.LogInfo("ChatDirectorActivity.OnCreate: Chat mode was on; opening the chat");
+            StartActivity(new Intent(this, typeof(ChatActivity)));
+        }
+
         AutomatonDebug.LogInfo("ChatDirectorActivity.OnCreate: Exit");
     }
 
@@ -379,6 +386,11 @@ public class ChatDirectorActivity : Activity
 
         row.AddView(titles);
 
+        // Chat mode (XADVPS.md §2): talk straight to one chat instead of the Director. Remembered.
+        var chatButton = NeonTheme.StylePill(this, new Button(this) { Text = "Chat" }, NeonTheme.Magenta, 12f);
+        chatButton.Click += (_, _) => SwitchToChat();
+        row.AddView(chatButton);
+
         // The VPS on the Director's host, live (XADVPS.md §3).
         var vpsButton = NeonTheme.StylePill(this, new Button(this) { Text = "VPS" }, NeonTheme.Cyan, 12f);
         vpsButton.Click += (_, _) => StartActivity(new Intent(this, typeof(ComputerActivity)));
@@ -389,6 +401,13 @@ public class ChatDirectorActivity : Activity
         row.AddView(settingsButton);
 
         return row;
+    }
+
+    private void SwitchToChat()
+    {
+        AutomatonDebug.LogInfo("ChatDirectorActivity.SwitchToChat");
+        DirectorApp.Settings(this).ChatMode = true;
+        StartActivity(new Intent(this, typeof(ChatActivity)));
     }
 
     private View BuildStatusStrip(int padding)

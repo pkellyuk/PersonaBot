@@ -23,6 +23,7 @@ public static class DirectorApp
     private static DirectorSlaveClient? _client;
     private static DirectorSession? _session;
     private static DirectorVpsClient? _vps;
+    private static DirectorChatClient? _chat;
     private static DirectorAudio? _audio;
     private static DirectorLiveController? _live;
     private static NetworkWatcher? _networkWatcher;
@@ -227,6 +228,10 @@ public static class DirectorApp
 
             AutomatonDebug.LogInfo("DirectorApp.Session: creating session");
             _session = new DirectorSession(client, settings, audio);
+
+            // Made with the connection, not when the chat screen first opens: a device's chats
+            // broadcast before then would otherwise be missed.
+            _chat ??= new DirectorChatClient(client);
             return _session;
         }
     }
@@ -257,6 +262,29 @@ public static class DirectorApp
             AutomatonDebug.LogInfo("DirectorApp.Vps: creating the VPS client");
             _vps = new DirectorVpsClient(client, () => VpsTarget(session), () => settings.DeviceName);
             return _vps;
+        }
+    }
+
+    /// <summary>Chat mode's side of the remote-chat protocol (XADVPS.md §2). Rebuilt with the connection.</summary>
+    public static DirectorChatClient Chat(Context context)
+    {
+        if (context == null)
+        {
+            AutomatonDebug.LogError("DirectorApp.Chat: context is null");
+            throw new ArgumentNullException(nameof(context));
+        }
+
+        var client = Client(context);
+        lock (Lock)
+        {
+            if (_chat != null)
+            {
+                return _chat;
+            }
+
+            AutomatonDebug.LogInfo("DirectorApp.Chat: creating the chat client");
+            _chat = new DirectorChatClient(client);
+            return _chat;
         }
     }
 
@@ -337,16 +365,20 @@ public static class DirectorApp
         DirectorSlaveClient? client;
         DirectorSession? session;
         DirectorVpsClient? vps;
+        DirectorChatClient? chat;
         lock (Lock)
         {
             client = _client;
             session = _session;
             vps = _vps;
+            chat = _chat;
             _client = null;
             _session = null;
             _vps = null;
+            _chat = null;
         }
 
+        chat?.Dispose();
         vps?.Dispose();
         session?.Dispose();
 

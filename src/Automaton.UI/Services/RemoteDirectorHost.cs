@@ -127,8 +127,10 @@ public sealed class RemoteDirectorHost : IDisposable
             return;
         }
 
-        // The VPS's messages share this transport but not this host: VpsRemoteViewer answers them.
-        if (envelope.Type.StartsWith(DirectorVpsMessageTypes.TypePrefix, StringComparison.Ordinal))
+        // The VPS's and Chat mode's messages share this transport but not this host:
+        // VpsRemoteViewer and DirectorChatTreeHost answer them.
+        if (envelope.Type.StartsWith(DirectorVpsMessageTypes.TypePrefix, StringComparison.Ordinal) ||
+            envelope.Type.StartsWith(DirectorChatMessageTypes.TypePrefix, StringComparison.Ordinal))
         {
             return;
         }

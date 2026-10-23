@@ -805,8 +805,9 @@ public partial class App : Application
             void OnPhoneGoingLive() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 serviceProvider.GetService<MainWindowViewModel>()?.OnRemoteLiveVoiceStarting());
 
+            var masterTransport = new MasterDirectorTransport(masterServer, identity);
             var masterHost = new Automaton.UI.Services.RemoteDirectorHost(
-                new MasterDirectorTransport(masterServer, identity),
+                masterTransport,
                 director,
                 voiceDirector,
                 renderer,
@@ -817,8 +818,9 @@ public partial class App : Application
 
             var slaveConnection = serviceProvider.GetRequiredService<SlaveConnectionService>();
             slaveConnection.DirectorServiceable = serviceable;
+            var slaveTransport = new SlaveDirectorTransport(slaveConnection, identity);
             var slaveHost = new Automaton.UI.Services.RemoteDirectorHost(
-                new SlaveDirectorTransport(slaveConnection, identity),
+                slaveTransport,
                 director,
                 voiceDirector,
                 renderer,
@@ -826,6 +828,19 @@ public partial class App : Application
                 liveVoiceConfig);
             slaveHost.LiveVoiceStarting += OnPhoneGoingLive;
             _remoteDirectorHosts.Add(slaveHost);
+
+            // The VPS for a Director client (XADVPS.md) listens on the same two transports, and
+            // answers whether or not the Director itself can serve.
+            if (OperatingSystem.IsWindows())
+            {
+                var vpsViewer = serviceProvider.GetService<Automaton.Core.Services.ComputerUse.VirtualBox.VpsRemoteViewer>();
+                if (vpsViewer != null)
+                {
+                    vpsViewer.AddTransport(masterTransport);
+                    vpsViewer.AddTransport(slaveTransport);
+                    AutomatonDebug.Log("App.StartRemoteDirectorHosts: the VPS is served to Director clients on both transports");
+                }
+            }
 
             _serviceability = serviceability;
             AutomatonDebug.Log($"App.StartRemoteDirectorHosts: Exiting - {_remoteDirectorHosts.Count} host(s) listening");

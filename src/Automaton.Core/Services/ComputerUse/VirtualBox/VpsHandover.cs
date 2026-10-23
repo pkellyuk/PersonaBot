@@ -68,18 +68,97 @@ public sealed class VpsHandover
         OnModelRefused();
     }
 
-    public void TakeControl(CancellationToken cancellationToken = default)
+    // Who has control while Operator has it: the desk (null id) or a Director client such as his phone
+    // (XADVPS.md §3.2). One at a time; taking it from the other side just moves it.
+    private string? _holderDeviceId;
+    private string _holderName = string.Empty;
+
+    /// <summary>Raised when Operator takes control, gives it back, or it moves between the desk and a phone.</summary>
+    public event EventHandler? HolderChanged;
+
+    /// <summary>The Director client in control, or null when it is the desk (or nobody).</summary>
+    public string? HolderDeviceId
     {
-        AutomatonDebug.Log($"[VBOX] VpsHandover.TakeControl: Entry - driving chat '{_drivingChat ?? "(none)"}'");
+        get
+        {
+            lock (_gate)
+            {
+                return _vps.OperatorHasControl ? _holderDeviceId : null;
+            }
+        }
+    }
+
+    /// <summary>The name of the client in control ("Pixel 9"); empty when it is the desk or nobody.</summary>
+    public string HolderName
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _vps.OperatorHasControl ? _holderName : string.Empty;
+            }
+        }
+    }
+
+    /// <summary>True while Operator has control at the desk itself.</summary>
+    public bool DeskHasControl => _vps.OperatorHasControl && HolderDeviceId == null;
+
+    /// <summary>
+    /// Operator takes control - at the desk (no device id) or from a Director client. When the other
+    /// side already has it, control just moves: the model stays locked out and is not told anything.
+    /// </summary>
+    public void TakeControl(CancellationToken cancellationToken = default, string? holderDeviceId = null, string? holderName = null)
+    {
+        AutomatonDebug.Log($"[VBOX] VpsHandover.TakeControl: Entry - by {(holderDeviceId == null ? "the desk" : $"'{holderName}' ({holderDeviceId})")}, driving chat '{_drivingChat ?? "(none)"}'");
+        string? previous;
+        bool moved;
+        lock (_gate)
+        {
+            previous = _vps.OperatorHasControl ? _holderDeviceId ?? "the desk" : null;
+            moved = _vps.OperatorHasControl && !string.Equals(_holderDeviceId, holderDeviceId, StringComparison.Ordinal);
+            _holderDeviceId = string.IsNullOrWhiteSpace(holderDeviceId) ? null : holderDeviceId;
+            _holderName = _holderDeviceId == null ? string.Empty : (holderName ?? string.Empty).Trim();
+        }
+
         _vps.TakeControlForOperator(cancellationToken);
+        if (moved)
+        {
+            AutomatonDebug.Log($"[VBOX] VpsHandover.TakeControl: control moved from {previous} to {(holderDeviceId == null ? "the desk" : $"'{holderName}'")}");
+        }
+
+        RaiseHolderChanged();
         AutomatonDebug.Log("[VBOX] VpsHandover.TakeControl: Exit");
     }
 
     public void GiveBack()
     {
-        AutomatonDebug.Log("[VBOX] VpsHandover.GiveBack: Entry");
+        AutomatonDebug.Log($"[VBOX] VpsHandover.GiveBack: Entry - holder {(HolderDeviceId == null ? "the desk" : $"'{HolderName}'")}");
         _vps.ReturnControlFromOperator("Operator gave it back");
+        ClearHolder();
         AutomatonDebug.Log("[VBOX] VpsHandover.GiveBack: Exit");
+    }
+
+    private void ClearHolder()
+    {
+        lock (_gate)
+        {
+            _holderDeviceId = null;
+            _holderName = string.Empty;
+        }
+
+        RaiseHolderChanged();
+    }
+
+    private void RaiseHolderChanged()
+    {
+        try
+        {
+            HolderChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[VBOX] VpsHandover.RaiseHolderChanged: a subscriber threw, ignoring: {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -107,6 +186,7 @@ public sealed class VpsHandover
             }
         }
 
+        ClearHolder();
         AutomatonDebug.Log("[VBOX] VpsHandover.ReleaseQuietly: Exit");
     }
 

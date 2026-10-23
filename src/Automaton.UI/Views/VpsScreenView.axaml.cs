@@ -49,7 +49,7 @@ public partial class VpsScreenView : UserControl
     private void OnVpsSurfacePointer(object? sender, PointerEventArgs e)
     {
         var vm = ViewModel;
-        if (vm == null || !vm.IsOperatorOnVps || sender is not Visual surface)
+        if (vm == null || !vm.IsDeskInControl || sender is not Visual surface)
         {
             return;
         }
@@ -73,7 +73,7 @@ public partial class VpsScreenView : UserControl
     private void OnVpsSurfaceWheel(object? sender, PointerWheelEventArgs e)
     {
         var vm = ViewModel;
-        if (vm == null || !vm.IsOperatorOnVps || sender is not Visual surface)
+        if (vm == null || !vm.IsDeskInControl || sender is not Visual surface)
         {
             return;
         }
@@ -87,7 +87,7 @@ public partial class VpsScreenView : UserControl
     private void OnVpsSurfaceKeyDown(object? sender, KeyEventArgs e)
     {
         var vm = ViewModel;
-        if (vm == null || !vm.IsOperatorOnVps)
+        if (vm == null || !vm.IsDeskInControl)
         {
             return;
         }
@@ -102,7 +102,7 @@ public partial class VpsScreenView : UserControl
     private void OnVpsSurfaceTextInput(object? sender, TextInputEventArgs e)
     {
         var vm = ViewModel;
-        if (vm == null || !vm.IsOperatorOnVps || string.IsNullOrEmpty(e.Text))
+        if (vm == null || !vm.IsDeskInControl || string.IsNullOrEmpty(e.Text))
         {
             return;
         }

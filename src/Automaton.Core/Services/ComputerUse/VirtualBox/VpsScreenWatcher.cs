@@ -52,6 +52,7 @@ public sealed class VpsScreenWatcher : IDisposable
         }
 
         _frameIntervalTicks = frameInterval.Ticks;
+        _defaultFrameInterval = frameInterval;
     }
 
     /// <summary>The machine's state changed: "running", "poweroff", "restoring" ..., or null when there is no VPS.</summary>
@@ -61,21 +62,56 @@ public sealed class VpsScreenWatcher : IDisposable
     public event EventHandler<VpsScreenFrame>? FrameCaptured;
 
     /// <summary>
-    /// Time between pictures. Shortened while Operator drives the VPS from the pane, so what he does
-    /// shows up promptly; the usual pace is plenty for watching the model.
+    /// Time between pictures: the shortest any viewer has asked for (<see cref="SetDemand"/>).
+    /// Short while someone drives the VPS, so what they do shows up promptly; the usual pace is
+    /// plenty for watching the model.
     /// </summary>
-    public TimeSpan FrameInterval
+    public TimeSpan FrameInterval => TimeSpan.FromTicks(Interlocked.Read(ref _frameIntervalTicks));
+
+    // Who wants pictures, and how often: the desktop's Computer pane, and each phone watching
+    // (XADVPS.md). One watcher serves them all - one capture, however many are looking.
+    private readonly Dictionary<string, TimeSpan> _demands = new(StringComparer.Ordinal);
+    private readonly TimeSpan _defaultFrameInterval;
+
+    /// <summary>
+    /// Says whether <paramref name="who"/> wants pictures, and how often; null when it no longer
+    /// does. Pictures are taken while anyone wants them, at the shortest interval asked for.
+    /// </summary>
+    public void SetDemand(string who, TimeSpan? interval)
     {
-        get => TimeSpan.FromTicks(Interlocked.Read(ref _frameIntervalTicks));
-        set
+        if (string.IsNullOrWhiteSpace(who))
         {
-            if (value <= TimeSpan.Zero)
+            throw new ArgumentException("Who wants the pictures is required.", nameof(who));
+        }
+
+        if (interval is { } wanted && wanted <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(interval), interval, "The frame interval must be positive.");
+        }
+
+        bool anyone;
+        TimeSpan shortest;
+        lock (_gate)
+        {
+            if (interval is { } value)
             {
-                throw new ArgumentOutOfRangeException(nameof(value), value, "The frame interval must be positive.");
+                _demands[who] = value;
+            }
+            else
+            {
+                _demands.Remove(who);
             }
 
-            Interlocked.Exchange(ref _frameIntervalTicks, value.Ticks);
-            AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.FrameInterval: {value.TotalMilliseconds:0} ms");
+            anyone = _demands.Count > 0;
+            shortest = anyone ? _demands.Values.Min() : _defaultFrameInterval;
+        }
+
+        var changed = (Volatile.Read(ref _framesWanted) == 1) != anyone || FrameInterval != shortest;
+        Volatile.Write(ref _framesWanted, anyone ? 1 : 0);
+        Interlocked.Exchange(ref _frameIntervalTicks, shortest.Ticks);
+        if (changed)
+        {
+            AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.SetDemand: '{who}' {(interval is { } i ? $"wants pictures every {i.TotalMilliseconds:0} ms" : "no longer wants pictures")}; now {(anyone ? $"capturing every {shortest.TotalMilliseconds:0} ms" : "not capturing")}");
             _poke.Set();
         }
     }
@@ -96,15 +132,7 @@ public sealed class VpsScreenWatcher : IDisposable
     /// Whether pictures are captured. State is always watched; screenshots only while something is
     /// showing them, since each costs a quarter of a second of the VM's display.
     /// </summary>
-    public bool FramesWanted
-    {
-        get => Volatile.Read(ref _framesWanted) == 1;
-        set
-        {
-            Volatile.Write(ref _framesWanted, value ? 1 : 0);
-            AutomatonDebug.Log($"[VBOX] VpsScreenWatcher.FramesWanted: {value}");
-        }
-    }
+    public bool FramesWanted => Volatile.Read(ref _framesWanted) == 1;
 
     public void Start()
     {

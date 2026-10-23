@@ -127,6 +127,12 @@ public sealed class RemoteDirectorHost : IDisposable
             return;
         }
 
+        // The VPS's messages share this transport but not this host: VpsRemoteViewer answers them.
+        if (envelope.Type.StartsWith(DirectorVpsMessageTypes.TypePrefix, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         AutomatonDebug.Log($"RemoteDirectorHost.OnDirectorMessageReceived: type={envelope.Type}, from={envelope.SourceDeviceId}");
 
         // The socket's receive loop must not wait on Whisper or a model call.

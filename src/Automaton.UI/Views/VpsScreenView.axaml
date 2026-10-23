@@ -22,14 +22,14 @@
             VerticalAlignment="Center"
             BorderThickness="2"
             Classes="vpsSurface"
-            Classes.operator="{Binding IsOperatorOnVps}">
+            Classes.operator="{Binding IsDeskInControl}">
         <Viewbox Stretch="Uniform">
             <Canvas x:Name="Surface"
                     Width="{Binding VpsScreenWidth}"
                     Height="{Binding VpsScreenHeight}"
                     Background="Transparent"
                     Focusable="True"
-                    Classes.operator="{Binding IsOperatorOnVps}">
+                    Classes.operator="{Binding IsDeskInControl}">
                 <Image Source="{Binding VpsScreen}"
                        Width="{Binding VpsScreenWidth}"
                        Height="{Binding VpsScreenHeight}"/>

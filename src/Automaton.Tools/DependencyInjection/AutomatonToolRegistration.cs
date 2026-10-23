@@ -266,5 +266,15 @@ public static class AutomatonToolRegistration
             sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(),
             sp.GetRequiredService<ComputerUseSession>(),
             () => sp.GetService<IRemoteConversationService>()));
+        // One picture source for every viewer - the desktop's Computer pane and each phone (XADVPS.md).
+        services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsScreenWatcher(
+            sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(),
+            TimeSpan.FromMilliseconds(1500)));
+        // The VPS for Director clients; the desktop hands it its Director transports at start-up.
+        services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsRemoteViewer(
+            sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(),
+            sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VpsHandover>(),
+            sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VpsScreenWatcher>(),
+            sp.GetRequiredService<ComputerUseSession>()));
     }
 }

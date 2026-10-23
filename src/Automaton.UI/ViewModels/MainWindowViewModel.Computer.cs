@@ -99,12 +99,30 @@ public partial class MainWindowViewModel
     [ObservableProperty]
     private bool _isOperatorOnVps;
 
-    public bool CanTakeVpsControl => IsVpsAvailable && !IsVpsBusy && !IsOperatorOnVps;
+    /// <summary>Operator has control at the desk itself (not from his phone).</summary>
+    [ObservableProperty]
+    private bool _isDeskInControl;
+
+    /// <summary>The phone in control, by name; empty when it is the desk or nobody.</summary>
+    [ObservableProperty]
+    private string _vpsControllerName = string.Empty;
+
+    public bool IsPhoneInControl => IsOperatorOnVps && !IsDeskInControl;
+
+    /// <summary>Also offered while a phone has control: the desk just takes it.</summary>
+    public bool CanTakeVpsControl => IsVpsAvailable && !IsVpsBusy && !IsDeskInControl;
 
     public bool CanGiveVpsBack => IsOperatorOnVps && !IsVpsBusy;
 
+    partial void OnIsDeskInControlChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanTakeVpsControl));
+        OnPropertyChanged(nameof(IsPhoneInControl));
+    }
+
     partial void OnIsOperatorOnVpsChanged(bool value)
     {
+        OnPropertyChanged(nameof(IsPhoneInControl));
         OnPropertyChanged(nameof(CanTakeVpsControl));
         OnPropertyChanged(nameof(CanGiveVpsBack));
     }
@@ -202,23 +220,22 @@ public partial class MainWindowViewModel
         _vps = vps;
         var handover = _serviceProvider?.GetService<VpsHandover>();
         _vpsHandover = handover;
-        vps.OperatorControlChanged += (_, _) => Dispatcher.UIThread.Post(() =>
+        vps.OperatorControlChanged += (_, _) => Dispatcher.UIThread.Post(() => OnVpsControlChanged(vps, handover));
+        if (handover != null)
         {
-            IsOperatorOnVps = vps.OperatorHasControl;
-            if (_vpsWatcher is VpsScreenWatcher watcher)
-            {
-                watcher.FrameInterval = IsOperatorOnVps ? VpsOperatorFrameInterval : VpsFrameInterval;
-            }
+            // Control can also move between the desk and a phone without the VPS's own flag changing.
+            handover.HolderChanged += (_, _) => Dispatcher.UIThread.Post(() => OnVpsControlChanged(vps, handover));
+        }
 
-            AutomatonDebug.Log($"[MainWindowViewModel] OperatorControlChanged: Operator {(IsOperatorOnVps ? "has" : "gave back")} the VPS");
-            StatusText = IsOperatorOnVps
-                ? "You have the VPS: click and type on its picture in the Computer pane. The model can look but not touch until you press Give back."
-                : "The VPS is the model's again.";
-        });
-        var watcher = new VpsScreenWatcher(vps, VpsFrameInterval);
+        // The one watcher every viewer shares (XADVPS.md): the phones' viewer may have started it already.
+        var watcher = _serviceProvider?.GetService<VpsScreenWatcher>() ?? new VpsScreenWatcher(vps, VpsFrameInterval);
         watcher.StateChanged += (_, state) => Dispatcher.UIThread.Post(() => OnVpsStateChanged(state));
         watcher.FrameCaptured += OnVpsFrameCaptured;
         _vpsWatcher = watcher;
+        if (watcher.State != null)
+        {
+            OnVpsStateChanged(watcher.State);
+        }
 
         ComputerUseViewFeed.SessionStarted += OnComputerUseSessionStartedForPane;
         ComputerUseViewFeed.SessionEnded += OnComputerUseSessionEndedForPane;
@@ -226,6 +243,24 @@ public partial class MainWindowViewModel
 
         watcher.Start();
         AutomatonDebug.Log($"[MainWindowViewModel] StartVpsWatcher: Exit - watching '{vps.Name}'");
+    }
+
+    /// <summary>Operator took or gave back control, or it moved between the desk and a phone.</summary>
+    [SupportedOSPlatform("windows")]
+    private void OnVpsControlChanged(VirtualBoxVps vps, VpsHandover? handover)
+    {
+        IsOperatorOnVps = vps.OperatorHasControl;
+        var phone = IsOperatorOnVps ? handover?.HolderDeviceId : null;
+        IsDeskInControl = IsOperatorOnVps && phone == null;
+        VpsControllerName = phone == null ? string.Empty : handover?.HolderName ?? "a phone";
+        UpdateVpsFramesWanted();
+
+        AutomatonDebug.Log($"[MainWindowViewModel] OnVpsControlChanged: {(!IsOperatorOnVps ? "the model has the VPS again" : IsDeskInControl ? "Operator has the VPS at the desk" : $"'{VpsControllerName}' has the VPS")}");
+        StatusText = !IsOperatorOnVps
+            ? "The VPS is the model's again."
+            : IsDeskInControl
+                ? "You have the VPS: click and type on its picture in the Computer pane. The model can look but not touch until you press Give back."
+                : $"{VpsControllerName} has the VPS. Take control to have it here, or Give back for the model.";
     }
 
     private void OnVpsStateChanged(string? state)
@@ -361,8 +396,9 @@ public partial class MainWindowViewModel
             return;
         }
 
-        watcher.FramesWanted = IsVpsPoppedOut || (IsComputerPaneOpen && IsComputerPaneExpanded);
-        if (!watcher.FramesWanted)
+        var wanted = IsVpsPoppedOut || (IsComputerPaneOpen && IsComputerPaneExpanded);
+        watcher.SetDemand("the Computer pane", wanted ? IsDeskInControl ? VpsOperatorFrameInterval : VpsFrameInterval : null);
+        if (!wanted)
         {
             var old = VpsScreen;
             VpsScreen = null;
@@ -590,7 +626,7 @@ public partial class MainWindowViewModel
     /// <summary>Pointer at a VPS pixel with these buttons held (1 left, 2 right, 4 middle).</summary>
     public void SendVpsOperatorPointer(double x, double y, int buttons)
     {
-        if (!OperatingSystem.IsWindows() || !IsOperatorOnVps || _vps is not VirtualBoxVps vps)
+        if (!OperatingSystem.IsWindows() || !IsDeskInControl || _vps is not VirtualBoxVps vps)
         {
             return;
         }
@@ -601,7 +637,7 @@ public partial class MainWindowViewModel
     /// <summary>The wheel at a VPS pixel; positive notches scroll up.</summary>
     public void SendVpsOperatorWheel(double x, double y, int buttons, int notchesUp)
     {
-        if (!OperatingSystem.IsWindows() || !IsOperatorOnVps || _vps is not VirtualBoxVps vps)
+        if (!OperatingSystem.IsWindows() || !IsDeskInControl || _vps is not VirtualBoxVps vps)
         {
             return;
         }
@@ -612,7 +648,7 @@ public partial class MainWindowViewModel
     /// <summary>Typed text: each character on the guest's UK layout. Characters it has no key for are skipped.</summary>
     public void SendVpsOperatorText(string text)
     {
-        if (!OperatingSystem.IsWindows() || !IsOperatorOnVps || _vps is not VirtualBoxVps vps || string.IsNullOrEmpty(text))
+        if (!OperatingSystem.IsWindows() || !IsDeskInControl || _vps is not VirtualBoxVps vps || string.IsNullOrEmpty(text))
         {
             return;
         }
@@ -630,7 +666,7 @@ public partial class MainWindowViewModel
     /// <summary>A key or combination such as "enter", "ctrl+c". True when it was sent, so the view marks the key handled.</summary>
     public bool SendVpsOperatorKeys(string combination)
     {
-        if (!OperatingSystem.IsWindows() || !IsOperatorOnVps || _vps is not VirtualBoxVps vps || string.IsNullOrWhiteSpace(combination))
+        if (!OperatingSystem.IsWindows() || !IsDeskInControl || _vps is not VirtualBoxVps vps || string.IsNullOrWhiteSpace(combination))
         {
             return false;
         }

@@ -24,7 +24,12 @@
                            FontSize="13"
                            Foreground="{StaticResource AccentPrimaryBrush}"/>
                 <TextBlock Text="· you have control - click and type on the screen"
-                           IsVisible="{Binding IsOperatorOnVps}"
+                           IsVisible="{Binding IsDeskInControl}"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource AccentPrimaryBrush}"/>
+                <TextBlock Text="{Binding VpsControllerName, StringFormat='· {0} has control - the model can only look'}"
+                           IsVisible="{Binding IsPhoneInControl}"
                            FontSize="13"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource AccentPrimaryBrush}"/>

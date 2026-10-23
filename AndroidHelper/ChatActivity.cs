@@ -169,8 +169,11 @@ public class ChatActivity : Activity
         PauseVoice();
         _pages?.Snapshot();
 
-        // A turn still running carries on at the desk; coming back reloads the chat.
+        // A turn still running carries on at the desk; coming back reloads the chat. Its end is no
+        // longer heard here, so Stop goes now - it waited for that end, and stayed lit forever.
+        AutomatonDebug.LogInfo($"ChatActivity.OnPause: leaving the screen{(_turnId != null ? $" with turn {_turnId} still running at the desk" : string.Empty)}");
         _turnId = null;
+        SetTurnRunning(false);
         base.OnPause();
     }
 
@@ -394,6 +397,9 @@ public class ChatActivity : Activity
             {
                 _loading = false;
                 _deskBusy = transcript.IsProcessing;
+
+                // Send or Stop as things stand: only a turn sent from this screen can be stopped here.
+                SetTurnRunning(_turnId != null);
                 Render(transcript);
                 SetStatus(transcript.IsProcessing ? (transcript.StatusText ?? "Working at the desk…") : string.Empty);
                 RenderBusy();

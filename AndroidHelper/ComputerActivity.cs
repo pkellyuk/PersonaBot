@@ -3,8 +3,11 @@ using System.Threading;
 using Android.App;
 using Android.Content.PM;
 using Android.Graphics;
+using System.Linq;
 using Android.OS;
+using Android.Text;
 using Android.Views;
+using Android.Views.InputMethods;
 using Android.Widget;
 using Automaton.Core.Director;
 using Automaton.Core.Models;
@@ -14,8 +17,10 @@ namespace AndroidHelper;
 
 /// <summary>
 /// The VPS - the model's own computer - live on the phone (XADVPS.md §3): its screen as the Director's
-/// host sends it, what it is doing and who has it, and Start / Stop / Reset. Pictures are asked for
-/// only while this screen is showing; leaving it, or the phone locking, stops them.
+/// host sends it, what it is doing and who has it, Start / Stop / Reset, and Take control / Give back.
+/// With control, the screen is a touchpad (VpsTouchpadView) and a keyboard button brings up
+/// Android's keyboard plus a strip of the keys it lacks. Pictures are asked for only while this
+/// screen is showing; leaving it, or the phone locking, stops them.
 /// </summary>
 [Activity(
     Label = "VPS",
@@ -30,14 +35,21 @@ public class ComputerActivity : Activity
     private static readonly TimeSpan ResetConfirmWindow = TimeSpan.FromSeconds(5);
 
     private DirectorVpsClient? _vps;
-    private ImageView? _screen;
+    private VpsTouchpadView? _screen;
+    private Button? _takeButton;
+    private Button? _giveBackButton;
+    private Button? _keyboardButton;
+    private LinearLayout? _keyStrip;
+    private EditText? _keySink;
+    private readonly System.Collections.Generic.Dictionary<string, Button> _latches = new();
+    private readonly System.Collections.Generic.HashSet<string> _latched = new();
+    private bool _youHaveControl;
     private TextView? _placeholder;
     private TextView? _status;
     private TextView? _footer;
     private Button? _startButton;
     private Button? _stopButton;
     private Button? _resetButton;
-    private Bitmap? _shown;
     private int _decoding;
     private long _frames;
     private long _bytes;
@@ -90,9 +102,7 @@ public class ComputerActivity : Activity
 
     protected override void OnDestroy()
     {
-        _screen?.SetImageBitmap(null);
-        _shown?.Recycle();
-        _shown = null;
+        _screen?.ClearPicture();
         base.OnDestroy();
     }
 
@@ -124,6 +134,16 @@ public class ComputerActivity : Activity
         titles.AddView(_status);
         header.AddView(titles);
 
+        _takeButton = NeonTheme.StylePill(this, new Button(this) { Text = "Take control" }, NeonTheme.Cyan, 12f);
+        _takeButton.Click += (_, _) => Control(DirectorVpsActions.Take);
+        _takeButton.Visibility = ViewStates.Gone;
+        header.AddView(_takeButton);
+
+        _giveBackButton = NeonTheme.StylePill(this, new Button(this) { Text = "Give back" }, NeonTheme.Violet, 12f);
+        _giveBackButton.Click += (_, _) => Control(DirectorVpsActions.GiveBack);
+        _giveBackButton.Visibility = ViewStates.Gone;
+        header.AddView(_giveBackButton);
+
         _startButton = NeonTheme.StylePill(this, new Button(this) { Text = "Start" }, NeonTheme.Lime, 12f);
         _startButton.Click += (_, _) => Control(DirectorVpsActions.Start);
         _startButton.Visibility = ViewStates.Gone;
@@ -144,19 +164,35 @@ public class ComputerActivity : Activity
             LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f)
         };
         frame.SetPadding(0, padding / 2, 0, padding / 2);
-        _screen = new ImageView(this)
+        _screen = new VpsTouchpadView(this)
         {
             LayoutParameters = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent)
         };
-        _screen.SetScaleType(ImageView.ScaleType.FitCenter);
-        _screen.SetBackgroundColor(Color.Black);
+        _screen.PointerSent += (x, y, buttons) => SendInput(new DirectorVpsInputBody { Kind = DirectorVpsInputKinds.Pointer, X = x, Y = y, Buttons = buttons });
+        _screen.WheelSent += (x, y, notches) => SendInput(new DirectorVpsInputBody { Kind = DirectorVpsInputKinds.Wheel, X = x, Y = y, Notches = notches });
         frame.AddView(_screen);
+
+        // Catches Android's keyboard while it is up; never seen. Holds one zero-width character so
+        // a Backspace on an "empty" box still shows up as a change on keyboards that send no key events.
+        _keySink = new EditText(this)
+        {
+            LayoutParameters = new FrameLayout.LayoutParams(1, 1),
+            Alpha = 0f,
+            ImeOptions = (ImeAction)((int)ImeAction.None | (int)ImeFlags.NoExtractUi),
+            InputType = InputTypes.ClassText | InputTypes.TextFlagNoSuggestions | InputTypes.TextVariationVisiblePassword
+        };
+        _keySink.Text = KeySinkSentinel;
+        _keySink.AfterTextChanged += OnKeySinkChanged;
+        _keySink.KeyPress += OnKeySinkKey;
+        frame.AddView(_keySink);
 
         _placeholder = NeonTheme.Label(this, "Waiting for the VPS's screen…");
         _placeholder.Gravity = GravityFlags.Center;
         _placeholder.LayoutParameters = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
         frame.AddView(_placeholder);
         root.AddView(frame);
+
+        root.AddView(BuildKeyStrip(padding));
 
         _footer = NeonTheme.Label(this, string.Empty);
         _footer.TextSize = 11f;
@@ -201,6 +237,25 @@ public class ComputerActivity : Activity
 
         _status.Text = text;
         var idle = state.Available && state.Busy.Length == 0;
+        _youHaveControl = state.YouHaveControl && state.Running;
+        if (_screen != null)
+        {
+            _screen.InControl = _youHaveControl;
+        }
+
+        if (_takeButton != null && _giveBackButton != null && _keyStrip != null)
+        {
+            _takeButton.Visibility = state.Running && !state.YouHaveControl ? ViewStates.Visible : ViewStates.Gone;
+            _takeButton.Enabled = idle;
+            _giveBackButton.Visibility = state.YouHaveControl ? ViewStates.Visible : ViewStates.Gone;
+            _giveBackButton.Enabled = idle;
+            _keyStrip.Visibility = _youHaveControl ? ViewStates.Visible : ViewStates.Gone;
+            if (!_youHaveControl)
+            {
+                HideKeyboard();
+                ClearLatches();
+            }
+        }
         _startButton.Visibility = state.Available && !state.Running ? ViewStates.Visible : ViewStates.Gone;
         _startButton.Enabled = idle;
         _stopButton.Visibility = state.Running ? ViewStates.Visible : ViewStates.Gone;
@@ -267,10 +322,7 @@ public class ComputerActivity : Activity
                     return;
                 }
 
-                var old = _shown;
-                _screen.SetImageBitmap(bitmap);
-                _shown = bitmap;
-                old?.Recycle();
+                _screen.SetPicture(bitmap, frame.ScreenWidth, frame.ScreenHeight);
                 if (_placeholder != null)
                 {
                     _placeholder.Visibility = ViewStates.Gone;
@@ -317,6 +369,189 @@ public class ComputerActivity : Activity
         }
 
         Control(DirectorVpsActions.Reset);
+    }
+
+    // ---- Keyboard ----
+
+    /// <summary>A zero-width space left in the hidden box, so deleting it reads as Backspace.</summary>
+    private const string KeySinkSentinel = "\u200B";
+
+    private View BuildKeyStrip(int padding)
+    {
+        var scroll = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
+        _keyStrip = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _keyStrip.SetPadding(0, padding / 4, 0, padding / 4);
+
+        _keyboardButton = KeyButton("Keyboard", NeonTheme.Cyan, ToggleKeyboard);
+        foreach (var latch in new[] { "ctrl", "alt", "win" })
+        {
+            var name = latch;
+            _latches[name] = KeyButton(LatchLabel(name), NeonTheme.Violet, () => ToggleLatch(name));
+        }
+
+        foreach (var (label, keys) in new[]
+                 {
+                     ("Esc", "esc"), ("Tab", "tab"), ("←", "left"), ("↑", "up"), ("↓", "down"), ("→", "right"),
+                     ("Enter", "enter"), ("Bksp", "backspace"), ("Del", "delete"), ("Home", "home"), ("End", "end")
+                 })
+        {
+            var combination = keys;
+            KeyButton(label, NeonTheme.Dim, () => SendKeys(combination));
+        }
+
+        scroll.AddView(_keyStrip);
+        _keyStrip.Visibility = ViewStates.Gone;
+        return scroll;
+    }
+
+    private static string LatchLabel(string name) => name == "win" ? "Win" : char.ToUpperInvariant(name[0]) + name[1..];
+
+    private Button KeyButton(string label, Color accent, Action onClick)
+    {
+        var button = NeonTheme.StylePill(this, new Button(this) { Text = label }, accent, 12f);
+        button.SetMinWidth(0);
+        button.SetMinimumWidth(NeonTheme.Dip(this, 44));
+        button.Click += (_, _) => onClick();
+        _keyStrip!.AddView(button);
+        return button;
+    }
+
+    private void ToggleKeyboard()
+    {
+        if (_keySink == null)
+        {
+            return;
+        }
+
+        var keyboard = (InputMethodManager?)GetSystemService(InputMethodService);
+        if (_keyboardShown)
+        {
+            AutomatonDebug.LogInfo("ComputerActivity.ToggleKeyboard: hiding");
+            HideKeyboard();
+            return;
+        }
+
+        AutomatonDebug.LogInfo("ComputerActivity.ToggleKeyboard: showing");
+        _keySink.RequestFocus();
+        _keyboardShown = keyboard?.ShowSoftInput(_keySink, ShowFlags.Implicit) ?? false;
+    }
+
+    private bool _keyboardShown;
+
+    private void HideKeyboard()
+    {
+        if (_keySink?.WindowToken == null)
+        {
+            return;
+        }
+
+        var keyboard = (InputMethodManager?)GetSystemService(InputMethodService);
+        keyboard?.HideSoftInputFromWindow(_keySink.WindowToken, HideSoftInputFlags.None);
+        _keyboardShown = false;
+    }
+
+    /// <summary>Ctrl, Alt and Win stay down for the next key - from the strip or the keyboard - then let go.</summary>
+    private void ToggleLatch(string name)
+    {
+        if (!_latched.Remove(name))
+        {
+            _latched.Add(name);
+        }
+
+        if (_latches.TryGetValue(name, out var button))
+        {
+            button.Text = (_latched.Contains(name) ? "● " : string.Empty) + LatchLabel(name);
+        }
+    }
+
+    private void ClearLatches()
+    {
+        foreach (var name in _latched.ToList())
+        {
+            ToggleLatch(name);
+        }
+    }
+
+    /// <summary>A key or combination, with any latched modifiers in front.</summary>
+    private void SendKeys(string keys)
+    {
+        var combination = _latched.Count == 0 ? keys : string.Join("+", new[] { "ctrl", "alt", "win" }.Where(_latched.Contains)) + "+" + keys;
+        ClearLatches();
+        SendInput(new DirectorVpsInputBody { Kind = DirectorVpsInputKinds.Keys, Keys = combination });
+    }
+
+    private bool _resettingSink;
+
+    private void OnKeySinkChanged(object? sender, AfterTextChangedEventArgs e)
+    {
+        if (_resettingSink || _keySink == null)
+        {
+            return;
+        }
+
+        var text = _keySink.Text ?? string.Empty;
+        if (!text.Contains(KeySinkSentinel))
+        {
+            // The sentinel was deleted: a Backspace from a keyboard that sends no key event.
+            SendKeys("backspace");
+        }
+
+        foreach (var character in text.Replace(KeySinkSentinel, string.Empty))
+        {
+            if (character == '\n')
+            {
+                SendKeys("enter");
+            }
+            else if (_latched.Count > 0)
+            {
+                SendKeys(char.ToLowerInvariant(character).ToString());
+            }
+            else if (!char.IsControl(character))
+            {
+                SendInput(new DirectorVpsInputBody { Kind = DirectorVpsInputKinds.Text, Text = character.ToString() });
+            }
+        }
+
+        _resettingSink = true;
+        _keySink.Text = KeySinkSentinel;
+        _keySink.SetSelection(KeySinkSentinel.Length);
+        _resettingSink = false;
+    }
+
+    /// <summary>Keyboards that do send key events: Backspace, Enter, Delete, Tab and Escape as keys.</summary>
+    private void OnKeySinkKey(object? sender, View.KeyEventArgs e)
+    {
+        e.Handled = false;
+        if (e.Event?.Action != KeyEventActions.Down)
+        {
+            return;
+        }
+
+        var keys = e.KeyCode switch
+        {
+            Keycode.Del => "backspace",
+            Keycode.ForwardDel => "delete",
+            Keycode.Enter => "enter",
+            Keycode.Tab => "tab",
+            Keycode.Escape => "esc",
+            _ => null
+        };
+
+        if (keys != null)
+        {
+            SendKeys(keys);
+            e.Handled = true;
+        }
+    }
+
+    private void SendInput(DirectorVpsInputBody input)
+    {
+        if (_vps == null || !_youHaveControl)
+        {
+            return;
+        }
+
+        _ = _vps.SendInputAsync(input);
     }
 
     private void Control(string action)

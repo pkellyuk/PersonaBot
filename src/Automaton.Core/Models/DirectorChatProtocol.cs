@@ -24,6 +24,74 @@ public static class DirectorChatMessageTypes
 
     /// <summary>Device to client: my chats (a <see cref="ChatTreeSnapshotBody"/>).</summary>
     public const string Tree = "director_chat_tree";
+
+    /// <summary>
+    /// Client to a device: make me a new chat (a <see cref="DirectorChatNewBody"/>), in the
+    /// "Phone - &lt;name&gt;" project, made the first time (XADVPS.md §2.2). project_add and
+    /// thread_add are not relayed by RELAY, and neither says what it made.
+    /// </summary>
+    public const string NewChat = "director_chat_new";
+
+    /// <summary>Device to client, in reply to <see cref="NewChat"/>: the chat it made (a <see cref="DirectorChatCreatedBody"/>).</summary>
+    public const string Created = "director_chat_created";
+}
+
+/// <summary>A new chat asked for from a Director client.</summary>
+public sealed class DirectorChatNewBody
+{
+    /// <summary>The client's own name ("Galaxy S24"); its project is "Phone - " and this.</summary>
+    [JsonPropertyName("clientName")]
+    public string ClientName { get; set; } = string.Empty;
+
+    /// <summary>The message the chat starts with; the chat is named from it, as the desk names a new chat.</summary>
+    [JsonPropertyName("firstMessage")]
+    public string FirstMessage { get; set; } = string.Empty;
+}
+
+/// <summary>The chat a device made for a client, or why it could not.</summary>
+public sealed class DirectorChatCreatedBody
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("projectName")]
+    public string ProjectName { get; set; } = string.Empty;
+
+    /// <summary>The thread's id: what the tree lists, and what conversation_get / _send take as the chat.</summary>
+    [JsonPropertyName("threadId")]
+    public string ThreadId { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+}
+
+/// <summary>Names shared by the client and the device for a client's own chats.</summary>
+public static class DirectorChatNaming
+{
+    /// <summary>As the desk cuts a first message into a chat name (MainWindowViewModel.Session).</summary>
+    public const int MaxThreadNameLength = 48;
+
+    /// <summary>The project a client's chats go in: "Phone - Galaxy S24".</summary>
+    public static string ProjectName(string? clientName) =>
+        $"Phone - {(string.IsNullOrWhiteSpace(clientName) ? "Director" : clientName.Trim())}";
+
+    /// <summary>A chat named from the message it starts with, as the desk names one.</summary>
+    public static string ThreadName(string? firstMessage)
+    {
+        var text = string.Join(' ', (firstMessage ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (text.Length == 0)
+        {
+            return "New Chat";
+        }
+
+        return text.Length > MaxThreadNameLength ? text[..MaxThreadNameLength] + "..." : text;
+    }
 }
 
 /// <summary>The remote-chat message types Chat mode uses (defined in ConnectionTransport.cs).</summary>

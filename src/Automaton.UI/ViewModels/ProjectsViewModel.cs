@@ -652,6 +652,72 @@ public partial class ProjectsViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// Makes a chat for another device (a phone's New chat, XADVPS.md §2.2): in the project whose folder
+    /// is <paramref name="folderPath"/>, creating the folder and the project the first time, under
+    /// <paramref name="threadName"/>. Goes through this tree rather than straight to the database,
+    /// because the next save deletes every row the tree does not hold. The desk's selection is left
+    /// where it is: someone may be working there.
+    /// </summary>
+    /// <returns>The new chat's project and thread.</returns>
+    public async Task<(Project Project, ChatThread Thread)> CreateChatInFolderAsync(string folderPath, string threadName)
+    {
+        AutomatonDebug.Log($"[ProjectsViewModel] CreateChatInFolderAsync: Entry - folder='{folderPath}', name='{threadName}'");
+
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            throw new ArgumentException("A folder is required.", nameof(folderPath));
+        }
+
+        if (string.IsNullOrWhiteSpace(threadName))
+        {
+            throw new ArgumentException("A name is required.", nameof(threadName));
+        }
+
+        // Loaded first, so the project is found rather than made twice.
+        await InitializeAsync();
+        Directory.CreateDirectory(folderPath);
+
+        var result = await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var key = NormalizePathKey(folderPath);
+            var project = Projects.FirstOrDefault(candidate =>
+                string.Equals(NormalizePathKey(candidate.FolderPath), key, StringComparison.OrdinalIgnoreCase));
+
+            ChatThread thread;
+            if (project == null)
+            {
+                // A new project comes with a first chat of its own; that one becomes this chat.
+                var projectId = Guid.NewGuid().ToString();
+                var threadId = Guid.NewGuid().ToString();
+                project = Project.FromFolder(folderPath, CreateThreadStateFilePath(projectId, threadId));
+                project.Id = projectId;
+                thread = project.Threads[0];
+                thread.Id = threadId;
+                Projects.Add(project);
+                UpdateHasProjects();
+                RefreshDisplayedProjects();
+                AutomatonDebug.Log($"[ProjectsViewModel] CreateChatInFolderAsync: made project '{project.Name}' ({projectId})");
+            }
+            else
+            {
+                var threadId = Guid.NewGuid().ToString();
+                thread = ChatThread.CreateNew(CreateThreadStateFilePath(project.Id, threadId));
+                thread.Id = threadId;
+                project.Threads.Add(thread);
+                AutomatonDebug.Log($"[ProjectsViewModel] CreateChatInFolderAsync: project '{project.Name}' ({project.Id}) already here");
+            }
+
+            thread.Name = threadName;
+            project.LastModifiedAt = DateTime.UtcNow;
+            return (project, thread);
+        });
+
+        await SaveProjectsAsync();
+        AutomatonDebug.Log($"[ProjectsViewModel] CreateChatInFolderAsync: Exit - '{result.thread.Name}' ({result.thread.Id}) in '{result.project.Name}'");
+        return (result.project, result.thread);
+    }
+
+    /// <summary>
     /// Select a thread and notify listeners
     /// </summary>
     [RelayCommand]

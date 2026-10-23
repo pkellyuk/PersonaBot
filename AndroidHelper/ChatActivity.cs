@@ -75,6 +75,24 @@ public class ChatActivity : Activity
         _chat.TurnFinished += OnTurnFinished;
         _chat.DevicesChanged += OnDevicesChanged;
 
+        if (_settings != null && IsNewChat)
+        {
+            // New chat (XADVPS.md §2.2): a device but no chat yet; the first message makes it.
+            RenderHeader();
+            var newKey = $"{_settings.ChatDeviceId}/";
+            if (newKey != _loadedKey)
+            {
+                _loadedKey = newKey;
+                _loadWaiting = false;
+                _transcript?.Clear();
+                _transcript?.NotifyDataSetChanged();
+            }
+
+            SetStatus("A new chat: its first message makes it, in this phone's own project.");
+            AutomatonDebug.LogInfo($"ChatActivity.OnResume: Exit - a new chat on {_settings.ChatDeviceId}");
+            return;
+        }
+
         if (_settings == null || string.IsNullOrWhiteSpace(_settings.ChatStateId) || string.IsNullOrWhiteSpace(_settings.ChatDeviceId))
         {
             RenderHeader();
@@ -226,6 +244,12 @@ public class ChatActivity : Activity
 
     // ---- Chat ----
 
+    /// <summary>A device chosen but no chat yet: New chat, made by its first message.</summary>
+    private bool IsNewChat =>
+        _settings != null &&
+        !string.IsNullOrWhiteSpace(_settings.ChatDeviceId) &&
+        string.IsNullOrWhiteSpace(_settings.ChatStateId);
+
     private void RenderHeader()
     {
         if (_settings == null || _title == null || _subtitle == null)
@@ -235,8 +259,12 @@ public class ChatActivity : Activity
 
         var device = _chat?.Devices.FirstOrDefault(d => d.DeviceId == _settings.ChatDeviceId);
         _deviceName = device?.DeviceName ?? (_settings.ChatDeviceId.Length > 0 ? "…" : string.Empty);
-        _title.Text = string.IsNullOrWhiteSpace(_settings.ChatName) ? "Choose a chat" : _settings.ChatName;
-        _subtitle.Text = string.IsNullOrWhiteSpace(_settings.ChatStateId) ? "tap to choose a chat" : $"on {_deviceName} · tap for chats";
+        _title.Text = IsNewChat ? "New chat"
+            : string.IsNullOrWhiteSpace(_settings.ChatName) ? "Choose a chat"
+            : _settings.ChatName;
+        _subtitle.Text = IsNewChat ? $"on {_deviceName} · tap for chats"
+            : string.IsNullOrWhiteSpace(_settings.ChatStateId) ? "tap to choose a chat"
+            : $"on {_deviceName} · tap for chats";
     }
 
     private void OnDevicesChanged() => RunOnUiThread(() =>
@@ -379,7 +407,7 @@ public class ChatActivity : Activity
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(_settings.ChatStateId))
+        if (string.IsNullOrWhiteSpace(_settings.ChatDeviceId))
         {
             StartActivity(new Intent(this, typeof(ChatsActivity)));
             return;
@@ -396,6 +424,17 @@ public class ChatActivity : Activity
 
         try
         {
+            if (IsNewChat)
+            {
+                SetStatus("Making the chat…");
+                var created = await _chat.CreateChatAsync(_settings.ChatDeviceId, _settings.DeviceName, text);
+                _settings.ChatStateId = created.ThreadId;
+                _settings.ChatName = created.Name;
+                _loadedKey = $"{_settings.ChatDeviceId}/{created.ThreadId}";
+                AutomatonDebug.LogInfo($"ChatActivity.SendAsync: made '{created.Name}' ({created.ThreadId}) in '{created.ProjectName}'");
+                RunOnUiThread(RenderHeader);
+            }
+
             _turnId = await _chat.SendAsync(_settings.ChatDeviceId, _settings.ChatStateId, _settings.ChatName, text, verbosity);
             AutomatonDebug.LogInfo($"ChatActivity.SendAsync: turn {_turnId} started");
             RunOnUiThread(() => SetStatus("Thinking…"));

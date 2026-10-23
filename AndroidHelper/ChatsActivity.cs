@@ -102,9 +102,14 @@ public class ChatsActivity : Activity
 
         foreach (var device in devices)
         {
+            var headingRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            headingRow.SetGravity(GravityFlags.CenterVertical);
+            headingRow.SetPadding(0, padding, 0, padding / 3);
             var heading = NeonTheme.Heading(this, device.DeviceName, NeonTheme.Cyan, 16f);
-            heading.SetPadding(0, padding, 0, padding / 3);
-            _list.AddView(heading);
+            heading.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+            headingRow.AddView(heading);
+            headingRow.AddView(NewChatButton(device, settings));
+            _list.AddView(headingRow);
 
             // Projects in the order their newest chat was used; chats newest first within each.
             var byProject = device.Tree.Threads
@@ -130,6 +135,24 @@ public class ChatsActivity : Activity
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// New chat on this device (XADVPS.md §2.2): back to Chat mode with the device chosen and no
+    /// chat yet; the first message makes the chat, in this phone's "Phone - &lt;name&gt;" project.
+    /// </summary>
+    private View NewChatButton(DirectorChatDevice device, DirectorSettings settings)
+    {
+        var button = NeonTheme.StylePill(this, new Button(this) { Text = "+ New chat" }, NeonTheme.Magenta, 12f);
+        button.Click += (_, _) =>
+        {
+            AutomatonDebug.LogInfo($"ChatsActivity: new chat on '{device.DeviceName}' ({device.DeviceId})");
+            settings.ChatDeviceId = device.DeviceId;
+            settings.ChatStateId = string.Empty;
+            settings.ChatName = string.Empty;
+            Finish();
+        };
+        return button;
     }
 
     private View ThreadRow(DirectorChatDevice device, ChatTreeThread thread, DirectorSettings settings, int padding)

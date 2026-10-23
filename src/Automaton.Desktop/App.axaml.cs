@@ -834,6 +834,22 @@ public partial class App : Application
 
             // Chat mode's "send me your chats" (XADVPS.md §2), on the same two transports.
             var chatTrees = new Automaton.Core.Services.DirectorChatTreeHost();
+            // A phone's New chat (§2.2) is made through the desk's own project tree, which the
+            // sidebar shows and whose next save would delete a chat it did not hold.
+            chatTrees.CreateChatInFolder = async (folder, name) =>
+            {
+                var projects = serviceProvider.GetService<MainWindowViewModel>()?.ProjectsViewModel
+                    ?? throw new InvalidOperationException("The desk's project tree is not ready yet.");
+                var (project, thread) = await projects.CreateChatInFolderAsync(folder, name);
+                return new Automaton.Core.Models.DirectorChatCreatedBody
+                {
+                    Ok = true,
+                    ProjectId = project.Id,
+                    ProjectName = project.Name,
+                    ThreadId = thread.Id,
+                    Name = thread.Name
+                };
+            };
             chatTrees.AddTransport(masterTransport);
             chatTrees.AddTransport(slaveTransport);
             _chatTreeHost = chatTrees;

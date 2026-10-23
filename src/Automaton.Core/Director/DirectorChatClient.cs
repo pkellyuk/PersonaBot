@@ -55,6 +55,11 @@ public sealed class DirectorChatClient : IDisposable
     private readonly Dictionary<string, DirectorChatDevice> _devices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource<ChatTranscript>> _loads = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Turn> _turns = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<DirectorChatCreatedBody>> _creates = new(StringComparer.Ordinal);
+
+    // A director_chat_created that overtook its waiter (the send returns its id only once it is
+    // sent), kept until the waiter registers.
+    private readonly Dictionary<string, DirectorChatCreatedBody> _earlyCreated = new(StringComparer.Ordinal);
 
     public DirectorChatClient(IDirectorTransport client)
     {
@@ -127,6 +132,62 @@ public sealed class DirectorChatClient : IDisposable
             lock (_gate)
             {
                 _loads.Remove(requestId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Makes a new chat on a device (director_chat_new, XADVPS.md §2.2): in this client's
+    /// "Phone - &lt;name&gt;" project, made the first time, named from the first message. Returns
+    /// what was made. Throws on failure or after 30 s without an answer.
+    /// </summary>
+    public async Task<DirectorChatCreatedBody> CreateChatAsync(string deviceId, string clientName, string firstMessage, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.LogInfo($"DirectorChatClient.CreateChatAsync: Entry - device={deviceId}, client='{clientName}', {firstMessage?.Length ?? 0} chars");
+        RequireTarget(deviceId);
+        if (string.IsNullOrWhiteSpace(firstMessage))
+        {
+            throw new ArgumentException("A new chat starts with a message.", nameof(firstMessage));
+        }
+
+        var body = new DirectorChatNewBody { ClientName = clientName ?? string.Empty, FirstMessage = firstMessage };
+        var completion = new TaskCompletionSource<DirectorChatCreatedBody>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requestId = await _client.SendAsync(DirectorChatMessageTypes.NewChat, body, deviceId, cancellationToken: cancellationToken)
+                        ?? throw new InvalidOperationException("Not connected.");
+        lock (_gate)
+        {
+            if (_earlyCreated.Remove(requestId, out var early))
+            {
+                completion.TrySetResult(early);
+            }
+            else
+            {
+                _creates[requestId] = completion;
+            }
+        }
+
+        try
+        {
+            var finished = await Task.WhenAny(completion.Task, Task.Delay(LoadTimeout, cancellationToken));
+            if (finished != completion.Task)
+            {
+                throw new TimeoutException($"No answer from the device within {LoadTimeout.TotalSeconds:0} s.");
+            }
+
+            var created = await completion.Task;
+            if (!created.Ok || string.IsNullOrWhiteSpace(created.ThreadId))
+            {
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(created.Error) ? "The device did not make the chat." : created.Error);
+            }
+
+            AutomatonDebug.LogInfo($"DirectorChatClient.CreateChatAsync: Exit - '{created.Name}' ({created.ThreadId}) in '{created.ProjectName}'");
+            return created;
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _creates.Remove(requestId);
             }
         }
     }
@@ -298,6 +359,10 @@ public sealed class DirectorChatClient : IDisposable
             {
                 HandleSessionEvent(envelope);
             }
+            else if (envelope.Type == DirectorChatMessageTypes.Created)
+            {
+                HandleCreated(envelope);
+            }
         }
         catch (Exception ex)
         {
@@ -335,6 +400,35 @@ public sealed class DirectorChatClient : IDisposable
 
         AutomatonDebug.LogInfo($"DirectorChatClient.HandleTree: '{device.DeviceName}' has {body.Snapshot.Projects.Count} project(s), {body.Snapshot.Threads.Count} chat(s)");
         DevicesChanged?.Invoke();
+    }
+
+    private void HandleCreated(ConnectionEnvelope envelope)
+    {
+        var replyTo = envelope.ReplyTo;
+        var body = ConnectionMessageSerializer.DeserializeBody<DirectorChatCreatedBody>(envelope);
+        if (string.IsNullOrWhiteSpace(replyTo) || body == null)
+        {
+            AutomatonDebug.LogWarning($"DirectorChatClient.HandleCreated: an unreadable answer from {envelope.SourceDeviceId} (replyTo='{replyTo}'); dropped");
+            return;
+        }
+
+        AutomatonDebug.LogInfo($"DirectorChatClient.HandleCreated: ok={body.Ok}, '{body.Name}' ({body.ThreadId}) in '{body.ProjectName}', error='{body.Error}', reply to {replyTo}");
+        lock (_gate)
+        {
+            if (_creates.TryGetValue(replyTo, out var waiting))
+            {
+                waiting.TrySetResult(body);
+                return;
+            }
+
+            // Either it overtook its waiter, or the waiter gave up; a stale one is cleared by the next.
+            if (_earlyCreated.Count > 8)
+            {
+                _earlyCreated.Clear();
+            }
+
+            _earlyCreated[replyTo] = body;
+        }
     }
 
     private void HandleSessionEvent(ConnectionEnvelope envelope)

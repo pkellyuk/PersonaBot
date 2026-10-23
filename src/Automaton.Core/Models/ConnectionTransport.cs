@@ -437,6 +437,13 @@ public sealed class DirectorTextBody
 {
     [JsonPropertyName("text")]
     public string Text { get; set; } = string.Empty;
+
+    /// <summary>
+    /// A chat on the host (its thread id): the message is for that chat's Director, scoped to the
+    /// chat as the desktop composer's Director toggle does (XADVPS.md §0f). Empty: the main Director.
+    /// </summary>
+    [JsonPropertyName("chatId")]
+    public string? ChatId { get; set; }
 }
 
 /// <summary>

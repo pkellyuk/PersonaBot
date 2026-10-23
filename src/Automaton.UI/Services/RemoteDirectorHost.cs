@@ -52,10 +52,11 @@ public sealed class RemoteDirectorHost : IDisposable
     // Live voice on the attached client (LIVEVOICE.md §10i): a remote-mode voice loop whose
     // session's sound is the client's socket. Null when the client is not live.
     private readonly Func<LiveVoiceConfig?>? _liveVoiceConfig;
-    private DirectorVoiceLoop? _liveLoop;
+    private IRemoteLiveConversation? _liveLoop;
     private RemoteLiveVoiceAudio? _liveAudio;
     private string? _liveDeviceId;
     private string _liveDetail = string.Empty;
+    private string _liveState = string.Empty;
 
     /// <summary>Raised when a client attaches or detaches, so a view can show it.</summary>
     public event Action<string?>? AttachedClientChanged;
@@ -70,6 +71,13 @@ public sealed class RemoteDirectorHost : IDisposable
     /// The live voice settings (servers, voice, speed) a client's live voice runs with; null
     /// means clients cannot go live here.
     /// </param>
+    /// <summary>
+    /// Sends one spoken turn to a chat on this device (XADVPS.md §0f): the chat, the words, where the
+    /// reply's text goes as it streams, and its stop; true when the turn ran. Set by the app; null,
+    /// a phone's live voice can talk only to the Director.
+    /// </summary>
+    public Func<string, string, Action<string>, CancellationToken, Task<bool>>? SendSpokenTurn { get; set; }
+
     public RemoteDirectorHost(
         IDirectorRemoteTransport transport,
         DirectorConversationService director,
@@ -126,6 +134,7 @@ public sealed class RemoteDirectorHost : IDisposable
             HandleLivePlayed(envelope);
             return;
         }
+
 
         // The VPS's and Chat mode's messages share this transport but not this host:
         // VpsRemoteViewer and DirectorChatTreeHost answer them.
@@ -367,6 +376,12 @@ public sealed class RemoteDirectorHost : IDisposable
         if (string.IsNullOrWhiteSpace(text))
         {
             AutomatonDebug.LogWarning("RemoteDirectorHost.HandleTextAsync: Exiting - empty message");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(body!.ChatId))
+        {
+            await HandleChatDirectorTextAsync(envelope, body.ChatId, text);
             return;
         }
 
@@ -636,10 +651,63 @@ public sealed class RemoteDirectorHost : IDisposable
 
         var name = string.IsNullOrWhiteSpace(body.Route) ? client : $"{client}, {body.Route}";
         var audio = new RemoteLiveVoiceAudio(_transport, device, name, mode);
-        var loop = DirectorVoiceLoop.ForRemote(
-            _director,
-            _liveVoiceConfig,
-            (config, chat) => new LiveVoiceSession(config, chat, audio: () => audio));
+        IRemoteLiveConversation loop;
+        string? refusal = null;
+        if (string.IsNullOrWhiteSpace(body.ChatId))
+        {
+            // The main Director, as before.
+            loop = new DirectorLiveConversation(DirectorVoiceLoop.ForRemote(
+                _director,
+                _liveVoiceConfig,
+                (config, chat) => new LiveVoiceSession(config, chat, audio: () => audio)));
+        }
+        else if (body.Director)
+        {
+            // That chat's Director: the loop, scoped to the chat while it runs.
+            var scope = ChatScope.Find(body.ChatId);
+            if (scope == null)
+            {
+                refusal = "That chat is not on this device.";
+                loop = null!;
+            }
+            else
+            {
+                var directorLoop = DirectorVoiceLoop.ForRemote(
+                    _director,
+                    _liveVoiceConfig,
+                    (config, chat) => new LiveVoiceSession(config, chat, audio: () => audio));
+                directorLoop.UtteranceTransform = scope.Prefix;
+                _director.SetScope(scope.Scope);
+                AutomatonDebug.Log($"RemoteDirectorHost.HandleLiveStartAsync: the Director is scoped to '{scope.Name}'");
+                loop = new DirectorLiveConversation(directorLoop, () => _director.SetScope(null));
+            }
+        }
+        else
+        {
+            // The chat's own model.
+            var send = SendSpokenTurn;
+            var config = _liveVoiceConfig();
+            if (send == null || config == null)
+            {
+                refusal = "This device cannot hold a live conversation with a chat.";
+                loop = null!;
+            }
+            else
+            {
+                var chat = new RemoteChatLiveVoiceChat(body.ChatId, send);
+                loop = new ChatLiveConversation(new LiveVoiceSession(config, chat, audio: () => audio), chat);
+                AutomatonDebug.Log($"RemoteDirectorHost.HandleLiveStartAsync: live voice talks to chat {body.ChatId}");
+            }
+        }
+
+        if (refusal != null)
+        {
+            AutomatonDebug.LogWarning($"RemoteDirectorHost.HandleLiveStartAsync: Exit - {refusal}");
+            audio.Dispose();
+            await SafeSendAsync(ConnectionMessageTypes.DirectorLiveStarted,
+                new DirectorLiveStartedBody { Accepted = false, Message = refusal }, device);
+            return;
+        }
 
         lock (_stateLock)
         {
@@ -649,12 +717,11 @@ public sealed class RemoteDirectorHost : IDisposable
             _liveDetail = "Starting live voice…";
         }
 
-        loop.StatusChanged += status => OnLiveStatus(loop, status);
-        loop.RecognitionBufferChanged += partial => OnLivePartial(loop, partial);
+        loop.StatusChanged += (state, status) => OnLiveStatus(loop, state, status);
+        loop.Partial += partial => OnLivePartial(loop, partial);
         loop.Heard += text => OnLiveHeard(loop, text);
         loop.Said += text => OnLiveSaid(loop, text);
-        loop.Ignored += text => AutomatonDebug.Log($"RemoteDirectorHost: live turn ignored by the voice filter: {text}");
-        loop.RemoteEnded += reason => OnLiveEnded(loop, reason);
+        loop.Ended += reason => OnLiveEnded(loop, reason);
 
         await SafeSendAsync(ConnectionMessageTypes.DirectorLiveStarted,
             new DirectorLiveStartedBody { Accepted = true, Message = "Starting live voice…" }, device);
@@ -665,7 +732,7 @@ public sealed class RemoteDirectorHost : IDisposable
     /// <summary>Ends the client's live voice, if <paramref name="device"/> is the live one. Safe to call when not live.</summary>
     private void StopLive(string? device, string reason, bool tellClient)
     {
-        DirectorVoiceLoop? loop;
+        IRemoteLiveConversation? loop;
         RemoteLiveVoiceAudio? audio;
         string? liveDevice;
         lock (_stateLock)
@@ -732,7 +799,7 @@ public sealed class RemoteDirectorHost : IDisposable
         }
     }
 
-    private string? LiveTarget(DirectorVoiceLoop loop)
+    private string? LiveTarget(IRemoteLiveConversation loop)
     {
         lock (_stateLock)
         {
@@ -740,7 +807,7 @@ public sealed class RemoteDirectorHost : IDisposable
         }
     }
 
-    private void OnLiveStatus(DirectorVoiceLoop loop, string status)
+    private void OnLiveStatus(IRemoteLiveConversation loop, string state, string status)
     {
         var target = LiveTarget(loop);
         if (target == null || string.IsNullOrWhiteSpace(status))
@@ -751,12 +818,13 @@ public sealed class RemoteDirectorHost : IDisposable
         lock (_stateLock)
         {
             _liveDetail = status;
+            _liveState = state;
         }
 
-        _ = SafeSendAsync(ConnectionMessageTypes.DirectorLiveState, new DirectorLiveStateBody { State = StateOf(status), Detail = status }, target);
+        _ = SafeSendAsync(ConnectionMessageTypes.DirectorLiveState, new DirectorLiveStateBody { State = state, Detail = status }, target);
     }
 
-    private void OnLivePartial(DirectorVoiceLoop loop, string partial)
+    private void OnLivePartial(IRemoteLiveConversation loop, string partial)
     {
         var target = LiveTarget(loop);
         if (target == null)
@@ -765,16 +833,18 @@ public sealed class RemoteDirectorHost : IDisposable
         }
 
         string detail;
+        string state;
         lock (_stateLock)
         {
             detail = _liveDetail;
+            state = _liveState;
         }
 
         _ = SafeSendAsync(ConnectionMessageTypes.DirectorLiveState,
-            new DirectorLiveStateBody { State = string.IsNullOrEmpty(partial) ? StateOf(detail) : "hearing", Detail = detail, Partial = partial }, target);
+            new DirectorLiveStateBody { State = string.IsNullOrEmpty(partial) ? state : "hearing", Detail = detail, Partial = partial }, target);
     }
 
-    private void OnLiveHeard(DirectorVoiceLoop loop, string text)
+    private void OnLiveHeard(IRemoteLiveConversation loop, string text)
     {
         var target = LiveTarget(loop);
         if (target != null)
@@ -784,7 +854,7 @@ public sealed class RemoteDirectorHost : IDisposable
     }
 
     /// <summary>A reply, or a mid-turn say, already spoken over the stream: sent as text for the transcript.</summary>
-    private void OnLiveSaid(DirectorVoiceLoop loop, string text)
+    private void OnLiveSaid(IRemoteLiveConversation loop, string text)
     {
         var target = LiveTarget(loop);
         if (target != null && !string.IsNullOrWhiteSpace(text))
@@ -793,7 +863,7 @@ public sealed class RemoteDirectorHost : IDisposable
         }
     }
 
-    private void OnLiveEnded(DirectorVoiceLoop loop, string reason)
+    private void OnLiveEnded(IRemoteLiveConversation loop, string reason)
     {
         var target = LiveTarget(loop);
         if (target == null)
@@ -805,31 +875,6 @@ public sealed class RemoteDirectorHost : IDisposable
         StopLive(target, reason, tellClient: true);
     }
 
-    /// <summary>The state word for a loop status line, for a client that wants to colour it.</summary>
-    private static string StateOf(string status)
-    {
-        if (status.StartsWith("Listening", StringComparison.OrdinalIgnoreCase) || status.StartsWith("Microphone muted", StringComparison.OrdinalIgnoreCase))
-        {
-            return "listening";
-        }
-
-        if (status.StartsWith("Hearing", StringComparison.OrdinalIgnoreCase))
-        {
-            return "hearing";
-        }
-
-        if (status.StartsWith("Thinking", StringComparison.OrdinalIgnoreCase))
-        {
-            return "thinking";
-        }
-
-        if (status.StartsWith("Speaking", StringComparison.OrdinalIgnoreCase))
-        {
-            return "speaking";
-        }
-
-        return status.StartsWith("Starting", StringComparison.OrdinalIgnoreCase) ? "starting" : string.Empty;
-    }
 
     private void OnWorkerStatusChanged(string goalId, string status)
     {
@@ -844,6 +889,111 @@ public sealed class RemoteDirectorHost : IDisposable
             AttachedDeviceId);
     }
 
+    /// <summary>
+    /// A typed message for a chat's Director (XADVPS.md §0f), as the desktop composer's Director
+    /// toggle sends one: the Director scoped to that chat for the turn, its reply sent back as text
+    /// only - a typed message's reply is not spoken.
+    /// </summary>
+    private async Task HandleChatDirectorTextAsync(ConnectionEnvelope envelope, string chatId, string text)
+    {
+        AutomatonDebug.Log($"RemoteDirectorHost.HandleChatDirectorTextAsync: Entry - chat={chatId}, {text.Length} chars");
+        var device = envelope.SourceDeviceId;
+        var scope = ChatScope.Find(chatId);
+        if (scope == null)
+        {
+            AutomatonDebug.LogWarning($"RemoteDirectorHost.HandleChatDirectorTextAsync: Exit - chat {chatId} is not on this device");
+            await SafeSendAsync(ConnectionMessageTypes.DirectorSay, new DirectorSayBody { Text = "That chat is not on this device.", HasAudio = false }, device);
+            return;
+        }
+
+        var turnTimer = System.Diagnostics.Stopwatch.StartNew();
+        await _turnGate.WaitAsync();
+        try
+        {
+            await SafeSendAsync(ConnectionMessageTypes.DirectorEvent, new DirectorEventBody { Kind = DirectorEventKinds.Status, Text = "Thinking…" }, device);
+            using var deadline = new CancellationTokenSource(TurnTimeout);
+            var reply = await _director.SendScopedAsync(scope.Prefix(text), scope.Scope, announceReply: false, deadline.Token);
+            AutomatonDebug.Log($"RemoteDirectorHost.HandleChatDirectorTextAsync: replied in {turnTimer.ElapsedMilliseconds}ms, {reply?.Length ?? 0} chars");
+            await SafeSendAsync(ConnectionMessageTypes.DirectorSay, new DirectorSayBody { Text = string.IsNullOrWhiteSpace(reply) ? "(no reply)" : reply, HasAudio = false }, device);
+        }
+        catch (OperationCanceledException)
+        {
+            AutomatonDebug.LogError($"RemoteDirectorHost.HandleChatDirectorTextAsync: timed out after {turnTimer.ElapsedMilliseconds}ms");
+            await SafeSendAsync(ConnectionMessageTypes.DirectorSay, new DirectorSayBody { Text = "The Director isn't answering. Its model may be offline.", HasAudio = false }, device);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"RemoteDirectorHost.HandleChatDirectorTextAsync: failed: {ex.Message}");
+            await SafeSendAsync(ConnectionMessageTypes.DirectorSay, new DirectorSayBody { Text = $"The Director could not answer: {ex.Message}", HasAudio = false }, device);
+        }
+        finally
+        {
+            _turnGate.Release();
+            await SafeSendAsync(ConnectionMessageTypes.DirectorEvent, new DirectorEventBody { Kind = DirectorEventKinds.Status, Text = string.Empty }, device);
+        }
+
+        AutomatonDebug.Log("RemoteDirectorHost.HandleChatDirectorTextAsync: Exit");
+    }
+
+    /// <summary>
+    /// A chat on this device as its Director sees it: the scope the desktop composer's Director toggle
+    /// uses (the chat's session key, thread, project and folder), and the line put before what is said.
+    /// </summary>
+    private sealed class ChatScope
+    {
+        public required DirectorConversationScope Scope { get; init; }
+
+        public required string Name { get; init; }
+
+        public required string ProjectName { get; init; }
+
+        /// <summary>What is said, with the chat it is about put first - as the desktop's chat Director does.</summary>
+        public string Prefix(string utterance) =>
+            $"[Chat scope: {Name}; project: {ProjectName}; working folder: {Scope.WorkingDirectory}]\n\n{utterance}";
+
+        public static ChatScope? Find(string chatId)
+        {
+            if (string.IsNullOrWhiteSpace(chatId))
+            {
+                return null;
+            }
+
+            try
+            {
+                var row = ConfigDatabase.Instance.Query(@"
+                        SELECT t.Id, t.Name, t.ProjectId, p.Name AS ProjectName, p.Path
+                        FROM Threads t
+                        LEFT JOIN Projects p ON p.Id = t.ProjectId
+                        WHERE t.Id = @Id OR t.StateFilePath = @Id
+                        LIMIT 1",
+                        new Microsoft.Data.Sqlite.SqliteParameter("@Id", chatId))
+                    .FirstOrDefault();
+                if (row?["Id"] is not string threadId)
+                {
+                    AutomatonDebug.LogWarning($"RemoteDirectorHost.ChatScope.Find: no chat {chatId}");
+                    return null;
+                }
+
+                var projectId = row["ProjectId"] as string;
+                return new ChatScope
+                {
+                    Scope = new DirectorConversationScope(
+                        $"project:{projectId}:thread:{threadId}",
+                        threadId,
+                        projectId,
+                        row["Path"] as string ?? string.Empty),
+                    Name = row["Name"] as string ?? "a chat",
+                    ProjectName = row["ProjectName"] as string ?? "(none)"
+                };
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"RemoteDirectorHost.ChatScope.Find: {chatId} could not be looked up: {ex.Message}");
+                return null;
+            }
+        }
+    }
+
     private async Task SpeakToClientAsync(string text)
     {
         var target = AttachedDeviceId;
@@ -853,14 +1003,21 @@ public sealed class RemoteDirectorHost : IDisposable
             return;
         }
 
-        AutomatonDebug.Log($"RemoteDirectorHost.SpeakToClientAsync: Entry - chars={text.Length}");
+        await SpeakAsync(text, target, ConnectionMessageTypes.DirectorSay, null);
+    }
+
+
+    /// <summary>Renders <paramref name="text"/> in the Director's voice and sends it to <paramref name="target"/> as <paramref name="type"/>.</summary>
+    private async Task SpeakAsync(string text, string target, string type, string? replyTo)
+    {
+        AutomatonDebug.Log($"RemoteDirectorHost.SpeakAsync: Entry - {type} to {target}, chars={text.Length}");
 
         var renderer = _speechRenderer();
         RenderedSpeech? rendered = null;
 
         if (renderer == null)
         {
-            AutomatonDebug.LogWarning("RemoteDirectorHost.SpeakToClientAsync: no speech renderer, sending text only");
+            AutomatonDebug.LogWarning("RemoteDirectorHost.SpeakAsync: no speech renderer, sending text only");
         }
         else
         {
@@ -872,7 +1029,7 @@ public sealed class RemoteDirectorHost : IDisposable
             }
             catch (Exception ex)
             {
-                AutomatonDebug.LogError($"RemoteDirectorHost.SpeakToClientAsync: render failed: {ex.Message}");
+                AutomatonDebug.LogError($"RemoteDirectorHost.SpeakAsync: render failed: {ex.Message}");
             }
         }
 
@@ -891,19 +1048,19 @@ public sealed class RemoteDirectorHost : IDisposable
         {
             if (rendered == null)
             {
-                await _transport.SendAsync(ConnectionMessageTypes.DirectorSay, body, target);
+                await _transport.SendAsync(type, body, target, replyTo);
             }
             else
             {
-                await _transport.SendBinaryAsync(ConnectionMessageTypes.DirectorSay, body, rendered.Wav, target);
+                await _transport.SendBinaryAsync(type, body, rendered.Wav, target, replyTo);
             }
         }
         catch (Exception ex)
         {
-            AutomatonDebug.LogError($"RemoteDirectorHost.SpeakToClientAsync: send failed: {ex.Message}");
+            AutomatonDebug.LogError($"RemoteDirectorHost.SpeakAsync: send failed: {ex.Message}");
         }
 
-        AutomatonDebug.Log("RemoteDirectorHost.SpeakToClientAsync: Exiting");
+        AutomatonDebug.Log("RemoteDirectorHost.SpeakAsync: Exiting");
     }
 
     /// <summary>

@@ -30,6 +30,7 @@
     <Compile Include="..\src\Automaton.Core\Models\DirectorLiveProtocol.cs" Link="Protocol\DirectorLiveProtocol.cs" />
     <Compile Include="..\src\Automaton.Core\Models\DirectorVpsProtocol.cs" Link="Protocol\DirectorVpsProtocol.cs" />
     <Compile Include="..\src\Automaton.Core\Models\DirectorChatProtocol.cs" Link="Protocol\DirectorChatProtocol.cs" />
+    <Compile Include="..\src\Automaton.Core\Models\DirectorInboxProtocol.cs" Link="Protocol\DirectorInboxProtocol.cs" />
     <Compile Include="..\src\Automaton.Core\Services\StreamActivityText.cs" Link="Protocol\StreamActivityText.cs" />
     <Compile Include="..\src\Automaton.Core\Models\ConnectedDeviceInfo.cs" Link="Protocol\ConnectedDeviceInfo.cs" />
     <Compile Include="..\src\Automaton.Core\Services\ConnectionMessageSerializer.cs" Link="Protocol\ConnectionMessageSerializer.cs" />
@@ -45,6 +46,7 @@
     <Compile Include="..\src\Automaton.Core\Director\DirectorAutoSend.cs" Link="Director\DirectorAutoSend.cs" />
     <Compile Include="..\src\Automaton.Core\Director\DirectorVpsClient.cs" Link="Director\DirectorVpsClient.cs" />
     <Compile Include="..\src\Automaton.Core\Director\DirectorChatClient.cs" Link="Director\DirectorChatClient.cs" />
+    <Compile Include="..\src\Automaton.Core\Director\DirectorInboxClient.cs" Link="Director\DirectorInboxClient.cs" />
   </ItemGroup>
 
   <ItemGroup>

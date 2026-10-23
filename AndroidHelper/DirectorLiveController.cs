@@ -57,9 +57,12 @@ public sealed class DirectorLiveController
     /// Android allows a microphone foreground service to begin only then. The microphone is open
     /// from here; the host starts listening once it has accepted.
     /// </summary>
-    public async Task<bool> StartAsync(DirectorSession session)
+    /// <param name="session">The connection's Director session.</param>
+    /// <param name="chatId">A chat on the host to talk to (XADVPS.md §0f); null for the main Director.</param>
+    /// <param name="director">With a chat: talk to that chat's Director rather than its model.</param>
+    public async Task<bool> StartAsync(DirectorSession session, string? chatId = null, bool director = false)
     {
-        AutomatonDebug.LogInfo("DirectorLiveController.StartAsync: Entry");
+        AutomatonDebug.LogInfo($"DirectorLiveController.StartAsync: Entry - chat={chatId ?? "(none)"}, director={director}");
         ArgumentNullException.ThrowIfNull(session);
 
         lock (_gate)
@@ -92,7 +95,7 @@ public sealed class DirectorLiveController
         }
 
         StatusChanged?.Invoke("starting", "Starting live voice…");
-        if (!await session.StartLiveAsync(audio.Echo, audio.Route).ConfigureAwait(false))
+        if (!await session.StartLiveAsync(audio.Echo, audio.Route, chatId, director).ConfigureAwait(false))
         {
             Teardown("Could not reach the Director.", tellHost: false);
             return false;

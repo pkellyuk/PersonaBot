@@ -114,6 +114,9 @@ public sealed class VpsTouchpadView : View
 
     public bool HasPicture => _bitmap != null;
 
+    /// <summary>Zoomed in: one finger pans the picture, so it is not free for swiping between screens.</summary>
+    public bool IsZoomed => _zoom > 1.001f;
+
     /// <summary>A new picture; the view takes ownership and recycles the previous one.</summary>
     public void SetPicture(Bitmap bitmap, int screenWidth, int screenHeight)
     {

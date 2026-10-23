@@ -1209,6 +1209,34 @@ public sealed class RemoteSessionService
         };
     }
 
+    /// <summary>
+    /// One spoken turn from a phone's live voice talking to a chat (XADVPS.md §0f): sent as a remote
+    /// client's streamed message is, so the desk sees it run and the chat keeps it, with the reply's
+    /// text handed to <paramref name="onTextDelta"/> as it streams for the voice to speak. Prompts
+    /// are not offered: a spoken conversation has nowhere to show them.
+    /// </summary>
+    public Task<RemoteCommandResult> SendSpokenTurnAsync(
+        string chatId,
+        string message,
+        Action<string> onTextDelta,
+        CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"[RemoteSessionService] SendSpokenTurnAsync: Entry - chat={chatId}, {message?.Length ?? 0} chars");
+        if (string.IsNullOrWhiteSpace(chatId))
+        {
+            throw new ArgumentException("A chat is required.", nameof(chatId));
+        }
+
+        ArgumentNullException.ThrowIfNull(onTextDelta);
+        var input = new SessionInputBody
+        {
+            Kind = SessionInputBody.KindConversationSendStreaming,
+            StateId = chatId,
+            UserMessage = message ?? string.Empty
+        };
+        return ExecuteConversationSendStreamingAsync(input, onTextDelta, null, null, null, null, cancellationToken);
+    }
+
     private async Task<RemoteCommandResult> ExecuteConversationSendStreamingAsync(
         SessionInputBody input,
         Action<string>? onTextDelta,

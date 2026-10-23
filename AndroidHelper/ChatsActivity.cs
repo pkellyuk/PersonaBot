@@ -32,12 +32,24 @@ public class ChatsActivity : Activity
     private DirectorChatClient? _chat;
     private LinearLayout? _list;
     private TextView? _empty;
+    private View? _handle;
+    private EditText? _search;
+
+    // What the list is narrowed to: words a chat's name, project or device must all contain.
+    private string _filter = string.Empty;
+
+    // A swipe up on the handle closes the list, as it slid down to open.
+    private float _downY;
+    private bool _onHandle;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         AutomatonDebug.LogInfo("ChatsActivity.OnCreate: Entry");
         base.OnCreate(savedInstanceState);
         SetContentView(BuildLayout());
+
+        // Back slides the list up and away, not off to the side as the system would.
+        PageNavigator.HandleBack(this, () => Close("Back"));
         AutomatonDebug.LogInfo("ChatsActivity.OnCreate: Exit");
     }
 
@@ -62,6 +74,47 @@ public class ChatsActivity : Activity
 
     private void OnDevicesChanged() => RunOnUiThread(Render);
 
+    /// <summary>Back slides the list up and away, as a swipe up on its handle does.</summary>
+    public override void OnBackPressed() => Close("Back");
+
+    public override bool DispatchTouchEvent(MotionEvent? e)
+    {
+        if (e == null)
+        {
+            return base.DispatchTouchEvent(e);
+        }
+
+        switch (e.ActionMasked)
+        {
+            case MotionEventActions.Down:
+                _downY = e.RawY;
+                _onHandle = PageNavigator.IsInside(_handle, e);
+                break;
+
+            case MotionEventActions.Up when _onHandle:
+                _onHandle = false;
+                if (_downY - e.RawY > NeonTheme.Dip(this, 40))
+                {
+                    Close("a swipe up on the handle");
+                    return true;
+                }
+
+                break;
+        }
+
+        return base.DispatchTouchEvent(e);
+    }
+
+    /// <summary>Closes the list, sliding it back up where it came from.</summary>
+    private void Close(string why)
+    {
+        AutomatonDebug.LogInfo($"ChatsActivity.Close: {why}");
+        Finish();
+#pragma warning disable CA1422 // still works; its replacement is not for this
+        OverridePendingTransition(0, Resource.Animation.slide_out_top);
+#pragma warning restore CA1422
+    }
+
     private View BuildLayout()
     {
         var padding = NeonTheme.Dip(this, PaddingDip);
@@ -70,8 +123,34 @@ public class ChatsActivity : Activity
         root.SetPadding(padding, padding, padding, padding);
         root.SetOnApplyWindowInsetsListener(new SystemBarPadding(padding));
 
-        root.AddView(NeonTheme.Heading(this, "Chats", NeonTheme.Magenta, 20f));
-        root.AddView(NeonTheme.Rule(this, NeonTheme.Magenta));
+        // The handle: the heading and a hint, where a swipe up closes the list.
+        var handle = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        handle.AddView(NeonTheme.Heading(this, "Chats", NeonTheme.Magenta, 20f));
+        var hint = NeonTheme.Label(this, "︿  swipe up here to close");
+        hint.TextSize = 11f;
+        handle.AddView(hint);
+        handle.AddView(NeonTheme.Rule(this, NeonTheme.Magenta));
+        root.AddView(handle);
+        _handle = handle;
+
+        // Search: narrows the list as it is typed, in memory - nothing is asked of the devices.
+        _search = new EditText(this)
+        {
+            Hint = "Search chats…",
+            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        };
+        _search.SetSingleLine(true);
+        NeonTheme.StyleField(this, _search, NeonTheme.Cyan);
+        _search.TextChanged += (_, _) =>
+        {
+            _filter = _search.Text?.Trim() ?? string.Empty;
+            AutomatonDebug.Log($"ChatsActivity: filter '{_filter}'");
+            Render();
+        };
+        var searchParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        searchParams.SetMargins(0, padding / 2, 0, 0);
+        _search.LayoutParameters = searchParams;
+        root.AddView(_search);
 
         _empty = NeonTheme.Label(this, "Waiting for Automaton devices to share their chats…");
         _empty.SetPadding(0, padding, 0, padding);
@@ -100,8 +179,18 @@ public class ChatsActivity : Activity
         _empty.Visibility = devices.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
         var padding = NeonTheme.Dip(this, PaddingDip);
 
+        var words = _filter.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var shown = 0;
         foreach (var device in devices)
         {
+            // With a filter, only the chats that match, and only the devices that have any.
+            var threads = device.Tree.Threads.Where(t => Matches(t, device, words)).ToList();
+            if (words.Length > 0 && threads.Count == 0)
+            {
+                continue;
+            }
+
+            shown += threads.Count;
             var headingRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             headingRow.SetGravity(GravityFlags.CenterVertical);
             headingRow.SetPadding(0, padding, 0, padding / 3);
@@ -112,7 +201,7 @@ public class ChatsActivity : Activity
             _list.AddView(headingRow);
 
             // Projects in the order their newest chat was used; chats newest first within each.
-            var byProject = device.Tree.Threads
+            var byProject = threads
                 .GroupBy(t => string.IsNullOrWhiteSpace(t.ProjectName) ? "(no project)" : t.ProjectName)
                 .Select(g => (Project: g.Key, Threads: g.OrderByDescending(t => When(t.LastModifiedAt)).ToList()))
                 .OrderByDescending(p => p.Threads.Count == 0 ? DateTime.MinValue : When(p.Threads[0].LastModifiedAt))
@@ -123,18 +212,37 @@ public class ChatsActivity : Activity
                 _list.AddView(NeonTheme.Label(this, "No chats yet."));
             }
 
-            foreach (var (project, threads) in byProject)
+            foreach (var (project, projectThreads) in byProject)
             {
                 var projectLabel = NeonTheme.Label(this, project.ToUpperInvariant());
                 projectLabel.SetPadding(0, padding / 2, 0, padding / 4);
                 _list.AddView(projectLabel);
 
-                foreach (var thread in threads)
+                foreach (var thread in projectThreads)
                 {
                     _list.AddView(ThreadRow(device, thread, settings, padding));
                 }
             }
         }
+
+        if (words.Length > 0 && shown == 0 && devices.Count > 0)
+        {
+            var none = NeonTheme.Label(this, $"No chats match “{_filter}”.");
+            none.SetPadding(0, padding, 0, padding);
+            _list.AddView(none);
+        }
+    }
+
+    /// <summary>True when every word is in the chat's name, its project's name or its device's name.</summary>
+    private static bool Matches(ChatTreeThread thread, DirectorChatDevice device, string[] words)
+    {
+        if (words.Length == 0)
+        {
+            return true;
+        }
+
+        var haystack = $"{thread.Name} {thread.ProjectName} {device.DeviceName}";
+        return words.All(w => haystack.Contains(w, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -150,7 +258,7 @@ public class ChatsActivity : Activity
             settings.ChatDeviceId = device.DeviceId;
             settings.ChatStateId = string.Empty;
             settings.ChatName = string.Empty;
-            Finish();
+            Close("New chat");
         };
         return button;
     }
@@ -184,7 +292,7 @@ public class ChatsActivity : Activity
             settings.ChatDeviceId = device.DeviceId;
             settings.ChatStateId = thread.Id;
             settings.ChatName = thread.Name;
-            Finish();
+            Close("a chat was chosen");
         };
         return row;
     }

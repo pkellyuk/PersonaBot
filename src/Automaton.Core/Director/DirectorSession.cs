@@ -175,9 +175,13 @@ public sealed class DirectorSession : IDisposable
     /// </summary>
     /// <param name="echo">What echo cancellation the capture applies (<see cref="DirectorLiveEcho"/>).</param>
     /// <param name="route">Where the sound comes out, for the host's status line.</param>
-    public async Task<bool> StartLiveAsync(string echo, string route)
+    /// <param name="echo">The client's echo cancelling.</param>
+    /// <param name="route">Where its sound comes out, for logs.</param>
+    /// <param name="chatId">A chat on the host to talk to (XADVPS.md §0f); null for the main Director.</param>
+    /// <param name="director">With a chat: talk to that chat's Director rather than its model.</param>
+    public async Task<bool> StartLiveAsync(string echo, string route, string? chatId = null, bool director = false)
     {
-        AutomatonDebug.LogInfo($"DirectorSession.StartLiveAsync: Entry - echo={echo}, route={route}");
+        AutomatonDebug.LogInfo($"DirectorSession.StartLiveAsync: Entry - echo={echo}, route={route}, chat={chatId ?? "(none)"}, director={director}");
         if (!_client.IsConnected)
         {
             AutomatonDebug.LogWarning("DirectorSession.StartLiveAsync: Exit - not connected");
@@ -192,7 +196,13 @@ public sealed class DirectorSession : IDisposable
 
         var sent = await _client.SendAsync(
             ConnectionMessageTypes.DirectorLiveStart,
-            new DirectorLiveStartBody { Echo = echo ?? DirectorLiveEcho.Platform, Route = route ?? string.Empty },
+            new DirectorLiveStartBody
+            {
+                Echo = echo ?? DirectorLiveEcho.Platform,
+                Route = route ?? string.Empty,
+                ChatId = string.IsNullOrWhiteSpace(chatId) ? null : chatId,
+                Director = director
+            },
             ResolveTarget());
         AutomatonDebug.LogInfo($"DirectorSession.StartLiveAsync: Exit - sent={sent != null}");
         return sent != null;
@@ -320,9 +330,14 @@ public sealed class DirectorSession : IDisposable
     /// <summary>
     /// Sends the composed message. The only thing that starts a Director turn.
     /// </summary>
-    public async Task<bool> SendAsync(string text)
+    /// <param name="text">What was composed.</param>
+    /// <param name="chatId">
+    /// A chat on the host (its thread id): the message is for that chat's Director (XADVPS.md §0f),
+    /// which answers with text only. Null: the main Director.
+    /// </param>
+    public async Task<bool> SendAsync(string text, string? chatId = null)
     {
-        AutomatonDebug.LogInfo($"DirectorSession.SendAsync: Entry - chars={text?.Length ?? -1}");
+        AutomatonDebug.LogInfo($"DirectorSession.SendAsync: Entry - chars={text?.Length ?? -1}, chat={chatId ?? "(none)"}");
 
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -338,7 +353,7 @@ public sealed class DirectorSession : IDisposable
 
         var sent = await _client.SendAsync(
             ConnectionMessageTypes.DirectorText,
-            new DirectorTextBody { Text = text.Trim() },
+            new DirectorTextBody { Text = text.Trim(), ChatId = string.IsNullOrWhiteSpace(chatId) ? null : chatId },
             ResolveTarget());
 
         AutomatonDebug.LogInfo($"DirectorSession.SendAsync: Exit - sent={sent != null}");
@@ -711,8 +726,10 @@ public sealed class DirectorSession : IDisposable
             return;
         }
 
-        // The VPS's pictures share the connection but not this session: DirectorVpsClient takes them.
-        if (envelope.Type.StartsWith(DirectorVpsMessageTypes.TypePrefix, StringComparison.Ordinal))
+        // The VPS's pictures and Chat mode's spoken replies share the connection but not this
+        // session: DirectorVpsClient and DirectorChatClient take them.
+        if (envelope.Type.StartsWith(DirectorVpsMessageTypes.TypePrefix, StringComparison.Ordinal) ||
+            envelope.Type.StartsWith(DirectorChatMessageTypes.TypePrefix, StringComparison.Ordinal))
         {
             return;
         }

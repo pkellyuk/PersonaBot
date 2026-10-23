@@ -61,6 +61,10 @@ public class ComputerActivity : Activity
         AutomatonDebug.LogInfo("ComputerActivity.OnCreate: Entry");
         base.OnCreate(savedInstanceState);
         SetContentView(BuildLayout());
+        _pages = new PageNavigator(
+            this,
+            DirectorPage.Vps,
+            blocksSwipeAt: e => (_screen?.InControl == true || _screen?.IsZoomed == true) && PageNavigator.IsInside(_screen, e));
         AutomatonDebug.LogInfo("ComputerActivity.OnCreate: Exit");
     }
 
@@ -68,6 +72,7 @@ public class ComputerActivity : Activity
     {
         AutomatonDebug.LogInfo("ComputerActivity.OnResume: Entry");
         base.OnResume();
+        _pages?.Reset();
         _resumed = true;
 
         // The connection may have been rebuilt (settings changed) while we were away.
@@ -88,6 +93,7 @@ public class ComputerActivity : Activity
     protected override void OnPause()
     {
         AutomatonDebug.LogInfo("ComputerActivity.OnPause: Entry");
+        _pages?.Snapshot();
         _resumed = false;
         if (_vps != null)
         {
@@ -106,6 +112,24 @@ public class ComputerActivity : Activity
         base.OnDestroy();
     }
 
+    // Swiping between the screens. The picture is a touchpad while the phone has control (or is
+    // zoomed in, when one finger pans), so swipes start anywhere else then; while only watching,
+    // a swipe anywhere leaves.
+    private PageNavigator? _pages;
+
+    /// <summary>Back: one screen towards the Director.</summary>
+    public override void OnBackPressed()
+    {
+        if (_pages?.Back() != true)
+        {
+            base.OnBackPressed();
+        }
+    }
+
+    public override bool DispatchTouchEvent(MotionEvent? e) =>
+        _pages != null ? _pages.Dispatch(e, ev => base.DispatchTouchEvent(ev)) : base.DispatchTouchEvent(e);
+
+
     /// <summary>The VPS's width; pictures wider than the phone shows are not worth sending.</summary>
     private const int VpsWidth = 1280;
 
@@ -120,6 +144,8 @@ public class ComputerActivity : Activity
         root.Background = NeonTheme.PageBackground();
         root.SetPadding(padding, padding, padding, padding);
         root.SetOnApplyWindowInsetsListener(new SystemBarPadding(padding));
+
+        root.AddView(PageNavigator.Indicator(this, DirectorPage.Vps));
 
         // Header: what the VPS is doing, and the buttons.
         var header = new LinearLayout(this) { Orientation = Orientation.Horizontal };

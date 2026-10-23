@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Android.App;
 using Android.Content;
 using Android.Graphics;
@@ -6,8 +8,8 @@ using Android.OS;
 using Android.Text;
 using Android.Views;
 using Android.Widget;
+using Automaton.Core.Models;
 using Automaton.Core.Services;
-using Automaton.Core.Voice;
 using Automaton.Core.Director;
 
 namespace AndroidHelper;
@@ -33,10 +35,16 @@ public class SettingsActivity : Activity
     private EditText? _portField;
     private EditText? _keyField;
     private EditText? _nameField;
-    private EditText? _autoSendPauseField;
-    private CheckBox? _autoSendField;
-    private CheckBox? _wakeWordField;
-    private EditText? _wakePhraseField;
+
+    // The connection, and which device the phone talks to (moved here from the Director screen).
+    private DirectorSession? _session;
+    private DirectorSlaveClient? _client;
+    private View? _statusLamp;
+    private TextView? _statusText;
+    private Spinner? _targetSpinner;
+    private NeonSpinnerAdapter? _targetAdapter;
+    private List<ConnectedDeviceInfo> _targets = new();
+    private bool _suppressTargetCallback;
     private CheckBox? _verboseField;
     private TextView? _deviceIdText;
 
@@ -47,9 +55,158 @@ public class SettingsActivity : Activity
 
         _settings = DirectorApp.Settings(this);
         SetContentView(BuildLayout());
+        _pages = new PageNavigator(this, DirectorPage.Settings);
 
         AutomatonDebug.LogInfo("SettingsActivity.OnCreate: Exit");
     }
+
+    // Swiping between the screens: Settings | Director | Chat | VPS.
+    private PageNavigator? _pages;
+
+    /// <summary>Back: towards the Chat screen, the way it slides.</summary>
+    public override void OnBackPressed()
+    {
+        if (_pages?.Back() != true)
+        {
+            base.OnBackPressed();
+        }
+    }
+
+    protected override void OnResume()
+    {
+        AutomatonDebug.LogInfo("SettingsActivity.OnResume: Entry");
+        base.OnResume();
+        _pages?.Reset();
+
+        _client = DirectorApp.Client(this);
+        _session = DirectorApp.Session(this);
+        _session.ConnectionChanged += OnConnectionChanged;
+        _session.DirectorDevicesChanged += OnDirectorDevicesChanged;
+        RenderStatus(_client.LastState, _client.LastStatusMessage);
+        RenderTargets(_session.DirectorDevices);
+        AutomatonDebug.LogInfo("SettingsActivity.OnResume: Exit");
+    }
+
+    protected override void OnPause()
+    {
+        if (_session != null)
+        {
+            _session.ConnectionChanged -= OnConnectionChanged;
+            _session.DirectorDevicesChanged -= OnDirectorDevicesChanged;
+        }
+
+        _pages?.Snapshot();
+        base.OnPause();
+    }
+
+    private void OnConnectionChanged(DirectorConnectionState state, string message) =>
+        RunOnUiThread(() => RenderStatus(state, message));
+
+    private void OnDirectorDevicesChanged(IReadOnlyList<ConnectedDeviceInfo> devices) =>
+        RunOnUiThread(() => RenderTargets(devices));
+
+    /// <summary>The connection box: a lamp and a line, coloured by how the link stands.</summary>
+    private void RenderStatus(DirectorConnectionState state, string message)
+    {
+        if (_statusText == null)
+        {
+            return;
+        }
+
+        var label = state switch
+        {
+            DirectorConnectionState.Connected => "Online",
+            DirectorConnectionState.Connecting => "Connecting",
+            DirectorConnectionState.Authenticating => "Authenticating",
+            DirectorConnectionState.Retrying => "Reconnecting",
+            DirectorConnectionState.Error => "Offline",
+            _ => "Idle"
+        };
+
+        var colour = state switch
+        {
+            DirectorConnectionState.Connected => NeonTheme.Lime,
+            DirectorConnectionState.Error => NeonTheme.Alarm,
+            DirectorConnectionState.Retrying => NeonTheme.Amber,
+            DirectorConnectionState.Connecting => NeonTheme.Amber,
+            DirectorConnectionState.Authenticating => NeonTheme.Amber,
+            _ => NeonTheme.Dim
+        };
+
+        _statusText.Text = string.IsNullOrWhiteSpace(message) ? label.ToUpperInvariant() : $"{label.ToUpperInvariant()} · {message}";
+        _statusText.SetTextColor(colour);
+
+        if (_statusLamp == null)
+        {
+            return;
+        }
+
+        var lamp = new Android.Graphics.Drawables.GradientDrawable();
+        lamp.SetShape(Android.Graphics.Drawables.ShapeType.Oval);
+        lamp.SetColor(colour);
+        _statusLamp.Background = lamp;
+    }
+
+    /// <summary>
+    /// "Talking to": the devices that host a Director. Opening a chat on another device moves it
+    /// there too (the phone talks to the device whose chat is open).
+    /// </summary>
+    private void RenderTargets(IReadOnlyList<ConnectedDeviceInfo>? devices)
+    {
+        if (_targetAdapter == null || _targetSpinner == null || _session == null)
+        {
+            return;
+        }
+
+        _targets = (devices ?? []).ToList();
+        _suppressTargetCallback = true;
+        try
+        {
+            _targetAdapter.Clear();
+            if (_targets.Count == 0)
+            {
+                _targetAdapter.Add("No Automaton device available");
+                _targetAdapter.NotifyDataSetChanged();
+                AutomatonDebug.LogInfo("SettingsActivity.RenderTargets: no devices can host a Director");
+                return;
+            }
+
+            foreach (var device in _targets)
+            {
+                _targetAdapter.Add($"{device.DeviceName} ({device.Role})");
+            }
+
+            _targetAdapter.NotifyDataSetChanged();
+            var index = _targets.FindIndex(d => string.Equals(d.DeviceId, _session.TargetDeviceId, StringComparison.Ordinal));
+            if (index < 0)
+            {
+                index = 0;
+                _session.TargetDeviceId = _targets[0].DeviceId;
+            }
+
+            _targetSpinner.SetSelection(index);
+            AutomatonDebug.LogInfo($"SettingsActivity.RenderTargets: {_targets.Count} device(s), selected index {index}");
+        }
+        finally
+        {
+            _suppressTargetCallback = false;
+        }
+    }
+
+    private void OnTargetSelected(object? sender, AdapterView.ItemSelectedEventArgs e)
+    {
+        if (_suppressTargetCallback || _session == null || e.Position < 0 || e.Position >= _targets.Count)
+        {
+            return;
+        }
+
+        var chosen = _targets[e.Position];
+        AutomatonDebug.LogInfo($"SettingsActivity.OnTargetSelected: {chosen.DeviceName} ({chosen.DeviceId})");
+        _session.TargetDeviceId = chosen.DeviceId;
+    }
+
+    public override bool DispatchTouchEvent(MotionEvent? e) =>
+        _pages != null ? _pages.Dispatch(e, ev => base.DispatchTouchEvent(ev)) : base.DispatchTouchEvent(e);
 
     private View BuildLayout()
     {
@@ -72,9 +229,24 @@ public class SettingsActivity : Activity
         };
         root.SetPadding(padding, padding, padding, padding);
 
+        root.AddView(PageNavigator.Indicator(this, DirectorPage.Settings));
         root.AddView(NeonTheme.Heading(this, "Setup", NeonTheme.Magenta, 20f));
         root.AddView(Spacer(padding / 2));
         root.AddView(NeonTheme.Rule(this, NeonTheme.Magenta));
+
+        root.AddView(Section("Connection", NeonTheme.Lime, padding));
+        root.AddView(BuildStatusStrip(padding));
+        root.AddView(Label("Talking to", padding));
+        _targetAdapter = new NeonSpinnerAdapter(this);
+        _targetSpinner = new Spinner(this)
+        {
+            Adapter = _targetAdapter,
+            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        };
+        _targetSpinner.Background = NeonTheme.PanelBox(this, NeonTheme.Cyan, 8f);
+        _targetSpinner.SetPadding(padding / 2, padding / 3, padding / 2, padding / 3);
+        _targetSpinner.ItemSelected += OnTargetSelected;
+        root.AddView(_targetSpinner);
 
         root.AddView(Section("Link", NeonTheme.Cyan, padding));
 
@@ -87,43 +259,15 @@ public class SettingsActivity : Activity
         root.AddView(_portField);
 
         root.AddView(Label("Shared key", padding));
-        _keyField = Field(_settings.SharedKey, InputTypes.TextVariationVisiblePassword, NeonTheme.Cyan);
+        // Starred out: it opens the master, and a phone is held up in front of people.
+        _keyField = Field(_settings.SharedKey, InputTypes.TextVariationPassword, NeonTheme.Cyan);
+        _keyField.TransformationMethod = Android.Text.Method.PasswordTransformationMethod.Instance;
         root.AddView(_keyField);
 
         root.AddView(Label("This device's name", padding));
         _nameField = Field(_settings.DeviceName, InputTypes.TextVariationPersonName, NeonTheme.Cyan);
         root.AddView(_nameField);
 
-        root.AddView(Section("Auto-send", NeonTheme.Lime, padding));
-
-        _autoSendField = Check("Send when I stop talking", _settings.AutoSendEnabled, padding);
-        root.AddView(_autoSendField);
-
-        root.AddView(Note(
-            "With this on, the composed message is sent by itself once nothing has been "
-            + "typed or dictated for the pause below. Recording, and waiting for a "
-            + "transcript, both hold the countdown off.",
-            padding));
-
-        root.AddView(Label($"Pause before sending, in seconds ({FormatSeconds(DirectorSettings.AutoSendPauseMinimumMs)}–{FormatSeconds(DirectorSettings.AutoSendPauseMaximumMs)})", padding));
-        _autoSendPauseField = Field(FormatSeconds(_settings.AutoSendPauseMs), InputTypes.NumberFlagDecimal, NeonTheme.Lime);
-        _autoSendPauseField.InputType = InputTypes.ClassNumber | InputTypes.NumberFlagDecimal;
-        root.AddView(_autoSendPauseField);
-
-        root.AddView(Section("Wake word", NeonTheme.Cyan, padding));
-
-        _wakeWordField = Check("Listen for the wake phrase", _settings.WakeWordEnabled, padding);
-        root.AddView(_wakeWordField);
-
-        root.AddView(Label("Wake phrase", padding));
-        _wakePhraseField = Field(_settings.WakePhrase, InputTypes.TextVariationNormal, NeonTheme.Cyan);
-        root.AddView(_wakePhraseField);
-
-        root.AddView(Note(
-            $"While the Director screen is open, on-device recognition listens for the configured phrase (default “{VoiceActivationDefaults.WakePhrase}”). " +
-            "After the wake phrase, speak the request; a short pause transcribes and sends it. " +
-            "Changes take effect when you return to the Director screen. Requires Android 12 or later and an installed offline speech language pack.",
-            padding));
 
         root.AddView(Section("Diagnostics", NeonTheme.Violet, padding));
 
@@ -159,6 +303,32 @@ public class SettingsActivity : Activity
 
         AutomatonDebug.LogInfo("SettingsActivity.BuildLayout: Exit");
         return scroll;
+    }
+
+    private View BuildStatusStrip(int padding)
+    {
+        var strip = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        strip.SetGravity(GravityFlags.CenterVertical);
+        strip.Background = NeonTheme.PanelBox(this, NeonTheme.Dim, 8f);
+        strip.SetPadding(padding / 2, padding / 2, padding / 2, padding / 2);
+
+        var lampSize = NeonTheme.Dip(this, 10f);
+        _statusLamp = new View(this) { LayoutParameters = new LinearLayout.LayoutParams(lampSize, lampSize) };
+        strip.AddView(_statusLamp);
+
+        _statusText = new TextView(this)
+        {
+            TextSize = 12f,
+            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
+        };
+        _statusText.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+        _statusText.SetPadding(padding / 2, 0, 0, 0);
+        strip.AddView(_statusText);
+
+        var wrapper = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        wrapper.SetPadding(0, padding / 2, 0, 0);
+        wrapper.AddView(strip);
+        return wrapper;
     }
 
     private View Section(string title, Color accent, int padding)
@@ -222,10 +392,6 @@ public class SettingsActivity : Activity
         return NeonTheme.StyleField(this, field, accent);
     }
 
-    private static string FormatSeconds(int milliseconds)
-    {
-        return $"{milliseconds / 1000.0:0.#}";
-    }
 
     private void OnSaveClicked(object? sender, EventArgs e)
     {
@@ -260,71 +426,22 @@ public class SettingsActivity : Activity
             return;
         }
 
-        if (!TryReadAutoSendPause(out var pauseMs))
-        {
-            return;
-        }
-
         _settings.Server = server;
         _settings.Port = port;
         _settings.SharedKey = sharedKey;
         _settings.DeviceName = _nameField.Text?.Trim() ?? string.Empty;
-        _settings.AutoSendEnabled = _autoSendField?.Checked ?? false;
-        _settings.AutoSendPauseMs = pauseMs;
-        _settings.WakeWordEnabled = _wakeWordField?.Checked ?? false;
-        _settings.WakePhrase = _wakePhraseField?.Text ?? string.Empty;
         _settings.VerboseLogging = _verboseField?.Checked ?? false;
 
         // The live socket authenticated with the old values, so it has to go.
         DirectorApp.ResetConnection();
         DirectorConnectionService.Ensure(this);
 
-        AutomatonDebug.LogInfo($"SettingsActivity.OnSaveClicked: Exit - saved {server}:{port}, autoSend={_settings.AutoSendEnabled} at {pauseMs}ms, wakeWord={_settings.WakeWordEnabled}, wakePhrase='{_settings.WakePhrase}'");
+        AutomatonDebug.LogInfo($"SettingsActivity.OnSaveClicked: Exit - saved {server}:{port}, name='{_settings.DeviceName}'");
         Toast.MakeText(this, "Saved. Reconnecting…", ToastLength.Short)?.Show();
-        Finish();
+        if (_pages?.Back() != true)
+        {
+            Finish();
+        }
     }
 
-    /// <summary>
-    /// Reads the pause field, in seconds, and reports it in milliseconds.
-    ///
-    /// Refuses rather than clamps: silently turning a typed 0.2 into 1 second leaves the
-    /// user believing they set something they did not.
-    /// </summary>
-    private bool TryReadAutoSendPause(out int milliseconds)
-    {
-        milliseconds = DirectorSettings.AutoSendPauseDefaultMs;
-
-        var raw = _autoSendPauseField?.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            AutomatonDebug.LogInfo("SettingsActivity.TryReadAutoSendPause: empty, using the default");
-            return true;
-        }
-
-        // Both cultures, because the box is filled in using the phone's own formatting -
-        // "2,5" on a French phone - and a user may equally type the other one. Refusing a
-        // number the app itself wrote into the field would be indefensible.
-        if (!double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var seconds)
-            && !double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds))
-        {
-            Toast.MakeText(this, "The auto-send pause must be a number of seconds.", ToastLength.Short)?.Show();
-            AutomatonDebug.LogWarning($"SettingsActivity.TryReadAutoSendPause: '{raw}' is not a number");
-            return false;
-        }
-
-        var asMilliseconds = (int)Math.Round(seconds * 1000.0);
-        if (asMilliseconds < DirectorSettings.AutoSendPauseMinimumMs || asMilliseconds > DirectorSettings.AutoSendPauseMaximumMs)
-        {
-            Toast.MakeText(
-                this,
-                $"The auto-send pause must be between {FormatSeconds(DirectorSettings.AutoSendPauseMinimumMs)} and {FormatSeconds(DirectorSettings.AutoSendPauseMaximumMs)} seconds.",
-                ToastLength.Long)?.Show();
-            AutomatonDebug.LogWarning($"SettingsActivity.TryReadAutoSendPause: {asMilliseconds}ms is out of range");
-            return false;
-        }
-
-        milliseconds = asMilliseconds;
-        AutomatonDebug.LogInfo($"SettingsActivity.TryReadAutoSendPause: {milliseconds}ms");
-        return true;
-    }
 }

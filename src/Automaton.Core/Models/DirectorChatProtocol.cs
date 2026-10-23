@@ -262,6 +262,18 @@ public sealed class ChatTranscriptPart
     public string Type { get; set; } = string.Empty;
     public string? Text { get; set; }
     public string? Tool { get; set; }
+
+    /// <summary>A tool call's state (MessagePart.State): how it went and what it was.</summary>
+    public ChatToolState? State { get; set; }
+}
+
+/// <summary>A tool call's state, as the phone shows it (ToolCallState's naming fields).</summary>
+public sealed class ChatToolState
+{
+    /// <summary>"pending", "running", "completed", "error".</summary>
+    public string? Status { get; set; }
+    public string? Title { get; set; }
+    public string? Error { get; set; }
 }
 
 /// <summary>A tool or role event in a turn (RemoteConversationStreamEvent's naming fields).</summary>

@@ -769,9 +769,17 @@ public sealed class DirectorSlaveClient : IDirectorTransport, IDisposable
             : targetDeviceId;
     }
 
+    /// <summary>The connection's latest state, for a screen that opens after it was raised.</summary>
+    public DirectorConnectionState LastState { get; private set; } = DirectorConnectionState.Idle;
+
+    /// <summary>What was said with <see cref="LastState"/>.</summary>
+    public string LastStatusMessage { get; private set; } = string.Empty;
+
     private void RaiseStatus(DirectorConnectionState state, string message)
     {
         AutomatonDebug.LogInfo($"DirectorSlaveClient: status {state} - {message}");
+        LastState = state;
+        LastStatusMessage = message ?? string.Empty;
         StatusChanged?.Invoke(state, message ?? string.Empty);
     }
 

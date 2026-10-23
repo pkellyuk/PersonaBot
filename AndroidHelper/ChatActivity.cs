@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Android;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
@@ -16,22 +18,28 @@ using Automaton.Core.Services;
 namespace AndroidHelper;
 
 /// <summary>
-/// Chat mode (XADVPS.md §2): the phone talking straight to one chat's model on an Automaton device,
-/// not to the Director. The chat's recent messages, the reply streaming in as it is written, what
-/// the agent is doing ("Running cu_click…"), Stop, its prompts as dialogs, and the chat's verbosity.
-/// The Director button switches back; the mode is remembered.
+/// The Chat screen (XADVPS.md §0f), where the app opens: one chat on an Automaton device - its recent
+/// messages, the reply streaming in as it is written, what the agent is doing ("Running cu_click…"),
+/// Stop, its prompts as dialogs, and its verbosity. Voice is Live only: a barge-in conversation with
+/// the chat, or - with the Director toggle on, as in the desktop composer - with the chat's own
+/// Director, which typed messages then go to as well. A typed message's reply is not spoken.
+/// One of the screens swiped between (PageNavigator): Settings | Inbox | Chat | VPS.
 /// </summary>
 [Activity(
-    Label = "Chat",
+    Label = "Automaton",
     Theme = "@style/Theme.Automaton.Neon",
     Icon = "@mipmap/appicon",
-    Exported = false,
+    MainLauncher = true,
+    Exported = true,
+    LaunchMode = LaunchMode.SingleTop,
     WindowSoftInputMode = SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.KeyboardHidden)]
 public class ChatActivity : Activity
 {
     private const int PaddingDip = 12;
     private const int MessagesShown = 40;
+    private const int RecordAudioRequestCode = 4101;
+    private const int PostNotificationsRequestCode = 4102;
     private static readonly string[] Verbosities = { DirectorChatVerbosity.Terse, DirectorChatVerbosity.Normal, DirectorChatVerbosity.Verbose };
 
     private DirectorChatClient? _chat;
@@ -55,12 +63,38 @@ public class ChatActivity : Activity
     // closed (it opened again on every return, so it could not be swiped away).
     private bool _offeredChats;
 
+    // ---- Live and the Director (XADVPS.md §0f) ----
+    private DirectorSession? _session;
+    private DirectorLiveController? _live;
+    private Button? _directorButton;
+    private Button? _liveButton;
+    private bool _isResumed;
+    private bool _askedNotifications;
+    private string _liveLine = string.Empty;
+
+    // A typed message went to the Director; its answer replaces the placeholder.
+    private bool _awaitingDirector;
+
+    // The busy bar, and what keeps it lit: a load, a turn at the desk, live voice thinking.
+    private ProgressBar? _busy;
+    private bool _loading;
+    private bool _deskBusy;
+    private bool _liveThinking;
+
+    // Swiping between the screens, and the pull down on the header that opens the chat list.
+    private PageNavigator? _pages;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         AutomatonDebug.LogInfo("ChatActivity.OnCreate: Entry");
         base.OnCreate(savedInstanceState);
         _settings = DirectorApp.Settings(this);
         SetContentView(BuildLayout());
+        _pages = new PageNavigator(
+            this,
+            DirectorPage.Chat,
+            pullDownAt: e => PageNavigator.IsAbove(_transcriptList, e),
+            pulledDown: OpenChats);
         AutomatonDebug.LogInfo("ChatActivity.OnCreate: Exit");
     }
 
@@ -74,6 +108,9 @@ public class ChatActivity : Activity
         _chat.PromptAsked += OnPromptAsked;
         _chat.TurnFinished += OnTurnFinished;
         _chat.DevicesChanged += OnDevicesChanged;
+        _pages?.Reset();
+        EnsureConnection();
+        ResumeVoice();
 
         if (_settings != null && IsNewChat)
         {
@@ -96,18 +133,19 @@ public class ChatActivity : Activity
         if (_settings == null || string.IsNullOrWhiteSpace(_settings.ChatStateId) || string.IsNullOrWhiteSpace(_settings.ChatDeviceId))
         {
             RenderHeader();
-            SetStatus("Tap the title to choose a chat.");
+            SetStatus("Pull down on the header to choose a chat.");
             if (!_offeredChats)
             {
                 AutomatonDebug.LogInfo("ChatActivity.OnResume: no chat chosen yet; opening the Chats screen once");
                 _offeredChats = true;
-                StartActivity(new Intent(this, typeof(ChatsActivity)));
+                OpenChats();
             }
 
             return;
         }
 
         RenderHeader();
+        RenderVoiceButtons();
         var key = $"{_settings.ChatDeviceId}/{_settings.ChatStateId}";
         if (key != _loadedKey || _turnId == null)
         {
@@ -128,15 +166,34 @@ public class ChatActivity : Activity
             _chat.DevicesChanged -= OnDevicesChanged;
         }
 
+        PauseVoice();
+        _pages?.Snapshot();
+
         // A turn still running carries on at the desk; coming back reloads the chat.
         _turnId = null;
         base.OnPause();
     }
 
-    /// <summary>Back leaves the app in Chat mode rather than dropping to the Director screen.</summary>
+    /// <summary>Back: leaves the app from here, the screen it opens on.</summary>
     public override void OnBackPressed()
     {
-        MoveTaskToBack(true);
+        if (_pages?.Back() != true)
+        {
+            base.OnBackPressed();
+        }
+    }
+
+    public override bool DispatchTouchEvent(MotionEvent? e) =>
+        _pages != null ? _pages.Dispatch(e, ev => base.DispatchTouchEvent(ev)) : base.DispatchTouchEvent(e);
+
+    /// <summary>The chat list, slid down over this screen (a pull down on the header, or the title).</summary>
+    private void OpenChats()
+    {
+        AutomatonDebug.LogInfo("ChatActivity.OpenChats");
+        StartActivity(new Intent(this, typeof(ChatsActivity)));
+#pragma warning disable CA1422 // still works; its replacement is not for this
+        OverridePendingTransition(Resource.Animation.slide_in_top, 0);
+#pragma warning restore CA1422
     }
 
     // ---- Layout ----
@@ -153,10 +210,6 @@ public class ChatActivity : Activity
         var header = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         header.SetGravity(GravityFlags.CenterVertical);
 
-        var directorButton = NeonTheme.StylePill(this, new Button(this) { Text = "Director" }, NeonTheme.Violet, 12f);
-        directorButton.Click += (_, _) => SwitchToDirector();
-        header.AddView(directorButton);
-
         var titles = new LinearLayout(this)
         {
             Orientation = Orientation.Vertical,
@@ -168,14 +221,13 @@ public class ChatActivity : Activity
         _title.SetSingleLine(true);
         _title.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
         titles.AddView(_title);
-        _subtitle = NeonTheme.Label(this, "tap to choose a chat");
+        _subtitle = NeonTheme.Label(this, "pull down for chats");
         titles.AddView(_subtitle);
-        titles.Click += (_, _) => StartActivity(new Intent(this, typeof(ChatsActivity)));
+        titles.Click += (_, _) => OpenChats();
         header.AddView(titles);
 
-        var vpsButton = NeonTheme.StylePill(this, new Button(this) { Text = "VPS" }, NeonTheme.Cyan, 12f);
-        vpsButton.Click += (_, _) => StartActivity(new Intent(this, typeof(ComputerActivity)));
-        header.AddView(vpsButton);
+        // The Director and the VPS are a swipe away, and the chat list a pull down on this header.
+        root.AddView(PageNavigator.Indicator(this, DirectorPage.Chat));
         root.AddView(header);
 
         // The chat's verbosity, and what the agent is doing.
@@ -201,6 +253,16 @@ public class ChatActivity : Activity
         _status.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         controls.AddView(_status);
         root.AddView(controls);
+
+        // Busy: a thin bar that runs while anything is on its way - a load, a reply, the Director, live voice thinking.
+        _busy = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal)
+        {
+            Indeterminate = true,
+            Visibility = ViewStates.Invisible,
+            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, NeonTheme.Dip(this, 4f))
+        };
+        _busy.IndeterminateTintList = Android.Content.Res.ColorStateList.ValueOf(NeonTheme.Lime);
+        root.AddView(_busy);
 
         // The conversation.
         _transcript = new TranscriptAdapter(this);
@@ -239,6 +301,24 @@ public class ChatActivity : Activity
         _stopButton.Visibility = ViewStates.Gone;
         composeRow.AddView(_stopButton);
         root.AddView(composeRow);
+
+        // The Director toggle and Live.
+        var voiceRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        voiceRow.SetGravity(GravityFlags.CenterVertical);
+        voiceRow.SetPadding(0, padding / 2, 0, 0);
+
+        _directorButton = NeonTheme.StylePill(this, new Button(this) { Text = "Director" }, NeonTheme.Violet, 12f);
+        _directorButton.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+        _directorButton.Click += (_, _) => ToggleDirector();
+        voiceRow.AddView(_directorButton);
+
+        _liveButton = NeonTheme.StylePill(this, new Button(this) { Text = "Live" }, NeonTheme.Cyan, 14f);
+        _liveButton.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 2f);
+        _liveButton.Click += (_, _) => ToggleLive();
+        voiceRow.AddView(_liveButton);
+        root.AddView(voiceRow);
+
+        RenderVoiceButtons();
         return root;
     }
 
@@ -259,12 +339,21 @@ public class ChatActivity : Activity
 
         var device = _chat?.Devices.FirstOrDefault(d => d.DeviceId == _settings.ChatDeviceId);
         _deviceName = device?.DeviceName ?? (_settings.ChatDeviceId.Length > 0 ? "…" : string.Empty);
+
+        // The chat's name as the device's tree has it: it follows a rename at the desk.
+        var named = device?.Tree.Threads.FirstOrDefault(t => string.Equals(t.Id, _settings.ChatStateId, StringComparison.Ordinal))?.Name;
+        if (!string.IsNullOrWhiteSpace(named) && named != _settings.ChatName)
+        {
+            AutomatonDebug.LogInfo($"ChatActivity.RenderHeader: the chat is called '{named}' on {_deviceName}");
+            _settings.ChatName = named;
+        }
+
         _title.Text = IsNewChat ? "New chat"
             : string.IsNullOrWhiteSpace(_settings.ChatName) ? "Choose a chat"
             : _settings.ChatName;
-        _subtitle.Text = IsNewChat ? $"on {_deviceName} · tap for chats"
+        _subtitle.Text = IsNewChat ? $"on {_deviceName} · pull down for chats"
             : string.IsNullOrWhiteSpace(_settings.ChatStateId) ? "tap to choose a chat"
-            : $"on {_deviceName} · tap for chats";
+            : $"on {_deviceName} · pull down for chats";
     }
 
     private void OnDevicesChanged() => RunOnUiThread(() =>
@@ -294,6 +383,8 @@ public class ChatActivity : Activity
         var state = _settings.ChatStateId;
         _loadedKey = $"{device}/{state}";
         _loadWaiting = false;
+        _loading = true;
+        RenderBusy();
         SetStatus("Loading…");
         AutomatonDebug.LogInfo($"ChatActivity.LoadAsync: Entry - {state} on {device}");
         try
@@ -301,8 +392,11 @@ public class ChatActivity : Activity
             var transcript = await _chat.LoadAsync(device, state, MessagesShown);
             RunOnUiThread(() =>
             {
+                _loading = false;
+                _deskBusy = transcript.IsProcessing;
                 Render(transcript);
                 SetStatus(transcript.IsProcessing ? (transcript.StatusText ?? "Working at the desk…") : string.Empty);
+                RenderBusy();
             });
         }
         catch (Exception ex)
@@ -310,7 +404,9 @@ public class ChatActivity : Activity
             AutomatonDebug.LogWarning($"ChatActivity.LoadAsync: {ex.Message} - will try again when the device is reachable");
             RunOnUiThread(() =>
             {
+                _loading = false;
                 _loadWaiting = true;
+                RenderBusy();
                 SetStatus($"Could not load the chat yet ({ex.Message}); trying again when the device is reachable…");
             });
         }
@@ -324,11 +420,9 @@ public class ChatActivity : Activity
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(transcript.DisplayName) && transcript.DisplayName != _settings.ChatName)
-        {
-            _settings.ChatName = transcript.DisplayName;
-            RenderHeader();
-        }
+        // The transcript's display name is whatever the last sender called the chat (often its id),
+        // so the name comes from the device's tree instead (RenderHeader).
+        RenderHeader();
 
         _settingVerbosity = true;
         var index = Array.IndexOf(Verbosities, (transcript.Verbosity ?? DirectorChatVerbosity.Normal).ToLowerInvariant());
@@ -343,8 +437,7 @@ public class ChatActivity : Activity
 
         foreach (var message in transcript.Messages)
         {
-            var entry = Entry(message);
-            if (entry != null)
+            foreach (var entry in Entries(message))
             {
                 _transcript.Add(entry);
             }
@@ -354,42 +447,132 @@ public class ChatActivity : Activity
         ScrollToEnd();
     }
 
-    /// <summary>What the phone shows of one message: the words, and which tools it used; nothing for tool plumbing.</summary>
-    private static TranscriptEntry? Entry(ChatTranscriptMessage message)
-    {
-        var text = message.Content;
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            text = string.Join("\n", message.Parts.Where(p => p.Type == "text" && !string.IsNullOrWhiteSpace(p.Text)).Select(p => p.Text));
-        }
+    /// <summary>How much of a model's thinking a bubble shows; the rest is on the desk.</summary>
+    private const int ThinkingShown = 600;
 
-        var tools = message.Parts.Where(p => p.Type == "tool" && !string.IsNullOrWhiteSpace(p.Tool)).Select(p => p.Tool!).Distinct().ToList();
+    /// <summary>
+    /// What the phone shows of one message, in the order it happened: the words (magenta), and each
+    /// piece of thinking and each tool call as a bubble of its own (white on green). Nothing for tool
+    /// plumbing - the pictures computer-use tools send back ride in as user messages.
+    /// </summary>
+    private static IEnumerable<TranscriptEntry> Entries(ChatTranscriptMessage message)
+    {
         switch (message.Role)
         {
             case "user":
-                // Pictures from computer-use tools ride in as user messages; they are not Operator's words.
+            {
+                var text = string.IsNullOrWhiteSpace(message.Content)
+                    ? string.Join("\n", message.Parts.Where(p => p.Type == "text" && !string.IsNullOrWhiteSpace(p.Text)).Select(p => p.Text))
+                    : message.Content;
                 if (string.IsNullOrWhiteSpace(text) || text.StartsWith("[tool output]", StringComparison.Ordinal))
                 {
-                    return null;
+                    yield break;
                 }
 
-                return new TranscriptEntry { Who = "You", Text = text.Trim(), Accent = NeonTheme.Cyan };
+                yield return new TranscriptEntry { Who = "You", Text = text.Trim(), Accent = NeonTheme.Cyan };
+                yield break;
+            }
+
             case "assistant":
-                if (string.IsNullOrWhiteSpace(text) && tools.Count == 0)
+            {
+                // No parts: the words are all there is.
+                if (message.Parts.Count == 0)
                 {
-                    return null;
+                    if (!string.IsNullOrWhiteSpace(message.Content))
+                    {
+                        yield return Reply(message.Content);
+                    }
+
+                    yield break;
                 }
 
-                var body = (text ?? string.Empty).Trim();
-                if (tools.Count > 0)
+                // Words that follow one another are one bubble; thinking and tools break them up.
+                var words = new System.Text.StringBuilder();
+                var anyWords = false;
+                foreach (var part in message.Parts)
                 {
-                    body += (body.Length > 0 ? "\n" : string.Empty) + $"· used {string.Join(", ", tools)}";
+                    switch (part.Type)
+                    {
+                        case "text":
+                            if (!string.IsNullOrWhiteSpace(part.Text))
+                            {
+                                words.Append(words.Length > 0 ? "\n" : string.Empty).Append(part.Text.Trim());
+                                anyWords = true;
+                            }
+
+                            break;
+
+                        case "reasoning":
+                            if (string.IsNullOrWhiteSpace(part.Text))
+                            {
+                                break;
+                            }
+
+                            if (words.Length > 0)
+                            {
+                                yield return Reply(words.ToString());
+                                words.Clear();
+                            }
+
+                            yield return Thinking(part.Text);
+                            break;
+
+                        case "tool":
+                            if (string.IsNullOrWhiteSpace(part.Tool))
+                            {
+                                break;
+                            }
+
+                            if (words.Length > 0)
+                            {
+                                yield return Reply(words.ToString());
+                                words.Clear();
+                            }
+
+                            yield return ToolCall(part);
+                            break;
+                    }
                 }
 
-                return new TranscriptEntry { Who = "Automaton", Text = body, Accent = NeonTheme.Magenta };
-            default:
-                return null;
+                if (words.Length > 0)
+                {
+                    yield return Reply(words.ToString());
+                }
+                else if (!anyWords && !string.IsNullOrWhiteSpace(message.Content) && !message.Parts.Any(p => p.Type is "reasoning" or "tool"))
+                {
+                    yield return Reply(message.Content);
+                }
+
+                yield break;
+            }
         }
+    }
+
+    private static TranscriptEntry Reply(string text) => new() { Who = "Automaton", Text = text.Trim(), Accent = NeonTheme.Magenta };
+
+    private static TranscriptEntry Thinking(string text)
+    {
+        var shown = text.Trim();
+        if (shown.Length > ThinkingShown)
+        {
+            shown = shown[..ThinkingShown].TrimEnd() + "…";
+        }
+
+        return new TranscriptEntry { Who = "Thinking", Text = shown, Accent = NeonTheme.Lime, Ink = Color.White };
+    }
+
+    /// <summary>A tool call: its name, how it went, and its title or error.</summary>
+    private static TranscriptEntry ToolCall(ChatTranscriptPart part)
+    {
+        var status = part.State?.Status;
+        var line = string.IsNullOrWhiteSpace(status) || status == "completed" ? part.Tool! : $"{part.Tool} · {status}";
+        var detail = !string.IsNullOrWhiteSpace(part.State?.Error) ? part.State!.Error : part.State?.Title;
+        if (!string.IsNullOrWhiteSpace(detail))
+        {
+            line += "\n" + detail.Trim();
+        }
+
+        return new TranscriptEntry { Who = status == "error" ? "Tool · failed" : "Tool", Text = line, Accent = NeonTheme.Lime, Ink = Color.White };
     }
 
     private static TranscriptEntry Note(string text) => new() { Who = "·", Text = text, Accent = NeonTheme.Dim };
@@ -402,14 +585,21 @@ public class ChatActivity : Activity
         }
 
         var text = _composer.Text?.Trim() ?? string.Empty;
-        if (text.Length == 0 || _turnId != null)
+        if (text.Length == 0 || _turnId != null || _awaitingDirector)
         {
             return;
         }
 
         if (string.IsNullOrWhiteSpace(_settings.ChatDeviceId))
         {
-            StartActivity(new Intent(this, typeof(ChatsActivity)));
+            OpenChats();
+            return;
+        }
+
+        if (DirectorMode)
+        {
+            _composer.Text = string.Empty;
+            await SendToDirectorAsync(text);
             return;
         }
 
@@ -500,6 +690,7 @@ public class ChatActivity : Activity
             }
 
             _turnId = null;
+            _deskBusy = transcript?.IsProcessing == true;
             SetTurnRunning(false);
             if (transcript != null && transcript.Messages.Count > 0)
             {
@@ -575,20 +766,388 @@ public class ChatActivity : Activity
         builder.Show();
     }
 
-    // ---- Helpers ----
+    // ---- Connection, Live and the Director (XADVPS.md §0f) ----
 
-    private void SwitchToDirector()
+    /// <summary>
+    /// The connection is started from here now the app opens on this screen: the service that keeps
+    /// it alive, the client, and a nudge to cut a reconnect backoff short.
+    /// </summary>
+    private void EnsureConnection()
     {
-        AutomatonDebug.LogInfo("ChatActivity.SwitchToDirector");
-        if (_settings != null)
+        var settings = DirectorApp.Settings(this);
+        if (!settings.IsComplete)
         {
-            _settings.ChatMode = false;
+            SetStatus("Not set up. Swipe to Settings and enter the master address, port and shared key.");
+            AutomatonDebug.LogInfo("ChatActivity.EnsureConnection: settings incomplete");
+            return;
         }
 
-        var intent = new Intent(this, typeof(ChatDirectorActivity));
-        intent.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop);
-        StartActivity(intent);
-        Finish();
+        AskForNotificationPermission();
+        DirectorConnectionService.Ensure(this);
+        var client = DirectorApp.Client(this);
+        client.Start();
+        client.Nudge("the Chat screen came to the front");
+    }
+
+    /// <summary>
+    /// The phone talks to the device whose chat is open: its Director and its live voice. "Talking to"
+    /// in Settings follows.
+    /// </summary>
+    private void FollowChatDevice()
+    {
+        if (_session == null || _settings == null || string.IsNullOrWhiteSpace(_settings.ChatDeviceId))
+        {
+            return;
+        }
+
+        if (string.Equals(_session.TargetDeviceId, _settings.ChatDeviceId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        AutomatonDebug.LogInfo($"ChatActivity.FollowChatDevice: talking to {_settings.ChatDeviceId} now (was '{_session.TargetDeviceId}')");
+        _session.TargetDeviceId = _settings.ChatDeviceId;
+    }
+
+    private void ResumeVoice()
+    {
+        AutomatonDebug.LogInfo("ChatActivity.ResumeVoice: Entry");
+        _isResumed = true;
+        _session = DirectorApp.Session(this);
+        _session.DirectorSaid += OnDirectorSaid;
+        _session.DirectorEvent += OnDirectorEvent;
+        _live = DirectorApp.Live(this);
+        _live.Changed += OnLiveChanged;
+        _live.StatusChanged += OnLiveStatus;
+        _live.Heard += OnLiveHeard;
+        FollowChatDevice();
+        RenderVoiceButtons();
+        AutomatonDebug.LogInfo("ChatActivity.ResumeVoice: Exit");
+    }
+
+    private void PauseVoice()
+    {
+        AutomatonDebug.LogInfo("ChatActivity.PauseVoice: Entry");
+        _isResumed = false;
+        if (_session != null)
+        {
+            _session.DirectorSaid -= OnDirectorSaid;
+            _session.DirectorEvent -= OnDirectorEvent;
+        }
+
+        // Live voice carries on with the screen off or another app in front: it is a call, not a page.
+        if (_live != null)
+        {
+            _live.Changed -= OnLiveChanged;
+            _live.StatusChanged -= OnLiveStatus;
+            _live.Heard -= OnLiveHeard;
+        }
+
+        AutomatonDebug.LogInfo("ChatActivity.PauseVoice: Exit");
+    }
+
+    /// <summary>The Director toggle is on and there is a chat for it to be about.</summary>
+    private bool DirectorMode => _settings?.ChatDirector == true && !IsNewChat && !string.IsNullOrWhiteSpace(_settings.ChatStateId);
+
+    private void RenderVoiceButtons()
+    {
+        if (_settings == null)
+        {
+            return;
+        }
+
+        if (_directorButton != null)
+        {
+            var on = _settings.ChatDirector;
+            var accent = on ? NeonTheme.Violet : NeonTheme.Dim;
+            _directorButton.Background = NeonTheme.PillButton(this, accent);
+            _directorButton.SetTextColor(accent);
+        }
+
+        if (_composer != null)
+        {
+            _composer.Hint = DirectorMode ? "Message this chat's Director…" : "Message this chat…";
+        }
+
+        if (_sendButton != null)
+        {
+            _sendButton.Text = DirectorMode ? "To Director" : "Send";
+        }
+
+        var live = _live?.IsOn == true;
+        if (_liveButton != null)
+        {
+            var accent = live ? NeonTheme.Lime : NeonTheme.Cyan;
+            _liveButton.Text = live ? "Live ●" : "Live";
+            _liveButton.Background = NeonTheme.PillButton(this, accent);
+            _liveButton.SetTextColor(accent);
+        }
+    }
+
+    /// <summary>
+    /// The Director toggle, as in the desktop composer: on, what is typed or said goes to this chat's
+    /// Director rather than the chat's model. Remembered.
+    /// </summary>
+    private void ToggleDirector()
+    {
+        if (_settings == null)
+        {
+            return;
+        }
+
+        _settings.ChatDirector = !_settings.ChatDirector;
+        AutomatonDebug.LogInfo($"ChatActivity.ToggleDirector: now {_settings.ChatDirector}");
+        RenderVoiceButtons();
+
+        // A live conversation is with one or the other; it ends here and starts again on a tap.
+        if (_live?.IsOn == true)
+        {
+            _live.Stop("You switched between the chat and its Director.");
+        }
+
+        Toast.MakeText(
+            this,
+            _settings.ChatDirector ? "Talking to this chat's Director." : "Talking to the chat.",
+            ToastLength.Short)?.Show();
+    }
+
+    private void ToggleLive()
+    {
+        AutomatonDebug.LogInfo($"ChatActivity.ToggleLive: on={_live?.IsOn}");
+        if (_live == null || _session == null || _settings == null)
+        {
+            return;
+        }
+
+        if (_live.IsOn)
+        {
+            _live.Stop("You switched live voice off.");
+            return;
+        }
+
+        if (CheckSelfPermission(Manifest.Permission.RecordAudio) != Permission.Granted)
+        {
+            AutomatonDebug.LogInfo("ChatActivity.ToggleLive: asking for the microphone");
+            RequestPermissions([Manifest.Permission.RecordAudio], RecordAudioRequestCode);
+            return;
+        }
+
+        if (IsNewChat || string.IsNullOrWhiteSpace(_settings.ChatStateId))
+        {
+            Toast.MakeText(this, "Open a chat first - a new one needs its first message typed.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        FollowChatDevice();
+        if (!_session.IsAttached)
+        {
+            Toast.MakeText(this, $"Not connected to {_deviceName} yet.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        _liveLine = "Starting live voice…";
+        SetStatus(_liveLine);
+        var director = DirectorMode;
+        AutomatonDebug.LogInfo($"ChatActivity.ToggleLive: starting with {(director ? "the chat's Director" : "the chat")} {_settings.ChatStateId} on {_deviceName}");
+        _ = _live.StartAsync(_session, _settings.ChatStateId, director);
+    }
+
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        var granted = grantResults.Length > 0 && grantResults[0] == Permission.Granted;
+        if (requestCode == PostNotificationsRequestCode)
+        {
+            AutomatonDebug.LogInfo($"ChatActivity.OnRequestPermissionsResult: notifications granted={granted}");
+            return;
+        }
+
+        if (requestCode != RecordAudioRequestCode)
+        {
+            return;
+        }
+
+        AutomatonDebug.LogInfo($"ChatActivity.OnRequestPermissionsResult: microphone granted={granted}");
+        SetStatus(granted ? "Microphone ready. Tap Live to talk." : "Live voice needs the microphone.");
+    }
+
+    /// <summary>
+    /// Asked for so the connection service's notification shows. The service runs whether or not it
+    /// is granted, so a refusal costs only the indicator.
+    /// </summary>
+    private void AskForNotificationPermission()
+    {
+        if (Build.VERSION.SdkInt < BuildVersionCodes.Tiramisu || _askedNotifications)
+        {
+            return;
+        }
+
+        _askedNotifications = true;
+        if (CheckSelfPermission(Manifest.Permission.PostNotifications) == Permission.Granted)
+        {
+            return;
+        }
+
+        AutomatonDebug.LogInfo("ChatActivity.AskForNotificationPermission: requesting");
+        RequestPermissions([Manifest.Permission.PostNotifications], PostNotificationsRequestCode);
+    }
+
+    private void OnLiveChanged(bool on, string message)
+    {
+        RunOnUiThread(() =>
+        {
+            AutomatonDebug.LogInfo($"ChatActivity.OnLiveChanged: on={on} - {message}");
+            _transcript?.Add(Note(on
+                ? (DirectorMode ? "Live with this chat's Director - just talk, and talk over it to interrupt." : "Live - just talk, and talk over the reply to interrupt.")
+                : message));
+            _transcript?.NotifyDataSetChanged();
+            ScrollToEnd();
+            _liveLine = on ? "Listening" : string.Empty;
+            _liveThinking = false;
+            SetStatus(_liveLine);
+            RenderBusy();
+            RenderVoiceButtons();
+
+            // What was said live is in the chat now; the device's own record shows it whole.
+            if (!on && !DirectorMode && !string.IsNullOrWhiteSpace(_settings?.ChatStateId))
+            {
+                _ = LoadAsync();
+            }
+        });
+    }
+
+    private void OnLiveStatus(string state, string line)
+    {
+        RunOnUiThread(() =>
+        {
+            _liveLine = line;
+            _liveThinking = string.Equals(state, "thinking", StringComparison.OrdinalIgnoreCase);
+            SetStatus(line);
+            RenderBusy();
+        });
+    }
+
+    private void OnLiveHeard(string text)
+    {
+        RunOnUiThread(() =>
+        {
+            _transcript?.Add(new TranscriptEntry { Who = "You", Text = text, Accent = NeonTheme.Cyan });
+            _transcript?.NotifyDataSetChanged();
+            ScrollToEnd();
+        });
+    }
+
+    /// <summary>
+    /// The Director's words (a typed message's answer, or live voice's), or a live reply from the chat:
+    /// shown in the conversation. The Director's unprompted news shows only while the toggle is on.
+    /// </summary>
+    private void OnDirectorSaid(string text)
+    {
+        RunOnUiThread(() =>
+        {
+            if (!_isResumed || _transcript == null || string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+
+            var live = _live?.IsOn == true;
+            if (!DirectorMode && !live && !_awaitingDirector)
+            {
+                AutomatonDebug.Log("ChatActivity.OnDirectorSaid: the Director spoke while the toggle is off; not shown here");
+                return;
+            }
+
+            var fromDirector = DirectorMode || _awaitingDirector;
+            var entry = new TranscriptEntry
+            {
+                Who = fromDirector ? "Director" : "Automaton",
+                Text = text,
+                Accent = fromDirector ? NeonTheme.Violet : NeonTheme.Magenta
+            };
+
+            // A typed message to the Director left a placeholder; the answer takes its place.
+            if (_awaitingDirector)
+            {
+                _awaitingDirector = false;
+                RenderBusy();
+                _transcript.ReplaceLast(entry);
+            }
+            else
+            {
+                _transcript.Add(entry);
+            }
+
+            _transcript.NotifyDataSetChanged();
+            ScrollToEnd();
+        });
+    }
+
+    private void OnDirectorEvent(string kind, string text)
+    {
+        RunOnUiThread(() =>
+        {
+            if (!_isResumed || !string.Equals(kind, DirectorEventKinds.Status, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (_awaitingDirector || DirectorMode)
+            {
+                SetStatus(string.IsNullOrWhiteSpace(text) ? _liveLine : text);
+            }
+        });
+    }
+
+    /// <summary>A typed message for this chat's Director: shown, sent, and answered by <see cref="OnDirectorSaid"/>.</summary>
+    private async Task SendToDirectorAsync(string text)
+    {
+        if (_session == null || _settings == null || _transcript == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.LogInfo($"ChatActivity.SendToDirectorAsync: {text.Length} chars about chat {_settings.ChatStateId}");
+        FollowChatDevice();
+        _transcript.Add(new TranscriptEntry { Who = "You → Director", Text = text, Accent = NeonTheme.Cyan });
+        _transcript.Add(new TranscriptEntry { Who = "Director", Text = "…", Accent = NeonTheme.Violet });
+        _transcript.NotifyDataSetChanged();
+        ScrollToEnd();
+        _awaitingDirector = true;
+        RenderBusy();
+        SetStatus("Asking the Director…");
+
+        if (!await _session.SendAsync(text, _settings.ChatStateId))
+        {
+            AutomatonDebug.LogWarning("ChatActivity.SendToDirectorAsync: not sent");
+            RunOnUiThread(() =>
+            {
+                _awaitingDirector = false;
+                RenderBusy();
+                _transcript.ReplaceLast(Note("Not sent: not connected."));
+                _transcript.NotifyDataSetChanged();
+                SetStatus(string.Empty);
+            });
+        }
+    }
+
+    // ---- Helpers ----
+
+
+    /// <summary>Lights the busy bar while anything is on its way, and puts it out when nothing is.</summary>
+    private void RenderBusy()
+    {
+        if (_busy == null)
+        {
+            return;
+        }
+
+        var busy = _loading || _turnId != null || _awaitingDirector || _deskBusy || _liveThinking;
+        var wanted = busy ? ViewStates.Visible : ViewStates.Invisible;
+        if (_busy.Visibility != wanted)
+        {
+            AutomatonDebug.Log($"ChatActivity.RenderBusy: {(busy ? "busy" : "idle")} (load={_loading}, turn={_turnId != null}, director={_awaitingDirector}, desk={_deskBusy}, live={_liveThinking})");
+            _busy.Visibility = wanted;
+        }
     }
 
     private void SetTurnRunning(bool running)
@@ -602,6 +1161,8 @@ public class ChatActivity : Activity
         {
             _stopButton.Visibility = running ? ViewStates.Visible : ViewStates.Gone;
         }
+
+        RenderBusy();
     }
 
     private void SetStatus(string text)

@@ -235,7 +235,7 @@ public sealed class DirectorConnectionService : Service
         var open = PendingIntent.GetActivity(
             this,
             0,
-            new Intent(this, typeof(ChatDirectorActivity)).SetFlags(ActivityFlags.SingleTop),
+            new Intent(this, typeof(ChatActivity)).SetFlags(ActivityFlags.SingleTop),
             PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
 
         var stop = PendingIntent.GetService(

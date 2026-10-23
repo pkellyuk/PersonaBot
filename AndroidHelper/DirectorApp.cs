@@ -24,6 +24,7 @@ public static class DirectorApp
     private static DirectorSession? _session;
     private static DirectorVpsClient? _vps;
     private static DirectorChatClient? _chat;
+    private static DirectorInboxClient? _inbox;
     private static DirectorAudio? _audio;
     private static DirectorLiveController? _live;
     private static NetworkWatcher? _networkWatcher;
@@ -232,6 +233,7 @@ public static class DirectorApp
             // Made with the connection, not when the chat screen first opens: a device's chats
             // broadcast before then would otherwise be missed.
             _chat ??= new DirectorChatClient(client);
+            _inbox ??= new DirectorInboxClient(client);
             return _session;
         }
     }
@@ -265,6 +267,29 @@ public static class DirectorApp
         }
     }
 
+    /// <summary>Every desktop's Inbox (XADVPS.md §0f). Rebuilt with the connection.</summary>
+    public static DirectorInboxClient Inbox(Context context)
+    {
+        if (context == null)
+        {
+            AutomatonDebug.LogError("DirectorApp.Inbox: context is null");
+            throw new ArgumentNullException(nameof(context));
+        }
+
+        var client = Client(context);
+        lock (Lock)
+        {
+            if (_inbox != null)
+            {
+                return _inbox;
+            }
+
+            AutomatonDebug.LogInfo("DirectorApp.Inbox: creating the Inbox client");
+            _inbox = new DirectorInboxClient(client);
+            return _inbox;
+        }
+    }
+
     /// <summary>Chat mode's side of the remote-chat protocol (XADVPS.md §2). Rebuilt with the connection.</summary>
     public static DirectorChatClient Chat(Context context)
     {
@@ -286,6 +311,17 @@ public static class DirectorApp
             _chat = new DirectorChatClient(client);
             return _chat;
         }
+    }
+
+    /// <summary>
+    /// The Director host - the picker's device, or the first that hosts a Director - which Chat mode
+    /// asks to read replies aloud in the Director's voice (XADVPS.md §2.1).
+    /// </summary>
+    public static string DirectorHost(Context context)
+    {
+        var host = VpsTarget(Session(context));
+        AutomatonDebug.LogInfo($"DirectorApp.DirectorHost: '{host}'");
+        return host;
     }
 
     /// <summary>The Director picker's device; when it is empty (the master), the first device that hosts a Director.</summary>
@@ -366,8 +402,11 @@ public static class DirectorApp
         DirectorSession? session;
         DirectorVpsClient? vps;
         DirectorChatClient? chat;
+        DirectorInboxClient? inbox;
         lock (Lock)
         {
+            inbox = _inbox;
+            _inbox = null;
             client = _client;
             session = _session;
             vps = _vps;
@@ -379,6 +418,7 @@ public static class DirectorApp
         }
 
         chat?.Dispose();
+        inbox?.Dispose();
         vps?.Dispose();
         session?.Dispose();
 

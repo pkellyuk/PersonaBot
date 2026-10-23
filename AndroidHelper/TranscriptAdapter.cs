@@ -16,6 +16,9 @@ public sealed class TranscriptEntry
     public required string Who { get; init; }
     public required string Text { get; init; }
     public required Color Accent { get; init; }
+
+    /// <summary>The words' colour; the theme's ink unless a kind of row has its own (thinking and tools: white).</summary>
+    public Color? Ink { get; init; }
 }
 
 /// <summary>
@@ -187,6 +190,7 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
         if (column.GetChildAt(1) is TextView body)
         {
             body.Text = entry.Text;
+            body.SetTextColor(entry.Ink ?? NeonTheme.Ink);
         }
     }
 }

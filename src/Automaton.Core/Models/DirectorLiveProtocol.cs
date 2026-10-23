@@ -37,9 +37,20 @@ public static class DirectorLiveEcho
     public const string None = "none";
 }
 
-/// <summary>Client to host: start a live conversation with the Director.</summary>
+/// <summary>
+/// Client to host: start a live conversation - with the Director, or with a chat on the host
+/// (XADVPS.md §0f).
+/// </summary>
 public sealed class DirectorLiveStartBody
 {
+    /// <summary>A chat on the host (its thread id) to talk to. Empty: the main Director.</summary>
+    [JsonPropertyName("chatId")]
+    public string? ChatId { get; set; }
+
+    /// <summary>With <see cref="ChatId"/>: talk to that chat's Director rather than to the chat's model.</summary>
+    [JsonPropertyName("director")]
+    public bool Director { get; set; }
+
     [JsonPropertyName("sampleRate")]
     public int SampleRate { get; set; } = DirectorLiveAudioFormats.CaptureSampleRate;
 

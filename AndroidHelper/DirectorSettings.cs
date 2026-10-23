@@ -2,7 +2,6 @@ using System;
 using Android.Content;
 using Automaton.Core.Services;
 using Automaton.Core.Director;
-using Automaton.Core.Voice;
 
 namespace AndroidHelper;
 
@@ -25,29 +24,10 @@ public sealed class DirectorSettings : IDirectorClientSettings
     private const string KeyDeviceId = "device_id";
     private const string KeyTargetDeviceId = "target_device_id";
     private const string KeyVerboseLogging = "verbose_logging";
-    private const string KeyAutoSendEnabled = "auto_send_enabled";
-    private const string KeyAutoSendPauseMs = "auto_send_pause_ms";
-    private const string KeyWakeWordEnabled = "wake_word_enabled";
-    private const string KeyWakePhrase = "wake_phrase";
-    private const string KeyChatMode = "chat_mode";
     private const string KeyChatDeviceId = "chat_device_id";
     private const string KeyChatStateId = "chat_state_id";
     private const string KeyChatName = "chat_name";
-
-    // The auto-send bounds are the shared ones. Named here as well because the settings
-    // screen reads them, but defined once, in the class that enforces them.
-
-    /// <summary>How long a silence has to last before the composed message goes by itself.</summary>
-    public const int AutoSendPauseDefaultMs = DirectorAutoSend.PauseDefaultMs;
-
-    /// <summary>
-    /// Below this the timer fires between two dictated phrases and sends half a sentence;
-    /// there is no useful value under a second.
-    /// </summary>
-    public const int AutoSendPauseMinimumMs = DirectorAutoSend.PauseMinimumMs;
-
-    /// <summary>Above this it is not an auto-send, it is a forgotten message.</summary>
-    public const int AutoSendPauseMaximumMs = DirectorAutoSend.PauseMaximumMs;
+    private const string KeyChatDirector = "chat_director";
 
     private readonly ISharedPreferences _preferences;
 
@@ -122,19 +102,6 @@ public sealed class DirectorSettings : IDirectorClientSettings
         set => Put(KeyTargetDeviceId, value ?? string.Empty);
     }
 
-    /// <summary>Chat mode (XADVPS.md §2): talking straight to one chat rather than to the Director. Remembered.</summary>
-    public bool ChatMode
-    {
-        get => _preferences.GetBoolean(KeyChatMode, false);
-        set
-        {
-            var editor = _preferences.Edit();
-            editor?.PutBoolean(KeyChatMode, value);
-            Commit(editor);
-            AutomatonDebug.LogInfo($"DirectorSettings.ChatMode: set to {value}");
-        }
-    }
-
     /// <summary>The device the chosen chat lives on.</summary>
     public string ChatDeviceId
     {
@@ -157,72 +124,18 @@ public sealed class DirectorSettings : IDirectorClientSettings
     }
 
     /// <summary>
-    /// Whether a pause in the composing sends the message by itself.
-    ///
-    /// Off by default. Sending is the one irreversible thing this app does, and a timer
-    /// that does it without being asked is not something to opt a new install into.
+    /// The Chat screen's Director toggle (XADVPS.md §0f): what is typed or said goes to the open
+    /// chat's Director rather than the chat's model. Remembered; off unless turned on.
     /// </summary>
-    public bool AutoSendEnabled
+    public bool ChatDirector
     {
-        get => _preferences.GetBoolean(KeyAutoSendEnabled, false);
+        get => _preferences.GetBoolean(KeyChatDirector, false);
         set
         {
             var editor = _preferences.Edit();
-            editor?.PutBoolean(KeyAutoSendEnabled, value);
+            editor?.PutBoolean(KeyChatDirector, value);
             Commit(editor);
-            AutomatonDebug.LogInfo($"DirectorSettings.AutoSendEnabled: set to {value}");
-        }
-    }
-
-    /// <summary>
-    /// Whether the foreground Director screen listens for the local wake phrase.
-    /// Off by default because it keeps the microphone active while the screen is open.
-    /// </summary>
-    public bool WakeWordEnabled
-    {
-        get => _preferences.GetBoolean(KeyWakeWordEnabled, false);
-        set
-        {
-            var editor = _preferences.Edit();
-            editor?.PutBoolean(KeyWakeWordEnabled, value);
-            Commit(editor);
-            AutomatonDebug.LogInfo($"DirectorSettings.WakeWordEnabled: set to {value}");
-        }
-    }
-
-    /// <summary>The normalized local phrase that arms request capture.</summary>
-    public string WakePhrase
-    {
-        get => VoiceActivationDefaults.NormalizeWakePhrase(_preferences.GetString(KeyWakePhrase, null));
-        set
-        {
-            var normalized = VoiceActivationDefaults.NormalizeWakePhrase(value);
-            var editor = _preferences.Edit();
-            editor?.PutString(KeyWakePhrase, normalized);
-            Commit(editor);
-            AutomatonDebug.LogInfo($"DirectorSettings.WakePhrase: set to '{normalized}'");
-        }
-    }
-
-    /// <summary>
-    /// The silence that counts as "finished talking", in milliseconds. Always returned
-    /// inside the supported range, so a value written by an older build - or by hand -
-    /// cannot produce a timer that fires instantly or never.
-    /// </summary>
-    public int AutoSendPauseMs
-    {
-        get
-        {
-            var stored = _preferences.GetInt(KeyAutoSendPauseMs, AutoSendPauseDefaultMs);
-            return Math.Clamp(stored, AutoSendPauseMinimumMs, AutoSendPauseMaximumMs);
-        }
-        set
-        {
-            var clamped = Math.Clamp(value, AutoSendPauseMinimumMs, AutoSendPauseMaximumMs);
-            var editor = _preferences.Edit();
-            editor?.PutInt(KeyAutoSendPauseMs, clamped);
-            Commit(editor);
-            AutomatonDebug.LogInfo($"DirectorSettings.AutoSendPauseMs: set to {clamped} (asked for {value})");
+            AutomatonDebug.LogInfo($"DirectorSettings.ChatDirector: set to {value}");
         }
     }
 

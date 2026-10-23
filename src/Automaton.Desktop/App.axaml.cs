@@ -43,6 +43,9 @@ public partial class App : Application
     // Answers a Director client's "send me your chats" (XADVPS.md §2); held for the app's life.
     private static Automaton.Core.Services.DirectorChatTreeHost? _chatTreeHost;
 
+    // A Director client's view of this device's Inbox (XADVPS.md §0f); held for the app's life.
+    private static Automaton.Core.Services.DirectorInboxHost? _inboxHost;
+
     /// <summary>Cached "can this machine serve a Director" probe, shared by both hosts.</summary>
     private static Automaton.UI.Services.DirectorServiceability? _serviceability;
     private static List<Avalonia.Styling.Style>? _activeFontStyles;
@@ -808,6 +811,13 @@ public partial class App : Application
             void OnPhoneGoingLive() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 serviceProvider.GetService<MainWindowViewModel>()?.OnRemoteLiveVoiceStarting());
 
+            // A phone's live voice talking to a chat (XADVPS.md §0f): each spoken turn goes the way a
+            // phone's typed message does, so the desk sees it run.
+            var remoteSession = serviceProvider.GetService<RemoteSessionService>();
+            Func<string, string, Action<string>, System.Threading.CancellationToken, Task<bool>>? SendSpokenTurn = remoteSession == null
+                ? null
+                : async (chat, text, onText, ct) => (await remoteSession.SendSpokenTurnAsync(chat, text, onText, ct)).Success;
+
             var masterTransport = new MasterDirectorTransport(masterServer, identity);
             var masterHost = new Automaton.UI.Services.RemoteDirectorHost(
                 masterTransport,
@@ -817,6 +827,7 @@ public partial class App : Application
                 transcriber,
                 liveVoiceConfig);
             masterHost.LiveVoiceStarting += OnPhoneGoingLive;
+            masterHost.SendSpokenTurn = SendSpokenTurn;
             _remoteDirectorHosts.Add(masterHost);
 
             var slaveConnection = serviceProvider.GetRequiredService<SlaveConnectionService>();
@@ -830,7 +841,21 @@ public partial class App : Application
                 transcriber,
                 liveVoiceConfig);
             slaveHost.LiveVoiceStarting += OnPhoneGoingLive;
+            slaveHost.SendSpokenTurn = SendSpokenTurn;
             _remoteDirectorHosts.Add(slaveHost);
+
+            // The phone's Inbox screen (XADVPS.md §0f), on the same two transports.
+            var inbox = serviceProvider.GetService<Automaton.Core.Services.InboxService>();
+            if (inbox != null)
+            {
+                _inboxHost = new Automaton.Core.Services.DirectorInboxHost(inbox);
+                _inboxHost.AddTransport(masterTransport);
+                _inboxHost.AddTransport(slaveTransport);
+            }
+            else
+            {
+                AutomatonDebug.LogWarning("App.StartRemoteDirectorHosts: no Inbox service; the phone's Inbox screen will stay empty");
+            }
 
             // Chat mode's "send me your chats" (XADVPS.md §2), on the same two transports.
             var chatTrees = new Automaton.Core.Services.DirectorChatTreeHost();

@@ -379,6 +379,11 @@ public class ChatDirectorActivity : Activity
 
         row.AddView(titles);
 
+        // The VPS on the Director's host, live (XADVPS.md §3).
+        var vpsButton = NeonTheme.StylePill(this, new Button(this) { Text = "VPS" }, NeonTheme.Cyan, 12f);
+        vpsButton.Click += (_, _) => StartActivity(new Intent(this, typeof(ComputerActivity)));
+        row.AddView(vpsButton);
+
         var settingsButton = NeonTheme.StylePill(this, new Button(this) { Text = "Setup" }, NeonTheme.Violet, 12f);
         settingsButton.Click += (_, _) => StartActivity(new Intent(this, typeof(SettingsActivity)));
         row.AddView(settingsButton);

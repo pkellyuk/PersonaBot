@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Android.Content;
 using Android.Net;
 using Automaton.Core.Services;
@@ -21,6 +22,7 @@ public static class DirectorApp
     private static DirectorSettings? _settings;
     private static DirectorSlaveClient? _client;
     private static DirectorSession? _session;
+    private static DirectorVpsClient? _vps;
     private static DirectorAudio? _audio;
     private static DirectorLiveController? _live;
     private static NetworkWatcher? _networkWatcher;
@@ -229,6 +231,47 @@ public static class DirectorApp
         }
     }
 
+    /// <summary>
+    /// The VPS on the Director's host (XADVPS.md §3). Rebuilt with the connection, like the session;
+    /// it asks the device the Director picker points at, which is the one with the VPS.
+    /// </summary>
+    public static DirectorVpsClient Vps(Context context)
+    {
+        if (context == null)
+        {
+            AutomatonDebug.LogError("DirectorApp.Vps: context is null");
+            throw new ArgumentNullException(nameof(context));
+        }
+
+        var client = Client(context);
+        var session = Session(context);
+        var settings = Settings(context);
+
+        lock (Lock)
+        {
+            if (_vps != null)
+            {
+                return _vps;
+            }
+
+            AutomatonDebug.LogInfo("DirectorApp.Vps: creating the VPS client");
+            _vps = new DirectorVpsClient(client, () => VpsTarget(session), () => settings.DeviceName);
+            return _vps;
+        }
+    }
+
+    /// <summary>The Director picker's device; when it is empty (the master), the first device that hosts a Director.</summary>
+    private static string VpsTarget(DirectorSession session)
+    {
+        var target = session.TargetDeviceId;
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            return target;
+        }
+
+        return session.DirectorDevices.FirstOrDefault()?.DeviceId ?? string.Empty;
+    }
+
     /// <summary>Live voice (LIVEVOICE.md §10i). One per process, so it outlives the screen.</summary>
     public static DirectorLiveController Live(Context context)
     {
@@ -293,14 +336,18 @@ public static class DirectorApp
 
         DirectorSlaveClient? client;
         DirectorSession? session;
+        DirectorVpsClient? vps;
         lock (Lock)
         {
             client = _client;
             session = _session;
+            vps = _vps;
             _client = null;
             _session = null;
+            _vps = null;
         }
 
+        vps?.Dispose();
         session?.Dispose();
 
         if (client == null)

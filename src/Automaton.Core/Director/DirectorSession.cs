@@ -711,6 +711,12 @@ public sealed class DirectorSession : IDisposable
             return;
         }
 
+        // The VPS's pictures share the connection but not this session: DirectorVpsClient takes them.
+        if (envelope.Type.StartsWith(DirectorVpsMessageTypes.TypePrefix, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         if (envelope.Type == ConnectionMessageTypes.DirectorLiveSpeech)
         {
             var speech = ConnectionMessageSerializer.DeserializeBody<DirectorLiveSpeechBody>(envelope);

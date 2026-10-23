@@ -229,6 +229,35 @@ public sealed class DirectorChatClient : IDisposable
         return sent;
     }
 
+    /// <summary>
+    /// Saves a chat's verbosity on its device now (conversation_configure), so the choice holds
+    /// before the next message - every reload of the chat reads it back from there. Returns
+    /// whether it was sent.
+    /// </summary>
+    public async Task<bool> ConfigureVerbosityAsync(string deviceId, string stateId, string verbosity)
+    {
+        AutomatonDebug.LogInfo($"DirectorChatClient.ConfigureVerbosityAsync: Entry - device={deviceId}, chat={stateId}, verbosity={verbosity}");
+        if (string.IsNullOrWhiteSpace(stateId) || string.IsNullOrWhiteSpace(verbosity))
+        {
+            AutomatonDebug.LogWarning("DirectorChatClient.ConfigureVerbosityAsync: Exit - no chat or no verbosity");
+            return false;
+        }
+
+        try
+        {
+            RequireTarget(deviceId);
+            var body = new ChatSessionInputBody { Kind = DirectorChatKinds.ConversationConfigure, StateId = stateId, Verbosity = verbosity };
+            var sent = await _client.SendAsync(ConnectionMessageTypes.SessionInput, body, deviceId);
+            AutomatonDebug.LogInfo($"DirectorChatClient.ConfigureVerbosityAsync: Exit - sent={sent != null}");
+            return sent != null;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"DirectorChatClient.ConfigureVerbosityAsync: Exit - could not send: {ex.Message}");
+            return false;
+        }
+    }
+
     /// <summary>Stops a running turn.</summary>
     public async Task CancelAsync(string turnRequestId)
     {

@@ -101,6 +101,9 @@ public static class DirectorChatKinds
     public const string ConversationGet = "conversation_get";
     public const string ConversationSendStreaming = "conversation_send_streaming";
 
+    /// <summary>Saves a chat's settings (its verbosity) at once, without sending a message.</summary>
+    public const string ConversationConfigure = "conversation_configure";
+
     /// <summary>session_event streams.</summary>
     public const string StreamText = "text";
     public const string StreamSession = "session";

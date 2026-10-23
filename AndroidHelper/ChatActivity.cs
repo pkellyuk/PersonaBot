@@ -57,7 +57,12 @@ public class ChatActivity : Activity
     private bool _loadWaiting;
     private string? _turnId;
     private string _deviceName = string.Empty;
-    private bool _settingVerbosity;
+    // The verbosity the drop-down shows. A selection equal to it is the screen's own (Spinner
+    // reports SetSelection later, after any flag around it is down), not the person's.
+    private string _shownVerbosity = DirectorChatVerbosity.Normal;
+
+    // Chosen here and sent, but not yet read back from the device: a reload in between keeps it.
+    private string? _pendingVerbosity;
 
     // The Chats screen opens by itself once, when there is no chat yet; after that, Back must leave it
     // closed (it opened again on every return, so it could not be swiped away).
@@ -243,13 +248,7 @@ public class ChatActivity : Activity
         _verbosity.Adapter = choices;
         _verbosity.SetSelection(1);
         _verbosity.Background = NeonTheme.PanelBox(this, NeonTheme.Cyan, 8f);
-        _verbosity.ItemSelected += (_, e) =>
-        {
-            if (!_settingVerbosity)
-            {
-                AutomatonDebug.LogInfo($"ChatActivity: verbosity {Verbosities[e.Position]} (sent with the next message)");
-            }
-        };
+        _verbosity.ItemSelected += (_, e) => OnVerbosityChosen(e.Position);
         controls.AddView(_verbosity);
         _status = NeonTheme.Label(this, string.Empty);
         _status.SetPadding(padding / 2, 0, 0, 0);
@@ -327,6 +326,48 @@ public class ChatActivity : Activity
 
     // ---- Chat ----
 
+    /// <summary>Puts the drop-down on <paramref name="verbosity"/> without that counting as a choice.</summary>
+    private void ShowVerbosity(string verbosity)
+    {
+        var index = Array.IndexOf(Verbosities, verbosity);
+        if (index < 0)
+        {
+            index = 1;
+        }
+
+        _shownVerbosity = Verbosities[index];
+        _verbosity?.SetSelection(index);
+    }
+
+    /// <summary>
+    /// The person picked a verbosity: saved on the chat's device at once (conversation_configure),
+    /// so it holds through every reload; a new chat takes it with its first message.
+    /// </summary>
+    private void OnVerbosityChosen(int position)
+    {
+        if (position < 0 || position >= Verbosities.Length)
+        {
+            return;
+        }
+
+        var chosen = Verbosities[position];
+        if (chosen == _shownVerbosity)
+        {
+            return;
+        }
+
+        _shownVerbosity = chosen;
+        _pendingVerbosity = chosen;
+        AutomatonDebug.LogInfo($"ChatActivity.OnVerbosityChosen: {chosen}");
+        if (_chat == null || _settings == null || IsNewChat || string.IsNullOrWhiteSpace(_settings.ChatStateId))
+        {
+            AutomatonDebug.LogInfo("ChatActivity.OnVerbosityChosen: no chat yet; it goes with the first message");
+            return;
+        }
+
+        _ = _chat.ConfigureVerbosityAsync(_settings.ChatDeviceId, _settings.ChatStateId, chosen);
+    }
+
     /// <summary>A device chosen but no chat yet: New chat, made by its first message.</summary>
     private bool IsNewChat =>
         _settings != null &&
@@ -384,6 +425,12 @@ public class ChatActivity : Activity
 
         var device = _settings.ChatDeviceId;
         var state = _settings.ChatStateId;
+        // A choice not yet read back belongs to the chat it was made in.
+        if (_loadedKey != $"{device}/{state}")
+        {
+            _pendingVerbosity = null;
+        }
+
         _loadedKey = $"{device}/{state}";
         _loadWaiting = false;
         _loading = true;
@@ -430,10 +477,16 @@ public class ChatActivity : Activity
         // so the name comes from the device's tree instead (RenderHeader).
         RenderHeader();
 
-        _settingVerbosity = true;
-        var index = Array.IndexOf(Verbosities, (transcript.Verbosity ?? DirectorChatVerbosity.Normal).ToLowerInvariant());
-        _verbosity?.SetSelection(index < 0 ? 1 : index);
-        _settingVerbosity = false;
+        // The device's own record of the chat's verbosity - unless a choice made here has not
+        // reached it yet, which is kept rather than snapped back.
+        var stored = (transcript.Verbosity ?? DirectorChatVerbosity.Normal).ToLowerInvariant();
+        if (_pendingVerbosity != null && stored == _pendingVerbosity)
+        {
+            AutomatonDebug.LogInfo($"ChatActivity.Render: the device has the verbosity '{stored}' now");
+            _pendingVerbosity = null;
+        }
+
+        ShowVerbosity(_pendingVerbosity ?? stored);
 
         _transcript.Clear();
         if (transcript.HasMore)

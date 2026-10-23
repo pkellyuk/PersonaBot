@@ -844,17 +844,25 @@ public sealed class VirtualBoxVps : IVpsConnector
         throw new TimeoutException($"The VPS '{Name}' started but its desktop did not settle within {StartTimeout.TotalMinutes:0} minutes.");
     }
 
+    /// <summary>
+    /// What to do about a missing VPS. Building one takes 30-60 minutes and a 6.5 GB download, so
+    /// the model is told to ask Operator first, and where the steps are.
+    /// </summary>
+    private const string BuildHint =
+        "It can be built: ask Operator first (30-60 minutes, a 6.5 GB download, about 25 GB of disk), then follow " +
+        "tools/vps/README.md in the Automaton repository - one script, tools/vps/New-AutomatonVps.ps1, does it all.";
+
     /// <summary>Throws plainly when there is no VirtualBox or no machine of this name.</summary>
     private void RequireMachine()
     {
         if (!File.Exists(VirtualBoxMachine.VBoxManagePath))
         {
-            throw new InvalidOperationException($"VirtualBox is not installed (no {VirtualBoxMachine.VBoxManagePath}), so there is no VPS. Use the desktop instead.");
+            throw new InvalidOperationException($"VirtualBox is not installed (no {VirtualBoxMachine.VBoxManagePath}), so there is no VPS. Use the desktop instead. {BuildHint}");
         }
 
         if (ReadMachineInfo().GetValueOrDefault("VMState") == null)
         {
-            throw new InvalidOperationException($"VirtualBox has no machine called '{Name}'. The VPS has not been set up on this computer (see XVPS.md).");
+            throw new InvalidOperationException($"VirtualBox has no machine called '{Name}': the VPS has not been set up on this computer. {BuildHint}");
         }
     }
 

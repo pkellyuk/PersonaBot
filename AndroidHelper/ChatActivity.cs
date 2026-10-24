@@ -494,9 +494,18 @@ public class ChatActivity : Activity
             _transcript.Add(Note("Earlier messages are on the desk."));
         }
 
+        // A tool call's own part stays "pending" for good; how it went is in the "tool" message
+        // that answered it, matched by call id.
+        var outcomes = transcript.Messages
+            .Where(m => m.Role == "tool")
+            .SelectMany(m => m.Parts)
+            .Where(p => p.Type == "tool" && !string.IsNullOrWhiteSpace(p.CallId) && p.State != null)
+            .GroupBy(p => p.CallId!)
+            .ToDictionary(g => g.Key, g => g.Last().State!);
+
         foreach (var message in transcript.Messages)
         {
-            foreach (var entry in Entries(message))
+            foreach (var entry in Entries(message, outcomes, transcript.IsProcessing))
             {
                 _transcript.Add(entry);
             }
@@ -514,7 +523,7 @@ public class ChatActivity : Activity
     /// piece of thinking and each tool call as a bubble of its own (white on green). Nothing for tool
     /// plumbing - the pictures computer-use tools send back ride in as user messages.
     /// </summary>
-    private static IEnumerable<TranscriptEntry> Entries(ChatTranscriptMessage message)
+    private static IEnumerable<TranscriptEntry> Entries(ChatTranscriptMessage message, IReadOnlyDictionary<string, ChatToolState> outcomes, bool turnRunning)
     {
         switch (message.Role)
         {
@@ -588,7 +597,7 @@ public class ChatActivity : Activity
                                 words.Clear();
                             }
 
-                            yield return ToolCall(part);
+                            yield return ToolCall(part, outcomes, turnRunning);
                             break;
                     }
                 }
@@ -597,9 +606,15 @@ public class ChatActivity : Activity
                 {
                     yield return Reply(words.ToString());
                 }
-                else if (!anyWords && !string.IsNullOrWhiteSpace(message.Content) && !message.Parts.Any(p => p.Type is "reasoning" or "tool"))
+                else if (!anyWords && !string.IsNullOrWhiteSpace(message.Content))
                 {
-                    yield return Reply(message.Content);
+                    // The answer is often only the message's text, beside a thinking part - not a
+                    // text part of its own. Thinking written inline is not shown twice.
+                    var answer = System.Text.RegularExpressions.Regex.Replace(message.Content, "<think>.*?(</think>|$)", string.Empty, System.Text.RegularExpressions.RegexOptions.Singleline);
+                    if (!string.IsNullOrWhiteSpace(answer))
+                    {
+                        yield return Reply(answer);
+                    }
                 }
 
                 yield break;
@@ -620,12 +635,26 @@ public class ChatActivity : Activity
         return new TranscriptEntry { Who = "Thinking", Text = shown, Accent = NeonTheme.Lime, Ink = Color.White };
     }
 
-    /// <summary>A tool call: its name, how it went, and its title or error.</summary>
-    private static TranscriptEntry ToolCall(ChatTranscriptPart part)
+    /// <summary>
+    /// A tool call: its name, how it went (from the tool message that answered it, when there is
+    /// one), and its title or error. Unanswered, it is running while the turn is, and otherwise
+    /// it never got an answer.
+    /// </summary>
+    private static TranscriptEntry ToolCall(ChatTranscriptPart part, IReadOnlyDictionary<string, ChatToolState> outcomes, bool turnRunning)
     {
-        var status = part.State?.Status;
+        var state = part.State;
+        if (!string.IsNullOrWhiteSpace(part.CallId) && outcomes.TryGetValue(part.CallId, out var outcome))
+        {
+            state = outcome;
+        }
+        else if (state?.Status is null or "pending" or "running")
+        {
+            state = new ChatToolState { Status = turnRunning ? "running" : "no result", Title = state?.Title, Error = state?.Error };
+        }
+
+        var status = state?.Status;
         var line = string.IsNullOrWhiteSpace(status) || status == "completed" ? part.Tool! : $"{part.Tool} · {status}";
-        var detail = !string.IsNullOrWhiteSpace(part.State?.Error) ? part.State!.Error : part.State?.Title;
+        var detail = !string.IsNullOrWhiteSpace(state?.Error) ? state!.Error : state?.Title;
         if (!string.IsNullOrWhiteSpace(detail))
         {
             line += "\n" + detail.Trim();

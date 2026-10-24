@@ -266,6 +266,9 @@ public sealed class ChatTranscriptPart
     public string? Text { get; set; }
     public string? Tool { get; set; }
 
+    /// <summary>Ties a tool call to its result, which comes in a later "tool" message.</summary>
+    public string? CallId { get; set; }
+
     /// <summary>A tool call's state (MessagePart.State): how it went and what it was.</summary>
     public ChatToolState? State { get; set; }
 }

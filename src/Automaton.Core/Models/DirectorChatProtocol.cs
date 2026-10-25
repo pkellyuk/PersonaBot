@@ -151,6 +151,14 @@ public sealed class ChatSessionInputBody
 
     [JsonPropertyName("maxMessages")]
     public int? MaxMessages { get; set; }
+
+    /// <summary>
+    /// Files sent with the message (photos, documents), prepared by AttachmentPreparer as the
+    /// desktop does: images inline, text inlined, anything else written to the receiving device's
+    /// disk for the model's file tools.
+    /// </summary>
+    [JsonPropertyName("attachments")]
+    public List<ChatAttachment>? Attachments { get; set; }
 }
 
 public sealed class ChatSessionEventBody
@@ -257,6 +265,9 @@ public sealed class ChatTranscriptMessage
     public string Role { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
     public List<ChatTranscriptPart> Parts { get; set; } = [];
+
+    /// <summary>What was attached, as names and types only - the bytes stay on the device.</summary>
+    public List<ChatAttachment> Attachments { get; set; } = [];
 }
 
 public sealed class ChatTranscriptPart

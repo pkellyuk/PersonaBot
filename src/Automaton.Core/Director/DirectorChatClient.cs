@@ -193,18 +193,19 @@ public sealed class DirectorChatClient : IDisposable
     }
 
     /// <summary>Sends a message to a chat. Returns the turn's request id, which the turn's events carry.</summary>
-    public async Task<string> SendAsync(string deviceId, string stateId, string displayName, string message, string? verbosity, CancellationToken cancellationToken = default)
+    /// <param name="attachments">Files sent with it, already prepared (AttachmentPreparer); a message may be attachments alone.</param>
+    public async Task<string> SendAsync(string deviceId, string stateId, string displayName, string message, string? verbosity, IReadOnlyList<ChatAttachment>? attachments = null, CancellationToken cancellationToken = default)
     {
-        AutomatonDebug.LogInfo($"DirectorChatClient.SendAsync: Entry - device={deviceId}, chat={stateId}, verbosity={verbosity ?? "(unchanged)"}, {message?.Length ?? 0} chars");
+        AutomatonDebug.LogInfo($"DirectorChatClient.SendAsync: Entry - device={deviceId}, chat={stateId}, verbosity={verbosity ?? "(unchanged)"}, {message?.Length ?? 0} chars, {attachments?.Count ?? 0} attachment(s)");
         RequireTarget(deviceId);
         if (string.IsNullOrWhiteSpace(stateId))
         {
             throw new ArgumentException("A chat is required.", nameof(stateId));
         }
 
-        if (string.IsNullOrWhiteSpace(message))
+        if (string.IsNullOrWhiteSpace(message) && (attachments == null || attachments.Count == 0))
         {
-            throw new ArgumentException("A message is required.", nameof(message));
+            throw new ArgumentException("A message or an attachment is required.", nameof(message));
         }
 
         var body = new ChatSessionInputBody
@@ -212,8 +213,9 @@ public sealed class DirectorChatClient : IDisposable
             Kind = DirectorChatKinds.ConversationSendStreaming,
             StateId = stateId,
             DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName,
-            UserMessage = message,
-            Verbosity = string.IsNullOrWhiteSpace(verbosity) ? null : verbosity
+            UserMessage = message ?? string.Empty,
+            Verbosity = string.IsNullOrWhiteSpace(verbosity) ? null : verbosity,
+            Attachments = attachments == null || attachments.Count == 0 ? null : attachments.ToList()
         };
 
         // Filed under the envelope id the transport gives the message, which every reply names. The

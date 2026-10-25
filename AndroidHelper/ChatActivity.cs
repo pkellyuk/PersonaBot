@@ -40,6 +40,9 @@ public class ChatActivity : Activity
     private const int MessagesShown = 40;
     private const int RecordAudioRequestCode = 4101;
     private const int PostNotificationsRequestCode = 4102;
+    private const int CameraRequestCode = 4103;
+    private const int FilesRequestCode = 4104;
+    private const string CameraPathKey = "camera_path";
     private static readonly string[] Verbosities = { DirectorChatVerbosity.Terse, DirectorChatVerbosity.Normal, DirectorChatVerbosity.Verbose };
 
     private DirectorChatClient? _chat;
@@ -74,6 +77,16 @@ public class ChatActivity : Activity
     // How many rows at the end are the reply being streamed (its thinking, then its words); redrawn whole.
     private int _streamEntries;
 
+    // A streamed reply arrives a few characters at a time, dozens of times a second. Each piece only
+    // records the text so far; the bubbles are redrawn at most ten times a second (ReplyRedrawMs).
+    // Redrawn on every piece, a long reply hung the screen.
+    private const int ReplyRedrawMs = 100;
+    private readonly Handler _ui = new(Looper.MainLooper!);
+    private readonly object _replyGate = new();
+    private string? _replyTurn;
+    private string? _replyText;
+    private bool _replyQueued;
+
     // The Chats screen opens by itself once, when there is no chat yet; after that, Back must leave it
     // closed (it opened again on every return, so it could not be swiped away).
     private bool _offeredChats;
@@ -90,11 +103,23 @@ public class ChatActivity : Activity
     // A typed message went to the Director; its answer replaces the placeholder.
     private bool _awaitingDirector;
 
+    // Photos and files waiting to go with the next message, prepared as the desktop prepares them;
+    // shown as chips above the composer. The camera's photo is written to a file of the app's own.
+    private readonly List<ChatAttachment> _pending = new();
+    private LinearLayout? _chips;
+    private HorizontalScrollView? _chipsScroll;
+    private string? _cameraPath;
+    private int _preparing;
+
     // The busy bar, and what keeps it lit: a load, a turn at the desk, live voice thinking.
     private ProgressBar? _busy;
     private bool _loading;
     private bool _deskBusy;
     private bool _liveThinking;
+
+    // A turn sent from here is running: set the moment Send is pressed, before the turn has an id
+    // (keyed on the id, the bar never lit - the check ran before the id arrived).
+    private bool _turnRunning;
 
     // Swiping between the screens, and the pull down on the header that opens the chat list.
     private PageNavigator? _pages;
@@ -104,6 +129,7 @@ public class ChatActivity : Activity
         AutomatonDebug.LogInfo("ChatActivity.OnCreate: Entry");
         base.OnCreate(savedInstanceState);
         _settings = DirectorApp.Settings(this);
+        _cameraPath = savedInstanceState?.GetString(CameraPathKey);
         SetContentView(BuildLayout());
         _pages = new PageNavigator(
             this,
@@ -190,6 +216,17 @@ public class ChatActivity : Activity
         _turnId = null;
         SetTurnRunning(false);
         base.OnPause();
+    }
+
+    protected override void OnSaveInstanceState(Bundle outState)
+    {
+        base.OnSaveInstanceState(outState);
+
+        // The camera app may outlive this screen; the photo's path must come back with it.
+        if (_cameraPath != null)
+        {
+            outState.PutString(CameraPathKey, _cameraPath);
+        }
     }
 
     /// <summary>Back: leaves the app from here, the screen it opens on.</summary>
@@ -297,10 +334,21 @@ public class ChatActivity : Activity
         _transcriptList.TranscriptMode = TranscriptMode.Normal;
         root.AddView(_transcriptList);
 
+        // What waits to go with the next message: a chip each, tapped to take it off.
+        _chipsScroll = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false, Visibility = ViewStates.Gone };
+        _chipsScroll.SetPadding(0, padding / 3, 0, 0);
+        _chips = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _chipsScroll.AddView(_chips);
+        root.AddView(_chipsScroll);
+
         // Composer.
         var composeRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         composeRow.SetGravity(GravityFlags.Bottom);
         composeRow.SetPadding(0, padding / 2, 0, 0);
+
+        var attach = NeonTheme.StylePill(this, new Button(this) { Text = "📎" }, NeonTheme.Cyan, 15f);
+        attach.Click += (_, _) => OfferAttach();
+        composeRow.AddView(attach);
         _composer = new EditText(this)
         {
             Hint = "Message this chat…",
@@ -505,7 +553,7 @@ public class ChatActivity : Activity
 
                 // Send or Stop as things stand: only a turn sent from this screen can be stopped here.
                 SetTurnRunning(_turnId != null);
-                Render(transcript);
+                Render(transcript, toBottom: true);
                 SetStatus(transcript.IsProcessing ? (transcript.StatusText ?? "Working at the desk…") : string.Empty);
                 RenderBusy();
             });
@@ -524,7 +572,11 @@ public class ChatActivity : Activity
     }
 
     /// <summary>Redraws the conversation from the device's own record of it.</summary>
-    private void Render(ChatTranscript transcript)
+    /// <param name="toBottom">
+    /// Show the end: a chat just opened or loaded. Otherwise the list keeps its place, following the
+    /// end only if it was showing.
+    /// </param>
+    private void Render(ChatTranscript transcript, bool toBottom = false)
     {
         if (_transcript == null || _settings == null)
         {
@@ -574,7 +626,10 @@ public class ChatActivity : Activity
         }
 
         _transcript.NotifyDataSetChanged();
-        ScrollToEnd();
+        if (toBottom)
+        {
+            ScrollToEnd();
+        }
     }
 
     /// <summary>How much of a model's thinking a bubble shows; the rest is on the desk.</summary>
@@ -594,12 +649,20 @@ public class ChatActivity : Activity
                 var text = string.IsNullOrWhiteSpace(message.Content)
                     ? string.Join("\n", message.Parts.Where(p => p.Type == "text" && !string.IsNullOrWhiteSpace(p.Text)).Select(p => p.Text))
                     : message.Content;
-                if (string.IsNullOrWhiteSpace(text) || text.StartsWith("[tool output]", StringComparison.Ordinal))
+
+                // Pictures from computer-use tools ride in as user messages; they are not Operator's.
+                if (text.StartsWith("[tool output]", StringComparison.Ordinal))
                 {
                     yield break;
                 }
 
-                yield return new TranscriptEntry { Who = "You", Text = text.Trim(), Accent = NeonTheme.Cyan };
+                var shown = WithAttachments(text.Trim(), message.Attachments);
+                if (string.IsNullOrWhiteSpace(shown))
+                {
+                    yield break;
+                }
+
+                yield return new TranscriptEntry { Who = "You", Text = shown, Accent = NeonTheme.Cyan };
                 yield break;
             }
 
@@ -773,6 +836,268 @@ public class ChatActivity : Activity
 
     private static TranscriptEntry Note(string text) => new() { Who = "·", Text = text, Accent = NeonTheme.Dim };
 
+    /// <summary>A message's words, with a line naming each attachment under them.</summary>
+    private static string WithAttachments(string text, IReadOnlyCollection<ChatAttachment>? attachments)
+    {
+        if (attachments == null || attachments.Count == 0)
+        {
+            return text;
+        }
+
+        var lines = string.Join("\n", attachments.Select(a => $"📎 {a.FileName}{(string.IsNullOrWhiteSpace(a.Error) ? string.Empty : $" ({a.Error})")}"));
+        return string.IsNullOrWhiteSpace(text) ? lines : text + "\n" + lines;
+    }
+
+    // ---- Attachments ----
+
+    /// <summary>The paperclip: a photo now, or photos and files from the phone.</summary>
+    private void OfferAttach()
+    {
+        if (DirectorMode)
+        {
+            Toast.MakeText(this, "The Director takes text only. Turn Director off to send a photo or a file.", ToastLength.Long)?.Show();
+            return;
+        }
+
+        new AlertDialog.Builder(this)
+            .SetTitle("Attach")!
+            .SetItems(new[] { "Camera", "Photos and files" }, (_, e) =>
+            {
+                if (e.Which == 0)
+                {
+                    TakePhoto();
+                }
+                else
+                {
+                    PickFiles();
+                }
+            })!
+            .Show();
+    }
+
+    /// <summary>The phone's camera app, writing into this app's cache through the file provider - never the gallery.</summary>
+    private void TakePhoto()
+    {
+        try
+        {
+            var folder = new Java.IO.File(CacheDir, "camera");
+            folder.Mkdirs();
+            var file = new Java.IO.File(folder, $"photo-{DateTime.Now:yyyyMMdd-HHmmss}.jpg");
+            _cameraPath = file.AbsolutePath;
+            var uri = AndroidX.Core.Content.FileProvider.GetUriForFile(this, PackageName + ".fileprovider", file);
+            var intent = new Intent(Android.Provider.MediaStore.ActionImageCapture);
+            intent.PutExtra(Android.Provider.MediaStore.ExtraOutput, uri);
+            intent.AddFlags(ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantReadUriPermission);
+            AutomatonDebug.LogInfo($"ChatActivity.TakePhoto: the camera writes {_cameraPath}");
+            StartActivityForResult(intent, CameraRequestCode);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ChatActivity.TakePhoto: {ex.GetType().Name}: {ex.Message}");
+            _cameraPath = null;
+            Toast.MakeText(this, $"Could not open the camera: {ex.Message}", ToastLength.Long)?.Show();
+        }
+    }
+
+    /// <summary>Android's own picker: photos and any other file, several at once.</summary>
+    private void PickFiles()
+    {
+        try
+        {
+            var intent = new Intent(Intent.ActionOpenDocument);
+            intent.AddCategory(Intent.CategoryOpenable);
+            intent.SetType("*/*");
+            intent.PutExtra(Intent.ExtraAllowMultiple, true);
+            StartActivityForResult(intent, FilesRequestCode);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"ChatActivity.PickFiles: {ex.GetType().Name}: {ex.Message}");
+            Toast.MakeText(this, $"Could not open the file picker: {ex.Message}", ToastLength.Long)?.Show();
+        }
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode == CameraRequestCode)
+        {
+            var path = _cameraPath;
+            _cameraPath = null;
+            AutomatonDebug.LogInfo($"ChatActivity.OnActivityResult: camera {resultCode}, {path}");
+            if (resultCode != Result.Ok || path == null || !System.IO.File.Exists(path))
+            {
+                DeleteQuietly(path);
+                return;
+            }
+
+            Prepare(System.IO.Path.GetFileName(path), () =>
+            {
+                try
+                {
+                    return System.IO.File.ReadAllBytes(path);
+                }
+                finally
+                {
+                    DeleteQuietly(path);
+                }
+            });
+            return;
+        }
+
+        if (requestCode != FilesRequestCode || resultCode != Result.Ok || data == null)
+        {
+            return;
+        }
+
+        var uris = new List<Android.Net.Uri>();
+        if (data.ClipData != null)
+        {
+            for (var i = 0; i < data.ClipData.ItemCount; i++)
+            {
+                if (data.ClipData.GetItemAt(i)?.Uri is { } uri)
+                {
+                    uris.Add(uri);
+                }
+            }
+        }
+        else if (data.Data != null)
+        {
+            uris.Add(data.Data);
+        }
+
+        AutomatonDebug.LogInfo($"ChatActivity.OnActivityResult: {uris.Count} file(s) picked");
+        foreach (var uri in uris)
+        {
+            var (name, size) = Describe(uri);
+            if (size > AttachmentPreparer.MaxAttachmentBytes)
+            {
+                Toast.MakeText(this, $"{name} is over the {AttachmentPreparer.MaxAttachmentBytes / (1024 * 1024)} MB limit.", ToastLength.Long)?.Show();
+                continue;
+            }
+
+            var picked = uri;
+            Prepare(name, () =>
+            {
+                using var input = ContentResolver!.OpenInputStream(picked) ?? throw new System.IO.IOException("The file could not be opened.");
+                using var copy = new System.IO.MemoryStream();
+                input.CopyTo(copy);
+                return copy.ToArray();
+            });
+        }
+    }
+
+    /// <summary>A picked file's name and size, as the picker knows them.</summary>
+    private (string Name, long Size) Describe(Android.Net.Uri uri)
+    {
+        var name = uri.LastPathSegment ?? "file";
+        long size = -1;
+        try
+        {
+            using var cursor = ContentResolver?.Query(uri, null, null, null, null);
+            if (cursor != null && cursor.MoveToFirst())
+            {
+                var nameColumn = cursor.GetColumnIndex(Android.Provider.IOpenableColumns.DisplayName);
+                var sizeColumn = cursor.GetColumnIndex(Android.Provider.IOpenableColumns.Size);
+                if (nameColumn >= 0 && cursor.GetString(nameColumn) is { Length: > 0 } shown)
+                {
+                    name = shown;
+                }
+
+                if (sizeColumn >= 0 && !cursor.IsNull(sizeColumn))
+                {
+                    size = cursor.GetLong(sizeColumn);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ChatActivity.Describe: {uri}: {ex.Message}");
+        }
+
+        return (name, size);
+    }
+
+    /// <summary>
+    /// Reads and prepares one attachment off the UI thread - a camera photo is megabytes, and
+    /// AttachmentPreparer turns it upright and shrinks it - then adds it to the chips.
+    /// </summary>
+    private void Prepare(string name, Func<byte[]> read)
+    {
+        Interlocked.Increment(ref _preparing);
+        SetStatus($"Getting {name} ready…");
+        _ = Task.Run(() =>
+        {
+            ChatAttachment attachment;
+            try
+            {
+                var bytes = read();
+                attachment = AttachmentPreparer.Prepare(name, bytes);
+                AutomatonDebug.LogInfo($"ChatActivity.Prepare: '{name}' {bytes.Length / 1024} KB -> {attachment.Kind}, {attachment.MediaType}{(attachment.Error != null ? $", error: {attachment.Error}" : string.Empty)}");
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"ChatActivity.Prepare: '{name}': {ex.GetType().Name}: {ex.Message}");
+                RunOnUiThread(() =>
+                {
+                    Interlocked.Decrement(ref _preparing);
+                    SetStatus(string.Empty);
+                    Toast.MakeText(this, $"Could not read {name}: {ex.Message}", ToastLength.Long)?.Show();
+                });
+                return;
+            }
+
+            RunOnUiThread(() =>
+            {
+                Interlocked.Decrement(ref _preparing);
+                _pending.Add(attachment);
+                RenderChips();
+                SetStatus(string.Empty);
+            });
+        });
+    }
+
+    /// <summary>The chips: one per attachment waiting to go, tapped to take it off.</summary>
+    private void RenderChips()
+    {
+        if (_chips == null || _chipsScroll == null)
+        {
+            return;
+        }
+
+        _chips.RemoveAllViews();
+        foreach (var attachment in _pending)
+        {
+            var shown = attachment.FileName.Length > 24 ? attachment.FileName[..21] + "…" : attachment.FileName;
+            var chip = NeonTheme.StylePill(this, new Button(this) { Text = $"📎 {shown}  ×" }, attachment.Error == null ? NeonTheme.Cyan : NeonTheme.Alarm, 11f);
+            var taken = attachment;
+            chip.Click += (_, _) =>
+            {
+                AutomatonDebug.LogInfo($"ChatActivity.RenderChips: '{taken.FileName}' taken off");
+                _pending.Remove(taken);
+                RenderChips();
+            };
+            _chips.AddView(chip);
+        }
+
+        _chipsScroll.Visibility = _pending.Count > 0 ? ViewStates.Visible : ViewStates.Gone;
+    }
+
+    private static void DeleteQuietly(string? path)
+    {
+        try
+        {
+            if (path != null && System.IO.File.Exists(path))
+            {
+                System.IO.File.Delete(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ChatActivity.DeleteQuietly: {path}: {ex.Message}");
+        }
+    }
+
     private async Task SendAsync()
     {
         if (_chat == null || _settings == null || _composer == null || _transcript == null)
@@ -781,8 +1106,14 @@ public class ChatActivity : Activity
         }
 
         var text = _composer.Text?.Trim() ?? string.Empty;
-        if (text.Length == 0 || _turnId != null || _awaitingDirector)
+        if ((text.Length == 0 && _pending.Count == 0) || _turnId != null || _awaitingDirector)
         {
+            return;
+        }
+
+        if (Volatile.Read(ref _preparing) > 0)
+        {
+            Toast.MakeText(this, "Still getting an attachment ready - a moment.", ToastLength.Short)?.Show();
             return;
         }
 
@@ -794,14 +1125,24 @@ public class ChatActivity : Activity
 
         if (DirectorMode)
         {
+            if (_pending.Count > 0)
+            {
+                // As at the desk: the Director takes words only.
+                Toast.MakeText(this, "The Director takes text only. Turn Director off to send the attachments to the chat.", ToastLength.Long)?.Show();
+                return;
+            }
+
             _composer.Text = string.Empty;
             await SendToDirectorAsync(text);
             return;
         }
 
         var verbosity = Verbosities[Math.Clamp(_verbosity?.SelectedItemPosition ?? 1, 0, 2)];
+        var attachments = _pending.ToList();
+        _pending.Clear();
+        RenderChips();
         _composer.Text = string.Empty;
-        _transcript.Add(new TranscriptEntry { Who = "You", Text = text, Accent = NeonTheme.Cyan });
+        _transcript.Add(new TranscriptEntry { Who = "You", Text = WithAttachments(text, attachments), Accent = NeonTheme.Cyan });
         _transcript.Add(new TranscriptEntry { Who = "Automaton", Text = "…", Accent = NeonTheme.Magenta });
         _streamEntries = 1;
         _transcript.NotifyDataSetChanged();
@@ -814,7 +1155,9 @@ public class ChatActivity : Activity
             if (IsNewChat)
             {
                 SetStatus("Making the chat…");
-                var created = await _chat.CreateChatAsync(_settings.ChatDeviceId, _settings.DeviceName, text);
+                // Named from the words, or from the first attachment when there are none.
+                var opening = text.Length > 0 ? text : attachments[0].FileName;
+                var created = await _chat.CreateChatAsync(_settings.ChatDeviceId, _settings.DeviceName, opening);
                 _settings.ChatStateId = created.ThreadId;
                 _settings.ChatName = created.Name;
                 _loadedKey = $"{_settings.ChatDeviceId}/{created.ThreadId}";
@@ -822,7 +1165,7 @@ public class ChatActivity : Activity
                 RunOnUiThread(RenderHeader);
             }
 
-            _turnId = await _chat.SendAsync(_settings.ChatDeviceId, _settings.ChatStateId, _settings.ChatName, text, verbosity);
+            _turnId = await _chat.SendAsync(_settings.ChatDeviceId, _settings.ChatStateId, _settings.ChatName, text, verbosity, attachments);
             AutomatonDebug.LogInfo($"ChatActivity.SendAsync: turn {_turnId} started");
             RunOnUiThread(() => SetStatus("Thinking…"));
         }
@@ -831,6 +1174,9 @@ public class ChatActivity : Activity
             AutomatonDebug.LogWarning($"ChatActivity.SendAsync: {ex.Message}");
             RunOnUiThread(() =>
             {
+                // Not sent: the attachments wait again, rather than being lost with the message.
+                _pending.InsertRange(0, attachments);
+                RenderChips();
                 _transcript.ReplaceLast(Note($"Not sent: {ex.Message}"));
                 _transcript.NotifyDataSetChanged();
                 SetTurnRunning(false);
@@ -851,32 +1197,59 @@ public class ChatActivity : Activity
         _ = _chat.CancelAsync(_turnId);
     }
 
+    /// <summary>More of the reply, from the socket's thread: kept, and drawn on the next tick.</summary>
     private void OnReplyText(string turnId, string text)
     {
-        RunOnUiThread(() =>
+        lock (_replyGate)
         {
-            if (turnId != _turnId || _transcript == null)
+            _replyTurn = turnId;
+            _replyText = text;
+            if (_replyQueued)
             {
                 return;
             }
 
-            var entries = Words(text, _settings?.ChatShowThinking == true).ToList();
-            if (!entries.Any(e => e.Who == "Automaton"))
-            {
-                // Still thinking (shown or not): the reply's place is kept.
-                entries.Add(new TranscriptEntry { Who = "Automaton", Text = "…", Accent = NeonTheme.Magenta });
-            }
+            _replyQueued = true;
+        }
 
-            _transcript.RemoveLast(_streamEntries);
-            foreach (var entry in entries)
-            {
-                _transcript.Add(entry);
-            }
+        _ui.PostDelayed(DrawReply, ReplyRedrawMs);
+    }
 
-            _streamEntries = entries.Count;
-            _transcript.NotifyDataSetChanged();
-            ScrollToEnd();
-        });
+    /// <summary>
+    /// Draws the reply as it stands: its thinking and its words as bubbles. The list follows it down
+    /// only if the end is already showing (TranscriptMode.Normal) - reading higher up is left alone.
+    /// </summary>
+    private void DrawReply()
+    {
+        string? turnId;
+        string? text;
+        lock (_replyGate)
+        {
+            turnId = _replyTurn;
+            text = _replyText;
+            _replyQueued = false;
+        }
+
+        if (turnId == null || text == null || turnId != _turnId || _transcript == null)
+        {
+            return;
+        }
+
+        var entries = Words(text, _settings?.ChatShowThinking == true).ToList();
+        if (!entries.Any(e => e.Who == "Automaton"))
+        {
+            // Still thinking (shown or not): the reply's place is kept.
+            entries.Add(new TranscriptEntry { Who = "Automaton", Text = "…", Accent = NeonTheme.Magenta });
+        }
+
+        _transcript.RemoveLast(_streamEntries);
+        foreach (var entry in entries)
+        {
+            _transcript.Add(entry);
+        }
+
+        _streamEntries = entries.Count;
+        _transcript.NotifyDataSetChanged();
     }
 
     private void OnActivity(string turnId, string line)
@@ -1211,7 +1584,6 @@ public class ChatActivity : Activity
                 ? (DirectorMode ? "Live with this chat's Director - just talk, and talk over it to interrupt." : "Live - just talk, and talk over the reply to interrupt.")
                 : message));
             _transcript?.NotifyDataSetChanged();
-            ScrollToEnd();
             _liveLine = on ? "Listening" : string.Empty;
             _liveThinking = false;
             SetStatus(_liveLine);
@@ -1243,7 +1615,6 @@ public class ChatActivity : Activity
         {
             _transcript?.Add(new TranscriptEntry { Who = "You", Text = text, Accent = NeonTheme.Cyan });
             _transcript?.NotifyDataSetChanged();
-            ScrollToEnd();
         });
     }
 
@@ -1288,7 +1659,6 @@ public class ChatActivity : Activity
             }
 
             _transcript.NotifyDataSetChanged();
-            ScrollToEnd();
         });
     }
 
@@ -1351,17 +1721,18 @@ public class ChatActivity : Activity
             return;
         }
 
-        var busy = _loading || _turnId != null || _awaitingDirector || _deskBusy || _liveThinking;
+        var busy = _loading || _turnRunning || _awaitingDirector || _deskBusy || _liveThinking;
         var wanted = busy ? ViewStates.Visible : ViewStates.Invisible;
         if (_busy.Visibility != wanted)
         {
-            AutomatonDebug.Log($"ChatActivity.RenderBusy: {(busy ? "busy" : "idle")} (load={_loading}, turn={_turnId != null}, director={_awaitingDirector}, desk={_deskBusy}, live={_liveThinking})");
+            AutomatonDebug.Log($"ChatActivity.RenderBusy: {(busy ? "busy" : "idle")} (load={_loading}, turn={_turnRunning}, director={_awaitingDirector}, desk={_deskBusy}, live={_liveThinking})");
             _busy.Visibility = wanted;
         }
     }
 
     private void SetTurnRunning(bool running)
     {
+        _turnRunning = running;
         if (_sendButton != null)
         {
             _sendButton.Visibility = running ? ViewStates.Gone : ViewStates.Visible;
@@ -1383,11 +1754,27 @@ public class ChatActivity : Activity
         }
     }
 
+    /// <summary>
+    /// Shows the very end - the bottom of the last bubble, not its top, which SetSelection gave and
+    /// a long reply made jump. For the next layout the list is told to always follow the end, then
+    /// left to follow it only while it shows.
+    /// </summary>
     private void ScrollToEnd()
     {
-        if (_transcriptList != null && _transcript != null && _transcript.Count > 0)
+        var list = _transcriptList;
+        if (list == null || _transcript == null || _transcript.Count == 0)
         {
-            _transcriptList.Post(() => _transcriptList.SetSelection(_transcript.Count - 1));
+            return;
         }
+
+        list.TranscriptMode = TranscriptMode.AlwaysScroll;
+        list.RequestLayout();
+        _ui.PostDelayed(() =>
+        {
+            if (_transcriptList != null)
+            {
+                _transcriptList.TranscriptMode = TranscriptMode.Normal;
+            }
+        }, 400);
     }
 }

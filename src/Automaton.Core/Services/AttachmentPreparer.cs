@@ -214,6 +214,10 @@ public static class AttachmentPreparer
         try
         {
             using var image = Image.Load(bytes);
+
+            // A phone's camera stores a portrait photo on its side with an EXIF "rotate me";
+            // re-encoding drops that tag, so the turn is applied to the pixels first.
+            image.Mutate(x => x.AutoOrient());
             ResizeToFit(image, MaxImageEdge);
 
             var wantsPng = string.Equals(Path.GetExtension(fileName), ".png", StringComparison.OrdinalIgnoreCase);

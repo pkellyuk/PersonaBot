@@ -34,5 +34,19 @@
       android:roundIcon="@mipmap/appicon"
       android:theme="@style/Theme.Automaton.Neon"
       android:usesCleartextTraffic="false"
-      android:allowBackup="true" />
+      android:allowBackup="true">
+    <!--
+      A photo taken for a chat (ChatActivity's camera): the camera app writes it into this app's
+      cache through this provider, so it never lands in the gallery.
+    -->
+    <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="com.automaton.androidhelper.fileprovider"
+        android:exported="false"
+        android:grantUriPermissions="true">
+      <meta-data
+          android:name="android.support.FILE_PROVIDER_PATHS"
+          android:resource="@xml/file_paths" />
+    </provider>
+  </application>
 </manifest>

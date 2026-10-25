@@ -19,6 +19,12 @@ public sealed class TranscriptEntry
 
     /// <summary>The words' colour; the theme's ink unless a kind of row has its own (thinking and tools: white).</summary>
     public Color? Ink { get; init; }
+
+    /// <summary>
+    /// <see cref="Text"/> formatted once (MarkdownText), the first time the row is shown: a long
+    /// reply is not re-parsed every time it scrolls past.
+    /// </summary>
+    internal Java.Lang.ICharSequence? Formatted { get; set; }
 }
 
 /// <summary>
@@ -159,11 +165,13 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
         who.SetTypeface(NeonTheme.MonoBold, TypefaceStyle.Bold);
         column.AddView(who);
 
+        // Prose in the ordinary face: monospace is kept for code (MarkdownText), where it means something.
         var body = new TextView(_context)
         {
-            TextSize = 14f
+            TextSize = 15f
         };
-        body.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+        body.SetTypeface(Typeface.Default, TypefaceStyle.Normal);
+        body.SetLineSpacing(0f, 1.1f);
         body.SetTextColor(NeonTheme.Ink);
         body.SetPadding(0, NeonTheme.Dip(_context, 2f), 0, 0);
         column.AddView(body);
@@ -201,7 +209,8 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
 
         if (column.GetChildAt(1) is TextView body)
         {
-            body.Text = entry.Text;
+            entry.Formatted ??= MarkdownText.Format(entry.Text);
+            body.TextFormatted = entry.Formatted;
             body.SetTextColor(entry.Ink ?? NeonTheme.Ink);
         }
     }

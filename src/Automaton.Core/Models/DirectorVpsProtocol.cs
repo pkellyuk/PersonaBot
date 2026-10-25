@@ -31,6 +31,13 @@ public static class DirectorVpsMessageTypes
 
     /// <summary>Client to host: pointer, wheel, typing or a key combination, while the client has control.</summary>
     public const string Input = "director_vps_input";
+
+    /// <summary>
+    /// Host to client, binary: a tenth of a second of the VPS's sound (a <see cref="DirectorVpsAudioBody"/>
+    /// header, then raw 16-bit little-endian PCM), while the client's watch asks for sound.
+    /// Silence is not sent.
+    /// </summary>
+    public const string Audio = "director_vps_audio";
 }
 
 /// <summary>Timings both ends agree on.</summary>
@@ -56,6 +63,27 @@ public sealed class DirectorVpsWatchBody
     /// <summary>What the client calls itself ("Pixel 9"), shown on the desk while it has control.</summary>
     [JsonPropertyName("clientName")]
     public string ClientName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The client wants the VPS's sound too (its speaker button is on). Carried on every watch, so
+    /// a reconnect brings the sound back with the pictures.
+    /// </summary>
+    [JsonPropertyName("sound")]
+    public bool Sound { get; set; }
+}
+
+/// <summary>The header of a director_vps_audio frame; the payload is the PCM.</summary>
+public sealed class DirectorVpsAudioBody
+{
+    /// <summary>Counts every tenth of a second read, silent ones too: a jump is silence, not loss.</summary>
+    [JsonPropertyName("seq")]
+    public long Seq { get; set; }
+
+    [JsonPropertyName("sampleRate")]
+    public int SampleRate { get; set; } = 24000;
+
+    [JsonPropertyName("channels")]
+    public int Channels { get; set; } = 1;
 }
 
 /// <summary>Who has control of the VPS, in <see cref="DirectorVpsStateBody.Controller"/>.</summary>

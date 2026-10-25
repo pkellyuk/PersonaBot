@@ -50,6 +50,10 @@ public class ComputerActivity : Activity
     private Button? _startButton;
     private Button? _stopButton;
     private Button? _resetButton;
+
+    // The speaker button (XVPSAUDIO): off until tapped each time the screen opens.
+    private Button? _soundButton;
+    private VpsSoundPlayer? _sound;
     private int _decoding;
     private long _frames;
     private long _bytes;
@@ -79,6 +83,8 @@ public class ComputerActivity : Activity
         _vps = DirectorApp.Vps(this);
         _vps.StateReceived += OnState;
         _vps.FrameReceived += OnFrame;
+        _vps.AudioReceived += OnAudio;
+        RenderSound();
         if (_vps.State != null)
         {
             Render(_vps.State);
@@ -99,11 +105,71 @@ public class ComputerActivity : Activity
         {
             _vps.StateReceived -= OnState;
             _vps.FrameReceived -= OnFrame;
+            _vps.AudioReceived -= OnAudio;
             _ = _vps.StopWatchingAsync();
         }
 
+        // Stopping watching turns the sound off too; the player goes with it.
+        StopSoundPlayer();
+
         base.OnPause();
         AutomatonDebug.LogInfo($"ComputerActivity.OnPause: Exit - {_frames} picture(s), {_bytes / 1024} KB this time");
+    }
+
+    /// <summary>The speaker button: the VPS's sound with the pictures, or not.</summary>
+    private void ToggleSound()
+    {
+        if (_vps == null)
+        {
+            return;
+        }
+
+        var on = !_vps.Sound;
+        AutomatonDebug.LogInfo($"ComputerActivity.ToggleSound: {(on ? "on" : "off")}");
+        if (on)
+        {
+            _sound ??= new VpsSoundPlayer(24000, 1);
+        }
+        else
+        {
+            StopSoundPlayer();
+        }
+
+        _ = _vps.SetSoundAsync(on);
+        RenderSound();
+    }
+
+    private void RenderSound()
+    {
+        if (_soundButton == null)
+        {
+            return;
+        }
+
+        var on = _vps?.Sound == true;
+        var accent = on ? NeonTheme.Lime : NeonTheme.Dim;
+        _soundButton.Text = on ? "Sound ●" : "Sound";
+        _soundButton.Background = NeonTheme.PillButton(this, accent);
+        _soundButton.SetTextColor(accent);
+    }
+
+    /// <summary>A tenth of a second of the VPS's sound, from the socket's thread: straight to the player's queue.</summary>
+    private void OnAudio(DirectorVpsAudioBody header, byte[] pcm)
+    {
+        var player = _sound;
+        if (player == null)
+        {
+            return;
+        }
+
+        player.Add(pcm);
+    }
+
+    private void StopSoundPlayer()
+    {
+        var player = _sound;
+        _sound = null;
+        player?.Dispose();
     }
 
     protected override void OnDestroy()
@@ -182,6 +248,11 @@ public class ComputerActivity : Activity
         _resetButton = NeonTheme.StylePill(this, new Button(this) { Text = "Reset" }, NeonTheme.Alarm, 12f);
         _resetButton.Click += (_, _) => OnResetClicked();
         header.AddView(_resetButton);
+
+        _soundButton = NeonTheme.StylePill(this, new Button(this) { Text = "Sound" }, NeonTheme.Lime, 12f);
+        _soundButton.Click += (_, _) => ToggleSound();
+        _soundButton.Visibility = ViewStates.Gone;
+        header.AddView(_soundButton);
         root.AddView(header);
 
         // The picture, fitted; the placeholder says why there is none.
@@ -288,6 +359,10 @@ public class ComputerActivity : Activity
         _stopButton.Enabled = idle;
         _resetButton.Visibility = state.Running ? ViewStates.Visible : ViewStates.Gone;
         _resetButton.Enabled = idle;
+        if (_soundButton != null)
+        {
+            _soundButton.Visibility = state.Running ? ViewStates.Visible : ViewStates.Gone;
+        }
 
         if (!state.Running)
         {

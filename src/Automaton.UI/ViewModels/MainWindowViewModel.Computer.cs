@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Automaton.Core.Services;
 using Automaton.Core.Services.ComputerUse;
 using Automaton.Core.Services.ComputerUse.VirtualBox;
+using Automaton.UI.Services;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -130,6 +131,74 @@ public partial class MainWindowViewModel
     /// <summary>The screen is in its own window (VpsScreenWindow) rather than the pane.</summary>
     [ObservableProperty]
     private bool _isVpsPoppedOut;
+
+    /// <summary>
+    /// The speaker button (XVPSAUDIO): the VPS's sound plays at the desk. Off until clicked, and
+    /// off again when the pane closes.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isVpsSoundOn;
+
+    private const string VpsSoundListener = "the Computer pane";
+    private VpsSoundPlayer? _vpsSoundPlayer;
+    private EventHandler<VpsAudioChunk>? _vpsSoundHandler;
+
+    partial void OnIsVpsSoundOnChanged(bool value)
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] OnIsVpsSoundOnChanged: {value}");
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var audio = _serviceProvider?.GetService<VpsAudioStream>();
+        if (audio == null)
+        {
+            AutomatonDebug.LogWarning("[MainWindowViewModel] OnIsVpsSoundOnChanged: no VPS sound on this computer");
+            return;
+        }
+
+        if (!value)
+        {
+            StopVpsSound(audio);
+            return;
+        }
+
+        if (_vpsSoundPlayer != null)
+        {
+            return;
+        }
+
+        try
+        {
+            var player = new VpsSoundPlayer(VpsAudioStream.SampleRate, VpsAudioStream.Channels);
+            _vpsSoundPlayer = player;
+            _vpsSoundHandler = (_, chunk) => player.Add(chunk.Pcm);
+            audio.ChunkReady += _vpsSoundHandler;
+            audio.SetListening(VpsSoundListener, true);
+            AutomatonDebug.Log("[MainWindowViewModel] OnIsVpsSoundOnChanged: the VPS's sound plays here");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[MainWindowViewModel] OnIsVpsSoundOnChanged: could not play the VPS's sound: {ex.GetType().Name}: {ex.Message}");
+            StopVpsSound(audio);
+            Dispatcher.UIThread.Post(() => IsVpsSoundOn = false);
+        }
+    }
+
+    private void StopVpsSound(VpsAudioStream audio)
+    {
+        audio.SetListening(VpsSoundListener, false);
+        if (_vpsSoundHandler != null)
+        {
+            audio.ChunkReady -= _vpsSoundHandler;
+            _vpsSoundHandler = null;
+        }
+
+        _vpsSoundPlayer?.Dispose();
+        _vpsSoundPlayer = null;
+        AutomatonDebug.Log("[MainWindowViewModel] StopVpsSound: the VPS's sound no longer plays here");
+    }
 
     public bool ShowVpsScreen => IsComputerPaneExpanded && IsVpsRunning && VpsScreen != null && !IsVpsPoppedOut;
 
@@ -400,6 +469,8 @@ public partial class MainWindowViewModel
         watcher.SetDemand("the Computer pane", wanted ? IsDeskInControl ? VpsOperatorFrameInterval : VpsFrameInterval : null);
         if (!wanted)
         {
+            // Nobody is looking, so nobody is listening either.
+            IsVpsSoundOn = false;
             var old = VpsScreen;
             VpsScreen = null;
             old?.Dispose();

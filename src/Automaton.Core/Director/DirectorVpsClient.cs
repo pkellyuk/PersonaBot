@@ -22,6 +22,7 @@ public sealed class DirectorVpsClient : IDisposable
     private Timer? _keepalive;
     private int _maxWidth;
     private bool _watching;
+    private bool _sound;
     private string _watchingTarget = string.Empty;
 
     /// <param name="client">The connection to the master.</param>
@@ -43,6 +44,38 @@ public sealed class DirectorVpsClient : IDisposable
 
     /// <summary>A picture of the screen (the payload is a JPEG).</summary>
     public event Action<DirectorVpsFrameBody, byte[]>? FrameReceived;
+
+    /// <summary>A tenth of a second of the VPS's sound (the payload is 16-bit PCM), while <see cref="Sound"/> is on.</summary>
+    public event Action<DirectorVpsAudioBody, byte[]>? AudioReceived;
+
+    /// <summary>Whether the VPS's sound is wanted with the pictures (the speaker button). Carried on every watch.</summary>
+    public bool Sound
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _sound;
+            }
+        }
+    }
+
+    /// <summary>Turns the VPS's sound on or off, telling the host at once (a watch carrying the choice).</summary>
+    public async Task SetSoundAsync(bool on)
+    {
+        AutomatonDebug.LogInfo($"DirectorVpsClient.SetSoundAsync: {on}");
+        lock (_gate)
+        {
+            if (_sound == on)
+            {
+                return;
+            }
+
+            _sound = on;
+        }
+
+        await SendWatchAsync(on ? "sound on" : "sound off");
+    }
 
     /// <summary>The state last received; null before the first.</summary>
     public DirectorVpsStateBody? State { get; private set; }
@@ -88,6 +121,9 @@ public sealed class DirectorVpsClient : IDisposable
             }
 
             _watching = false;
+
+            // Off until tapped each time the screen opens.
+            _sound = false;
             _keepalive?.Dispose();
             _keepalive = null;
             target = _watchingTarget;
@@ -121,6 +157,7 @@ public sealed class DirectorVpsClient : IDisposable
     {
         int maxWidth;
         string target;
+        bool sound;
         lock (_gate)
         {
             if (!_watching)
@@ -129,6 +166,7 @@ public sealed class DirectorVpsClient : IDisposable
             }
 
             maxWidth = _maxWidth;
+            sound = _sound;
             target = Target();
             _watchingTarget = target;
         }
@@ -139,7 +177,7 @@ public sealed class DirectorVpsClient : IDisposable
             return;
         }
 
-        var body = new DirectorVpsWatchBody { MaxWidth = maxWidth, ClientName = _clientName() ?? string.Empty };
+        var body = new DirectorVpsWatchBody { MaxWidth = maxWidth, ClientName = _clientName() ?? string.Empty, Sound = sound };
         await SendSafelyAsync(DirectorVpsMessageTypes.Watch, body, target, why, quiet: why == "keepalive");
     }
 
@@ -207,6 +245,18 @@ public sealed class DirectorVpsClient : IDisposable
 
     private void OnBinaryReceived(ConnectionEnvelope envelope, byte[] payload)
     {
+        if (envelope?.Type == DirectorVpsMessageTypes.Audio)
+        {
+            var audio = ConnectionMessageSerializer.DeserializeBody<DirectorVpsAudioBody>(envelope);
+            if (audio == null || payload == null || payload.Length == 0 || !IsWatching || !Sound)
+            {
+                return;
+            }
+
+            AudioReceived?.Invoke(audio, payload);
+            return;
+        }
+
         if (envelope?.Type != DirectorVpsMessageTypes.Frame)
         {
             return;

@@ -356,6 +356,53 @@ public sealed class VirtualBoxVps : IVpsConnector
         AutomatonDebug.Log("[VBOX] VirtualBoxVps.SetHardware: Exit - changed");
     }
 
+    /// <summary>
+    /// Makes sure TCP <paramref name="hostPort"/> on this PC's loopback reaches
+    /// <paramref name="guestPort"/> in the VPS, under <paramref name="ruleName"/> - for a service
+    /// in the guest, such as its sound (VpsAudioStream). Added live while the VPS runs, to its
+    /// settings while it is off; kept either way. Nothing is done when the rule is already there.
+    /// </summary>
+    public void EnsureHostForward(string ruleName, int hostPort, int guestPort, CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.EnsureHostForward: Entry - '{Name}' rule '{ruleName}', 127.0.0.1:{hostPort} -> guest {guestPort}");
+        if (string.IsNullOrWhiteSpace(ruleName) || ruleName.Contains(',') || ruleName.Contains('"'))
+        {
+            throw new ArgumentException("A rule name without commas or quotes is required.", nameof(ruleName));
+        }
+
+        if (hostPort is < 1 or > 65535 || guestPort is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(hostPort), "Ports must be between 1 and 65535.");
+        }
+
+        RequireMachine();
+        var info = ReadMachineInfo();
+        var rule = $"{ruleName},tcp,127.0.0.1,{hostPort},,{guestPort}";
+        var existing = info.Where(kv => kv.Key.StartsWith("Forwarding(", StringComparison.Ordinal)).Select(kv => kv.Value).ToList();
+        if (existing.Contains(rule, StringComparer.Ordinal))
+        {
+            AutomatonDebug.Log("[VBOX] VirtualBoxVps.EnsureHostForward: Exit - already there");
+            return;
+        }
+
+        // A rule of that name pointing elsewhere is replaced, not left to clash.
+        var running = string.Equals(info.GetValueOrDefault("VMState"), "running", StringComparison.OrdinalIgnoreCase);
+        if (existing.Any(r => r.StartsWith(ruleName + ",", StringComparison.Ordinal)))
+        {
+            AutomatonDebug.Log($"[VBOX] VirtualBoxVps.EnsureHostForward: replacing the old '{ruleName}' rule");
+            Run(running
+                    ? new[] { "controlvm", Name, "natpf1", "delete", ruleName }
+                    : new[] { "modifyvm", Name, "--natpf1", "delete", ruleName },
+                TimeSpan.FromMinutes(1), cancellationToken).ThrowIfFailed($"remove the old '{ruleName}' port forward");
+        }
+
+        Run(running
+                ? new[] { "controlvm", Name, "natpf1", rule }
+                : new[] { "modifyvm", Name, "--natpf1", rule },
+            TimeSpan.FromMinutes(1), cancellationToken).ThrowIfFailed($"forward port {hostPort} to the VPS");
+        AutomatonDebug.Log($"[VBOX] VirtualBoxVps.EnsureHostForward: Exit - added {(running ? "live" : "to the settings")}");
+    }
+
     public VpsStatus GetStatus()
     {
         AutomatonDebug.Log($"[VBOX] VirtualBoxVps.GetStatus: Entry - '{Name}'");

@@ -50,6 +50,10 @@
                 <Button Content="Start"
                         IsVisible="{Binding CanStartVps}"
                         Command="{Binding StartVpsCommand}"/>
+                <ToggleButton Content="Sound"
+                        IsVisible="{Binding IsVpsRunning}"
+                        IsChecked="{Binding IsVpsSoundOn}"
+                        ToolTip.Tip="Hear the VPS: whatever plays on its desktop plays here. Off until clicked."/>
                 <Button Content="Pop back in"
                         Command="{Binding PopVpsBackInCommand}"
                         ToolTip.Tip="Close this window and show the screen in the chat's Computer pane again"/>

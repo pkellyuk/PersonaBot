@@ -18,7 +18,8 @@ namespace Automaton.Core.Services.ComputerUse.VirtualBox;
 /// Pictures go as JPEG scaled to the client's width, only when the screen changed, and never
 /// queued: a client still receiving the last one skips the next. A client is dropped after a
 /// minute's silence, and one in control gives it back after two, so the model is never left locked
-/// out by a phone in a pocket.
+/// out by a phone in a pocket. A client whose watch asks for sound is sent the VPS's sound too, in
+/// tenths of a second (VpsAudioStream), while it watches.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class VpsRemoteViewer : IDisposable
@@ -43,11 +44,17 @@ public sealed class VpsRemoteViewer : IDisposable
         public int Sending;
         public long Seq;
         public string Error { get; set; } = string.Empty;
+
+        /// <summary>Its watch asks for sound (the speaker button is on).</summary>
+        public bool Listening { get; set; }
+
+        public int SendingAudio;
     }
 
     private readonly VirtualBoxVps _vps;
     private readonly VpsHandover _handover;
     private readonly VpsScreenWatcher _watcher;
+    private readonly VpsAudioStream _audio;
     private readonly ComputerUseSession _session;
     private readonly object _gate = new();
     private readonly Dictionary<string, Client> _clients = new(StringComparer.Ordinal);
@@ -58,14 +65,16 @@ public sealed class VpsRemoteViewer : IDisposable
     private string _busy = string.Empty;
     private bool _disposed;
 
-    public VpsRemoteViewer(VirtualBoxVps vps, VpsHandover handover, VpsScreenWatcher watcher, ComputerUseSession session)
+    public VpsRemoteViewer(VirtualBoxVps vps, VpsHandover handover, VpsScreenWatcher watcher, VpsAudioStream audio, ComputerUseSession session)
     {
         _vps = vps ?? throw new ArgumentNullException(nameof(vps));
         _handover = handover ?? throw new ArgumentNullException(nameof(handover));
         _watcher = watcher ?? throw new ArgumentNullException(nameof(watcher));
+        _audio = audio ?? throw new ArgumentNullException(nameof(audio));
         _session = session ?? throw new ArgumentNullException(nameof(session));
 
         _watcher.FrameCaptured += OnFrameCaptured;
+        _audio.ChunkReady += OnAudioChunk;
         _watcher.StateChanged += (_, _) => BroadcastState("the VPS's state changed");
         _handover.HolderChanged += (_, _) =>
         {
@@ -171,6 +180,12 @@ public sealed class VpsRemoteViewer : IDisposable
             isNew = !_clients.TryGetValue(envelope.SourceDeviceId, out var existing) || !existing.Watching;
             client = Touch(transport, envelope.SourceDeviceId);
             client.Watching = true;
+            if (client.Listening != body.Sound)
+            {
+                AutomatonDebug.Log($"[VPSREMOTE] VpsRemoteViewer.HandleWatchAsync: '{client.Name}' turned its sound {(body.Sound ? "on" : "off")}");
+            }
+
+            client.Listening = body.Sound;
             client.MaxWidth = Math.Clamp(body.MaxWidth <= 0 ? VirtualBoxVps.ScreenWidth : body.MaxWidth, 160, VirtualBoxVps.ScreenWidth);
             if (!string.IsNullOrWhiteSpace(body.ClientName))
             {
@@ -207,6 +222,7 @@ public sealed class VpsRemoteViewer : IDisposable
             if (_clients.TryGetValue(deviceId, out var client))
             {
                 client.Watching = false;
+                client.Listening = false;
                 client.LastHeardUtc = DateTime.UtcNow;
             }
         }
@@ -399,19 +415,63 @@ public sealed class VpsRemoteViewer : IDisposable
         return client;
     }
 
-    /// <summary>Asks the shared watcher for pictures while any client watches - often while one of them drives.</summary>
+    /// <summary>
+    /// Asks the shared watcher for pictures while any client watches - often while one of them
+    /// drives - and the sound stream for sound while any watching client wants it.
+    /// </summary>
     private void UpdateDemand()
     {
         bool anyWatching;
         bool watcherInControl;
+        bool anyListening;
         lock (_gate)
         {
             anyWatching = _clients.Values.Any(c => c.Watching);
+            anyListening = _clients.Values.Any(c => c.Watching && c.Listening);
             var holder = _handover.HolderDeviceId;
             watcherInControl = holder != null && _clients.TryGetValue(holder, out var c) && c.Watching;
         }
 
         _watcher.SetDemand(Demand, anyWatching ? watcherInControl ? ControllingInterval : WatchingInterval : null);
+        _audio.SetListening(Demand, anyListening);
+    }
+
+    private void OnAudioChunk(object? sender, VpsAudioChunk chunk)
+    {
+        List<Client> due;
+        lock (_gate)
+        {
+            due = _clients.Values.Where(c => c.Watching && c.Listening).ToList();
+        }
+
+        foreach (var client in due)
+        {
+            _ = SendAudioAsync(client, chunk);
+        }
+    }
+
+    private async Task SendAudioAsync(Client client, VpsAudioChunk chunk)
+    {
+        // Never queue: a client still taking the last tenth of a second misses this one. A click
+        // in the sound beats a delay that only grows.
+        if (Interlocked.Exchange(ref client.SendingAudio, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            var body = new DirectorVpsAudioBody { Seq = chunk.Seq, SampleRate = chunk.SampleRate, Channels = chunk.Channels };
+            await client.Transport.SendBinaryAsync(DirectorVpsMessageTypes.Audio, body, chunk.Pcm, client.DeviceId);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[VPSREMOTE] VpsRemoteViewer.SendAudioAsync: to '{client.Name}' failed: {ex.Message}");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref client.SendingAudio, 0);
+        }
     }
 
     /// <summary>Drops silent watchers, and gives control back from a client that has gone quiet.</summary>
@@ -433,6 +493,7 @@ public sealed class VpsRemoteViewer : IDisposable
                 if (client.Watching && quiet > TimeSpan.FromSeconds(DirectorVpsTimings.WatchTimeoutSeconds))
                 {
                     client.Watching = false;
+                    client.Listening = false;
                     dropped.Add($"'{client.Name}' ({client.DeviceId}), quiet {quiet.TotalSeconds:0}s");
                 }
 
@@ -628,6 +689,8 @@ public sealed class VpsRemoteViewer : IDisposable
         _disposed = true;
         _sweep.Dispose();
         _watcher.SetDemand(Demand, null);
+        _audio.SetListening(Demand, false);
+        _audio.ChunkReady -= OnAudioChunk;
         ComputerUseViewFeed.SessionStarted -= OnSessionChanged;
         ComputerUseViewFeed.SessionEnded -= OnSessionChanged;
         AutomatonDebug.Log("[VPSREMOTE] VpsRemoteViewer: disposed");

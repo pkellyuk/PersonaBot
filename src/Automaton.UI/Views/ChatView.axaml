@@ -1138,6 +1138,12 @@
                                     IsEnabled="{Binding CanStopOrResetVps}"
                                     Command="{Binding ResetVpsCommand}"
                                     ToolTip.Tip="Put the VPS back to its clean snapshot - everything since is lost. Click twice."/>
+                            <ToggleButton Content="Sound"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    IsVisible="{Binding IsVpsRunning}"
+                                    IsChecked="{Binding IsVpsSoundOn}"
+                                    ToolTip.Tip="Hear the VPS: whatever plays on its desktop plays here. Off until clicked."/>
                             <Button Content="Pop out"
                                     FontSize="11"
                                     Padding="8,2"

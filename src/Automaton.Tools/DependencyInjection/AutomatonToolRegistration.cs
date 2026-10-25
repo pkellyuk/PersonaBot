@@ -270,11 +270,15 @@ public static class AutomatonToolRegistration
         services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsScreenWatcher(
             sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(),
             TimeSpan.FromMilliseconds(1500)));
+        // One sound source for every listener - the Computer pane's speaker and each phone's (XVPSAUDIO).
+        services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsAudioStream(
+            sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>()));
         // The VPS for Director clients; the desktop hands it its Director transports at start-up.
         services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsRemoteViewer(
             sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(),
             sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VpsHandover>(),
             sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VpsScreenWatcher>(),
+            sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VpsAudioStream>(),
             sp.GetRequiredService<ComputerUseSession>()));
     }
 }

@@ -213,18 +213,21 @@ public class ComputerActivity : Activity
 
         root.AddView(PageNavigator.Indicator(this, DirectorPage.Vps));
 
-        // Header: what the VPS is doing, and the buttons.
-        var header = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        header.SetGravity(GravityFlags.CenterVertical);
+        // What the VPS is doing, across the whole width; the buttons on a row of their own below,
+        // sliding sideways when there are more than fit (beside them, the words were squeezed into
+        // a column a few letters wide).
         var titles = new LinearLayout(this)
         {
             Orientation = Orientation.Vertical,
-            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
+            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
         };
         titles.AddView(NeonTheme.Heading(this, "VPS", NeonTheme.Magenta, 18f));
         _status = NeonTheme.Label(this, "Asking for the VPS…");
         titles.AddView(_status);
-        header.AddView(titles);
+        root.AddView(titles);
+
+        var header = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        header.SetGravity(GravityFlags.CenterVertical);
 
         _takeButton = NeonTheme.StylePill(this, new Button(this) { Text = "Take control" }, NeonTheme.Cyan, 12f);
         _takeButton.Click += (_, _) => Control(DirectorVpsActions.Take);
@@ -253,7 +256,10 @@ public class ComputerActivity : Activity
         _soundButton.Click += (_, _) => ToggleSound();
         _soundButton.Visibility = ViewStates.Gone;
         header.AddView(_soundButton);
-        root.AddView(header);
+        var buttons = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
+        buttons.SetPadding(0, padding / 3, 0, 0);
+        buttons.AddView(header);
+        root.AddView(buttons);
 
         // The picture, fitted; the placeholder says why there is none.
         var frame = new FrameLayout(this)

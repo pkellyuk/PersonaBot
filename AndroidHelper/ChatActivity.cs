@@ -64,6 +64,16 @@ public class ChatActivity : Activity
     // Chosen here and sent, but not yet read back from the device: a reload in between keeps it.
     private string? _pendingVerbosity;
 
+    // Tools and Think: whether tool calls and the model's thinking show as bubbles (off by default).
+    private CheckBox? _showTools;
+    private CheckBox? _showThinking;
+
+    // The chat as last drawn, redrawn when Tools or Think changes.
+    private ChatTranscript? _lastTranscript;
+
+    // How many rows at the end are the reply being streamed (its thinking, then its words); redrawn whole.
+    private int _streamEntries;
+
     // The Chats screen opens by itself once, when there is no chat yet; after that, Back must leave it
     // closed (it opened again on every return, so it could not be swiped away).
     private bool _offeredChats;
@@ -250,11 +260,18 @@ public class ChatActivity : Activity
         _verbosity.Background = NeonTheme.PanelBox(this, NeonTheme.Cyan, 8f);
         _verbosity.ItemSelected += (_, e) => OnVerbosityChosen(e.Position);
         controls.AddView(_verbosity);
-        _status = NeonTheme.Label(this, string.Empty);
-        _status.SetPadding(padding / 2, 0, 0, 0);
-        _status.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        controls.AddView(_status);
+        _showTools = ShowBox("Tools", _settings?.ChatShowTools == true, padding);
+        _showTools.CheckedChange += (_, e) => OnShowChanged(tools: e.IsChecked, thinking: null);
+        controls.AddView(_showTools);
+        _showThinking = ShowBox("Think", _settings?.ChatShowThinking == true, padding);
+        _showThinking.CheckedChange += (_, e) => OnShowChanged(tools: null, thinking: e.IsChecked);
+        controls.AddView(_showThinking);
         root.AddView(controls);
+
+        // What the agent is doing, on a line of its own under the controls.
+        _status = NeonTheme.Label(this, string.Empty);
+        _status.SetPadding(0, padding / 4, 0, 0);
+        root.AddView(_status);
 
         // Busy: a thin bar that runs while anything is on its way - a load, a reply, the Director, live voice thinking.
         _busy = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal)
@@ -325,6 +342,47 @@ public class ChatActivity : Activity
     }
 
     // ---- Chat ----
+
+    /// <summary>A tickbox in the app's colours, for the controls row.</summary>
+    private CheckBox ShowBox(string text, bool value, int padding)
+    {
+        var box = new CheckBox(this) { Text = text, Checked = value, TextSize = 13f };
+        box.SetTypeface(NeonTheme.Mono, TypefaceStyle.Normal);
+        box.SetTextColor(NeonTheme.Ink);
+        box.ButtonTintList = Android.Content.Res.ColorStateList.ValueOf(NeonTheme.Lime);
+        box.SetPadding(0, 0, padding / 2, 0);
+        var where = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+        where.SetMargins(padding / 2, 0, 0, 0);
+        box.LayoutParameters = where;
+        return box;
+    }
+
+    /// <summary>Tools or Think was ticked or cleared: remembered, and the chat redrawn with or without them.</summary>
+    private void OnShowChanged(bool? tools, bool? thinking)
+    {
+        if (_settings == null)
+        {
+            return;
+        }
+
+        if (tools is bool showTools && showTools != _settings.ChatShowTools)
+        {
+            _settings.ChatShowTools = showTools;
+        }
+
+        if (thinking is bool showThinking && showThinking != _settings.ChatShowThinking)
+        {
+            _settings.ChatShowThinking = showThinking;
+        }
+
+        AutomatonDebug.LogInfo($"ChatActivity.OnShowChanged: tools={_settings.ChatShowTools}, thinking={_settings.ChatShowThinking}");
+
+        // A reply still streaming takes the change with its next words; a finished chat is redrawn now.
+        if (_turnId == null && _lastTranscript != null)
+        {
+            Render(_lastTranscript);
+        }
+    }
 
     /// <summary>Puts the drop-down on <paramref name="verbosity"/> without that counting as a choice.</summary>
     private void ShowVerbosity(string verbosity)
@@ -488,6 +546,10 @@ public class ChatActivity : Activity
 
         ShowVerbosity(_pendingVerbosity ?? stored);
 
+        _lastTranscript = transcript;
+        _streamEntries = 0;
+        var showTools = _settings.ChatShowTools;
+        var showThinking = _settings.ChatShowThinking;
         _transcript.Clear();
         if (transcript.HasMore)
         {
@@ -505,7 +567,7 @@ public class ChatActivity : Activity
 
         foreach (var message in transcript.Messages)
         {
-            foreach (var entry in Entries(message, outcomes, transcript.IsProcessing))
+            foreach (var entry in Entries(message, outcomes, transcript.IsProcessing, showTools, showThinking))
             {
                 _transcript.Add(entry);
             }
@@ -523,7 +585,7 @@ public class ChatActivity : Activity
     /// piece of thinking and each tool call as a bubble of its own (white on green). Nothing for tool
     /// plumbing - the pictures computer-use tools send back ride in as user messages.
     /// </summary>
-    private static IEnumerable<TranscriptEntry> Entries(ChatTranscriptMessage message, IReadOnlyDictionary<string, ChatToolState> outcomes, bool turnRunning)
+    private static IEnumerable<TranscriptEntry> Entries(ChatTranscriptMessage message, IReadOnlyDictionary<string, ChatToolState> outcomes, bool turnRunning, bool showTools, bool showThinking)
     {
         switch (message.Role)
         {
@@ -543,16 +605,10 @@ public class ChatActivity : Activity
 
             case "assistant":
             {
-                // No parts: the words are all there is.
-                if (message.Parts.Count == 0)
-                {
-                    if (!string.IsNullOrWhiteSpace(message.Content))
-                    {
-                        yield return Reply(message.Content);
-                    }
-
-                    yield break;
-                }
+                // Thinking written inline in the words is shown only when the message has no
+                // thinking parts of its own - otherwise it would be there twice.
+                var hasReasoning = message.Parts.Any(p => p.Type == "reasoning" && !string.IsNullOrWhiteSpace(p.Text));
+                var inlineThinking = showThinking && !hasReasoning;
 
                 // Words that follow one another are one bubble; thinking and tools break them up.
                 var words = new System.Text.StringBuilder();
@@ -571,55 +627,107 @@ public class ChatActivity : Activity
                             break;
 
                         case "reasoning":
-                            if (string.IsNullOrWhiteSpace(part.Text))
+                            if (!showThinking || string.IsNullOrWhiteSpace(part.Text))
                             {
                                 break;
                             }
 
-                            if (words.Length > 0)
+                            foreach (var entry in Words(words.ToString(), inlineThinking))
                             {
-                                yield return Reply(words.ToString());
-                                words.Clear();
+                                yield return entry;
                             }
 
+                            words.Clear();
                             yield return Thinking(part.Text);
                             break;
 
                         case "tool":
-                            if (string.IsNullOrWhiteSpace(part.Tool))
+                            if (!showTools || string.IsNullOrWhiteSpace(part.Tool))
                             {
                                 break;
                             }
 
-                            if (words.Length > 0)
+                            foreach (var entry in Words(words.ToString(), inlineThinking))
                             {
-                                yield return Reply(words.ToString());
-                                words.Clear();
+                                yield return entry;
                             }
 
+                            words.Clear();
                             yield return ToolCall(part, outcomes, turnRunning);
                             break;
                     }
                 }
 
-                if (words.Length > 0)
+                foreach (var entry in Words(words.ToString(), inlineThinking))
                 {
-                    yield return Reply(words.ToString());
+                    yield return entry;
                 }
-                else if (!anyWords && !string.IsNullOrWhiteSpace(message.Content))
+
+                // The answer is often only the message's text, beside a thinking part - not a
+                // text part of its own.
+                if (!anyWords && !string.IsNullOrWhiteSpace(message.Content))
                 {
-                    // The answer is often only the message's text, beside a thinking part - not a
-                    // text part of its own. Thinking written inline is not shown twice.
-                    var answer = System.Text.RegularExpressions.Regex.Replace(message.Content, "<think>.*?(</think>|$)", string.Empty, System.Text.RegularExpressions.RegexOptions.Singleline);
-                    if (!string.IsNullOrWhiteSpace(answer))
+                    foreach (var entry in Words(message.Content, inlineThinking))
                     {
-                        yield return Reply(answer);
+                        yield return entry;
                     }
                 }
 
                 yield break;
             }
         }
+    }
+
+    /// <summary>
+    /// Words as bubbles: any thinking written inline (between &lt;think&gt; tags) as a thinking
+    /// bubble when wanted, the rest as the reply. The tags are never shown.
+    /// </summary>
+    private static IEnumerable<TranscriptEntry> Words(string text, bool showThinking)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            yield break;
+        }
+
+        var (thinking, answer) = SplitThinking(text);
+        if (showThinking && thinking.Length > 0)
+        {
+            yield return Thinking(thinking);
+        }
+
+        if (answer.Length > 0)
+        {
+            yield return Reply(answer);
+        }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex ThinkBlock =
+        new("<think>(.*?)(</think>|$)", System.Text.RegularExpressions.RegexOptions.Singleline);
+
+    /// <summary>
+    /// Separates a model's inline thinking from its answer. A block still open (the reply is still
+    /// streaming) is thinking so far; a closing tag with no opening one means everything before
+    /// it was thinking (the opening tag was in the prompt).
+    /// </summary>
+    private static (string Thinking, string Answer) SplitThinking(string text)
+    {
+        var thinking = new System.Text.StringBuilder();
+        var answer = text;
+        var close = answer.IndexOf("</think>", StringComparison.Ordinal);
+        var open = answer.IndexOf("<think>", StringComparison.Ordinal);
+        if (close >= 0 && (open < 0 || close < open))
+        {
+            thinking.Append(answer[..close]);
+            answer = answer[(close + "</think>".Length)..];
+        }
+
+        foreach (System.Text.RegularExpressions.Match match in ThinkBlock.Matches(answer))
+        {
+            thinking.Append(thinking.Length > 0 ? "\n" : string.Empty).Append(match.Groups[1].Value);
+        }
+
+        answer = ThinkBlock.Replace(answer, string.Empty);
+        return (thinking.ToString().Trim(), answer.Trim());
     }
 
     private static TranscriptEntry Reply(string text) => new() { Who = "Automaton", Text = text.Trim(), Accent = NeonTheme.Magenta };
@@ -695,6 +803,7 @@ public class ChatActivity : Activity
         _composer.Text = string.Empty;
         _transcript.Add(new TranscriptEntry { Who = "You", Text = text, Accent = NeonTheme.Cyan });
         _transcript.Add(new TranscriptEntry { Who = "Automaton", Text = "…", Accent = NeonTheme.Magenta });
+        _streamEntries = 1;
         _transcript.NotifyDataSetChanged();
         ScrollToEnd();
         SetTurnRunning(true);
@@ -751,7 +860,20 @@ public class ChatActivity : Activity
                 return;
             }
 
-            _transcript.ReplaceLast(new TranscriptEntry { Who = "Automaton", Text = text, Accent = NeonTheme.Magenta });
+            var entries = Words(text, _settings?.ChatShowThinking == true).ToList();
+            if (!entries.Any(e => e.Who == "Automaton"))
+            {
+                // Still thinking (shown or not): the reply's place is kept.
+                entries.Add(new TranscriptEntry { Who = "Automaton", Text = "…", Accent = NeonTheme.Magenta });
+            }
+
+            _transcript.RemoveLast(_streamEntries);
+            foreach (var entry in entries)
+            {
+                _transcript.Add(entry);
+            }
+
+            _streamEntries = entries.Count;
             _transcript.NotifyDataSetChanged();
             ScrollToEnd();
         });

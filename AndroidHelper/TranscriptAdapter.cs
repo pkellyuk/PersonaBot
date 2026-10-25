@@ -80,6 +80,18 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
         _entries.Clear();
     }
 
+    /// <summary>Removes the newest <paramref name="count"/> rows (a streaming reply's bubbles, redrawn whole).</summary>
+    public void RemoveLast(int count)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
+        var keep = Math.Max(0, _entries.Count - count);
+        _entries.RemoveRange(keep, _entries.Count - keep);
+    }
+
     /// <summary>Replaces the newest row - a reply still being written grows in place.</summary>
     public void ReplaceLast(TranscriptEntry entry)
     {

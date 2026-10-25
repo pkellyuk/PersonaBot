@@ -28,6 +28,8 @@ public sealed class DirectorSettings : IDirectorClientSettings
     private const string KeyChatStateId = "chat_state_id";
     private const string KeyChatName = "chat_name";
     private const string KeyChatDirector = "chat_director";
+    private const string KeyChatShowTools = "chat_show_tools";
+    private const string KeyChatShowThinking = "chat_show_thinking";
 
     private readonly ISharedPreferences _preferences;
 
@@ -121,6 +123,32 @@ public sealed class DirectorSettings : IDirectorClientSettings
     {
         get => _preferences.GetString(KeyChatName, string.Empty) ?? string.Empty;
         set => Put(KeyChatName, value ?? string.Empty);
+    }
+
+    /// <summary>The Chat screen shows each tool call as a bubble of its own. Off unless ticked.</summary>
+    public bool ChatShowTools
+    {
+        get => _preferences.GetBoolean(KeyChatShowTools, false);
+        set
+        {
+            var editor = _preferences.Edit();
+            editor?.PutBoolean(KeyChatShowTools, value);
+            Commit(editor);
+            AutomatonDebug.LogInfo($"DirectorSettings.ChatShowTools: set to {value}");
+        }
+    }
+
+    /// <summary>The Chat screen shows the model's thinking as bubbles of its own. Off unless ticked.</summary>
+    public bool ChatShowThinking
+    {
+        get => _preferences.GetBoolean(KeyChatShowThinking, false);
+        set
+        {
+            var editor = _preferences.Edit();
+            editor?.PutBoolean(KeyChatShowThinking, value);
+            Commit(editor);
+            AutomatonDebug.LogInfo($"DirectorSettings.ChatShowThinking: set to {value}");
+        }
     }
 
     /// <summary>

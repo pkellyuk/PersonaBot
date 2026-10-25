@@ -58,7 +58,7 @@ public sealed class VpsAudioStream : IDisposable
     /// What the guest needs, as the VPS's user: the recorder, and the service that serves it.
     /// Idempotent - run once per start of this stream, so a rebuilt or reset VPS gets it back.
     /// </summary>
-    internal const string GuestSetup = """
+    private const string GuestSetupText = """
         set -e
         export XDG_RUNTIME_DIR=/run/user/$(id -u)
         mkdir -p ~/.local/bin ~/.config/systemd/user
@@ -85,6 +85,13 @@ public sealed class VpsAudioStream : IDisposable
         systemctl --user enable --now automaton-vps-audio.service
         systemctl --user is-active automaton-vps-audio.service
         """;
+
+    /// <summary>
+    /// The script as bash must see it: Unix line endings whatever this file was saved with. A raw
+    /// string takes the source's line endings, and git on Windows saves CRLF - a carriage return on
+    /// every line broke every command in it (25 Oct 2026: "set: -\r: invalid option").
+    /// </summary>
+    internal static string GuestSetup => GuestSetupText.ReplaceLineEndings("\n");
 
     private readonly VirtualBoxVps _vps;
     private readonly object _gate = new();

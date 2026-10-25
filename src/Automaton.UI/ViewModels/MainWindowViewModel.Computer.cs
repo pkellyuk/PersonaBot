@@ -26,10 +26,14 @@ public partial class MainWindowViewModel
     // pane state for every chat. Windows only; elsewhere the button never shows.
     // ============================================================================
 
-    private static readonly TimeSpan VpsFrameInterval = TimeSpan.FromMilliseconds(1500);
+    /// <summary>Four pictures a second to watch: each costs about 10 ms now it is raw pixels.</summary>
+    private static readonly TimeSpan VpsFrameInterval = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>While Operator drives the VPS from the pane: quick enough that his own clicks and typing show promptly.</summary>
-    private static readonly TimeSpan VpsOperatorFrameInterval = TimeSpan.FromMilliseconds(300);
+    /// <summary>While Operator drives the VPS from the pane: ten a second, so his own clicks and typing show at once.</summary>
+    private static readonly TimeSpan VpsOperatorFrameInterval = TimeSpan.FromMilliseconds(100);
+
+    // The screen last shown; a picture of the same screen is not redrawn.
+    private string? _vpsShownHash;
     private static readonly TimeSpan ResetConfirmWindow = TimeSpan.FromSeconds(5);
 
     private object? _vpsWatcher;
@@ -372,11 +376,34 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // The same screen as last time (and still showing): nothing to redraw.
+        if (frame.Hash == _vpsShownHash && VpsScreen != null)
+        {
+            Interlocked.Exchange(ref _vpsFrameInFlight, 0);
+            return;
+        }
+
         Bitmap bitmap;
         try
         {
-            using var stream = new MemoryStream(frame.Png);
-            bitmap = new Bitmap(stream);
+            var pinned = System.Runtime.InteropServices.GCHandle.Alloc(frame.Bgra, System.Runtime.InteropServices.GCHandleType.Pinned);
+            try
+            {
+                // Opaque: the fourth byte is not alpha. The bitmap takes its own copy.
+                bitmap = new Bitmap(
+                    Avalonia.Platform.PixelFormat.Bgra8888,
+                    Avalonia.Platform.AlphaFormat.Opaque,
+                    pinned.AddrOfPinnedObject(),
+                    new Avalonia.PixelSize(frame.Width, frame.Height),
+                    new Avalonia.Vector(96, 96),
+                    frame.Width * 4);
+            }
+            finally
+            {
+                pinned.Free();
+            }
+
+            _vpsShownHash = frame.Hash;
         }
         catch (Exception ex)
         {

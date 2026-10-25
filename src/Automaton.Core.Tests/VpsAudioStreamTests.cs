@@ -39,6 +39,13 @@ public sealed class VpsAudioStreamTests
     }
 
     [Fact]
+    public void Guest_setup_has_no_carriage_returns()
+    {
+        // The source file may be saved with CRLF (git on Windows); bash must never see a \r.
+        Assert.DoesNotContain('\r', VpsAudioStream.GuestSetup);
+    }
+
+    [Fact]
     public void Guest_setup_heredocs_close_at_the_start_of_a_line()
     {
         // The script is a C# raw string; its indentation is stripped. A terminator left indented

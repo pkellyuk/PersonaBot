@@ -116,6 +116,32 @@ public sealed class VirtualBoxMachine : IDisposable
         return png;
     }
 
+    /// <summary>VirtualBox's BitmapFormat_BGRA: four bytes a pixel, blue first, no compression.</summary>
+    private const uint BitmapFormatBgra = 0x41524742;
+
+    private long _rawCaptures;
+
+    /// <summary>
+    /// The screen as raw BGRA pixels (width x height x 4 bytes) - for live viewers. About 10 ms
+    /// against 130-260 ms for a PNG, which VirtualBox compresses every time (measured 25 Oct 2026).
+    /// The fourth byte is not reliably alpha: treat the pixels as opaque.
+    /// </summary>
+    public byte[] TakeScreenshotBgra(int width, int height)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        byte[] pixels = Console().Display.TakeScreenShotToArray(0, width, height, BitmapFormatBgra);
+        var count = Interlocked.Increment(ref _rawCaptures);
+
+        // Ten a second while someone drives: logged only when slow, and every 200th, so the
+        // syslog sees the pace without being flooded by it.
+        if (stopwatch.ElapsedMilliseconds > 50 || count == 1 || count % 200 == 0)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[VBOX] VirtualBoxMachine.TakeScreenshotBgra: {width}x{height} in {stopwatch.ElapsedMilliseconds} ms (capture {count})");
+        }
+
+        return pixels;
+    }
+
     /// <summary>Whether the guest is listening to absolute pointer positions (a USB tablet the guest has picked up).</summary>
     /// <remarks>VirtualBox's BOOL properties arrive as 0 or 1 through late binding, not as a bool.</remarks>
     public bool MouseTakesAbsolute => Convert.ToInt32(Console().Mouse.AbsoluteSupported) != 0;

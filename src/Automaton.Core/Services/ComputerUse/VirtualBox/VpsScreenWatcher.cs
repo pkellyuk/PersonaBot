@@ -1,19 +1,34 @@
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 
 namespace Automaton.Core.Services.ComputerUse.VirtualBox;
 
-/// <summary>A picture of the VPS's screen, as the Computer pane shows it.</summary>
+/// <summary>
+/// A picture of the VPS's screen, for the Computer pane and the phones: raw BGRA pixels (taken in
+/// about 10 ms, against a quarter of a second for a PNG), and a hash of them, so a viewer can tell
+/// an unchanged screen without looking at it.
+/// </summary>
 public sealed class VpsScreenFrame
 {
-    public VpsScreenFrame(byte[] png, int width, int height, DateTime capturedUtc)
+    public VpsScreenFrame(byte[] bgra, int width, int height, DateTime capturedUtc)
     {
-        Png = png ?? throw new ArgumentNullException(nameof(png));
+        Bgra = bgra ?? throw new ArgumentNullException(nameof(bgra));
+        if (bgra.Length < width * height * 4)
+        {
+            throw new ArgumentException($"{bgra.Length} bytes is not a {width}x{height} BGRA picture.", nameof(bgra));
+        }
+
         Width = width;
         Height = height;
         CapturedUtc = capturedUtc;
+        Hash = Convert.ToHexString(SHA256.HashData(bgra));
     }
 
-    public byte[] Png { get; }
+    /// <summary>Four bytes a pixel, blue first, rows top down; the fourth byte is not alpha - show it opaque.</summary>
+    public byte[] Bgra { get; }
+
+    /// <summary>The same screen hashes the same.</summary>
+    public string Hash { get; }
 
     public int Width { get; }
 
@@ -199,12 +214,20 @@ public sealed class VpsScreenWatcher : IDisposable
                     machine = null;
                 }
 
+                var captureStarted = DateTime.UtcNow;
                 if (running && FramesWanted)
                 {
                     machine = CaptureFrame(machine, ref frameFailures);
                 }
 
-                var wait = running && FramesWanted ? FrameInterval : StateInterval;
+                // The pace counts from the start of a capture, so ten a second is ten, not eight.
+                var wait = running && FramesWanted
+                    ? FrameInterval - (DateTime.UtcNow - captureStarted)
+                    : StateInterval;
+                if (wait < TimeSpan.FromMilliseconds(10))
+                {
+                    wait = TimeSpan.FromMilliseconds(10);
+                }
                 if (WaitHandle.WaitAny(new[] { token.WaitHandle, _poke }, wait) == 1)
                 {
                     nextStateCheck = DateTime.MinValue;
@@ -274,12 +297,12 @@ public sealed class VpsScreenWatcher : IDisposable
             }
 
             var (width, height) = machine.GetScreenSize();
-            var png = machine.TakeScreenshotPng();
+            var pixels = machine.TakeScreenshotBgra(width, height);
             failures = 0;
 
             try
             {
-                FrameCaptured?.Invoke(this, new VpsScreenFrame(png, width, height, DateTime.UtcNow));
+                FrameCaptured?.Invoke(this, new VpsScreenFrame(pixels, width, height, DateTime.UtcNow));
             }
             catch (Exception ex)
             {

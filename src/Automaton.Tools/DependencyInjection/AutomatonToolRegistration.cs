@@ -269,7 +269,7 @@ public static class AutomatonToolRegistration
         // One picture source for every viewer - the desktop's Computer pane and each phone (XADVPS.md).
         services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsScreenWatcher(
             sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>(),
-            TimeSpan.FromMilliseconds(1500)));
+            TimeSpan.FromMilliseconds(250)));
         // One sound source for every listener - the Computer pane's speaker and each phone's (XVPSAUDIO).
         services.AddSingleton(sp => new Automaton.Core.Services.ComputerUse.VirtualBox.VpsAudioStream(
             sp.GetRequiredService<Automaton.Core.Services.ComputerUse.VirtualBox.VirtualBoxVps>()));

@@ -27,8 +27,10 @@ public sealed class VpsRemoteViewer : IDisposable
     /// <summary>The demand name this viewer uses on the shared screen watcher.</summary>
     private const string Demand = "director clients";
 
-    private static readonly TimeSpan WatchingInterval = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan ControllingInterval = TimeSpan.FromMilliseconds(300);
+    // Four pictures a second to watch, ten while driving. Taking one costs about 10 ms now it is
+    // raw pixels, and only a changed screen is sent, so a still one costs the phone nothing.
+    private static readonly TimeSpan WatchingInterval = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan ControllingInterval = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(10);
     private const long JpegQuality = 60;
 
@@ -531,8 +533,8 @@ public sealed class VpsRemoteViewer : IDisposable
 
     private void OnFrameCaptured(object? sender, VpsScreenFrame frame)
     {
-        // The PNG's bytes stand in for the picture: the same screen encodes the same.
-        var hash = Convert.ToHexString(SHA256.HashData(frame.Png));
+        // The same screen hashes the same; only a changed one is sent.
+        var hash = frame.Hash;
         _lastFrame = frame;
         _lastFrameHash = hash;
 
@@ -585,11 +587,26 @@ public sealed class VpsRemoteViewer : IDisposable
         }
     }
 
-    /// <summary>The PNG as a JPEG no wider than <paramref name="maxWidth"/>.</summary>
+    /// <summary>The raw pixels as a JPEG no wider than <paramref name="maxWidth"/>.</summary>
     internal static (byte[] Jpeg, int Width, int Height) Encode(VpsScreenFrame frame, int maxWidth)
     {
-        using var input = new MemoryStream(frame.Png);
-        using var source = new Bitmap(input);
+        // 32bppRgb: the fourth byte is ignored, as it is not alpha.
+        using var source = new Bitmap(frame.Width, frame.Height, PixelFormat.Format32bppRgb);
+        var area = new Rectangle(0, 0, frame.Width, frame.Height);
+        var data = source.LockBits(area, ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            var rowBytes = frame.Width * 4;
+            for (var row = 0; row < frame.Height; row++)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(frame.Bgra, row * rowBytes, data.Scan0 + row * data.Stride, rowBytes);
+            }
+        }
+        finally
+        {
+            source.UnlockBits(data);
+        }
+
         var scale = source.Width > maxWidth ? (double)maxWidth / source.Width : 1;
         var width = Math.Max(1, (int)Math.Round(source.Width * scale));
         var height = Math.Max(1, (int)Math.Round(source.Height * scale));

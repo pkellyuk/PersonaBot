@@ -79,7 +79,7 @@ public sealed class HeadlessHostSupervisor : IHeadlessHostSupervisor, IDisposabl
 
         // A fresh id per host: reusing one would let a killed host's identity collide with
         // its replacement while the master still believes the old socket is alive.
-        var deviceId = $"chathost-{Guid.NewGuid():N}";
+        var deviceId = $"{DeviceIdentityService.HeadlessHostIdPrefix}{Guid.NewGuid():N}";
         var deviceName = BuildHostName(parentDeviceName);
 
         var startInfo = new ProcessStartInfo

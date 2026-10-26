@@ -268,15 +268,16 @@ public partial class ProjectsViewModel : ViewModelBase
                 foreach (var threadRow in threadRows)
                 {
                     var threadId = threadRow["Id"] as string;
-                    var threadName = threadRow["Name"] as string;
-                    var stateFilePath = threadRow["StateFilePath"] as string;
-                    var isAutomationEnabled = threadRow["IsAutomationEnabled"] != null && Convert.ToInt32(threadRow["IsAutomationEnabled"]) == 1;
-                    var isDreamEnabled = threadRow.TryGetValue("IsDreamEnabled", out var dreamValue) && dreamValue != null && Convert.ToInt32(dreamValue) == 1;
-                    var createdAt = DateTime.TryParse(threadRow["CreatedAt"] as string, out var ca) ? ca : DateTime.UtcNow;
-                    var lastModifiedAt = DateTime.TryParse(threadRow["LastModifiedAt"] as string, out var lma) ? lma : DateTime.UtcNow;
-
                     if (string.IsNullOrEmpty(threadId))
                     {
+                        continue;
+                    }
+
+                    // An archived chat stays in the table but out of the tree; SaveProjectsAsync
+                    // knows to leave its row alone even though the tree does not hold it.
+                    if (ConfigDatabase.IsThreadRowArchived(threadRow))
+                    {
+                        AutomatonDebug.Log($"[ProjectsViewModel] Leaving archived thread {threadId} ('{threadRow["Name"] as string}') out of the tree");
                         continue;
                     }
 
@@ -286,17 +287,7 @@ public partial class ProjectsViewModel : ViewModelBase
                         continue;
                     }
 
-                    var thread = new ChatThread
-                    {
-                        Id = threadId,
-                        Name = threadName ?? "New Chat",
-                        StateFilePath = stateFilePath ?? CreateThreadStateFilePath(projectId, threadId),
-                        IsAutomationEnabled = isAutomationEnabled,
-                        IsDreamEnabled = isDreamEnabled,
-                        CreatedAt = createdAt,
-                        LastModifiedAt = lastModifiedAt
-                    };
-                    project.Threads.Add(thread);
+                    project.Threads.Add(ThreadFromRow(threadRow, projectId, threadId));
                 }
             }
             else
@@ -319,6 +310,54 @@ public partial class ProjectsViewModel : ViewModelBase
         }
 
         return loadedProjects;
+    }
+
+    private static ChatThread ThreadFromRow(Dictionary<string, object?> threadRow, string projectId, string threadId)
+    {
+        var threadName = threadRow["Name"] as string;
+        var stateFilePath = threadRow["StateFilePath"] as string;
+        var isAutomationEnabled = threadRow["IsAutomationEnabled"] != null && Convert.ToInt32(threadRow["IsAutomationEnabled"]) == 1;
+        var isDreamEnabled = threadRow.TryGetValue("IsDreamEnabled", out var dreamValue) && dreamValue != null && Convert.ToInt32(dreamValue) == 1;
+        var createdAt = DateTime.TryParse(threadRow["CreatedAt"] as string, out var ca) ? ca : DateTime.UtcNow;
+        var lastModifiedAt = DateTime.TryParse(threadRow["LastModifiedAt"] as string, out var lma) ? lma : DateTime.UtcNow;
+
+        return new ChatThread
+        {
+            Id = threadId,
+            Name = threadName ?? "New Chat",
+            StateFilePath = stateFilePath ?? CreateThreadStateFilePath(projectId, threadId),
+            IsAutomationEnabled = isAutomationEnabled,
+            IsDreamEnabled = isDreamEnabled,
+            CreatedAt = createdAt,
+            LastModifiedAt = lastModifiedAt
+        };
+    }
+
+    /// <summary>
+    /// Reads one chat back from the database, for one that has just been restored
+    /// from the archive and so is in the table but not yet in the tree. Null when
+    /// the row is missing or still archived.
+    /// </summary>
+    public static ChatThread? ReadThreadFromDatabase(string threadId)
+    {
+        AutomatonDebug.Log($"[ProjectsViewModel] ReadThreadFromDatabase: Entry - threadId={threadId}");
+
+        if (string.IsNullOrWhiteSpace(threadId))
+        {
+            AutomatonDebug.Log("[ProjectsViewModel] ReadThreadFromDatabase: Exit - empty id");
+            return null;
+        }
+
+        var row = ConfigDatabase.Instance.GetThread(threadId);
+        if (row == null || ConfigDatabase.IsThreadRowArchived(row))
+        {
+            AutomatonDebug.Log($"[ProjectsViewModel] ReadThreadFromDatabase: Exit - found={row != null}, still archived={row != null}");
+            return null;
+        }
+
+        var thread = ThreadFromRow(row, row["ProjectId"] as string ?? string.Empty, threadId);
+        AutomatonDebug.Log($"[ProjectsViewModel] ReadThreadFromDatabase: Exit - '{thread.Name}'");
+        return thread;
     }
 
     /// <summary>
@@ -368,7 +407,10 @@ public partial class ProjectsViewModel : ViewModelBase
                 {
                     db.SaveProject(project.Id, project.Name, project.FolderPath);
 
+                    // Archived rows are absent from the tree by design, so their absence here
+                    // is not a deletion. Without this filter every save would destroy them.
                     var existingThreadIds = db.GetThreadsForProject(project.Id)
+                        .Where(row => !ConfigDatabase.IsThreadRowArchived(row))
                         .Select(row => row["Id"] as string)
                         .Where(id => !string.IsNullOrEmpty(id))
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);

@@ -20,6 +20,7 @@ public static class SystemEvents
     private static event Action? _onApplicationResumed;
     private static event Action<RemoteThreadRenamedEventInfo>? _onRemoteThreadRenamed;
     private static event Action<RemoteThreadRemovedEventInfo>? _onRemoteThreadRemoved;
+    private static event Action<ThreadArchiveChangedEventInfo>? _onThreadArchiveChanged;
     private static event Action<InboxItem>? _onInboxItemAdded;
 
     /// <summary>
@@ -444,6 +445,49 @@ public static class SystemEvents
     }
 
     /// <summary>
+    /// Event raised when a thread we own has been archived or restored, whether by
+    /// the manage_chats tool here or by a peer through it. The DB is already
+    /// updated; subscribers (typically the UI) take an archived chat out of their
+    /// in-memory tree and put a restored one back, for the reason given on
+    /// <see cref="OnRemoteThreadRenamed"/>.
+    /// </summary>
+    public static event Action<ThreadArchiveChangedEventInfo>? OnThreadArchiveChanged
+    {
+        add
+        {
+            AutomatonDebug.Log("SystemEvents: OnThreadArchiveChanged event handler added");
+            lock (_lock)
+            {
+                _onThreadArchiveChanged += value;
+            }
+        }
+        remove
+        {
+            AutomatonDebug.Log("SystemEvents: OnThreadArchiveChanged event handler removed");
+            lock (_lock)
+            {
+                _onThreadArchiveChanged -= value;
+            }
+        }
+    }
+
+    public static void RaiseThreadArchiveChanged(ThreadArchiveChangedEventInfo info)
+    {
+        if (info == null)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"SystemEvents.RaiseThreadArchiveChanged: projectId={info.ProjectId}, threadId={info.ThreadId}, isArchived={info.IsArchived}");
+        Action<ThreadArchiveChangedEventInfo>? handlers;
+        lock (_lock)
+        {
+            handlers = _onThreadArchiveChanged;
+        }
+        handlers?.Invoke(info);
+    }
+
+    /// <summary>
     /// Event raised when an inbox alert is added. Subscribers (typically the UI)
     /// should refresh the inbox list and unread badge.
     /// </summary>
@@ -514,3 +558,5 @@ public sealed record ConversationGenerationStatusEventInfo(
 public sealed record RemoteThreadRenamedEventInfo(string ProjectId, string ThreadId, string NewName);
 
 public sealed record RemoteThreadRemovedEventInfo(string ProjectId, string ThreadId);
+
+public sealed record ThreadArchiveChangedEventInfo(string ProjectId, string ThreadId, bool IsArchived);

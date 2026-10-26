@@ -296,6 +296,7 @@ public partial class App : Application
         // Conversation search tools
         services.AddSingleton<ITool, RememberTool>();
         services.AddSingleton<ITool, ConversationSummariesTool>();
+        services.AddSingleton<ITool, ManageChatsTool>();
         services.AddSingleton<ITool, RebuildSearchIndexTool>();
         services.AddSingleton<ITool, DreamWriteTool>();
         services.AddSingleton<ITool, DreamReadTool>();

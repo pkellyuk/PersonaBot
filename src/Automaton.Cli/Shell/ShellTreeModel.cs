@@ -364,6 +364,12 @@ internal static class ShellTreeModel
                         continue;
                     }
 
+                    // Archived chats keep their row but leave the tree until restored.
+                    if (ConfigDatabase.IsThreadRowArchived(threadRow))
+                    {
+                        continue;
+                    }
+
                     var threadName = threadRow["Name"] as string ?? "New Chat";
                     var stateFilePath = threadRow["StateFilePath"] as string ?? string.Empty;
 

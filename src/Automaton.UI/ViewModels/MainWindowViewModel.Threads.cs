@@ -122,6 +122,88 @@ public partial class MainWindowViewModel
         });
     }
 
+    /// <summary>
+    /// Handles a chat we own being archived or restored by ChatThreadCommands - the
+    /// manage_chats tool, run here or by a peer. The DB is already updated. An
+    /// archived chat leaves Project.Threads the way a deleted one does, though its row
+    /// stays (SaveProjectsAsync skips archived rows); a restored one is read back from
+    /// the DB and put in again.
+    /// </summary>
+    private void OnThreadArchiveChanged(ThreadArchiveChangedEventInfo info)
+    {
+        AutomatonDebug.Log($"[MainWindowViewModel] OnThreadArchiveChanged: Entry - projectId={info?.ProjectId}, threadId={info?.ThreadId}, isArchived={info?.IsArchived}");
+        if (info == null || string.IsNullOrEmpty(info.ProjectId) || string.IsNullOrEmpty(info.ThreadId))
+        {
+            AutomatonDebug.Log("[MainWindowViewModel] OnThreadArchiveChanged: Exit - invalid payload");
+            return;
+        }
+
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (ProjectsViewModel == null)
+            {
+                AutomatonDebug.Log("[MainWindowViewModel] OnThreadArchiveChanged: Exit - ProjectsViewModel null");
+                return;
+            }
+
+            var project = ProjectsViewModel.Projects.FirstOrDefault(p => string.Equals(p.Id, info.ProjectId, StringComparison.Ordinal));
+            if (project == null)
+            {
+                AutomatonDebug.Log($"[MainWindowViewModel] OnThreadArchiveChanged: Exit - project not in memory, projectId={info.ProjectId}");
+                return;
+            }
+
+            var existing = project.Threads.FirstOrDefault(t => string.Equals(t.Id, info.ThreadId, StringComparison.Ordinal));
+
+            if (info.IsArchived)
+            {
+                if (existing == null)
+                {
+                    AutomatonDebug.Log($"[MainWindowViewModel] OnThreadArchiveChanged: Exit - archived thread was not in memory, threadId={info.ThreadId}");
+                    return;
+                }
+
+                var wasActive = ReferenceEquals(_activeChatThread, existing);
+                AutomatonDebug.Log($"[MainWindowViewModel] OnThreadArchiveChanged: hiding '{existing.Name}', wasActive={wasActive}");
+                project.RemoveThread(existing);
+                RebuildProjectsMenu();
+
+                if (wasActive)
+                {
+                    SelectMenuItem(_welcomeMenuItem, suppressNavigation: true);
+                }
+
+                AutomatonDebug.Log("[MainWindowViewModel] OnThreadArchiveChanged: Exit - hidden");
+                return;
+            }
+
+            if (existing != null)
+            {
+                AutomatonDebug.Log($"[MainWindowViewModel] OnThreadArchiveChanged: Exit - restored thread already in memory, threadId={info.ThreadId}");
+                return;
+            }
+
+            var restored = ProjectsViewModel.ReadThreadFromDatabase(info.ThreadId);
+            if (restored == null)
+            {
+                AutomatonDebug.LogWarning($"[MainWindowViewModel] OnThreadArchiveChanged: Exit - restored thread {info.ThreadId} could not be read back");
+                return;
+            }
+
+            // Back in its old place: the tree is newest first and a restore leaves
+            // LastModifiedAt as it was when the chat was archived.
+            var index = 0;
+            while (index < project.Threads.Count && project.Threads[index].LastModifiedAt >= restored.LastModifiedAt)
+            {
+                index++;
+            }
+
+            project.Threads.Insert(index, restored);
+            RebuildProjectsMenu();
+            AutomatonDebug.Log($"[MainWindowViewModel] OnThreadArchiveChanged: Exit - restored '{restored.Name}' at position {index}");
+        });
+    }
+
     // ============================================================================
     // THREAD CONTEXT MENU COMMANDS
     // ============================================================================

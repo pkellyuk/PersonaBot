@@ -434,7 +434,7 @@ public partial class CalendarService
             AutomatonDebug.Log("CalendarService.ListThreadsAsync: Entry");
             var threads = Database.Query(@"
                 SELECT t.StateFilePath AS StateId,t.Name,COALESCE(p.Name,'') AS ProjectName FROM Threads t
-                LEFT JOIN Projects p ON p.Id=t.ProjectId
+                LEFT JOIN Projects p ON p.Id=t.ProjectId WHERE t.IsArchived=0
                 UNION SELECT c.Id AS StateId,'Workspace chat' AS Name,'' AS ProjectName FROM ConversationState c
                 WHERE c.Id='desktop_default'
                 ORDER BY ProjectName,Name")

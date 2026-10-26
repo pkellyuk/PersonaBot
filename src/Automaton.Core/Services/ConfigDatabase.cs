@@ -552,6 +552,7 @@ public sealed class ConfigDatabase : IDisposable
         messagesCommand.ExecuteNonQuery();
 
         EnsureThreadsDreamColumn(connection);
+        EnsureThreadsArchiveColumns(connection);
         EnsureDreamSchema(connection);
     }
 
@@ -710,6 +711,48 @@ public sealed class ConfigDatabase : IDisposable
         alterCommand.ExecuteNonQuery();
 
         AutomatonDebug.Log("ConfigDatabase.EnsureThreadsDreamColumn: Exit - column added");
+    }
+
+    /// <summary>
+    /// Adds the columns that let a chat be archived: hidden from every tree and list
+    /// while its row, state and messages stay exactly as they were, so restoring it
+    /// is clearing the flag. Unrelated to the ConversationState archive columns,
+    /// which keep the content of a chat that was cleared or deleted.
+    /// </summary>
+    private static void EnsureThreadsArchiveColumns(SqliteConnection connection)
+    {
+        AutomatonDebug.Log("ConfigDatabase.EnsureThreadsArchiveColumns: Entry");
+
+        var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA table_info(Threads);";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                existingColumns.Add(reader.GetString(1));
+            }
+        }
+
+        var added = 0;
+        foreach (var (name, definition) in new[]
+        {
+            ("IsArchived", "INTEGER NOT NULL DEFAULT 0"),
+            ("ArchivedAt", "TEXT")
+        })
+        {
+            if (existingColumns.Contains(name))
+            {
+                continue;
+            }
+
+            using var alterCommand = connection.CreateCommand();
+            alterCommand.CommandText = $"ALTER TABLE Threads ADD COLUMN {name} {definition};";
+            alterCommand.ExecuteNonQuery();
+            added++;
+        }
+
+        AutomatonDebug.Log($"ConfigDatabase.EnsureThreadsArchiveColumns: Exit - added {added} column(s)");
     }
 
     private static void EnsureDreamSchema(SqliteConnection connection)
@@ -1375,6 +1418,116 @@ public sealed class ConfigDatabase : IDisposable
     public void DeleteThread(string id)
     {
         Execute("DELETE FROM Threads WHERE Id = @Id", new SqliteParameter("@Id", id));
+    }
+
+    /// <summary>
+    /// Gets one thread row with its project's name and path, or null when there is
+    /// no such thread. Archived threads are included.
+    /// </summary>
+    public Dictionary<string, object?>? GetThread(string id)
+    {
+        AutomatonDebug.Log($"ConfigDatabase.GetThread: Entry - id={id}");
+
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            AutomatonDebug.Log("ConfigDatabase.GetThread: Exit - empty id");
+            return null;
+        }
+
+        var row = Query(@"
+            SELECT t.*, p.Name AS ProjectName, p.Path AS ProjectPath
+            FROM Threads t
+            LEFT JOIN Projects p ON p.Id = t.ProjectId
+            WHERE t.Id = @Id
+            LIMIT 1",
+            new SqliteParameter("@Id", id))
+            .FirstOrDefault();
+
+        AutomatonDebug.Log($"ConfigDatabase.GetThread: Exit - found={row != null}");
+        return row;
+    }
+
+    /// <summary>
+    /// Every thread with its project's name and path, newest first. Archived threads
+    /// are left out unless <paramref name="includeArchived"/> is set.
+    /// </summary>
+    public List<Dictionary<string, object?>> GetAllThreads(bool includeArchived)
+    {
+        AutomatonDebug.Log($"ConfigDatabase.GetAllThreads: Entry - includeArchived={includeArchived}");
+
+        var rows = Query($@"
+            SELECT t.*, p.Name AS ProjectName, p.Path AS ProjectPath
+            FROM Threads t
+            INNER JOIN Projects p ON p.Id = t.ProjectId
+            {(includeArchived ? string.Empty : "WHERE t.IsArchived = 0")}
+            ORDER BY t.LastModifiedAt DESC");
+
+        AutomatonDebug.Log($"ConfigDatabase.GetAllThreads: Exit - {rows.Count} thread(s)");
+        return rows;
+    }
+
+    /// <summary>
+    /// Renames a thread and touches nothing else on the row. Use this rather than
+    /// <see cref="SaveThread"/> when only the name changes: SaveThread rewrites every
+    /// flag, so a caller that does not have them all to hand resets the rest.
+    /// </summary>
+    /// <returns>True when the thread existed and was renamed.</returns>
+    public bool RenameThread(string id, string newName)
+    {
+        AutomatonDebug.Log($"ConfigDatabase.RenameThread: Entry - id={id}, newName={newName}");
+
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(newName))
+        {
+            AutomatonDebug.Log("ConfigDatabase.RenameThread: Exit - empty id or name");
+            return false;
+        }
+
+        var affected = Execute(
+            "UPDATE Threads SET Name = @Name, LastModifiedAt = @Now WHERE Id = @Id",
+            new SqliteParameter("@Id", id),
+            new SqliteParameter("@Name", newName),
+            new SqliteParameter("@Now", DateTime.UtcNow.ToString("O")));
+
+        AutomatonDebug.Log($"ConfigDatabase.RenameThread: Exit - affected={affected}");
+        return affected > 0;
+    }
+
+    /// <summary>
+    /// Archives or restores a thread. Deliberately the only writer of IsArchived:
+    /// <see cref="SaveThread"/> leaves the column alone, so a UI saving its in-memory
+    /// tree can never un-archive a chat it does not know about, nor archive one.
+    /// LastModifiedAt is left as it was so a restored chat returns to its old place.
+    /// </summary>
+    /// <returns>True when the thread existed.</returns>
+    public bool SetThreadArchived(string id, bool archived)
+    {
+        AutomatonDebug.Log($"ConfigDatabase.SetThreadArchived: Entry - id={id}, archived={archived}");
+
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            AutomatonDebug.Log("ConfigDatabase.SetThreadArchived: Exit - empty id");
+            return false;
+        }
+
+        var affected = Execute(
+            "UPDATE Threads SET IsArchived = @IsArchived, ArchivedAt = @ArchivedAt WHERE Id = @Id",
+            new SqliteParameter("@Id", id),
+            new SqliteParameter("@IsArchived", archived ? 1 : 0),
+            new SqliteParameter("@ArchivedAt", archived ? DateTime.UtcNow.ToString("O") : DBNull.Value));
+
+        AutomatonDebug.Log($"ConfigDatabase.SetThreadArchived: Exit - affected={affected}");
+        return affected > 0;
+    }
+
+    /// <summary>True when the row carries the archived flag.</summary>
+    public static bool IsThreadRowArchived(Dictionary<string, object?> row)
+    {
+        if (row == null)
+        {
+            return false;
+        }
+
+        return row.TryGetValue("IsArchived", out var value) && value != null && value is not DBNull && Convert.ToInt32(value) == 1;
     }
 
     #endregion

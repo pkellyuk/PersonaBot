@@ -149,7 +149,7 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
         var projects = db.Query(@"
             SELECT p.Id, p.Name, p.Path, COUNT(t.Id) AS ThreadCount
             FROM Projects p
-            LEFT JOIN Threads t ON t.ProjectId = p.Id
+            LEFT JOIN Threads t ON t.ProjectId = p.Id AND t.IsArchived = 0
             GROUP BY p.Id, p.Name, p.Path
             ORDER BY p.UpdatedAt DESC");
 
@@ -213,7 +213,7 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
                 SELECT t.Id, t.Name, t.IsAutomationEnabled, t.LastModifiedAt, p.Id AS ProjectId, p.Name AS ProjectName, p.Path AS ProjectPath
                 FROM Threads t
                 INNER JOIN Projects p ON p.Id = t.ProjectId
-                WHERE p.Id = @ProjectId
+                WHERE p.Id = @ProjectId AND t.IsArchived = 0
                 ORDER BY t.LastModifiedAt DESC",
                 new Microsoft.Data.Sqlite.SqliteParameter("@ProjectId", project.Value.Id));
         }
@@ -223,6 +223,7 @@ public sealed class DefaultRemoteCommandHandler : IRemoteCommandHandler
                 SELECT t.Id, t.Name, t.IsAutomationEnabled, t.LastModifiedAt, p.Id AS ProjectId, p.Name AS ProjectName, p.Path AS ProjectPath
                 FROM Threads t
                 INNER JOIN Projects p ON p.Id = t.ProjectId
+                WHERE t.IsArchived = 0
                 ORDER BY t.LastModifiedAt DESC");
         }
 

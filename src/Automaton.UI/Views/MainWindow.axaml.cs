@@ -237,6 +237,12 @@ public partial class MainWindow : Window
                 cloneItem.IsVisible = isThreadNode;
                 cloneItem.CommandParameter = selectedItem;
             }
+            var archiveItem = FindContextMenuItem("ArchiveMenuItem");
+            if (archiveItem != null)
+            {
+                archiveItem.IsVisible = MainWindowViewModel.CanArchive(selectedItem);
+                archiveItem.CommandParameter = selectedItem;
+            }
             var openFolderItem = FindContextMenuItem("OpenFolderMenuItem");
             if (openFolderItem != null)
             {
@@ -560,6 +566,110 @@ public partial class MainWindow : Window
         {
             await command.ExecuteAsync(selectedItem);
         }
+    }
+
+    private async void OnArchiveMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        var selectedItem = (sender as MenuItem)?.CommandParameter as MenuItemModel
+            ?? _contextMenuTargetItem
+            ?? _attachedViewModel?.SelectedMenuItem;
+        AutomatonDebug.Log($"MainWindow.OnArchiveMenuItemClick: Entry - label={selectedItem?.Label}");
+
+        var viewModel = _attachedViewModel;
+        if (viewModel == null || !MainWindowViewModel.CanArchive(selectedItem))
+        {
+            AutomatonDebug.Log("MainWindow.OnArchiveMenuItemClick: Exit - nothing archivable selected");
+            return;
+        }
+
+        // ArchiveChatAsync reports its own failures in the status bar; this guards the
+        // async void from anything it did not expect.
+        try
+        {
+            await viewModel.ArchiveChatAsync(selectedItem!);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MainWindow.OnArchiveMenuItemClick: failed - {ex.GetType().Name}: {ex.Message}");
+            viewModel.StatusText = $"Could not archive: {ex.Message}";
+        }
+
+        AutomatonDebug.Log("MainWindow.OnArchiveMenuItemClick: Exit");
+    }
+
+    private async void OnArchivedChatsButtonClick(object? sender, RoutedEventArgs e)
+    {
+        AutomatonDebug.Log("MainWindow.OnArchivedChatsButtonClick: Entry");
+
+        var viewModel = _attachedViewModel;
+        if (viewModel == null)
+        {
+            AutomatonDebug.Log("MainWindow.OnArchivedChatsButtonClick: Exit - no view model attached");
+            return;
+        }
+
+        try
+        {
+            await viewModel.OpenArchivedChatsAsync();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MainWindow.OnArchivedChatsButtonClick: failed - {ex.GetType().Name}: {ex.Message}");
+            viewModel.ArchivedChatsStatus = $"Could not list archived chats: {ex.Message}";
+        }
+
+        AutomatonDebug.Log("MainWindow.OnArchivedChatsButtonClick: Exit");
+    }
+
+    private async void OnArchivedChatsRefreshClick(object? sender, RoutedEventArgs e)
+    {
+        AutomatonDebug.Log("MainWindow.OnArchivedChatsRefreshClick: Entry");
+
+        var viewModel = _attachedViewModel;
+        if (viewModel == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await viewModel.RefreshArchivedChatsAsync();
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MainWindow.OnArchivedChatsRefreshClick: failed - {ex.GetType().Name}: {ex.Message}");
+            viewModel.ArchivedChatsStatus = $"Could not list archived chats: {ex.Message}";
+        }
+
+        AutomatonDebug.Log("MainWindow.OnArchivedChatsRefreshClick: Exit");
+    }
+
+    private void OnArchivedChatsCloseClick(object? sender, RoutedEventArgs e)
+    {
+        _attachedViewModel?.CloseArchivedChats();
+    }
+
+    private async void OnRestoreArchivedChatClick(object? sender, RoutedEventArgs e)
+    {
+        var viewModel = _attachedViewModel;
+        if (viewModel == null || sender is not Button { DataContext: ArchivedChatItem item })
+        {
+            AutomatonDebug.Log("MainWindow.OnRestoreArchivedChatClick: Exit - no item");
+            return;
+        }
+
+        AutomatonDebug.Log($"MainWindow.OnRestoreArchivedChatClick: Entry - name={item.Name}, device={item.DeviceName}");
+        try
+        {
+            await viewModel.RestoreArchivedChatAsync(item);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MainWindow.OnRestoreArchivedChatClick: failed - {ex.GetType().Name}: {ex.Message}");
+            viewModel.ArchivedChatsStatus = $"Could not restore '{item.Name}': {ex.Message}";
+        }
+
+        AutomatonDebug.Log("MainWindow.OnRestoreArchivedChatClick: Exit");
     }
 
     private void OnOpenFolderMenuItemClick(object? sender, RoutedEventArgs e)

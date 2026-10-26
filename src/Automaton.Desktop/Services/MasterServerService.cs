@@ -552,14 +552,18 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         var projects = db.Query(@"
             SELECT p.Id, p.Name, p.Path, COUNT(t.Id) AS ThreadCount
             FROM Projects p
-            LEFT JOIN Threads t ON t.ProjectId = p.Id
+            LEFT JOIN Threads t ON t.ProjectId = p.Id AND t.IsArchived = 0
             GROUP BY p.Id, p.Name, p.Path
             ORDER BY p.UpdatedAt DESC");
 
+        // Archived chats are left out: every peer's tree is built from this, so
+        // leaving them out is what hides them everywhere - including on peers that
+        // predate archiving. manage_chats lists them by asking the owning device.
         var threads = db.Query(@"
             SELECT t.Id, t.Name, t.IsAutomationEnabled, t.LastModifiedAt, p.Id AS ProjectId, p.Name AS ProjectName, p.Path AS ProjectPath
             FROM Threads t
             INNER JOIN Projects p ON p.Id = t.ProjectId
+            WHERE t.IsArchived = 0
             ORDER BY t.LastModifiedAt DESC");
 
         return new RemoteTreeSnapshot

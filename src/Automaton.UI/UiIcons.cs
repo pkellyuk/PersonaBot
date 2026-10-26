@@ -43,6 +43,9 @@ public static class UiIcons
     public static Geometry Calendar { get; } = Geometry.Parse("M19,4 H18 V2 H16 V4 H8 V2 H6 V4 H5 A2,2 0 0 0 3,6 V20 A2,2 0 0 0 5,22 H19 A2,2 0 0 0 21,20 V6 A2,2 0 0 0 19,4 M19,20 H5 V10 H19 V20 M19,8 H5 V6 H19 V8 M12,13 A1,1 0 0 1 13,14 A1,1 0 0 1 12,15 A1,1 0 0 1 11,14 A1,1 0 0 1 12,13 M7,13 A1,1 0 0 1 8,14 A1,1 0 0 1 7,15 A1,1 0 0 1 6,14 A1,1 0 0 1 7,13 M17,13 A1,1 0 0 1 18,14 A1,1 0 0 1 17,15 A1,1 0 0 1 16,14 A1,1 0 0 1 17,13 M12,17 A1,1 0 0 1 13,18 A1,1 0 0 1 12,19 A1,1 0 0 1 11,18 A1,1 0 0 1 12,17 M7,17 A1,1 0 0 1 8,18 A1,1 0 0 1 7,19 A1,1 0 0 1 6,18 A1,1 0 0 1 7,17 M17,17 A1,1 0 0 1 18,18 A1,1 0 0 1 17,19 A1,1 0 0 1 16,18 A1,1 0 0 1 17,17 Z");
     public static Geometry Inbox { get; } = Geometry.Parse("M19,3 H5 A2,2 0 0 0 3,5 V19 A2,2 0 0 0 5,21 H19 A2,2 0 0 0 21,19 V5 A2,2 0 0 0 19,3 M19,5 V13 H16 L14,16 H10 L8,13 H5 V5 H19 Z");
 
+    /// <summary>A box with an arrow going in: archive a chat, and the list of archived chats.</summary>
+    public static Geometry Archive { get; } = Geometry.Parse("M20.54,5.23 L19.15,3.55 C18.88,3.21 18.47,3 18,3 H6 C5.53,3 5.12,3.21 4.84,3.55 L3.46,5.23 C3.17,5.57 3,6 3,6.5 V19 A2,2 0 0 0 5,21 H19 A2,2 0 0 0 21,19 V6.5 C21,6 20.83,5.57 20.54,5.23 M12,17.5 L6.5,12 H10 V10 H14 V12 H17.5 L12,17.5 M5.12,5 L5.93,4 H17.93 L18.87,5 H5.12 Z");
+
     /// <summary>Stacked layers: a set of models to choose between, one of them loaded.</summary>
     /// <summary>A framed landscape: the Images page, where pictures are made.</summary>
     public static Geometry Image { get; } = Geometry.Parse("M21,19 L21,5 C21,3.9 20.1,3 19,3 L5,3 C3.9,3 3,3.9 3,5 L3,19 C3,20.1 3.9,21 5,21 L19,21 C20.1,21 21,20.1 21,19 Z M8.5,13.5 L11,16.51 L14.5,12 L19,18 L5,18 Z");

@@ -983,6 +983,7 @@ public partial class MainWindowViewModel : ViewModelBase
             SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
             SystemEvents.OnRemoteThreadRenamed += OnRemoteThreadRenamed;
             SystemEvents.OnRemoteThreadRemoved += OnRemoteThreadRemoved;
+            SystemEvents.OnThreadArchiveChanged += OnThreadArchiveChanged;
             RebuildDevicesMenu();
             InitializeAutomationLoopTimer();
             InitializeDreamLoopTimer();

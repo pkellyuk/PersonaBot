@@ -36,6 +36,50 @@ public sealed class DeviceIdentityService
         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DeviceIdOverrideVariable));
 
     /// <summary>
+    /// Start of every headless chat host's device id. A host shares its parent's
+    /// database, so its chats are the parent's chats, not a second set.
+    /// </summary>
+    public const string HeadlessHostIdPrefix = "chathost-";
+
+    /// <summary>True when <paramref name="deviceId"/> names a headless chat host.</summary>
+    public static bool IsHeadlessHostId(string? deviceId) =>
+        !string.IsNullOrEmpty(deviceId) && deviceId.StartsWith(HeadlessHostIdPrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The machine's own stored device id, ignoring any per-process override - from a
+    /// headless host, the id of the app that owns the database the host shares and
+    /// so the chats in it. Null when none has been stored. Never creates one.
+    /// </summary>
+    public static string? TryReadStoredDeviceId()
+    {
+        AutomatonDebug.Log("DeviceIdentityService.TryReadStoredDeviceId: Entry");
+
+        try
+        {
+            var row = ConfigDatabase.Instance.Query(
+                "SELECT Value FROM Config WHERE Key = @Key",
+                new SqliteParameter("@Key", DeviceIdentityKey))
+                .FirstOrDefault();
+
+            if (row?["Value"] is not string json || string.IsNullOrWhiteSpace(json))
+            {
+                AutomatonDebug.Log("DeviceIdentityService.TryReadStoredDeviceId: Exit - nothing stored");
+                return null;
+            }
+
+            var identity = JsonSerializer.Deserialize<DeviceIdentity>(json, JsonOptions);
+            var deviceId = string.IsNullOrWhiteSpace(identity?.DeviceId) ? null : identity!.DeviceId;
+            AutomatonDebug.Log($"DeviceIdentityService.TryReadStoredDeviceId: Exit - {deviceId ?? "<none>"}");
+            return deviceId;
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"DeviceIdentityService.TryReadStoredDeviceId: Exit - failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Builds the per-process identity from the environment, or returns null when this
     /// process should use the machine-wide stored identity. Never touches the database:
     /// an override is deliberately ephemeral and belongs to this process only.

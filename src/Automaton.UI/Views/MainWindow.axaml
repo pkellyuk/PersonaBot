@@ -91,6 +91,17 @@
                     </Button>
                     <Button Width="32"
                             Height="32"
+                            Click="OnArchivedChatsButtonClick"
+                            Background="{StaticResource TransparentBrush}"
+                            Foreground="{StaticResource TextSecondaryBrush}"
+                            ToolTip.Tip="Archived chats">
+                        <PathIcon Height="16"
+                                  Width="16"
+                                  Data="{x:Static shared:UiIcons.Archive}"
+                                  Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </Button>
+                    <Button Width="32"
+                            Height="32"
                             Click="OnCopyConversationJsonClick"
                             Background="{StaticResource TransparentBrush}"
                             Foreground="{StaticResource TextSecondaryBrush}"
@@ -145,6 +156,14 @@
                                               Click="OnCloneMenuItemClick">
                                         <MenuItem.Icon>
                                             <PathIcon Data="{x:Static shared:UiIcons.Clone}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
+                                    <!-- No confirmation: nothing is lost, and Archived chats restores it. -->
+                                    <MenuItem Header="Archive"
+                                              x:Name="ArchiveMenuItem"
+                                              Click="OnArchiveMenuItemClick">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.Archive}"/>
                                         </MenuItem.Icon>
                                     </MenuItem>
                                     <Separator x:Name="ContextMenuSeparator"/>
@@ -796,6 +815,104 @@
             </Border>
         </Border>
         
+        <!-- Archived Chats Inline Dialog Overlay: every archived chat on this device and its peers, each with Restore. -->
+        <Border Grid.Row="0" Grid.RowSpan="2" Grid.ColumnSpan="2"
+                IsVisible="{Binding ShowArchivedChats, FallbackValue=False}"
+                Background="#80000000"
+                Padding="24">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="420"
+                    MaxWidth="640"
+                    MaxHeight="560"
+                    Background="{StaticResource BgDialogBrush}"
+                    CornerRadius="8"
+                    Padding="24">
+                <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
+                        <TextBlock Text="Archived chats"
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <Button Grid.Column="1"
+                                Width="32"
+                                Height="32"
+                                Click="OnArchivedChatsRefreshClick"
+                                IsEnabled="{Binding !IsLoadingArchivedChats}"
+                                Background="{StaticResource TransparentBrush}"
+                                ToolTip.Tip="Refresh">
+                            <PathIcon Height="16"
+                                      Width="16"
+                                      Data="{x:Static shared:UiIcons.Refresh}"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
+                        <Button Grid.Column="2"
+                                Width="32"
+                                Height="32"
+                                Click="OnArchivedChatsCloseClick"
+                                Background="{StaticResource TransparentBrush}"
+                                ToolTip.Tip="Close">
+                            <PathIcon Height="14"
+                                      Width="14"
+                                      Data="{x:Static shared:UiIcons.Close}"
+                                      Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Button>
+                    </Grid>
+
+                    <ScrollViewer Grid.Row="1"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding ArchivedChats}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="models:ArchivedChatItem">
+                                    <Border Background="{StaticResource BgSecondaryBrush}"
+                                            CornerRadius="6"
+                                            Padding="12,8"
+                                            Margin="0,0,0,6">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}"
+                                                           FontSize="14"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                <TextBlock Text="{Binding Detail}"
+                                                           FontSize="12"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Content="Restore"
+                                                    Click="OnRestoreArchivedChatClick"
+                                                    IsEnabled="{Binding CanRestore}"
+                                                    Background="{StaticResource AccentPrimaryBrush}"
+                                                    Foreground="White"
+                                                    Padding="14,6"
+                                                    CornerRadius="6"
+                                                    Margin="12,0,0,0"
+                                                    VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <TextBlock Grid.Row="2"
+                               Text="{Binding ArchivedChatsStatus}"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                    <TextBlock Grid.Row="3"
+                               Text="Archived chats are hidden from every chat list but keep everything. Archive one from its right-click menu."
+                               FontSize="11"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                </Grid>
+            </Border>
+        </Border>
+
         <!-- Delete Thread Confirmation Inline Dialog Overlay -->
         <Border Grid.Row="0" Grid.RowSpan="2" Grid.ColumnSpan="2"
                 IsVisible="{Binding ShowThreadDeleteConfirm, FallbackValue=False}"

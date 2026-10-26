@@ -3235,14 +3235,9 @@ public sealed class RemoteSessionService
         var thread = threads.FirstOrDefault(t => string.Equals(t["Id"] as string, body.ThreadId, StringComparison.Ordinal));
         if (thread != null)
         {
-            db.SaveThread(
-                body.ThreadId,
-                body.ProjectId,
-                body.NewName,
-                thread["StateFilePath"] as string ?? string.Empty,
-                Convert.ToInt32(thread["IsAutomationEnabled"] ?? 0) == 1,
-                Convert.ToDateTime(thread["CreatedAt"] ?? DateTime.UtcNow),
-                DateTime.UtcNow);
+            // Name only: SaveThread would rewrite every flag, and this message carries
+            // none of them, so it used to switch dream mode off on every rename.
+            db.RenameThread(body.ThreadId, body.NewName);
             SystemEvents.RaiseRemoteThreadRenamed(new RemoteThreadRenamedEventInfo(body.ProjectId, body.ThreadId, body.NewName));
             SystemEvents.RaiseProjectTreeChanged();
         }
@@ -3305,7 +3300,8 @@ public sealed class RemoteSessionService
                 thread["StateFilePath"] as string ?? string.Empty,
                 body.Enabled,
                 Convert.ToDateTime(thread["CreatedAt"] ?? DateTime.UtcNow),
-                DateTime.UtcNow);
+                DateTime.UtcNow,
+                Convert.ToInt32(thread["IsDreamEnabled"] ?? 0) == 1);
             SystemEvents.RaiseProjectTreeChanged();
         }
     }
@@ -4518,6 +4514,21 @@ public sealed class RemoteSessionService
     public string ResolveDeviceId(string targetIdOrName) => ResolveTargetDeviceId(targetIdOrName, LocalDeviceId);
 
     /// <summary>
+    /// Every device in the topology other than this one, online or not. Empty when
+    /// there is no topology, as on a device that has never connected.
+    /// </summary>
+    public IReadOnlyList<ConnectedDeviceInfo> GetOtherDevices()
+    {
+        var localDeviceId = LocalDeviceId;
+        var devices = _deviceTopologyService?.Devices
+            .Where(device => !string.Equals(device.DeviceId, localDeviceId, StringComparison.Ordinal))
+            .ToList() ?? [];
+
+        AutomatonDebug.Log($"[REMOTESESSION] GetOtherDevices: {devices.Count} device(s)");
+        return devices;
+    }
+
+    /// <summary>
     /// Receives a <c>tool_invoke</c> RPC: runs the named tool locally via the registry and replies
     /// with the serialized <see cref="ToolResult"/>. Executed off the dispatcher thread because tool
     /// execution (shell, ssh, etc.) can block for a long time.
@@ -4789,14 +4800,18 @@ public sealed class RemoteSessionService
         var projects = db.Query(@"
             SELECT p.Id, p.Name, p.Path, COUNT(t.Id) AS ThreadCount
             FROM Projects p
-            LEFT JOIN Threads t ON t.ProjectId = p.Id
+            LEFT JOIN Threads t ON t.ProjectId = p.Id AND t.IsArchived = 0
             GROUP BY p.Id, p.Name, p.Path
             ORDER BY p.UpdatedAt DESC");
 
+        // Archived chats are left out: every peer's tree is built from this, so
+        // leaving them out is what hides them everywhere - including on peers that
+        // predate archiving. manage_chats lists them by asking the owning device.
         var threads = db.Query(@"
             SELECT t.Id, t.Name, t.IsAutomationEnabled, t.LastModifiedAt, p.Id AS ProjectId, p.Name AS ProjectName, p.Path AS ProjectPath
             FROM Threads t
             INNER JOIN Projects p ON p.Id = t.ProjectId
+            WHERE t.IsArchived = 0
             ORDER BY t.LastModifiedAt DESC");
 
         return new RemoteTreeSnapshot

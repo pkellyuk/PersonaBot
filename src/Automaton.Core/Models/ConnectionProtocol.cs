@@ -748,6 +748,37 @@ public sealed class RememberSearchBody
     /// <summary>True if the originator called <c>remember_global</c> (no project filter, ever).</summary>
     [JsonPropertyName("global")]
     public bool Global { get; set; }
+
+    // ── The search dialog's search (Ctrl+Shift+F, "All devices") ──────────────
+    // Optional, so an older peer ignores them and answers with its plain keyword search; the
+    // dialog shows those hits without titles or a way to open them.
+
+    /// <summary>
+    /// Run the dialog's search - keywords over the chosen origins, optionally by meaning, within
+    /// the dates - and reply with each hit's full detail and the conversations they belong to.
+    /// </summary>
+    [JsonPropertyName("detailed")]
+    public bool Detailed { get; set; }
+
+    /// <summary>With <see cref="Detailed"/>: merge in hits found by meaning, where the peer has an embedding model.</summary>
+    [JsonPropertyName("semantic")]
+    public bool Semantic { get; set; }
+
+    /// <summary>With <see cref="Detailed"/>: the keyword origins to read ("raw", "compressed"); empty means none.</summary>
+    [JsonPropertyName("origins")]
+    public List<string>? Origins { get; set; }
+
+    // The dates go as UTC DateTimes, never DateTimeOffsets: a DateTimeOffset is written as
+    // "...+00:00", the envelope's re-write escapes that '+' as +, and the receiver's
+    // checksum over the body text no longer matches, so the whole message is rejected.
+
+    /// <summary>With <see cref="Detailed"/>: first day of conversation activity to include, in UTC.</summary>
+    [JsonPropertyName("from")]
+    public DateTime? From { get; set; }
+
+    /// <summary>With <see cref="Detailed"/>: last day of conversation activity to include, in UTC.</summary>
+    [JsonPropertyName("to")]
+    public DateTime? To { get; set; }
 }
 
 public sealed class RememberSearchHitBody
@@ -776,6 +807,90 @@ public sealed class RememberSearchHitBody
     /// <summary>"raw" for a message as sent, "compressed" for a compaction summary. Absent from older peers, which reads as raw.</summary>
     [JsonPropertyName("origin")]
     public string Origin { get; set; } = "raw";
+
+    // Set only in answer to a detailed search; see RememberSearchBody.Detailed.
+
+    /// <summary>The stored ConversationState row the hit came from.</summary>
+    [JsonPropertyName("stateId")]
+    public string? StateId { get; set; }
+
+    [JsonPropertyName("messageId")]
+    public string? MessageId { get; set; }
+
+    [JsonPropertyName("messageIndex")]
+    public int MessageIndex { get; set; } = -1;
+
+    /// <summary>The snippet with the search's highlight markers in place.</summary>
+    [JsonPropertyName("markedSnippet")]
+    public string? MarkedSnippet { get; set; }
+
+    [JsonPropertyName("matchKind")]
+    public string? MatchKind { get; set; }
+
+    [JsonPropertyName("distance")]
+    public double? Distance { get; set; }
+
+    /// <summary>The owning device's tag on this memory, 0..10, or null when untagged.</summary>
+    [JsonPropertyName("importance")]
+    public int? Importance { get; set; }
+}
+
+/// <summary>
+/// One conversation a detailed search's hits belong to: how to label it, and where it sits in
+/// the owning device's tree so the searcher can open it.
+/// </summary>
+public sealed class RememberSearchConversationBody
+{
+    [JsonPropertyName("sessionId")]
+    public string SessionId { get; set; } = string.Empty;
+
+    [JsonPropertyName("stateId")]
+    public string StateId { get; set; } = string.Empty;
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>ConversationState.ProjectId - usually a working directory, not a Projects row.</summary>
+    [JsonPropertyName("projectId")]
+    public string? ProjectId { get; set; }
+
+    [JsonPropertyName("projectName")]
+    public string? ProjectName { get; set; }
+
+    [JsonPropertyName("updatedAt")]
+    public string? UpdatedAt { get; set; }
+
+    [JsonPropertyName("messageCount")]
+    public int MessageCount { get; set; }
+
+    /// <summary>True when the stored row is an archive left behind by clearing the chat.</summary>
+    [JsonPropertyName("isArchived")]
+    public bool IsArchived { get; set; }
+
+    /// <summary>The chat in the owner's tree, when the conversation is one; null for the Director, dreams and cleared archives.</summary>
+    [JsonPropertyName("chat")]
+    public ChatLocation? Chat { get; set; }
+}
+
+/// <summary>A chat in its device's tree: what a search result needs to open it.</summary>
+public sealed class ChatLocation
+{
+    [JsonPropertyName("threadId")]
+    public string ThreadId { get; set; } = string.Empty;
+
+    /// <summary>The Projects row the chat sits under.</summary>
+    [JsonPropertyName("projectId")]
+    public string ProjectId { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("projectName")]
+    public string? ProjectName { get; set; }
+
+    /// <summary>True when the chat is archived, and so out of every tree until restored.</summary>
+    [JsonPropertyName("isArchived")]
+    public bool IsArchived { get; set; }
 }
 
 public sealed class RememberSearchResponseBody
@@ -789,6 +904,10 @@ public sealed class RememberSearchResponseBody
     [JsonPropertyName("indexedConversations")]
     public int IndexedConversations { get; set; }
 
+    /// <summary>In answer to a detailed search: the conversations the hits belong to. Null from an older peer.</summary>
+    [JsonPropertyName("conversations")]
+    public List<RememberSearchConversationBody>? Conversations { get; set; }
+
     [JsonPropertyName("error")]
     public string? Error { get; set; }
 }
@@ -800,6 +919,18 @@ public sealed class RememberGetBody
 
     [JsonPropertyName("maxMessages")]
     public int MaxMessages { get; set; } = 100;
+
+    /// <summary>
+    /// Reply with the whole transcript as the search dialog reads it (every message, ids,
+    /// summaries) in <see cref="RememberGetResponseBody.Transcript"/>. An older peer ignores
+    /// this and sends its plain message list.
+    /// </summary>
+    [JsonPropertyName("transcript")]
+    public bool Transcript { get; set; }
+
+    /// <summary>With <see cref="Transcript"/>: text from the hit, to pick the right stored row when a session has several.</summary>
+    [JsonPropertyName("probe")]
+    public string? Probe { get; set; }
 }
 
 public sealed class RememberGetMessageBody
@@ -833,6 +964,10 @@ public sealed class RememberGetResponseBody
 
     [JsonPropertyName("messages")]
     public List<RememberGetMessageBody> Messages { get; set; } = new();
+
+    /// <summary>In answer to <see cref="RememberGetBody.Transcript"/>: the stored conversation as the search dialog shows it.</summary>
+    [JsonPropertyName("transcript")]
+    public Services.ConversationTranscript? Transcript { get; set; }
 
     [JsonPropertyName("error")]
     public string? Error { get; set; }

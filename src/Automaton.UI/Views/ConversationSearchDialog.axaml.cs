@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -40,6 +41,9 @@ public partial class ConversationSearchDialog : Window
         // A right-click on a row that is not part of the selection makes it the selection, so
         // the tag menu acts on what was clicked rather than on whatever was highlighted before.
         HitsTree?.AddHandler(PointerPressedEvent, OnHitsTreePointerPressed, RoutingStrategies.Tunnel);
+
+        // Double-clicking a match or a conversation opens it in the main window.
+        HitsTree?.AddHandler(DoubleTappedEvent, OnHitsTreeDoubleTapped, RoutingStrategies.Bubble);
 
         AutomatonDebug.Log("ConversationSearchDialog.ctor: Exiting");
     }
@@ -113,6 +117,30 @@ public partial class ConversationSearchDialog : Window
 
         AutomatonDebug.Log($"ConversationSearchDialog.OnHitsTreePointerPressed: right-click selected a {node.GetType().Name}");
         HitsTree.SelectedItem = node;
+    }
+
+    private void OnHitsTreeDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        var source = e.Source as Visual;
+
+        // A double-click on a group's expander arrow is opening or closing the group, not the chat.
+        if (source?.FindAncestorOfType<ToggleButton>(includeSelf: true) != null)
+        {
+            return;
+        }
+
+        var node = source?.FindAncestorOfType<TreeViewItem>(includeSelf: true)?.DataContext;
+        var viewModel = ViewModel;
+        AutomatonDebug.Log($"ConversationSearchDialog.OnHitsTreeDoubleTapped: Entry - nodeType={node?.GetType().Name ?? "null"}");
+        if (node == null || viewModel == null)
+        {
+            AutomatonDebug.Log("ConversationSearchDialog.OnHitsTreeDoubleTapped: Exit - no row under the pointer");
+            return;
+        }
+
+        e.Handled = true;
+        viewModel.OpenChatCommand.Execute(node);
+        AutomatonDebug.Log("ConversationSearchDialog.OnHitsTreeDoubleTapped: Exiting");
     }
 
     private void OnDialogOpened(object? sender, EventArgs e)

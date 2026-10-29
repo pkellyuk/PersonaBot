@@ -116,11 +116,14 @@ public partial class MainWindow : Window
 
             var selection = GetFocusedSelectionText();
 
-            _conversationSearchDialog = new ConversationSearchDialog();
+            // The mesh lets the dialog search the other devices too, when its switch is on.
+            var remoteSessions = (DataContext as MainWindowViewModel)?.RemoteSessions;
+            _conversationSearchDialog = new ConversationSearchDialog(new ConversationSearchViewModel(remoteSessions));
             _conversationSearchDialog.Closed += (_, _) => _conversationSearchDialog = null;
             if (_conversationSearchDialog.ViewModel != null)
             {
                 _conversationSearchDialog.ViewModel.UseInChatRequested += OnSearchUseInChatRequested;
+                _conversationSearchDialog.ViewModel.OpenChatRequested += OnSearchOpenChatRequested;
             }
 
             _conversationSearchDialog.Show(this);
@@ -132,6 +135,47 @@ public partial class MainWindow : Window
         {
             AutomatonDebug.LogError($"[MainWindow.OpenConversationSearch] Failed to open conversation search: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Opens the conversation the search dialog's reader double-clicked, and brings this window
+    /// forward to show it. The dialog stays open behind it, so the next result is a click away;
+    /// when the conversation cannot be opened, the dialog says why and keeps the front.
+    /// </summary>
+    private void OnSearchOpenChatRequested(object? sender, ConversationHitGroupViewModel result)
+    {
+        AutomatonDebug.Log($"MainWindow.OnSearchOpenChatRequested: Entry - session={result?.SessionId}, device={result?.DeviceName ?? "this"}");
+        if (result == null)
+        {
+            return;
+        }
+
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            AutomatonDebug.LogWarning("MainWindow.OnSearchOpenChatRequested: Exit - no main view model");
+            return;
+        }
+
+        string? problem;
+        try
+        {
+            problem = viewModel.OpenSearchResult(result);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"MainWindow.OnSearchOpenChatRequested: {ex.Message}");
+            problem = $"Could not open it: {ex.Message}";
+        }
+
+        if (problem != null)
+        {
+            (sender as ConversationSearchViewModel)?.ReportOpenResult(problem);
+            AutomatonDebug.Log($"MainWindow.OnSearchOpenChatRequested: Exit - not opened: {problem}");
+            return;
+        }
+
+        Activate();
+        AutomatonDebug.Log("MainWindow.OnSearchOpenChatRequested: Exit - opened and brought forward");
     }
 
     /// <summary>

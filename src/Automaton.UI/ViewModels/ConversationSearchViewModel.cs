@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.Core.Services.Search;
 using Avalonia.Threading;
@@ -128,6 +129,7 @@ public partial class ConversationSearchViewModel : ViewModelBase
             IncludeRaw = ReadSwitch(db, IncludeRawKey, true);
             IncludeCompressed = ReadSwitch(db, IncludeCompressedKey, true);
             UseSemantic = ReadSwitch(db, UseSemanticKey, true);
+            SearchAllDevices = MeshAvailable && ReadSwitch(db, SearchAllDevicesKey, false);
             var sort = db.GetSettingValue(SortModeKey);
             SortMode = SortOptions.Contains(sort ?? string.Empty) ? sort! : SortRelevance;
             SortDescending = ReadSwitch(db, SortDescendingKey, true);
@@ -428,6 +430,16 @@ public partial class ConversationSearchViewModel : ViewModelBase
             return string.Empty;
         }
 
+        // A peer's message is in the transcript read from it, once the reader has opened the
+        // conversation; until then only the snippet is here.
+        if (hit.Group?.IsRemote == true)
+        {
+            var messages = hit.Group.RemoteTranscript?.Messages;
+            var match = messages?.FirstOrDefault(m => !string.IsNullOrWhiteSpace(hit.MessageId) && string.Equals(m.MessageId, hit.MessageId, StringComparison.Ordinal))
+                ?? messages?.FirstOrDefault(m => !string.IsNullOrWhiteSpace(hit.Probe) && m.Content.Contains(hit.Probe, StringComparison.Ordinal));
+            return string.IsNullOrWhiteSpace(match?.Content) ? hit.Probe : match.Content;
+        }
+
         if (hit.CanTag)
         {
             try
@@ -515,6 +527,11 @@ public partial class ConversationSearchViewModel : ViewModelBase
         StatusText = score.HasValue
             ? $"Tagged {tagged} memor{(tagged == 1 ? "y" : "ies")} as {score} / 10{(skipped > 0 ? $" ({skipped} could not be tagged)" : string.Empty)}."
             : $"Cleared the tag on {tagged} memor{(tagged == 1 ? "y" : "ies")}{(skipped > 0 ? $" ({skipped} could not be tagged)" : string.Empty)}.";
+        var onPeers = hits.Count(hit => hit.Group?.IsRemote == true);
+        if (onPeers > 0)
+        {
+            StatusText += $" {onPeers} {(onPeers == 1 ? "is" : "are")} on another device, whose tags are kept there.";
+        }
         AutomatonDebug.Log($"ConversationSearchViewModel.ApplyTag: Exit - score={score?.ToString() ?? "cleared"}, tagged={tagged}, skipped={skipped}");
 
         if (SortMode == SortImportance)
@@ -580,11 +597,87 @@ public partial class ConversationSearchViewModel : ViewModelBase
     /// </summary>
     public event EventHandler<string>? UseInChatRequested;
 
+    /// <summary>
+    /// Raised with the conversation to open in the main window - a double-click on a match or
+    /// a conversation. The main window owns the tree, so it finds the chat and selects it.
+    /// </summary>
+    public event EventHandler<ConversationHitGroupViewModel>? OpenChatRequested;
+
+    /// <summary>The mesh, for searching other devices; null where there is none (design time, tests).</summary>
+    private readonly RemoteSessionService? _remoteSessionService;
+
     public ConversationSearchViewModel()
+        : this(remoteSessionService: null)
     {
-        AutomatonDebug.Log("ConversationSearchViewModel.ctor: Entry");
+    }
+
+    public ConversationSearchViewModel(RemoteSessionService? remoteSessionService)
+    {
+        AutomatonDebug.Log($"ConversationSearchViewModel.ctor: Entry - mesh={(remoteSessionService != null)}");
+        _remoteSessionService = remoteSessionService;
         LoadSwitches();
         AutomatonDebug.Log("ConversationSearchViewModel.ctor: Exiting");
+    }
+
+    // ── Where to search ────────────────────────────────────────────────────
+    // This device's conversations, or those of every Automaton on the mesh as well. Each peer
+    // runs the same search over its own index and answers with its hits; nothing is copied.
+
+    private const string SearchAllDevicesKey = "search.dialog.allDevices";
+
+    /// <summary>How long a peer has to answer a search before it is left out of the results.</summary>
+    private static readonly TimeSpan PeerSearchTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>How long a peer has to send a transcript.</summary>
+    private static readonly TimeSpan PeerTranscriptTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>Search every device on the mesh, not only this one.</summary>
+    [ObservableProperty]
+    private bool _searchAllDevices;
+
+    /// <summary>False when this app has no mesh, which greys the switch out.</summary>
+    public bool MeshAvailable => _remoteSessionService != null;
+
+    partial void OnSearchAllDevicesChanged(bool value)
+    {
+        SaveSwitch(SearchAllDevicesKey, value);
+        if (!_loadingSwitches && HasSearched && !string.IsNullOrWhiteSpace(Query))
+        {
+            _ = SearchAsync();
+        }
+    }
+
+    /// <summary>Opens the conversation behind <paramref name="node"/> - a match or a conversation - in the main window.</summary>
+    [RelayCommand]
+    private void OpenChat(object? node)
+    {
+        var group = node switch
+        {
+            ConversationHitGroupViewModel g => g,
+            ConversationHitViewModel h => h.Group,
+            _ => null
+        };
+        AutomatonDebug.Log($"ConversationSearchViewModel.OpenChat: Entry - nodeType={node?.GetType().Name ?? "null"}, session={group?.SessionId}, device={group?.DeviceName ?? "this"}");
+
+        if (group == null)
+        {
+            AutomatonDebug.Log("ConversationSearchViewModel.OpenChat: Exit - not a match or a conversation");
+            return;
+        }
+
+        OpenChatRequested?.Invoke(this, group);
+        AutomatonDebug.Log("ConversationSearchViewModel.OpenChat: Exit - asked the main window");
+    }
+
+    /// <summary>Shows the main window's answer to an open request - why a conversation could not be opened.</summary>
+    public void ReportOpenResult(string? problem)
+    {
+        if (string.IsNullOrWhiteSpace(problem))
+        {
+            return;
+        }
+
+        StatusText = problem;
     }
 
     /// <summary>
@@ -649,13 +742,26 @@ public partial class ConversationSearchViewModel : ViewModelBase
 
         try
         {
-            var built = await Task.Run(() => BuildGroups(query, token), token);
+            var localTask = Task.Run(() => BuildGroups(query, token), token);
+            var peers = SearchAllDevices ? SearchablePeers() : new List<ConnectedDeviceInfo>();
+            if (peers.Count > 0)
+            {
+                StatusText = $"Searching for \"{query}\" here and on {peers.Count} other device{(peers.Count == 1 ? "" : "s")}...";
+            }
+
+            var peerTasks = peers.Select(peer => SearchPeerAsync(peer, query, token)).ToList();
+
+            var local = await localTask;
+            var remote = await Task.WhenAll(peerTasks);
 
             if (token.IsCancellationRequested)
             {
                 AutomatonDebug.Log("ConversationSearchViewModel.SearchAsync: Exit - superseded by a newer search");
                 return;
             }
+
+            var built = MergeOutcomes(local, remote.Select(r => r.Outcome));
+            var problems = remote.Select(r => r.Problem).Where(p => p != null).ToList();
 
             HighlightTerms = ExtractTerms(query);
             _allGroups = built.Groups.ToList();
@@ -667,9 +773,14 @@ public partial class ConversationSearchViewModel : ViewModelBase
 
             HasSearched = true;
 
+            var where = peers.Count == 0 ? string.Empty : $" on {1 + peers.Count - problems.Count} device{(1 + peers.Count - problems.Count == 1 ? "" : "s")}";
             StatusText = built.HitCount == 0
-                ? $"No matches for \"{query}\"."
-                : $"{built.HitCount} match{(built.HitCount == 1 ? "" : "es")} in {built.Groups.Count} conversation{(built.Groups.Count == 1 ? "" : "s")}.";
+                ? $"No matches for \"{query}\"{where}."
+                : $"{built.HitCount} match{(built.HitCount == 1 ? "" : "es")} in {built.Groups.Count} conversation{(built.Groups.Count == 1 ? "" : "s")}{where}.";
+            if (problems.Count > 0)
+            {
+                StatusText += $" Not searched: {string.Join("; ", problems)}.";
+            }
 
             if (built.HitCount == 0)
             {
@@ -682,7 +793,7 @@ public partial class ConversationSearchViewModel : ViewModelBase
                     : $"No conversation contains \"{query}\".");
             }
 
-            AutomatonDebug.Log($"ConversationSearchViewModel.SearchAsync: Exiting - {built.HitCount} hit(s) across {built.Groups.Count} conversation(s)");
+            AutomatonDebug.Log($"ConversationSearchViewModel.SearchAsync: Exiting - {built.HitCount} hit(s) across {built.Groups.Count} conversation(s), {peers.Count} peer(s) asked, {problems.Count} did not answer");
         }
         catch (OperationCanceledException)
         {
@@ -740,7 +851,11 @@ public partial class ConversationSearchViewModel : ViewModelBase
         var summaries = ConversationHistoryReader.LoadSummaries(sessionIds);
         token.ThrowIfCancellationRequested();
 
-        AutomatonDebug.Log($"ConversationSearchViewModel.BuildGroups: {hits.Count} hit(s), {sessionIds.Count} conversation(s), {summaries.Count} summary/summaries resolved");
+        // Which chat each conversation is, so a double-click can open it.
+        var chats = ChatLocator.FindByStateIds(ConfigDatabase.Instance, summaries.Values.Select(summary => summary.StateId));
+        token.ThrowIfCancellationRequested();
+
+        AutomatonDebug.Log($"ConversationSearchViewModel.BuildGroups: {hits.Count} hit(s), {sessionIds.Count} conversation(s), {summaries.Count} summary/summaries resolved, {chats.Count} of them chats");
 
         var groups = new List<ConversationHitGroupViewModel>();
         var groupsBySession = new Dictionary<string, ConversationHitGroupViewModel>(StringComparer.Ordinal);
@@ -762,7 +877,13 @@ public partial class ConversationSearchViewModel : ViewModelBase
             if (!groupsBySession.TryGetValue(hit.ConversationId, out var group))
             {
                 summaries.TryGetValue(hit.ConversationId, out var summary);
-                group = new ConversationHitGroupViewModel(hit.ConversationId, summary) { BestRank = position };
+                ChatLocation? chat = null;
+                if (summary != null)
+                {
+                    chats.TryGetValue(summary.StateId, out chat);
+                }
+
+                group = new ConversationHitGroupViewModel(hit.ConversationId, summary, chat, deviceId: null, deviceName: null) { BestRank = position };
                 groupsBySession[hit.ConversationId] = group;
                 groups.Add(group);
             }
@@ -779,6 +900,170 @@ public partial class ConversationSearchViewModel : ViewModelBase
         }
 
         AutomatonDebug.Log($"ConversationSearchViewModel.BuildGroups: Exiting - {groups.Count} group(s), {hitCount} hit(s)");
+        return new SearchOutcome(groups, hitCount);
+    }
+
+    /// <summary>
+    /// The peers that can answer a search: every other Automaton on the mesh that is online.
+    /// Headless chat hosts share this machine's database, so asking one would find our own
+    /// conversations twice; Director clients (the phone app) keep no conversations to search.
+    /// </summary>
+    private List<ConnectedDeviceInfo> SearchablePeers()
+    {
+        var peers = (_remoteSessionService?.GetOtherDevices() ?? Array.Empty<ConnectedDeviceInfo>())
+            .Where(device => !DeviceIdentityService.IsHeadlessHostId(device.DeviceId))
+            .Where(device => !device.Capabilities.Contains(DirectorProtocol.ClientCapability, StringComparer.Ordinal))
+            .Where(device => string.Equals(device.Status, "online", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        AutomatonDebug.Log($"ConversationSearchViewModel.SearchablePeers: {peers.Count} peer(s): {string.Join(", ", peers.Select(p => p.DeviceName))}");
+        return peers;
+    }
+
+    /// <summary>
+    /// Runs this search on <paramref name="peer"/> over the mesh and turns its answer into
+    /// conversation groups labelled with the peer's name. A peer that fails or is too slow is
+    /// reported as a problem and left out, rather than failing the whole search.
+    /// </summary>
+    private async Task<(SearchOutcome Outcome, string? Problem)> SearchPeerAsync(ConnectedDeviceInfo peer, string query, CancellationToken token)
+    {
+        AutomatonDebug.Log($"ConversationSearchViewModel.SearchPeerAsync: Entry - peer={peer?.DeviceName}, query='{query}'");
+        var empty = new SearchOutcome(new List<ConversationHitGroupViewModel>(), 0);
+
+        if (peer == null || _remoteSessionService == null)
+        {
+            AutomatonDebug.Log("ConversationSearchViewModel.SearchPeerAsync: Exit - no peer or no mesh");
+            return (empty, null);
+        }
+
+        try
+        {
+            var request = new RememberSearchBody
+            {
+                Query = query,
+                MaxResults = MaxHits,
+                Global = true,
+                Detailed = true,
+                Semantic = UseSemantic,
+                Origins = SelectedOrigins().ToList(),
+                From = FromDate?.UtcDateTime,
+                To = ToDate?.UtcDateTime
+            };
+
+            var response = await _remoteSessionService
+                .SearchRemoteMemoryAsync(peer.DeviceId, request, PeerSearchTimeout, token)
+                .ConfigureAwait(false);
+
+            if (!string.IsNullOrWhiteSpace(response.Error))
+            {
+                AutomatonDebug.LogWarning($"ConversationSearchViewModel.SearchPeerAsync: Exit - {peer.DeviceName} answered with an error: {response.Error}");
+                return (empty, $"{peer.DeviceName} ({response.Error})");
+            }
+
+            var outcome = BuildPeerGroups(peer, response);
+            AutomatonDebug.Log($"ConversationSearchViewModel.SearchPeerAsync: Exit - {peer.DeviceName}: {outcome.HitCount} hit(s) in {outcome.Groups.Count} conversation(s), detailed={(response.Conversations != null)}");
+            return (outcome, null);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            AutomatonDebug.Log($"ConversationSearchViewModel.SearchPeerAsync: Exit - {peer.DeviceName} cancelled by a newer search");
+            return (empty, null);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"ConversationSearchViewModel.SearchPeerAsync: Exit - {peer.DeviceName} failed: {ex.Message}");
+            return (empty, $"{peer.DeviceName} did not answer ({ex.Message})");
+        }
+    }
+
+    /// <summary>A peer's hits as groups, in the peer's own rank order.</summary>
+    private static SearchOutcome BuildPeerGroups(ConnectedDeviceInfo peer, RememberSearchResponseBody response)
+    {
+        var conversations = (response.Conversations ?? new List<RememberSearchConversationBody>())
+            .Where(c => !string.IsNullOrWhiteSpace(c.SessionId))
+            .GroupBy(c => c.SessionId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+        var groups = new List<ConversationHitGroupViewModel>();
+        var groupsBySession = new Dictionary<string, ConversationHitGroupViewModel>(StringComparer.Ordinal);
+        var position = 0;
+        var hitCount = 0;
+
+        foreach (var body in response.Hits)
+        {
+            if (string.IsNullOrWhiteSpace(body.ConversationId))
+            {
+                continue;
+            }
+
+            if (!groupsBySession.TryGetValue(body.ConversationId, out var group))
+            {
+                conversations.TryGetValue(body.ConversationId, out var conversation);
+                var summary = conversation == null
+                    ? null
+                    : new ConversationSummary
+                    {
+                        SessionId = conversation.SessionId,
+                        StateId = conversation.StateId,
+                        Title = conversation.Title,
+                        ProjectId = conversation.ProjectId,
+                        ProjectName = conversation.ProjectName,
+                        UpdatedAt = conversation.UpdatedAt,
+                        MessageCount = conversation.MessageCount,
+                        IsArchived = conversation.IsArchived
+                    };
+
+                group = new ConversationHitGroupViewModel(body.ConversationId, summary, conversation?.Chat, peer.DeviceId, peer.DeviceName) { BestRank = position };
+                groupsBySession[body.ConversationId] = group;
+                groups.Add(group);
+            }
+
+            var hit = new ConversationMessageHit
+            {
+                ConversationId = body.ConversationId,
+                ProjectId = body.ProjectId,
+                Role = body.Role,
+                Timestamp = body.Timestamp,
+                Rank = body.Rank,
+                MarkedSnippet = body.MarkedSnippet ?? body.Snippet,
+                MatchKind = body.MatchKind ?? MatchKinds.Lexical,
+                Distance = body.Distance,
+                StateId = body.StateId ?? string.Empty,
+                MessageIndex = body.MessageIndex,
+                MessageId = body.MessageId,
+                Origin = body.Origin,
+                Importance = body.Importance
+            };
+
+            group.Hits.Add(new ConversationHitViewModel(group, hit) { Rank = position });
+            position++;
+            hitCount++;
+        }
+
+        foreach (var group in groups)
+        {
+            group.RefreshHitCount();
+            group.RefreshImportance();
+        }
+
+        return new SearchOutcome(groups, hitCount);
+    }
+
+    /// <summary>
+    /// This device's groups and every peer's in one list. Each list keeps its own rank order, so
+    /// sorting by relevance interleaves them - every device's best match near the top - rather
+    /// than ranking one device's scores against another's, which are not comparable.
+    /// </summary>
+    private static SearchOutcome MergeOutcomes(SearchOutcome local, IEnumerable<SearchOutcome> remote)
+    {
+        var groups = new List<ConversationHitGroupViewModel>(local.Groups);
+        var hitCount = local.HitCount;
+        foreach (var outcome in remote)
+        {
+            groups.AddRange(outcome.Groups);
+            hitCount += outcome.HitCount;
+        }
+
         return new SearchOutcome(groups, hitCount);
     }
 
@@ -804,7 +1089,17 @@ public partial class ConversationSearchViewModel : ViewModelBase
         try
         {
             var probe = hit.Probe;
-            var transcript = await Task.Run(() => ConversationHistoryReader.LoadTranscript(sessionId, probe));
+            var group = hit.Group;
+            var transcript = group?.IsRemote == true
+                ? await LoadPeerTranscriptAsync(group, sessionId, probe)
+                : await Task.Run(() => ConversationHistoryReader.LoadTranscript(sessionId, probe));
+
+            if (!ReferenceEquals(SelectedNode, hit) && !ReferenceEquals(SelectedNode, group))
+            {
+                // A peer can take a while to answer; the reader has moved on meanwhile.
+                AutomatonDebug.Log($"ConversationSearchViewModel.LoadTranscriptForHitAsync: Exit - selection changed while '{sessionId}' loaded");
+                return;
+            }
 
             if (transcript == null)
             {
@@ -850,6 +1145,66 @@ public partial class ConversationSearchViewModel : ViewModelBase
         {
             IsLoadingTranscript = false;
         }
+    }
+
+    /// <summary>
+    /// A peer's conversation, read over the mesh and kept on the group. A peer on an older
+    /// version sends only roles and contents; that still reads, though matches are then found
+    /// by text rather than by message id.
+    /// </summary>
+    private async Task<ConversationTranscript?> LoadPeerTranscriptAsync(ConversationHitGroupViewModel group, string sessionId, string? probe)
+    {
+        AutomatonDebug.Log($"ConversationSearchViewModel.LoadPeerTranscriptAsync: Entry - device={group?.DeviceName}, session='{sessionId}'");
+
+        if (group == null || group.DeviceId == null || _remoteSessionService == null)
+        {
+            AutomatonDebug.Log("ConversationSearchViewModel.LoadPeerTranscriptAsync: Exit - not a peer's conversation, or no mesh");
+            return null;
+        }
+
+        if (group.RemoteTranscript != null)
+        {
+            AutomatonDebug.Log($"ConversationSearchViewModel.LoadPeerTranscriptAsync: Exit - already read, {group.RemoteTranscript.Messages.Count} message(s)");
+            return group.RemoteTranscript;
+        }
+
+        TranscriptPlaceholder = $"Reading this conversation from {group.DeviceName}...";
+        var response = await _remoteSessionService.GetRemoteConversationAsync(
+            group.DeviceId,
+            new RememberGetBody
+            {
+                ConversationId = sessionId,
+                MaxMessages = 0,
+                Transcript = true,
+                Probe = probe
+            },
+            PeerTranscriptTimeout);
+
+        if (!string.IsNullOrWhiteSpace(response.Error))
+        {
+            throw new InvalidOperationException($"{group.DeviceName} could not send it: {response.Error}");
+        }
+
+        if (!response.Found)
+        {
+            AutomatonDebug.Log($"ConversationSearchViewModel.LoadPeerTranscriptAsync: Exit - {group.DeviceName} no longer has '{sessionId}'");
+            return null;
+        }
+
+        var transcript = response.Transcript ?? new ConversationTranscript
+        {
+            SessionId = string.IsNullOrWhiteSpace(response.SessionId) ? sessionId : response.SessionId,
+            StateId = response.ConversationId,
+            ProjectId = response.ProjectId,
+            UpdatedAt = response.LastSavedAt,
+            Messages = response.Messages
+                .Select((message, index) => new ConversationTranscriptMessage { Index = index, Role = message.Role, Content = message.Content })
+                .ToList()
+        };
+
+        group.RemoteTranscript = transcript;
+        AutomatonDebug.Log($"ConversationSearchViewModel.LoadPeerTranscriptAsync: Exit - {transcript.Messages.Count} message(s), full={(response.Transcript != null)}");
+        return transcript;
     }
 
     /// <summary>
@@ -1040,19 +1395,56 @@ public partial class ConversationHitGroupViewModel : ObservableObject
     private string _hitCountLabel = string.Empty;
 
     public ConversationHitGroupViewModel(string sessionId, ConversationSummary? summary)
+        : this(sessionId, summary, chat: null, deviceId: null, deviceName: null)
+    {
+    }
+
+    /// <param name="chat">Where the conversation sits in its device's tree; null when it is not a chat.</param>
+    /// <param name="deviceId">The peer that owns the conversation; null for this device.</param>
+    /// <param name="deviceName">The peer's name, shown on the row.</param>
+    public ConversationHitGroupViewModel(string sessionId, ConversationSummary? summary, ChatLocation? chat, string? deviceId, string? deviceName)
     {
         SessionId = sessionId ?? string.Empty;
         Summary = summary;
+        Chat = chat;
+        DeviceId = string.IsNullOrWhiteSpace(deviceId) ? null : deviceId;
+        DeviceName = deviceName;
 
+        // A peer on an older version answers without conversation details: its hits still
+        // show, under the device's name, but cannot be labelled or opened from here.
         Title = !string.IsNullOrWhiteSpace(summary?.Title)
             ? summary!.Title
-            : "(conversation no longer stored)";
+            : IsRemote ? $"(a conversation on {deviceName})" : "(conversation no longer stored)";
 
-        Subtitle = BuildSubtitle(summary);
+        var subtitle = BuildSubtitle(summary);
+        if (IsRemote)
+        {
+            subtitle = summary == null
+                ? $"{deviceName}  ·  update Automaton there to see titles and open chats"
+                : $"{deviceName}  ·  {subtitle}";
+        }
+
+        Subtitle = subtitle;
         IsMissing = summary == null;
     }
 
     public string SessionId { get; }
+
+    /// <summary>The chat this conversation is, in its device's tree; null for the Director, dreams and cleared archives.</summary>
+    public ChatLocation? Chat { get; }
+
+    /// <summary>The peer that owns this conversation; null when it is on this device.</summary>
+    public string? DeviceId { get; }
+
+    public string? DeviceName { get; }
+
+    public bool IsRemote => DeviceId != null;
+
+    /// <summary>
+    /// A peer's transcript once read, kept so "use in chat" can take full messages from it
+    /// rather than asking the peer again. Local transcripts are read from the database instead.
+    /// </summary>
+    public ConversationTranscript? RemoteTranscript { get; set; }
 
     public ConversationSummary? Summary { get; }
 
@@ -1189,8 +1581,11 @@ public partial class ConversationHitViewModel : ObservableObject
     /// <summary>The stored row this hit came from; with <see cref="MessageId"/>, the key a tag is saved under.</summary>
     public string StateId { get; }
 
-    /// <summary>False for an index row with no stored message behind it, which cannot be tagged.</summary>
-    public bool CanTag => !string.IsNullOrWhiteSpace(StateId) && !string.IsNullOrWhiteSpace(MessageId);
+    /// <summary>
+    /// False for an index row with no stored message behind it, which cannot be tagged, and for
+    /// a peer's memory: tags live in the database of the device that owns the conversation.
+    /// </summary>
+    public bool CanTag => !Group.IsRemote && !string.IsNullOrWhiteSpace(StateId) && !string.IsNullOrWhiteSpace(MessageId);
 
     public ConversationHitViewModel(ConversationHitGroupViewModel group, ConversationMessageHit hit)
     {

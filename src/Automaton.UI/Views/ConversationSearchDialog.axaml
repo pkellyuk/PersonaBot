@@ -95,6 +95,15 @@
                               ToolTip.Tip="{Binding SemanticToolTip}"
                               Foreground="{StaticResource TextSecondaryBrush}"/>
 
+                    <!-- Where: this device only, or every Automaton on the mesh as well. -->
+                    <CheckBox Content="All devices"
+                              FontSize="12"
+                              Margin="14,0,0,0"
+                              IsChecked="{Binding SearchAllDevices, Mode=TwoWay}"
+                              IsEnabled="{Binding MeshAvailable}"
+                              ToolTip.Tip="Also search the conversations on every other Automaton on the mesh that is online. Each device searches its own; matches show which device they are on."
+                              Foreground="{StaticResource TextSecondaryBrush}"/>
+
                     <!-- When: conversations active between the two dates, either end optional. -->
                     <TextBlock Text="Between:"
                                FontSize="12"
@@ -182,6 +191,10 @@
                      a selected conversation means all of its matches). -->
                 <TreeView.ContextMenu>
                     <ContextMenu>
+                        <MenuItem Header="Open chat"
+                                  Command="{Binding OpenChatCommand}"
+                                  CommandParameter="{Binding SelectedNode}"
+                                  ToolTip.Tip="Opens this conversation in the main window. Double-clicking a match does the same."/>
                         <MenuItem Header="Use in current chat"
                                   Command="{Binding UseSelectedInChatCommand}"
                                   ToolTip.Tip="Puts the selected memories, with where they came from, into the chat input."/>

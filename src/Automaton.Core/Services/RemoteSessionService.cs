@@ -4137,10 +4137,23 @@ public sealed class RemoteSessionService
             return;
         }
 
-        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearch: query='{body.Query}', max={body.MaxResults}, source={body.Source}, global={body.Global}, projectFilter='{body.ProjectFilter ?? "<null>"}'");
+        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearch: query='{body.Query}', max={body.MaxResults}, source={body.Source}, global={body.Global}, projectFilter='{body.ProjectFilter ?? "<null>"}', detailed={body.Detailed}");
 
         try
         {
+            if (body.Detailed)
+            {
+                var detailed = BuildDetailedSearchResponse(body);
+                EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                    ConnectionMessageTypes.RememberSearchResponse,
+                    identity.DeviceId,
+                    detailed,
+                    targetDeviceId: envelope.SourceDeviceId,
+                    replyTo: envelope.Id));
+                AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearch: Exiting - detailed, {detailed.Hits.Count} hit(s) in {detailed.Conversations?.Count ?? 0} conversation(s)");
+                return;
+            }
+
             var search = ConversationSearchService.Instance;
             var maxResults = body.MaxResults <= 0 ? 10 : Math.Min(body.MaxResults, 50);
             var sourceEnum = body.Source?.Trim().ToLowerInvariant() switch
@@ -4194,6 +4207,91 @@ public sealed class RemoteSessionService
         AutomatonDebug.Log("[REMOTESESSION] HandleRememberSearch: Exiting");
     }
 
+    /// <summary>Most hits a detailed search returns; the search dialog's own limit.</summary>
+    private const int MaxDetailedSearchHits = 400;
+
+    /// <summary>
+    /// The search dialog's search, run here for a peer that asked across the mesh: the same
+    /// keyword origins, meaning and dates the dialog uses locally, every hit with the detail the
+    /// dialog shows, and each conversation's label and place in this device's tree.
+    /// </summary>
+    private static RememberSearchResponseBody BuildDetailedSearchResponse(RememberSearchBody body)
+    {
+        AutomatonDebug.Log($"[REMOTESESSION] BuildDetailedSearchResponse: Entry - query='{body.Query}', semantic={body.Semantic}, origins={string.Join("+", body.Origins ?? new List<string>())}, from={body.From:yyyy-MM-dd}, to={body.To:yyyy-MM-dd}");
+
+        var search = ConversationSearchService.Instance;
+        var maxHits = body.MaxResults <= 0 ? MaxDetailedSearchHits : Math.Min(body.MaxResults, MaxDetailedSearchHits);
+        var hits = search
+            .SearchMessagesAsync(
+                body.Query,
+                maxHits,
+                semantic: body.Semantic && search.SemanticAvailable,
+                origins: body.Origins ?? new List<string>(),
+                dates: new SearchDateRange(ToUtcOffset(body.From), ToUtcOffset(body.To)))
+            .GetAwaiter().GetResult();
+
+        var sessionIds = hits
+            .Select(hit => hit.ConversationId)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var summaries = ConversationHistoryReader.LoadSummaries(sessionIds);
+
+        var stateIds = summaries.Values.Select(summary => summary.StateId)
+            .Concat(hits.Select(hit => hit.StateId));
+        var chats = ChatLocator.FindByStateIds(ConfigDatabase.Instance, stateIds);
+
+        var response = new RememberSearchResponseBody
+        {
+            TotalMessagesIndexed = search.GetTotalMessagesIndexed(),
+            IndexedConversations = search.GetIndexedCount(),
+            Hits = hits.Select(hit => new RememberSearchHitBody
+            {
+                ConversationId = hit.ConversationId,
+                ProjectId = hit.ProjectId,
+                Role = hit.Role,
+                Snippet = hit.MarkedSnippet,
+                Rank = hit.Rank,
+                Timestamp = hit.Timestamp,
+                Origin = hit.Origin,
+                StateId = hit.StateId,
+                MessageId = hit.MessageId,
+                MessageIndex = hit.MessageIndex,
+                MarkedSnippet = hit.MarkedSnippet,
+                MatchKind = hit.MatchKind,
+                Distance = hit.Distance,
+                Importance = hit.Importance
+            }).ToList(),
+            Conversations = summaries.Values.Select(summary =>
+            {
+                chats.TryGetValue(summary.StateId, out var chat);
+                return new RememberSearchConversationBody
+                {
+                    SessionId = summary.SessionId,
+                    StateId = summary.StateId,
+                    Title = summary.Title,
+                    ProjectId = summary.ProjectId,
+                    ProjectName = summary.ProjectName,
+                    UpdatedAt = summary.UpdatedAt,
+                    MessageCount = summary.MessageCount,
+                    IsArchived = summary.IsArchived,
+                    Chat = chat
+                };
+            }).ToList()
+        };
+
+        AutomatonDebug.Log($"[REMOTESESSION] BuildDetailedSearchResponse: Exit - {response.Hits.Count} hit(s), {response.Conversations.Count} conversation(s), {chats.Count} of them chats");
+        return response;
+    }
+
+    /// <summary>A date sent as UTC, back as the offset the search's date range takes.</summary>
+    private static DateTimeOffset? ToUtcOffset(DateTime? utc)
+    {
+        return utc.HasValue
+            ? new DateTimeOffset(DateTime.SpecifyKind(utc.Value, DateTimeKind.Utc))
+            : null;
+    }
+
     /// <summary>
     /// Receives a <c>remember_search_response</c> reply and completes the matching pending RPC.
     /// </summary>
@@ -4237,8 +4335,41 @@ public sealed class RemoteSessionService
         CancellationToken cancellationToken = default)
     {
         AutomatonDebug.Log($"[REMOTESESSION] SearchRemoteMemoryAsync: Entry - target={targetDeviceId}, query='{query}', max={maxResults}, source={source}, global={global}");
-        Assertions.AssertNotNullOrEmpty(targetDeviceId, "targetDeviceId");
         Assertions.AssertNotNullOrEmpty(query, "query");
+
+        return await SearchRemoteMemoryAsync(
+            targetDeviceId,
+            new RememberSearchBody
+            {
+                Query = query,
+                MaxResults = maxResults,
+                Source = source,
+                ProjectFilter = projectFilter,
+                Global = global
+            },
+            timeout,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Issues a <c>remember_search</c> RPC carrying <paramref name="request"/> as it is - the
+    /// form the search dialog uses to ask for a detailed search - and awaits the reply. Times
+    /// out after <paramref name="timeout"/> (default 60s) and throws <see cref="TimeoutException"/>.
+    /// </summary>
+    public async Task<RememberSearchResponseBody> SearchRemoteMemoryAsync(
+        string targetDeviceId,
+        RememberSearchBody request,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[REMOTESESSION] SearchRemoteMemoryAsync(request): Entry - target={targetDeviceId}, query='{request?.Query}', detailed={request?.Detailed}");
+        Assertions.AssertNotNullOrEmpty(targetDeviceId, "targetDeviceId");
+        if (request == null)
+        {
+            throw new ArgumentNullException(nameof(request));
+        }
+
+        Assertions.AssertNotNullOrEmpty(request.Query, "request.Query");
 
         var identity = _deviceIdentityService.LoadOrCreate();
         targetDeviceId = ResolveTargetDeviceId(targetDeviceId, identity.DeviceId);
@@ -4272,14 +4403,7 @@ public sealed class RemoteSessionService
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.RememberSearch,
             identity.DeviceId,
-            new RememberSearchBody
-            {
-                Query = query,
-                MaxResults = maxResults,
-                Source = source,
-                ProjectFilter = projectFilter,
-                Global = global
-            },
+            request,
             targetDeviceId: targetDeviceId,
             envelopeId: requestId));
 
@@ -4314,10 +4438,34 @@ public sealed class RemoteSessionService
             return;
         }
 
-        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberGet: conversationId='{body.ConversationId}', maxMessages={body.MaxMessages}");
+        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberGet: conversationId='{body.ConversationId}', maxMessages={body.MaxMessages}, transcript={body.Transcript}");
 
         try
         {
+            if (body.Transcript)
+            {
+                // The search dialog reading a hit on this device: the transcript exactly as the
+                // dialog reads a local one, so it can find and highlight the matched message.
+                var transcript = ConversationHistoryReader.LoadTranscript(body.ConversationId, body.Probe);
+                EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
+                    ConnectionMessageTypes.RememberGetResponse,
+                    identity.DeviceId,
+                    new RememberGetResponseBody
+                    {
+                        Found = transcript != null,
+                        ConversationId = body.ConversationId,
+                        SessionId = transcript?.SessionId ?? string.Empty,
+                        ProjectId = transcript?.ProjectId,
+                        LastSavedAt = transcript?.UpdatedAt,
+                        TotalMessages = transcript?.Messages.Count ?? 0,
+                        Transcript = transcript
+                    },
+                    targetDeviceId: envelope.SourceDeviceId,
+                    replyTo: envelope.Id));
+                AutomatonDebug.Log($"[REMOTESESSION] HandleRememberGet: Exiting - transcript found={transcript != null}, messages={transcript?.Messages.Count ?? 0}");
+                return;
+            }
+
             var db = ConfigDatabase.Instance;
             var idPrefix = body.ConversationId + "%";
             var row = db.Query(
@@ -4456,8 +4604,38 @@ public sealed class RemoteSessionService
         CancellationToken cancellationToken = default)
     {
         AutomatonDebug.Log($"[REMOTESESSION] GetRemoteConversationAsync: Entry - target={targetDeviceId}, conversationId='{conversationId}', maxMessages={maxMessages}");
-        Assertions.AssertNotNullOrEmpty(targetDeviceId, "targetDeviceId");
         Assertions.AssertNotNullOrEmpty(conversationId, "conversationId");
+
+        return await GetRemoteConversationAsync(
+            targetDeviceId,
+            new RememberGetBody
+            {
+                ConversationId = conversationId,
+                MaxMessages = maxMessages
+            },
+            timeout,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Issues a <c>remember_get</c> RPC carrying <paramref name="request"/> as it is - the form
+    /// the search dialog uses to ask for a whole transcript - and awaits the reply. Times out
+    /// after <paramref name="timeout"/> (default 60s) and throws <see cref="TimeoutException"/>.
+    /// </summary>
+    public async Task<RememberGetResponseBody> GetRemoteConversationAsync(
+        string targetDeviceId,
+        RememberGetBody request,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.Log($"[REMOTESESSION] GetRemoteConversationAsync(request): Entry - target={targetDeviceId}, conversationId='{request?.ConversationId}', transcript={request?.Transcript}");
+        Assertions.AssertNotNullOrEmpty(targetDeviceId, "targetDeviceId");
+        if (request == null)
+        {
+            throw new ArgumentNullException(nameof(request));
+        }
+
+        Assertions.AssertNotNullOrEmpty(request.ConversationId, "request.ConversationId");
 
         var identity = _deviceIdentityService.LoadOrCreate();
         targetDeviceId = ResolveTargetDeviceId(targetDeviceId, identity.DeviceId);
@@ -4491,11 +4669,7 @@ public sealed class RemoteSessionService
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.RememberGet,
             identity.DeviceId,
-            new RememberGetBody
-            {
-                ConversationId = conversationId,
-                MaxMessages = maxMessages
-            },
+            request,
             targetDeviceId: targetDeviceId,
             envelopeId: requestId));
 

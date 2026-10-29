@@ -25,6 +25,7 @@ public static class DirectorApp
     private static DirectorVpsClient? _vps;
     private static DirectorChatClient? _chat;
     private static DirectorInboxClient? _inbox;
+    private static InboxNotifications? _notifications;
     private static DirectorAudio? _audio;
     private static DirectorLiveController? _live;
     private static NetworkWatcher? _networkWatcher;
@@ -233,7 +234,7 @@ public static class DirectorApp
             // Made with the connection, not when the chat screen first opens: a device's chats
             // broadcast before then would otherwise be missed.
             _chat ??= new DirectorChatClient(client);
-            _inbox ??= new DirectorInboxClient(client);
+            Inbox(context);
             return _session;
         }
     }
@@ -286,7 +287,17 @@ public static class DirectorApp
 
             AutomatonDebug.LogInfo("DirectorApp.Inbox: creating the Inbox client");
             _inbox = new DirectorInboxClient(client);
+            _notifications = new InboxNotifications(context, _inbox, client);
             return _inbox;
+        }
+    }
+
+    public static InboxNotifications Notifications(Context context)
+    {
+        Inbox(context);
+        lock (Lock)
+        {
+            return _notifications!;
         }
     }
 
@@ -405,6 +416,8 @@ public static class DirectorApp
         DirectorInboxClient? inbox;
         lock (Lock)
         {
+            _notifications?.Dispose();
+            _notifications = null;
             inbox = _inbox;
             _inbox = null;
             client = _client;

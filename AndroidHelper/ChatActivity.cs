@@ -129,6 +129,7 @@ public class ChatActivity : Activity
         AutomatonDebug.LogInfo("ChatActivity.OnCreate: Entry");
         base.OnCreate(savedInstanceState);
         _settings = DirectorApp.Settings(this);
+        InboxNotifications.HandleOpen(this, Intent);
         _cameraPath = savedInstanceState?.GetString(CameraPathKey);
         SetContentView(BuildLayout());
         _pages = new PageNavigator(
@@ -137,6 +138,18 @@ public class ChatActivity : Activity
             pullDownAt: e => PageNavigator.IsAbove(_transcriptList, e),
             pulledDown: OpenChats);
         AutomatonDebug.LogInfo("ChatActivity.OnCreate: Exit");
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        Intent = intent;
+        InboxNotifications.HandleOpen(this, intent);
+        if (_isResumed && _chat != null)
+        {
+            RenderHeader();
+            _ = LoadAsync();
+        }
     }
 
     protected override void OnResume()
@@ -151,6 +164,7 @@ public class ChatActivity : Activity
         _chat.DevicesChanged += OnDevicesChanged;
         _pages?.Reset();
         EnsureConnection();
+        _ = DirectorApp.Inbox(this).RequestAsync();
         ResumeVoice();
 
         if (_settings != null && IsNewChat)
@@ -1542,6 +1556,10 @@ public class ChatActivity : Activity
         if (requestCode == PostNotificationsRequestCode)
         {
             AutomatonDebug.LogInfo($"ChatActivity.OnRequestPermissionsResult: notifications granted={granted}");
+            if (granted)
+            {
+                _ = DirectorApp.Inbox(this).RequestAsync();
+            }
             return;
         }
 
@@ -1555,8 +1573,7 @@ public class ChatActivity : Activity
     }
 
     /// <summary>
-    /// Asked for so the connection service's notification shows. The service runs whether or not it
-    /// is granted, so a refusal costs only the indicator.
+    /// Allows inbox alerts and the connection service's notification. The connection runs either way.
     /// </summary>
     private void AskForNotificationPermission()
     {

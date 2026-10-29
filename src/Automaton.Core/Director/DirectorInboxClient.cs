@@ -45,6 +45,9 @@ public sealed class DirectorInboxClient : IDisposable
     /// <summary>The merged list changed.</summary>
     public event Action? Changed;
 
+    /// <summary>A complete snapshot from one device, including an empty inbox.</summary>
+    public event Action<string, IReadOnlyList<DirectorInboxEntry>>? SnapshotReceived;
+
     /// <summary>Every device's items, newest first.</summary>
     public IReadOnlyList<DirectorInboxItem> Items
     {
@@ -181,6 +184,7 @@ public sealed class DirectorInboxClient : IDisposable
 
             AutomatonDebug.LogInfo($"DirectorInboxClient: '{DeviceName(envelope.SourceDeviceId)}' has {body.Items.Count} item(s), {body.Unread} unread");
             Changed?.Invoke();
+            SnapshotReceived?.Invoke(envelope.SourceDeviceId, body.Items);
         }
         catch (Exception ex)
         {

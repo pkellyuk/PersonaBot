@@ -41,9 +41,17 @@ public class InboxActivity : Activity
     {
         AutomatonDebug.LogInfo("InboxActivity.OnCreate: Entry");
         base.OnCreate(savedInstanceState);
+        InboxNotifications.HandleOpen(this, Intent);
         SetContentView(BuildLayout());
         _pages = new PageNavigator(this, DirectorPage.Inbox);
         AutomatonDebug.LogInfo("InboxActivity.OnCreate: Exit");
+    }
+
+    protected override void OnNewIntent(Android.Content.Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        Intent = intent;
+        InboxNotifications.HandleOpen(this, intent);
     }
 
     protected override void OnResume()
@@ -53,6 +61,8 @@ public class InboxActivity : Activity
         _pages?.Reset();
         _inbox = DirectorApp.Inbox(this);
         _inbox.Changed += OnInboxChanged;
+        // A notification can be the first entry point after Android reclaimed the process.
+        DirectorConnectionService.Ensure(this);
         _ = _inbox.RequestAsync();
         Render();
         AutomatonDebug.LogInfo("InboxActivity.OnResume: Exit");

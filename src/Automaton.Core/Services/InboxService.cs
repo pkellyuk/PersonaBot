@@ -123,10 +123,12 @@ public class InboxService
         return Task.Run(() =>
         {
             var db = Database;
-            db.Execute("UPDATE Inbox SET Status = @Status, ReadAt = @ReadAt WHERE Id = @Id",
+            // A stale notification tap must never bring an already archived item back into the inbox.
+            db.Execute("UPDATE Inbox SET Status = @Status, ReadAt = @ReadAt WHERE Id = @Id AND Status = 'Unread' COLLATE NOCASE",
                 new SqliteParameter("@Id", id),
                 new SqliteParameter("@Status", InboxItemStatus.Read.ToString()),
                 new SqliteParameter("@ReadAt", DateTime.UtcNow.ToString("O")));
+            SystemEvents.RaiseInboxStatusChanged();
         });
     }
 
@@ -143,6 +145,7 @@ public class InboxService
             db.Execute("UPDATE Inbox SET Status = @Status WHERE Id = @Id",
                 new SqliteParameter("@Id", id),
                 new SqliteParameter("@Status", InboxItemStatus.Archived.ToString()));
+            SystemEvents.RaiseInboxStatusChanged();
         });
     }
 

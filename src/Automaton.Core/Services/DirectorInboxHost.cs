@@ -7,7 +7,7 @@ namespace Automaton.Core.Services;
 /// This device's Inbox for Director clients (XADVPS.md §0f): answers director_inbox_list with the
 /// items not archived, carries out director_inbox_mark (read or archive) and answers with the list
 /// as it then stands, and sends the list unasked to every client that has listed it when an item is
-/// added. Listens on every Director transport the device has.
+/// added, read or archived. Listens on every Director transport the device has.
 /// </summary>
 public sealed class DirectorInboxHost : IDisposable
 {
@@ -16,6 +16,7 @@ public sealed class DirectorInboxHost : IDisposable
 
     private readonly InboxService _inbox;
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly List<IDirectorRemoteTransport> _transports = new();
 
     // Clients that have listed the Inbox, and the transport each came in on: told when an item is added.
@@ -25,6 +26,7 @@ public sealed class DirectorInboxHost : IDisposable
     {
         _inbox = inbox ?? throw new ArgumentNullException(nameof(inbox));
         SystemEvents.OnInboxItemAdded += OnItemAdded;
+        SystemEvents.OnInboxStatusChanged += OnStatusChanged;
     }
 
     /// <summary>Listens on one more Director transport (the desktop has one as master, one as slave).</summary>
@@ -52,6 +54,7 @@ public sealed class DirectorInboxHost : IDisposable
     public void Dispose()
     {
         SystemEvents.OnInboxItemAdded -= OnItemAdded;
+        SystemEvents.OnInboxStatusChanged -= OnStatusChanged;
     }
 
     private void OnMessage(IDirectorRemoteTransport transport, ConnectionEnvelope envelope)
@@ -99,9 +102,16 @@ public sealed class DirectorInboxHost : IDisposable
                 }
             }
 
-            var body = await BuildAsync().ConfigureAwait(false);
-            await transport.SendAsync(DirectorInboxMessageTypes.Inbox, body, envelope.SourceDeviceId, envelope.Id).ConfigureAwait(false);
-            AutomatonDebug.Log($"[INBOX] DirectorInboxHost.HandleAsync: Exit - sent {body.Items.Count} item(s), {body.Unread} unread");
+            await _sendGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var body = await BuildAsync().ConfigureAwait(false);
+                await transport.SendAsync(DirectorInboxMessageTypes.Inbox, body, envelope.SourceDeviceId, envelope.Id).ConfigureAwait(false);
+            }
+            finally
+            {
+                _sendGate.Release();
+            }
         }
         catch (Exception ex)
         {
@@ -111,13 +121,18 @@ public sealed class DirectorInboxHost : IDisposable
 
     private void OnItemAdded(InboxItem item)
     {
+        OnStatusChanged();
+    }
+
+    private void OnStatusChanged()
+    {
         List<KeyValuePair<string, IDirectorRemoteTransport>> listeners;
         lock (_gate)
         {
             listeners = _listeners.ToList();
         }
 
-        AutomatonDebug.Log($"[INBOX] DirectorInboxHost.OnItemAdded: '{item?.Title}' - telling {listeners.Count} client(s)");
+        AutomatonDebug.Log($"[INBOX] DirectorInboxHost: telling {listeners.Count} client(s)");
         if (listeners.Count == 0)
         {
             return;
@@ -125,6 +140,7 @@ public sealed class DirectorInboxHost : IDisposable
 
         _ = Task.Run(async () =>
         {
+            await _sendGate.WaitAsync().ConfigureAwait(false);
             try
             {
                 var body = await BuildAsync().ConfigureAwait(false);
@@ -144,6 +160,10 @@ public sealed class DirectorInboxHost : IDisposable
             catch (Exception ex)
             {
                 AutomatonDebug.LogError($"[INBOX] DirectorInboxHost.OnItemAdded: {ex.GetType().Name}: {ex.Message}");
+            }
+            finally
+            {
+                _sendGate.Release();
             }
         });
     }

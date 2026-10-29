@@ -49,6 +49,7 @@
     <Compile Include="..\src\Automaton.Core\Director\DirectorVpsClient.cs" Link="Director\DirectorVpsClient.cs" />
     <Compile Include="..\src\Automaton.Core\Director\DirectorChatClient.cs" Link="Director\DirectorChatClient.cs" />
     <Compile Include="..\src\Automaton.Core\Director\DirectorInboxClient.cs" Link="Director\DirectorInboxClient.cs" />
+    <Compile Include="..\src\Automaton.Core\Director\InboxNotificationState.cs" Link="Director\InboxNotificationState.cs" />
   </ItemGroup>
 
   <ItemGroup>

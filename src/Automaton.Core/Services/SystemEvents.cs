@@ -23,6 +23,11 @@ public static class SystemEvents
     private static event Action<ThreadArchiveChangedEventInfo>? _onThreadArchiveChanged;
     private static event Action<InboxItem>? _onInboxItemAdded;
 
+    /// <summary>An inbox item was read or archived, including changes made on this desktop.</summary>
+    public static event Action? OnInboxStatusChanged;
+
+    public static void RaiseInboxStatusChanged() => OnInboxStatusChanged?.Invoke();
+
     /// <summary>
     /// Event raised when a conversation state is saved.
     /// Subscribe to this to perform actions after conversation saves (e.g., indexing for search).

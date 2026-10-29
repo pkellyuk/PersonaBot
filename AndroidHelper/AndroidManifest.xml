@@ -25,7 +25,7 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-  <!-- Only to show the service's own notification. The service runs either way. -->
+  <!-- Inbox alerts and the service's connection indicator. The service runs either way. -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
   <application

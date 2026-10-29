@@ -137,7 +137,10 @@ public sealed class DirectorConnectionService : Service
         GoForeground();
 
         _client = DirectorApp.Client(this);
+        // Subscribe before connecting, including a sticky restart with no Activity.
+        var inbox = DirectorApp.Inbox(this);
         _client.Start();
+        _ = inbox.RequestAsync();
 
         // Sticky: if Android kills the process for memory it is restarted with a null
         // intent, which is exactly the case this service exists for.

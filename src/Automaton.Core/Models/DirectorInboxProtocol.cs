@@ -17,7 +17,7 @@ public static class DirectorInboxMessageTypes
 
     /// <summary>
     /// Host to client: the Inbox (a <see cref="DirectorInboxBody"/>) - in reply to a list or a
-    /// mark, and unasked when an item is added, to every client that has listed it.
+    /// mark, and unasked when an item is added, read or archived, to every client that has listed it.
     /// </summary>
     public const string Inbox = "director_inbox_items";
 

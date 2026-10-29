@@ -380,6 +380,8 @@ public partial class MainWindowViewModel
 
         var revisionKey = $"{envelope.SourceDeviceId}|{envelope.StateId}";
         var existingRevision = _remoteConversationRevisions.TryGetValue(revisionKey, out var existing) ? existing : 0;
+        var revisionAdvanced = envelope.Revision > existingRevision;
+        var wasProcessing = session.IsProcessing;
         if (envelope.Revision > existingRevision)
         {
             AutomatonDebug.Log($"[CONV_RESPONSE] Advancing revision for key='{revisionKey}': {existingRevision} -> {envelope.Revision}");
@@ -415,10 +417,18 @@ public partial class MainWindowViewModel
                 UpdateSessionStatus(session, statusText, isProcessing);
             }, Avalonia.Threading.DispatcherPriority.Background);
 
-            if (envelope.IsProcessing == false)
+            // Only when there is something to fetch: a turn has just ended, or the host saved a
+            // newer revision. The 5-second poll answers "not busy" every time, and refreshing on
+            // each one reloaded the whole slice - 2 MB at a time for one chat on 29 Oct 2026 -
+            // for a conversation that had not changed.
+            if (envelope.IsProcessing == false && (revisionAdvanced || wasProcessing))
             {
-                AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationResponseReceived: explicit IsProcessing=false, triggering RefreshRemoteConversationAfterIdleAsync sessionKey={session.Key}");
+                AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationResponseReceived: explicit IsProcessing=false, triggering RefreshRemoteConversationAfterIdleAsync sessionKey={session.Key} (revisionAdvanced={revisionAdvanced}, wasProcessing={wasProcessing})");
                 _ = RefreshRemoteConversationAfterIdleAsync(session);
+            }
+            else if (envelope.IsProcessing == false)
+            {
+                AutomatonDebug.Log($"[REMOTE_BUSY] OnConversationResponseReceived: idle and revision {envelope.Revision} unchanged; no refresh sessionKey={session.Key}");
             }
         }
         else

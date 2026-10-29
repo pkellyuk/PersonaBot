@@ -39,6 +39,14 @@ public partial class ChatMessage : ObservableObject
     private int _messageIndexTotal = -1;
 
     /// <summary>
+    /// True when <see cref="MessageIndex"/> was estimated from a paged slice of a longer
+    /// conversation rather than counted from its start. The estimate depends on how big the
+    /// slice was, so the same message gets a different number from a bigger or smaller one,
+    /// and the merge must not treat a difference as a different message.
+    /// </summary>
+    public bool MessageIndexIsApproximate { get; set; }
+
+    /// <summary>
     /// Display text for the message index (e.g. "#42" or "#42 of 755"). Empty when not numbered.
     /// </summary>
     public string MessageIndexDisplay => MessageIndex >= 0

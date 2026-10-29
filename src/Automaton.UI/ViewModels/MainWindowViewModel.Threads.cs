@@ -1611,6 +1611,25 @@ public partial class MainWindowViewModel
             List<ChatMessage> UiMessages,
             List<Message> ContextMessages);
 
+        /// <summary>The position of the first user entry in <paramref name="messages"/>, or -1 when there is none.</summary>
+        internal static int FindFirstUserTranscriptMessage(IReadOnlyList<RemoteConversationTranscriptMessage> messages)
+        {
+            if (messages == null)
+            {
+                return -1;
+            }
+
+            for (var index = 0; index < messages.Count; index++)
+            {
+                if (string.Equals(messages[index]?.Role, "user", StringComparison.OrdinalIgnoreCase))
+                {
+                    return index;
+                }
+            }
+
+            return -1;
+        }
+
         private PreparedRemoteTranscript PrepareRemoteTranscript(RemoteConversationTranscript transcript, int totalMessageCount)
         {
             // When the server returns the latest N messages, compute the absolute starting index
@@ -1618,7 +1637,27 @@ public partial class MainWindowViewModel
             var startIndex = totalMessageCount > 0 && transcript.Messages.Count > 0
                 ? Math.Max(1, totalMessageCount - transcript.Messages.Count + 1)
                 : 1;
-            var uiMessages = BuildRemoteTranscriptMessages(transcript.Messages, startIndex);
+
+            // A paged slice is cut at a fixed number of entries, so it usually starts in the
+            // middle of a turn: tool results and assistant entries whose user message is above
+            // the cut. Built into a bubble, that tail is a fragment whose content depends on
+            // where the cut fell, and a bigger slice of the same conversation builds a whole
+            // bubble there instead - which the merge cannot match, so it rebuilt the view. Start
+            // the shown slice at its first user message; the entries above it belong to the
+            // older page.
+            var displayedMessages = (IReadOnlyList<RemoteConversationTranscriptMessage>)transcript.Messages;
+            if (startIndex > 1)
+            {
+                var firstUser = FindFirstUserTranscriptMessage(transcript.Messages);
+                if (firstUser > 0)
+                {
+                    displayedMessages = transcript.Messages.Skip(firstUser).ToList();
+                    startIndex += firstUser;
+                    AutomatonDebug.Log($"[REMOTECHAT] PrepareRemoteTranscript: paged slice of {transcript.Messages.Count} entries starts mid-turn; dropped the {firstUser} entr(ies) above its first user message, numbering from {startIndex} of {totalMessageCount}");
+                }
+            }
+
+            var uiMessages = BuildRemoteTranscriptMessages(displayedMessages, startIndex);
             var contextMessages = transcript.Messages
                 .Select(message => new Message
                 {
@@ -1885,7 +1924,7 @@ public partial class MainWindowViewModel
             return Math.Min(totalMessageCount, previousLoadedCount + newlyAddedMessageCount);
         }
 
-        private static bool TryApplyRemoteMessagesWithoutReset(
+        internal static bool TryApplyRemoteMessagesWithoutReset(
             ChatSessionState session,
             IReadOnlyList<ChatMessage> incomingMessages)
         {
@@ -1968,6 +2007,7 @@ public partial class MainWindowViewModel
                 var wasUnindexed = existingMessage.MessageIndex < 0;
                 existingMessage.MessageIndex = incomingMessage.MessageIndex;
                 existingMessage.MessageIndexTotal = incomingMessage.MessageIndexTotal;
+                existingMessage.MessageIndexIsApproximate = incomingMessage.MessageIndexIsApproximate;
 
                 ApplyFinalRemoteAssistantContent(existingMessage, incomingMessage, wasUnindexed);
             }
@@ -2241,7 +2281,12 @@ public partial class MainWindowViewModel
 
             if (existingMessage.MessageIndex >= 0)
             {
-                if (incomingMessage.MessageIndex != existingMessage.MessageIndex)
+                // Numbers estimated from a paged slice move with the slice's size (11:51,
+                // 29 Oct 2026: the same bubble was #281 in a 100-entry slice and #191 in a
+                // 200-entry one), so only exact numbers can veto a match. The content check
+                // below still applies either way.
+                var indicesComparable = !existingMessage.MessageIndexIsApproximate && !incomingMessage.MessageIndexIsApproximate;
+                if (indicesComparable && incomingMessage.MessageIndex != existingMessage.MessageIndex)
                 {
                     AutomatonDebug.LogWarning($"[MERGECMP] reject: INDEXED INDEX mismatch kind={existingMessage.Kind} existing.MessageIndex={existingMessage.MessageIndex} incoming.MessageIndex={incomingMessage.MessageIndex}");
                     return false;
@@ -2636,7 +2681,7 @@ public partial class MainWindowViewModel
         /// exact count; with the whole conversation present - the ordinary case - it is 1
         /// and the numbering is exact.
         /// </summary>
-        private static void NumberVisibleMessages(List<ChatMessage> messages, int startIndex)
+        internal static void NumberVisibleMessages(List<ChatMessage> messages, int startIndex)
         {
             if (messages == null)
             {
@@ -2658,10 +2703,12 @@ public partial class MainWindowViewModel
             }
 
             var total = startIndex - 1 + numbered.Count;
+            var approximate = startIndex > 1;
             for (var index = 0; index < numbered.Count; index++)
             {
                 numbered[index].MessageIndex = startIndex + index;
                 numbered[index].MessageIndexTotal = total;
+                numbered[index].MessageIndexIsApproximate = approximate;
             }
 
             AutomatonDebug.Log($"NumberVisibleMessages: numbered {numbered.Count} bubble(s) of {messages.Count} visible from {startIndex}, total={total}");

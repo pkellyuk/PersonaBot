@@ -18,6 +18,7 @@ public sealed class TranscriptScrollController : IDisposable
     private bool _disposed;
     private int _version;
     private double? _restoreOffset;
+    private IPointer? _scrollbarPointer;
 
     public bool FollowTail { get; private set; } = true;
 
@@ -36,6 +37,7 @@ public sealed class TranscriptScrollController : IDisposable
 
     public void Restore(bool followTail, double offset)
     {
+        _scrollbarPointer = null;
         _version++;
         _queued = false;
         FollowTail = followTail;
@@ -75,11 +77,29 @@ public sealed class TranscriptScrollController : IDisposable
 
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if ((e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<ScrollBar>()
-            .Any(bar => bar.Orientation == Avalonia.Layout.Orientation.Vertical) == true && DistanceFromBottom <= 32)
+        if (!ReferenceEquals(e.Pointer, _scrollbarPointer))
         {
-            Follow();
+            return;
         }
+
+        var version = _version;
+        // Thumb/ScrollViewer handlers (including deferred scrolling) apply the final
+        // offset after this tunnelling handler. Keep following disabled until then.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed || version != _version)
+            {
+                return;
+            }
+
+            _scrollbarPointer = null;
+            FollowTail = DistanceFromBottom <= 32;
+            Publish();
+            if (FollowTail)
+            {
+                QueueLayoutScroll();
+            }
+        }, DispatcherPriority.Background);
     }
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)
@@ -96,6 +116,7 @@ public sealed class TranscriptScrollController : IDisposable
         if ((e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<ScrollBar>()
             .Any(bar => bar.Orientation == Avalonia.Layout.Orientation.Vertical) == true)
         {
+            _scrollbarPointer = e.Pointer;
             StopFollowing();
         }
     }
@@ -132,6 +153,13 @@ public sealed class TranscriptScrollController : IDisposable
     {
         if (_applying || !_scroller.IsEffectivelyVisible)
         {
+            return;
+        }
+
+        if (_scrollbarPointer != null)
+        {
+            FollowTail = false;
+            Publish();
             return;
         }
 

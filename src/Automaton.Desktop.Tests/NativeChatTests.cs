@@ -322,6 +322,41 @@ public sealed class NativeChatTests
         window.Close();
     });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task DraggingScrollbarUpKeepsReadingPositionDuringNewMessages(bool deferred) => Run(() =>
+    {
+        using var chat = new TranscriptFixture();
+        chat.Scroller.IsDeferredScrollingEnabled = deferred;
+        chat.Scroll.Follow();
+        Pump();
+        var bar = chat.Scroller.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
+            .Single(b => b.Orientation == Avalonia.Layout.Orientation.Vertical && b.IsVisible);
+        var thumb = bar.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Thumb>().Single();
+        var start = thumb.TranslatePoint(new Point(thumb.Bounds.Width / 2, thumb.Bounds.Height / 2), chat.Window)!.Value;
+        chat.Scroll.RequestFollow();
+        chat.Window.MouseMove(start);
+        chat.Window.MouseDown(start, MouseButton.Left);
+        Pump();
+        // Layout can run while the thumb is held at the bottom, before its first movement.
+        chat.Window.Width -= 20;
+        Pump();
+        chat.Window.MouseMove(start - new Vector(0, 120));
+        Pump();
+        chat.Window.MouseUp(start - new Vector(0, 120), MouseButton.Left);
+        Pump();
+        Assert.False(chat.Scroll.FollowTail);
+        Assert.True(chat.Scroller.Extent.Height - chat.Scroller.Viewport.Height - chat.Scroller.Offset.Y > 100);
+        var offset = chat.Scroller.Offset.Y;
+        chat.Messages.Add(new Border { Height = 500 });
+        chat.Scroll.RequestFollow();
+        Pump();
+        Assert.False(chat.Scroll.FollowTail);
+        Assert.InRange(chat.Scroller.Offset.Y, offset - 1, offset + 1);
+
+    });
+
     private static async Task Run(Action test)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(NativeChatTestApp));

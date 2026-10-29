@@ -18,6 +18,9 @@ using Automaton.UI.ViewModels;
 using Automaton.UI.Views;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
@@ -44,6 +47,8 @@ public partial class ChatView : UserControl
     private IInputPane? _inputPane;
     private MainWindowViewModel? _subscribedViewModel;
     private TranscriptScrollController? _scrollController;
+    private ObservableCollection<ChatMessage>? _scrollMessages;
+    private readonly HashSet<ChatMessage> _scrollMessageSubscriptions = new();
     private long _lastSendButtonPointerPressTick;
     private readonly TranslateTransform _chatDirectorBubbleTranslateTransform = new();
     private Point _chatDirectorBubbleDragStart;
@@ -243,6 +248,7 @@ public partial class ChatView : UserControl
         }
 
         _subscribedViewModel = ViewModel;
+        AttachScrollMessages();
         if (DataContext is MainWindowViewModel newViewModel)
         {
             newViewModel.ProcessingCompleted += OnProcessingCompleted;
@@ -253,6 +259,77 @@ public partial class ChatView : UserControl
         RestoreScrollPositionForCurrentSession();
     }
 
+    private void AttachScrollMessages()
+    {
+        if (_scrollMessages != null)
+        {
+            _scrollMessages.CollectionChanged -= OnScrollMessagesChanged;
+        }
+
+        DetachScrollMessageSubscriptions();
+        _scrollMessages = ViewModel?.Messages;
+        if (_scrollMessages != null)
+        {
+            _scrollMessages.CollectionChanged += OnScrollMessagesChanged;
+            SubscribeScrollMessages();
+        }
+    }
+
+    private void DetachScrollMessageSubscriptions()
+    {
+        foreach (var message in _scrollMessageSubscriptions)
+        {
+            message.PropertyChanged -= OnScrollMessageChanged;
+        }
+
+        _scrollMessageSubscriptions.Clear();
+    }
+
+    private void SubscribeScrollMessages()
+    {
+        if (_scrollMessages == null)
+        {
+            return;
+        }
+
+        foreach (var message in _scrollMessages)
+        {
+            if (_scrollMessageSubscriptions.Add(message))
+            {
+                message.PropertyChanged += OnScrollMessageChanged;
+            }
+        }
+    }
+
+    private void OnScrollMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            DetachScrollMessageSubscriptions();
+        }
+        else if (e.OldItems != null)
+        {
+            foreach (ChatMessage message in e.OldItems)
+            {
+                message.PropertyChanged -= OnScrollMessageChanged;
+                _scrollMessageSubscriptions.Remove(message);
+            }
+        }
+
+        SubscribeScrollMessages();
+        _scrollController?.RequestFollow();
+    }
+
+    private void OnScrollMessageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (ReferenceEquals(sender, _scrollMessages?.LastOrDefault())
+            && (e.PropertyName is nameof(ChatMessage.MessageParts) or nameof(ChatMessage.HasAttachments)
+                or nameof(ChatMessage.HasGeneratedImages) or nameof(ChatMessage.HasSongs)))
+        {
+            _scrollController?.RequestFollow();
+        }
+    }
+
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(MainWindowViewModel.Messages))
@@ -260,6 +337,7 @@ public partial class ChatView : UserControl
             return;
         }
 
+        AttachScrollMessages();
         RestoreScrollPositionForCurrentSession();
     }
 
@@ -877,6 +955,12 @@ public partial class ChatView : UserControl
 
     private void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
     {
+        if (_scrollMessages != null)
+        {
+            _scrollMessages.CollectionChanged -= OnScrollMessagesChanged;
+            _scrollMessages = null;
+        }
+        DetachScrollMessageSubscriptions();
         _scrollController?.Dispose();
         _scrollController = null;
         if (_subscribedViewModel != null)

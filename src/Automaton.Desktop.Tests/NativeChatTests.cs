@@ -12,6 +12,7 @@ using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Automaton.UI.Controls;
+using Automaton.UI.Converters;
 using Automaton.UI.Models;
 using Automaton.UI.Services;
 using Xunit;
@@ -172,9 +173,14 @@ public sealed class NativeChatTests
         Pump();
         chat.AssertAtBottom();
         ((Border)chat.Messages[^1]).Height = 1600;
+        chat.Scroll.RequestFollow();
         Pump();
         chat.AssertAtBottom();
         chat.Window.Height = 280;
+        Pump();
+        // Resizing alone does not start a correction loop. A new content request
+        // can follow the tail again using the resized viewport.
+        chat.Scroll.RequestFollow();
         Pump();
         chat.AssertAtBottom();
         Assert.True(chat.Scroll.FollowTail);
@@ -264,7 +270,7 @@ public sealed class NativeChatTests
     });
 
     [Fact]
-    public Task LayoutOffsetCorrectionsAndScrollingDownAtBottomDoNotUnpin() => Run(() =>
+    public Task IdleLayoutDoesNotFightViewportChangesOrReenableFollowing() => Run(() =>
     {
         using var chat = new TranscriptFixture();
         chat.Scroll.Follow();
@@ -272,13 +278,37 @@ public sealed class NativeChatTests
         // Simulate the offset correction produced when virtualized items are realized.
         chat.Scroller.Offset -= new Vector(0, 100);
         Pump();
-        chat.AssertAtBottom();
-        chat.Window.MouseWheel(new Point(100, 100), new Vector(0, -8));
+        Assert.True(chat.Scroller.Extent.Height - chat.Scroller.Viewport.Height - chat.Scroller.Offset.Y > 32);
+        var idleOffset = chat.Scroller.Offset.Y;
         Pump();
+        Assert.InRange(chat.Scroller.Offset.Y, idleOffset - 1, idleOffset + 1);
         Assert.True(chat.Scroll.FollowTail);
+        // Only the next actual content change requests following again.
         chat.Messages.Add(new Border { Height = 200 });
         Pump();
         chat.AssertAtBottom();
+    });
+
+    [Fact]
+    public Task PassiveAnchorCorrectionsCannotResumeFollowingAfterUserScrolledUp() => Run(() =>
+    {
+        using var chat = new TranscriptFixture();
+        chat.Scroll.Follow();
+        Pump();
+        chat.Window.MouseWheel(new Point(100, 100), new Vector(0, 8));
+        Pump();
+        Assert.False(chat.Scroll.FollowTail);
+
+        // A virtual panel may coerce the offset to its newly estimated end. That
+        // is not a user decision to resume following the conversation.
+        chat.Scroller.ScrollToEnd();
+        Pump();
+        Assert.False(chat.Scroll.FollowTail);
+        var offset = chat.Scroller.Offset.Y;
+        chat.Messages.Add(new Border { Height = 1000 });
+        Pump();
+        Assert.False(chat.Scroll.FollowTail);
+        Assert.InRange(chat.Scroller.Offset.Y, offset - 1, offset + 1);
     });
 
     [Fact]
@@ -288,7 +318,7 @@ public sealed class NativeChatTests
         var items = new ItemsControl
         {
             ItemsSource = Enumerable.Range(0, 1000).ToArray(),
-            ItemsPanel = new FuncTemplate<Panel?>(() => new VirtualizingStackPanel()),
+            ItemsPanel = (ITemplate<Panel?>)ChatItemsPanelConverter.Instance.Convert(1000, typeof(ITemplate<Panel?>), null, System.Globalization.CultureInfo.InvariantCulture),
             ItemTemplate = new FuncDataTemplate<int>((index, _) =>
             {
                 created++;
@@ -319,6 +349,33 @@ public sealed class NativeChatTests
         var settled = created;
         Pump();
         Assert.Equal(settled, created);
+        window.Close();
+    });
+
+    [Fact]
+    public Task NormalTranscriptScrollbarRangeRemainsConstantAcrossDifferentSizedMessages() => Run(() =>
+    {
+        var items = new ItemsControl
+        {
+            ItemsSource = Enumerable.Range(0, 80).ToArray(),
+            ItemsPanel = (ITemplate<Panel?>)ChatItemsPanelConverter.Instance.Convert(80, typeof(ITemplate<Panel?>), null, System.Globalization.CultureInfo.InvariantCulture),
+            ItemTemplate = new FuncDataTemplate<int>((index, _) => new Border { Height = index % 5 == 0 ? 1500 : 40 })
+        };
+        var scroller = new ScrollViewer { Content = items };
+        var window = new Window { Width = 700, Height = 450, Content = scroller };
+        window.Show();
+        Pump();
+        Assert.IsType<StackPanel>(items.ItemsPanelRoot);
+        var extent = scroller.Extent.Height;
+        var maxOffset = extent - scroller.Viewport.Height;
+        foreach (var fraction in new[] { 0.25, 0.5, 0.75, 1, 0.75, 0.5, 0.25, 0 })
+        {
+            scroller.Offset = new Vector(0, maxOffset * fraction);
+            Pump();
+            Assert.InRange(scroller.Extent.Height, extent - 1, extent + 1);
+            Assert.InRange(scroller.Offset.Y, maxOffset * fraction - 1, maxOffset * fraction + 1);
+        }
+
         window.Close();
     });
 
@@ -395,6 +452,7 @@ public sealed class NativeChatTests
             Scroller = new ScrollViewer { Content = items, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
             Window = new Window { Width = 600, Height = 420, Content = Scroller };
             Scroll = new TranscriptScrollController(Scroller, (_, _, _, _, _) => { });
+            Messages.CollectionChanged += (_, _) => Scroll.RequestFollow();
             Window.Show();
             Pump();
         }

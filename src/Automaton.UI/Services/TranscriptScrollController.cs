@@ -8,9 +8,10 @@ using Avalonia.VisualTree;
 
 namespace Automaton.UI.Services;
 
-/// <summary>Keeps a virtualized transcript pinned through delayed layout without overriding reading position.</summary>
+/// <summary>Follows explicit content updates with bounded layout passes. Passive layout never initiates a scroll.</summary>
 public sealed class TranscriptScrollController : IDisposable
 {
+    private const int MaxLayoutPasses = 4;
     private readonly ScrollViewer _scroller;
     private readonly Action<double, bool, bool, bool, bool> _save;
     private bool _queued;
@@ -18,6 +19,8 @@ public sealed class TranscriptScrollController : IDisposable
     private bool _disposed;
     private int _version;
     private double? _restoreOffset;
+    private int _remainingPasses;
+    private bool _waitingForLayout;
     private IPointer? _scrollbarPointer;
 
     public bool FollowTail { get; private set; } = true;
@@ -42,19 +45,28 @@ public sealed class TranscriptScrollController : IDisposable
         _queued = false;
         FollowTail = followTail;
         _restoreOffset = followTail ? null : offset;
+        _remainingPasses = MaxLayoutPasses;
+        _waitingForLayout = false;
         QueueLayoutScroll();
     }
 
     public void RequestFollow()
     {
-        if (FollowTail)
+        if (FollowTail && _scrollbarPointer == null)
         {
+            _remainingPasses = MaxLayoutPasses;
+            _waitingForLayout = false;
             QueueLayoutScroll();
         }
     }
 
     public void Follow()
     {
+        _scrollbarPointer = null;
+        _version++;
+        _queued = false;
+        _remainingPasses = MaxLayoutPasses;
+        _waitingForLayout = false;
         FollowTail = true;
         _restoreOffset = null;
         Publish();
@@ -72,6 +84,8 @@ public sealed class TranscriptScrollController : IDisposable
         _queued = false;
         _restoreOffset = null;
         FollowTail = false;
+        _remainingPasses = 0;
+        _waitingForLayout = false;
         Publish();
     }
 
@@ -95,10 +109,6 @@ public sealed class TranscriptScrollController : IDisposable
             _scrollbarPointer = null;
             FollowTail = DistanceFromBottom <= 32;
             Publish();
-            if (FollowTail)
-            {
-                QueueLayoutScroll();
-            }
         }, DispatcherPriority.Background);
     }
 
@@ -107,8 +117,26 @@ public sealed class TranscriptScrollController : IDisposable
         if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)
             && (e.Delta.Y > 0 || (e.Delta.Y < 0 && DistanceFromBottom > 32)))
         {
+            _scrollbarPointer = null;
             StopFollowing();
+            if (e.Delta.Y < 0)
+            {
+                ResumeFollowingAfterUserScroll();
+            }
         }
+    }
+
+    private void ResumeFollowingAfterUserScroll()
+    {
+        var version = _version;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed && version == _version && _scrollbarPointer == null)
+            {
+                FollowTail = DistanceFromBottom <= 32;
+                Publish();
+            }
+        }, DispatcherPriority.Background);
     }
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -126,7 +154,12 @@ public sealed class TranscriptScrollController : IDisposable
         if (e.Key is Key.PageUp or Key.Home or Key.Up
             || (e.Key is Key.PageDown or Key.End or Key.Down && DistanceFromBottom > 32))
         {
+            _scrollbarPointer = null;
             StopFollowing();
+            if (e.Key is Key.PageDown or Key.End or Key.Down)
+            {
+                ResumeFollowingAfterUserScroll();
+            }
         }
     }
 
@@ -134,59 +167,45 @@ public sealed class TranscriptScrollController : IDisposable
 
     private void OnLayoutUpdated(object? sender, EventArgs e)
     {
-        if (_applying)
+        if (_applying || _remainingPasses <= 0 || !_scroller.IsEffectivelyVisible || _scroller.Viewport.Height <= 0)
         {
             return;
         }
 
-        // Only a saved reading position can need an initial layout retry. Following
-        // reacts to ScrollChanged geometry, not every unrelated layout in the app.
-        if (_restoreOffset.HasValue && _scroller.IsEffectivelyVisible && _scroller.Viewport.Height > 0)
+        // One bounded content request may span several real layout passes while the
+        // virtual panel refines its estimates. Never replenish that budget here.
+        if (_waitingForLayout)
         {
-            QueueLayoutScroll();
+            _waitingForLayout = false;
+            var restored = _restoreOffset is { } offset
+                && Math.Abs(_scroller.Offset.Y - Math.Clamp(offset, 0,
+                    Math.Max(0, _scroller.Extent.Height - _scroller.Viewport.Height))) <= 1;
+            if ((FollowTail && DistanceFromBottom <= 1) || (!FollowTail && restored))
+            {
+                _remainingPasses = 0;
+                _restoreOffset = null;
+                return;
+            }
         }
+
+        QueueLayoutScroll();
     }
 
     private double DistanceFromBottom => Math.Max(0, _scroller.Extent.Height - _scroller.Viewport.Height - _scroller.Offset.Y);
 
     private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (_applying || !_scroller.IsEffectivelyVisible)
+        if (!_applying && _scroller.IsEffectivelyVisible)
         {
-            return;
-        }
-
-        if (_scrollbarPointer != null)
-        {
-            FollowTail = false;
+            // Observe position only. Scrolling in response to this event feeds the
+            // virtual panel's changing height estimates back into another scroll.
             Publish();
-            return;
-        }
-
-        if (_restoreOffset.HasValue)
-        {
-            QueueLayoutScroll();
-            return;
-        }
-
-        // Virtualization can change offset AND extent in the same event. Neither
-        // an anchor correction nor a resized composer is evidence that the user scrolled up.
-        var layoutChanged = e.ExtentDelta.Y != 0 || e.ViewportDelta.Y != 0;
-        if (!layoutChanged && !_queued && !FollowTail)
-        {
-            FollowTail = DistanceFromBottom <= 32;
-        }
-
-        Publish();
-        if (FollowTail && (layoutChanged || DistanceFromBottom > 1))
-        {
-            QueueLayoutScroll();
         }
     }
 
     private void QueueLayoutScroll()
     {
-        if (_queued || _disposed)
+        if (_queued || _disposed || _remainingPasses <= 0)
         {
             return;
         }
@@ -206,6 +225,8 @@ public sealed class TranscriptScrollController : IDisposable
                 return;
             }
 
+            _remainingPasses--;
+            _waitingForLayout = true;
             _applying = true;
             try
             {
@@ -220,12 +241,16 @@ public sealed class TranscriptScrollController : IDisposable
                 {
                     _scroller.Offset = new Vector(_scroller.Offset.X,
                         Math.Clamp(offset, 0, Math.Max(0, _scroller.Extent.Height - _scroller.Viewport.Height)));
-                    _restoreOffset = null;
                 }
             }
             finally
             {
                 _applying = false;
+            }
+
+            if (_remainingPasses == 0)
+            {
+                _restoreOffset = null;
             }
 
             Publish();

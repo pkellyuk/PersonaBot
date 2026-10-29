@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -105,6 +106,48 @@ public partial class MainWindowViewModel
 
 
 
+    // While above zero, RebuildProjectsMenu only counts the request; see RebuildProjectsMenuOnce.
+    private int _projectsMenuRebuildDeferrals;
+    private int _projectsMenuRebuildsDeferred;
+
+    // True while RebuildProjectsMenu runs, so the expanded-state write-back at its start
+    // does not re-enter it through OnProjectPropertyChanged.
+    private bool _rebuildingProjectsMenu;
+
+    /// <summary>
+    /// Makes several changes to the in-memory tree and rebuilds the sidebar once at the
+    /// end. Each change raises its own collection or property event, and each of those
+    /// rebuilt the whole tree: archiving, renaming or removing one chat rebuilt every
+    /// project and chat three times over on the UI thread.
+    /// </summary>
+    private void RebuildProjectsMenuOnce(string reason, Action changes)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+
+        _projectsMenuRebuildDeferrals++;
+        try
+        {
+            changes();
+        }
+        finally
+        {
+            _projectsMenuRebuildDeferrals--;
+        }
+
+        if (_projectsMenuRebuildDeferrals > 0)
+        {
+            // Nested inside another batch: that one rebuilds when it ends.
+            _projectsMenuRebuildsDeferred++;
+            AutomatonDebug.Log($"[RebuildMenu] RebuildProjectsMenuOnce: '{reason}' nested, left to the outer batch");
+            return;
+        }
+
+        var deferred = _projectsMenuRebuildsDeferred;
+        _projectsMenuRebuildsDeferred = 0;
+        AutomatonDebug.Log($"[RebuildMenu] RebuildProjectsMenuOnce: '{reason}' - {deferred} rebuild request(s) folded into one");
+        RebuildProjectsMenu();
+    }
+
     private void RebuildProjectsMenu()
     {
         if (ProjectsViewModel == null)
@@ -112,6 +155,28 @@ public partial class MainWindowViewModel
             return;
         }
 
+        if (_projectsMenuRebuildDeferrals > 0)
+        {
+            _projectsMenuRebuildsDeferred++;
+            return;
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        _rebuildingProjectsMenu = true;
+        try
+        {
+            RebuildProjectsMenuCore();
+        }
+        finally
+        {
+            _rebuildingProjectsMenu = false;
+        }
+
+        AutomatonDebug.Log($"[RebuildMenu] RebuildProjectsMenu: Exit - {_projectsMenuItem.Children.Count} project(s), {ProjectsViewModel.Projects.Sum(project => project.Threads.Count)} chat(s) in {stopwatch.ElapsedMilliseconds} ms");
+    }
+
+    private void RebuildProjectsMenuCore()
+    {
         OnPropertyChanged(nameof(HasProjects));
 
         // Use saved selection info if available (restored from settings), otherwise use current selection

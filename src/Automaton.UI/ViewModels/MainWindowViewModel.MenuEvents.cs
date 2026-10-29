@@ -48,8 +48,45 @@ public partial class MainWindowViewModel
         RebuildProjectsMenu();
     }
 
+    /// <summary>
+    /// The project properties the sidebar copies into its nodes when it is built: the
+    /// label, the expanded state, and the thread list. Anything else (ActiveThread on
+    /// every chat switch, LastModifiedAt on every thread change) used to rebuild the
+    /// whole tree for nothing - the tree reads neither.
+    /// </summary>
+    private static readonly HashSet<string> ProjectPropertiesShownInMenu = new(StringComparer.Ordinal)
+    {
+        nameof(Project.Name),
+        nameof(Project.IsExpanded),
+        nameof(Project.Threads)
+    };
+
+    /// <summary>
+    /// The thread properties the sidebar copies into its nodes: the label, the order
+    /// (newest first) and the state id its Summaries node is keyed on. Bindings to the
+    /// thread itself follow its other properties without a rebuild.
+    /// </summary>
+    private static readonly HashSet<string> ThreadPropertiesShownInMenu = new(StringComparer.Ordinal)
+    {
+        nameof(ChatThread.Name),
+        nameof(ChatThread.LastModifiedAt),
+        nameof(ChatThread.StateFilePath)
+    };
+
     private void OnProjectPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName != null && !ProjectPropertiesShownInMenu.Contains(e.PropertyName))
+        {
+            return;
+        }
+
+        // The rebuild writes each node's expanded state back to its project first;
+        // that write is the tree catching up with itself, not a change to show.
+        if (_rebuildingProjectsMenu)
+        {
+            return;
+        }
+
         RebuildProjectsMenu();
     }
 
@@ -76,6 +113,11 @@ public partial class MainWindowViewModel
 
     private void OnThreadPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName != null && !ThreadPropertiesShownInMenu.Contains(e.PropertyName))
+        {
+            return;
+        }
+
         RebuildProjectsMenu();
     }
 

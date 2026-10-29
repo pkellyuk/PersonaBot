@@ -496,8 +496,19 @@
                               HorizontalScrollBarVisibility="Disabled"
                               VerticalScrollBarVisibility="Auto"
                               ScrollChanged="OnConversationScrollChanged">
-                    <StackPanel>
+                        <!-- Virtualized: only the bubbles in view are built. A plain StackPanel
+                             built and measured every message on the UI thread, so opening a
+                             1,500-message chat, or a tool result landing in one, froze the
+                             window for seconds. The ItemsControl must be the scroller's direct
+                             content for the panel to see the viewport. Per-bubble state such as
+                             think/tool expansion is bound to the view model, so containers can
+                             be recycled. -->
                         <ItemsControl ItemsSource="{Binding Messages}" Margin="10">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <!-- Every bubble fills the column. The old right-offset user
@@ -793,7 +804,6 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    </StackPanel>
                 </ScrollViewer>
                 <Canvas Grid.Row="1" Panel.ZIndex="1" IsVisible="{Binding !ShowWebChat}">
                     <Button Name="ScrollDownButton"

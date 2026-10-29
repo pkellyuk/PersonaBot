@@ -60,9 +60,11 @@ public partial class MainWindowViewModel
             }
 
             AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRenamed: applying rename '{thread.Name}' -> '{info.NewName}'");
-            thread.Name = info.NewName;
-            thread.LastModifiedAt = DateTime.UtcNow;
-            RebuildProjectsMenu();
+            RebuildProjectsMenuOnce("remote rename", () =>
+            {
+                thread.Name = info.NewName;
+                thread.LastModifiedAt = DateTime.UtcNow;
+            });
 
             if (ReferenceEquals(_activeChatThread, thread))
             {
@@ -110,9 +112,11 @@ public partial class MainWindowViewModel
 
             var wasActive = ReferenceEquals(_activeChatThread, thread);
             AutomatonDebug.Log($"[MainWindowViewModel] OnRemoteThreadRemoved: removing '{thread.Name}', wasActive={wasActive}");
-            project.RemoveThread(thread);
-            project.LastModifiedAt = DateTime.UtcNow;
-            RebuildProjectsMenu();
+            RebuildProjectsMenuOnce("remote remove", () =>
+            {
+                project.RemoveThread(thread);
+                project.LastModifiedAt = DateTime.UtcNow;
+            });
 
             if (wasActive)
             {
@@ -165,8 +169,7 @@ public partial class MainWindowViewModel
 
                 var wasActive = ReferenceEquals(_activeChatThread, existing);
                 AutomatonDebug.Log($"[MainWindowViewModel] OnThreadArchiveChanged: hiding '{existing.Name}', wasActive={wasActive}");
-                project.RemoveThread(existing);
-                RebuildProjectsMenu();
+                RebuildProjectsMenuOnce("archive", () => project.RemoveThread(existing));
 
                 if (wasActive)
                 {
@@ -198,8 +201,7 @@ public partial class MainWindowViewModel
                 index++;
             }
 
-            project.Threads.Insert(index, restored);
-            RebuildProjectsMenu();
+            RebuildProjectsMenuOnce("restore", () => project.Threads.Insert(index, restored));
             AutomatonDebug.Log($"[MainWindowViewModel] OnThreadArchiveChanged: Exit - restored '{restored.Name}' at position {index}");
         });
     }

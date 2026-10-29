@@ -122,6 +122,48 @@ public partial class MenuItemModel : ObservableObject
     [ObservableProperty]
     private bool _isExpanded;
 
+    private bool _navigationFilterActive;
+    private bool _navigationFilterExpanded;
+    private bool _isVisibleInNavigationFilter = true;
+
+    public bool IsVisibleInNavigationFilter => _isVisibleInNavigationFilter;
+
+    // Filtering has its own expansion state; it never writes the saved tree layout.
+    public bool IsExpandedInNavigation
+    {
+        get => _navigationFilterActive ? _navigationFilterExpanded : IsExpanded;
+        set
+        {
+            if (_navigationFilterActive)
+            {
+                SetProperty(ref _navigationFilterExpanded, value);
+            }
+            else
+            {
+                IsExpanded = value;
+            }
+        }
+    }
+
+    partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(IsExpandedInNavigation));
+
+    public void SetNavigationFilter(bool active, bool visible, bool expanded)
+    {
+        var wasExpanded = IsExpandedInNavigation;
+        _navigationFilterActive = active;
+        _navigationFilterExpanded = expanded;
+        if (_isVisibleInNavigationFilter != visible)
+        {
+            _isVisibleInNavigationFilter = visible;
+            OnPropertyChanged(nameof(IsVisibleInNavigationFilter));
+        }
+
+        if (wasExpanded != IsExpandedInNavigation)
+        {
+            OnPropertyChanged(nameof(IsExpandedInNavigation));
+        }
+    }
+
     /// <summary>
     /// Indicates whether this chat session is currently processing a request.
     /// This is used to show a progress animation in the tree view.

@@ -18,8 +18,8 @@ public sealed class RemoteConversationTranscript
     public bool UseRolesEnabled { get; set; }
     public bool ShowThinkingEnabled { get; set; } = true;
     public bool ShowToolCallsEnabled { get; set; } = true;
-    public bool CollapseThinkingEnabled { get; set; }
-    public bool CollapseToolCallsEnabled { get; set; }
+    public bool CollapseThinkingEnabled { get; set; } = true;
+    public bool CollapseToolCallsEnabled { get; set; } = true;
     public string? SelectedProviderKey { get; set; }
     public string? SelectedModelId { get; set; }
     public string? ReasoningEffort { get; set; }

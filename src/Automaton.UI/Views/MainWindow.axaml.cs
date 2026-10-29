@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private double _androidNavScrollDelta;
     private MenuItemModel? _contextMenuTargetItem;
     private ConversationSearchDialog? _conversationSearchDialog;
+    private NavigationTreeFilter? _navigationFilter;
 
     /// <summary>
     /// Static self-reference for XAML bindings
@@ -51,6 +52,7 @@ public partial class MainWindow : Window
         DataContextChanged += OnDataContextChanged;
         Opened += OnWindowOpened;
         Closing += OnWindowClosing;
+        Closed += (_, _) => _navigationFilter?.Dispose();
 
         ConfigurePlatformNavigation();
         ConfigureNavigationScrollLock();
@@ -1325,6 +1327,8 @@ public partial class MainWindow : Window
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        _navigationFilter?.Dispose();
+        _navigationFilter = null;
         if (_attachedViewModel != null)
         {
             _attachedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -1342,6 +1346,7 @@ public partial class MainWindow : Window
         if (DataContext is MainWindowViewModel vm)
         {
             _attachedViewModel = vm;
+            _navigationFilter = new NavigationTreeFilter(vm.MenuItems) { Text = NavigationFilterText.Text ?? string.Empty };
             vm.PropertyChanged += OnViewModelPropertyChanged;
             AttachToMessages(vm.Messages);
             AttachToMenuItems(vm.MenuItems);
@@ -1349,6 +1354,25 @@ public partial class MainWindow : Window
             vm.RequestScrollToBottom += _scrollRequestHandler;
             ApplySidebarWidthToLayout(vm.IsPaneOpen ? vm.SidebarWidth : 0);
             SyncTreeSelection();
+        }
+    }
+
+    private void OnNavigationFilterTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_navigationFilter != null)
+        {
+            _navigationFilter.Text = NavigationFilterText.Text ?? string.Empty;
+        }
+    }
+
+    private void OnClearNavigationFilterClick(object? sender, RoutedEventArgs e) => NavigationFilterText.Text = string.Empty;
+
+    private void OnNavigationFilterKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            NavigationFilterText.Text = string.Empty;
+            e.Handled = true;
         }
     }
 

@@ -13,6 +13,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using Automaton.Core.Services;
 using Automaton.UI.Models;
+using Automaton.UI.Services;
 using Automaton.UI.ViewModels;
 using Automaton.UI.Views;
 using System;
@@ -41,7 +42,8 @@ public partial class ChatView : UserControl
         AvaloniaProperty.Register<ChatView, HorizontalAlignment>(nameof(ChatDirectorPanelHorizontalAlignment), HorizontalAlignment.Right);
 
     private IInputPane? _inputPane;
-    private bool _isRestoringScrollPosition;
+    private MainWindowViewModel? _subscribedViewModel;
+    private TranscriptScrollController? _scrollController;
     private long _lastSendButtonPointerPressTick;
     private readonly TranslateTransform _chatDirectorBubbleTranslateTransform = new();
     private Point _chatDirectorBubbleDragStart;
@@ -233,19 +235,22 @@ public partial class ChatView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (ViewModel != null)
+        if (_subscribedViewModel != null)
         {
-            ViewModel.ProcessingCompleted -= OnProcessingCompleted;
-            ViewModel.RequestScrollToBottom -= OnRequestScrollToBottom;
-            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedViewModel.ProcessingCompleted -= OnProcessingCompleted;
+            _subscribedViewModel.RequestScrollToBottom -= OnRequestScrollToBottom;
+            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
-        
+
+        _subscribedViewModel = ViewModel;
         if (DataContext is MainWindowViewModel newViewModel)
         {
             newViewModel.ProcessingCompleted += OnProcessingCompleted;
             newViewModel.RequestScrollToBottom += OnRequestScrollToBottom;
             newViewModel.PropertyChanged += OnViewModelPropertyChanged;
         }
+
+        RestoreScrollPositionForCurrentSession();
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -281,8 +286,20 @@ public partial class ChatView : UserControl
 
     public void ScrollToBottom()
     {
-        Dispatcher.UIThread.Post(() => ConversationScroller?.ScrollToEnd(), DispatcherPriority.Background);
-        Dispatcher.UIThread.Post(() => ConversationScroller?.ScrollToEnd(), DispatcherPriority.Render);
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(ScrollToBottom);
+            return;
+        }
+
+        if (ViewModel?.IsAtBottom == true && _scrollController?.FollowTail == false)
+        {
+            _scrollController.Follow();
+        }
+        else
+        {
+            _scrollController?.RequestFollow();
+        }
     }
 
     private void OnRequestScrollToBottom(object? sender, EventArgs e)
@@ -293,72 +310,12 @@ public partial class ChatView : UserControl
     private void RestoreScrollPositionForCurrentSession()
     {
         var viewModel = ViewModel;
-        if (viewModel == null || ConversationScroller == null)
+        if (viewModel == null)
         {
             return;
         }
 
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (ConversationScroller == null)
-            {
-                return;
-            }
-
-            _isRestoringScrollPosition = true;
-
-            if (viewModel.IsAtBottom)
-            {
-                ConversationScroller.ScrollToEnd();
-            }
-            else
-            {
-                var maxOffset = Math.Max(0, ConversationScroller.Extent.Height - ConversationScroller.Viewport.Height);
-                var targetOffset = Math.Clamp(viewModel.CurrentSessionScrollOffsetY, 0, maxOffset);
-                ConversationScroller.Offset = new Vector(ConversationScroller.Offset.X, targetOffset);
-            }
-
-            Dispatcher.UIThread.Post(() => _isRestoringScrollPosition = false, DispatcherPriority.Background);
-        }, DispatcherPriority.Render);
-    }
-
-    private void OnConversationScrollChanged(object? sender, ScrollChangedEventArgs e)
-    {
-        if (sender is not ScrollViewer scrollViewer) return;
-        if (_isRestoringScrollPosition) return;
-
-        var viewModel = ViewModel;
-        if (viewModel == null) return;
-
-        const double bottomEpsilon = 32.0;
-        bool isAtBottom = scrollViewer.Offset.Y >= scrollViewer.Extent.Height - scrollViewer.Viewport.Height - bottomEpsilon;
-        bool isAtTop = scrollViewer.Offset.Y <= 1;
-        bool hasContentToScroll = scrollViewer.Extent.Height > scrollViewer.Viewport.Height;
-
-        // If the extent grew (new content appended) and the user did NOT move the offset themselves,
-        // preserve the prior IsAtBottom state so the auto-scroll keeps following. Without this, an
-        // error/system bubble inserted at the bottom flips isAtBottom to false (because Extent
-        // jumps before Offset catches up) and we silently stop auto-scrolling for the rest of the
-        // stream.
-        bool extentGrew = e.ExtentDelta.Y > 0;
-        bool userMovedOffset = Math.Abs(e.OffsetDelta.Y) > 0.5;
-        if (extentGrew && !userMovedOffset && viewModel.IsAtBottom)
-        {
-            isAtBottom = true;
-
-            // And follow it. A message's own scroll request runs before its bubble's final
-            // layout, so a system or error line - which asks once, unlike a streaming reply that
-            // asks on every delta - stopped short of the bottom until the next append moved it.
-            // Growth while pinned is the one signal every path produces, remote ones included.
-            ScrollToBottom();
-        }
-
-        viewModel.UpdateCurrentSessionScrollState(
-            scrollViewer.Offset.Y,
-            isAtBottom,
-            isAtTop,
-            !isAtBottom && hasContentToScroll,
-            !isAtTop && hasContentToScroll);
+        _scrollController?.Restore(viewModel.IsAtBottom, viewModel.CurrentSessionScrollOffsetY);
     }
 
     /// <summary>
@@ -386,18 +343,20 @@ public partial class ChatView : UserControl
 
     private void OnScrollDownButtonClick(object? sender, RoutedEventArgs e)
     {
-        ConversationScroller.ScrollToEnd();
-        ViewModel?.OnRequestScrollToBottom();
+        _scrollController?.Follow();
     }
 
     private void OnScrollUpButtonClick(object? sender, RoutedEventArgs e)
     {
-        ConversationScroller.ScrollToHome();
+        _scrollController?.Restore(false, 0);
     }
 
     private void OnInputGotFocus(object? sender, RoutedEventArgs e)
     {
-        ScrollToBottom();
+        if (ViewModel?.IsAtBottom == true)
+        {
+            ScrollToBottom();
+        }
     }
 
     private async void OnLinkClick(object? sender, RoutedEventArgs e)
@@ -880,6 +839,10 @@ public partial class ChatView : UserControl
 
     private void OnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
     {
+        _scrollController ??= new TranscriptScrollController(ConversationScroller,
+            (offset, bottom, top, downArrow, upArrow) =>
+                ViewModel?.UpdateCurrentSessionScrollState(offset, bottom, top, downArrow, upArrow));
+        OnDataContextChanged(this, EventArgs.Empty);
         // The Android host supplies UseCompactComposer from its parent XAML. That
         // value is guaranteed to be settled once this control is attached, which
         // keeps the Director sheet in sync even when the host applies it after
@@ -914,6 +877,16 @@ public partial class ChatView : UserControl
 
     private void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
     {
+        _scrollController?.Dispose();
+        _scrollController = null;
+        if (_subscribedViewModel != null)
+        {
+            _subscribedViewModel.ProcessingCompleted -= OnProcessingCompleted;
+            _subscribedViewModel.RequestScrollToBottom -= OnRequestScrollToBottom;
+            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedViewModel = null;
+        }
+
         if (Avalonia.Application.Current is { } app)
         {
             app.ActualThemeVariantChanged -= OnActualThemeVariantChanged;

@@ -77,13 +77,13 @@ public class ConversationState
     /// Whether thinking blocks start collapsed in the UI.
     /// </summary>
     [JsonPropertyName("collapseThinkingEnabled")]
-    public bool CollapseThinkingEnabled { get; set; }
+    public bool CollapseThinkingEnabled { get; set; } = true;
 
     /// <summary>
     /// Whether tool call blocks start collapsed in the UI.
     /// </summary>
     [JsonPropertyName("collapseToolCallsEnabled")]
-    public bool CollapseToolCallsEnabled { get; set; }
+    public bool CollapseToolCallsEnabled { get; set; } = true;
 
     /// <summary>
     /// Optional provider override for this chat. Null means use the current default provider.

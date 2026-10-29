@@ -129,8 +129,18 @@
                     IsVisible="{Binding IsPaneOpen}"
                     Background="{StaticResource BgSecondaryBrush}"
                     BorderThickness="0">
-                <Grid ColumnDefinitions="*,Auto">
+                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,*">
+                    <Grid Grid.Row="0" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" Margin="8,8,8,6">
+                        <TextBox x:Name="NavigationFilterText"
+                                 PlaceholderText="Filter tree..."
+                                 FontSize="14"
+                                 TextChanged="OnNavigationFilterTextChanged"
+                                 KeyDown="OnNavigationFilterKeyDown"/>
+                        <Button Grid.Column="1" Content="×" Margin="4,0,0,0" Padding="8,0"
+                                ToolTip.Tip="Clear tree filter" Click="OnClearNavigationFilterClick"/>
+                    </Grid>
                     <ScrollViewer x:Name="NavigationScrollViewer"
+                                  Grid.Row="1"
                                   Grid.Column="0"
                                   VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled">
@@ -221,7 +231,8 @@
                                 <Style Selector="TreeViewItem">
                                     <Setter Property="Padding" Value="4,2"/>
                                     <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-                                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+                                    <Setter Property="IsExpanded" Value="{Binding IsExpandedInNavigation, Mode=TwoWay}"/>
+                                    <Setter Property="IsVisible" Value="{Binding IsVisibleInNavigationFilter}"/>
                                 </Style>
                                 <Style Selector="TreeViewItem:pointerover /template/ Border#PART_Header">
                                     <Setter Property="Background" Value="{StaticResource BgTertiaryBrush}"/>
@@ -301,6 +312,7 @@
                     </ScrollViewer>
 
                     <Border x:Name="AndroidNavigationScrollRail"
+                            Grid.Row="1"
                             Grid.Column="1"
                             IsVisible="True"
                             Margin="6,8,6,8"

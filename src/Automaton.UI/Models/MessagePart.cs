@@ -13,8 +13,10 @@ namespace Automaton.UI.Models;
 /// </summary>
 public partial class DisplayMessagePart : ObservableObject
 {
-    private static readonly Regex LeadingWhitespaceRegex = new(@"^\s+", RegexOptions.Multiline);
-    private static readonly Regex TrailingWhitespaceRegex = new(@"\s+$", RegexOptions.Multiline);
+    // Only trim separator lines around hidden structured blocks. Multiline whitespace
+    // replacement also removed paragraph breaks and indentation inside Markdown lists.
+    private static readonly Regex LeadingWhitespaceRegex = new(@"\A(?:[\t ]*\r?\n)+");
+    private static readonly Regex TrailingWhitespaceRegex = new(@"(?:\r?\n[\t ]*)+\z");
 
     public string Text { get; set; } = string.Empty;
     public bool IsCode { get; set; }

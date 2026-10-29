@@ -730,6 +730,8 @@ public partial class MainWindowViewModel
 
             var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
             var target = GetConversationRoute(session);
+            var loadGeneration = session.BeginTranscriptLoad();
+            AutomatonDebug.Log($"[REMOTECHAT] LoadConversationTranscriptAsync: Entry - load #{loadGeneration}, sessionKey={session.Key}, device={target.DeviceName}, silent={silent}, forceRefresh={forceRefresh}, preserveVisible={preserveVisibleMessages}, minimumRevision={minimumRevision}");
             if (!silent)
             {
                 UpdateSessionStatus(session, $"Loading conversation from {target.DeviceName}...", true);
@@ -757,22 +759,14 @@ public partial class MainWindowViewModel
 
                 if (!result.Success)
                 {
-                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-                    {
-                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage(result.Output, isLocalOnly: false)]);
-                    });
-                    UpdateSessionStatus(session, result.Output, false);
+                    await ReportTranscriptLoadFailureAsync(session, loadGeneration, silent, result.Output);
                     return false;
                 }
 
                 var transcript = await Task.Run(() => JsonSerializer.Deserialize<RemoteConversationTranscript>(result.Output));
                 if (transcript == null)
                 {
-                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-                    {
-                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage("Remote conversation payload was empty.", isLocalOnly: false)]);
-                    });
-                    UpdateSessionStatus(session, "Remote conversation payload was empty.", false);
+                    await ReportTranscriptLoadFailureAsync(session, loadGeneration, silent, "Remote conversation payload was empty.");
                     return false;
                 }
 
@@ -811,6 +805,8 @@ public partial class MainWindowViewModel
                 }
 
                 session.IsLoaded = true;
+                session.MarkTranscriptLoadSucceeded(loadGeneration);
+                AutomatonDebug.Log($"[REMOTECHAT] LoadConversationTranscriptAsync: Exit - load #{loadGeneration} applied {transcript.Messages.Count} message(s), revision={transcript.Revision}, sessionKey={session.Key}");
                 if (!silent)
                 {
                     // Prefer the live busy cache over the transcript's persisted status
@@ -821,28 +817,42 @@ public partial class MainWindowViewModel
             }
             catch (OperationCanceledException)
             {
-                if (!silent)
-                {
-                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-                    {
-                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage("Timed out loading conversation.", isLocalOnly: false)]);
-                    });
-                    UpdateSessionStatus(session, "Timed out loading conversation.", false);
-                }
+                await ReportTranscriptLoadFailureAsync(session, loadGeneration, silent, "Timed out loading conversation.");
                 return false;
             }
             catch (Exception ex)
             {
-                if (!silent)
-                {
-                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-                    {
-                        session.Messages.ReplaceAll([ChatMessage.ErrorMessage($"Failed to load conversation: {ex.Message}", isLocalOnly: false)]);
-                    });
-                    UpdateSessionStatus(session, $"Failed to load conversation: {ex.Message}", false);
-                }
+                await ReportTranscriptLoadFailureAsync(session, loadGeneration, silent, $"Failed to load conversation: {ex.Message}");
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Shows a failed transcript load as the chat's only message - unless the failure is stale:
+        /// a newer load has shown the chat, a turn is streaming into it, or it was a background
+        /// refresh. Replacing the messages then deleted a live conversation from view, and setting
+        /// the status cleared the busy flag in the middle of the turn.
+        /// </summary>
+        private async Task ReportTranscriptLoadFailureAsync(ChatSessionState session, long loadGeneration, bool silent, string message)
+        {
+            if (session == null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
+
+            var staleReason = session.WhyTranscriptLoadFailureIsStale(loadGeneration, silent);
+            if (staleReason != null)
+            {
+                AutomatonDebug.LogWarning($"[REMOTECHAT] LoadConversationTranscriptAsync: Exit - load #{loadGeneration} failed ('{message}'); not shown because {staleReason} (sessionKey={session.Key}, visible={session.Messages.Count})");
+                return;
+            }
+
+            AutomatonDebug.LogWarning($"[REMOTECHAT] LoadConversationTranscriptAsync: Exit - load #{loadGeneration} failed ('{message}'); replacing {session.Messages.Count} visible message(s) with the error (sessionKey={session.Key})");
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                session.Messages.ReplaceAll([ChatMessage.ErrorMessage(message, isLocalOnly: false)]);
+            });
+            UpdateSessionStatus(session, message, false);
         }
 
         private async Task LoadOlderMessagesAsync()
@@ -1122,6 +1132,7 @@ public partial class MainWindowViewModel
             _stopGenerationCommand?.NotifyCanExecuteChanged();
 
             session.UserCancellationRequested = false;
+            session.IsRemoteTurnInFlight = true;
             AutomatonDebug.Log($"[BeginRemoteSendUiState] target={target.DeviceName}, session={session.Key}");
         }
 
@@ -1135,6 +1146,7 @@ public partial class MainWindowViewModel
             }
 
             session.UserCancellationRequested = false;
+            session.IsRemoteTurnInFlight = false;
             session.GenerationCancellation = null;
             _generationCancellation = null;
             OnPropertyChanged(nameof(CanSend));

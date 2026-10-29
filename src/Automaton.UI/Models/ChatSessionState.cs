@@ -170,4 +170,65 @@ public class ChatSessionState
 
     /// <summary>Cancels the suggestion request still in flight for this session, if any.</summary>
     public CancellationTokenSource? ReplySuggestionCancellation { get; set; }
+
+    /// <summary>
+    /// True from the moment this side sends a turn to the host until that send has ended.
+    /// A transcript load that fails meanwhile must not replace the messages, because the
+    /// turn is streaming into them.
+    /// </summary>
+    public bool IsRemoteTurnInFlight { get; set; }
+
+    private long _transcriptLoadGeneration;
+    private long _lastSucceededTranscriptLoadGeneration;
+
+    /// <summary>Numbers a transcript load as it starts, so its outcome can be told from a newer one's.</summary>
+    public long BeginTranscriptLoad() => Interlocked.Increment(ref _transcriptLoadGeneration);
+
+    /// <summary>Records that the load numbered <paramref name="generation"/> applied its transcript.</summary>
+    public void MarkTranscriptLoadSucceeded(long generation)
+    {
+        long current;
+        do
+        {
+            current = Interlocked.Read(ref _lastSucceededTranscriptLoadGeneration);
+            if (generation <= current)
+            {
+                return;
+            }
+        }
+        while (Interlocked.CompareExchange(ref _lastSucceededTranscriptLoadGeneration, generation, current) != current);
+    }
+
+    /// <summary>
+    /// Why the failure of the load numbered <paramref name="generation"/> must not replace the
+    /// visible messages with an error, or null when it may. On 29 Oct 2026 a load sent while the
+    /// mesh was reconnecting timed out 60 seconds later, after a newer load had shown the chat
+    /// and a turn had begun streaming into it, and wiped the lot.
+    /// </summary>
+    public string? WhyTranscriptLoadFailureIsStale(long generation, bool silent)
+    {
+        var latest = Interlocked.Read(ref _transcriptLoadGeneration);
+        var succeeded = Interlocked.Read(ref _lastSucceededTranscriptLoadGeneration);
+        if (succeeded > generation)
+        {
+            return $"newer load #{succeeded} already succeeded";
+        }
+
+        if (latest > generation)
+        {
+            return $"newer load #{latest} has started and will report for itself";
+        }
+
+        if (IsRemoteTurnInFlight)
+        {
+            return "a turn is streaming into this chat";
+        }
+
+        if (silent)
+        {
+            return "background refresh; the messages on screen stay";
+        }
+
+        return null;
+    }
 }

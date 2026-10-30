@@ -245,6 +245,26 @@ public class LlamaCppHttpProvider : IAIProvider
                 continue;
             }
 
+            // A strict endpoint refuses a field it does not know, and names it. The field is
+            // one of ours and optional, so the request goes again without it.
+            if (statusCode == System.Net.HttpStatusCode.BadRequest)
+            {
+                var refused = RejectedRequestArguments.Named(
+                    errorContent,
+                    _requestParameters.Keys.Where(key => !ReservedRequestParameterKeys.Contains(key) && !RejectedRequestArguments.IsRejected(_baseUrl, key)));
+                if (refused.Count > 0)
+                {
+                    AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.SendRequestWithRetryAsync] {_baseUrl} refused {string.Join(", ", refused)}; sending without, and leaving it out from now on");
+                    foreach (var argument in refused)
+                    {
+                        RejectedRequestArguments.Remember(_baseUrl, argument);
+                    }
+
+                    json = RejectedRequestArguments.Without(json, refused);
+                    continue;
+                }
+            }
+
             // Non-transient (e.g. 400 malformed, 401/403 auth, 404). Retrying would just
             // hang forever, so surface it for the caller to act on. The status code is
             // attached so upstream retry logic can tell this apart from a connection drop.
@@ -422,7 +442,8 @@ public class LlamaCppHttpProvider : IAIProvider
         foreach (var parameter in _requestParameters)
         {
             if (string.IsNullOrWhiteSpace(parameter.Key) ||
-                ReservedRequestParameterKeys.Contains(parameter.Key))
+                ReservedRequestParameterKeys.Contains(parameter.Key) ||
+                RejectedRequestArguments.IsRejected(_baseUrl, parameter.Key))
             {
                 continue;
             }

@@ -39,6 +39,7 @@ public sealed class NativeChatTestApp : Application
         .UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
 }
 
+[Collection(AvaloniaHeadlessCollection.Name)]
 public sealed class NativeChatTests
 {
     [Theory]

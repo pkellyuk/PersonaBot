@@ -12,6 +12,7 @@ namespace Automaton.Desktop.Tests;
 /// bubble was #281 in one and #191 in the next, the merge rejected every match on the number,
 /// and the view was rebuilt three times in ten seconds.
 /// </summary>
+[Collection(AvaloniaHeadlessCollection.Name)]
 public sealed class PagedTranscriptMergeTests
 {
     private static ChatSessionState NewSession() => new()

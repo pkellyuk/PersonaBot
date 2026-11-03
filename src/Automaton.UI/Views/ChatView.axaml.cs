@@ -54,6 +54,8 @@ public partial class ChatView : UserControl
     private Point _chatDirectorBubbleDragStart;
     private double _chatDirectorBubbleStartX;
     private double _chatDirectorBubbleStartY;
+    private double _chatDirectorBubbleOffsetX;
+    private double _chatDirectorBubbleOffsetY;
     private bool _isDraggingChatDirectorBubble;
     private IPointer? _chatDirectorBubblePointer;
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
@@ -122,6 +124,8 @@ public partial class ChatView : UserControl
             OnChatDirectorBubblePointerCaptureLost,
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
+        ChatDirectorBubble.PropertyChanged += OnChatDirectorBubblePropertyChanged;
+        SizeChanged += (_, _) => ApplyChatDirectorBubbleOffset();
 
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnChatDragOver);
@@ -164,12 +168,24 @@ public partial class ChatView : UserControl
         ChatDirectorPanelHorizontalAlignment = HorizontalAlignment.Right;
     }
 
-    // The Director trigger is a compact-only, draggable affordance. The desktop
-    // keeps its fixed drawer trigger, and an open Director panel replaces the
-    // trigger entirely, so there is no drag behaviour in the expanded state.
+    // The Director trigger can be dragged anywhere over the chat, and stays where it was
+    // left in every chat. An open Director panel replaces the trigger entirely, so there
+    // is no drag behaviour in the expanded state.
     private void OnChatDirectorBubblePointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!UseCompactComposer || ViewModel?.IsChatDirectorPanelOpen == true)
+        if (ViewModel?.IsChatDirectorPanelOpen == true)
+        {
+            return;
+        }
+
+        // Only the left button or a finger drags or taps; the right button opens the menu.
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        // The hide button sits inside the bubble and handles its own press.
+        if ((e.Source as Visual)?.GetSelfAndVisualAncestors().Contains(ChatDirectorBubbleHide) == true)
         {
             return;
         }
@@ -183,7 +199,7 @@ public partial class ChatView : UserControl
 
     private void OnChatDirectorBubblePointerMoved(object? sender, PointerEventArgs e)
     {
-        if (!UseCompactComposer || ViewModel?.IsChatDirectorPanelOpen == true ||
+        if (ViewModel?.IsChatDirectorPanelOpen == true ||
             !ReferenceEquals(e.Pointer, _chatDirectorBubblePointer))
         {
             return;
@@ -199,13 +215,69 @@ public partial class ChatView : UserControl
         }
 
         _isDraggingChatDirectorBubble = true;
+        _chatDirectorBubbleOffsetX = _chatDirectorBubbleStartX + deltaX;
+        _chatDirectorBubbleOffsetY = _chatDirectorBubbleStartY + deltaY;
+        ApplyChatDirectorBubbleOffset();
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// Places the bubble at its offset, kept inside the chat. The offset itself is left as it
+    /// was, so a window narrowed for a moment hands the bubble back when it widens again.
+    /// </summary>
+    private void ApplyChatDirectorBubbleOffset()
+    {
+        // A hidden bubble has empty bounds, and clamping against those would lose its place.
+        if (!ChatDirectorBubble.IsVisible || ChatDirectorBubble.Bounds.Width <= 0)
+        {
+            return;
+        }
+
         var minX = -ChatDirectorBubble.Bounds.X;
         var maxX = Math.Max(minX, Bounds.Width - ChatDirectorBubble.Bounds.X - ChatDirectorBubble.Bounds.Width);
         var minY = -ChatDirectorBubble.Bounds.Y;
         var maxY = Math.Max(minY, Bounds.Height - ChatDirectorBubble.Bounds.Y - ChatDirectorBubble.Bounds.Height);
-        _chatDirectorBubbleTranslateTransform.X = Math.Clamp(_chatDirectorBubbleStartX + deltaX, minX, maxX);
-        _chatDirectorBubbleTranslateTransform.Y = Math.Clamp(_chatDirectorBubbleStartY + deltaY, minY, maxY);
-        e.Handled = true;
+        _chatDirectorBubbleTranslateTransform.X = Math.Clamp(_chatDirectorBubbleOffsetX, minX, maxX);
+        _chatDirectorBubbleTranslateTransform.Y = Math.Clamp(_chatDirectorBubbleOffsetY, minY, maxY);
+    }
+
+    private void OnChatDirectorBubblePropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == BoundsProperty)
+        {
+            ApplyChatDirectorBubbleOffset();
+        }
+    }
+
+    private void RestoreChatDirectorBubbleOffset()
+    {
+        if (ViewModel == null)
+        {
+            return;
+        }
+
+        (_chatDirectorBubbleOffsetX, _chatDirectorBubbleOffsetY) = ViewModel.LoadChatDirectorBubbleOffset();
+        ApplyChatDirectorBubbleOffset();
+    }
+
+    private void FinishChatDirectorBubbleDrag()
+    {
+        if (!_isDraggingChatDirectorBubble)
+        {
+            return;
+        }
+
+        _isDraggingChatDirectorBubble = false;
+        ViewModel?.SaveChatDirectorBubbleOffset(_chatDirectorBubbleTranslateTransform.X, _chatDirectorBubbleTranslateTransform.Y);
+    }
+
+    private void OnResetChatDirectorBubbleClick(object? sender, RoutedEventArgs e)
+    {
+        AutomatonDebug.Log("[ChatDirectorBubble] OnResetChatDirectorBubbleClick: back to the default corner");
+        _chatDirectorBubbleOffsetX = 0;
+        _chatDirectorBubbleOffsetY = 0;
+        ApplyChatDirectorBubbleOffset();
+        ViewModel?.SaveChatDirectorBubbleOffset(0, 0);
     }
 
     private void OnChatDirectorBubblePointerReleased(object? sender, PointerReleasedEventArgs e)
@@ -215,26 +287,25 @@ public partial class ChatView : UserControl
             return;
         }
 
-        if (_isDraggingChatDirectorBubble)
-        {
-            e.Handled = true;
-        }
-        else
+        if (!_isDraggingChatDirectorBubble)
         {
             // The Android button may retain the touch capture while it is being
             // dragged. Execute a genuine tap here so opening the panel stays
             // reliable after adding the drag affordance.
             ViewModel?.ToggleChatDirectorVoiceCommand.Execute(null);
-            e.Handled = true;
         }
 
-        _isDraggingChatDirectorBubble = false;
+        e.Handled = true;
+        FinishChatDirectorBubbleDrag();
         _chatDirectorBubblePointer = null;
+
+        // Handling the release keeps it from the button, which would otherwise stay pressed.
+        e.Pointer.Capture(null);
     }
 
     private void OnChatDirectorBubblePointerCaptureLost(object? sender, PointerEventArgs e)
     {
-        _isDraggingChatDirectorBubble = false;
+        FinishChatDirectorBubbleDrag();
         _chatDirectorBubblePointer = null;
     }
 
@@ -256,6 +327,7 @@ public partial class ChatView : UserControl
             newViewModel.PropertyChanged += OnViewModelPropertyChanged;
         }
 
+        RestoreChatDirectorBubbleOffset();
         RestoreScrollPositionForCurrentSession();
     }
 

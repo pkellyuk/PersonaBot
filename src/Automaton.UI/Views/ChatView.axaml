@@ -346,6 +346,11 @@
                                           VerticalAlignment="Center"
                                           FontSize="10"
                                           ToolTip.Tip="Start tool call blocks collapsed"/>
+                                <CheckBox Content="Director Bubble"
+                                          IsChecked="{Binding ShowChatDirectorBubble}"
+                                          VerticalAlignment="Center"
+                                          FontSize="10"
+                                          ToolTip.Tip="Show the Talk to Director bubble over every chat"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal"
                                         Spacing="8"
@@ -1668,8 +1673,14 @@
                 Background="{StaticResource BgSecondaryBrush}"
                 BorderBrush="{StaticResource AccentPrimaryBrush}"
                 BorderThickness="1" CornerRadius="18"
-                IsVisible="{Binding !IsChatDirectorPanelOpen}"
-                ToolTip.Tip="Start the Director for this chat (voice and spoken summaries)">
+                IsVisible="{Binding IsChatDirectorBubbleVisible}"
+                ToolTip.Tip="Start the Director for this chat (voice and spoken summaries). Drag to move it.">
+            <Button.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="Reset position" Click="OnResetChatDirectorBubbleClick"/>
+                    <MenuItem Header="Hide" Command="{Binding HideChatDirectorBubbleCommand}"/>
+                </ContextMenu>
+            </Button.ContextMenu>
             <StackPanel Orientation="Horizontal" Spacing="7">
                 <Border Width="22" Height="22" CornerRadius="11"
                         Background="{StaticResource AccentPrimaryBrush}">
@@ -1684,6 +1695,16 @@
                     <TextBlock Text="This chat · voice + summaries" FontSize="9"
                                Foreground="{StaticResource AccentPrimaryBrush}"/>
                 </StackPanel>
+                <Button x:Name="ChatDirectorBubbleHide"
+                        Content="×"
+                        Command="{Binding HideChatDirectorBubbleCommand}"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="4,0"
+                        FontSize="13"
+                        VerticalAlignment="Center"
+                        Foreground="{StaticResource TextSecondaryBrush}"
+                        ToolTip.Tip="Hide this bubble. Chat Controls has a Director Bubble switch to bring it back."/>
             </StackPanel>
         </Button>
 

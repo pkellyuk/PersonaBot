@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.ObjectModel;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Avalonia.Threading;
@@ -49,8 +50,26 @@ public partial class MainWindowViewModel
     private string? _chatDirectorVoiceSessionKey;
     private readonly HashSet<string> _recordedChatDirectorCompletionIds = new(StringComparer.OrdinalIgnoreCase);
 
+    private const string ChatDirectorBubbleVisibleKey = "chat.directorBubble.visible";
+    private const string ChatDirectorBubbleOffsetXKey = "chat.directorBubble.offsetX";
+    private const string ChatDirectorBubbleOffsetYKey = "chat.directorBubble.offsetY";
+    private bool _loadingChatDirectorBubble;
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsChatDirectorBubbleVisible))]
     private bool _isChatDirectorPanelOpen;
+
+    /// <summary>The user's choice to keep the "Talk to Director" bubble over every chat.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsChatDirectorBubbleVisible))]
+    private bool _showChatDirectorBubble = true;
+
+    /// <summary>
+    /// Whether the bubble is drawn. While the chat's Director is running it stays, hidden or
+    /// not: with the panel closed it is the only way to stop the microphone.
+    /// </summary>
+    public bool IsChatDirectorBubbleVisible =>
+        !IsChatDirectorPanelOpen && (ShowChatDirectorBubble || IsChatDirectorVoiceActive);
 
     [ObservableProperty]
     private string _chatDirectorContextText = "No conversation context yet.";
@@ -125,6 +144,7 @@ public partial class MainWindowViewModel
 
     private void InitializeChatDirector()
     {
+        LoadChatDirectorBubbleVisibility();
         _chatDirectorGoals = _serviceProvider?.GetService<DirectorGoalService>();
         if (_chatDirectorGoals != null)
         {
@@ -132,6 +152,88 @@ public partial class MainWindowViewModel
         }
 
         RefreshChatDirectorContext();
+    }
+
+    private void LoadChatDirectorBubbleVisibility()
+    {
+        AutomatonDebug.Log("[ChatDirectorBubble] LoadChatDirectorBubbleVisibility: Entry");
+        _loadingChatDirectorBubble = true;
+        try
+        {
+            var saved = ConfigDatabase.Instance.GetSettingValue(ChatDirectorBubbleVisibleKey);
+            ShowChatDirectorBubble = !bool.TryParse(saved, out var visible) || visible;
+            AutomatonDebug.Log($"[ChatDirectorBubble] LoadChatDirectorBubbleVisibility: Exit - saved='{saved}', show={ShowChatDirectorBubble}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[ChatDirectorBubble] LoadChatDirectorBubbleVisibility: Exit - could not read it, keeping it shown: {ex.Message}");
+        }
+        finally
+        {
+            _loadingChatDirectorBubble = false;
+        }
+    }
+
+    partial void OnShowChatDirectorBubbleChanged(bool value)
+    {
+        if (_loadingChatDirectorBubble)
+        {
+            return;
+        }
+
+        AutomatonDebug.Log($"[ChatDirectorBubble] OnShowChatDirectorBubbleChanged: show={value}");
+        SaveChatDirectorBubbleSetting(ChatDirectorBubbleVisibleKey, value ? "true" : "false");
+    }
+
+    /// <summary>The bubble's saved offset from its default corner; zero when it has never been moved.</summary>
+    public (double X, double Y) LoadChatDirectorBubbleOffset()
+    {
+        AutomatonDebug.Log("[ChatDirectorBubble] LoadChatDirectorBubbleOffset: Entry");
+        try
+        {
+            var database = ConfigDatabase.Instance;
+            var x = ParseChatDirectorBubbleOffset(database.GetSettingValue(ChatDirectorBubbleOffsetXKey));
+            var y = ParseChatDirectorBubbleOffset(database.GetSettingValue(ChatDirectorBubbleOffsetYKey));
+            AutomatonDebug.Log($"[ChatDirectorBubble] LoadChatDirectorBubbleOffset: Exit - x={x}, y={y}");
+            return (x, y);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[ChatDirectorBubble] LoadChatDirectorBubbleOffset: Exit - could not read it, using the default corner: {ex.Message}");
+            return (0, 0);
+        }
+    }
+
+    public void SaveChatDirectorBubbleOffset(double x, double y)
+    {
+        AutomatonDebug.Log($"[ChatDirectorBubble] SaveChatDirectorBubbleOffset: x={x}, y={y}");
+        SaveChatDirectorBubbleSetting(ChatDirectorBubbleOffsetXKey, x.ToString(CultureInfo.InvariantCulture));
+        SaveChatDirectorBubbleSetting(ChatDirectorBubbleOffsetYKey, y.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static double ParseChatDirectorBubbleOffset(string? saved)
+    {
+        return double.TryParse(saved, NumberStyles.Float, CultureInfo.InvariantCulture, out var offset) && double.IsFinite(offset)
+            ? offset
+            : 0;
+    }
+
+    private static void SaveChatDirectorBubbleSetting(string key, string value)
+    {
+        try
+        {
+            ConfigDatabase.Instance.SetSettingValue(key, value);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"[ChatDirectorBubble] SaveChatDirectorBubbleSetting: {key}: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void HideChatDirectorBubble()
+    {
+        ShowChatDirectorBubble = false;
     }
 
     [RelayCommand]

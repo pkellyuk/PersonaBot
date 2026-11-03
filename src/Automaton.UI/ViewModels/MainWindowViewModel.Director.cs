@@ -55,6 +55,7 @@ public partial class MainWindowViewModel
             OnPropertyChanged(nameof(IsDirectorActive));
             OnPropertyChanged(nameof(IsChatDirectorVoiceActive));
             OnPropertyChanged(nameof(ChatDirectorVoiceLabel));
+            OnPropertyChanged(nameof(IsChatDirectorBubbleVisible));
             OnPropertyChanged(nameof(ChatDirectorVoiceDetail));
             OnPropertyChanged(nameof(CanToggleChatDirectorMute));
             OnPropertyChanged(nameof(IsChatDirectorMicrophoneMuted));
@@ -169,6 +170,7 @@ public partial class MainWindowViewModel
         loop.Start();
         OnPropertyChanged(nameof(IsChatDirectorVoiceActive));
         OnPropertyChanged(nameof(ChatDirectorVoiceLabel));
+        OnPropertyChanged(nameof(IsChatDirectorBubbleVisible));
         OnPropertyChanged(nameof(ChatDirectorVoiceDetail));
 
         AutomatonDebug.Log("[MainWindowViewModel] ToggleDirector - exit, started");
@@ -204,6 +206,7 @@ public partial class MainWindowViewModel
 
         OnPropertyChanged(nameof(IsChatDirectorVoiceActive));
         OnPropertyChanged(nameof(ChatDirectorVoiceLabel));
+        OnPropertyChanged(nameof(IsChatDirectorBubbleVisible));
         OnPropertyChanged(nameof(ChatDirectorVoiceDetail));
     }
 

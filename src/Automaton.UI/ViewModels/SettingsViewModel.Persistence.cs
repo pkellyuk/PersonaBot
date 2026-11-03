@@ -86,17 +86,29 @@ public partial class SettingsViewModel : ViewModelBase
                 _config.Llm.ContextLimitTokens = defaultProvider.MaxContextTokens ?? _config.Llm.ContextLimitTokens;
             }
 
+            // The editor shows only some of a role's fields. Rebuilding each role from those alone
+            // dropped the rest - temperature, mode, permission - on every save, so they are
+            // carried over from what was loaded (by the key it was loaded under, in case of a rename).
+            var savedAgents = new Dictionary<string, AgentConfig>(_config.Agents, StringComparer.OrdinalIgnoreCase);
             _config.Agents.Clear();
             foreach (var item in Roles)
             {
+                savedAgents.TryGetValue(item.LoadedKey ?? item.Key, out var saved);
+                var ownProvider = item.HasOwnModel ? item.ProviderChoice.Trim() : null;
                 _config.Agents[item.Key] = new AgentConfig
                 {
                     Name = string.IsNullOrWhiteSpace(item.Name) ? item.Key : item.Name.Trim(),
                     Description = string.IsNullOrWhiteSpace(item.Description) ? null : item.Description.Trim(),
                     SystemPrompt = string.IsNullOrWhiteSpace(item.SystemPrompt) ? null : item.SystemPrompt.Trim(),
                     InvokeWhen = item.InvocationOption?.Key ?? AgentInvocationMode.Manual,
-                    Disable = !item.IsEnabled
+                    Disable = !item.IsEnabled,
+                    Provider = ownProvider,
+                    Model = ownProvider == null || string.IsNullOrWhiteSpace(item.Model) ? null : item.Model.Trim(),
+                    Mode = saved?.Mode,
+                    Temperature = saved?.Temperature,
+                    Permission = saved?.Permission
                 };
+                AutomatonDebug.Log($"[SETTINGS]->[ROLES]->[SAVING] role '{item.Key}' on {(ownProvider == null ? "the chat's model" : $"{ownProvider}:{item.Model?.Trim() ?? "(its default)"}")}");
             }
             _config.DefaultAgent = "build";
 

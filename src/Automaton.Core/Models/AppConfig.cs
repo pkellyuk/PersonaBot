@@ -226,6 +226,18 @@ public class AgentConfig
     [JsonPropertyName("mode")]
     public string? Mode { get; set; }
 
+    /// <summary>
+    /// The provider this role runs on, or null to run on the chat's own provider and model.
+    /// A critic on a cloud model reviewing a chat that runs locally is the reason for it.
+    /// </summary>
+    [JsonPropertyName("provider")]
+    public string? Provider { get; set; }
+
+    /// <summary>
+    /// The model id on <see cref="Provider"/>, or null for that provider's default. Only read
+    /// when <see cref="Provider"/> is set: on its own it named no endpoint, and before roles
+    /// had a provider it was never read at all.
+    /// </summary>
     [JsonPropertyName("model")]
     public string? Model { get; set; }
 

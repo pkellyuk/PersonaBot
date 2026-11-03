@@ -1344,6 +1344,10 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         var config = LoadCurrentAppConfig();
+        var providerFactory = _serviceProvider?.GetService<Automaton.AI.Interfaces.IProviderFactory>();
+        var resolveRoleModel = config != null && providerFactory != null
+            ? RoleExecutionService.CreateRoleModelResolver(config, providerFactory, _llmConfig.MaxTokens)
+            : null;
         var roleResponses = await RoleExecutionService.RunRolesAsync(
             config,
             _aiProvider,
@@ -1362,7 +1366,8 @@ public partial class MainWindowViewModel : ViewModelBase
                     OnRequestScrollToBottom();
                 }
             }),
-            session.Context.CancellationToken).ConfigureAwait(false);
+            session.Context.CancellationToken,
+            resolveRoleModel: resolveRoleModel).ConfigureAwait(false);
 
         foreach (var roleResponse in roleResponses)
         {

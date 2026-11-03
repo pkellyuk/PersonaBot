@@ -33,6 +33,16 @@ public sealed record RoleExecutionContext(
 /// <summary>One role's reply to the turn that just finished.</summary>
 public sealed record RoleResponse(string RoleKey, string RoleName, string Text);
 
+/// <summary>The provider and model one role runs on, when that is not the chat's own.</summary>
+public sealed record RoleModel(IAIProvider Provider, string ProviderKey, string ModelId, int? MaxTokens, bool ThinkingOff)
+{
+    /// <summary>How the role's model is named in the chat, e.g. "deepseek: deepseek-v4-flash".</summary>
+    public string Label => ConversationModelResolver.FormatProviderLabel(ProviderKey, ModelId);
+}
+
+/// <summary>A role's own model, or why it cannot be used.</summary>
+public sealed record RoleModelChoice(RoleModel? Model, string? UnavailableReason);
+
 /// <summary>
 /// Runs the roles configured in <see cref="AppConfig.Agents"/> against a finished
 /// conversation turn.
@@ -203,6 +213,10 @@ public static class RoleExecutionService
     /// configuration order. Never throws: a role that fails is reported through
     /// <paramref name="onRoleFailed"/> and the remaining roles still run.
     /// </summary>
+    /// <param name="resolveRoleModel">
+    /// Finds the model for a role that names its own provider. Without it such a role runs on
+    /// the chat's model, which is only right for callers that predate per-role models.
+    /// </param>
     public static async Task<List<RoleResponse>> RunRolesAsync(
         AppConfig? config,
         IAIProvider? provider,
@@ -215,9 +229,10 @@ public static class RoleExecutionService
         bool isAutomationTurn,
         Action<string, string>? onRoleFailed,
         CancellationToken cancellationToken,
-        bool thinkingOff = false)
+        bool thinkingOff = false,
+        Func<string, AgentConfig, RoleModelChoice>? resolveRoleModel = null)
     {
-        AutomatonDebug.Log($"[Roles] Enter {nameof(RunRolesAsync)} - providerNull={provider == null}, model={model}, isAutomationTurn={isAutomationTurn}, thinkingOff={thinkingOff}, workingDirectory={workingDirectory}, messageCount={conversationMessages?.Count ?? 0}");
+        AutomatonDebug.Log($"[Roles] Enter {nameof(RunRolesAsync)} - providerNull={provider == null}, model={model}, isAutomationTurn={isAutomationTurn}, thinkingOff={thinkingOff}, workingDirectory={workingDirectory}, messageCount={conversationMessages?.Count ?? 0}, hasRoleModelResolver={resolveRoleModel != null}");
         var responses = new List<RoleResponse>();
 
         if (provider == null)
@@ -271,15 +286,47 @@ public static class RoleExecutionService
 
             try
             {
-                AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: invoking role '{role.Key}' ({roleName}) invokeWhen={role.Value.InvokeWhen}, temperature={role.Value.Temperature ?? 0.2}, maxTokens={roleTokenBudget}");
+                // By default a role runs on the chat's own model. One that names its own provider
+                // runs there instead - or not at all: a critic chosen to be a stronger model than
+                // the one doing the work is no critic if it quietly falls back to that model.
+                var roleProvider = provider;
+                var roleModelId = model!;
+                var roleThinkingOff = thinkingOff;
+                var roleBudget = roleTokenBudget;
+                var speakerName = roleName;
+                if (!string.IsNullOrWhiteSpace(role.Value.Provider))
+                {
+                    if (resolveRoleModel == null)
+                    {
+                        AutomatonDebug.LogWarning($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' names provider '{role.Value.Provider}' but this caller cannot resolve it; running on the chat's model {model}");
+                    }
+                    else
+                    {
+                        var choice = resolveRoleModel(role.Key, role.Value);
+                        if (choice.Model == null)
+                        {
+                            AutomatonDebug.LogWarning($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' skipped - its model is unavailable: {choice.UnavailableReason}");
+                            onRoleFailed?.Invoke(role.Key, $"its own model is unavailable ({choice.UnavailableReason}), so it was skipped rather than run on the chat's model");
+                            continue;
+                        }
+
+                        roleProvider = choice.Model.Provider;
+                        roleModelId = choice.Model.ModelId;
+                        roleThinkingOff = choice.Model.ThinkingOff;
+                        roleBudget = RoleTokenBudget(choice.Model.MaxTokens, choice.Model.ThinkingOff);
+                        speakerName = $"{roleName} ({choice.Model.Label})";
+                    }
+                }
+
+                AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: invoking role '{role.Key}' ({roleName}) on {roleModelId}, invokeWhen={role.Value.InvokeWhen}, temperature={role.Value.Temperature ?? 0.2}, maxTokens={roleBudget}, thinkingOff={roleThinkingOff}");
 
                 var messages = BuildRoleMessages(role.Key, role.Value, context, workingDirectory, projectPath, isAutomationTurn);
-                var response = await provider.GenerateResponseAsync(
+                var response = await roleProvider.GenerateResponseAsync(
                     messages,
                     new Dictionary<string, JsonSchema>(),
-                    model: model!,
+                    model: roleModelId,
                     temperature: role.Value.Temperature ?? 0.2,
-                    maxTokens: roleTokenBudget,
+                    maxTokens: roleBudget,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 var text = response?.Text?.Trim();
@@ -290,9 +337,9 @@ public static class RoleExecutionService
                     var reasoningChars = response?.Reasoning?.Length ?? 0;
                     if (string.Equals(response?.FinishReason, "length", StringComparison.OrdinalIgnoreCase))
                     {
-                        AutomatonDebug.LogWarning($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' hit its {roleTokenBudget}-token budget with no answer ({reasoningChars} reasoning chars, thinkingOff={thinkingOff})");
+                        AutomatonDebug.LogWarning($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' hit its {roleBudget}-token budget with no answer ({reasoningChars} reasoning chars, thinkingOff={roleThinkingOff})");
                         var spentOn = reasoningChars > 0 ? " thinking" : string.Empty;
-                        onRoleFailed?.Invoke(role.Key, $"it used its whole {roleTokenBudget}-token budget{spentOn} and gave no answer");
+                        onRoleFailed?.Invoke(role.Key, $"it used its whole {roleBudget}-token budget{spentOn} and gave no answer");
                         continue;
                     }
 
@@ -306,8 +353,8 @@ public static class RoleExecutionService
                     continue;
                 }
 
-                AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' produced {text.Length} chars");
-                responses.Add(new RoleResponse(role.Key, roleName, text));
+                AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: role '{role.Key}' produced {text.Length} chars on {roleModelId}");
+                responses.Add(new RoleResponse(role.Key, speakerName, text));
             }
             catch (OperationCanceledException)
             {
@@ -323,6 +370,88 @@ public static class RoleExecutionService
 
         AutomatonDebug.Log($"[Roles] Exit {nameof(RunRolesAsync)} - responses={responses.Count}");
         return responses;
+    }
+
+    /// <summary>
+    /// Builds the lookup that gives each role naming its own provider a model to run on. A
+    /// provider that is missing or disabled here is reported, never swapped for another: the
+    /// app-wide resolver falls back to the default provider, which for a role would mean the
+    /// critic silently becomes the model it was meant to check. Each role's provider is built
+    /// once and reused for every round of the turn.
+    /// </summary>
+    public static Func<string, AgentConfig, RoleModelChoice> CreateRoleModelResolver(
+        AppConfig config,
+        IProviderFactory providerFactory,
+        int? fallbackMaxTokens)
+    {
+        if (config == null)
+        {
+            throw new ArgumentNullException(nameof(config));
+        }
+
+        if (providerFactory == null)
+        {
+            throw new ArgumentNullException(nameof(providerFactory));
+        }
+
+        var resolved = new Dictionary<string, RoleModelChoice>(StringComparer.OrdinalIgnoreCase);
+        return (roleKey, role) =>
+        {
+            if (resolved.TryGetValue(roleKey, out var cached))
+            {
+                return cached;
+            }
+
+            var choice = ResolveRoleModel(config, providerFactory, fallbackMaxTokens, roleKey, role);
+            resolved[roleKey] = choice;
+            return choice;
+        };
+    }
+
+    private static RoleModelChoice ResolveRoleModel(
+        AppConfig config,
+        IProviderFactory providerFactory,
+        int? fallbackMaxTokens,
+        string roleKey,
+        AgentConfig role)
+    {
+        AutomatonDebug.Log($"[Roles] Enter {nameof(ResolveRoleModel)} - role={roleKey}, provider='{role?.Provider}', model='{role?.Model}'");
+
+        var requested = role?.Provider?.Trim();
+        if (string.IsNullOrEmpty(requested))
+        {
+            AutomatonDebug.LogWarning($"[Roles] Exit {nameof(ResolveRoleModel)} - role={roleKey} names no provider");
+            return new RoleModelChoice(null, "the role names no provider");
+        }
+
+        var resolution = ConversationModelResolver.Resolve(config, requested, role!.Model);
+        if (resolution.Substituted || !string.Equals(resolution.ProviderKey, requested, StringComparison.OrdinalIgnoreCase))
+        {
+            var reason = resolution.SubstitutionReason ?? $"provider '{requested}' is not available on this device";
+            AutomatonDebug.LogWarning($"[Roles] Exit {nameof(ResolveRoleModel)} - role={roleKey}: {reason}");
+            return new RoleModelChoice(null, reason);
+        }
+
+        try
+        {
+            // As for the chat's own role calls: a critique wants its budget spent on the answer,
+            // so thinking goes off where the model and endpoint allow it.
+            var thinkingOff = ReplySuggestions.CanTurnThinkingOff(resolution.ProviderConfig, chatReasoningEffort: null);
+            var providerConfig = thinkingOff
+                ? ReasoningEffortSettings.ApplyTo(resolution.ProviderConfig, ReasoningEffortSettings.None)
+                : resolution.ProviderConfig;
+            var roleProvider = providerFactory.CreateProvider(resolution.ProviderKey, providerConfig);
+            var maxTokens = resolution.ProviderConfig.MaxOutputTokens ?? fallbackMaxTokens;
+            var roleModel = new RoleModel(roleProvider, resolution.ProviderKey, resolution.ModelId, maxTokens, thinkingOff);
+
+            AutomatonDebug.Log($"[Roles] Exit {nameof(ResolveRoleModel)} - role={roleKey} on {roleModel.Label}, maxTokens={maxTokens}, thinkingOff={thinkingOff}");
+            return new RoleModelChoice(roleModel, null);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[Roles] Exit {nameof(ResolveRoleModel)} - role={roleKey}: could not create provider '{resolution.ProviderKey}': {ex.GetType().Name}: {ex.Message}");
+            return new RoleModelChoice(null, $"provider '{resolution.ProviderKey}' could not be started: {ex.Message}");
+        }
     }
 
     /// <summary>Gathers the latest assistant reply and the git state the roles review.</summary>

@@ -1022,6 +1022,26 @@
                         </StackPanel>
 
                         <StackPanel Spacing="4">
+                            <TextBlock Text="Runs On"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <ComboBox ItemsSource="{Binding RoleProviderChoices}"
+                                      SelectedItem="{Binding SelectedRole.ProviderChoice}"
+                                      Background="{StaticResource BgPrimaryBrush}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      BorderBrush="{StaticResource BgBorderBrush}"/>
+                            <TextBox Text="{Binding SelectedRole.Model, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     IsVisible="{Binding SelectedRole.HasOwnModel}"
+                                     Watermark="{Binding SelectedRoleModelWatermark}"
+                                     Background="{StaticResource BgPrimaryBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     BorderBrush="{StaticResource BgBorderBrush}"/>
+                            <TextBlock Text="A role on its own provider can be stronger than the chat it reviews: a cloud critic over a local chat. If that provider is unavailable the role is skipped and the chat says so; it never falls back to the chat's model."
+                                       TextWrapping="Wrap"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
                             <TextBlock Text="Description"
                                        Foreground="{StaticResource TextTertiaryBrush}"/>
                             <TextBox Text="{Binding SelectedRole.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

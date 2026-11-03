@@ -658,6 +658,9 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // Critic there had no changes to read.
         var roleDirectory = ResolveRoleDirectory(toolContext);
 
+        // A role may name its own provider - a cloud critic over a chat that runs locally.
+        var resolveRoleModel = RoleExecutionService.CreateRoleModelResolver(currentConfig, _providerFactory, _llmConfig?.MaxTokens);
+
         // Round after round until every role passes: a "keep going" role can then carry the chat
         // through a plan instead of stopping at the first "Next: ..." (RoleExecutionService.RunRoundsAsync).
         var rounds = await RoleExecutionService.RunRoundsAsync(
@@ -677,7 +680,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
                     ErrorMessage = $"Role '{roleKey}' failed: {error}"
                 }),
                 cancellationToken,
-                thinkingOff),
+                thinkingOff,
+                resolveRoleModel),
             (roleResponses, round) => ActOnRoleFeedbackAsync(roleResponses, round, toolContext, turnHooks, onStreamEvent, cancellationToken),
             reason => onStreamEvent?.Invoke(new RemoteConversationStreamEvent
             {

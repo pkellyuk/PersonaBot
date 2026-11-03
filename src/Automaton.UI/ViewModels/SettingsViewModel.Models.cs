@@ -168,6 +168,20 @@ public partial class RoleItem : ObservableObject
     [ObservableProperty]
     private bool _isEnabled = true;
 
+    /// <summary>A provider key, or <see cref="SettingsViewModel.RoleSameAsChatChoice"/>.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOwnModel))]
+    private string _providerChoice = SettingsViewModel.RoleSameAsChatChoice;
+
+    /// <summary>The model id on the role's own provider; blank for that provider's default.</summary>
+    [ObservableProperty]
+    private string _model = string.Empty;
+
+    /// <summary>The key this role was saved under, so a rename can still find what was saved with it.</summary>
+    public string? LoadedKey { get; init; }
+
+    public bool HasOwnModel => !string.Equals(ProviderChoice, SettingsViewModel.RoleSameAsChatChoice, StringComparison.Ordinal);
+
     public Action<RoleItem>? OnPropertyChange { get; set; }
 
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)

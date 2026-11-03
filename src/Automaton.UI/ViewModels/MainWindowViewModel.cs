@@ -1367,7 +1367,8 @@ public partial class MainWindowViewModel : ViewModelBase
                 }
             }),
             session.Context.CancellationToken,
-            resolveRoleModel: resolveRoleModel).ConfigureAwait(false);
+            resolveRoleModel: resolveRoleModel,
+            workContext: RoleExecutionService.LoadWorkContext(session.Context.ProjectId, session.Context.SessionId)).ConfigureAwait(false);
 
         foreach (var roleResponse in roleResponses)
         {

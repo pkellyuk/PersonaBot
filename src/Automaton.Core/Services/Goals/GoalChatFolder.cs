@@ -22,32 +22,9 @@ public static class GoalChatFolder
             throw new ArgumentNullException(nameof(service));
         }
 
-        // A chat bound to a goal works in that goal's project, whatever folder the chat itself
-        // sits in: the Exile chat (29 Sep 2026) lives in the home-folder project but its goal is
-        // in "exile-game", and looking in the chat's own project found no goal at all.
-        var boundProjectId = string.IsNullOrWhiteSpace(sessionId) ? null : service.GetBoundProjectId(sessionId!);
-        if (!string.IsNullOrWhiteSpace(boundProjectId))
-        {
-            projectId = boundProjectId;
-        }
-
-        if (string.IsNullOrWhiteSpace(projectId))
-        {
-            AutomatonDebug.Log($"GoalChatFolder.Resolve: chat {sessionId ?? "(none)"} has no project and no goal - no goal folder");
-            return null;
-        }
-
-        var caller = GoalCaller.ForSystem(projectId);
-        var active = service.ListGoals(caller, GoalStatus.Active)
-            .Concat(service.ListGoals(caller, GoalStatus.Blocked))
-            .ToList();
-        var boundId = string.IsNullOrWhiteSpace(sessionId) ? null : service.GetBinding(sessionId!);
-
-        var goal = active.FirstOrDefault(header => string.Equals(header.Goal.Id, boundId, StringComparison.OrdinalIgnoreCase))?.Goal
-            ?? (active.Count == 1 ? active[0].Goal : null);
+        var goal = ResolveGoal(service, projectId, sessionId)?.Goal;
         if (goal == null)
         {
-            AutomatonDebug.Log($"GoalChatFolder.Resolve: chat {sessionId ?? "(none)"} in project {projectId} - no single goal to take a folder from ({active.Count} active, bound={boundId ?? "none"})");
             return null;
         }
 
@@ -60,5 +37,49 @@ public static class GoalChatFolder
 
         AutomatonDebug.Log($"GoalChatFolder.Resolve: chat {sessionId ?? "(none)"} -> goal {goal.Id} folder {folder}");
         return folder;
+    }
+
+    /// <summary>
+    /// The goal a chat is on: the one it is bound to, or the project's only active goal. A bound
+    /// chat's goal decides its project, so a projectless chat still finds the goal it works on.
+    /// </summary>
+    public static GoalHeader? ResolveGoal(GoalTrackingService service, string? projectId, string? sessionId)
+    {
+        if (service == null)
+        {
+            throw new ArgumentNullException(nameof(service));
+        }
+
+        // A chat bound to a goal works in that goal's project, whatever folder the chat itself
+        // sits in: the Exile chat (29 Sep 2026) lives in the home-folder project but its goal is
+        // in "exile-game", and looking in the chat's own project found no goal at all.
+        var boundProjectId = string.IsNullOrWhiteSpace(sessionId) ? null : service.GetBoundProjectId(sessionId!);
+        if (!string.IsNullOrWhiteSpace(boundProjectId))
+        {
+            projectId = boundProjectId;
+        }
+
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            AutomatonDebug.Log($"GoalChatFolder.ResolveGoal: chat {sessionId ?? "(none)"} has no project and no goal binding - no goal");
+            return null;
+        }
+
+        var caller = GoalCaller.ForSystem(projectId);
+        var active = service.ListGoals(caller, GoalStatus.Active)
+            .Concat(service.ListGoals(caller, GoalStatus.Blocked))
+            .ToList();
+        var boundId = string.IsNullOrWhiteSpace(sessionId) ? null : service.GetBinding(sessionId!);
+
+        var header = active.FirstOrDefault(candidate => string.Equals(candidate.Goal.Id, boundId, StringComparison.OrdinalIgnoreCase))
+            ?? (active.Count == 1 ? active[0] : null);
+        if (header == null)
+        {
+            AutomatonDebug.Log($"GoalChatFolder.ResolveGoal: chat {sessionId ?? "(none)"} in project {projectId} - no single goal ({active.Count} active, bound={boundId ?? "none"})");
+            return null;
+        }
+
+        AutomatonDebug.Log($"GoalChatFolder.ResolveGoal: chat {sessionId ?? "(none)"} -> goal {header.Goal.Id}");
+        return header;
     }
 }

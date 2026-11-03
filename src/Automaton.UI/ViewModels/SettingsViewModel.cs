@@ -380,7 +380,8 @@ public partial class SettingsViewModel : ViewModelBase
     {
         new RoleInvocationOption(AgentInvocationMode.Manual, "Manual only"),
         new RoleInvocationOption(AgentInvocationMode.AfterEachTurn, "After each turn"),
-        new RoleInvocationOption(AgentInvocationMode.WhenPendingChangesExist, "When pending changes exist")
+        new RoleInvocationOption(AgentInvocationMode.WhenPendingChangesExist, "When pending changes exist"),
+        new RoleInvocationOption(AgentInvocationMode.WhenGoalWorkIsMarkedDone, "When a goal task is marked done")
     };
 
     public IReadOnlyList<ConnectionMode> AvailableConnectionModes { get; } = new[]

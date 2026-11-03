@@ -271,4 +271,10 @@ public static class AgentInvocationMode
     public const string Manual = "manual";
     public const string AfterEachTurn = "after_each_turn";
     public const string WhenPendingChangesExist = "when_pending_changes_exist";
+
+    /// <summary>
+    /// After a turn that marked a goal task done or completed the goal: a review at the points
+    /// where a claim of progress is made, rather than on every turn.
+    /// </summary>
+    public const string WhenGoalWorkIsMarkedDone = "when_goal_work_marked_done";
 }

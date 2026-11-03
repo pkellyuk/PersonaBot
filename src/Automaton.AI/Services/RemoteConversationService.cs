@@ -681,7 +681,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 }),
                 cancellationToken,
                 thinkingOff,
-                resolveRoleModel),
+                resolveRoleModel,
+                RoleExecutionService.LoadWorkContext(toolContext.ProjectId, toolContext.SessionId)),
             (roleResponses, round) => ActOnRoleFeedbackAsync(roleResponses, round, toolContext, turnHooks, onStreamEvent, cancellationToken),
             reason => onStreamEvent?.Invoke(new RemoteConversationStreamEvent
             {

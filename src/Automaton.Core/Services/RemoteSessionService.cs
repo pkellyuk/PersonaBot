@@ -1237,6 +1237,30 @@ public sealed class RemoteSessionService
         return ExecuteConversationSendStreamingAsync(input, onTextDelta, null, null, null, null, cancellationToken);
     }
 
+    private Task<RemoteConversationTranscript> RunRolesNowForInputAsync(
+        SessionInputBody input,
+        string resolvedStateId,
+        string fallbackWorkingDirectory,
+        Action<string>? onTextDelta,
+        Action<RemoteConversationStreamEvent> onStreamEvent,
+        Func<PermissionRequest, Task>? askPermission,
+        Func<QuestionRequest, Task<QuestionResponse>>? askQuestion,
+        CancellationToken cancellationToken)
+    {
+        var roles = input.RunRoles ?? new List<string>();
+        AutomatonDebug.Log($"[RemoteSessionService] RunRolesNowForInputAsync: stateId={resolvedStateId}, roles={(roles.Count == 0 ? "all" : string.Join(",", roles))}");
+        return _remoteConversationService!.RunRolesNowAsync(
+            resolvedStateId,
+            input.DisplayName ?? input.StateId ?? "Conversation",
+            fallbackWorkingDirectory,
+            roles,
+            onTextDelta: onTextDelta,
+            onStreamEvent: onStreamEvent,
+            askPermission: askPermission,
+            askQuestion: askQuestion,
+            cancellationToken: cancellationToken);
+    }
+
     private async Task<RemoteCommandResult> ExecuteConversationSendStreamingAsync(
         SessionInputBody input,
         Action<string>? onTextDelta,
@@ -1261,8 +1285,9 @@ public sealed class RemoteSessionService
             return new RemoteCommandResult { Success = false, Output = "Conversation state id is required." };
         }
 
-        // Attachments alone are a valid turn: a pasted screenshot with no typed text.
-        if (string.IsNullOrWhiteSpace(input.UserMessage) && (input.Attachments == null || input.Attachments.Count == 0))
+        // Attachments alone are a valid turn: a pasted screenshot with no typed text. A request to
+        // run roles has no message at all.
+        if (input.RunRoles == null && string.IsNullOrWhiteSpace(input.UserMessage) && (input.Attachments == null || input.Attachments.Count == 0))
         {
             return new RemoteCommandResult { Success = false, Output = "Conversation message is required." };
         }
@@ -1296,22 +1321,29 @@ public sealed class RemoteSessionService
             var fallbackWorkingDirectory = ResolveConversationWorkingDirectory(
                 resolvedStateId,
                 input.FallbackWorkingDirectory ?? string.Empty);
-            var transcript = await _remoteConversationService.SendMessageWithStreamingAsync(
-                resolvedStateId,
-                input.DisplayName ?? input.StateId ?? "Conversation",
-                fallbackWorkingDirectory,
-                input.UserMessage ?? string.Empty,
-                onTextDelta: onTextDelta,
-                onStreamEvent: streamEvent =>
-                {
-                    SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(resolvedStateId, streamEvent));
-                    onStreamEvent?.Invoke(streamEvent);
-                },
-                askPermission: askPermission,
-                askQuestion: askQuestion,
-                rawStreamRecorder: rawStreamRecorder,
-                attachments: input.Attachments,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            Action<RemoteConversationStreamEvent> forwardStreamEvent = streamEvent =>
+            {
+                SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(resolvedStateId, streamEvent));
+                onStreamEvent?.Invoke(streamEvent);
+            };
+
+            // "Run roles now": the same streaming request, carrying the roles to run instead of a
+            // user message, so the chat shows it busy, streams the feedback and can be stopped
+            // exactly as for a turn.
+            var transcript = input.RunRoles != null
+                ? await RunRolesNowForInputAsync(input, resolvedStateId, fallbackWorkingDirectory, onTextDelta, forwardStreamEvent, askPermission, askQuestion, cancellationToken).ConfigureAwait(false)
+                : await _remoteConversationService.SendMessageWithStreamingAsync(
+                    resolvedStateId,
+                    input.DisplayName ?? input.StateId ?? "Conversation",
+                    fallbackWorkingDirectory,
+                    input.UserMessage ?? string.Empty,
+                    onTextDelta: onTextDelta,
+                    onStreamEvent: forwardStreamEvent,
+                    askPermission: askPermission,
+                    askQuestion: askQuestion,
+                    rawStreamRecorder: rawStreamRecorder,
+                    attachments: input.Attachments,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
 
             return new RemoteCommandResult
             {

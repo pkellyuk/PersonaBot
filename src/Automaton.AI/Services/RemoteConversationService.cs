@@ -98,7 +98,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<RemoteConversationTranscript> SendMessageWithStreamingAsync(
+    public Task<RemoteConversationTranscript> SendMessageWithStreamingAsync(
         string stateId,
         string displayName,
         string fallbackWorkingDirectory,
@@ -112,15 +112,62 @@ public sealed class RemoteConversationService : IRemoteConversationService
         IReadOnlyList<ChatAttachment>? attachments = null,
         CancellationToken cancellationToken = default)
     {
-        AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Entry - stateId={stateId}, messageLength={userMessage?.Length ?? 0}, attachments={attachments?.Count ?? 0}, streaming={onTextDelta != null}");
+        return RunConversationAsync(stateId, displayName, fallbackWorkingDirectory, userMessage, onTextDelta, onStreamEvent,
+            askPermission, askQuestion, calendarTaskId, rawStreamRecorder, attachments, rolesNow: null, cancellationToken);
+    }
+
+    /// <summary>
+    /// "Run roles now": the named roles (every enabled one when the list is empty) review the
+    /// conversation as it stands - its last turn, its goal, its git state - and the assistant
+    /// acts on what they say, round after round as after a turn. No user message is added and
+    /// the model is not asked anything first. The roles run whatever their invocation setting
+    /// and whether or not the chat has "Use Roles" on: asking is the whole point.
+    /// </summary>
+    public Task<RemoteConversationTranscript> RunRolesNowAsync(
+        string stateId,
+        string displayName,
+        string fallbackWorkingDirectory,
+        IReadOnlyList<string> roleKeys,
+        Action<string>? onTextDelta = null,
+        Action<RemoteConversationStreamEvent>? onStreamEvent = null,
+        Func<PermissionRequest, Task>? askPermission = null,
+        Func<QuestionRequest, Task<QuestionResponse>>? askQuestion = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (roleKeys == null)
+        {
+            throw new ArgumentNullException(nameof(roleKeys));
+        }
+
+        return RunConversationAsync(stateId, displayName, fallbackWorkingDirectory, string.Empty, onTextDelta, onStreamEvent,
+            askPermission, askQuestion, calendarTaskId: null, rawStreamRecorder: null, attachments: null, rolesNow: roleKeys, cancellationToken);
+    }
+
+    private async Task<RemoteConversationTranscript> RunConversationAsync(
+        string stateId,
+        string displayName,
+        string fallbackWorkingDirectory,
+        string userMessage,
+        Action<string>? onTextDelta,
+        Action<RemoteConversationStreamEvent>? onStreamEvent,
+        Func<PermissionRequest, Task>? askPermission,
+        Func<QuestionRequest, Task<QuestionResponse>>? askQuestion,
+        string? calendarTaskId,
+        RawStreamRecorder? rawStreamRecorder,
+        IReadOnlyList<ChatAttachment>? attachments,
+        IReadOnlyList<string>? rolesNow,
+        CancellationToken cancellationToken)
+    {
+        AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Entry - stateId={stateId}, messageLength={userMessage?.Length ?? 0}, attachments={attachments?.Count ?? 0}, streaming={onTextDelta != null}, rolesNow={(rolesNow == null ? "no" : rolesNow.Count == 0 ? "all" : string.Join(",", rolesNow))}");
         if (string.IsNullOrWhiteSpace(stateId))
         {
             throw new InvalidOperationException("Conversation state id is required.");
         }
 
         // An attachment on its own is a legitimate turn - "look at this" with a pasted
-        // screenshot and no typed text is the common case for image input.
-        if (string.IsNullOrWhiteSpace(userMessage) && (attachments == null || attachments.Count == 0))
+        // screenshot and no typed text is the common case for image input. A roles-only run
+        // has no message by design.
+        if (rolesNow == null && string.IsNullOrWhiteSpace(userMessage) && (attachments == null || attachments.Count == 0))
         {
             throw new InvalidOperationException("Message is empty.");
         }
@@ -151,18 +198,28 @@ public sealed class RemoteConversationService : IRemoteConversationService
         // Staged attachments are written to disk here rather than on the sending device:
         // the path handed to the model has to exist on the machine whose file tools will
         // open it, and for a remote chat that is this one.
-        var messageText = AttachmentMaterializer.Materialize(
-            attachments,
-            (userMessage ?? string.Empty).Trim(),
-            state.Directory ?? fallbackWorkingDirectory ?? string.Empty);
-
-        state.Messages.Add(new Message
+        if (rolesNow == null)
         {
-            Id = Guid.NewGuid().ToString(),
-            Role = "user",
-            Content = messageText,
-            Attachments = attachments?.ToList() ?? []
-        });
+            var messageText = AttachmentMaterializer.Materialize(
+                attachments,
+                (userMessage ?? string.Empty).Trim(),
+                state.Directory ?? fallbackWorkingDirectory ?? string.Empty);
+
+            state.Messages.Add(new Message
+            {
+                Id = Guid.NewGuid().ToString(),
+                Role = "user",
+                Content = messageText,
+                Attachments = attachments?.ToList() ?? []
+            });
+        }
+        else
+        {
+            // The roles review the last turn, so it is the one they are told the user asked for.
+            userMessage = state.Messages.LastOrDefault(message =>
+                string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))?.Content ?? string.Empty;
+            AutomatonDebug.Log($"RemoteConversationService.RunRolesNowAsync: reviewing the turn that answered a {userMessage.Length}-char user message; {state.Messages.Count} message(s) in the chat");
+        }
 
         // Capture the registered callbacks at this point in time.
         // They may be null (no UI registered) or set to interactive handlers.
@@ -462,10 +519,14 @@ public sealed class RemoteConversationService : IRemoteConversationService
             // Compress conversation if needed before processing
             await CompressConversationIfNeededAsync(toolContext, modelSelection, onStreamEvent, cancellationToken).ConfigureAwait(false);
 
-            await _conversationTurnProcessor.ProcessAsync(
-                toolContext,
-                turnHooks,
-                cancellationToken).ConfigureAwait(false);
+            // A roles-only run asks the model nothing first: the roles speak, then it answers them.
+            if (rolesNow == null)
+            {
+                await _conversationTurnProcessor.ProcessAsync(
+                    toolContext,
+                    turnHooks,
+                    cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
@@ -526,7 +587,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 turnHooks,
                 userMessage,
                 onStreamEvent,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                rolesNow).ConfigureAwait(false);
         }
         else
         {
@@ -616,9 +678,10 @@ public sealed class RemoteConversationService : IRemoteConversationService
         ConversationTurnProcessorHooks turnHooks,
         string userMessage,
         Action<RemoteConversationStreamEvent>? onStreamEvent,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? rolesNow = null)
     {
-        AutomatonDebug.Log($"[Roles] Enter {nameof(RunConfiguredRolesAsync)} - stateNull={state == null}, toolContextNull={toolContext == null}, useRoles={state?.UseRolesEnabled}");
+        AutomatonDebug.Log($"[Roles] Enter {nameof(RunConfiguredRolesAsync)} - stateNull={state == null}, toolContextNull={toolContext == null}, useRoles={state?.UseRolesEnabled}, rolesNow={(rolesNow == null ? "no" : rolesNow.Count == 0 ? "all" : string.Join(",", rolesNow))}");
 
         if (state == null || toolContext == null || modelSelection == null || turnHooks == null)
         {
@@ -626,7 +689,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
             return;
         }
 
-        if (!state.UseRolesEnabled)
+        // Asked for by name, roles run even in a chat that does not run them after its turns.
+        if (!state.UseRolesEnabled && rolesNow == null)
         {
             AutomatonDebug.Log($"[Roles] Exit {nameof(RunConfiguredRolesAsync)} - roles are disabled for this conversation");
             return;
@@ -682,7 +746,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 cancellationToken,
                 thinkingOff,
                 resolveRoleModel,
-                RoleExecutionService.LoadWorkContext(toolContext.ProjectId, toolContext.SessionId)),
+                RoleExecutionService.LoadWorkContext(toolContext.ProjectId, toolContext.SessionId),
+                rolesNow),
             (roleResponses, round) => ActOnRoleFeedbackAsync(roleResponses, round, toolContext, turnHooks, onStreamEvent, cancellationToken),
             reason => onStreamEvent?.Invoke(new RemoteConversationStreamEvent
             {

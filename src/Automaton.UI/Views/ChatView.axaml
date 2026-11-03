@@ -365,6 +365,41 @@
                                         HorizontalAlignment="Stretch"
                                         FontSize="10"
                                         ToolTip.Tip="Toggle tool permissions between ask and full"/>
+                                <Button x:Name="RunRolesButton"
+                                        Content="Run roles"
+                                        IsEnabled="{Binding CanSend}"
+                                        Background="{StaticResource BgTertiaryBrush}"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                                        BorderThickness="1"
+                                        Padding="8,2"
+                                        HorizontalAlignment="Stretch"
+                                        FontSize="10"
+                                        ToolTip.Tip="Run a role, such as the Code Critic, on this chat now - including roles set to Manual only">
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedLeft" Opening="OnRunRolesFlyoutOpening">
+                                            <StackPanel x:Name="RunRolesFlyoutPanel" Spacing="4" MinWidth="180">
+                                                <TextBlock Text="No roles are set up. Add one in Settings, Roles."
+                                                           IsVisible="{Binding !HasRunnableRoles}"
+                                                           TextWrapping="Wrap" MaxWidth="240" FontSize="11"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                <Button Content="All roles"
+                                                        IsVisible="{Binding HasRunnableRoles}"
+                                                        Command="{Binding RunRolesNowCommand}"
+                                                        HorizontalAlignment="Stretch" FontSize="11"/>
+                                                <ItemsControl ItemsSource="{Binding RunnableRoles}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:RoleRunOption">
+                                                            <Button Content="{Binding Name}"
+                                                                    Command="{Binding Run}"
+                                                                    HorizontalAlignment="Stretch" FontSize="11" Margin="0,2,0,0"/>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
                                 <Button Content="Compact"
                                         Command="{Binding CompactConversationCommand}"
                                         Background="{StaticResource BgTertiaryBrush}"

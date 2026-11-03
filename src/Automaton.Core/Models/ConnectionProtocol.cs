@@ -134,6 +134,15 @@ public sealed class SessionInputBody
     /// </summary>
     [JsonPropertyName("maxMessages")]
     public int? MaxMessages { get; set; }
+
+    /// <summary>
+    /// For <c>KindConversationSendStreaming</c>: run these roles against the conversation as it
+    /// stands, instead of a turn ("Run roles now" in Chat Controls). No user message is added;
+    /// the roles run whatever their invocation setting, and their feedback is acted on as after
+    /// any turn. An empty list means every enabled role. Older hosts ignore it and reject the
+    /// empty message, which the sender reports.
+    /// </summary>
+    public List<string>? RunRoles { get; set; }
 }
 
 /// <summary>The answer to <see cref="SessionInputBody.KindConversationSuggestReply"/>.</summary>

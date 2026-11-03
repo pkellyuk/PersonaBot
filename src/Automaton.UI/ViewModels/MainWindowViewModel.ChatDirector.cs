@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using Avalonia.Threading;
 using Automaton.AI.Director;
+using Automaton.AI.Services;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.UI.Models;
@@ -228,6 +229,48 @@ public partial class MainWindowViewModel
         {
             AutomatonDebug.LogWarning($"[ChatDirectorBubble] SaveChatDirectorBubbleSetting: {key}: {ex.Message}");
         }
+    }
+
+    /// <summary>The roles "Run roles now" can run in this chat: every enabled role with a prompt.</summary>
+    public ObservableCollection<RoleRunOption> RunnableRoles { get; } = new();
+
+    public bool HasRunnableRoles => RunnableRoles.Count > 0;
+
+    /// <summary>Re-read when the menu opens, so a role added in Settings shows without a restart.</summary>
+    public void RefreshRunnableRoles()
+    {
+        AutomatonDebug.Log("[Roles] RefreshRunnableRoles: Entry");
+        RunnableRoles.Clear();
+        var config = LoadCurrentAppConfig();
+        if (config != null)
+        {
+            foreach (var role in RoleExecutionService.GetRolesToRunNow(config, Array.Empty<string>()))
+            {
+                var key = role.Key;
+                var name = string.IsNullOrWhiteSpace(role.Value.Name) ? key : role.Value.Name!.Trim();
+                var label = string.IsNullOrWhiteSpace(role.Value.Provider) ? name : $"{name} ({role.Value.Provider.Trim()})";
+                RunnableRoles.Add(new RoleRunOption(key, label, new RelayCommand(() => RunRolesNow(key))));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasRunnableRoles));
+        AutomatonDebug.Log($"[Roles] RefreshRunnableRoles: Exit - {RunnableRoles.Count} role(s): {string.Join(", ", RunnableRoles.Select(option => option.Key))}");
+    }
+
+    /// <summary>"Run roles now": the named role, or every enabled role when none is named.</summary>
+    [RelayCommand]
+    private void RunRolesNow(string? roleKey)
+    {
+        var session = _currentChatSession;
+        AutomatonDebug.Log($"[Roles] RunRolesNow: Entry - role={roleKey ?? "(all)"}, session={session?.Key ?? "(none)"}");
+        if (session == null || session.IsReadOnly)
+        {
+            AutomatonDebug.LogWarning("[Roles] RunRolesNow: Exit - no chat that takes input is open");
+            return;
+        }
+
+        var roles = string.IsNullOrWhiteSpace(roleKey) ? Array.Empty<string>() : new[] { roleKey.Trim() };
+        SendProtocolConversationMessageAsync(session, runRolesNow: roles).FireAndForget("RunRolesNow");
     }
 
     [RelayCommand]

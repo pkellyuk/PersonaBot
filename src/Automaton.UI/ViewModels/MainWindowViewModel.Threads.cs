@@ -945,9 +945,13 @@ public partial class MainWindowViewModel
             public bool ProviderRetryShown;
         }
 
-        private async Task SendProtocolConversationMessageAsync(ChatSessionState session, string? queuedUserMessage = null)
+        /// <param name="runRolesNow">
+        /// Set for "Run roles now": no message is sent; the host runs these roles (all, when
+        /// empty) against the chat as it stands and the assistant answers them.
+        /// </param>
+        private async Task SendProtocolConversationMessageAsync(ChatSessionState session, string? queuedUserMessage = null, IReadOnlyList<string>? runRolesNow = null)
         {
-            AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Entry, session={session?.Key ?? "<null>"}, queued={queuedUserMessage != null}");
+            AutomatonDebug.Log($"[SendProtocolConversationMessageAsync] Entry, session={session?.Key ?? "<null>"}, queued={queuedUserMessage != null}, runRolesNow={(runRolesNow == null ? "no" : runRolesNow.Count == 0 ? "all" : string.Join(",", runRolesNow))}");
 
             if (session == null || _serviceProvider == null)
             {
@@ -958,7 +962,26 @@ public partial class MainWindowViewModel
             // A suggestion still generating would hold the model's slot ahead of this turn.
             CancelReplySuggestion(session, "a message is being sent");
 
-            if (!TryAcceptOutgoingUserMessage(session, queuedUserMessage, out var userMessage, out var attachments))
+            string userMessage;
+            List<ChatAttachmentViewModel> attachments;
+            if (runRolesNow != null)
+            {
+                if (session.IsProcessing)
+                {
+                    AutomatonDebug.LogWarning($"[SendProtocolConversationMessageAsync] Exit early: roles not run, the chat is busy (session={session.Key})");
+                    session.Messages.Add(ChatMessage.SystemMessage("The roles were not run: this chat is still working. Run them when it has finished."));
+                    ScrollIfActive(session);
+                    return;
+                }
+
+                userMessage = string.Empty;
+                attachments = [];
+                session.Messages.Add(ChatMessage.SystemMessage(runRolesNow.Count == 0
+                    ? "Running every enabled role on this chat..."
+                    : $"Running {string.Join(", ", runRolesNow)} on this chat..."));
+                ScrollIfActive(session);
+            }
+            else if (!TryAcceptOutgoingUserMessage(session, queuedUserMessage, out userMessage, out attachments))
             {
                 AutomatonDebug.Log("[SendProtocolConversationMessageAsync] Exit early: input not accepted (queued/empty/processing)");
                 return;
@@ -977,6 +1000,7 @@ public partial class MainWindowViewModel
             {
                 var remoteSessionService = _serviceProvider.GetRequiredService<RemoteSessionService>();
                 var inputBody = BuildSendStreamingInputBody(session, userMessage, attachments);
+                inputBody.RunRoles = runRolesNow?.ToList();
                 var retryDelay = TimeSpan.FromSeconds(2);
                 var attempt = 0;
 

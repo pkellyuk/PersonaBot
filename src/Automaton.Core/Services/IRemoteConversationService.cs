@@ -30,6 +30,26 @@ public interface IRemoteConversationService
     void ClearConversation(string stateId);
 
     /// <summary>
+    /// Runs the named roles (all enabled ones when the list is empty) against the conversation
+    /// as it stands, with no new user message, and lets the assistant act on what they say.
+    /// The default declines, so a runner that cannot do this (a test double) needs no change.
+    /// </summary>
+    Task<RemoteConversationTranscript> RunRolesNowAsync(
+        string stateId,
+        string displayName,
+        string fallbackWorkingDirectory,
+        IReadOnlyList<string> roleKeys,
+        Action<string>? onTextDelta = null,
+        Action<RemoteConversationStreamEvent>? onStreamEvent = null,
+        Func<PermissionRequest, Task>? askPermission = null,
+        Func<QuestionRequest, Task<QuestionResponse>>? askQuestion = null,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.LogWarning($"IRemoteConversationService.RunRolesNowAsync: default implementation declines - stateId={stateId}");
+        throw new NotSupportedException("This conversation runner cannot run roles on demand.");
+    }
+
+    /// <summary>
     /// Predicts the user's next message for the chat box (SUGGESTREPLY.md). Read-only: takes no
     /// turn lease and saves nothing. The default declines, so a runner that cannot make one
     /// (a test double, a client with no model) needs no change.

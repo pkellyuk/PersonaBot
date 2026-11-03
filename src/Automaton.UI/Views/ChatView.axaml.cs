@@ -125,6 +125,7 @@ public partial class ChatView : UserControl
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
         ChatDirectorBubble.PropertyChanged += OnChatDirectorBubblePropertyChanged;
+        RunRolesFlyoutPanel.AddHandler(Button.ClickEvent, OnRunRolesFlyoutButtonClick);
         SizeChanged += (_, _) => ApplyChatDirectorBubbleOffset();
 
         DragDrop.SetAllowDrop(this, true);
@@ -269,6 +270,17 @@ public partial class ChatView : UserControl
 
         _isDraggingChatDirectorBubble = false;
         ViewModel?.SaveChatDirectorBubbleOffset(_chatDirectorBubbleTranslateTransform.X, _chatDirectorBubbleTranslateTransform.Y);
+    }
+
+    private void OnRunRolesFlyoutOpening(object? sender, EventArgs e)
+    {
+        ViewModel?.RefreshRunnableRoles();
+    }
+
+    /// <summary>A role picked from the menu has started; the menu has done its job.</summary>
+    private void OnRunRolesFlyoutButtonClick(object? sender, RoutedEventArgs e)
+    {
+        RunRolesButton.Flyout?.Hide();
     }
 
     private void OnResetChatDirectorBubbleClick(object? sender, RoutedEventArgs e)

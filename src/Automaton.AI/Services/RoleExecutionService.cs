@@ -238,6 +238,33 @@ public static class RoleExecutionService
     }
 
     /// <summary>
+    /// The roles "Run roles now" asked for: those named (every one, when none is named) that are
+    /// enabled and have a system prompt, whatever their invocation setting - "Manual only" is
+    /// exactly the role meant to be run this way.
+    /// </summary>
+    public static List<KeyValuePair<string, AgentConfig>> GetRolesToRunNow(AppConfig? config, IReadOnlyCollection<string> roleKeys)
+    {
+        AutomatonDebug.Log($"[Roles] Enter {nameof(GetRolesToRunNow)} - requested={(roleKeys == null || roleKeys.Count == 0 ? "all" : string.Join(",", roleKeys))}");
+
+        if (config?.Agents == null || config.Agents.Count == 0)
+        {
+            AutomatonDebug.Log($"[Roles] Exit {nameof(GetRolesToRunNow)} - no agents configured");
+            return new List<KeyValuePair<string, AgentConfig>>();
+        }
+
+        var wanted = roleKeys == null || roleKeys.Count == 0
+            ? null
+            : new HashSet<string>(roleKeys, StringComparer.OrdinalIgnoreCase);
+        var roles = config.Agents
+            .Where(kvp => kvp.Value != null && !kvp.Value.Disable && !string.IsNullOrWhiteSpace(kvp.Value.SystemPrompt))
+            .Where(kvp => wanted == null || wanted.Contains(kvp.Key))
+            .ToList();
+
+        AutomatonDebug.Log($"[Roles] Exit {nameof(GetRolesToRunNow)} - {roles.Count} role(s): {string.Join(", ", roles.Select(kvp => kvp.Key))}");
+        return roles;
+    }
+
+    /// <summary>
     /// Runs every eligible role against the finished turn and returns their replies in
     /// configuration order. Never throws: a role that fails is reported through
     /// <paramref name="onRoleFailed"/> and the remaining roles still run.
@@ -260,7 +287,8 @@ public static class RoleExecutionService
         CancellationToken cancellationToken,
         bool thinkingOff = false,
         Func<string, AgentConfig, RoleModelChoice>? resolveRoleModel = null,
-        RoleWorkContext? workContext = null)
+        RoleWorkContext? workContext = null,
+        IReadOnlyCollection<string>? runNow = null)
     {
         AutomatonDebug.Log($"[Roles] Enter {nameof(RunRolesAsync)} - providerNull={provider == null}, model={model}, isAutomationTurn={isAutomationTurn}, thinkingOff={thinkingOff}, workingDirectory={workingDirectory}, messageCount={conversationMessages?.Count ?? 0}, hasRoleModelResolver={resolveRoleModel != null}");
         var responses = new List<RoleResponse>();
@@ -277,10 +305,15 @@ public static class RoleExecutionService
             return responses;
         }
 
-        var candidates = GetCandidateRoles(config);
+        var candidates = runNow == null ? GetCandidateRoles(config) : GetRolesToRunNow(config, runNow);
         if (candidates.Count == 0)
         {
             AutomatonDebug.Log($"[Roles] Exit {nameof(RunRolesAsync)} - no candidate roles");
+            if (runNow != null)
+            {
+                onRoleFailed?.Invoke(runNow.Count == 0 ? "roles" : string.Join(", ", runNow), "there is no enabled role with a system prompt to run");
+            }
+
             return responses;
         }
 
@@ -291,9 +324,12 @@ public static class RoleExecutionService
             cancellationToken,
             workContext).ConfigureAwait(false);
 
-        var rolesToRun = candidates
-            .Where(kvp => ShouldRunRoleForContext(kvp.Value, context))
-            .ToList();
+        // Roles asked for by name run regardless of when they are set to run.
+        var rolesToRun = runNow != null
+            ? candidates
+            : candidates
+                .Where(kvp => ShouldRunRoleForContext(kvp.Value, context))
+                .ToList();
 
         AutomatonDebug.Log($"[Roles] {nameof(RunRolesAsync)}: {rolesToRun.Count} of {candidates.Count} candidate roles match this turn (isRepository={context.GitSnapshot.IsRepository}, hasPendingChanges={context.GitSnapshot.HasPendingChanges}, goalWorkMarkedDone={context.GoalWorkMarkedDone ?? "none"})");
 

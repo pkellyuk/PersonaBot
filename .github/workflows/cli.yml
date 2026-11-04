@@ -19,7 +19,8 @@ permissions:
   contents: read
 concurrency:
   group: cli-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve long native acceptance; validate the latest follow-up next.
+  cancel-in-progress: false
 jobs:
   validate:
     strategy:

@@ -5,33 +5,52 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <WarningsAsErrors>$(WarningsAsErrors);nullable</WarningsAsErrors>
     <RootNamespace>Automaton.Cli</RootNamespace>
     <AssemblyName>Automaton.Cli</AssemblyName>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
+    <Version Condition="'$(CliReleaseVersion)' != ''">$(CliReleaseVersion)</Version>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Markdig" Version="1.4.0" />
     <PackageReference Include="PuppeteerSharp" Version="24.40.0" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
-    <PackageReference Include="Terminal.Gui" Version="1.19.0" />
+    <!-- CLI deployment overrides; shared hosts keep their independently tested graph. -->
+    <PackageReference Include="SSH.NET" Version="2026.0.0" />
  
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+    <!-- Pin the native build after the baseline-x64/SSE4.1 search crash fix. -->
+    <PackageReference Include="SQLite" Version="3.54.1" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.7" />
     <PackageReference Include="Polly" Version="8.6.6" />
  
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Automaton.Cli.TerminalGui\Automaton.Cli.TerminalGui.csproj" />
     <ProjectReference Include="..\Automaton.Core\Automaton.Core.csproj" />
     <ProjectReference Include="..\Automaton.Tools\Automaton.Tools.csproj" />
     <ProjectReference Include="..\Automaton.AI\Automaton.AI.csproj" />
+    <ProjectReference Include="..\Automaton.Mcp\Automaton.Mcp.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Automaton.Cli.Tests" />
+    <!-- Palette data only: no Avalonia runtime or project dependency. -->
+    <EmbeddedResource Include="..\Automaton.UI\Styles\ColorPalette.axaml" LogicalName="Automaton.Cli.DesktopColorPalette.xml" />
   </ItemGroup>
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
+
+  <!-- CLI publish policy only. Desktop/Headless/Android retain their own assets. -->
+  <Target Name="ExcludeDesktopVoiceAssetsFromCliPublish" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+        Condition="'%(ResolvedFileToPublish.RelativePath)' == 'webrtc-apm.dll' Or $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('voice-models')) Or $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('face-server'))" />
+    </ItemGroup>
+  </Target>
 
 </Project>

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
+using Automaton.Core.Services;
 using Xunit;
 
 namespace Automaton.Core.Tests;
@@ -16,6 +17,27 @@ namespace Automaton.Core.Tests;
 /// </summary>
 public sealed class RemoteQuestionProtocolTests
 {
+    [Fact]
+    public void PromptProtocol_IsOptionalAndRoundTripsWithoutChangingLegacyPayloads()
+    {
+        var legacy = JsonSerializer.Serialize(new SessionInputBody { UserMessage = "old peer" });
+        Assert.DoesNotContain("promptProtocolVersion", legacy);
+        var current = JsonSerializer.Serialize(new SessionInputBody { PromptProtocolVersion = 1 });
+        Assert.Equal(1, JsonSerializer.Deserialize<SessionInputBody>(current)!.PromptProtocolVersion);
+        Assert.Null(JsonSerializer.Deserialize<SessionInputBody>(legacy)!.PromptProtocolVersion);
+    }
+
+    [Fact]
+    public void PromptClose_RoundTripsItsVersionRequestAndKindInsideTheCorrelatedEnvelope()
+    {
+        var envelope = ConnectionMessageSerializer.CreateEnvelope(ConnectionMessageTypes.SessionEvent, "owner",
+            new SessionEventBody { Kind = "prompt_closed", Stream = "prompt_closed", Chunk = JsonSerializer.Serialize(new RemotePromptClosedBody { RequestId = "question-id", PromptKind = "question" }) }, "client", "turn-id");
+        var roundTrip = ConnectionMessageSerializer.DeserializeEnvelope(JsonSerializer.Serialize(envelope))!;
+        var body = ConnectionMessageSerializer.DeserializeBody<SessionEventBody>(roundTrip)!;
+        var closed = JsonSerializer.Deserialize<RemotePromptClosedBody>(body.Chunk!)!;
+        Assert.Equal(1, closed.Version); Assert.Equal("question-id", closed.RequestId); Assert.Equal("question", closed.PromptKind);
+        Assert.Equal("owner", roundTrip.SourceDeviceId); Assert.Equal("client", roundTrip.TargetDeviceId); Assert.Equal("turn-id", roundTrip.ReplyTo);
+    }
     [Fact]
     public void QuestionRequest_SurvivesTheRoundTripWithItsOptions()
     {

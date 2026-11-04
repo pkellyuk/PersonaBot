@@ -44,7 +44,8 @@ internal sealed class ProjectsTreeItem
         bool canOpen = false,
         bool isCreateNewThread = false,
         bool expandByDefault = false,
-        string? topLevelAction = null)
+        string? topLevelAction = null,
+        string? remoteWorkingDirectory = null)
     {
         Key = key;
         DisplayName = displayName;
@@ -62,6 +63,7 @@ internal sealed class ProjectsTreeItem
         IsCreateNewThread = isCreateNewThread;
         ExpandByDefault = expandByDefault;
         TopLevelAction = topLevelAction;
+        RemoteWorkingDirectory = remoteWorkingDirectory;
     }
 
     public string Key { get; }
@@ -76,6 +78,7 @@ internal sealed class ProjectsTreeItem
     public string? RemoteDeviceName { get; }
     public string? RemoteStateId { get; }
     public string? RemoteStateName { get; }
+    public string? RemoteWorkingDirectory { get; }
     public bool CanOpen { get; }
     public bool IsCreateNewThread { get; }
     public bool ExpandByDefault { get; }
@@ -104,6 +107,7 @@ internal sealed record ProjectsTreeSelection
     public string? RemoteDeviceName { get; init; }
     public string? RemoteStateId { get; init; }
     public string? RemoteStateName { get; init; }
+    public string? RemoteWorkingDirectory { get; init; }
     public bool IsCreateNewThread { get; init; }
     public string? TopLevelAction { get; init; }
 
@@ -118,19 +122,61 @@ internal sealed record ProjectsTreeSelection
 /// </summary>
 internal static class ShellTreeModel
 {
+    internal static List<ProjectsTreeItem> Filter(IEnumerable<ProjectsTreeItem> nodes, string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return nodes.ToList();
+        var result = new List<ProjectsTreeItem>();
+        foreach (var node in nodes)
+        {
+            var matches = node.DisplayName.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase);
+            var children = matches ? node.Children.ToList() : Filter(node.Children, query);
+            if (!matches && children.Count == 0) continue;
+            var copy = new ProjectsTreeItem(node.Key, node.DisplayName, node.NodeType,
+                node.ProjectId, node.ProjectName, node.ThreadId, node.ThreadName, node.StateFilePath,
+                node.RemoteDeviceId, node.RemoteDeviceName, node.RemoteStateId, node.RemoteStateName,
+                node.CanOpen, node.IsCreateNewThread, node.ExpandByDefault, node.TopLevelAction, node.RemoteWorkingDirectory);
+            copy.Children.AddRange(children); result.Add(copy);
+        }
+        return result;
+    }
+
+    internal static ProjectsTreeItem? FindSelection(IEnumerable<ProjectsTreeItem> nodes, ProjectsTreeSelection selection)
+    {
+        foreach (var node in nodes)
+        {
+            var matches = !string.IsNullOrEmpty(selection.RemoteDeviceId)
+                ? node.RemoteDeviceId == selection.RemoteDeviceId &&
+                  (string.IsNullOrEmpty(selection.RemoteStateId)
+                    ? node.NodeType == ProjectsTreeNodeType.RemoteDevice
+                    : node.NodeType == ProjectsTreeNodeType.RemoteThread && node.RemoteStateId == selection.RemoteStateId)
+                : node.NodeType == ProjectsTreeNodeType.LocalThread && node.ThreadId == selection.ThreadId && !string.IsNullOrEmpty(selection.ThreadId);
+            if (matches) return node;
+            if (FindSelection(node.Children, selection) is { } child) return child;
+        }
+        return null;
+    }
     public static List<ProjectsTreeItem> Build(
         RemoteSessionService? remoteSessions,
         DeviceTopologyService? topology,
         int? inboxUnreadCount = null,
-        RemoteTreeCache? remoteCache = null)
+        RemoteTreeCache? remoteCache = null,
+        Func<List<Dictionary<string, object?>>>? loadProjects = null)
     {
         var roots = new List<ProjectsTreeItem>();
 
         try
         {
             BuildTopLevelRoot(roots, inboxUnreadCount);
-            BuildProjectsRoot(roots);
+            try { BuildProjectsRoot(roots, loadProjects); }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"[ShellTreeModel] Local project load failed: {ex.GetType().Name}: {ex.Message}");
+                var message = string.Concat(ex.Message.Take(256).Select(character => char.IsControl(character) ? ' ' : character));
+                roots.Single(root => root.Key == "group:projects").Children.Add(new ProjectsTreeItem(
+                    "error:projects", $"Could not load local projects: {message} Reload to retry.", ProjectsTreeNodeType.Info));
+            }
             BuildDevicesRoot(roots, remoteSessions, topology, remoteCache);
+            OrderRoots(roots);
         }
         catch (Exception ex)
         {
@@ -242,13 +288,18 @@ internal static class ShellTreeModel
             },
             ProjectsTreeNodeType.RemoteThread => new ProjectsTreeSelection
             {
+                ProjectId = node.ProjectId,
+                ProjectName = node.ProjectName,
                 RemoteDeviceId = node.RemoteDeviceId,
                 RemoteDeviceName = node.RemoteDeviceName,
                 RemoteStateId = node.RemoteStateId,
                 RemoteStateName = node.RemoteStateName,
+                RemoteWorkingDirectory = node.RemoteWorkingDirectory,
             },
             ProjectsTreeNodeType.TopLevel => new ProjectsTreeSelection
             {
+                ProjectId = node.ProjectId,
+                ProjectName = node.ProjectName,
                 TopLevelAction = node.TopLevelAction,
             },
             _ => null,
@@ -264,12 +315,23 @@ internal static class ShellTreeModel
     internal static void BuildTopLevelRoot(List<ProjectsTreeItem> roots, int? inboxUnreadCount = null)
     {
         var workspace = new ProjectsTreeItem(
-            key: "group:workspace",
-            displayName: "Workspace",
+            key: "group:tools",
+            displayName: "Tools",
             nodeType: ProjectsTreeNodeType.Group);
 
+        workspace.Children.Add(new ProjectsTreeItem("page:chats", "Chats", ProjectsTreeNodeType.TopLevel,
+            canOpen: true, topLevelAction: "chats"));
+        workspace.Children.Add(new ProjectsTreeItem("page:search", "Search chats", ProjectsTreeNodeType.TopLevel,
+            canOpen: true, topLevelAction: "search"));
+        workspace.Children.Add(new ProjectsTreeItem("page:mcp", "Local MCP servers", ProjectsTreeNodeType.TopLevel,
+            canOpen: true, topLevelAction: "mcp"));
+        workspace.Children.Add(new ProjectsTreeItem("page:capabilities", "Tools and diagnostics", ProjectsTreeNodeType.TopLevel,
+            canOpen: true, topLevelAction: "capabilities"));
+        workspace.Children.Add(new ProjectsTreeItem("page:review", "Review changes", ProjectsTreeNodeType.TopLevel,
+            canOpen: true, topLevelAction: "review"));
+
         var inboxLabel = inboxUnreadCount is > 0 ? $"Inbox ({inboxUnreadCount})" : "Inbox";
-        workspace.Children.Add(new ProjectsTreeItem(
+        roots.Add(new ProjectsTreeItem(
             key: "page:inbox",
             displayName: inboxLabel,
             nodeType: ProjectsTreeNodeType.TopLevel,
@@ -283,44 +345,53 @@ internal static class ShellTreeModel
             canOpen: true,
             topLevelAction: "goals"));
 
-        workspace.Children.Add(new ProjectsTreeItem(
+        roots.Add(new ProjectsTreeItem(
             key: "page:calendar",
             displayName: "Calendar",
             nodeType: ProjectsTreeNodeType.TopLevel,
             canOpen: true,
             topLevelAction: "calendar"));
 
-        workspace.Children.Add(new ProjectsTreeItem(
+        roots.Add(new ProjectsTreeItem(
             key: "page:models",
             displayName: "Models",
             nodeType: ProjectsTreeNodeType.TopLevel,
             canOpen: true,
             topLevelAction: "models"));
 
-        workspace.Children.Add(new ProjectsTreeItem(
+        roots.Add(new ProjectsTreeItem(
             key: "page:settings",
             displayName: "Settings",
             nodeType: ProjectsTreeNodeType.TopLevel,
             canOpen: true,
             topLevelAction: "settings"));
 
-        roots.Insert(0, workspace);
+        roots.Add(workspace);
     }
 
-    private static void BuildProjectsRoot(List<ProjectsTreeItem> roots)
+    // Preserve the order of the desktop's supported primary destinations. CLI-only
+    // management pages live under Tools rather than duplicating Projects/Devices.
+    internal static void OrderRoots(List<ProjectsTreeItem> roots)
     {
-        var db = ConfigDatabase.Instance;
-        var projectRows = db.GetAllProjects();
-        if (projectRows.Count == 0)
-        {
-            return;
-        }
+        string[] order = ["page:inbox", "page:calendar", "page:models", "group:projects", "group:devices", "group:tools", "page:settings"];
+        roots.Sort((left, right) => Rank(left.Key).CompareTo(Rank(right.Key)));
+        int Rank(string key) { var index = Array.IndexOf(order, key); return index < 0 ? order.Length : index; }
+    }
 
+    private static void BuildProjectsRoot(List<ProjectsTreeItem> roots, Func<List<Dictionary<string, object?>>>? loadProjects = null)
+    {
         var projectsRoot = new ProjectsTreeItem(
             key: "group:projects",
             displayName: "Projects",
-            nodeType: ProjectsTreeNodeType.Group);
+            nodeType: ProjectsTreeNodeType.Group,
+            expandByDefault: true);
         roots.Add(projectsRoot);
+
+        projectsRoot.Children.Add(new ProjectsTreeItem("page:projects", "Manage projects", ProjectsTreeNodeType.TopLevel,
+            canOpen: true, topLevelAction: "projects"));
+
+        var db = ConfigDatabase.Instance;
+        var projectRows = loadProjects == null ? db.GetAllProjects() : loadProjects();
 
         foreach (var row in projectRows
             .OrderBy(row => row["Name"] as string ?? row["Path"] as string ?? row["Id"] as string,
@@ -350,13 +421,14 @@ internal static class ShellTreeModel
                 projectId: projectId,
                 projectName: displayName);
             projectsRoot.Children.Add(projectNode);
+            projectNode.Children.Add(new ProjectsTreeItem($"project-goals:{projectId}", "Goals", ProjectsTreeNodeType.TopLevel,
+                projectId: projectId, projectName: displayName, canOpen: true, topLevelAction: "goals"));
 
             var threadRows = db.GetThreadsForProject(projectId);
             if (threadRows.Count > 0)
             {
-                foreach (var threadRow in threadRows
-                    .OrderBy(threadRow => threadRow["Name"] as string ?? threadRow["Id"] as string,
-                        StringComparer.OrdinalIgnoreCase))
+                // The database supplies desktop's most-recently-modified chat order.
+                foreach (var threadRow in threadRows)
                 {
                     var threadId = threadRow["Id"] as string;
                     if (string.IsNullOrWhiteSpace(threadId))
@@ -419,7 +491,8 @@ internal static class ShellTreeModel
         var devicesRoot = new ProjectsTreeItem(
             key: "group:devices",
             displayName: "Devices",
-            nodeType: ProjectsTreeNodeType.Group);
+            nodeType: ProjectsTreeNodeType.Group,
+            expandByDefault: true);
         devicesRoot.Children.Add(new ProjectsTreeItem(
             key: "page:devices",
             displayName: "Overview / Connect",
@@ -508,25 +581,28 @@ internal static class ShellTreeModel
             return;
         }
 
-        var threads = remoteCache.GetThreads(deviceId).ToList();
-        var projects = remoteCache.GetProjects(deviceId).ToList();
+        var view = remoteCache.GetView(deviceId);
+        var threads = view.Threads;
+        var projects = view.Projects.ToList();
+        if (view.Notice != null) deviceNode.Children.Add(new ProjectsTreeItem($"remote-tree-notice:{deviceId}", view.Notice, ProjectsTreeNodeType.Info));
         if (threads.Count == 0 && projects.Count == 0)
         {
             return;
         }
 
-        if (projects.Count == 0)
+        // Some peers advertise project metadata only for part of their tree.
+        // Preserve chats whose project is absent, including unassigned chats.
+        var knownProjects = projects.Select(project => project.ProjectId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in threads.GroupBy(thread => string.IsNullOrWhiteSpace(thread.ProjectId) ? "__unassigned__" : thread.ProjectId, StringComparer.OrdinalIgnoreCase))
         {
-            projects = threads
-                .GroupBy(thread => string.IsNullOrWhiteSpace(thread.ProjectId) ? "__unassigned__" : thread.ProjectId)
-                .Select(group => new RemoteProjectInfo(
+            if (knownProjects.Add(group.Key)) projects.Add(new RemoteProjectInfo(
                     group.Key,
                     ResolveRemoteProjectName(group.First().ProjectName, group.First().ProjectPath, group.Key),
                     group.First().ProjectPath,
-                    group.Count()))
-                .ToList();
+                    group.Count()));
         }
 
+        var byProject = threads.ToLookup(thread => string.IsNullOrWhiteSpace(thread.ProjectId) ? "__unassigned__" : thread.ProjectId, StringComparer.OrdinalIgnoreCase);
         foreach (var project in projects.OrderBy(project =>
                      ResolveRemoteProjectName(project.Name, project.Path, project.ProjectId),
                      StringComparer.OrdinalIgnoreCase))
@@ -541,11 +617,7 @@ internal static class ShellTreeModel
                 remoteDeviceId: deviceId,
                 remoteDeviceName: deviceName);
 
-            foreach (var thread in threads
-                         .Where(thread => string.Equals(
-                             string.IsNullOrWhiteSpace(thread.ProjectId) ? "__unassigned__" : thread.ProjectId,
-                             project.ProjectId,
-                             StringComparison.Ordinal))
+            foreach (var thread in byProject[project.ProjectId]
                          .OrderByDescending(thread => thread.LastModifiedAt, StringComparer.Ordinal)
                          .ThenBy(thread => thread.Name, StringComparer.OrdinalIgnoreCase))
             {
@@ -560,6 +632,7 @@ internal static class ShellTreeModel
                     remoteDeviceName: deviceName,
                     remoteStateId: thread.StateId,
                     remoteStateName: thread.Name,
+                    remoteWorkingDirectory: string.IsNullOrWhiteSpace(thread.ProjectPath) ? project.Path : thread.ProjectPath,
                     canOpen: true));
             }
 

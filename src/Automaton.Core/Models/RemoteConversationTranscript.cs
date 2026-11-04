@@ -10,6 +10,10 @@ public sealed class RemoteConversationTranscript
 {
     public string DisplayName { get; set; } = string.Empty;
     public long Revision { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RemoteAttachmentCapabilities? AttachmentCapabilities { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? PromptProtocolVersion { get; set; }
     public string StateId { get; set; } = string.Empty;
     public string SessionId { get; set; } = string.Empty;
     public string Directory { get; set; } = string.Empty;
@@ -91,6 +95,10 @@ public sealed class RemoteConversationModelOption
     public string? ModelId { get; set; }
     public string Label { get; set; } = string.Empty;
     public bool IsDefault { get; set; }
+
+    /// <summary>Optional capability metadata. Absent on older peers; clients must not guess their ladder.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? ReasoningEffortLevels { get; set; }
 }
 
 public sealed class RemoteConversationTranscriptMessage

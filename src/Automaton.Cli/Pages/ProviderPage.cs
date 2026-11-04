@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Automaton.Cli.Services;
@@ -13,8 +13,7 @@ namespace Automaton.Cli.Pages;
 /// Providers page (Phase 3): hosts the (formerly modal) first-run
 /// <see cref="ProviderSettingsDialog"/> form inline — the last modal dialog is
 /// gone. The form is rebuilt fresh each time the page is opened; Save applies
-/// through the registered handler and closes back to the chat page; "Use
-/// Current" (first run) or "Close" skips without saving.
+/// through the registered handler and closes back to chat; Close skips without saving.
 /// </summary>
 internal sealed class ProviderPage : IShellPage
 {
@@ -116,6 +115,8 @@ internal sealed class ProviderPage : IShellPage
             catch (Exception ex)
             {
                 AutomatonDebug.LogError($"[ProviderPage] apply failed: {ex.Message}");
+                form.ShowError(ex.Message);
+                return;
             }
         }
 

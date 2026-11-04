@@ -7,7 +7,7 @@ using Automaton.Core.Streaming;
 
 namespace Automaton.AI.Services;
 
-public sealed class RemoteConversationService : IRemoteConversationService
+public sealed class RemoteConversationService : IRemoteConversationInteractions
 {
     private readonly ConversationTurnProcessor _conversationTurnProcessor;
     private readonly ConversationCompressionSettings _compressionSettings;
@@ -19,6 +19,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
     private readonly int _maxRoundTripBudgetRefills;
     private readonly bool _enforceToolUseGrounding;
     private readonly Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? _filterToolSchemas;
+    private readonly Func<ToolContext, HostedConversationTurnBinding, IDisposable?>? _bindTurn;
 
     /// <summary>
     /// Optional callback for tool permission requests.
@@ -45,6 +46,16 @@ public sealed class RemoteConversationService : IRemoteConversationService
     /// </summary>
     public Action<string, UIMessage>? UIMessageCallback { get; set; }
 
+    // Preserve the original CLR signature for hosts compiled before the optional
+    // turn-binding hook was added. Their behavior still uses a null hook.
+    public RemoteConversationService(ConversationTurnProcessor conversationTurnProcessor,
+        ConversationCompressionSettings compressionSettings, Automaton.AI.Interfaces.IProviderFactory providerFactory,
+        AppConfig appConfig, LlmConfig llmConfig, int maxToolRoundTripsPerUserMessage, int maxRoundTripBudgetRefills,
+        bool enforceToolUseGrounding, Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas,
+        IConfigService? configService)
+        : this(conversationTurnProcessor, compressionSettings, providerFactory, appConfig, llmConfig,
+            maxToolRoundTripsPerUserMessage, maxRoundTripBudgetRefills, enforceToolUseGrounding, filterToolSchemas, configService, null) { }
+
     public RemoteConversationService(
         ConversationTurnProcessor conversationTurnProcessor,
         ConversationCompressionSettings compressionSettings,
@@ -65,7 +76,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
         int maxRoundTripBudgetRefills = 12,
         bool enforceToolUseGrounding = true,
         Func<ToolContext, Dictionary<string, JsonSchema>, Dictionary<string, JsonSchema>>? filterToolSchemas = null,
-        IConfigService? configService = null)
+        IConfigService? configService = null,
+        Func<ToolContext, HostedConversationTurnBinding, IDisposable?>? bindTurn = null)
     {
         AutomatonDebug.Log("RemoteConversationService: Constructor entry");
         _conversationTurnProcessor = conversationTurnProcessor;
@@ -78,6 +90,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         _maxRoundTripBudgetRefills = Math.Max(0, maxRoundTripBudgetRefills);
         _enforceToolUseGrounding = enforceToolUseGrounding;
         _filterToolSchemas = filterToolSchemas;
+        _bindTurn = bindTurn;
         AutomatonDebug.Log("RemoteConversationService: Constructor exit");
     }
 
@@ -111,6 +124,25 @@ public sealed class RemoteConversationService : IRemoteConversationService
         RawStreamRecorder? rawStreamRecorder = null,
         IReadOnlyList<ChatAttachment>? attachments = null,
         CancellationToken cancellationToken = default)
+        => await SendMessageCoreAsync(stateId, displayName, fallbackWorkingDirectory, userMessage, onTextDelta, onStreamEvent,
+            askPermission, askQuestion, calendarTaskId, rawStreamRecorder, attachments, null, cancellationToken).ConfigureAwait(false);
+
+    public Task<RemoteConversationTranscript> SendMessageWithCancellableInteractionsAsync(
+        string stateId, string displayName, string fallbackWorkingDirectory, string userMessage,
+        RemoteConversationInteractions interactions,
+        Action<string>? onTextDelta = null, Action<RemoteConversationStreamEvent>? onStreamEvent = null,
+        string? calendarTaskId = null, RawStreamRecorder? rawStreamRecorder = null,
+        IReadOnlyList<ChatAttachment>? attachments = null, CancellationToken cancellationToken = default)
+        => SendMessageCoreAsync(stateId, displayName, fallbackWorkingDirectory, userMessage, onTextDelta, onStreamEvent,
+            request => interactions.Permission(request, cancellationToken), request => interactions.Question(request, cancellationToken),
+            calendarTaskId, rawStreamRecorder, attachments, interactions, cancellationToken);
+
+    private async Task<RemoteConversationTranscript> SendMessageCoreAsync(
+        string stateId, string displayName, string fallbackWorkingDirectory, string userMessage,
+        Action<string>? onTextDelta, Action<RemoteConversationStreamEvent>? onStreamEvent,
+        Func<PermissionRequest, Task>? askPermission, Func<QuestionRequest, Task<QuestionResponse>>? askQuestion,
+        string? calendarTaskId, RawStreamRecorder? rawStreamRecorder, IReadOnlyList<ChatAttachment>? attachments,
+        RemoteConversationInteractions? interactions, CancellationToken cancellationToken)
     {
         AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Entry - stateId={stateId}, messageLength={userMessage?.Length ?? 0}, attachments={attachments?.Count ?? 0}, streaming={onTextDelta != null}");
         if (string.IsNullOrWhiteSpace(stateId))
@@ -221,6 +253,20 @@ public sealed class RemoteConversationService : IRemoteConversationService
                     "Click the 'Perm: ASK' button in Chat Controls to switch to FULL mode and allow tool execution.");
             },
             AskQuestionCallback = effectiveAskQuestion,
+            AskPermissionWithCancellationCallback = interactions == null ? null : async (request, token) =>
+            {
+                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, token);
+                lifetime.Token.ThrowIfCancellationRequested();
+                var permissionOverride = PermissionOverride.Normalize(CurrentConfig.PermissionOverride);
+                if (PermissionOverride.AllowsWithoutAsking(permissionOverride, state.FullPermissionMode)) return;
+                await interactions.Permission(request, lifetime.Token).ConfigureAwait(false);
+            },
+            AskQuestionWithCancellationCallback = interactions == null ? null : async (request, token) =>
+            {
+                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, token);
+                lifetime.Token.ThrowIfCancellationRequested();
+                return await interactions.Question(request, lifetime.Token).ConfigureAwait(false);
+            },
             UIMessageCallback = uiMessage == null ? _ => { } : message => uiMessage(stateId, message)
         };
 
@@ -230,6 +276,12 @@ public sealed class RemoteConversationService : IRemoteConversationService
         {
             AutomatonDebug.LogError($"RemoteConversationService.SendMessageWithStreamingAsync: Failed to persist user message for {stateId}");
         }
+
+        // A host capability is offered only after its parent has a durable turn.
+        using var hostBinding = saveSuccess ? _bindTurn?.Invoke(toolContext, new HostedConversationTurnBinding(
+            modelSelection.ProviderKey, modelSelection.ModelId, modelSelection.Resolution.ProviderConfig,
+            state.ReasoningEffort, state.FullPermissionMode, state.DisplayName ?? displayName,
+            modelSelection.CompressionSettings, modelSelection.Configuration, modelSelection.Runtime)) : null;
 
         // Streaming state must be hoisted to method scope so the catch block can clean up orphaned placeholders
         ConversationPersistenceService.StreamingMessageState? streamingState = null;
@@ -255,7 +307,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 {
                     MaxToolRoundTripsPerUserMessage = _maxToolRoundTripsPerUserMessage,
                     MaxRoundTripBudgetRefills = _maxRoundTripBudgetRefills,
-                    MaxOutputTokens = modelSelection.MaxOutputTokens,
+                    MaxOutputTokens = modelSelection.MaxOutputTokens ?? (_bindTurn == null ? null : modelSelection.Runtime.MaxTokens),
                     EnforceToolUseGrounding = _enforceToolUseGrounding,
                     FilterToolSchemas = _filterToolSchemas,
                     BeforeRoundTripAsync = async (roundTripContext, roundTrip, token) =>
@@ -429,8 +481,8 @@ public sealed class RemoteConversationService : IRemoteConversationService
                             messages,
                             toolSchemas,
                             modelSelection.ModelId,
-                            temperature: _llmConfig.Temperature,
-                            maxTokens: modelSelection.MaxOutputTokens ?? _llmConfig.MaxTokens,
+                            temperature: modelSelection.Runtime.Temperature,
+                            maxTokens: modelSelection.MaxOutputTokens ?? modelSelection.Runtime.MaxTokens,
                             cancellationToken: token,
                             textDeltaCallback: forwardingTextDelta,
                             rawStreamRecorder: rawStreamRecorder).ConfigureAwait(false);
@@ -665,7 +717,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
                 currentConfig,
                 roleProvider,
                 modelSelection.ModelId,
-                _llmConfig?.MaxTokens,
+                modelSelection.Runtime?.MaxTokens,
                 toolContext.Messages,
                 roleDirectory,
                 toolContext.ProjectPath,
@@ -871,7 +923,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
             requestMessages,
             toolSchemas,
             modelSelection.ModelId,
-            temperature: _llmConfig.Temperature,
+            temperature: modelSelection.Runtime.Temperature,
             maxTokens: budget,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         started.Stop();
@@ -1060,7 +1112,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
             new Dictionary<string, JsonSchema>(),
             modelSelection.ModelId,
             temperature: 0.1,
-            maxTokens: modelSelection.MaxOutputTokens ?? _llmConfig.MaxTokens,
+            maxTokens: modelSelection.MaxOutputTokens ?? modelSelection.Runtime.MaxTokens,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (string.IsNullOrWhiteSpace(response.Text))
@@ -1183,7 +1235,9 @@ public sealed class RemoteConversationService : IRemoteConversationService
             BuildCompressionSettings(effectiveConfig),
             resolution,
             effectiveConfig.MaxOutputTokens,
-            effectiveConfig);
+            effectiveConfig,
+            config,
+            _bindTurn == null ? _llmConfig : JsonSerializer.Deserialize<LlmConfig>(JsonSerializer.Serialize(_llmConfig))!);
     }
 
     private static void NormalizeConversationMessages(List<Message> messages)
@@ -1364,5 +1418,7 @@ public sealed class RemoteConversationService : IRemoteConversationService
         ConversationCompressionSettings CompressionSettings,
         ConversationModelResolution Resolution,
         int? MaxOutputTokens,
-        ProviderConfig EffectiveConfig);
+        ProviderConfig EffectiveConfig,
+        AppConfig Configuration,
+        LlmConfig Runtime);
 }

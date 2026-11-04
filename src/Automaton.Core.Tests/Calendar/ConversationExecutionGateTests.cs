@@ -13,6 +13,19 @@ namespace Automaton.Core.Tests.Calendar;
 public sealed class ConversationExecutionGateTests
 {
     [Fact]
+    public async Task TryEnter_refuses_a_busy_turn_without_queuing_and_releases_exactly_once()
+    {
+        var id = Guid.NewGuid().ToString();
+        using (await ConversationExecutionGate.EnterAsync(id, default)) Assert.Null(ConversationExecutionGate.TryEnter(id));
+        var lease = ConversationExecutionGate.TryEnter(id);
+        Assert.NotNull(lease);
+        Assert.Null(ConversationExecutionGate.TryEnter(id));
+        lease!.Dispose(); lease.Dispose();
+        using var after = await ConversationExecutionGate.EnterAsync(id, default).WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Null(ConversationExecutionGate.TryEnter(id));
+    }
+
+    [Fact]
     public async Task SameConversation_IsSerialised()
     {
         var id = Guid.NewGuid().ToString();

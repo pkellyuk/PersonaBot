@@ -33,6 +33,7 @@
     <Compile Include="..\src\Automaton.Core\Models\DirectorInboxProtocol.cs" Link="Protocol\DirectorInboxProtocol.cs" />
     <Compile Include="..\src\Automaton.Core\Models\ChatAttachment.cs" Link="Protocol\ChatAttachment.cs" />
     <Compile Include="..\src\Automaton.Core\Services\AttachmentPreparer.cs" Link="Protocol\AttachmentPreparer.cs" />
+    <Compile Include="..\src\Automaton.Core\Services\AttachmentImageCodec.cs" Link="Protocol\AttachmentImageCodec.cs" />
     <Compile Include="..\src\Automaton.Core\Services\StreamActivityText.cs" Link="Protocol\StreamActivityText.cs" />
     <Compile Include="..\src\Automaton.Core\Models\ConnectedDeviceInfo.cs" Link="Protocol\ConnectedDeviceInfo.cs" />
     <Compile Include="..\src\Automaton.Core\Services\ConnectionMessageSerializer.cs" Link="Protocol\ConnectionMessageSerializer.cs" />
@@ -53,9 +54,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AndroidAsset Include="..\src\Automaton.Core\Licenses\BitMiracle.LibTiff.NET-2.4.660.txt" Link="licenses\BitMiracle.LibTiff.NET-2.4.660.txt" />
     <PackageReference Include="Xamarin.AndroidX.AppCompat" Version="1.7.1.3" />
     <!-- Photos and files sent to a chat are prepared as the desktop prepares them (AttachmentPreparer). -->
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Android" Version="3.119.4" />
+    <PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
   </ItemGroup>
 
 </Project>

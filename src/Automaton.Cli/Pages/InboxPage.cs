@@ -1,170 +1,60 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
+using System.Text.Json;
+using Automaton.Cli.Services;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Terminal.Gui;
 
 namespace Automaton.Cli.Pages;
 
-/// <summary>
-/// Inbox page (Phase 3): lists the alerts raised by calendar watches and
-/// background checks (<see cref="InboxService"/>) with mark-read and archive
-/// actions on the selected row. The tree's unread badge picks the count up on
-/// its next refresh tick.
-/// </summary>
-internal sealed class InboxPage : ListPageBase
+internal sealed class InboxPage() : WorkspaceListPage("inbox", "Inbox")
 {
     private InboxService? _service;
-
-    public InboxPage()
-        : base("inbox", "Inbox")
+    private bool _all, _unread;
+    public InboxService? Service { get => _service; set { _service = value; Refresh(); } }
+    internal Func<CliInboxSource, CancellationToken, Task>? SourceRequested { get; set; }
+    protected override async Task<List<PageListItem>> BuildItemsAsync(CancellationToken refreshToken)
     {
+        if (_service == null) return [new("Inbox service not attached yet.")];
+        var origins = new CliInboxOrigins();
+        var items = await _service.ListAsync(_unread ? "unread" : null);
+        var rows = items.Where(item => _all || item.Status != InboxItemStatus.Archived).Select(item =>
+        {
+            var origin = origins.Get(item.Id);
+            var device = origin == null ? "origin unknown" : origin.Local ? "local" : "peer " + Truncate(origin.DeviceId, 32);
+            return new PageListItem($"[{item.Status}] [{device}] {item.CreatedAt.ToLocalTime():MM-dd HH:mm} {Truncate(item.Title ?? item.Message.ReplaceLineEndings(" "), 80)}", item, item.Id);
+        }).ToList();
+        return rows.Count == 0 ? [new("No inbox alerts in this filter.")] : rows;
     }
-
-    public InboxService? Service
-    {
-        get => _service;
-        set
-        {
-            _service = value;
-            Refresh();
-        }
-    }
-
-    protected override async Task<List<PageListItem>> BuildItemsAsync()
-    {
-        var service = _service;
-        if (service == null)
-        {
-            return [new PageListItem("Inbox service not attached yet.")];
-        }
-
-        var items = await service.ListAsync();
-        if (items.Count == 0)
-        {
-            return [new PageListItem("No inbox alerts.")];
-        }
-
-        var rows = new List<PageListItem>(items.Count);
-        foreach (var item in items)
-        {
-            var marker = item.Status switch
-            {
-                InboxItemStatus.Unread => "U",
-                InboxItemStatus.Archived => "A",
-                _ => " ",
-            };
-            var title = !string.IsNullOrWhiteSpace(item.Title) ? item.Title! : Truncate(item.Message?.ReplaceLineEndings(" "), 60);
-            rows.Add(new PageListItem($"[{marker}] {RelativeTime(item.CreatedAt),-9} {Truncate(title, 100)}", item));
-        }
-
-        return rows;
-    }
-
-    protected override string BuildFooter()
-    {
-        var item = SelectedItem?.Tag as InboxItem;
-        var hint = "↑/↓ select   m mark read   a archive   r refresh   Esc back";
-        if (item == null)
-        {
-            return hint;
-        }
-
-        var summary = Truncate(item.Message?.ReplaceLineEndings(" "), 60);
-        return $"{hint}   — {item.Status}: {summary}";
-    }
-
+    protected override string BuildFooter() => "Actions reads or archives alerts, opens source chats and filters the inbox.";
     protected override void HandleActionKey(View.KeyEventEventArgs args)
     {
-        var key = args.KeyEvent.Key;
-        if (key == (Key)'m' || key == Key.M)
+        if (args.KeyEvent.IsCtrl || args.KeyEvent.IsAlt || (args.KeyEvent.Key & (Key.CtrlMask | Key.AltMask)) != 0) return;
+        var key = args.KeyEvent.Key == Key.Enter ? 'v' : char.ToLowerInvariant((char)((uint)args.KeyEvent.Key & 0xffff));
+        if (!"mavouf".Contains(key)) return;
+        args.Handled = true; var selected = SelectedItem?.Tag as InboxItem;
+        RunAction(async token =>
         {
-            args.Handled = true;
-            _ = MarkReadAsync();
-        }
-        else if (key == (Key)'a' || key == Key.A)
-        {
-            args.Handled = true;
-            _ = ArchiveAsync();
-        }
-    }
-
-    private async Task MarkReadAsync()
-    {
-        var item = SelectedItem?.Tag as InboxItem;
-        var service = _service;
-        if (item == null || service == null)
-        {
-            SetFooter("Select an alert first.");
-            return;
-        }
-
-        if (item.Status != InboxItemStatus.Unread)
-        {
-            SetFooter($"'{Truncate(item.Title ?? item.Message, 40)}' is already {item.Status.ToString().ToLowerInvariant()}.");
-            return;
-        }
-
-        try
-        {
-            await service.MarkReadAsync(item.Id);
-            SetFooter($"Marked read: {Truncate(item.Title ?? item.Message, 40)}");
-        }
-        catch (Exception ex)
-        {
-            SetFooter($"Mark read failed: {ex.Message}");
-        }
-
-        Refresh();
-    }
-
-    private async Task ArchiveAsync()
-    {
-        var item = SelectedItem?.Tag as InboxItem;
-        var service = _service;
-        if (item == null || service == null)
-        {
-            SetFooter("Select an alert first.");
-            return;
-        }
-
-        try
-        {
-            await service.ArchiveAsync(item.Id);
-            SetFooter($"Archived: {Truncate(item.Title ?? item.Message, 40)}");
-        }
-        catch (Exception ex)
-        {
-            SetFooter($"Archive failed: {ex.Message}");
-        }
-
-        Refresh();
-    }
-
-    private static string RelativeTime(DateTime utc)
-    {
-        var diff = DateTime.UtcNow - utc;
-        if (diff.TotalMinutes < 1)
-        {
-            return "now";
-        }
-
-        if (diff.TotalHours < 1)
-        {
-            return $"{(int)diff.TotalMinutes}m";
-        }
-
-        if (diff.TotalDays < 1)
-        {
-            return $"{(int)diff.TotalHours}h";
-        }
-
-        if (diff.TotalDays < 7)
-        {
-            return $"{(int)diff.TotalDays}d";
-        }
-
-        return utc.ToString("MMM d");
+            if (key == 'u') { _all = !_all; Refresh(); return; }
+            if (key == 'f') { _unread = !_unread; Refresh(); return; }
+            var service = _service ?? throw new InvalidOperationException("Inbox service not attached.");
+            if (selected == null) throw new InvalidOperationException("Select an alert first.");
+            var item = await service.GetAsync(selected.Id) ?? throw new InvalidOperationException("The alert no longer exists.");
+            token.ThrowIfCancellationRequested();
+            var origins = new CliInboxOrigins();
+            if (key == 'v')
+            {
+                var origin = origins.Get(item.Id);
+                var localTask = origin is { Local: true } && item.SourceTaskId != null ? await new CalendarService().GetTaskAsync(item.SourceTaskId) : null;
+                ShowDetailsOnUi("Alert and source", JsonSerializer.Serialize(new { item, origin, localTask }, CliGoalCommand.Json), token); return;
+            }
+            if (key == 'o')
+            {
+                var source = await origins.Source(item);
+                await (SourceRequested ?? throw new InvalidOperationException("Source navigation is still initializing."))(source, token); return;
+            }
+            if (key == 'm') await service.MarkReadAsync(item.Id);
+            else await service.ArchiveAsync(item.Id);
+            Refresh();
+        });
     }
 }

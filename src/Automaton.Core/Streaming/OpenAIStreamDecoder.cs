@@ -64,7 +64,14 @@ public static class OpenAIStreamDecoder
         var choice = chunk.Choices?.FirstOrDefault();
         if (choice == null)
         {
-            return Array.Empty<LlmStreamEvent>();
+            // include_usage streams finish with a usage-only chunk whose choices
+            // array is empty. Keep its accounting without inventing content.
+            return chunk.Usage == null
+                ? Array.Empty<LlmStreamEvent>()
+                : new LlmStreamEvent[] { new UsageEvent(
+                    chunk.Usage.PromptTokens,
+                    chunk.Usage.CompletionTokens,
+                    chunk.Usage.TotalTokens) };
         }
 
         var events = new List<LlmStreamEvent>();

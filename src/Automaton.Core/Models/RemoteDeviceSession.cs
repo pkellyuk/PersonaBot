@@ -6,6 +6,7 @@ public sealed class RemoteDeviceSession
     public string RemoteDeviceId { get; set; } = string.Empty;
     public string RemoteDeviceName { get; set; } = string.Empty;
     public List<RemoteDeviceSessionMessage> Messages { get; set; } = [];
+    public bool DiagnosticHistoryTruncated { get; set; }
 }
 
 public sealed class RemoteDeviceSessionMessage

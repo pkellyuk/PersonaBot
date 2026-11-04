@@ -77,6 +77,51 @@ public sealed class CalendarSchedulerServiceTests : IDisposable
         Assert.Empty(await _db.Inbox.ListAsync());
     }
 
+    [Theory]
+    [InlineData("UTC", false)]
+    [InlineData("Pacific/Kiritimati", false)]
+    [InlineData("America/Los_Angeles", false)]
+    [InlineData("UTC", true)]
+    [InlineData("Pacific/Kiritimati", true)]
+    [InlineData("America/Los_Angeles", true)]
+    public async Task HumanCompletedRecurringOccurrence_IsNotExecutedByScheduler(string zoneId, bool legacyPointer)
+    {
+        var scheduler = NewScheduler();
+        var task = CalendarTestDatabase.DueDaily();
+        var due = task.NextRunAt!.Value;
+        var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(due, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById(zoneId));
+        task.Schedule.TimeZoneId = zoneId;
+        task.DueDate = local.Date.AddDays(-3);
+        task.DueTime = local.ToString("HH:mm");
+        await _db.Calendar.CreateTaskAsync(task);
+        await _db.Calendar.CompleteTaskAsync(task.Id, local.Date);
+        if (legacyPointer) await _db.Calendar.SetNextAsync(task.Id, due);
+
+        await scheduler.PollOnceAsync(CancellationToken.None);
+        await WaitForIdleAsync(scheduler, task.Id);
+
+        Assert.Empty(_runner.Calls);
+        var saved = (await _db.Calendar.GetTaskAsync(task.Id))!;
+        Assert.Equal(CalendarTaskStatus.Pending, saved.Status);
+        Assert.True(saved.NextRunAt > due);
+        Assert.Equal(0, saved.RunCount);
+        Assert.Empty(await _db.Calendar.ListRunsAsync(task.Id));
+        Assert.Equal(local.Date, Assert.Single(await _db.Calendar.GetOccurrencesAsync(task.Id)).OccurrenceDate);
+    }
+
+    [Fact]
+    public async Task ConsumedRecurringOverrideDoesNotRunAgainAtTheSameMovedTime()
+    {
+        var scheduler = NewScheduler();
+        var task = CalendarTestDatabase.DueDaily();
+        task.Schedule.NextOverrideUtc = task.NextRunAt;
+        await RunOnceAsync(scheduler, task);
+        await scheduler.PollOnceAsync(CancellationToken.None);
+        await WaitForIdleAsync(scheduler, task.Id);
+        Assert.Single(_runner.Calls);
+        Assert.Null((await _db.Calendar.GetTaskAsync(task.Id))!.Schedule.NextOverrideUtc);
+    }
+
     [Fact]
     public async Task DueRecurring_AdvancesToTheNextOccurrenceAndStaysPending()
     {

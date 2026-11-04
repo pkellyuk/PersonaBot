@@ -1,4 +1,5 @@
 using Automaton.Core.Models;
+using Automaton.Core.Services;
 using Terminal.Gui;
 
 namespace Automaton.Cli.Pages;
@@ -10,9 +11,12 @@ namespace Automaton.Cli.Pages;
 /// </summary>
 internal sealed class ModelsPage : ListPageBase
 {
-    private sealed record ModelRow(string ProviderKey, string ModelId);
+    internal sealed record PeerChoice(string Id, string Label, bool Active);
+    private sealed record ModelRow(string ProviderKey, string ModelId, bool Enabled, bool Peer = false);
     private Func<AppConfig>? _configProvider;
     private Func<string, Task>? _selectHandler;
+    private Func<IReadOnlyList<PeerChoice>?>? _peerChoices;
+    internal void ConfigurePeer(Func<IReadOnlyList<PeerChoice>?> choices) { _peerChoices = choices; Refresh(); }
 
     public ModelsPage()
         : base("models", "Models")
@@ -28,8 +32,14 @@ internal sealed class ModelsPage : ListPageBase
         Refresh();
     }
 
-    protected override Task<List<PageListItem>> BuildItemsAsync()
+    protected override Task<List<PageListItem>> BuildItemsAsync(CancellationToken refreshToken)
     {
+        var peerChoices = _peerChoices?.Invoke();
+        if (peerChoices != null)
+            return Task.FromResult(peerChoices.Count == 0
+                ? new List<PageListItem> { new("No peer models advertised. Open a saved peer chat or update its owner.") }
+                : peerChoices.Select(choice => new PageListItem($"[{(choice.Active ? "*" : " ")}] [peer] {choice.Label}",
+                    new ModelRow(choice.Id, choice.Label, true, Peer: true))).ToList());
         var config = _configProvider?.Invoke();
         if (config == null)
         {
@@ -41,31 +51,34 @@ internal sealed class ModelsPage : ListPageBase
             .OrderBy(provider => provider.Key, StringComparer.OrdinalIgnoreCase)
             .Select(provider =>
             {
-                var model = provider.Value.DefaultModel ?? "(provider default)";
+                var model = string.Equals(provider.Key, activeProvider, StringComparison.OrdinalIgnoreCase)
+                    ? config.Llm.Model : ConversationModelResolver.ResolveProviderModelId(config, provider.Key, provider.Value);
                 var active = string.Equals(provider.Key, activeProvider, StringComparison.OrdinalIgnoreCase) ? "*" : " ";
                 var enabled = provider.Value.Enabled ? "on " : "off";
                 return new PageListItem(
                     $"[{active}] [{enabled}] {provider.Key} — {model}",
-                    new ModelRow(provider.Key, model));
+                    new ModelRow(provider.Key, model, provider.Value.Enabled));
             })
             .ToList();
 
         return Task.FromResult(rows.Count == 0
-            ? new List<PageListItem> { new("No providers configured. Press 'c' to configure providers.") }
+            ? new List<PageListItem> { new("No providers configured. Use Actions > Configure providers.") }
             : rows);
     }
 
     protected override string BuildFooter()
     {
-        const string hint = "↑/↓ select   s set active   c configure   r refresh   Esc back";
+        var hint = _peerChoices?.Invoke() != null
+            ? "Peer models · Actions selects models or configures LOCAL providers."
+            : "Actions selects models or configures providers.";
         return SelectedItem?.Tag is ModelRow row
-            ? $"{hint}   — {row.ProviderKey}: {row.ModelId}"
+            ? row.Peer ? $"{hint}   — {row.ModelId}" : $"{hint}   — {row.ProviderKey}: {row.ModelId}"
             : hint;
     }
 
     protected override void HandleActionKey(View.KeyEventEventArgs args)
     {
-        if (args.KeyEvent.Key is (Key)'s' or Key.S)
+        if (args.KeyEvent.Key is Key.Enter or (Key)'s' or Key.S)
         {
             args.Handled = true;
             _ = SelectAsync();
@@ -87,8 +100,9 @@ internal sealed class ModelsPage : ListPageBase
 
         try
         {
+            if (!row.Enabled) throw new InvalidOperationException("Enable this provider in Providers before selecting it.");
             await _selectHandler(row.ProviderKey);
-            SetFooter($"Active model: {row.ProviderKey} — {row.ModelId}");
+            SetFooter(row.Peer ? $"Peer settings updated: {row.ModelId}" : $"Active model: {row.ProviderKey} — {row.ModelId}");
             Refresh();
         }
         catch (Exception ex)

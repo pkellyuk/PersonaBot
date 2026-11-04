@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text;
 using Terminal.Gui;
 using TAttribute = Terminal.Gui.Attribute;
 using TuiApplication = Terminal.Gui.Application;
@@ -9,10 +10,11 @@ namespace Automaton.Cli.Widgets;
 /// <summary>
 /// Multi-line text input with cursor, selection, wrapping, scroll, and mouse support.
 /// </summary>
-internal sealed class ComposerView : View
+internal sealed partial class ComposerView : View
 {
-    private static readonly TAttribute InputBackgroundAttribute = TAttribute.Make(Color.White, Color.Black);
-    private static readonly TAttribute InputSelectionAttribute = TAttribute.Make(Color.Black, Color.Gray);
+    private TAttribute InputBackgroundAttribute => ColorScheme?.Normal ?? TAttribute.Make(Color.White, Color.Black);
+    private static TAttribute InputSelectionAttribute => Shell.CliTheme.UsesExtendedPalette
+        ? TAttribute.Make(Color.White, Color.Magenta) : TAttribute.Make(Color.Black, Color.Gray);
 
     private readonly record struct WrappedComposerLine(int StartIndex, int Length);
 
@@ -27,6 +29,7 @@ internal sealed class ComposerView : View
     private int? _selectionHead;
 
     public event Action? TextChanged;
+    internal string? Placeholder { get; set; }
 
     public Action<int, int>? ContextMenuRequested { get; set; }
 
@@ -49,12 +52,12 @@ internal sealed class ComposerView : View
 
     public Point CursorPosition
     {
-        get => new(_cursorColumn, _cursorRow);
+        get { RewrapIfNeeded(force: false); return new(VisualColumn(_wrappedLines[_cursorRow], _cursorColumn), _cursorRow); }
         set
         {
             RewrapIfNeeded(force: false);
             _cursorRow = Math.Clamp(value.Y, 0, _wrappedLines.Count - 1);
-            _cursorColumn = Math.Clamp(value.X, 0, _wrappedLines[_cursorRow].Length);
+            _cursorColumn = OffsetAtColumn(_wrappedLines[_cursorRow], Math.Max(value.X, 0));
             _preferredColumn = -1;
             EnsureCursorVisible();
             SetNeedsDisplay();
@@ -113,7 +116,8 @@ internal sealed class ComposerView : View
             return;
         }
 
-        ApplyTextChange(string.Concat(_text[..(cursorIndex - 1)], _text[cursorIndex..]), cursorIndex - 1);
+        var previous = PreviousBoundary(cursorIndex);
+        ApplyTextChange(string.Concat(_text[..previous], _text[cursorIndex..]), previous);
     }
 
     public void DeleteForward()
@@ -131,7 +135,7 @@ internal sealed class ComposerView : View
             return;
         }
 
-        ApplyTextChange(string.Concat(_text[..cursorIndex], _text[(cursorIndex + 1)..]), cursorIndex);
+        ApplyTextChange(string.Concat(_text[..cursorIndex], _text[NextBoundary(cursorIndex)..]), cursorIndex);
     }
 
     public void MoveCursorLeft()
@@ -146,7 +150,7 @@ internal sealed class ComposerView : View
 
         if (_cursorColumn > 0)
         {
-            _cursorColumn--;
+            _cursorColumn = PreviousBoundary(GetCursorIndex()) - _wrappedLines[_cursorRow].StartIndex;
         }
         else if (_cursorRow > 0)
         {
@@ -172,7 +176,7 @@ internal sealed class ComposerView : View
         var currentLine = _wrappedLines[_cursorRow];
         if (_cursorColumn < currentLine.Length)
         {
-            _cursorColumn++;
+            _cursorColumn = Math.Min(NextBoundary(GetCursorIndex()) - currentLine.StartIndex, currentLine.Length);
         }
         else if (_cursorRow + 1 < _wrappedLines.Count)
         {
@@ -195,11 +199,11 @@ internal sealed class ComposerView : View
 
         if (_preferredColumn < 0)
         {
-            _preferredColumn = _cursorColumn;
+            _preferredColumn = VisualColumn(_wrappedLines[_cursorRow], _cursorColumn);
         }
 
         _cursorRow--;
-        _cursorColumn = Math.Min(_preferredColumn, _wrappedLines[_cursorRow].Length);
+        _cursorColumn = OffsetAtColumn(_wrappedLines[_cursorRow], _preferredColumn);
         EnsureCursorVisible();
         SetNeedsDisplay();
     }
@@ -214,11 +218,11 @@ internal sealed class ComposerView : View
 
         if (_preferredColumn < 0)
         {
-            _preferredColumn = _cursorColumn;
+            _preferredColumn = VisualColumn(_wrappedLines[_cursorRow], _cursorColumn);
         }
 
         _cursorRow++;
-        _cursorColumn = Math.Min(_preferredColumn, _wrappedLines[_cursorRow].Length);
+        _cursorColumn = OffsetAtColumn(_wrappedLines[_cursorRow], _preferredColumn);
         EnsureCursorVisible();
         SetNeedsDisplay();
     }
@@ -245,7 +249,7 @@ internal sealed class ComposerView : View
     {
         RewrapIfNeeded(force: false);
 
-        var index = Math.Clamp(absoluteIndex, 0, _text.Length);
+        var index = SnapBoundary(absoluteIndex);
         var targetRow = 0;
         for (var row = 0; row < _wrappedLines.Count; row++)
         {
@@ -310,6 +314,23 @@ internal sealed class ComposerView : View
         Driver.SetAttribute(InputBackgroundAttribute);
         Clear();
 
+        if (_text.Length == 0 && !string.IsNullOrEmpty(Placeholder))
+        {
+            Driver.SetAttribute(ColorScheme?.Disabled ?? TAttribute.Make(Color.DarkGray, Color.Black));
+            var row = 0; var column = 0;
+            foreach (var rune in Placeholder.EnumerateRunes())
+            {
+                var display = new global::System.Rune((uint)rune.Value);
+                var width = Math.Max(0, global::System.Rune.ColumnWidth(display));
+                if (width > bounds.Width) continue;
+                if (rune.Value == '\n' || column + width > bounds.Width) { row++; column = 0; }
+                if (row >= bounds.Height || bounds.Width <= 0) break;
+                if (rune.Value == '\n') continue;
+                Move(column, row); Driver.AddRune(display); column += width;
+            }
+            return;
+        }
+
         var hasSelection = TryGetSelectionRange(out var selectionStart, out var selectionEnd);
 
         for (var row = 0; row < bounds.Height; row++)
@@ -321,20 +342,19 @@ internal sealed class ComposerView : View
             }
 
             var wrappedLine = _wrappedLines[lineIndex];
-            var lineText = wrappedLine.Length == 0
-                ? string.Empty
-                : _text.Substring(wrappedLine.StartIndex, wrappedLine.Length);
-
             Move(0, row);
-            for (var column = 0; column < Math.Min(lineText.Length, bounds.Width); column++)
+            var column = 0;
+            foreach (var element in Elements(wrappedLine))
             {
-                var textIndex = wrappedLine.StartIndex + column;
+                if (column + element.Width > bounds.Width) break;
+                var textIndex = element.Start;
                 var attribute = hasSelection && textIndex >= selectionStart && textIndex < selectionEnd
                     ? InputSelectionAttribute
                     : InputBackgroundAttribute;
 
                 Driver.SetAttribute(attribute);
-                Driver.AddStr(lineText[column].ToString());
+                Driver.AddStr(element.Display);
+                column += element.Width;
             }
         }
     }
@@ -350,7 +370,7 @@ internal sealed class ComposerView : View
 
         RewrapIfNeeded(force: false);
         EnsureCursorVisible();
-        Move(Math.Clamp(_cursorColumn, 0, Math.Max(Bounds.Width - 1, 0)), Math.Clamp(_cursorRow - _topRow, 0, Math.Max(Bounds.Height - 1, 0)));
+        Move(Math.Clamp(VisualColumn(_wrappedLines[_cursorRow], _cursorColumn), 0, Math.Max(Bounds.Width - 1, 0)), Math.Clamp(_cursorRow - _topRow, 0, Math.Max(Bounds.Height - 1, 0)));
         TuiApplication.Driver?.EnsureCursorVisibility();
     }
 
@@ -445,6 +465,7 @@ internal sealed class ComposerView : View
     private void BuildWrappedLines(int width)
     {
         _wrappedLines.Clear();
+        RebuildElements();
 
         if (_text.Length == 0)
         {
@@ -454,10 +475,10 @@ internal sealed class ComposerView : View
 
         var lineStart = 0;
         var column = 0;
-        for (var index = 0; index < _text.Length; index++)
+        foreach (var element in _elements)
         {
-            var character = _text[index];
-            if (character == '\n')
+            var index = element.Start;
+            if (_text[index] == '\n')
             {
                 _wrappedLines.Add(new WrappedComposerLine(lineStart, index - lineStart));
                 lineStart = index + 1;
@@ -471,14 +492,14 @@ internal sealed class ComposerView : View
                 continue;
             }
 
-            if (column == width)
+            if (column > 0 && column + element.Width > width)
             {
                 _wrappedLines.Add(new WrappedComposerLine(lineStart, index - lineStart));
                 lineStart = index;
                 column = 0;
             }
 
-            column++;
+            column += element.Width;
         }
 
         if (_wrappedLines.Count == 0 || _wrappedLines[^1].StartIndex != lineStart)
@@ -519,7 +540,7 @@ internal sealed class ComposerView : View
         RewrapIfNeeded(force: false);
         var lineIndex = Math.Clamp(_topRow + y, 0, _wrappedLines.Count - 1);
         _cursorRow = lineIndex;
-        _cursorColumn = Math.Clamp(x, 0, _wrappedLines[lineIndex].Length);
+        _cursorColumn = OffsetAtColumn(_wrappedLines[lineIndex], Math.Max(x, 0));
         _preferredColumn = -1;
         EnsureCursorVisible();
         SetNeedsDisplay();
@@ -538,7 +559,7 @@ internal sealed class ComposerView : View
 
     private void SetCursorIndexUnsafe(int absoluteIndex)
     {
-        var index = Math.Clamp(absoluteIndex, 0, _text.Length);
+        var index = SnapBoundary(absoluteIndex);
         var targetRow = 0;
         for (var row = 0; row < _wrappedLines.Count; row++)
         {

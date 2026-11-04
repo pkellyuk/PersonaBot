@@ -8,6 +8,16 @@ namespace Automaton.Cli.Shell;
 /// </summary>
 internal static class KeyUtils
 {
+    /// <summary>Terminal Tab can arrive as Ctrl+I; reverse Tab can carry Shift.</summary>
+    public static bool TryGetTabDirection(KeyEvent keyEvent, out bool backwards)
+    {
+        backwards = MatchesSpecialKey(keyEvent, Key.BackTab) ||
+            MatchesSpecialKey(keyEvent, Key.BackTab, requireShift: true) ||
+            MatchesSpecialKey(keyEvent, Key.Tab, requireShift: true);
+        return backwards || MatchesSpecialKey(keyEvent, Key.Tab) ||
+            MatchesSpecialKey(keyEvent, Key.I, requireCtrl: true);
+    }
+
     /// <summary>
     /// True when <paramref name="keyEvent"/> is exactly <paramref name="expectedKey"/>
     /// with the requested modifier state (modifier bits are normalized out before

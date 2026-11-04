@@ -1,13 +1,15 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Automaton.Core.Models;
+using Automaton.Core.Interfaces;
 using Automaton.Core.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -24,10 +26,22 @@ public sealed class CliMasterServerService : IAsyncDisposable
     private readonly DeviceTopologyService _deviceTopologyService;
     private readonly IMasterCertificateService _certificateService;
     private readonly RemoteSessionService _remoteSessionService;
+    private readonly IHostedWork? _workHost;
+    private readonly IConnectionSendQueue _sendQueue;
+    private readonly bool _ownsSendQueue;
+    private readonly IConnectionTopologyPolicy _topologyPolicy;
+    private readonly CliMasterMessageRouter _router;
     private readonly ConcurrentDictionary<string, AuthenticatedSocket> _connections = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, string> _latestTreeSnapshotsByDevice = new(StringComparer.Ordinal);
+    private readonly CliTreeSnapshotCache _treeSnapshots = new();
+    private long _localTreeSequence;
+    private int _activeSocketRequests;
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+    private CliTopologyPublication _topologyPublication;
+    private bool _disposed;
     private IHost? _host;
     private X509Certificate2? _serverCertificate;
+    internal (string? Path, string? Thumbprint)? AppliedCertificate { get; private set; }
+    internal event EventHandler<ConnectionEnvelope>? LocalEnvelopeReceived;
 
     public CliMasterServerService(
         DeviceIdentityService deviceIdentityService,
@@ -35,7 +49,10 @@ public sealed class CliMasterServerService : IAsyncDisposable
         ConnectionRuntimeStatusService connectionRuntimeStatusService,
         DeviceTopologyService deviceTopologyService,
         IMasterCertificateService certificateService,
-        RemoteSessionService remoteSessionService)
+        RemoteSessionService remoteSessionService,
+        IHostedWork? workHost = null,
+        IConnectionSendQueue? sendQueue = null,
+        IConnectionTopologyPolicy? topologyPolicy = null)
     {
         AutomatonDebug.Log("CliMasterServerService: Constructor entry");
         _deviceIdentityService = deviceIdentityService;
@@ -44,11 +61,33 @@ public sealed class CliMasterServerService : IAsyncDisposable
         _deviceTopologyService = deviceTopologyService;
         _certificateService = certificateService;
         _remoteSessionService = remoteSessionService;
+        _workHost = workHost;
+        _sendQueue = sendQueue ?? new CliSocketSendQueue();
+        _ownsSendQueue = sendQueue == null;
+        _topologyPolicy = topologyPolicy ?? new CliTopologyPolicy();
+        _topologyPublication = new(PublishTopologyOnceAsync);
+        _sendQueue.Failed += OnSocketFailed;
+        _router = new CliMasterMessageRouter(
+            () => _deviceIdentityService.LoadOrCreate().DeviceId,
+            envelope =>
+            {
+                LocalEnvelopeReceived?.Invoke(this, envelope);
+                _remoteSessionService.HandleInboundEnvelope(envelope);
+            },
+            SendEnvelopeToPeerAsync,
+            (envelope, excluded, token) => BroadcastEnvelopeAsync(envelope, excluded, token));
         _remoteSessionService.OutboundMessageCreated += OnOutboundMessageCreated;
         AutomatonDebug.Log("CliMasterServerService: Constructor exit");
     }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try { ObjectDisposedException.ThrowIf(_disposed, this); await StartCoreAsync(cancellationToken).ConfigureAwait(false); }
+        finally { _lifecycle.Release(); }
+    }
+
+    private async Task StartCoreAsync(CancellationToken cancellationToken)
     {
         AutomatonDebug.Log("CliMasterServerService.StartAsync: Entry");
         if (_host != null)
@@ -66,7 +105,9 @@ public sealed class CliMasterServerService : IAsyncDisposable
             return;
         }
 
+        if (!_topologyPublication.IsOpen) _topologyPublication = new(PublishTopologyOnceAsync);
         var identity = _deviceIdentityService.LoadOrCreate();
+        if (!ValidateTopology(identity, [], out var initialRefusal)) throw new InvalidOperationException(initialRefusal ?? "Master topology metadata is invalid.");
         var certificateResult = await _certificateService.GenerateAsync();
         config.Master.CertificatePath = certificateResult.CertificatePath;
         config.Master.CertificateThumbprint = certificateResult.Thumbprint;
@@ -91,6 +132,8 @@ public sealed class CliMasterServerService : IAsyncDisposable
             {
                 webBuilder.ConfigureKestrel(options =>
                 {
+                    options.Limits.MaxConcurrentConnections = CliTopologyPolicy.MaximumPeers + 16;
+                    options.Limits.MaxConcurrentUpgradedConnections = CliTopologyPolicy.MaximumPeers + 16;
                     options.ListenAnyIP(config.Master.ListenPort, listen => listen.UseHttps(_serverCertificate!));
                 });
 
@@ -110,6 +153,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
         try
         {
             await _host.StartAsync(cancellationToken);
+            AppliedCertificate = (certificateResult.CertificatePath, certificateResult.Thumbprint);
             _connectionRuntimeStatusService.Update(
                 ConnectionMode.Master,
                 ConnectionRuntimeState.Listening,
@@ -124,6 +168,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
                 ConnectionMode.Master,
                 ConnectionRuntimeState.Idle,
                 $"Port {config.Master.ListenPort} is already in use. Another instance may be running as master. Use '/connection status' to check.");
+            _host.Dispose();
             _host = null;
             _serverCertificate?.Dispose();
             _serverCertificate = null;
@@ -138,27 +183,48 @@ public sealed class CliMasterServerService : IAsyncDisposable
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
-        AutomatonDebug.Log("CliMasterServerService.StopAsync: Entry");
-        if (_host == null)
+        // Once cleanup is requested, a cancelled caller cannot abandon its owner.
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try { if (!_disposed) await StopCoreAsync(cancellationToken).ConfigureAwait(false); }
+        finally { _lifecycle.Release(); }
+    }
+
+    private async Task StopCoreAsync(CancellationToken cancellationToken)
+    {
+        var publication = _topologyPublication; publication.Close();
+        var host = _host; _host = null;
+        AppliedCertificate = null;
+        List<AuthenticatedSocket> connections;
+        lock (_treeSnapshots.Sync)
         {
-            _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Idle, "Master mode stopped.");
-            return;
+            connections = _connections.Values.ToList(); _connections.Clear(); _treeSnapshots.Clear(); _localTreeSequence = 0;
         }
-
-        var host = _host;
-        _host = null;
-
-        // Do NOT dispose SendLock here: fire-and-forget sends may still be in
-        // flight. SemaphoreSlim is fully managed (no unmanaged handle unless
-        // AvailableWaitHandle is touched), so GC reclaims it once outstanding
-        // sends complete.
-        _connections.Clear();
-        _deviceTopologyService.Clear();
-        await host.StopAsync(cancellationToken);
-        host.Dispose();
-        _serverCertificate?.Dispose();
-        _serverCertificate = null;
-        _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Idle, "Master mode stopped.");
+        var failures = new List<Exception>();
+        foreach (var connection in connections)
+        {
+            try { connection.Socket.Abort(); } catch (ObjectDisposedException) { } catch (Exception ex) { failures.Add(ex); }
+            try { _remoteSessionService.NotifyTransportDisconnected(connection.DeviceId, "The master connection stopped."); } catch (Exception ex) { failures.Add(ex); }
+        }
+        try
+        {
+            try { await publication.StopAsync().ConfigureAwait(false); } catch (Exception ex) { failures.Add(ex); }
+            var drains = connections.Select(async connection =>
+            {
+                try { await _sendQueue.CloseAsync(connection.Socket).ConfigureAwait(false); }
+                catch (Exception ex) { lock (failures) failures.Add(ex); }
+            });
+            await Task.WhenAll(drains).ConfigureAwait(false);
+            if (host != null) { try { await host.StopAsync(cancellationToken).ConfigureAwait(false); } catch (Exception ex) { failures.Add(ex); } }
+        }
+        finally
+        {
+            try { host?.Dispose(); } catch (Exception ex) { failures.Add(ex); }
+            try { _serverCertificate?.Dispose(); } catch (Exception ex) { failures.Add(ex); }
+            _serverCertificate = null;
+            try { _deviceTopologyService.Clear(); } catch (Exception ex) { failures.Add(ex); }
+            try { _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Idle, "Master mode stopped."); } catch (Exception ex) { failures.Add(ex); }
+        }
+        if (failures.Count > 0) throw new AggregateException("CLI master cleanup failed after draining its owned work.", failures);
     }
 
     private void ConfigureSocketEndpoint(IApplicationBuilder app)
@@ -171,19 +237,40 @@ public sealed class CliMasterServerService : IAsyncDisposable
                 return;
             }
 
-            using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            await HandleSocketAsync(socket, context.RequestAborted);
+            // Application admission also covers multiplexed HTTP/2 WebSockets;
+            // Kestrel's upgraded-connection limit alone covers HTTP/1 upgrades.
+            if (Interlocked.Increment(ref _activeSocketRequests) > CliTopologyPolicy.MaximumPeers + 16)
+            {
+                Interlocked.Decrement(ref _activeSocketRequests);
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
+            try
+            {
+                var publication = _topologyPublication;
+                using var socket = await context.WebSockets.AcceptWebSocketAsync();
+                await HandleSocketForPublicationAsync(socket, publication, context.RequestAborted);
+            }
+            finally { Interlocked.Decrement(ref _activeSocketRequests); }
         });
     }
 
-    private async Task HandleSocketAsync(WebSocket socket, CancellationToken cancellationToken)
+    private Task HandleSocketAsync(WebSocket socket, CancellationToken cancellationToken)
+        => HandleSocketForPublicationAsync(socket, _topologyPublication, cancellationToken);
+
+    private async Task HandleSocketForPublicationAsync(WebSocket socket, CliTopologyPublication publication, CancellationToken cancellationToken)
     {
+        if (!publication.IsOpen) return;
+        using var connectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, publication.Token);
+        cancellationToken = connectionLifetime.Token;
         string? authenticatedDeviceId = null;
         AuthenticatedSocket? registered = null;
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        handshake.CancelAfter(TimeSpan.FromSeconds(10));
 
         try
         {
-            var helloEnvelope = (await ReceiveAsync(socket, cancellationToken))?.Envelope;
+            var helloEnvelope = (await ReceiveAsync(socket, handshake.Token, 65536))?.Envelope;
             if (helloEnvelope?.Type != ConnectionMessageTypes.RegisterHello)
             {
                 await SendErrorAsync(socket, "Expected register_hello.", cancellationToken);
@@ -191,9 +278,9 @@ public sealed class CliMasterServerService : IAsyncDisposable
             }
 
             var helloBody = ConnectionMessageSerializer.DeserializeBody<RegisterHelloBody>(helloEnvelope);
-            if (helloBody == null)
+            if (helloBody == null || !CliTopologyPolicy.ValidRegistration(helloEnvelope.SourceDeviceId, helloBody))
             {
-                await SendErrorAsync(socket, "Missing register body.", cancellationToken);
+                await SendErrorAsync(socket, "Invalid or oversized registration metadata.", cancellationToken);
                 return;
             }
 
@@ -208,7 +295,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
                     replyTo: helloEnvelope.Id),
                 cancellationToken);
 
-            var authEnvelope = (await ReceiveAsync(socket, cancellationToken))?.Envelope;
+            var authEnvelope = (await ReceiveAsync(socket, handshake.Token, 65536))?.Envelope;
             if (authEnvelope?.Type != ConnectionMessageTypes.AuthResponse)
             {
                 await SendErrorAsync(socket, "Expected auth_response.", cancellationToken);
@@ -227,9 +314,39 @@ public sealed class CliMasterServerService : IAsyncDisposable
             }
 
             authenticatedDeviceId = helloEnvelope.SourceDeviceId;
-            if (_connections.TryGetValue(authenticatedDeviceId, out var existingConnection) &&
-                !ReferenceEquals(existingConnection.Socket, socket) &&
-                existingConnection.Socket.State == WebSocketState.Open)
+            var duplicate = false;
+            string? admissionRefusal = null;
+            lock (_treeSnapshots.Sync)
+            {
+                if (_connections.TryGetValue(authenticatedDeviceId, out var existingConnection) &&
+                    !ReferenceEquals(existingConnection.Socket, socket) && existingConnection.Socket.State == WebSocketState.Open)
+                    duplicate = true;
+                else if (!publication.IsOpen || !ReferenceEquals(publication, _topologyPublication)) admissionRefusal = "Master connection lifetime ended.";
+                else
+                {
+                    var peers = _connections.Values.Where(connection => connection.DeviceId != authenticatedDeviceId)
+                        .Select(connection => CreateDeviceInfo(connection.DeviceId, connection.DeviceName, connection.Platform, "slave", "online", connection.Capabilities)).ToList();
+                    peers.Add(CreateDeviceInfo(authenticatedDeviceId, helloBody.DeviceName, helloBody.Platform, "slave", "online", helloBody.Capabilities));
+                    if (peers.Count > CliTopologyPolicy.MaximumPeers) admissionRefusal = "CLI master peer capacity reached.";
+                    else if (ValidateTopology(masterIdentity, peers, out admissionRefusal))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        registered = new AuthenticatedSocket(authenticatedDeviceId, helloBody.DeviceName, helloBody.Platform, socket, helloBody.Capabilities);
+                        // Registration starts a new owner epoch. Never replay the
+                        // previous process's serialized tree while awaiting its push.
+                        _treeSnapshots.Remove(authenticatedDeviceId);
+                        _connections[authenticatedDeviceId] = registered;
+                        _sendQueue.BindPeer(authenticatedDeviceId, socket);
+                    }
+                }
+            }
+            if (!duplicate && registered == null) admissionRefusal ??= "CLI master topology admission refused.";
+            if (admissionRefusal != null)
+            {
+                await SendErrorAsync(socket, admissionRefusal, cancellationToken);
+                return;
+            }
+            if (duplicate)
             {
                 var duplicateMessage =
                     $"Duplicate device identity detected for '{helloBody.DeviceName}' ({authenticatedDeviceId}). " +
@@ -239,14 +356,6 @@ public sealed class CliMasterServerService : IAsyncDisposable
                 await SendErrorAsync(socket, duplicateMessage, cancellationToken);
                 return;
             }
-
-            registered = new AuthenticatedSocket(
-                authenticatedDeviceId,
-                helloBody.DeviceName,
-                helloBody.Platform,
-                socket,
-                helloBody.Capabilities);
-            _connections[authenticatedDeviceId] = registered;
 
             await SendAsync(socket,
                 ConnectionMessageSerializer.Serialize(
@@ -261,9 +370,10 @@ public sealed class CliMasterServerService : IAsyncDisposable
                     replyTo: authEnvelope.Id),
                 cancellationToken);
 
-            await BroadcastTopologyAsync(cancellationToken);
+            await publication.Request().WaitAsync(cancellationToken);
             _remoteSessionService.PublishCurrentTreeSnapshot();
             await ReplayCachedTreeSnapshotsAsync(authenticatedDeviceId, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{helloBody.DeviceName}' connected.", null);
 
             while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
@@ -315,63 +425,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
                     continue;
                 }
 
-                if (string.Equals(envelope.Type, ConnectionMessageTypes.TreeSnapshot, StringComparison.Ordinal))
-                {
-                    CacheTreeSnapshot(envelope);
-                }
-
-                if (envelope.Type is ConnectionMessageTypes.SessionOpen
-                    or ConnectionMessageTypes.SessionOpened
-                    or ConnectionMessageTypes.SessionInput
-                    or ConnectionMessageTypes.SessionEvent
-                    or ConnectionMessageTypes.SessionCancel
-                    or ConnectionMessageTypes.TreeSnapshot
-                    or ConnectionMessageTypes.ConversationUpdated
-                    or ConnectionMessageTypes.ScreenViewRequest
-                    or ConnectionMessageTypes.ScreenViewAccept
-                    or ConnectionMessageTypes.ScreenViewReject
-                    or ConnectionMessageTypes.ScreenViewStop
-                    or ConnectionMessageTypes.ScreenViewInput
-                    or ConnectionMessageTypes.RememberSearch
-                    or ConnectionMessageTypes.RememberSearchResponse
-                    or ConnectionMessageTypes.RememberGet
-                    or ConnectionMessageTypes.RememberGetResponse
-                    or ConnectionMessageTypes.ToolInvoke
-                    or ConnectionMessageTypes.ToolInvokeResponse)
-                {
-                    if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId) ||
-                        string.Equals(envelope.TargetDeviceId, _deviceIdentityService.LoadOrCreate().DeviceId, StringComparison.Ordinal))
-                    {
-                        _remoteSessionService.HandleInboundEnvelope(envelope);
-
-                        if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId))
-                        {
-                            _ = BroadcastEnvelopeAsync(envelope, envelope.SourceDeviceId, CancellationToken.None);
-                        }
-                    }
-                    else if (_connections.TryGetValue(envelope.TargetDeviceId, out var targetConnection))
-                    {
-                        _ = SendAsync(targetConnection, System.Text.Json.JsonSerializer.Serialize(envelope), CancellationToken.None);
-                    }
-                }
-                else if (DirectorProtocol.IsDirectorMessage(envelope.Type))
-                {
-                    // The CLI hosts no Director of its own - it has no speech stack - but
-                    // it is a hub, so a phone connected here must still be able to drive
-                    // the Director on another connected device. Binary director frames
-                    // already forward through ForwardBinaryEnvelopeAsync above.
-                    if (!string.IsNullOrWhiteSpace(envelope.TargetDeviceId) &&
-                        _connections.TryGetValue(envelope.TargetDeviceId, out var directorTarget))
-                    {
-                        _ = SendAsync(directorTarget, System.Text.Json.JsonSerializer.Serialize(envelope), CancellationToken.None);
-                    }
-                    else
-                    {
-                        AutomatonDebug.LogWarning(
-                            $"[CliMasterServerService] Director message '{envelope.Type}' has no reachable target " +
-                            $"('{envelope.TargetDeviceId ?? "this device"}'); dropping.");
-                    }
-                }
+                await RouteWithSnapshotCacheAsync(envelope, authenticatedDeviceId, registered, cancellationToken);
             }
         }
         catch (WebSocketException ex) when (ex.WebSocketErrorCode == WebSocketError.ConnectionClosedPrematurely)
@@ -396,45 +450,102 @@ public sealed class CliMasterServerService : IAsyncDisposable
             if (registered != null &&
                 _connections.TryRemove(new KeyValuePair<string, AuthenticatedSocket>(registered.DeviceId, registered)))
             {
-                _ = BroadcastTopologyAsync(CancellationToken.None);
-                _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{registered.DeviceName}' disconnected.", null);
+                lock (_treeSnapshots.Sync)
+                {
+                    // A replaced socket must not clear its successor's hint.
+                    if (!_connections.ContainsKey(registered.DeviceId)) _treeSnapshots.Remove(registered.DeviceId);
+                }
+                _remoteSessionService.NotifyTransportDisconnected(registered.DeviceId, "The peer connection closed.");
+                _ = publication.Request();
+                if (publication.IsOpen && ReferenceEquals(publication, _topologyPublication))
+                    _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, $"Slave '{registered.DeviceName}' disconnected.", null);
             }
+            await _sendQueue.CloseAsync(socket).ConfigureAwait(false);
         }
+    }
+
+    private void OnSocketFailed(WebSocket socket, string reason)
+    {
+        var peer = _connections.Values.FirstOrDefault(connection => ReferenceEquals(connection.Socket, socket));
+        if (peer != null) _remoteSessionService.NotifyTransportDisconnected(peer.DeviceId, reason);
     }
 
     private void OnOutboundMessageCreated(object? sender, string message)
     {
-        if (string.IsNullOrWhiteSpace(message)) return;
+        var publication = _topologyPublication;
+        if (_host == null || !publication.IsOpen || string.IsNullOrWhiteSpace(message)) return;
 
         var envelope = ConnectionMessageSerializer.DeserializeEnvelope(message);
         if (envelope == null) return;
 
-        if (string.Equals(envelope.Type, ConnectionMessageTypes.TreeSnapshot, StringComparison.Ordinal))
+        if (_workHost != null)
         {
-            CacheTreeSnapshot(envelope);
+            if (ConnectionShutdownControl.IsControl(envelope))
+            {
+                if (!_workHost.TryRunCleanup("CLI master cancellation control", token => RouteOutboundForPublicationAsync(envelope, publication, token)) &&
+                    publication.IsOpen && ReferenceEquals(publication, _topologyPublication) &&
+                    envelope.TargetDeviceId != null && _connections.TryGetValue(envelope.TargetDeviceId, out var target))
+                {
+                    target.Socket.Abort();
+                    _remoteSessionService.NotifyTransportDisconnected(target.DeviceId, "Cancellation control admission was exhausted or closed.");
+                }
+            }
+            else _workHost.TryRun("CLI master outbound", token => RouteOutboundForPublicationAsync(envelope, publication, token));
         }
+        else _ = RouteOutboundForPublicationAsync(envelope, publication, CancellationToken.None);
+    }
 
-        if (string.IsNullOrWhiteSpace(envelope.TargetDeviceId))
+    private async Task RouteOutboundAsync(ConnectionEnvelope envelope, CancellationToken token)
+        => await RouteOutboundForPublicationAsync(envelope, _topologyPublication, token);
+
+    private async Task RouteOutboundForPublicationAsync(ConnectionEnvelope envelope, CliTopologyPublication publication, CancellationToken token)
+    {
+        try
         {
-            _remoteSessionService.HandleInboundEnvelope(envelope);
-            _ = BroadcastEnvelopeAsync(envelope, envelope.SourceDeviceId, CancellationToken.None);
-            return;
+            if (!publication.IsOpen || !ReferenceEquals(publication, _topologyPublication)) return;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, publication.Token);
+            await RouteWithSnapshotCacheForPublicationAsync(envelope, envelope.SourceDeviceId, null, publication, linked.Token);
         }
-
-        if (_connections.TryGetValue(envelope.TargetDeviceId, out var conn))
+        catch (OperationCanceledException) when (token.IsCancellationRequested || publication.Token.IsCancellationRequested) { }
+        catch (Exception ex)
         {
-            _ = SendAsync(conn, message, CancellationToken.None);
+            AutomatonDebug.LogWarning($"[CliMaster] Outbound route failed: {ex.Message}");
         }
     }
 
-    private async Task BroadcastTopologyAsync(CancellationToken cancellationToken)
+    private async Task<bool> SendEnvelopeToPeerAsync(string deviceId, ConnectionEnvelope envelope, CancellationToken token)
     {
+        if (!_connections.TryGetValue(deviceId, out var connection) || connection.Socket.State != WebSocketState.Open)
+        {
+            return false;
+        }
+        try { await SendAsync(connection, ConnectionMessageSerializer.Serialize(envelope), token, envelope); }
+        catch (ConnectionTransportException) { return false; }
+        return true;
+    }
+
+    private Task BroadcastTopologyAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return _topologyPublication.Request().WaitAsync(cancellationToken);
+    }
+
+    private async Task PublishTopologyOnceAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var masterIdentity = _deviceIdentityService.LoadOrCreate();
         var devices = _connections.Values
-            .Select(c => CreateDeviceInfo(c.DeviceId, c.DeviceName, c.Platform, "slave", "online"))
+            .Select(c => CreateDeviceInfo(c.DeviceId, c.DeviceName, c.Platform, "slave", "online", c.Capabilities))
             .ToList();
+        if (!ValidateTopology(masterIdentity, devices, out var refusal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _connectionRuntimeStatusService.Update(ConnectionMode.Master, ConnectionRuntimeState.Listening, refusal ?? "CLI master topology publication refused.");
+            return;
+        }
         devices.Insert(0, CreateDeviceInfo(masterIdentity, "master", "online"));
 
+        cancellationToken.ThrowIfCancellationRequested();
         _deviceTopologyService.UpdateTopology(masterIdentity.DeviceId, devices);
 
         var topologyBody = new TopologySnapshotBody { MasterDeviceId = masterIdentity.DeviceId, Devices = devices };
@@ -443,13 +554,24 @@ public sealed class CliMasterServerService : IAsyncDisposable
             masterIdentity.DeviceId,
             topologyBody);
 
-        foreach (var conn in _connections.Values.Where(c => c.Socket.State == WebSocketState.Open))
-        {
-            await SendAsync(conn, topologyEnvelope, cancellationToken);
-        }
+        await Task.WhenAll(_connections.Values.Where(c => c.Socket.State == WebSocketState.Open)
+            .Select(async conn =>
+            {
+                try { await SendAsync(conn, topologyEnvelope, cancellationToken).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is ConnectionTransportException or WebSocketException or ObjectDisposedException)
+                { cancellationToken.ThrowIfCancellationRequested(); }
+            })).ConfigureAwait(false);
     }
 
-    private static ConnectedDeviceInfo CreateDeviceInfo(string deviceId, string deviceName, string platform, string role, string status)
+    private bool ValidateTopology(DeviceIdentity master, IReadOnlyList<ConnectedDeviceInfo> peers, out string? refusal)
+    {
+        var devices = new List<ConnectedDeviceInfo>(peers.Count + 1) { CreateDeviceInfo(master, "master", "online") };
+        devices.AddRange(peers);
+        return _topologyPolicy.TryValidate(new ConnectionEnvelope { Type = ConnectionMessageTypes.TopologySnapshot, SourceDeviceId = master.DeviceId,
+            Body = JsonSerializer.SerializeToElement(new TopologySnapshotBody { MasterDeviceId = master.DeviceId, Devices = devices }) }, master.DeviceId, out refusal);
+    }
+
+    private static ConnectedDeviceInfo CreateDeviceInfo(string deviceId, string deviceName, string platform, string role, string status, string[]? capabilities = null)
     {
         return new ConnectedDeviceInfo
         {
@@ -457,7 +579,8 @@ public sealed class CliMasterServerService : IAsyncDisposable
             DeviceName = deviceName,
             Platform = platform,
             Role = role,
-            Status = status
+            Status = status,
+            Capabilities = capabilities ?? []
         };
     }
 
@@ -469,97 +592,37 @@ public sealed class CliMasterServerService : IAsyncDisposable
             DeviceName = identity.DeviceName,
             Platform = Environment.OSVersion.Platform.ToString(),
             Role = role,
-            Status = status
+            Status = status,
+            Capabilities = ["topology", "chat", "tree"]
         };
     }
 
-    private static async Task SendAsync(WebSocket socket, string message, CancellationToken cancellationToken)
+    private Task SendAsync(WebSocket socket, string message, CancellationToken cancellationToken) =>
+        _sendQueue.SendTextAsync(socket, message, ConnectionMessageSerializer.DeserializeEnvelope(message), cancellationToken);
+
+    private async Task SendAsync(AuthenticatedSocket connection, string message, CancellationToken cancellationToken, ConnectionEnvelope? envelope = null)
     {
-        AutomatonDebug.Log($"[CliMaster SEND] Entry (raw socket): messageLength={message?.Length ?? -1}");
-        if (socket == null)
+        try { await _sendQueue.SendTextAsync(connection.Socket, message, envelope ?? ConnectionMessageSerializer.DeserializeEnvelope(message), cancellationToken).ConfigureAwait(false); }
+        catch (ConnectionTransportException ex)
         {
-            AutomatonDebug.LogWarning("[CliMaster SEND] socket is null, skipping send");
-            return;
-        }
-
-        if (string.IsNullOrEmpty(message))
-        {
-            AutomatonDebug.LogWarning("[CliMaster SEND] message is null/empty, skipping send");
-            return;
-        }
-
-        if (socket.State != WebSocketState.Open)
-        {
-            AutomatonDebug.LogWarning($"[CliMaster SEND] socket not open (state={socket.State}), skipping send");
-            return;
-        }
-
-        var bytes = Encoding.UTF8.GetBytes(message);
-        try
-        {
-            await socket.SendAsync(bytes, WebSocketMessageType.Text, true, cancellationToken);
-        }
-        finally
-        {
-            AutomatonDebug.Log("[CliMaster SEND] Exit (raw socket)");
+            if (_connections.TryGetValue(connection.DeviceId, out var current) && ReferenceEquals(current, connection))
+                _remoteSessionService.NotifyTransportDisconnected(connection.DeviceId, ex.Message);
+            throw;
         }
     }
 
-    private static async Task SendAsync(AuthenticatedSocket connection, string message, CancellationToken cancellationToken)
+    private async Task SendBinaryAsync(AuthenticatedSocket connection, byte[] data, CancellationToken cancellationToken)
     {
-        AutomatonDebug.Log($"[CliMaster SEND] Entry (guarded): deviceId={connection?.DeviceId ?? "<null>"} messageLength={message?.Length ?? -1}");
-        if (connection == null)
+        try { await _sendQueue.SendBinaryAsync(connection.Socket, data, cancellationToken).ConfigureAwait(false); }
+        catch (ConnectionTransportException ex)
         {
-            AutomatonDebug.LogWarning("[CliMaster SEND] connection is null, skipping send");
-            return;
-        }
-
-        await connection.SendLock.WaitAsync(cancellationToken);
-        try
-        {
-            await SendAsync(connection.Socket, message, cancellationToken);
-        }
-        finally
-        {
-            connection.SendLock.Release();
-            AutomatonDebug.Log($"[CliMaster SEND] Exit (guarded): deviceId={connection.DeviceId}");
+            if (_connections.TryGetValue(connection.DeviceId, out var current) && ReferenceEquals(current, connection))
+                _remoteSessionService.NotifyTransportDisconnected(connection.DeviceId, ex.Message);
+            throw;
         }
     }
 
-    private static async Task SendBinaryAsync(AuthenticatedSocket connection, byte[] data, CancellationToken cancellationToken)
-    {
-        AutomatonDebug.Log($"[CliMaster SEND BIN] Entry: deviceId={connection?.DeviceId ?? "<null>"} dataLength={data?.Length ?? -1}");
-        if (connection == null)
-        {
-            AutomatonDebug.LogWarning("[CliMaster SEND BIN] connection is null, skipping send");
-            return;
-        }
-
-        if (data == null || data.Length == 0)
-        {
-            AutomatonDebug.LogWarning("[CliMaster SEND BIN] data is null/empty, skipping send");
-            return;
-        }
-
-        if (connection.Socket.State != WebSocketState.Open)
-        {
-            AutomatonDebug.LogWarning($"[CliMaster SEND BIN] socket not open for {connection.DeviceId}, skipping send");
-            return;
-        }
-
-        await connection.SendLock.WaitAsync(cancellationToken);
-        try
-        {
-            await connection.Socket.SendAsync(data, WebSocketMessageType.Binary, true, cancellationToken);
-        }
-        finally
-        {
-            connection.SendLock.Release();
-            AutomatonDebug.Log($"[CliMaster SEND BIN] Exit: deviceId={connection.DeviceId}");
-        }
-    }
-
-    private static async Task SendErrorAsync(WebSocket socket, string error, CancellationToken cancellationToken)
+    private async Task SendErrorAsync(WebSocket socket, string error, CancellationToken cancellationToken)
     {
         var masterIdentity = new DeviceIdentityService().LoadOrCreate();
         var envelope = ConnectionMessageSerializer.Serialize(
@@ -573,23 +636,18 @@ public sealed class CliMasterServerService : IAsyncDisposable
 
     private async Task BroadcastEnvelopeAsync(ConnectionEnvelope envelope, string? excludedDeviceId, CancellationToken cancellationToken)
     {
-        var json = System.Text.Json.JsonSerializer.Serialize(envelope);
-        foreach (var conn in _connections.Values.Where(c => c.Socket.State == WebSocketState.Open))
-        {
-            if (!string.IsNullOrWhiteSpace(excludedDeviceId) &&
-                string.Equals(conn.DeviceId, excludedDeviceId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            await SendAsync(conn, json, cancellationToken);
-        }
+        var json = ConnectionMessageSerializer.Serialize(envelope);
+        await Task.WhenAll(_connections.Values.Where(c => c.Socket.State == WebSocketState.Open &&
+            (string.IsNullOrWhiteSpace(excludedDeviceId) || c.DeviceId != excludedDeviceId))
+            .Select(conn => SendAsync(conn, json, cancellationToken, envelope))).ConfigureAwait(false);
     }
 
     private async Task ForwardBinaryEnvelopeAsync(ConnectionEnvelope envelope, byte[] binaryData, string? sourceDeviceId, CancellationToken cancellationToken)
     {
         var envelopeJson = System.Text.Json.JsonSerializer.Serialize(envelope);
         var envelopeBytes = Encoding.UTF8.GetBytes(envelopeJson);
+        if ((long)envelopeBytes.Length + binaryData.Length > _sendQueue.MaximumMessageBytes)
+            throw new ConnectionTransportException("Relayed binary connection frame exceeds its limit.");
         var combined = new byte[envelopeBytes.Length + binaryData.Length];
         Buffer.BlockCopy(envelopeBytes, 0, combined, 0, envelopeBytes.Length);
         Buffer.BlockCopy(binaryData, 0, combined, envelopeBytes.Length, binaryData.Length);
@@ -605,26 +663,47 @@ public sealed class CliMasterServerService : IAsyncDisposable
             return;
         }
 
-        foreach (var conn in _connections.Values.Where(c => c.Socket.State == WebSocketState.Open))
-        {
-            if (!string.IsNullOrWhiteSpace(sourceDeviceId) &&
-                string.Equals(conn.DeviceId, sourceDeviceId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            await SendBinaryAsync(conn, combined, cancellationToken);
-        }
+        await Task.WhenAll(_connections.Values.Where(c => c.Socket.State == WebSocketState.Open &&
+            (string.IsNullOrWhiteSpace(sourceDeviceId) || c.DeviceId != sourceDeviceId))
+            .Select(conn => SendBinaryAsync(conn, combined, cancellationToken))).ConfigureAwait(false);
     }
 
-    private void CacheTreeSnapshot(ConnectionEnvelope envelope)
-    {
-        if (string.IsNullOrWhiteSpace(envelope.SourceDeviceId))
-        {
-            return;
-        }
+    private Task RouteWithSnapshotCacheAsync(ConnectionEnvelope envelope, string sourceDeviceId, AuthenticatedSocket? source, CancellationToken token)
+        => RouteWithSnapshotCacheForPublicationAsync(envelope, sourceDeviceId, source, _topologyPublication, token);
 
-        _latestTreeSnapshotsByDevice[envelope.SourceDeviceId] = System.Text.Json.JsonSerializer.Serialize(envelope);
+    private Task RouteWithSnapshotCacheForPublicationAsync(ConnectionEnvelope envelope, string sourceDeviceId, AuthenticatedSocket? source, CliTopologyPublication publication, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!publication.IsOpen || !ReferenceEquals(publication, _topologyPublication)) return Task.CompletedTask;
+        if (envelope.Type != ConnectionMessageTypes.TreeSnapshot || !string.IsNullOrWhiteSpace(envelope.TargetDeviceId))
+            return _router.RouteAsync(envelope, sourceDeviceId, token);
+
+        lock (_treeSnapshots.Sync)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!publication.IsOpen || !ReferenceEquals(publication, _topologyPublication)) return Task.CompletedTask;
+            // A snapshot belongs to its authenticated socket, never to a claimed
+            // owner or a retired connection. Other protocol routing is unchanged.
+            if (envelope.SourceDeviceId != sourceDeviceId ||
+                (source != null && (!_connections.TryGetValue(sourceDeviceId, out var current) || !ReferenceEquals(source, current))))
+                return Task.CompletedTask;
+            // Positive push sequences are scoped to the current owner socket.
+            // Keep this watermark outside the evictable serialized cache.
+            if (envelope.Body.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                (envelope.Body.TryGetProperty("sequence", out var sequenceValue) || envelope.Body.TryGetProperty("Sequence", out sequenceValue)) &&
+                sequenceValue.ValueKind == System.Text.Json.JsonValueKind.Number &&
+                sequenceValue.TryGetInt64(out var sequence) && sequence > 0)
+            {
+                if (sequence <= (source?.TreeSequence ?? _localTreeSequence)) return Task.CompletedTask;
+                if (source == null) _localTreeSequence = sequence;
+                else source.TreeSequence = sequence;
+            }
+            _treeSnapshots.Store(envelope);
+            // The router and socket queue enqueue synchronously before their first
+            // await. Replay shares this gate, so it cannot enqueue an older hint
+            // after this live broadcast. Never await a socket while holding it.
+            return _router.RouteAsync(envelope, sourceDeviceId, token);
+        }
     }
 
     private async Task ReplayCachedTreeSnapshotsAsync(string authenticatedDeviceId, CancellationToken cancellationToken)
@@ -641,21 +720,54 @@ public sealed class CliMasterServerService : IAsyncDisposable
             return;
         }
 
-        foreach (var entry in _latestTreeSnapshotsByDevice)
+        var masterId = _deviceIdentityService.LoadOrCreate().DeviceId;
+        // Enumerate identities, not serialized values: an arbitrarily slow replay
+        // must not retain a second copy of the entire cache.
+        foreach (var peer in _connections.Keys.Append(masterId))
         {
-            if (string.Equals(entry.Key, authenticatedDeviceId, StringComparison.Ordinal))
+            if (peer == authenticatedDeviceId) continue;
+            CliTreeSnapshotCache.Lease? lease;
+            Task? send = null;
+            lock (_treeSnapshots.Sync)
             {
-                continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_connections.TryGetValue(authenticatedDeviceId, out var current) || !ReferenceEquals(connection, current)) return;
+                lease = _treeSnapshots.Acquire(peer);
+                try
+                {
+                    if (lease != null) send = SendAsync(connection, lease.Text, cancellationToken);
+                }
+                catch { lease?.Dispose(); throw; }
             }
 
-            await SendAsync(connection, entry.Value, cancellationToken);
+            try
+            {
+                if (send == null)
+                {
+                    // Read-only resync on behalf of the joining client. The
+                    // existing response is addressed straight to that client;
+                    // no new pending-RPC map or reply buffer is retained here.
+                    // Local tree construction must run outside the cache gate.
+                    var refresh = ConnectionMessageSerializer.CreateEnvelope(ConnectionMessageTypes.GetTree,
+                        authenticatedDeviceId, new GetTreeBody { IfRevisionGreaterThan = 0 }, peer);
+                    send = _router.RouteAsync(refresh, authenticatedDeviceId, cancellationToken);
+                }
+                await send.ConfigureAwait(false);
+            }
+            finally { lease?.Dispose(); }
         }
     }
 
-    private static async Task<ReceiveResult?> ReceiveAsync(WebSocket socket, CancellationToken cancellationToken)
+    private async Task<ReceiveResult?> ReceiveAsync(WebSocket socket, CancellationToken cancellationToken, int? maximum = null)
     {
         var buffer = new byte[8192];
         using var memory = new MemoryStream();
+        void WriteBounded(int count)
+        {
+            if (memory.Length + count > (maximum ?? _sendQueue.MaximumMessageBytes))
+                throw new ConnectionTransportException("Inbound connection frame exceeds its limit.");
+            memory.Write(buffer, 0, count);
+        }
 
         var result = await socket.ReceiveAsync(buffer, cancellationToken);
         if (result.MessageType == WebSocketMessageType.Close)
@@ -665,11 +777,11 @@ public sealed class CliMasterServerService : IAsyncDisposable
 
         if (result.MessageType == WebSocketMessageType.Binary)
         {
-            memory.Write(buffer, 0, result.Count);
+            WriteBounded(result.Count);
             while (!result.EndOfMessage)
             {
                 result = await socket.ReceiveAsync(buffer, cancellationToken);
-                memory.Write(buffer, 0, result.Count);
+                WriteBounded(result.Count);
             }
 
             var data = memory.ToArray();
@@ -691,11 +803,11 @@ public sealed class CliMasterServerService : IAsyncDisposable
             return null;
         }
 
-        memory.Write(buffer, 0, result.Count);
+        WriteBounded(result.Count);
         while (!result.EndOfMessage)
         {
             result = await socket.ReceiveAsync(buffer, cancellationToken);
-            memory.Write(buffer, 0, result.Count);
+            WriteBounded(result.Count);
         }
 
         var text = Encoding.UTF8.GetString(memory.ToArray());
@@ -760,7 +872,16 @@ public sealed class CliMasterServerService : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await StopAsync();
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_disposed) return; _disposed = true;
+            _remoteSessionService.OutboundMessageCreated -= OnOutboundMessageCreated;
+            _sendQueue.Failed -= OnSocketFailed;
+            try { await StopCoreAsync(CancellationToken.None).ConfigureAwait(false); }
+            finally { if (_ownsSendQueue && _sendQueue is IAsyncDisposable owned) await owned.DisposeAsync().ConfigureAwait(false); }
+        }
+        finally { _lifecycle.Release(); }
     }
 
     private sealed class AuthenticatedSocket
@@ -770,7 +891,7 @@ public sealed class CliMasterServerService : IAsyncDisposable
         public string Platform { get; }
         public WebSocket Socket { get; }
         public string[] Capabilities { get; }
-        public SemaphoreSlim SendLock { get; } = new(1, 1);
+        public long TreeSequence { get; set; }
 
         public AuthenticatedSocket(string deviceId, string deviceName, string platform, WebSocket socket, string[] capabilities)
         {

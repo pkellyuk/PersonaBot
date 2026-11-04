@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -18,13 +18,14 @@ using TuiApplication = Terminal.Gui.Application;
 
 namespace Automaton.Cli.Pages;
 
-internal sealed class ChatPage : IDisposable, IShellPage
+internal sealed partial class ChatPage : IDisposable, IShellPage
 {
     private const int RightPanePercent = 35;
     private const int TranscriptPercent = 100 - RightPanePercent;
-    private const int InputFrameHeight = 6;
-    private const int InputMinVisibleLines = 1;
-    private const int InputMaxVisibleLines = 3;
+    private const int InputFrameChromeHeight = 4; // borders, model row, action row
+    private const int InputMinVisibleLines = 4;
+    private const int InputMaxVisibleLines = 8;
+    private const int MinimumTranscriptHeight = 6;
     private const int ComposerActionsWidth = 22;
     private const int QueueFrameHeight = 6;
     private const int QueueVisibleRows = 3;
@@ -43,8 +44,12 @@ internal sealed class ChatPage : IDisposable, IShellPage
     internal static ColorScheme TranscriptScheme = CreateColorScheme(Color.White, Color.Black, Color.White, Color.Black, Color.White, Color.Black);
 
     private readonly object _lock = new();
-    private readonly Channel<string?> _inputChannel = Channel.CreateUnbounded<string?>();
+    private readonly Channel<CliComposerInput?> _inputChannel = Channel.CreateUnbounded<CliComposerInput?>();
+    private readonly List<string> _attachmentPaths = [];
+    private Guid _inputScope = Guid.NewGuid();
+    private string _attachmentFolder = Environment.CurrentDirectory;
     private readonly List<ChatEntry> _history = [];
+    private string? _remoteContextUsage;
     private readonly List<string> _inputHistory = [];
     private readonly List<QueuedInputItem> _queuedInputs = [];
     private readonly HashSet<string> _expandedTranscriptGroups = new(StringComparer.OrdinalIgnoreCase);
@@ -54,10 +59,18 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private bool _initialized;
     private bool _automationEnabled;
     private bool _fullPermissionMode;
-    private bool _isCodePreviewDismissed;
     private bool _isAssistantBusy;
     private bool _isCompactionInProgress;
     private bool _inputRequestedEnabled = true;
+    private bool _peerSelectionRequired;
+
+    internal void SetPeerSelectionRequired(bool required)
+    {
+        lock (_lock) _peerSelectionRequired = required;
+        UpdateUi();
+    }
+    private bool _isConversationSwitching;
+    private long _composerTextVersion;
     private string _streamingAssistantText = string.Empty;
     private string? _transientStatus;
     private string _lastStatusText = string.Empty;
@@ -70,11 +83,17 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private string? _latestAssistantCodeLanguage;
     private string? _latestAssistantCodeText;
     private CancellationTokenSource? _modelCancellation;
+    private TaskCompletionSource<bool>? _permissionResult;
+    private readonly CliInteractionQueue _interactions = new();
+    private Dialog? _interactionDialog;
+    private Action? _cancelInteraction;
     private object? _busyPulseToken;
     private object? _streamUpdateTimerToken;
     private DateTimeOffset? _lastEscapePressAt;
     private int _inputHistoryIndex = -1;
     private int _inputVisibleLineCount = InputMinVisibleLines;
+    private int _inputFrameHeight = InputMinVisibleLines + InputFrameChromeHeight;
+    private bool _composerLayoutQueued;
     private string _inputHistoryDraft = string.Empty;
 
     private Toplevel? _top;
@@ -99,9 +118,15 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private Func<Task>? _settingsHandler;
     private View? _contentArea;
     private View? _root;
-    private readonly List<(string ProviderId, string Model)> _modelChoices = [];
+    private sealed record ModelChoice(string ProviderId, string Label);
+    private readonly List<ModelChoice> _modelChoices = [];
+    private string _emptyModelLabel = "No models configured";
     private Func<string, Task>? _modelPickerHandler;
     private bool _suppressModelSelectorChange;
+    private int _activeSelectorIndex = -1;
+    private CancellationTokenSource? _compactionTurnCancellation;
+    internal Func<bool>? CanUseBackgroundControls { get; set; }
+    private bool BackgroundControlsAllowed => !HasModalUi && (CanUseBackgroundControls?.Invoke() ?? true);
     private Func<Task>? _reasoningEffortCycleHandler;
     private string _headerThreadName = string.Empty;
     private string _headerProjectName = string.Empty;
@@ -110,8 +135,11 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private Dialog? _modelPickerDialog;
     private ListView? _modelPickerList;
 
-    private readonly record struct ChatEntry(string Id, string Timestamp, string Role, string Text);
-    private readonly record struct QueuedInputItem(string Id, string Text, DateTimeOffset CreatedAt);
+    private readonly record struct ChatEntry(string Id, string Timestamp, string Role, string Text, string BlockId);
+    private readonly record struct QueuedInputItem(string Id, CliComposerInput Input, DateTimeOffset CreatedAt)
+    {
+        internal string Text => Input.Text + (Input.AttachmentPaths.Count == 0 ? string.Empty : $" [{Input.AttachmentPaths.Count} file(s)]");
+    }
     private readonly record struct AssistantCodeBlock(string Language, string Code);
     private readonly record struct TranscriptRoleStyle(string Prefix, TAttribute PrefixAttribute, TAttribute TextAttribute);
 
@@ -161,9 +189,28 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     public void OnNavigatedFrom()
     {
+        InvalidateReplySuggestion();
     }
 
-    public bool HandleDialogKeys(View.KeyEventEventArgs args) => TryHandleCompactionDialogKeyPress(args);
+    public bool HandleDialogKeys(View.KeyEventEventArgs args)
+    {
+        if (IsCompactionInProgress()) return TryHandleCompactionDialogKeyPress(args);
+        if (_attachmentDialog is { } attachments)
+        {
+            args.Handled = true;
+            if (args.KeyEvent.Key == Key.Esc) CloseAttachmentManager();
+            else attachments.ProcessKey(args.KeyEvent);
+            return true;
+        }
+        if (_modelPickerDialog?.Visible == true)
+        {
+            args.Handled = true;
+            if (args.KeyEvent.Key == Key.Esc) { _modelPickerDialog.Visible = false; FocusInput(); _top?.SetNeedsDisplay(); }
+            else _modelPickerDialog.ProcessKey(args.KeyEvent);
+            return true;
+        }
+        return false;
+    }
 
     public void HandleGlobalKeyFallback(View.KeyEventEventArgs args)
     {
@@ -179,20 +226,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
         if (TryHandleEscapeCancellation(args))
         {
-            return;
-        }
-
-        if (args.KeyEvent.Key == Key.F4)
-        {
-            DismissCodePreview();
-            args.Handled = true;
-            return;
-        }
-
-        if (args.KeyEvent.Key == Key.F9)
-        {
-            args.Handled = true;
-            ToggleCodePreview();
             return;
         }
 
@@ -224,7 +257,16 @@ internal sealed class ChatPage : IDisposable, IShellPage
         }
     }
 
-    public void SignalInputLoopEnd() => _inputChannel.Writer.TryWrite(null);
+    public void SignalInputLoopEnd()
+    {
+        InvalidateReplySuggestion();
+        _interactions.Complete();
+        _inputChannel.Writer.TryWrite(null);
+        lock (_lock)
+        {
+            _permissionResult?.TrySetCanceled();
+        }
+    }
 
     public void AddSystemMessage(string message) => AddLines("System", message);
 
@@ -256,6 +298,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         UpdateUi();
     }
 
+    /// <summary>The cancellation source for the whole turn, retained through tools and compaction.</summary>
     public void SetModelCancellation(CancellationTokenSource? modelCancellation)
     {
         lock (_lock)
@@ -303,7 +346,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
         // Just append to buffer - UI update happens via timer
         lock (_lock)
         {
-            var previousLength = _streamingAssistantText.Length;
             _streamingAssistantText += delta;
             AutomatonDebug.Log($"[STREAM] AppendAssistantStream: delta={delta.Length} chars, total={_streamingAssistantText.Length} chars");
         }
@@ -371,29 +413,21 @@ internal sealed class ChatPage : IDisposable, IShellPage
                     return false;
                 }
 
-                // Check if there's streaming text to display
+                // Each batch gets one redraw. A paused stream may retain text for
+                // minutes; keeping this timeout alive would repaint it at 30 fps.
+                // Clear the token before rendering so later deltas can re-arm it.
+                // All timer registration/callbacks are serialized on the UI thread.
+                _streamUpdateTimerToken = null;
                 bool hasStreamingText;
-                int textLength;
                 lock (_lock)
                 {
                     hasStreamingText = !string.IsNullOrEmpty(_streamingAssistantText);
-                    textLength = _streamingAssistantText.Length;
                 }
 
                 if (hasStreamingText)
                 {
-                    AutomatonDebug.Log($"[TIMER] Stream update: triggering UI update for {textLength} chars");
                     UpdateUi();
-
-                    // Keep the timer running while text is streaming so long
-                    // responses render continuously (~30fps).
-                    return true;
                 }
-
-                // No streaming text: stop the timer. AppendAssistantStream
-                // re-arms it when the next delta arrives.
-                AutomatonDebug.Log("[TIMER] Stream update: no text to display");
-                _streamUpdateTimerToken = null;
                 return false;
             });
         });
@@ -418,6 +452,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
     }
 
     public async Task<string?> ReadLineAsync(CancellationToken cancellationToken = default)
+        => (await ReadInputAsync(cancellationToken))?.Text;
+
+    internal async Task<CliComposerInput?> ReadInputAsync(CancellationToken cancellationToken = default)
     {
         EnableInput(true);
         return await _inputChannel.Reader.ReadAsync(cancellationToken);
@@ -425,7 +462,14 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     public bool TryDequeueQueuedInput(out string? text)
     {
-        text = null;
+        var found = TryDequeueInput(out var input);
+        text = input?.Text;
+        return found;
+    }
+
+    internal bool TryDequeueInput(out CliComposerInput? input)
+    {
+        input = null;
         var removed = false;
 
         lock (_lock)
@@ -435,7 +479,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
                 return false;
             }
 
-            text = _queuedInputs[0].Text;
+            input = _queuedInputs[0].Input;
             _queuedInputs.RemoveAt(0);
             removed = true;
         }
@@ -450,11 +494,45 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     public void WakeInputLoop()
     {
-        _inputChannel.Writer.TryWrite(string.Empty);
+        lock (_lock) _inputChannel.Writer.TryWrite(new(string.Empty, [], _inputScope));
+    }
+
+    internal void SetAttachmentFolder(string folder)
+    {
+        lock (_lock) _attachmentFolder = Path.GetFullPath(folder);
+    }
+
+    internal bool IsCurrentInput(CliComposerInput input)
+    {
+        lock (_lock) return input.Scope == _inputScope;
+    }
+
+    /// <summary>Only preflight failures restore a draft. Dispatched work must never be replayed.</summary>
+    internal void RestoreAttachmentDraft(CliComposerInput input)
+    {
+        RunOnUiThread(() =>
+        {
+            lock (_lock)
+            {
+                if (input.Scope != _inputScope)
+                    AddLinesUnsafe("System", "The unsent attachment draft belongs to a previous chat and was discarded.");
+                else
+                {
+                    foreach (var path in input.AttachmentPaths)
+                        if (!_attachmentPaths.Contains(path, StringComparer.Ordinal)) _attachmentPaths.Add(path);
+                    // Preserve anything the user has already started typing.
+                    if (_inputField != null && string.IsNullOrEmpty(_inputField.Text?.ToString())) _inputField.Text = input.Text;
+                    AddLinesUnsafe("System", "Attachment preparation failed before dispatch. Files remain in the draft; open Files to review them before sending again.");
+                }
+            }
+            UpdateInputFieldHeight();
+            UpdateUi();
+        });
     }
 
     public void SetAutomationEnabled(bool isEnabled)
     {
+        if (isEnabled) InvalidateReplySuggestion();
         lock (_lock)
         {
             _automationEnabled = isEnabled;
@@ -467,11 +545,18 @@ internal sealed class ChatPage : IDisposable, IShellPage
     {
         lock (_lock)
         {
+            _remoteContextUsage = null;
             _contextEstimatedTokens = Math.Max(0, estimatedTokens);
             _contextTriggerTokens = Math.Max(0, triggerTokens);
             _contextLimitTokens = Math.Max(0, limitTokens);
         }
 
+        UpdateUi();
+    }
+
+    internal void SetRemoteContextUsage(string? usage)
+    {
+        lock (_lock) _remoteContextUsage = string.IsNullOrWhiteSpace(usage) ? "Peer context unavailable" : usage.Replace('\n', ' ').Replace('\r', ' ');
         UpdateUi();
     }
 
@@ -489,6 +574,8 @@ internal sealed class ChatPage : IDisposable, IShellPage
     {
         lock (_lock)
         {
+            if (isInProgress && !_isCompactionInProgress) _compactionTurnCancellation = _modelCancellation;
+            else if (!isInProgress) _compactionTurnCancellation = null;
             _isCompactionInProgress = isInProgress;
             _compactionStatusText = isInProgress
                 ? string.IsNullOrWhiteSpace(message)
@@ -519,6 +606,15 @@ internal sealed class ChatPage : IDisposable, IShellPage
     /// Updates the chat header row (thread · project · model · effort) shown as the
     /// transcript frame title. Called by Application on startup and thread switches.
     /// </summary>
+    private bool _readOnlyTools;
+    internal void SetReadOnlyTools(bool enabled)
+    {
+        lock (_lock) _readOnlyTools = enabled;
+        RunOnUiThread(() =>
+        {
+            lock (_lock) if (_transcriptFrame != null) { _transcriptFrame.Title = BuildHeaderTitleUnsafe(); _transcriptFrame.SetNeedsDisplay(); }
+        });
+    }
     public void SetChatHeader(string threadName, string projectName, string model, string? effort)
     {
         lock (_lock)
@@ -548,6 +644,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private string BuildHeaderTitleUnsafe()
     {
         var parts = new List<string>();
+        if (_readOnlyTools) parts.Add("READ ONLY");
         if (!string.IsNullOrWhiteSpace(_headerThreadName))
         {
             parts.Add(_headerThreadName);
@@ -563,14 +660,19 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     /// <summary>Supplies the list of selectable provider/model pairs for the model picker.</summary>
     public void SetModelChoices(IReadOnlyList<(string ProviderId, string Model)> choices, string? activeProviderId = null)
+        => SetNamedModelChoices(choices.Select(choice => (choice.ProviderId, $"{choice.ProviderId} — {choice.Model}")).ToList(), activeProviderId);
+
+    internal void SetNamedModelChoices(IReadOnlyList<(string Id, string Label)> choices, string? activeProviderId = null,
+        string emptyLabel = "No models configured")
     {
         List<string> labels;
         var selectedIndex = -1;
         lock (_lock)
         {
+            _emptyModelLabel = emptyLabel;
             _modelChoices.Clear();
-            _modelChoices.AddRange(choices);
-            labels = _modelChoices.Select(choice => $"{choice.ProviderId} — {choice.Model}").ToList();
+            _modelChoices.AddRange(choices.Select(choice => new ModelChoice(choice.Id, choice.Label)));
+            labels = _modelChoices.Select(choice => choice.Label).ToList();
             selectedIndex = _modelChoices.FindIndex(choice =>
                 string.Equals(choice.ProviderId, activeProviderId, StringComparison.OrdinalIgnoreCase));
         }
@@ -584,7 +686,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         int selectedIndex;
         lock (_lock)
         {
-            labels = _modelChoices.Select(choice => $"{choice.ProviderId} — {choice.Model}").ToList();
+            labels = _modelChoices.Select(choice => choice.Label).ToList();
             selectedIndex = _modelChoices.FindIndex(choice =>
                 string.Equals(choice.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
         }
@@ -598,7 +700,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _modelPickerHandler = handler;
     }
 
-    /// <summary>Registers the handler invoked when the user cycles reasoning effort (e key).</summary>
+    /// <summary>Registers the handler invoked when the user cycles reasoning effort from the shell menu.</summary>
     public void SetReasoningEffortCycleHandler(Func<Task> handler)
     {
         _reasoningEffortCycleHandler = handler;
@@ -616,7 +718,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
             if (_modelChoices.Count == 0)
             {
-                AddSystemMessage("No configured providers/models to pick from. Use /settings to add one.");
+                AddSystemMessage(_peerOwnsPermissions
+                    ? "The peer has not advertised model choices. Configure models on the owning device."
+                    : "No configured providers/models to pick from. Add one in Settings > Providers.");
                 return;
             }
 
@@ -644,14 +748,15 @@ internal sealed class ChatPage : IDisposable, IShellPage
         }
 
         var items = _modelChoices
-            .Select(c => $"{c.ProviderId} — {c.Model}")
+            .Select(c => c.Label)
             .ToList();
         _modelPickerList.SetSource(items);
     }
 
-    /// <summary>Cycles reasoning effort via the registered handler (e key).</summary>
+    /// <summary>Cycles reasoning effort via the registered menu action.</summary>
     private void CycleReasoningEffort()
     {
+        InvalidateReplySuggestion();
         if (_reasoningEffortCycleHandler == null)
         {
             AddSystemMessage("Reasoning-effort control is not available.");
@@ -683,12 +788,10 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
             if (_codePane.Visible)
             {
-                _isCodePreviewDismissed = true;
                 _codePane.Visible = false;
             }
             else
             {
-                _isCodePreviewDismissed = false;
                 _codePane.Visible = ShouldShowCodeUnsafe();
             }
 
@@ -697,59 +800,367 @@ internal sealed class ChatPage : IDisposable, IShellPage
         });
     }
 
-    public async Task<bool> RequestPermissionAsync(string permission)
+    private sealed record PermissionPromptOwner(Action Stop, bool? FullPermission = null, string? Label = null,
+        string Title = "Worker Permission", string StopText = "Stop worker", bool ScrollDetails = false);
+
+    public Task<bool> RequestPermissionAsync(string permission, CancellationToken cancellationToken = default, bool allowAutoApproval = true)
     {
+        CancellationTokenSource? owningTurn;
+        lock (_lock) owningTurn = _modelCancellation;
+        return RequestOwnedPermissionAsync(permission, cancellationToken, allowAutoApproval,
+            new PermissionPromptOwner(() => CancelSafely(owningTurn)));
+    }
+
+    internal Task<bool> RequestWorkerPermissionAsync(string permission, string workerTitle, string parentChat,
+        bool fullPermission, Action stopWorker, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stopWorker);
+        static string Label(string value) => new(value.Where(character => !char.IsControl(character) &&
+            char.GetUnicodeCategory(character) != System.Globalization.UnicodeCategory.Format).Take(128).ToArray());
+        return RequestOwnedPermissionAsync(permission, cancellationToken, true,
+            new PermissionPromptOwner(stopWorker, fullPermission, $"Worker: {Label(workerTitle)}\nParent chat: {Label(parentChat)}"));
+    }
+
+    internal Task<bool> RequestReportPermissionAsync(string permission, string parentChat, bool fullPermission,
+        Action stopReport, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stopReport);
+        var label = string.Concat(parentChat.Where(character => !char.IsControl(character) &&
+            char.GetUnicodeCategory(character) != System.Globalization.UnicodeCategory.Format).Take(256));
+        return RequestOwnedPermissionAsync(permission, cancellationToken, true,
+            new PermissionPromptOwner(stopReport, fullPermission, "Background report for parent: " + label, "Report Permission", "Stop report turn", ScrollDetails: true));
+    }
+
+    private async Task<bool> RequestOwnedPermissionAsync(string permission, CancellationToken cancellationToken, bool allowAutoApproval, PermissionPromptOwner owner)
+    {
+        using var timeout = new CancellationTokenSource(QuestionRequest.AnswerTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        try
+        {
+            return await _interactions.RunAsync(token => RequestPermissionCoreAsync(permission, token, allowAutoApproval, owner), linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested && !_interactions.IsClosed)
+        {
+            if (owner.Label == null) AddSystemMessage("Permission request timed out and was denied.");
+            return false;
+        }
+    }
+
+    private async Task<bool> RequestPermissionCoreAsync(string permission, CancellationToken cancellationToken, bool allowAutoApproval, PermissionPromptOwner owner)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        RefreshPermissionPolicy();
         lock (_lock)
         {
-            if (_fullPermissionMode)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (allowAutoApproval && (owner.FullPermission.HasValue || !_peerOwnsPermissions) && !_permissionReadFailed &&
+                Automaton.Core.Models.PermissionOverride.AllowsWithoutAsking(_settingsPermission, owner.FullPermission ?? _fullPermissionMode))
             {
-                AddLinesUnsafe("System", $"Permission auto-approved (FULL): {permission}");
+                if (owner.Label == null) AddLinesUnsafe("System", $"Permission auto-approved ({(_settingsPermission == Automaton.Core.Models.PermissionOverride.All ? "Settings: all" : "FULL")}): {permission}");
                 UpdateUi();
                 return true;
             }
         }
 
-        AddSystemMessage($"Permission requested: {permission}");
+        if (owner.Label == null) AddSystemMessage($"Permission requested: {permission}");
 
         var permissionResult = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_permissionResult != null)
+            {
+                throw new InvalidOperationException("Another permission request is already awaiting an answer.");
+            }
+            _permissionResult = permissionResult;
+        }
+        using var registration = cancellationToken.Register(() => permissionResult.TrySetCanceled(cancellationToken));
+        Dialog? dialog = null;
         RunOnUiThread(() =>
         {
-            var result = MessageBox.Query(70, 10, "Permission Request", permission, "Allow", "Deny", "Full Permission");
-            if (result == 2)
+            if (permissionResult.Task.IsCompleted)
             {
-                SetPermissionMode(isFullPermission: true, announce: true, message: "Permission mode: FULL (auto-approve).");
-                permissionResult.TrySetResult(true);
                 return;
             }
-
-            permissionResult.TrySetResult(result == 0);
+            // A normal overlay keeps the shell's Stop/quit keys live. A nested
+            // MessageBox.Run loop cannot be cancelled reliably by the worker.
+            var allow = new Button("Allow");
+            var deny = new Button("Deny");
+            var full = new Button("Full Permission");
+            var stop = new Button(owner.Label == null ? "Stop turn" : owner.StopText);
+            dialog = owner.Label == null && allowAutoApproval && CanTogglePermission
+                ? new Dialog("Permission Request", 70, 10, allow, deny, full, stop)
+                : new Dialog("Permission Request", 70, owner.Label == null ? 10 : 12, allow, deny, stop);
+            dialog.Width = Dim.Percent(90);
+            allow.X = 1; allow.Y = Pos.AnchorEnd(2);
+            deny.X = Pos.Right(allow) + 1; deny.Y = Pos.AnchorEnd(2);
+            full.X = Pos.Right(deny) + 1; full.Y = Pos.AnchorEnd(2);
+            stop.X = 1; stop.Y = Pos.AnchorEnd(1);
+            _interactionDialog = dialog;
+            _cancelInteraction = () => permissionResult.TrySetResult(false);
+            if (owner.Label != null) dialog.Title = owner.Title;
+            var details = owner.Label == null ? permission : $"{owner.Label}\n{permission}";
+            if (owner.ScrollDetails)
+                dialog.Add(new TextView { Text = details, ReadOnly = true, WordWrap = true, X = 1, Y = 1, Width = Dim.Fill(1), Height = Dim.Fill(4) });
+            else
+                dialog.Add(new Label(details) { X = 1, Y = 1, Width = Dim.Fill(1), Height = Dim.Fill(4) });
+            stop.Clicked += () =>
+            {
+                if (permissionResult.Task.IsCompleted) return;
+                try { owner.Stop(); }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceError("Permission owner cancellation failed: {0}", ex.GetType().Name); }
+                finally { permissionResult.TrySetCanceled(); }
+            };
+            allow.Clicked += () => permissionResult.TrySetResult(true);
+            deny.Clicked += () => permissionResult.TrySetResult(false);
+            full.Clicked += () =>
+            {
+                RefreshPermissionPolicy();
+                if (!CanTogglePermission) { AddSystemMessage("Permission mode is controlled by Settings or the owning peer."); return; }
+                if (!cancellationToken.IsCancellationRequested && permissionResult.TrySetResult(true))
+                {
+                    SetPermissionMode(isFullPermission: true, announce: true, message: "Permission mode: FULL (auto-approve).");
+                }
+            };
+            _top?.Add(dialog);
+            dialog.SetFocus();
+            _top?.SetNeedsDisplay();
         });
 
-        var granted = await permissionResult.Task;
-        AddSystemMessage(granted ? "Permission granted." : "Permission denied.");
-        return granted;
+        try
+        {
+            var granted = await permissionResult.Task.ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (owner.Label == null) AddSystemMessage(granted ? "Permission granted." : "Permission denied.");
+            return granted;
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                if (ReferenceEquals(_permissionResult, permissionResult))
+                {
+                    _permissionResult = null;
+                }
+            }
+            RunOnUiThread(() =>
+            {
+                if (dialog != null)
+                {
+                    if (ReferenceEquals(_interactionDialog, dialog))
+                    {
+                        _interactionDialog = null;
+                        _cancelInteraction = null;
+                    }
+                    _top?.Remove(dialog);
+                    dialog.Dispose();
+                }
+                FocusInput();
+                _top?.SetNeedsDisplay();
+            });
+        }
     }
+
+    public async Task<QuestionResponse> RequestQuestionAsync(QuestionRequest request, CancellationToken cancellationToken = default, TimeSpan? answerTimeout = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        using var timeout = new CancellationTokenSource(answerTimeout ?? QuestionRequest.AnswerTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        try
+        {
+            return await _interactions.RunAsync(token => RequestQuestionCoreAsync(request, token), linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested && !_interactions.IsClosed)
+        {
+            AddSystemMessage("Question timed out without an answer.");
+            return QuestionResponse.Unanswered();
+        }
+    }
+
+    private async Task<QuestionResponse> RequestQuestionCoreAsync(QuestionRequest request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var completion = new TaskCompletionSource<QuestionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = token.Register(() => completion.TrySetCanceled(token));
+        Dialog? dialog = null;
+        RunOnUiThread(() =>
+        {
+            if (completion.Task.IsCompleted)
+            {
+                return;
+            }
+            var submit = new Button("Submit") { IsDefault = true };
+            var cancel = new Button("Cancel question");
+            dialog = new Dialog("Question", 72, 18, submit, cancel);
+            dialog.Width = Dim.Percent(90);
+            submit.X = 1; submit.Y = Pos.AnchorEnd(1);
+            cancel.X = Pos.Right(submit) + 1; cancel.Y = Pos.AnchorEnd(1);
+            var question = new TextView
+            {
+                X = 1, Y = 0, Width = Dim.Fill(1), Height = 4,
+                ReadOnly = true, CanFocus = false, Text = request.Question, WordWrap = true
+            };
+            var choices = request.Options ?? [];
+            var checkboxes = new List<(string Label, CheckBox View)>();
+            RadioGroup? singleChoice = null;
+            if (choices.Count > 0 && request.MultiSelect)
+            {
+                var list = new ScrollView { X = 1, Y = 4, Width = Dim.Fill(1), Height = 5, ContentSize = new Size(60, choices.Count) };
+                for (var i = 0; i < choices.Count; i++)
+                {
+                    var choice = choices[i];
+                    var checkbox = new CheckBox(FormatQuestionChoice(choice)) { X = 0, Y = i };
+                    checkbox.AddKeyBinding(Key.Enter, Command.ToggleChecked);
+                    checkboxes.Add((choice.Label, checkbox));
+                    list.Add(checkbox);
+                }
+                dialog.Add(list);
+            }
+            else if (choices.Count > 0)
+            {
+                singleChoice = new RadioGroup(choices.Select(choice => (NStack.ustring)FormatQuestionChoice(choice)).ToArray())
+                { X = 0, Y = 0, Width = Dim.Fill(), Height = choices.Count, SelectedItem = -1 };
+                singleChoice.AddKeyBinding(Key.Enter, Command.Accept);
+                var list = new ScrollView { X = 1, Y = 4, Width = Dim.Fill(1), Height = 5, ContentSize = new Size(60, choices.Count) };
+                list.Add(singleChoice);
+                dialog.Add(list);
+            }
+            var answer = new CliTextField(string.Empty) { X = 1, Y = 11, Width = Dim.Fill(1) };
+            var validation = new Label(string.Empty) { X = 1, Y = 12, Width = Dim.Fill(1) };
+            dialog.Add(question, new Label("Answer or additional detail:") { X = 1, Y = 10 }, answer, validation);
+            void SubmitQuestion()
+            {
+                if (completion.Task.IsCompleted || token.IsCancellationRequested)
+                {
+                    return;
+                }
+                var selected = request.MultiSelect
+                    ? checkboxes.Where(item => item.View.Checked).Select(item => item.Label).ToList()
+                    : singleChoice?.SelectedItem is int index && index >= 0 && index < choices.Count
+                        ? new List<string> { choices[index].Label } : [];
+                var text = answer.Text?.ToString() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(text) && selected.Count == 0)
+                {
+                    validation.Text = "Enter an answer or select an option.";
+                    return;
+                }
+                completion.TrySetResult(new QuestionResponse
+                {
+                    Answer = string.IsNullOrWhiteSpace(text) ? string.Join(", ", selected) : text,
+                    SelectedOptions = selected
+                });
+            }
+            submit.Clicked += SubmitQuestion;
+            answer.KeyPress += args =>
+            {
+                if (!KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.Enter)) return;
+                args.Handled = true;
+                SubmitQuestion();
+            };
+            void CancelQuestion()
+            {
+                if (completion.TrySetCanceled())
+                {
+                    CancelSafely(_modelCancellation);
+                }
+            }
+            cancel.Clicked += CancelQuestion;
+            _interactionDialog = dialog;
+            _cancelInteraction = CancelQuestion;
+            _top?.Add(dialog);
+            dialog.SetFocus();
+            if (choices.Count == 0) answer.SetFocus();
+            _top?.SetNeedsDisplay();
+        });
+        try
+        {
+            var response = await completion.Task.ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return response;
+        }
+        finally
+        {
+            RunOnUiThread(() =>
+            {
+                if (dialog != null)
+                {
+                    if (ReferenceEquals(_interactionDialog, dialog))
+                    {
+                        _interactionDialog = null;
+                        _cancelInteraction = null;
+                    }
+                    _top?.Remove(dialog);
+                    dialog.Dispose();
+                }
+                FocusInput();
+                _top?.SetNeedsDisplay();
+            });
+        }
+    }
+
+    private static string FormatQuestionChoice(QuestionChoice choice)
+        => string.IsNullOrWhiteSpace(choice.Description) ? choice.Label : $"{choice.Label} — {choice.Description}";
+
+    internal bool HandleInteractionKeys(View.KeyEventEventArgs args)
+    {
+        var dialog = _interactionDialog;
+        if (dialog == null)
+        {
+            return false;
+        }
+        args.Handled = true;
+        if (args.KeyEvent.Key == Key.Esc)
+        {
+            _cancelInteraction?.Invoke();
+        }
+        else
+        {
+            dialog.SetFocus();
+            dialog.ProcessKey(args.KeyEvent);
+        }
+        return true;
+    }
+
+    internal bool HasModalUi => _interactionDialog != null || _attachmentDialog != null || _compactionOverlay?.Visible == true || _modelPickerDialog?.Visible == true;
+    internal View? ForegroundModalView => _interactionDialog ??
+        (_compactionOverlay?.Visible == true ? _compactionDialog :
+         _attachmentDialog ?? (_modelPickerDialog?.Visible == true ? _modelPickerDialog : null));
 
     public void ClearCodePreview()
     {
         DismissCodePreview();
     }
 
-    public void ClearConversation()
+    public void ClearConversation() => ClearConversationCore(preserveInput: false);
+
+    internal void ReloadConversationTranscript() => ClearConversationCore(preserveInput: true);
+
+    private void ClearConversationCore(bool preserveInput)
     {
+        if (!preserveInput) RunOnUiThread(CloseAttachmentManager);
+        InvalidateReplySuggestion();
+        Guid scope;
+        long draftVersion;
+        bool clearPendingEdits;
         lock (_lock)
         {
+            var discardedFiles = preserveInput ? 0 : _attachmentPaths.Count + _queuedInputs.Sum(item => item.Input.AttachmentPaths.Count);
+            if (!preserveInput) _inputScope = Guid.NewGuid();
+            scope = _inputScope;
+            draftVersion = Interlocked.Read(ref _composerTextVersion);
+            clearPendingEdits = !preserveInput && _isConversationSwitching;
+            if (!preserveInput) _attachmentPaths.Clear();
             _history.Clear();
-            _queuedInputs.Clear();
-            _expandedTranscriptGroups.Clear();
+            if (!preserveInput) _queuedInputs.Clear();
+            if (discardedFiles > 0) AddLinesUnsafe("System", "Chat changed: pending and queued attachment drafts were cleared.");
+            if (!preserveInput) _expandedTranscriptGroups.Clear();
             _streamingAssistantText = string.Empty;
             _latestAssistantCodeLanguage = null;
             _latestAssistantCodeText = null;
-            _isCodePreviewDismissed = false;
             _lastEscapePressAt = null;
             ResetInputHistoryNavigationUnsafe();
 
-            if (_widgetHost != null)
+            if (!preserveInput && _widgetHost != null)
             {
                 foreach (var widget in _runtimeWidgets.Values)
                 {
@@ -757,9 +1168,94 @@ internal sealed class ChatPage : IDisposable, IShellPage
                 }
             }
 
-            _runtimeWidgets.Clear();
+            if (!preserveInput) _runtimeWidgets.Clear();
         }
 
+        RunOnUiThread(() =>
+        {
+            if (_disposed) return;
+            lock (_lock)
+            {
+                if (_inputScope != scope) return;
+                var clearDraft = !preserveInput && (clearPendingEdits || Interlocked.Read(ref _composerTextVersion) == draftVersion);
+                var hadDraft = clearDraft && !string.IsNullOrEmpty(_inputField?.Text);
+                if (clearDraft && _inputField != null)
+                {
+                    // A deferred no-op reset must not invalidate a suggestion
+                    // generated for this new input scope after the logical clear.
+                    if (!string.IsNullOrEmpty(_inputField.Text)) _inputField.Text = "";
+                    _inputField.SetCursorIndex(0);
+                }
+                if (hadDraft) AddLinesUnsafe("System", "Chat changed: the unsent message draft was cleared.");
+            }
+            UpdateInputFieldHeight();
+            UpdateUi();
+        });
+        UpdateUi();
+    }
+
+    internal Guid BeginConversationSwitch()
+    {
+        InvalidateReplySuggestion();
+        Guid scope;
+        lock (_lock) { _isConversationSwitching = true; scope = _inputScope; }
+        UpdateUi();
+        return scope;
+    }
+
+    internal async Task EndConversationSwitchAsync(Guid previousScope, CancellationToken token)
+    {
+        try
+        {
+            if (_disposed || token.IsCancellationRequested) return;
+            lock (_lock)
+            {
+                if (_inputScope == previousScope)
+                {
+                    _isConversationSwitching = false;
+                    UpdateUi();
+                    return;
+                }
+            }
+            await InvokeOnUiThreadAsync(() =>
+            {
+                lock (_lock) _isConversationSwitching = false;
+                ApplyInputEnabledStateUnsafe(_inputRequestedEnabled, IsCompactionInProgress());
+                return true;
+            }, token).ConfigureAwait(false);
+        }
+        finally { lock (_lock) _isConversationSwitching = false; }
+    }
+
+    /// <summary>Reconciles the rendered history while retaining queued input and the draft composer.</summary>
+    internal void ReplaceTranscript(IReadOnlyList<Message> messages)
+    {
+        StopStreamUpdateTimer();
+        lock (_lock)
+        {
+            _history.Clear();
+            _expandedTranscriptGroups.Clear();
+            _streamingAssistantText = string.Empty;
+            _latestAssistantCodeLanguage = null;
+            _latestAssistantCodeText = null;
+            foreach (var message in messages)
+            {
+                if (message.Role == "system") continue;
+                if (message.Role == "assistant")
+                {
+                    if (!string.IsNullOrWhiteSpace(message.Content)) AddAssistantContentUnsafe(message.Content);
+                    foreach (var part in message.Parts)
+                    {
+                        if (part.Type == "reasoning" && !string.IsNullOrWhiteSpace(part.Text)) AddLinesUnsafe("Thinking", part.Text);
+                        else if (part.Type == "tool") AddLinesUnsafe("Tool", $"{part.Tool}: {JsonSerializer.Serialize(part.State?.Input)}");
+                    }
+                }
+                else if (message.Role == "user") AddLinesUnsafe("You", message.Content);
+                else if (message.Role == "tool") AddLinesUnsafe("Tool", message.Content);
+                foreach (var attachment in message.Attachments ?? [])
+                    AddLinesUnsafe("System", $"Attachment: {attachment.FileName} ({attachment.MediaType}, {attachment.ByteSize} bytes)");
+            }
+        }
         UpdateUi();
     }
 
@@ -824,6 +1320,11 @@ internal sealed class ChatPage : IDisposable, IShellPage
                 {
                     throw new InvalidOperationException($"Widget '{widgetId}' was not found.");
                 }
+
+                // A sparse update must retain edits made in the live control.
+                // Applying cached creation text would otherwise erase user input.
+                if (state.View is TextField or TextView) state.Text = GetWidgetTextUnsafe(state);
+                if (state.View is CheckBox currentCheck) state.IsChecked = currentCheck.Checked;
 
                 if (request.Text != null)
                 {
@@ -899,6 +1400,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return;
         }
 
+        InvalidateReplySuggestion();
+        SignalInputLoopEnd();
+        CloseAttachmentManager();
         StopBusyPulse();
         StopStreamUpdateTimer();
         _disposed = true;
@@ -920,13 +1424,14 @@ internal sealed class ChatPage : IDisposable, IShellPage
             Height = Dim.Fill(),
             CanFocus = false
         };
+        _root.LayoutComplete += _ => ScheduleComposerLayout();
 
         _contentArea = new View
         {
             X = 0,
             Y = 0,
             Width = Dim.Fill(),
-            Height = Dim.Fill(InputFrameHeight),
+            Height = Dim.Fill(_inputFrameHeight),
             CanFocus = false
         };
 
@@ -968,6 +1473,16 @@ internal sealed class ChatPage : IDisposable, IShellPage
                 _transcriptView.SetTopRow(_transcriptScrollBar.Position);
             }
         };
+        _transcriptView.LayoutComplete += _ =>
+        {
+            // Reflow first: resizing can change both the wrapped line count
+            // and the bottom-following position without a message update.
+            var count = _transcriptView.TotalLineCount;
+            var top = _transcriptView.TopRow;
+            var size = Math.Max(count, 1);
+            if (_transcriptScrollBar.Size != size) _transcriptScrollBar.Size = size;
+            if (_transcriptScrollBar.Position != top) _transcriptScrollBar.Position = top;
+        };
         _transcriptFrame.Add(_transcriptScrollBar);
 
         _codePane = new CodePreviewPane
@@ -996,19 +1511,19 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _queueStrip = new QueueStrip
         {
             X = 0,
-            Y = Pos.AnchorEnd(InputFrameHeight + QueueFrameHeight),
+            Y = Pos.AnchorEnd(_inputFrameHeight + QueueFrameHeight),
             Width = Dim.Fill(),
             Height = QueueFrameHeight,
             ColorScheme = Colors.Base,
             Visible = false
         };
 
-        _inputFrame = new FrameView
+        _inputFrame = new FrameView("Message")
         {
             X = 0,
-            Y = Pos.AnchorEnd(InputFrameHeight),
+            Y = Pos.AnchorEnd(_inputFrameHeight),
             Width = Dim.Fill(),
-            Height = InputFrameHeight,
+            Height = _inputFrameHeight,
             ColorScheme = Colors.Base
         };
 
@@ -1057,7 +1572,8 @@ internal sealed class ChatPage : IDisposable, IShellPage
         }
         _inputField.ContextMenuRequested = ShowInputContextMenu;
         _inputField.KeyPress += OnInputKeyPress;
-        _inputField.TextChanged += UpdateInputFieldHeight;
+        _inputField.TextChanged += () => { Interlocked.Increment(ref _composerTextVersion); InvalidateReplySuggestion(refreshUi: false); UpdateInputFieldHeight(); };
+        _inputField.LayoutComplete += _ => ScheduleComposerLayout();
 
         _compactionOverlay = new View
         {
@@ -1065,18 +1581,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
             Y = 0,
             Width = Dim.Fill(),
             Height = Dim.Fill(),
-            ColorScheme = Colors.Dialog,
-            CanFocus = true,
+            ColorScheme = Colors.TopLevel,
+            CanFocus = false,
             Visible = false
-        };
-
-        var modelLabel = new Label("Model:")
-        {
-            X = 1,
-            Y = 0,
-            Width = 7,
-            Height = 1,
-            ColorScheme = Colors.Base
         };
 
         _modelSelector = new ComboBox
@@ -1089,11 +1596,30 @@ internal sealed class ChatPage : IDisposable, IShellPage
             ColorScheme = Colors.Base
         };
         _modelSelector.SelectedItemChanged += OnModelSelectorChanged;
+        var modelLabel = new ModelFocusLabel(_modelSelector)
+        {
+            X = 1,
+            Y = 0,
+            Width = 7,
+            Height = 1,
+            ColorScheme = Colors.Base
+        };
+        _modelSelector.Enter += _ => modelLabel.SetNeedsDisplay();
+        _modelSelector.Leave += _ => modelLabel.SetNeedsDisplay();
 
+        _filesButton = new Button("Files") { X = 1, Y = Pos.AnchorEnd(1), Width = 15, ColorScheme = Colors.Base };
+        _filesButton.Clicked += ShowAttachmentManager;
+        _filesButton.KeyPress += OnNonInputKeyPress;
+        _inputFrame.LayoutComplete += _ =>
+        {
+            // Keep the editor intact on narrow terminals; the menu entry
+            // remains available when the action row cannot fit another button.
+            _filesButton.Visible = _inputFrame.Bounds.Width >= 40;
+        };
         _sendButton = new Button("Send")
         {
             X = Pos.AnchorEnd(ComposerActionsWidth),
-            Y = 1,
+            Y = Pos.AnchorEnd(1),
             Width = 10,
             ColorScheme = Colors.Base
         };
@@ -1103,7 +1629,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _cancelButton = new Button("Cancel")
         {
             X = Pos.AnchorEnd(11),
-            Y = 1,
+            Y = Pos.AnchorEnd(1),
             Width = 10,
             ColorScheme = Colors.Base
         };
@@ -1114,7 +1640,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _compactionDialog = new Dialog("Compaction", CompactionDialogWidth, CompactionDialogHeight)
         {
             ColorScheme = Colors.Dialog,
-            CanFocus = false,
+            CanFocus = true,
             Modal = true,
             Visible = false
         };
@@ -1123,14 +1649,28 @@ internal sealed class ChatPage : IDisposable, IShellPage
         {
             X = 1,
             Y = 0,
-            Width = Dim.Fill(ComposerActionsWidth + 1),
+            Width = Dim.Fill(2),
             Height = 2,
             ColorScheme = Colors.Dialog,
             CanFocus = false
         };
         _compactionDialog.Add(_compactionDialogLabel);
+        var stopCompaction = new Button("Stop turn") { X = 1, Y = Pos.AnchorEnd(1) };
+        stopCompaction.Clicked += () =>
+        {
+            CancellationTokenSource? owner;
+            lock (_lock)
+            {
+                if (!_isCompactionInProgress || _compactionDialog?.Visible != true) return;
+                owner = _compactionTurnCancellation;
+                _compactionStatusText = "Stopping compaction…";
+            }
+            CancelSafely(owner); UpdateUi();
+        };
+        _compactionDialog.AddButton(stopCompaction);
+        stopCompaction.X = 1; stopCompaction.Y = Pos.AnchorEnd(1);
 
-        _inputFrame.Add(modelLabel, _modelSelector, _busyLabel, _busyIndicator, _inputField, _sendButton, _cancelButton);
+        _inputFrame.Add(modelLabel, _modelSelector, _busyLabel, _busyIndicator, _inputField, _filesButton, _sendButton, _cancelButton);
         _contentArea.Add(_transcriptFrame, _codePane, _widgetHost);
         _root.Add(_contentArea, _queueStrip, _inputFrame, _compactionOverlay);
 
@@ -1141,7 +1681,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         List<string> initialModelLabels;
         lock (_lock)
         {
-            initialModelLabels = _modelChoices.Select(choice => $"{choice.ProviderId} — {choice.Model}").ToList();
+            initialModelLabels = _modelChoices.Select(choice => choice.Label).ToList();
         }
         PopulateModelSelectorUnsafe(initialModelLabels, -1);
 
@@ -1185,6 +1725,15 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private void TogglePermissionMode()
     {
+        RefreshPermissionPolicy();
+        if (!CanTogglePermission) { AddSystemMessage("Permission mode is controlled by Settings or the owning peer."); return; }
+        if (_savePermissionMode != null)
+        {
+            lock (_lock) _permissionModeSavePending = true;
+            UpdateUi();
+            PermissionModeSaveCompletion = SavePermissionModeAsync(!FullPermissionMode);
+            return;
+        }
         SetPermissionMode(
             isFullPermission: !_fullPermissionMode,
             announce: true,
@@ -1214,7 +1763,19 @@ internal sealed class ChatPage : IDisposable, IShellPage
     {
         RunOnUiThread(() =>
         {
-            if (_inputRequestedEnabled)
+            // Navigation may have queued this before an action opens a dialog.
+            // Keep that dialog's current child focus when the callback arrives.
+            if (ForegroundModalView is { } modal)
+            {
+                if (!modal.HasFocus) modal.SetFocus();
+            }
+            else if (CanUseBackgroundControls?.Invoke() == false)
+            {
+                // Shell menus own focus too; they are outside ChatPage's
+                // dialogs and may have opened after this callback was queued.
+                return;
+            }
+            else if (_inputRequestedEnabled)
             {
                 _inputField?.SetFocus();
             }
@@ -1307,6 +1868,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _modelPickerDialog.Visible = false;
         _modelPickerDialog.SuperView?.SetNeedsDisplay();
         FocusContent();
+        InvalidateReplySuggestion();
 
         var handler = _modelPickerHandler;
         _ = Task.Run(async () =>
@@ -1328,6 +1890,13 @@ internal sealed class ChatPage : IDisposable, IShellPage
         {
             return;
         }
+        if (!BackgroundControlsAllowed)
+        {
+            List<string> labels;
+            lock (_lock) labels = _modelChoices.Select(choice => choice.Label).ToList();
+            PopulateModelSelectorUnsafe(labels, _activeSelectorIndex);
+            return;
+        }
 
         SelectModelFromSelector(args.Item);
     }
@@ -1347,6 +1916,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
             handler = _modelPickerHandler;
         }
 
+        InvalidateReplySuggestion();
         _ = Task.Run(async () =>
         {
             try
@@ -1370,10 +1940,12 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _suppressModelSelectorChange = true;
         try
         {
+            _activeSelectorIndex = selectedIndex;
             _modelSelector.SetSource(labels);
             _modelSelector.Text = selectedIndex >= 0 && selectedIndex < labels.Count
                 ? labels[selectedIndex]
-                : labels.FirstOrDefault() ?? "No models configured";
+                : labels.FirstOrDefault() ?? _emptyModelLabel;
+            UpdateModelSelectorEnabledUnsafe(_isCompactionInProgress);
         }
         finally
         {
@@ -1483,6 +2055,16 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return;
         }
 
+        if (MatchesSpecialKey(args.KeyEvent, Key.Enter, requireShift: true) ||
+            MatchesSpecialKey(args.KeyEvent, Key.J, requireCtrl: true) ||
+            // Unix Console.ReadKey reports the LF byte from Ctrl+J as Ctrl+Enter.
+            MatchesSpecialKey(args.KeyEvent, Key.Enter, requireCtrl: true))
+        {
+            _inputField?.ReplaceSelection("\n");
+            args.Handled = true;
+            return;
+        }
+
         if (args.KeyEvent.Key == Key.Enter)
         {
             SubmitInput();
@@ -1574,15 +2156,30 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private void SubmitInput()
     {
+        if (!BackgroundControlsAllowed) return;
+        lock (_lock) if (_isConversationSwitching || _peerSelectionRequired) return;
         if (IsCompactionInProgress())
         {
             return;
         }
 
         var text = _inputField?.Text?.ToString() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(text))
+        if (TryAttachmentCommand(text))
         {
+            if (_inputField != null) { _inputField.Text = string.Empty; UpdateInputFieldHeight(); }
+            UpdateUi();
+            FocusInput();
             return;
+        }
+
+        CliComposerInput input;
+        lock (_lock)
+        {
+            if (string.IsNullOrWhiteSpace(text) && _attachmentPaths.Count == 0) return;
+            // Navigation/settings commands do not consume the draft or turn into file sends.
+            var command = text.TrimStart().StartsWith("/", StringComparison.Ordinal) || text.Trim().Equals("exit", StringComparison.OrdinalIgnoreCase);
+            input = new(text, command ? [] : Array.AsReadOnly(_attachmentPaths.ToArray()), _inputScope);
+            if (!command) _attachmentPaths.Clear();
         }
 
         RecordInputHistory(text);
@@ -1598,7 +2195,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         {
             lock (_lock)
             {
-                _queuedInputs.Add(new QueuedInputItem(Guid.NewGuid().ToString(), text, DateTimeOffset.Now));
+                _queuedInputs.Add(new QueuedInputItem(Guid.NewGuid().ToString(), input, DateTimeOffset.Now));
             }
 
             UpdateUi();
@@ -1606,12 +2203,49 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return;
         }
 
-        _inputChannel.Writer.TryWrite(text);
+        _inputChannel.Writer.TryWrite(input);
+        UpdateUi();
         FocusInput();
+    }
+
+    private bool TryAttachmentCommand(string text)
+    {
+        var trimmed = text.Trim();
+        var split = trimmed.IndexOfAny([' ', '\t']);
+        var command = split < 0 ? trimmed : trimmed[..split];
+        if (!command.Equals("/attach", StringComparison.OrdinalIgnoreCase) &&
+            !command.Equals("/attachments", StringComparison.OrdinalIgnoreCase) &&
+            !command.Equals("/detach", StringComparison.OrdinalIgnoreCase)) return false;
+        var argument = split < 0 ? string.Empty : trimmed[(split + 1)..].Trim();
+        try
+        {
+            lock (_lock)
+            {
+                if (command.Equals("/attach", StringComparison.OrdinalIgnoreCase))
+                {
+                    AddAttachmentPathUnsafe(argument);
+                }
+                else if (command.Equals("/detach", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (argument.Equals("all", StringComparison.OrdinalIgnoreCase)) _attachmentPaths.Clear();
+                    else if (int.TryParse(argument, out var index) && index >= 1 && index <= _attachmentPaths.Count) _attachmentPaths.RemoveAt(index - 1);
+                    else throw new ArgumentException("Use /detach NUMBER from /attachments, or /detach all.");
+                }
+                else if (argument.Length != 0) throw new ArgumentException("Use /attachments without arguments.");
+                var listing = _attachmentPaths.Count == 0 ? "No pending attachments." : "Pending attachments (read when sent):\n" +
+                    string.Join("\n", _attachmentPaths.Select((path, i) => $"{i + 1}. {SearchPage.Clean(path, 512)}"));
+                AddLinesUnsafe("System", listing);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        { AddErrorMessage(SearchPage.Clean(ex.Message, 512)); }
+        return true;
     }
 
     private void CancelCurrentResponse()
     {
+        if (!BackgroundControlsAllowed) return;
+        InvalidateReplySuggestion();
         CancellationTokenSource? cancellation;
         lock (_lock)
         {
@@ -1624,8 +2258,20 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return;
         }
 
-        cancellation.Cancel();
-        SetTransientStatus("Cancelling model response…");
+        CancelSafely(cancellation);
+        SetTransientStatus("Stopping turn…");
+    }
+
+    private static void CancelSafely(CancellationTokenSource? cancellation)
+    {
+        try
+        {
+            cancellation?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The owner completed/disposed the turn after the key was read.
+        }
     }
 
     private void AddLines(string role, string message)
@@ -1640,14 +2286,11 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private void AddLinesUnsafe(string role, string message)
     {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        var blockId = Guid.NewGuid().ToString();
         foreach (var line in message.Replace("\r\n", "\n").Split('\n'))
         {
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
-
-            _history.Add(new ChatEntry(Guid.NewGuid().ToString(), DateTime.Now.ToString("HH:mm:ss"), role, line));
+            _history.Add(new ChatEntry(Guid.NewGuid().ToString(), DateTime.Now.ToString("HH:mm:ss"), role, line, blockId));
         }
 
         if (_history.Count > 2000)
@@ -1661,7 +2304,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
         var transcriptMessage = PrepareAssistantTranscriptUnsafe(message, out var codeBlock);
         if (codeBlock.HasValue)
         {
-            _isCodePreviewDismissed = false;
         }
 
         _latestAssistantCodeLanguage = codeBlock?.Language;
@@ -1673,7 +2315,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
     {
         lock (_lock)
         {
-            _isCodePreviewDismissed = true;
         }
 
         UpdateUi();
@@ -1705,16 +2346,17 @@ internal sealed class ChatPage : IDisposable, IShellPage
             {
                 ColorScheme = Colors.Base
             },
-            "textfield" => new TextField(text)
+            "textfield" => new CliTextField(text)
             {
                 ColorScheme = TextAreaScheme,
                 WantMousePositionReports = true,
                 WantContinuousButtonPressed = true
             },
-            "textarea" => new TextView
+            "textarea" => new CliTextView
             {
                 Text = text,
                 WordWrap = true,
+                AllowsTab = false,
                 ColorScheme = TextAreaScheme,
                 WantMousePositionReports = true,
                 WantContinuousButtonPressed = true
@@ -1749,7 +2391,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private void HookWidgetEventsUnsafe(RuntimeWidgetState state)
     {
-        state.View.KeyPress += OnNonInputKeyPress;
+        // Editors own typing and navigation. The shell still handles its global
+        // commands; the chat fallback must not move these edits into the composer.
+        if (state.View is not TextField and not TextView) state.View.KeyPress += OnNonInputKeyPress;
 
         if (state.View is Button button)
         {
@@ -1758,8 +2402,11 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
         if (state.View is CheckBox checkBox)
         {
-            checkBox.Toggled += isChecked =>
+            checkBox.AddKeyBinding(Key.Enter, Command.ToggleChecked);
+            checkBox.Toggled += _ =>
             {
+                // gui.cs supplies the previous value to Toggled.
+                var isChecked = checkBox.Checked;
                 lock (_lock)
                 {
                     if (_runtimeWidgets.TryGetValue(state.Id, out var widgetState))
@@ -1803,12 +2450,14 @@ internal sealed class ChatPage : IDisposable, IShellPage
                 break;
 
             case TextField textField:
-                textField.Text = state.Text ?? string.Empty;
+                if (!string.Equals(textField.Text?.ToString(), state.Text ?? string.Empty, StringComparison.Ordinal))
+                    textField.Text = state.Text ?? string.Empty;
                 textField.ReadOnly = state.IsReadOnly ?? false;
                 break;
 
             case TextView textView:
-                textView.Text = state.Text ?? string.Empty;
+                if (!string.Equals(textView.Text?.ToString(), state.Text ?? string.Empty, StringComparison.Ordinal))
+                    textView.Text = state.Text ?? string.Empty;
                 textView.ReadOnly = state.IsReadOnly ?? false;
                 break;
 
@@ -1828,6 +2477,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         }
 
         var hasWidgets = _runtimeWidgets.Count > 0;
+        UpdateInputFieldHeight();
         var bottomReservedHeight = GetBottomReservedHeightUnsafe();
         var hasSidePane = hasCode || hasWidgets;
         var sidePaneTop = 0;
@@ -1843,7 +2493,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _widgetHost.Visible = hasWidgets;
         _queueStrip.Visible = _queuedInputs.Count > 0;
         _queueStrip.Y = Pos.AnchorEnd(bottomReservedHeight);
-        _inputFrame.Y = Pos.AnchorEnd(InputFrameHeight);
+        _inputFrame.Y = Pos.AnchorEnd(_inputFrameHeight);
 
         if (!hasSidePane)
         {
@@ -1960,7 +2610,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private int GetBottomReservedHeightUnsafe()
     {
-        return InputFrameHeight + (_queuedInputs.Count > 0 ? QueueFrameHeight : 0);
+        return _inputFrameHeight + (_queuedInputs.Count > 0 ? QueueFrameHeight : 0);
     }
 
     private UiWidgetSnapshot CreateSnapshotUnsafe(RuntimeWidgetState state)
@@ -1998,6 +2648,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private void OnRuntimeWidgetEvent(string widgetId, string eventName)
     {
+        if (!BackgroundControlsAllowed) return;
         lock (_lock)
         {
             if (_runtimeWidgets.TryGetValue(widgetId, out var state))
@@ -2065,7 +2716,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private bool HasVisibleCodeUnsafe() => GetCurrentAssistantCodeUnsafe().HasValue;
 
-    private bool ShouldShowCodeUnsafe() => !_isCodePreviewDismissed && HasVisibleCodeUnsafe();
+    private bool ShouldShowCodeUnsafe() => false; // Code belongs inline in the conversation.
 
     private static string PrepareAssistantTranscriptUnsafe(string message, out AssistantCodeBlock? latestCodeBlock)
     {
@@ -2107,9 +2758,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
             var code = message.Substring(fenceLineEnd + 1, closingFence - fenceLineEnd - 1).Trim('\r', '\n');
             latestCodeBlock = new AssistantCodeBlock(language, code);
 
-            transcript.Append(string.IsNullOrWhiteSpace(language)
-                ? "[code shown in panel]"
-                : $"[code shown in panel: {language}]");
+            transcript.Append(message.AsSpan(fenceStart, closingFence + 3 - fenceStart));
 
             cursor = closingFence + 3;
         }
@@ -2133,6 +2782,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
             }
 
             var previousTopRow = _transcriptView.TopRow;
+            _refreshAttachmentDialog?.Invoke();
             var shouldStickToBottom = _transcriptView.IsScrolledToEnd();
 
             IReadOnlyList<TranscriptRenderEntry> transcriptEntries;
@@ -2155,6 +2805,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
             }
 
             _transcriptView.SetEntries(transcriptEntries);
+            lock (_lock) _inputField!.Placeholder = _replySuggestion == null ? null : $"Suggested: {_replySuggestion}\nMenu > Use suggested reply";
             if (preserveScrollPosition || !shouldStickToBottom)
             {
                 _transcriptView.SetTopRow(previousTopRow);
@@ -2188,10 +2839,12 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private IReadOnlyList<TranscriptRenderEntry> BuildTranscriptEntriesUnsafe()
     {
         var lines = new List<TranscriptRenderEntry>();
+        var history = _history.GroupBy(entry => entry.BlockId)
+            .Select(group => group.First() with { Text = string.Join('\n', group.Select(entry => entry.Text)) }).ToList();
 
-        for (var index = 0; index < _history.Count; index++)
+        for (var index = 0; index < history.Count; index++)
         {
-            var entry = _history[index];
+            var entry = history[index];
             if (!ShouldRollUpRole(entry.Role))
             {
                 lines.Add(CreateTranscriptRenderEntry(entry.Role, entry.Text));
@@ -2199,9 +2852,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
             }
 
             var groupedEntries = new List<ChatEntry> { entry };
-            while (index + 1 < _history.Count && string.Equals(_history[index + 1].Role, entry.Role, StringComparison.Ordinal))
+            while (index + 1 < history.Count && string.Equals(history[index + 1].Role, entry.Role, StringComparison.Ordinal))
             {
-                groupedEntries.Add(_history[index + 1]);
+                groupedEntries.Add(history[index + 1]);
                 index++;
             }
 
@@ -2229,13 +2882,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         if (!string.IsNullOrWhiteSpace(_streamingAssistantText))
         {
             var streamingTranscript = PrepareAssistantTranscriptUnsafe(_streamingAssistantText, out _);
-            foreach (var line in streamingTranscript.Replace("\r\n", "\n").Split('\n'))
-            {
-                if (!string.IsNullOrWhiteSpace(line))
-                {
-                    lines.Add(CreateTranscriptRenderEntry("Assistant", line));
-                }
-            }
+            lines.Add(CreateTranscriptRenderEntry("Assistant", streamingTranscript));
         }
 
         return lines;
@@ -2264,8 +2911,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private string BuildStatusTextUnsafe()
     {
-        var permission = _fullPermissionMode ? "Permissions: FULL" : "Permissions: ASK";
-        var activity = string.IsNullOrWhiteSpace(_transientStatus) ? "Ready" : _transientStatus!;
+        var permission = PermissionStatusText;
+        var activity = (string.IsNullOrWhiteSpace(_transientStatus) ? "Ready" : _transientStatus!) +
+            (_attachmentPaths.Count == 0 ? string.Empty : $" | Files: {_attachmentPaths.Count}");
         var contextUsage = BuildContextUsageTextUnsafe();
         return string.IsNullOrWhiteSpace(contextUsage)
             ? $"{permission} | {activity}"
@@ -2274,6 +2922,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private string BuildContextUsageTextUnsafe()
     {
+        if (_remoteContextUsage != null) return _remoteContextUsage;
         if (_contextTriggerTokens <= 0)
         {
             return string.Empty;
@@ -2321,6 +2970,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     public void SetAssistantBusy(bool isBusy, string? message = null)
     {
+        if (isBusy) InvalidateReplySuggestion();
         lock (_lock)
         {
             _isAssistantBusy = isBusy;
@@ -2397,7 +3047,8 @@ internal sealed class ChatPage : IDisposable, IShellPage
     private static TranscriptRenderEntry CreateTranscriptRenderEntry(string role, string text)
     {
         var style = GetTranscriptRoleStyle(role);
-        return new TranscriptRenderEntry(role, style.Prefix, text, style.PrefixAttribute, style.TextAttribute, null);
+        return new TranscriptRenderEntry(role, style.Prefix, text, style.PrefixAttribute, style.TextAttribute, null,
+            Markdown: role is "Assistant" or "Thinking");
     }
 
     private static TranscriptRenderEntry CreateRollupEntry(string role, IReadOnlyList<ChatEntry> entries, string groupId, bool isExpanded)
@@ -2432,13 +3083,26 @@ internal sealed class ChatPage : IDisposable, IShellPage
         }
 
         summary += $": {firstDetail}";
-        summary += isExpanded ? " Click to collapse." : " Click to expand.";
+        summary += isExpanded ? " Enter to collapse." : " Enter to expand.";
 
         return new TranscriptRenderEntry(role, style.Prefix, summary, style.PrefixAttribute, style.TextAttribute, groupId);
     }
 
     private static TranscriptRoleStyle GetTranscriptRoleStyle(string role)
     {
+        if (CliTheme.UsesExtendedPalette)
+        {
+            var (accent, background) = role switch
+            {
+                "You" => (Color.BrightMagenta, Color.Magenta),
+                "Assistant" => (Color.BrightBlue, Color.Blue),
+                "Tool" => (Color.BrightGreen, Color.Green),
+                "System" => (Color.BrightYellow, Color.Brown),
+                "Error" => (Color.BrightRed, Color.Red),
+                _ => (Color.Gray, Color.Black)
+            };
+            return new TranscriptRoleStyle("│ ", TAttribute.Make(accent, background), TAttribute.Make(Color.White, background));
+        }
         // Role accents follow the active palette (CliTheme): bright-on-black for
         // the default/dark themes, dark-on-light when a light theme is applied.
         if (CliTheme.IsLight)
@@ -2446,10 +3110,10 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return role switch
             {
                 "You" => new TranscriptRoleStyle("> ", TAttribute.Make(Color.Brown, Color.White), TAttribute.Make(Color.Black, Color.White)),
-                "Assistant" => new TranscriptRoleStyle("AI ", TAttribute.Make(Color.Green, Color.White), TAttribute.Make(Color.Blue, Color.White)),
-                "Thinking" => new TranscriptRoleStyle("[thinking] ", TAttribute.Make(Color.Gray, Color.White), TAttribute.Make(Color.Gray, Color.White)),
-                "Tool" => new TranscriptRoleStyle("[tool] ", TAttribute.Make(Color.Blue, Color.White), TAttribute.Make(Color.Black, Color.White)),
-                "System" => new TranscriptRoleStyle("[system] ", TAttribute.Make(Color.Brown, Color.White), TAttribute.Make(Color.Gray, Color.White)),
+                "Assistant" => new TranscriptRoleStyle("AI ", TAttribute.Make(Color.Blue, Color.White), TAttribute.Make(Color.Black, Color.White)),
+                "Thinking" => new TranscriptRoleStyle("[thinking] ", TAttribute.Make(Color.DarkGray, Color.White), TAttribute.Make(Color.DarkGray, Color.White)),
+                "Tool" => new TranscriptRoleStyle("[tool] ", TAttribute.Make(Color.Green, Color.White), TAttribute.Make(Color.Black, Color.White)),
+                "System" => new TranscriptRoleStyle("[system] ", TAttribute.Make(Color.Magenta, Color.White), TAttribute.Make(Color.Black, Color.White)),
                 "Error" => new TranscriptRoleStyle("[error] ", TAttribute.Make(Color.Red, Color.White), TAttribute.Make(Color.Red, Color.White)),
                 _ => new TranscriptRoleStyle(string.Empty, TAttribute.Make(Color.Black, Color.White), TAttribute.Make(Color.Black, Color.White))
             };
@@ -2457,10 +3121,10 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
         return role switch
         {
-            "You" => new TranscriptRoleStyle("> ", TAttribute.Make(Color.BrightYellow, Color.Black), TAttribute.Make(Color.White, Color.Black)),
-            "Assistant" => new TranscriptRoleStyle("AI ", TAttribute.Make(Color.BrightGreen, Color.Black), TAttribute.Make(Color.BrightCyan, Color.Black)),
+            "You" => new TranscriptRoleStyle("> ", TAttribute.Make(Color.BrightMagenta, Color.Black), TAttribute.Make(Color.White, Color.Black)),
+            "Assistant" => new TranscriptRoleStyle("AI ", TAttribute.Make(Color.BrightBlue, Color.Black), TAttribute.Make(Color.White, Color.Black)),
             "Thinking" => new TranscriptRoleStyle("[thinking] ", TAttribute.Make(Color.Gray, Color.Black), TAttribute.Make(Color.Gray, Color.Black)),
-            "Tool" => new TranscriptRoleStyle("[tool] ", TAttribute.Make(Color.BrightBlue, Color.Black), TAttribute.Make(Color.White, Color.Black)),
+            "Tool" => new TranscriptRoleStyle("[tool] ", TAttribute.Make(Color.BrightGreen, Color.Black), TAttribute.Make(Color.White, Color.Black)),
             "System" => new TranscriptRoleStyle("[system] ", TAttribute.Make(Color.BrightYellow, Color.Black), TAttribute.Make(Color.Gray, Color.Black)),
             "Error" => new TranscriptRoleStyle("[error] ", TAttribute.Make(Color.BrightRed, Color.Black), TAttribute.Make(Color.White, Color.Black)),
             _ => new TranscriptRoleStyle(string.Empty, TAttribute.Make(Color.White, Color.Black), TAttribute.Make(Color.White, Color.Black))
@@ -2483,7 +3147,10 @@ internal sealed class ChatPage : IDisposable, IShellPage
             {
                 _compactionDialog?.SetFocus();
             }
-            else if (enabled)
+            // Reading the next turn is background bookkeeping. A queued enable
+            // must not steal focus after the user moves to search or another
+            // control. Explicit Send/navigation/dialog actions own focus return.
+            else if (enabled && _top?.MostFocused == null)
             {
                 _inputField?.SetFocus();
             }
@@ -2565,7 +3232,16 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return false;
         }
 
+        if (TryHandleEscapeCancellation(args))
+        {
+            return true;
+        }
+
         _compactionDialog?.SetFocus();
+        // This overlay has one focusable control. Native Tab traversal can
+        // leave a single-control Dialog when it shares the shell Toplevel.
+        if (!KeyUtils.TryGetTabDirection(args.KeyEvent, out _))
+            _compactionDialog?.ProcessKey(args.KeyEvent);
         _top?.SetNeedsDisplay();
         args.Handled = true;
         return true;
@@ -2573,9 +3249,10 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
     private static bool TryHandleTranscriptClipboardShortcut(View.KeyEventEventArgs args, TranscriptView transcriptView)
     {
-        if (!args.KeyEvent.IsCtrl)
+        var letter = args.KeyEvent.Key & ~(Key.CtrlMask | Key.AltMask | Key.ShiftMask);
+        if (!KeyUtils.MatchesSpecialKey(args.KeyEvent, letter, requireCtrl: true))
         {
-            if (args.KeyEvent.Key == Key.Esc && transcriptView.HasSelection)
+            if (KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.Esc) && transcriptView.HasSelection)
             {
                 transcriptView.ClearSelection();
                 args.Handled = true;
@@ -2585,7 +3262,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return false;
         }
 
-        switch (args.KeyEvent.Key)
+        switch (letter)
         {
             case Key.C:
             case Key.c:
@@ -2647,8 +3324,8 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
         if (shouldCancelCurrentResponse)
         {
-            cancellation?.Cancel();
-            AddSystemMessage("Queued message moved to the front. Stopping the current LLM response.");
+            CancelSafely(cancellation);
+            AddSystemMessage("Queued message moved to the front. Stopping the current turn.");
         }
 
         UpdateUi();
@@ -2693,12 +3370,12 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
         if (cancellation != null)
         {
-            cancellation.Cancel();
-            AddSystemMessage("Stopping the current LLM response.");
+            CancelSafely(cancellation);
+            AddSystemMessage("Stopping the current turn.");
         }
         else if (shouldAnnounceArm)
         {
-            AddSystemMessage("Press Esc again to stop the current LLM response.");
+            AddSystemMessage("Press Esc again to stop the current turn.");
         }
 
         args.Handled = true;
@@ -2836,12 +3513,15 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return true;
         }
 
-        if (!args.KeyEvent.IsCtrl)
+        // NetDriver encodes Ctrl in Key as well as (or instead of) KeyModifiers.
+        // Compare the letter after validating the exact modifier combination.
+        var letter = args.KeyEvent.Key & ~(Key.CtrlMask | Key.AltMask | Key.ShiftMask);
+        if (!KeyUtils.MatchesSpecialKey(args.KeyEvent, letter, requireCtrl: true))
         {
             return false;
         }
 
-        switch (args.KeyEvent.Key)
+        switch (letter)
         {
             case Key.X:
             case Key.x:
@@ -2879,6 +3559,12 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return;
         }
 
+        InsertClipboardText(clipboardText);
+    }
+
+    private void InsertClipboardText(string clipboardText)
+    {
+        if (_inputField == null) return;
         var textToInsert = NormalizeClipboardInput(clipboardText);
         if (textToInsert.Length == 0)
         {
@@ -3055,6 +3741,32 @@ internal sealed class ChatPage : IDisposable, IShellPage
         _inputField.SetCursorIndex(absoluteIndex);
     }
 
+    private void ScheduleComposerLayout()
+    {
+        var loop = TuiApplication.MainLoop;
+        if (_disposed || _composerLayoutQueued || loop == null) return;
+        if (_composerViewport is { } previous && previous == ComposerViewport()) return;
+        _composerLayoutQueued = true;
+        // FrameView's inner bounds are finalized after LayoutComplete. Resize
+        // outside that pass so its action row uses the new client height.
+        loop.Invoke(() =>
+        {
+            _composerLayoutQueued = false;
+            if (!_disposed && ReferenceEquals(loop, TuiApplication.MainLoop))
+            {
+                _composerViewport = ComposerViewport();
+                UpdateInputFieldHeight();
+            }
+        });
+    }
+
+    private (int Width, int Height, bool HasQueuedInput)? _composerViewport;
+
+    private (int Width, int Height, bool HasQueuedInput) ComposerViewport()
+    {
+        lock (_lock) return (_inputField?.Bounds.Width ?? 0, _root?.Bounds.Height ?? 0, _queuedInputs.Count > 0);
+    }
+
     private void UpdateInputFieldHeight()
     {
         if (_inputField == null)
@@ -3062,12 +3774,28 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return;
         }
 
-        var visibleLineCount = Math.Clamp(_inputField.WrappedLineCount, InputMinVisibleLines, InputMaxVisibleLines);
+        var maximumLines = InputMaxVisibleLines;
+        if (_root?.Bounds.Height > 0)
+        {
+            var available = _root.Bounds.Height - MinimumTranscriptHeight - InputFrameChromeHeight -
+                (_queuedInputs.Count > 0 ? QueueFrameHeight : 0);
+            maximumLines = Math.Clamp(available, 1, InputMaxVisibleLines);
+        }
+        var visibleLineCount = Math.Clamp(_inputField.WrappedLineCount, Math.Min(InputMinVisibleLines, maximumLines), maximumLines);
 
         if (_inputVisibleLineCount != visibleLineCount)
         {
             _inputField.Height = visibleLineCount;
             _inputVisibleLineCount = visibleLineCount;
+            _inputFrameHeight = visibleLineCount + InputFrameChromeHeight;
+            if (_inputFrame != null)
+            {
+                _inputFrame.Height = _inputFrameHeight;
+                _inputFrame.Y = Pos.AnchorEnd(_inputFrameHeight);
+            }
+            var bottomReservedHeight = GetBottomReservedHeightUnsafe();
+            if (_contentArea != null) _contentArea.Height = Dim.Fill(bottomReservedHeight);
+            if (_queueStrip != null) _queueStrip.Y = Pos.AnchorEnd(bottomReservedHeight);
             _inputFrame?.SetNeedsDisplay();
             _top?.SetNeedsDisplay();
         }
@@ -3149,6 +3877,15 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return;
         }
 
+        if (_top?.MostFocused is TextField or TextView or CheckBox or RadioGroup)
+        {
+            return;
+        }
+        if (_top?.MostFocused is Button && args.KeyEvent.Key == Key.Space)
+        {
+            return;
+        }
+
         _inputField.SetFocus();
         TryHandleDirectInputTyping(args);
     }
@@ -3165,10 +3902,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return false;
         }
 
-        var keyChar = (char)args.KeyEvent.KeyValue;
-        ReplaceSelectedInputText(keyChar.ToString());
-        _inputField.SetFocus();
-        _top?.SetNeedsDisplay();
+        var value = (int)((uint)args.KeyEvent.KeyValue & (uint)Key.CharMask);
+        ReplaceSelectedInputText(System.Text.Rune.TryCreate(value, out var rune) ? rune.ToString() : ((char)value).ToString());
+        if (!_inputField.HasFocus) _inputField.SetFocus();
         args.Handled = true;
         return true;
     }
@@ -3180,8 +3916,10 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return false;
         }
 
-        var keyChar = (char)keyEvent.KeyValue;
-        return !char.IsControl(keyChar);
+        if ((keyEvent.Key & (Key.SpecialMask & ~Key.ShiftMask)) != 0) return false;
+        var value = (int)((uint)keyEvent.KeyValue & (uint)Key.CharMask);
+        return value <= char.MaxValue ? !char.IsControl((char)value)
+            : System.Text.Rune.TryCreate(value, out var rune) && !System.Text.Rune.IsControl(rune);
     }
 
     private static bool ShouldResetInputHistoryNavigation(KeyEvent keyEvent)
@@ -3219,6 +3957,21 @@ internal sealed class ChatPage : IDisposable, IShellPage
             if (isCompactionInProgress)
             {
                 _compactionDialog?.SetFocus();
+            }
+            else if (_interactionDialog is { Visible: true } interaction)
+            {
+                // Closing an earlier question/permission queues this callback.
+                // A newer dialog may already own a checkbox or answer field.
+                // Preserve that child focus instead of stealing it for chat.
+                if (!interaction.HasFocus) interaction.SetFocus();
+            }
+            else if (_attachmentDialog is { } attachments)
+            {
+                if (!attachments.HasFocus) attachments.SetFocus();
+            }
+            else if (_modelPickerDialog is { Visible: true } picker)
+            {
+                if (!picker.HasFocus) picker.SetFocus();
             }
             else if (_inputRequestedEnabled)
             {
@@ -3266,8 +4019,13 @@ internal sealed class ChatPage : IDisposable, IShellPage
             return;
         }
 
-        var isEnabled = inputRequestedEnabled && !isCompactionInProgress;
+        var isEnabled = inputRequestedEnabled && !isCompactionInProgress && !_isConversationSwitching && !_peerSelectionRequired;
         _inputField.Enabled = isEnabled;
+        if (_filesButton is not null)
+        {
+            _filesButton.Enabled = isEnabled;
+            _filesButton.Text = _attachmentPaths.Count == 0 ? "Files" : $"Files ({_attachmentPaths.Count})";
+        }
         _inputField.DesiredCursorVisibility = isEnabled
             ? CursorVisibility.Default
             : CursorVisibility.Invisible;
@@ -3277,9 +4035,39 @@ internal sealed class ChatPage : IDisposable, IShellPage
             _sendButton.Enabled = isEnabled;
         }
 
+        UpdateModelSelectorEnabledUnsafe(isCompactionInProgress);
+    }
+
+    private void UpdateModelSelectorEnabledUnsafe(bool isCompactionInProgress)
+    {
         if (_modelSelector is not null)
+            _modelSelector.Enabled = _modelChoices.Count > 0 && !isCompactionInProgress && !_isConversationSwitching && !_peerSelectionRequired;
+        UpdateInputFrameTabStopUnsafe();
+    }
+
+    // ComboBox's internal text field retains its focus fill while inactive,
+    // and its read-only cursor can remain hidden in the native terminal.
+    private sealed class ModelFocusLabel(ComboBox selector) : Label("Model:")
+    {
+        public override Terminal.Gui.Attribute GetNormalColor()
+            => selector.HasFocus ? GetFocusColor() : base.GetNormalColor();
+    }
+
+    private void UpdateInputFrameTabStopUnsafe()
+    {
+        if (_inputFrame == null) return;
+        var available = _inputField?.Enabled == true || _modelSelector?.Enabled == true ||
+            _sendButton?.Enabled == true || _cancelButton?.Enabled == true || _filesButton?.Enabled == true;
+        _inputFrame.TabStop = available;
+        if (available) return;
+        // A FrameView's internal ContentView remains focusable after its last
+        // child is disabled. Skip that empty stop and leave an already focused
+        // empty frame, without changing focus in other panes or dialogs.
+        for (var focused = _top?.MostFocused; focused != null; focused = focused.SuperView)
         {
-            _modelSelector.Enabled = !isCompactionInProgress;
+            if (!ReferenceEquals(focused, _inputFrame)) continue;
+            _transcriptView?.SetFocus();
+            break;
         }
     }
 
@@ -3332,7 +4120,9 @@ internal sealed class ChatPage : IDisposable, IShellPage
                 return;
             }
 
-            _busyPulseToken = TuiApplication.MainLoop.AddTimeout(TimeSpan.FromMilliseconds(120), _ =>
+            // The terminal framework can repaint parent surfaces for a child
+            // animation. Bound idle output for SSH and slower VT renderers.
+            _busyPulseToken = TuiApplication.MainLoop.AddTimeout(TimeSpan.FromSeconds(1), _ =>
             {
                 if (_disposed || !_isAssistantBusy || _busyIndicator == null)
                 {
@@ -3342,7 +4132,6 @@ internal sealed class ChatPage : IDisposable, IShellPage
 
                 _busyIndicator.Pulse();
                 _busyIndicator.SetNeedsDisplay();
-                _top?.SetNeedsDisplay();
                 return true;
             });
         });
@@ -3376,6 +4165,7 @@ internal sealed class ChatPage : IDisposable, IShellPage
         {
             _cancelButton.Enabled = _isAssistantBusy && _modelCancellation != null;
         }
+        UpdateInputFrameTabStopUnsafe();
     }
 
     private void RunOnUiThread(Action action)

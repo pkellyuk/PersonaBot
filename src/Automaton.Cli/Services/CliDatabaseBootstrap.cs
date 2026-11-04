@@ -10,5 +10,6 @@ internal static class CliDatabaseBootstrap
     internal static void Configure()
     {
         ConfigDatabase.ConfigureDatabaseFileName(DatabaseFileName);
+        ConfigDatabase.RequireDurableCommits();
     }
 }

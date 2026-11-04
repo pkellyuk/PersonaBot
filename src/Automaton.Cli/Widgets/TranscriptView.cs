@@ -10,7 +10,7 @@ namespace Automaton.Cli.Widgets;
 /// <summary>
 /// A single renderable entry in the transcript (one message or one rollup group).
 /// </summary>
-internal readonly record struct TranscriptRenderEntry(string Role, string Prefix, string Text, TAttribute PrefixAttribute, TAttribute TextAttribute, string? ToggleId);
+internal readonly record struct TranscriptRenderEntry(string Role, string Prefix, string Text, TAttribute PrefixAttribute, TAttribute TextAttribute, string? ToggleId, bool Markdown = false);
 
 /// <summary>
 /// Read-only, role-aware chat transcript: word wrap, scroll, selection, copy, and click-to-toggle rollup groups.
@@ -19,9 +19,11 @@ internal sealed class TranscriptView : View
 {
     // Re-flipped by Shell.CliTheme.Apply for light themes (dark text on light).
     internal static TAttribute TranscriptBackgroundAttribute = TAttribute.Make(Color.White, Color.Black);
-    private readonly record struct WrappedTranscriptLine(string Prefix, string Text, TAttribute PrefixAttribute, TAttribute TextAttribute, string? ToggleId, bool ToggleOnClick);
+    internal readonly record struct WrappedTranscriptLine(string Prefix, string Text, TAttribute PrefixAttribute, TAttribute TextAttribute, string? ToggleId, bool ToggleOnClick,
+        IReadOnlyList<TranscriptStyleSpan>? Styles = null);
 
-    private static readonly TAttribute TranscriptSelectionAttribute = TAttribute.Make(Color.Black, Color.Gray);
+    private static TAttribute TranscriptSelectionAttribute => Shell.CliTheme.UsesExtendedPalette
+        ? TAttribute.Make(Color.White, Color.Magenta) : TAttribute.Make(Color.Black, Color.Gray);
     private readonly record struct UnicodeTextElement(int Utf16Start, int Utf16Length, global::System.Rune Rune);
 
     /// <summary>
@@ -32,17 +34,20 @@ internal sealed class TranscriptView : View
     /// </summary>
     internal static void ApplyTheme(bool isLight)
     {
-        TranscriptBackgroundAttribute = isLight
+        TranscriptBackgroundAttribute = Shell.CliTheme.UsesExtendedPalette ? TAttribute.Make(Color.White, Color.Black) : isLight
             ? TAttribute.Make(Color.Black, Color.White)
             : TAttribute.Make(Color.White, Color.Black);
     }
 
     private List<TranscriptRenderEntry> _entries = [];
+    private Dictionary<(string Role, string Text, bool Markdown, int Width), IReadOnlyList<TranscriptTextLine>> _formatCache = [];
     private List<WrappedTranscriptLine> _wrappedLines = [];
     private int _wrappedWidth = -1;
+    private int _wrappedHeight = -1;
     private TranscriptSelectionPosition? _selectionAnchor;
     private TranscriptSelectionPosition? _selectionHead;
     private bool _isSelecting;
+    private int? _keyboardRow;
 
     public int TopRow { get; set; }
     public Func<string, bool>? ToggleEntryRequested { get; set; }
@@ -125,8 +130,8 @@ internal sealed class TranscriptView : View
 
     public void CopyAll()
     {
-        RewrapIfNeeded(force: false);
-        var transcriptText = string.Join(Environment.NewLine, _wrappedLines.Select(GetLineText));
+        // Copy source rather than terminal padding, decoration and soft wraps.
+        var transcriptText = string.Join(Environment.NewLine + Environment.NewLine, _entries.Select(entry => entry.Text));
         if (!string.IsNullOrEmpty(transcriptText))
         {
             Clipboard.TrySetClipboardData(transcriptText);
@@ -173,7 +178,35 @@ internal sealed class TranscriptView : View
             var line = _wrappedLines[lineIndex];
             Move(0, row);
             DrawLine(line, lineIndex, bounds.Width);
+            if (HasFocus && _keyboardRow == lineIndex && bounds.Width > 0)
+            {
+                Move(0, row);
+                Driver.SetAttribute(line.PrefixAttribute);
+                Driver.AddRune('›');
+            }
         }
+    }
+
+    public override bool ProcessKey(KeyEvent keyEvent)
+    {
+        RewrapIfNeeded(force: false);
+        if (_wrappedLines.Count == 0) return base.ProcessKey(keyEvent);
+        if (keyEvent.Key is Key.CursorUp or Key.CursorDown)
+        {
+            var row = _keyboardRow ?? Math.Clamp(TopRow, 0, _wrappedLines.Count - 1);
+            _keyboardRow = Math.Clamp(row + (keyEvent.Key == Key.CursorUp ? -1 : 1), 0, _wrappedLines.Count - 1);
+            if (_keyboardRow < TopRow) TopRow = _keyboardRow.Value;
+            if (_keyboardRow >= TopRow + Math.Max(Bounds.Height, 1)) TopRow = _keyboardRow.Value - Math.Max(Bounds.Height, 1) + 1;
+            SetNeedsDisplay();
+            return true;
+        }
+        if (keyEvent.Key == Key.Enter)
+        {
+            var row = Math.Clamp(_keyboardRow ?? TopRow, 0, _wrappedLines.Count - 1);
+            var toggle = _wrappedLines[row].ToggleId;
+            if (toggle != null) { ToggleEntryRequested?.Invoke(toggle); return true; }
+        }
+        return base.ProcessKey(keyEvent);
     }
 
     public override bool MouseEvent(MouseEvent mouseEvent)
@@ -273,14 +306,35 @@ internal sealed class TranscriptView : View
     private void RewrapIfNeeded(bool force)
     {
         var width = Math.Max(Bounds.Width, 1);
-        if (!force && width == _wrappedWidth)
+        var height = Math.Max(Bounds.Height, 1);
+        if (!force && width == _wrappedWidth && height == _wrappedHeight)
         {
             return;
         }
 
+        // Bounds already contain the new viewport here. Determine whether the
+        // reader followed the end using the previous viewport, before reflow.
+        var followedEnd = !force && (_wrappedHeight < 0 || TopRow >= Math.Max(_wrappedLines.Count - _wrappedHeight, 0));
+        var needsWrap = force || width != _wrappedWidth;
         _wrappedWidth = width;
-        _wrappedLines = WrapEntries(_entries, width);
-        TopRow = Math.Clamp(TopRow, 0, GetMaxTopRow());
+        _wrappedHeight = height;
+        if (needsWrap)
+        {
+            var nextCache = new Dictionary<(string Role, string Text, bool Markdown, int Width), IReadOnlyList<TranscriptTextLine>>();
+            _wrappedLines = WrapEntries(_entries, width, (entry, innerWidth) =>
+            {
+                var key = (entry.Role, entry.Text, entry.Markdown, innerWidth);
+                if (nextCache.TryGetValue(key, out var formatted)) return formatted;
+                if (!_formatCache.TryGetValue(key, out formatted)) formatted = FormatEntry(entry, innerWidth);
+                nextCache.Add(key, formatted);
+                return formatted;
+            });
+            // Reuse unchanged messages during streaming, but retain only the current
+            // entries at the current width. No history of old drafts/widths survives.
+            _formatCache = nextCache;
+        }
+        if (_keyboardRow.HasValue) _keyboardRow = Math.Clamp(_keyboardRow.Value, 0, Math.Max(0, _wrappedLines.Count - 1));
+        TopRow = followedEnd ? GetMaxTopRow() : Math.Clamp(TopRow, 0, GetMaxTopRow());
     }
 
     private int GetMaxTopRow()
@@ -290,6 +344,9 @@ internal sealed class TranscriptView : View
 
     private void DrawLine(WrappedTranscriptLine line, int lineIndex, int width)
     {
+        Driver.SetAttribute(line.TextAttribute);
+        Driver.AddStr(new string(' ', Math.Max(0, width)));
+        Move(0, lineIndex - TopRow);
         var fullText = GetLineText(line);
         if (fullText.Length == 0)
         {
@@ -305,9 +362,11 @@ internal sealed class TranscriptView : View
         var prefixLength = line.Prefix.Length;
         var selection = GetSelectionColumns(lineIndex, fullText.Length);
         var column = 0;
+        var styleIndex = 0;
         foreach (var element in EnumerateUnicodeTextElements(fullText))
         {
-            if (column >= availableWidth)
+            var cellWidth = Math.Max(0, global::System.Rune.ColumnWidth(element.Rune));
+            if (column + cellWidth > availableWidth)
             {
                 break;
             }
@@ -315,6 +374,13 @@ internal sealed class TranscriptView : View
             var attribute = element.Utf16Start < prefixLength
                 ? line.PrefixAttribute
                 : line.TextAttribute;
+            if (element.Utf16Start >= prefixLength && line.Styles is { } styles)
+            {
+                var offset = element.Utf16Start - prefixLength;
+                while (styleIndex < styles.Count && styles[styleIndex].Start + styles[styleIndex].Length <= offset) styleIndex++;
+                if (styleIndex < styles.Count && styles[styleIndex].Start <= offset)
+                    attribute = InlineAttribute(attribute, styles[styleIndex].Style);
+            }
 
             if (selection.HasValue && element.Utf16Start >= selection.Value.Start && element.Utf16Start < selection.Value.End)
             {
@@ -323,8 +389,26 @@ internal sealed class TranscriptView : View
 
             Driver.SetAttribute(attribute);
             Driver.AddRune(element.Rune);
-            column++;
+            column += cellWidth;
         }
+    }
+
+    internal static TAttribute InlineAttribute(TAttribute original, TranscriptInlineStyle style)
+    {
+        var light = Shell.CliTheme.IsLight;
+        var foreground = style.HasFlag(TranscriptInlineStyle.Keyword) ? (light ? Color.Magenta : Color.BrightMagenta)
+            : style.HasFlag(TranscriptInlineStyle.String) ? (light ? Color.Green : Color.BrightGreen)
+            : style.HasFlag(TranscriptInlineStyle.Number) ? (light ? Color.Brown : Color.BrightYellow)
+            : style.HasFlag(TranscriptInlineStyle.Comment) ? (light ? Color.DarkGray : Color.BrightCyan)
+            : style.HasFlag(TranscriptInlineStyle.Property) ? (light ? Color.Blue : Color.BrightCyan)
+            : style.HasFlag(TranscriptInlineStyle.Added) ? (light ? Color.Green : Color.BrightGreen)
+            : style.HasFlag(TranscriptInlineStyle.Removed) ? (light ? Color.Red : Color.BrightRed)
+            : style.HasFlag(TranscriptInlineStyle.Link) ? (light ? Color.Blue : Color.BrightBlue)
+            : style.HasFlag(TranscriptInlineStyle.Code) ? (light ? Color.Brown : Color.BrightYellow)
+            : style.HasFlag(TranscriptInlineStyle.Strong) ? Colors.Menu.HotNormal.Foreground
+            : style.HasFlag(TranscriptInlineStyle.Emphasis) ? (light ? Color.DarkGray : Color.BrightCyan) : original.Foreground;
+        var background = style.HasFlag(TranscriptInlineStyle.Code) ? (light ? Color.Gray : Color.DarkGray) : original.Background;
+        return TAttribute.Make(foreground, background);
     }
 
     private (int Start, int End)? GetSelectionColumns(int lineIndex, int visibleLength)
@@ -355,7 +439,15 @@ internal sealed class TranscriptView : View
             return false;
         }
 
-        var column = Math.Clamp(x, 0, GetLineText(_wrappedLines[lineIndex]).Length);
+        var text = GetLineText(_wrappedLines[lineIndex]);
+        var cells = 0;
+        var column = text.Length;
+        foreach (var element in EnumerateUnicodeTextElements(text))
+        {
+            var cellWidth = Math.Max(0, global::System.Rune.ColumnWidth(element.Rune));
+            if (cells + cellWidth > Math.Max(0, x)) { column = element.Utf16Start; break; }
+            cells += cellWidth;
+        }
         position = new TranscriptSelectionPosition(lineIndex, column);
         return true;
     }
@@ -471,59 +563,72 @@ internal sealed class TranscriptView : View
         return string.Concat(line.Prefix, line.Text);
     }
 
-    private static List<WrappedTranscriptLine> WrapEntries(IReadOnlyList<TranscriptRenderEntry> entries, int width)
+    internal static List<WrappedTranscriptLine> WrapEntries(IReadOnlyList<TranscriptRenderEntry> entries, int width,
+        Func<TranscriptRenderEntry, int, IReadOnlyList<TranscriptTextLine>>? formatter = null)
     {
         var wrappedLines = new List<WrappedTranscriptLine>();
-        string? previousRole = null;
+        var first = true;
         foreach (var entry in entries)
         {
-            if (previousRole != null && !string.Equals(previousRole, entry.Role, StringComparison.Ordinal))
+            if (!first)
             {
                 wrappedLines.Add(new WrappedTranscriptLine(string.Empty, string.Empty, TranscriptBackgroundAttribute, TranscriptBackgroundAttribute, null, false));
             }
 
-            wrappedLines.AddRange(WrapEntry(entry, width));
-            previousRole = entry.Role;
+            var title = TranscriptMarkdown.SafeText(entry.Role);
+            var background = entry.PrefixAttribute.Foreground switch
+            {
+                Color.BrightYellow => Color.Brown, Color.BrightBlue => Color.Blue,
+                Color.BrightGreen => Color.Green, Color.BrightCyan => Color.Cyan,
+                Color.BrightMagenta => Color.Magenta, Color.BrightRed => Color.Red,
+                Color.Gray or Color.White or Color.Black => Color.DarkGray,
+                var color => color
+            };
+            var header = TAttribute.Make(Color.White, background);
+            wrappedLines.Add(new WrappedTranscriptLine("", " " + title + (entry.ToggleId != null ? " · Enter to expand/collapse" : ""), header, header, entry.ToggleId, entry.ToggleId != null));
+            wrappedLines.AddRange(WrapEntry(entry, width, formatter ?? FormatEntry));
+            first = false;
         }
 
         return wrappedLines;
     }
 
-    private static IEnumerable<WrappedTranscriptLine> WrapEntry(TranscriptRenderEntry entry, int width)
+    private static IReadOnlyList<TranscriptTextLine> FormatEntry(TranscriptRenderEntry entry, int width) => entry.Role == "Tool"
+        ? TranscriptMarkdown.FormatTool(entry.Text ?? "", width)
+        : TranscriptMarkdown.Format(entry.Text ?? "", entry.Markdown, width);
+
+    private static IEnumerable<WrappedTranscriptLine> WrapEntry(TranscriptRenderEntry entry, int width,
+        Func<TranscriptRenderEntry, int, IReadOnlyList<TranscriptTextLine>> formatter)
     {
-        var prefix = entry.Prefix ?? string.Empty;
-        var continuationPrefix = new string(' ', prefix.Length);
-        var remaining = entry.Text ?? string.Empty;
-        var isFirstLine = true;
-
-        if (remaining.Length == 0)
+        var prefix = width >= 3 ? "│ " : "";
+        var availableWidth = Math.Max(1, width - prefix.Length);
+        var lines = formatter(entry, availableWidth);
+        foreach (var line in lines)
         {
-            yield return new WrappedTranscriptLine(prefix, string.Empty, entry.PrefixAttribute, entry.TextAttribute, entry.ToggleId, true);
-            yield break;
-        }
-
-        while (remaining.Length > 0)
-        {
-            var currentPrefix = isFirstLine ? prefix : continuationPrefix;
-            var availableWidth = Math.Max(1, width - currentPrefix.Length);
-            var takeLength = GetWrapLength(remaining, availableWidth);
-            var segment = remaining[..takeLength].TrimEnd();
-            if (segment.Length == 0)
+            var remaining = line.Text;
+            var sourceOffset = 0;
+            var attribute = line.Kind switch
             {
-                segment = remaining[..Math.Min(remaining.Length, availableWidth)];
-                takeLength = segment.Length;
-            }
-
-            yield return new WrappedTranscriptLine(
-                currentPrefix,
-                segment,
-                entry.PrefixAttribute,
-                entry.TextAttribute,
-                isFirstLine ? entry.ToggleId : null,
-                isFirstLine && entry.ToggleId != null);
-
-            remaining = remaining[takeLength..].TrimStart();
-            isFirstLine = false;
+                TranscriptLineKind.Heading => entry.PrefixAttribute,
+                TranscriptLineKind.Code => TAttribute.Make(entry.TextAttribute.Foreground, Shell.CliTheme.IsLight ? Color.Gray : Color.DarkGray),
+                TranscriptLineKind.Quote or TranscriptLineKind.Rule => entry.PrefixAttribute,
+                _ => entry.TextAttribute
+            };
+            do
+            {
+                var take = GetWrapLength(remaining, availableWidth);
+                if (take == 0 && remaining.Length > 0) take = char.IsSurrogatePair(remaining, 0) ? 2 : 1;
+                // Code is hard-wrapped without stripping indentation or trailing spaces.
+                var segment = remaining[..take];
+                yield return new WrappedTranscriptLine(prefix, segment, entry.PrefixAttribute, attribute, entry.ToggleId, entry.ToggleId != null,
+                    TranscriptMarkdown.SliceStyles(line.Styles, sourceOffset, take));
+                sourceOffset += take;
+                remaining = remaining[take..];
+                if (line.Kind != TranscriptLineKind.Code)
+                {
+                    var trimmed = remaining.TrimStart(); sourceOffset += remaining.Length - trimmed.Length; remaining = trimmed;
+                }
+            } while (remaining.Length > 0);
         }
     }
 
@@ -540,7 +645,8 @@ internal sealed class TranscriptView : View
 
         foreach (var element in EnumerateUnicodeTextElements(text))
         {
-            if (consumedColumns == maxWidth)
+            var cellWidth = Math.Max(0, global::System.Rune.ColumnWidth(element.Rune));
+            if (consumedColumns + cellWidth > maxWidth && endIndex > 0)
             {
                 break;
             }
@@ -550,7 +656,7 @@ internal sealed class TranscriptView : View
                 lastBreakStart = element.Utf16Start;
             }
 
-            consumedColumns++;
+            consumedColumns += cellWidth;
             endIndex = element.Utf16Start + element.Utf16Length;
         }
 

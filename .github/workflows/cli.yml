@@ -1,0 +1,191 @@
+name: CLI validation and packages
+on:
+  pull_request:
+    paths: ['src/Automaton.Cli/**', 'src/Automaton.Cli.Tests/**', 'src/Automaton.Cli.TerminalGui/**', 'src/Automaton.Core/**', 'src/Automaton.Core.Tests/**', 'src/Automaton.AI/**', 'src/Automaton.Tools/**', 'src/Automaton.Mcp/**', 'src/Automaton.Dsp/**', 'src/ManagedWget/**', 'src/Automaton.UI/Styles/ColorPalette.axaml', 'src/Directory.Build.props', 'scripts/cli/**', 'docs/cli-*.md', '.github/workflows/cli.yml']
+  push:
+    branches: [xcli]
+    paths: ['src/**', 'scripts/cli/**', 'docs/cli-*.md', '.github/workflows/cli.yml']
+  workflow_dispatch:
+    inputs:
+      allow_vulnerable_preview:
+        description: Build explicitly labelled prerelease artifacts despite recorded dependency advisories
+        type: boolean
+        default: false
+      soak_seconds:
+        description: Optional extended Windows offline soak duration in seconds (0 skips; 7200 is two hours)
+        type: string
+        default: '0'
+permissions:
+  contents: read
+concurrency:
+  group: cli-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, rid: win-x64 }
+          - { os: ubuntu-24.04, rid: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5.3.0
+        with:
+          global-json-file: src/Automaton.Cli/global.json
+          cache: true
+          cache-dependency-path: |
+            src/Automaton.Cli/packages.lock.json
+            src/Automaton.Cli.TerminalGui/packages.lock.json
+      - name: CLI Release tests (optional browser acceptance is separate)
+        run: dotnet test src/Automaton.Cli.Tests/Automaton.Cli.Tests.csproj -c Release --filter 'Category!=BrowserAcceptance' --logger 'trx;LogFileName=cli.trx' --results-directory artifacts/cli-tests
+      - name: Loopback SSH compatibility (no real peer)
+        run: ./scripts/cli/Test-CliSsh.ps1 -ResultsDirectory artifacts/cli-ssh
+      - name: Core compatibility (automatic tests, serialized)
+        if: matrix.rid == 'win-x64'
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP 'cli-core-compat-build'
+          $env:ArtifactsPath = $build
+          dotnet test src/Automaton.Core.Tests/Automaton.Core.Tests.csproj -c Release --artifacts-path $build --filter 'FullyQualifiedName!~ZzRealTreeProbeTests' --logger 'trx;LogFileName=core-compat.trx' --results-directory artifacts/cli-core-tests -- xUnit.MaxParallelThreads=1 xUnit.ParallelizeTestCollections=false
+          if ($LASTEXITCODE) { throw 'Core compatibility tests failed.' }
+      - name: Full desktop compatibility (serialized headless tests)
+        if: matrix.rid == 'win-x64'
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP 'cli-desktop-compat-build'
+          $env:ArtifactsPath = $build
+          dotnet test src/Automaton.Desktop.Tests/Automaton.Desktop.Tests.csproj -c Release --artifacts-path $build --blame-hang --blame-hang-timeout 90s --blame-hang-dump-type mini --logger 'trx;LogFileName=desktop-compat.trx' --results-directory artifacts/cli-desktop-tests -- xUnit.MaxParallelThreads=1 xUnit.ParallelizeTestCollections=false
+          if ($LASTEXITCODE) { throw 'Full desktop compatibility tests failed.' }
+      - name: Installer interruption recovery (disposable fixtures)
+        run: ./scripts/cli/Test-CliInstallRecovery.ps1 -ResultsDirectory artifacts/cli-install-recovery
+      - name: Offline soak harness smoke (separate from extended acceptance)
+        run: ./scripts/cli/Test-CliSoak.ps1 -Seconds 20 -ResultsDirectory artifacts/cli-soak-smoke
+      - name: Publish two isolated packages and test install/update/rollback
+        env:
+          ALLOW_PREVIEW: ${{ inputs.allow_vulnerable_preview || false }}
+          TARGET_RID: ${{ matrix.rid }}
+        run: |
+          $allow = $env:ALLOW_PREVIEW -eq 'true'
+          $version = '0.7.0-ci.' + $env:GITHUB_RUN_NUMBER
+          ./scripts/cli/Publish-Cli.ps1 -Runtime $env:TARGET_RID -Version $version -OutputDirectory artifacts/cli -AllowVulnerablePreview:$allow
+          $repeat = Join-Path $env:RUNNER_TEMP 'cli-repeat-package'
+          try {
+            ./scripts/cli/Publish-Cli.ps1 -Runtime $env:TARGET_RID -Version $version -OutputDirectory $repeat -AllowVulnerablePreview:$allow
+            $packageName = "automaton-cli-$version-$($env:TARGET_RID).zip"
+            $firstHash = (Get-FileHash -LiteralPath (Join-Path 'artifacts/cli' $packageName) -Algorithm SHA256).Hash
+            $repeatHash = (Get-FileHash -LiteralPath (Join-Path $repeat $packageName) -Algorithm SHA256).Hash
+            [ordered]@{ version=$version; runtime=$env:TARGET_RID; firstSha256=$firstHash; repeatSha256=$repeatHash; matching=($firstHash -eq $repeatHash) } | ConvertTo-Json | Set-Content artifacts/cli/reproducibility.json
+            if ($firstHash -ne $repeatHash) { throw 'Same-input CLI package repeat build is not byte-identical.' }
+          } finally {
+            if (Test-Path -LiteralPath $repeat) {
+              $evidence = New-Item -ItemType Directory -Path artifacts/cli-repeat-evidence -Force
+              Get-ChildItem -LiteralPath $repeat -File | Where-Object Extension -ne '.zip' | Copy-Item -Destination $evidence.FullName
+            }
+          }
+          ./scripts/cli/Publish-Cli.ps1 -Runtime $env:TARGET_RID -Version ($version + '.upgrade') -OutputDirectory artifacts/cli -AllowVulnerablePreview:$allow
+          ./scripts/cli/Test-CliPackage.ps1 -Archive ("artifacts/cli/automaton-cli-$version-$($env:TARGET_RID).zip") -UpgradeArchive ("artifacts/cli/automaton-cli-$version.upgrade-$($env:TARGET_RID).zip") -RunProcessTests
+      - name: Native Linux package processes (isolated profiles and loopback provider)
+        if: matrix.rid == 'linux-x64'
+        run: |
+          $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-linux-x64.zip"
+          $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          python3 scripts/cli/linux/acceptance.py --archive $archive --sha256 $checksum --results artifacts/cli-linux-native --fixtures src/Automaton.Core.Tests/Attachments/Fixtures
+          if ($LASTEXITCODE) { throw 'Native Linux package acceptance failed.' }
+          python3 scripts/cli/linux/device-smoke.py --archive $archive --sha256 $checksum --results artifacts/cli-linux-devices
+          if ($LASTEXITCODE) { throw 'Native Linux device/profile smoke failed.' }
+          python3 -B scripts/cli/linux/storage-fault.py --archive $archive --sha256 $checksum --results artifacts/cli-linux-storage-full --allow-private-tmpfs
+          if ($LASTEXITCODE) { throw 'Native Linux storage-exhaustion acceptance failed.' }
+      - name: Native Linux terminal interaction (PTY and loopback provider)
+        if: matrix.rid == 'linux-x64'
+        run: |
+          $wheels = Join-Path $env:RUNNER_TEMP 'cli-pty-wheels'
+          python3 -m pip download --disable-pip-version-check --require-hashes --only-binary=:all: --dest $wheels -r scripts/cli/linux/terminal-requirements.txt
+          if ($LASTEXITCODE) { throw 'Pinned terminal test dependencies could not be downloaded.' }
+          openssl version
+          if ($LASTEXITCODE) { throw 'The native peer fixture requires OpenSSL on PATH.' }
+          $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-linux-x64.zip"
+          $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          python3 scripts/cli/linux/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-linux-terminal --bulk-input --settings-edit --peer-browser --peer-reconnect --questions --widgets --workspace-actions --model-selection --goal-actions --calendar-actions --search-actions --goal-review --calendar-controls --theme-palette src/Automaton.UI/Styles/ColorPalette.axaml
+          if ($LASTEXITCODE) { throw 'Native Linux PTY interaction failed.' }
+          python3 scripts/cli/linux/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-linux-paste --terminal-paste
+          if ($LASTEXITCODE) { throw 'Native Linux bracketed paste interaction failed.' }
+          python3 scripts/cli/linux/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-linux-master --master-routing
+          if ($LASTEXITCODE) { throw 'Native Linux hosted master interaction failed.' }
+          python3 scripts/cli/linux/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-linux-attachments --attachments-ui
+          if ($LASTEXITCODE) { throw 'Native Linux attachment UI interaction failed.' }
+          python3 scripts/cli/linux/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-linux-peer-memory --peer-memory
+          if ($LASTEXITCODE) { throw 'Native Linux peer search/history interaction failed.' }
+          python3 scripts/cli/linux/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-linux-peer-create --peer-create
+          if ($LASTEXITCODE) { throw 'Native Linux remote chat creation failed.' }
+      - name: Native Linux detached process ownership
+        if: matrix.rid == 'linux-x64'
+        run: |
+          $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-linux-x64.zip"
+          $checksum = (Get-FileHash -LiteralPath $archive).Hash
+          foreach ($mode in @('completed','cancel','hard-kill')) {
+            python3 -B scripts/cli/linux/process-ownership.py --archive $archive --sha256 $checksum --results "artifacts/cli-linux-owned-$mode" --mode $mode
+            if ($LASTEXITCODE) { throw "Native Linux owned process check failed: $mode" }
+          }
+      - name: Native Windows terminal interaction (ConPTY and loopback provider)
+        if: matrix.rid == 'win-x64'
+        run: |
+          $wheels = Join-Path $env:RUNNER_TEMP 'cli-conpty-wheels'
+          python -m pip download --disable-pip-version-check --require-hashes --only-binary=:all: --dest $wheels -r scripts/cli/linux/terminal-requirements.txt
+          if ($LASTEXITCODE) { throw 'Pinned terminal test dependencies could not be downloaded.' }
+          $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-win-x64.zip"
+          $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          python -B scripts/cli/windows/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-windows-terminal --pointer-actions --pages --widgets --workspace-actions --model-selection --goal-actions --calendar-actions --search-actions --goal-review --calendar-controls --theme-palette src/Automaton.UI/Styles/ColorPalette.axaml
+          if ($LASTEXITCODE) { throw 'Native Windows ConPTY interaction failed.' }
+          python -B scripts/cli/windows/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-windows-composer --pointer-actions --composer-editing
+          if ($LASTEXITCODE) { throw 'Native Windows multiline composer interaction failed.' }
+          python -B scripts/cli/windows/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-windows-paste --terminal-paste
+          if ($LASTEXITCODE) { throw 'Native Windows bracketed paste interaction failed.' }
+          python -B scripts/cli/windows/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-windows-master --master-routing
+          if ($LASTEXITCODE) { throw 'Native Windows hosted master interaction failed.' }
+          python -B scripts/cli/windows/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-windows-attachments --attachments-ui
+          if ($LASTEXITCODE) { throw 'Native Windows attachment UI interaction failed.' }
+          python -B scripts/cli/windows/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-windows-peer-memory --peer-memory
+          if ($LASTEXITCODE) { throw 'Native Windows peer search/history interaction failed.' }
+          python -B scripts/cli/windows/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-windows-peer-create --peer-create
+          if ($LASTEXITCODE) { throw 'Native Windows remote chat creation failed.' }
+      - name: Preserve test and audit evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cli-${{ matrix.rid }}
+          path: artifacts/
+          if-no-files-found: warn
+  extended-soak:
+    if: github.event_name == 'workflow_dispatch' && inputs.soak_seconds != '0'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5.3.0
+        with:
+          global-json-file: src/Automaton.Cli/global.json
+      - name: Extended offline soak (no real provider or peer)
+        env:
+          SOAK_SECONDS: ${{ inputs.soak_seconds }}
+        run: |
+          $duration = [int]$env:SOAK_SECONDS
+          if ($duration -gt 7200) { throw 'Hosted soak is limited to 7200 seconds; use the local script for longer runs.' }
+          ./scripts/cli/Test-CliSoak.ps1 -Seconds $duration -ResultsDirectory artifacts/cli-soak
+      - name: Preserve soak evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cli-extended-soak
+          path: artifacts/
+          if-no-files-found: warn

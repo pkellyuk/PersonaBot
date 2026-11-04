@@ -36,6 +36,10 @@ public partial class CalendarService
     /// from the new schedule; without it a cosmetic edit keeps the pending run where it was.
     /// </summary>
     public Task SaveDefinitionAsync(CalendarTask task, bool reschedule = true)
+        => SaveDefinitionAsync(task, reschedule, expectedUpdatedAt: null);
+
+    /// <summary>Opt-in compare-and-save for editors. A timestamp mismatch or active run refuses the write.</summary>
+    public Task SaveDefinitionAsync(CalendarTask task, bool reschedule, string? expectedUpdatedAt)
     {
         if (task == null)
         {
@@ -53,20 +57,22 @@ public partial class CalendarService
         if (reschedule)
         {
             task.Schedule.NextOverrideUtc = null;
-            task.NextRunAt = CalendarSchedule.InitialNextRunUtc(task, DateTime.UtcNow);
+            task.NextRunAt = ExcludeCompletedOccurrences(task, CalendarSchedule.InitialNextRunUtc(task, DateTime.UtcNow));
 
             AutomatonDebug.Log($"CalendarService.SaveDefinitionAsync: id={task.Id} rescheduled nextRunAt={task.NextRunAt:O}");
         }
 
         return Task.Run(() =>
         {
-            Database.Execute(@"UPDATE CalendarTasks SET Title=@Title, Description=@Description,
+            var changed = Database.Execute(@"UPDATE CalendarTasks SET Title=@Title, Description=@Description,
                 TaskType=@TaskType, DueDate=@DueDate, DueTime=@DueTime, Recurrence=@Recurrence,
                 RecurrenceInterval=@RecurrenceInterval, EndAfter=@EndAfter, EndDate=@EndDate,
                 Tags=@Tags, SourceSessionId=@SourceSessionId, IsWatch=@IsWatch, Objective=@Objective,
                 IntervalMinutes=@IntervalMinutes, NotifyCriteria=@NotifyCriteria, StopCondition=@StopCondition,
                 LastObservation=@LastObservation, ScheduleJson=@ScheduleJson, NextRunAt=@NextRunAt,
-                RunWithoutAsking=@RunWithoutAsking, UpdatedAt=@UpdatedAt WHERE Id=@Id",
+                RunWithoutAsking=@RunWithoutAsking, UpdatedAt=@UpdatedAt WHERE Id=@Id
+                AND (@ExpectedUpdatedAt IS NULL OR (UpdatedAt=@ExpectedUpdatedAt AND ClaimedRunId IS NULL))",
+                P("ExpectedUpdatedAt", expectedUpdatedAt),
                 P("Id", task.Id),
                 P("Title", task.Title),
                 P("Description", task.Description),
@@ -89,6 +95,8 @@ public partial class CalendarService
                 P("NextRunAt", task.NextRunAt?.ToString("O")),
                 P("RunWithoutAsking", task.RunWithoutAsking ? 1 : 0),
                 P("UpdatedAt", DateTime.UtcNow.ToString("O")));
+            if (expectedUpdatedAt != null && changed != 1)
+                throw new InvalidOperationException("The calendar entry changed or is running. Refresh before saving; no definition was overwritten.");
             RaiseChanged();
             AutomatonDebug.Log($"CalendarService.SaveDefinitionAsync: Exit - id={task.Id}");
         });
@@ -113,8 +121,8 @@ public partial class CalendarService
 
     /// <summary>
     /// Puts a paused schedule back to pending and moves its next run to the first occurrence
-    /// after now (or now itself when no further occurrence can be computed), so a task paused
-    /// across several missed runs does not replay them all on resume.
+    /// after now, so missed occurrences are not replayed. Exhausted series complete;
+    /// an overdue or previously attempted one-off remains eligible for immediate retry.
     /// </summary>
     public async Task ResumeAsync(string id)
     {
@@ -139,9 +147,28 @@ public partial class CalendarService
 
         // Next run first, then the status: a UI refreshing on the status change reads a schedule
         // that has already been moved past the missed occurrences rather than the stale one.
-        var next = CalendarSchedule.NextAfter(task, DateTime.UtcNow) ?? DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        DateTime? next = CalendarSchedule.NextAfter(task, now);
+        if (!task.IsWatch && task.TaskType == CalendarTaskType.OneOff)
+        {
+            next = now;
+            // NextAfter intentionally returns no recurrence for a one-off.
+            // An unrun future occurrence must keep its deadline when resumed.
+            var pending = task.Schedule.NextOverrideUtc ?? task.NextRunAt ?? CalendarSchedule.FirstRunUtc(task);
+            if (!task.LastRunAt.HasValue && task.RunCount == 0 && pending > now) next = pending;
+        }
+        next = ExcludeCompletedOccurrences(task, next);
+        if (next.HasValue)
+        {
+            // Reuse the scheduler's end-date/count eligibility rules, including
+            // interval checks. SetNextAsync consumes the old one-time override.
+            task.Status = CalendarTaskStatus.Pending;
+            task.NextRunAt = next;
+            task.Schedule.NextOverrideUtc = null;
+            next = CalendarSchedule.NextRunUtc(task);
+        }
         await SetNextAsync(id, next).ConfigureAwait(false);
-        await SetStatusAsync(id, CalendarTaskStatus.Pending).ConfigureAwait(false);
+        await SetStatusAsync(id, next == null ? CalendarTaskStatus.Completed : CalendarTaskStatus.Pending).ConfigureAwait(false);
         AutomatonDebug.Log($"CalendarService.ResumeAsync: Exit - id={id} next={next:O}");
     }
 
@@ -176,7 +203,7 @@ public partial class CalendarService
         };
         await SaveRunAsync(run).ConfigureAwait(false);
 
-        var next = CalendarSchedule.NextAfter(task, due.Value);
+        var next = ExcludeCompletedOccurrences(task, CalendarSchedule.NextAfter(task, due.Value));
         await SetNextAsync(id, next).ConfigureAwait(false);
         if (next == null)
         {
@@ -197,7 +224,13 @@ public partial class CalendarService
         return Task.Run(() =>
         {
             AutomatonDebug.Log($"CalendarService.SetNextAsync: Entry - id={id}, next={next:O}");
-            Database.Execute("UPDATE CalendarTasks SET NextRunAt=@Next, UpdatedAt=@Now WHERE Id=@Id",
+            // Advancing or explicitly replacing the pending run consumes its
+            // one-time override; leaving it behind replays the same occurrence.
+            Database.Execute("""
+                UPDATE CalendarTasks SET NextRunAt=@Next,
+                    ScheduleJson=CASE WHEN json_valid(ScheduleJson) THEN json_remove(ScheduleJson,'$.NextOverrideUtc') ELSE ScheduleJson END,
+                    UpdatedAt=@Now WHERE Id=@Id
+                """,
                 P("Next", next?.ToString("O")), P("Now", DateTime.UtcNow.ToString("O")), P("Id", id));
             RaiseChanged();
             AutomatonDebug.Log($"CalendarService.SetNextAsync: Exit - id={id}");

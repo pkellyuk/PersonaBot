@@ -177,8 +177,7 @@ public sealed class DiffusionModelScannerTests
         public string Path { get; }
 
         /// <summary>
-        /// Writes a file of the given logical size. Only the first and last byte are
-        /// really written - the tests care about the length the scanner reads, and
+        /// Writes a sparse file of the given logical size. The tests care about the length the scanner reads, and
         /// allocating twelve real gigabytes to check a name would be absurd.
         /// </summary>
         public void Write(string relativePath, long size)
@@ -187,7 +186,7 @@ public sealed class DiffusionModelScannerTests
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
 
             using var stream = new FileStream(full, FileMode.Create, FileAccess.Write);
-            stream.SetLength(size);
+            SparseTestFile.SetLength(stream, size);
         }
 
         public void Dispose()

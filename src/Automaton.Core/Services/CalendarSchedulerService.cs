@@ -22,6 +22,7 @@ public sealed class CalendarSchedulerService
     private readonly CalendarService _calendar;
     private readonly IRemoteConversationService? _runner;
     private readonly InboxService? _inbox;
+    private readonly IHostedWork? _workHost;
     private readonly string _owner = $"{Environment.MachineName}:{Environment.ProcessId}";
     private readonly object _sync = new();
     private readonly Dictionary<string, CancellationTokenSource> _running = new();
@@ -39,10 +40,16 @@ public sealed class CalendarSchedulerService
     public event Action<string, string>? TaskStatusChanged;
 
     public CalendarSchedulerService(CalendarService calendarService, IRemoteConversationService? remoteConversationService, InboxService? inboxService = null)
+        : this(calendarService, remoteConversationService, inboxService, null)
+    {
+    }
+
+    public CalendarSchedulerService(CalendarService calendarService, IRemoteConversationService? remoteConversationService, InboxService? inboxService, IHostedWork? workHost)
     {
         _calendar = calendarService ?? throw new ArgumentNullException(nameof(calendarService));
         _runner = remoteConversationService;
         _inbox = inboxService;
+        _workHost = workHost;
     }
 
     /// <summary>False when no conversation runner was supplied, in which case nothing can execute.</summary>
@@ -85,7 +92,7 @@ public sealed class CalendarSchedulerService
 
             _lifetime = new CancellationTokenSource();
             var token = _lifetime.Token;
-            _loop = Task.Run(() => LoopAsync(token));
+            _loop = _workHost == null ? Task.Run(() => LoopAsync(token)) : StartHostedLoop(_lifetime);
         }
 
         AutomatonDebug.Log("CalendarSchedulerService.Start: Exit - loop started");
@@ -130,7 +137,20 @@ public sealed class CalendarSchedulerService
     }
 
     /// <summary>Runs the task immediately, regardless of its schedule. False when the scheduler cannot run it now.</summary>
-    public async Task<bool> RunNowAsync(string taskId)
+    public Task<bool> RunNowAsync(string taskId)
+    {
+        if (_workHost == null) return RunNowCoreAsync(taskId);
+        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_workHost.TryRun("calendar run now", async token =>
+        {
+            try { token.ThrowIfCancellationRequested(); result.TrySetResult(await RunNowCoreAsync(taskId, token).ConfigureAwait(false)); }
+            catch (OperationCanceledException ex) { result.TrySetCanceled(ex.CancellationToken); }
+            catch (Exception ex) { result.TrySetException(ex); }
+        })) result.TrySetResult(false);
+        return result.Task;
+    }
+
+    private async Task<bool> RunNowCoreAsync(string taskId, CancellationToken hostToken = default)
     {
         if (string.IsNullOrWhiteSpace(taskId))
         {
@@ -151,7 +171,7 @@ public sealed class CalendarSchedulerService
             return false;
         }
 
-        var started = await StartRunAsync(task, DateTime.UtcNow, _lifetime?.Token ?? CancellationToken.None).ConfigureAwait(false);
+        var started = await StartRunAsync(task, DateTime.UtcNow, hostToken).ConfigureAwait(false);
         AutomatonDebug.Log($"CalendarSchedulerService.RunNowAsync: Exit - id={taskId} started={started}");
         return started;
     }
@@ -222,8 +242,40 @@ public sealed class CalendarSchedulerService
         AutomatonDebug.Log("CalendarSchedulerService.LoopAsync: Exit");
     }
 
+    private Task StartHostedLoop(CancellationTokenSource owner)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_workHost!.TryRun("calendar scheduler loop", token => Task.Run(async () =>
+        {
+            try
+            {
+                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, owner.Token);
+                await LoopAsync(lifetime.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) { completion.TrySetException(ex); throw; }
+            finally
+            {
+                lock (_sync) { if (ReferenceEquals(_lifetime, owner)) _lifetime = null; }
+                owner.Dispose();
+            }
+            completion.TrySetResult();
+        })))
+        {
+            _lifetime = null; owner.Dispose(); completion.TrySetResult();
+        }
+        return completion.Task;
+    }
+
     private async Task ConsiderAsync(CalendarTask task, DateTime now, CancellationToken token)
     {
+        if (!task.IsWatch && task.TaskType == CalendarTaskType.Recurring && task.Status == CalendarTaskStatus.Pending)
+        {
+            // Includes occurrences completed by another host or an earlier
+            // application version before it advanced the stored pending run.
+            var refreshed = await _calendar.ReconcileCompletedOccurrencesAsync(task.Id).ConfigureAwait(false);
+            if (refreshed == null) return;
+            task = refreshed;
+        }
         if (task.IsClaimed)
         {
             // Another process (or an earlier pass of this one) is already running it.
@@ -263,7 +315,7 @@ public sealed class CalendarSchedulerService
 
     private async Task AdvanceAsync(CalendarTask task, DateTime afterUtc)
     {
-        var next = CalendarSchedule.NextAfter(task, afterUtc);
+        var next = _calendar.ExcludeCompletedOccurrences(task, CalendarSchedule.NextAfter(task, afterUtc));
         await _calendar.SetNextAsync(task.Id, next).ConfigureAwait(false);
         if (next == null)
         {
@@ -313,6 +365,7 @@ public sealed class CalendarSchedulerService
 
     private async Task<bool> StartRunAsync(CalendarTask task, DateTime due, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         AutomatonDebug.Log($"CalendarSchedulerService.StartRunAsync: Entry - id={task.Id}, due={due:O}");
         CancellationTokenSource cts;
         lock (_sync)
@@ -323,13 +376,22 @@ public sealed class CalendarSchedulerService
                 return false;
             }
 
-            cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            cts = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime?.Token ?? CancellationToken.None);
             _running.Add(task.Id, cts);
         }
 
-        var target = ResolveTarget(task);
-        var run = new CalendarRun { TaskId = task.Id, ScheduledAt = due, SessionId = target };
-        var claimed = await _calendar.TryClaimRunAsync(task.Id, run.Id, _owner).ConfigureAwait(false);
+        string? target; CalendarRun run; bool claimed;
+        try
+        {
+            target = ResolveTarget(task);
+            run = new CalendarRun { TaskId = task.Id, ScheduledAt = due, SessionId = target };
+            claimed = await _calendar.TryClaimRunAsync(task.Id, run.Id, _owner).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_sync) _running.Remove(task.Id);
+            cts.Dispose(); throw;
+        }
         if (!claimed)
         {
             lock (_sync)
@@ -342,12 +404,14 @@ public sealed class CalendarSchedulerService
             return false;
         }
 
-        // Not passing the token to Task.Run: the finally block must always run to release the claim.
-        _ = Task.Run(async () =>
+        // Admission precedes dispatch. Even a cancelled accepted delegate runs
+        // its finally block so that the persisted claim cannot outlive the host.
+        async Task ExecuteOwnedRun(CancellationToken hostToken)
         {
             try
             {
-                await ExecuteAsync(task, run, target, cts.Token).ConfigureAwait(false);
+                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(hostToken, cts.Token);
+                await ExecuteAsync(task, run, target, lifetime.Token).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -355,27 +419,34 @@ public sealed class CalendarSchedulerService
             }
             finally
             {
-                try
-                {
-                    await _calendar.ReleaseRunClaimAsync(task.Id, run.Id).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    AutomatonDebug.LogError($"CalendarSchedulerService.StartRunAsync: could not release claim for task {task.Id}: {ex.Message}");
-                }
-
+                await FinishOwnedRun().ConfigureAwait(false);
+            }
+        }
+        async Task FinishOwnedRun()
+        {
+            Exception? failure = null;
+            try { await _calendar.ReleaseRunClaimAsync(task.Id, run.Id).ConfigureAwait(false); }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"CalendarSchedulerService.StartRunAsync: could not release claim for task {task.Id}: {ex.Message}");
+                if (_workHost != null) failure = ex;
+            }
+            finally
+            {
                 ReleaseTarget(task.Id);
-
-                lock (_sync)
-                {
-                    _running.Remove(task.Id);
-                }
-
+                lock (_sync) _running.Remove(task.Id);
                 cts.Dispose();
                 TaskRunningChanged?.Invoke(task.Id, false);
                 CalendarService.RaiseChanged();
             }
-        });
+            if (failure != null) throw new InvalidOperationException("Scheduled run claim could not be released.", failure);
+        }
+        if (_workHost == null) _ = Task.Run(() => ExecuteOwnedRun(CancellationToken.None));
+        else if (!_workHost.TryRun("calendar scheduled run", hostToken => Task.Run(() => ExecuteOwnedRun(hostToken))))
+        {
+            await FinishOwnedRun().ConfigureAwait(false);
+            return false;
+        }
 
         AutomatonDebug.Log($"CalendarSchedulerService.StartRunAsync: Exit - id={task.Id} runId={run.Id} target={target}");
         return true;

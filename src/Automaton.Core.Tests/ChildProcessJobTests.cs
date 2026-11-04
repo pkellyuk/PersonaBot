@@ -13,6 +13,27 @@ namespace Automaton.Core.Tests;
 public sealed class ChildProcessJobTests
 {
     [Fact]
+    public async System.Threading.Tasks.Task ExplicitTermination_WaitsForTheAssignedJobAndLeavesOtherProcessesAlone()
+    {
+        using var job = new ChildProcessJob();
+        if (!OperatingSystem.IsWindows()) { Assert.False(await job.TerminateAndWaitAsync(TimeSpan.FromSeconds(1))); return; }
+        using var owned = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 > nul") { UseShellExecute = false, CreateNoWindow = true })!;
+        using var unrelated = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 > nul") { UseShellExecute = false, CreateNoWindow = true })!;
+        try
+        {
+            Assert.True(job.TryAssign(owned));
+            Assert.True(await job.TerminateAndWaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.True(owned.HasExited); Assert.False(unrelated.HasExited);
+            Assert.True(await job.TerminateAndWaitAsync(TimeSpan.FromSeconds(1)));
+        }
+        finally
+        {
+            if (!owned.HasExited) owned.Kill(entireProcessTree: true);
+            if (!unrelated.HasExited) unrelated.Kill(entireProcessTree: true);
+            await owned.WaitForExitAsync(); await unrelated.WaitForExitAsync();
+        }
+    }
+    [Fact]
     public void ClosingTheJob_EndsTheChildrenInIt()
     {
         if (!OperatingSystem.IsWindows())

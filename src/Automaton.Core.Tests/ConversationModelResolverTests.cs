@@ -165,4 +165,25 @@ public sealed class ConversationModelResolverTests
         Assert.Equal("llamacpp", resolution.ProviderKey);
         Assert.Equal("qwen3.6", resolution.ModelId);
     }
+
+    [Fact]
+    public void Model_options_advertise_each_providers_effort_ladder_without_aliasing_configuration()
+    {
+        var config = BuildConfig();
+        config.Providers[config.DefaultProvider].ReasoningEffortLevels = ["none", "low", "high", "max"];
+        var options = ConversationModelResolver.BuildModelOptions(config);
+        var advertised = Assert.Single(options, option => option.IsDefault);
+        Assert.Equal(new[] { "none", "low", "high", "max" }, advertised.ReasoningEffortLevels);
+        Assert.Equal(ReasoningEffortSettings.CycleOrder, Assert.Single(options, option => option.ProviderKey == "llamacpp").ReasoningEffortLevels);
+        advertised.ReasoningEffortLevels!.Clear();
+        Assert.Equal(4, config.Providers[config.DefaultProvider].ReasoningEffortLevels!.Count);
+    }
+
+    [Fact]
+    public void Older_model_option_payloads_keep_effort_capability_absent()
+    {
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<RemoteConversationModelOption>("{\"ProviderKey\":\"peer\",\"ModelId\":\"model\"}")!;
+        Assert.Null(legacy.ReasoningEffortLevels);
+        Assert.DoesNotContain("ReasoningEffortLevels", System.Text.Json.JsonSerializer.Serialize(legacy));
+    }
 }

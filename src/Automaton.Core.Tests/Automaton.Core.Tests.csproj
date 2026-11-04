@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <None Include="Voice\Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Attachments\Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

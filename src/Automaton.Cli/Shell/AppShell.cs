@@ -1,8 +1,9 @@
-﻿using System;
+using System;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Automaton.Cli.Pages;
+using Automaton.Cli.Services;
 using Automaton.Cli.Shell.Navigation;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
@@ -20,7 +21,7 @@ namespace Automaton.Cli.Shell;
 /// routing. Page-level concerns (transcript, composer, queue, ...) live in the
 /// <see cref="ChatPage"/> hosted by the content host.
 /// </summary>
-internal sealed class AppShell : IDisposable
+internal sealed partial class AppShell : IDisposable
 {
     private const int TreePaneMinWidth = 20;
     private const int TreePaneMaxWidth = 48;
@@ -28,6 +29,7 @@ internal sealed class AppShell : IDisposable
     private const int TreeRefreshIntervalMs = 5000;
     private const int NarrowTerminalWidthThreshold = 60;
     private static bool _tuiInitialized;
+    private CliTerminalThemeOutput? _terminalThemeOutput;
 
     private Toplevel? _top;
     private TreePane? _treePane;
@@ -35,6 +37,7 @@ internal sealed class AppShell : IDisposable
     private StatusBar? _statusBar;
     private Dialog? _helpDialog;
     private Timer? _treeRefreshTimer;
+    private MainLoop? _mainLoop;
     private RemoteTreeCache? _remoteTreeCache;
     private RemoteSessionService? _eventRemoteSessions;
     private DeviceTopologyService? _eventTopology;
@@ -42,11 +45,14 @@ internal sealed class AppShell : IDisposable
     private bool _treeVisible = true;
     private bool _treeAutoHidden;
     private int _treePaneWidth = TreePaneDefaultWidth;
-    private bool _disposed;
+    private volatile bool _disposed;
     private bool _initialized;
+    private bool _pageEventsAttached;
+    private readonly CliUiRefreshCoalescer _remoteRefresh;
     private Exception? _backgroundException;
-    private Func<ProjectsTreeSelection, Task>? _projectsTreeHandler;
+    private Func<ProjectsTreeSelection, CancellationToken, Task>? _projectsTreeHandler;
     private string? _themeName;
+    private CancellationTokenSource? _lifetime;
 
     /// <summary>The chat page hosted by the shell (the default page).</summary>
     public ChatPage Chat { get; }
@@ -71,12 +77,32 @@ internal sealed class AppShell : IDisposable
 
     /// <summary>Providers page (hosts the provider form — the last modal is gone).</summary>
     public ProviderPage Provider { get; }
+    public ProjectsPage Projects { get; }
+    public ChatsPage Chats { get; }
+    public SearchPage Search { get; }
+    public HistoryPage History { get; }
+    public McpPage Mcp { get; }
+    public WorkersPage Workers { get; }
+    public CapabilitiesPage Capabilities { get; }
+    public ChangeReviewPage Review { get; }
+    private string _historyReturnPage = "chat";
 
     /// <summary>Raised after the user resizes the tree pane (so the app can persist it).</summary>
     public event Action<int>? TreePaneWidthChanged;
 
     public AppShell()
     {
+        _remoteRefresh = new(action => RunOnUiThread(action), poll =>
+        {
+            if (_disposed) return;
+            try
+            {
+                if (poll) _remoteTreeCache?.PollConnectedDevices();
+                RefreshRemoteUiUnsafe();
+                if (poll) CheckNarrowTerminal();
+            }
+            catch (Exception ex) { AutomatonDebug.LogError($"[TREE] coalesced refresh failed: {ex.Message}"); }
+        });
         Chat = new ChatPage();
         Inbox = new InboxPage();
         Goals = new GoalsPage();
@@ -85,6 +111,20 @@ internal sealed class AppShell : IDisposable
         Devices = new DevicePage();
         Settings = new SettingsPage();
         Provider = new ProviderPage();
+        Projects = new ProjectsPage();
+        Chats = new ChatsPage();
+        Search = new SearchPage();
+        History = new HistoryPage();
+        Mcp = new McpPage();
+        Workers = new WorkersPage();
+        Capabilities = new CapabilitiesPage();
+        Review = new ChangeReviewPage();
+    }
+
+    internal void ConfigurePageRefreshHost(CliHostedWork work)
+    {
+        foreach (var page in new ListPageBase[] { Inbox, Goals, Calendar, Models, Devices, Projects, Chats, Search, History, Mcp, Workers, Capabilities, Review })
+            page.RefreshHost = work.TryRun;
     }
 
     /// <summary>
@@ -101,6 +141,13 @@ internal sealed class AppShell : IDisposable
         Calendar.Service = calendar;
         Devices.Topology = topology;
         Devices.RuntimeStatus = runtimeStatus;
+        if (!_pageEventsAttached)
+        {
+            _pageEventsAttached = true;
+            CalendarService.Changed += OnCalendarChanged;
+            SystemEvents.OnInboxItemAdded += OnInboxAdded;
+            SystemEvents.OnInboxStatusChanged += OnInboxChanged;
+        }
         Inbox.Refresh();
         Goals.Refresh();
         Calendar.Refresh();
@@ -111,6 +158,10 @@ internal sealed class AppShell : IDisposable
         // this method runs on the conversation-loop worker).
         TuiApplication.MainLoop?.Invoke(() => _treePane?.AttachInbox(inbox));
     }
+
+    private void OnCalendarChanged() => RunOnUiThread(Calendar.Refresh);
+    private void OnInboxAdded(InboxItem _) => OnInboxChanged();
+    private void OnInboxChanged() => RunOnUiThread(Inbox.Refresh);
 
     /// <summary>
     /// Subscribes the shell to topology/session change events so the tree and the
@@ -147,12 +198,12 @@ internal sealed class AppShell : IDisposable
 
     private void OnRemoteSessionsChanged(object? sender, EventArgs e)
     {
-        RunOnUiThread(() => RefreshRemoteUiUnsafe());
+        QueueRemoteRefresh();
     }
 
     private void OnRemoteTopologyChanged(object? sender, EventArgs e)
     {
-        RunOnUiThread(() => RefreshRemoteUiUnsafe());
+        QueueRemoteRefresh();
     }
 
     private void RefreshRemoteUiUnsafe()
@@ -181,9 +232,7 @@ internal sealed class AppShell : IDisposable
         {
             try
             {
-                var page = _navigator.Navigate(pageId);
-                _contentHost.Show(page);
-                _top?.SetNeedsDisplay();
+                NavigateCore(pageId);
             }
             catch (InvalidOperationException ex)
             {
@@ -192,22 +241,44 @@ internal sealed class AppShell : IDisposable
         });
     }
 
+    private void NavigateCore(string pageId)
+    {
+        SetTreeStatus(null);
+        var page = _navigator!.Navigate(pageId);
+        _contentHost!.Show(page);
+        _top?.SetNeedsDisplay();
+    }
+
     /// <summary>Initializes the TUI, builds the shell layout and runs the main loop.</summary>
-    public async Task RunAsync(Func<Task> appLoop)
+    public Task RunAsync(Func<Task> appLoop) => RunAsync(_ => appLoop());
+
+    public async Task RunAsync(Func<CancellationToken, Task> appLoop, CancellationToken cancellationToken = default)
     {
         if (_initialized)
         {
             throw new InvalidOperationException("The Automaton shell is already running.");
         }
 
+        var callerContext = SynchronizationContext.Current;
+        _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var lifetimeToken = _lifetime.Token;
         InitializeUi();
         _initialized = true;
+        using var stopRegistration = lifetimeToken.Register(() =>
+        {
+            SignalInputEnd();
+            RunOnUiThread(() => TuiApplication.RequestStop());
+        });
 
         var workerTask = Task.Run(async () =>
         {
             try
             {
-                await appLoop();
+                await appLoop(lifetimeToken);
+            }
+            catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested)
+            {
+                // Quit cancels the worker as well as the terminal input loop.
             }
             catch (Exception ex)
             {
@@ -226,22 +297,39 @@ internal sealed class AppShell : IDisposable
         }
         finally
         {
-            Chat.SignalInputLoopEnd();
-            await workerTask;
-
+            // Init installs a terminal synchronization context. Its loop has
+            // stopped now, so neither shutdown nor callers may await through it.
+            SynchronizationContext.SetSynchronizationContext(callerContext);
             try
             {
-                TuiApplication.Shutdown();
+                RequestStop();
+                await AwaitWorkerShutdownAsync(workerTask, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            finally
             {
-                AutomatonDebug.LogError("Exception in RunAsync(): " + ex.Message + ex.InnerException + ex.StackTrace);
+                try { TuiApplication.Shutdown(); }
+                finally { _terminalThemeOutput?.Dispose(); }
             }
         }
 
         if (_backgroundException != null)
         {
             ExceptionDispatchInfo.Capture(_backgroundException).Throw();
+        }
+    }
+
+    internal static async Task AwaitWorkerShutdownAsync(Task worker, TimeSpan timeout)
+    {
+        try
+        {
+            await worker.WaitAsync(timeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Observe a late failure from a non-cooperative external operation.
+            _ = worker.ContinueWith(task => AutomatonDebug.LogError($"CLI worker failed after shutdown: {task.Exception}"),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            throw new TimeoutException("The CLI worker did not stop within the shutdown timeout. The turn may be incomplete.");
         }
     }
 
@@ -253,7 +341,9 @@ internal sealed class AppShell : IDisposable
             return;
         }
 
-        Chat.SignalInputLoopEnd();
+        _treeActivationStop.Cancel();
+        _lifetime?.Cancel();
+        SignalInputEnd();
         RunOnUiThread(() => TuiApplication.RequestStop());
     }
 
@@ -263,6 +353,22 @@ internal sealed class AppShell : IDisposable
         {
             return;
         }
+
+        _disposed = true;
+        DetachTerminalPaste();
+        _remoteRefresh.Stop();
+        TuiApplication.RootMouseEvent -= OnRootMouseEvent;
+        _navigationMenu?.CloseMenu();
+        _treePane?.CloseActions();
+        _treeActivationStop.Cancel();
+        if (_pageEventsAttached)
+        {
+            CalendarService.Changed -= OnCalendarChanged;
+            SystemEvents.OnInboxItemAdded -= OnInboxAdded;
+            SystemEvents.OnInboxStatusChanged -= OnInboxChanged;
+            _pageEventsAttached = false;
+        }
+        SignalInputEnd();
 
         _treeRefreshTimer?.Dispose();
         _treeRefreshTimer = null;
@@ -286,9 +392,19 @@ internal sealed class AppShell : IDisposable
             _remoteTreeCache = null;
         }
 
-        _disposed = true;
         Chat.Dispose();
+        _terminalThemeOutput?.Dispose();
+        var treeActivation = TreeActivationCompletion;
+        if (treeActivation.IsCompleted) _treeActivationStop.Dispose();
+        else _ = treeActivation.ContinueWith(_ => _treeActivationStop.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        _lifetime?.Dispose();
         GC.SuppressFinalize(this);
+    }
+
+    private void SignalInputEnd()
+    {
+        if (_navigator == null) { Chat.SignalInputLoopEnd(); return; }
+        foreach (var id in _navigator.PageIds) _navigator.Navigate(id).SignalInputLoopEnd();
     }
 
     internal void InitializeUi()
@@ -299,6 +415,9 @@ internal sealed class AppShell : IDisposable
             // Curses driver on Linux can cause terminal corruption issues
             TuiApplication.UseSystemConsole = true;
             TuiApplication.Init();
+            if (TuiApplication.Driver?.GetType().Name == "NetDriver")
+                _terminalThemeOutput = new CliTerminalThemeOutput();
+            ConfigureTerminalPaste();
             _tuiInitialized = true;
         }
 
@@ -306,6 +425,8 @@ internal sealed class AppShell : IDisposable
 
         _top = TuiApplication.Top;
         _top.KeyPress += OnTopLevelKeyPress;
+        TuiApplication.RootMouseEvent += OnRootMouseEvent;
+        Chat.CanUseBackgroundControls = () => !HasBlockingOverlay && _contentHost?.Current == Chat;
 
         _statusBar = new StatusBar
         {
@@ -314,8 +435,9 @@ internal sealed class AppShell : IDisposable
             Width = Dim.Fill(),
             Height = 1
         };
-        _statusBar.PermissionToggleRequested += () => Chat.HandleShellCommand(ShellCommand.TogglePermissionMode);
-        _statusBar.AutomationToggleRequested += () => Chat.HandleShellCommand(ShellCommand.ToggleAutomationMode);
+        _statusBar.PermissionToggleRequested += () => { if (!HasBlockingOverlay) Chat.HandleShellCommand(ShellCommand.TogglePermissionMode); };
+        _statusBar.AutomationToggleRequested += () => { if (!HasBlockingOverlay) Chat.HandleShellCommand(ShellCommand.ToggleAutomationMode); };
+        _statusBar.MenuRequested += ShowNavigationMenu;
 
         _contentHost = new ContentHost
         {
@@ -335,6 +457,40 @@ internal sealed class AppShell : IDisposable
             CanFocus = true
         };
         _treePane.NodeActivated += OnProjectsTreeActivated;
+        _treePane.CanShowActions = () => !HasBlockingOverlay;
+        _treePane.CanInvokeActions = () => !HasPageModal && _navigationMenu == null && _helpDialog?.Visible != true;
+        _treePane.ActionStatus += SetTreeStatus;
+        _treePane.WorkspaceActionRequested += OnWorkspaceTreeAction;
+        _treePane.RemoteRenameRequested += node =>
+        {
+            if (HasBlockingOverlay) return;
+            if (!Devices.ActionCompletion.IsCompleted) { SetTreeStatus("A remote device action is still pending."); return; }
+            NavigateCore("devices"); Devices.RenameRemoteThread(node);
+        };
+        Devices.RemoteActionNotice += message => RunOnUiThread(() => Chat.AddSystemMessage(message));
+        _treePane.RemoteCreateRequested += node =>
+        {
+            if (HasBlockingOverlay) return;
+            if (!Devices.ActionCompletion.IsCompleted) { SetTreeStatus("A remote device action is still pending."); return; }
+            NavigateCore("devices"); Devices.CreateRemoteThread(node);
+        };
+        Devices.RemoteChatCreated += (created, token) => RunOnUiThread(() =>
+        {
+            if (token.IsCancellationRequested || _disposed) return;
+            OnProjectsTreeActivated(new ProjectsTreeSelection
+            {
+                ProjectId = created.Target.ProjectId, ProjectName = created.Target.ProjectName,
+                RemoteDeviceId = created.Target.DeviceId, RemoteDeviceName = created.Target.DeviceName,
+                RemoteStateId = created.AdvertisedId, RemoteStateName = created.Name,
+                RemoteWorkingDirectory = created.WorkingDirectory
+            });
+        });
+        _treePane.DeviceDetailsRequested += deviceId =>
+        {
+            if (HasBlockingOverlay) return;
+            NavigateCore("devices");
+            Devices.ShowDeviceDetails(deviceId);
+        };
 
         _helpDialog = CreateHelpDialog();
 
@@ -347,14 +503,29 @@ internal sealed class AppShell : IDisposable
         _navigator.Register(Devices);
         _navigator.Register(Settings);
         _navigator.Register(Provider);
+        _navigator.Register(Projects);
+        _navigator.Register(Chats);
+        _navigator.Register(Search);
+        _navigator.Register(History);
+        _navigator.Register(Mcp);
+        _navigator.Register(Workers);
+        _navigator.Register(Capabilities);
+        _navigator.Register(Review);
+        foreach (var page in new ListPageBase[] { Inbox, Goals, Calendar, Models, Devices, Projects, Chats, Search, History, Mcp, Workers, Capabilities, Review })
+        {
+            page.CanUseBackgroundControls = () => _contentHost?.Current == page && !HasBlockingOverlay;
+            page.CanUseDialogControls = () => _contentHost?.Current == page && !Chat.HasModalUi && _navigationMenu == null &&
+                _treePane?.HasActionsMenu != true && _helpDialog?.Visible != true;
+        }
 
         Chat.InitializeUi();
         _contentHost.Show(_navigator.Navigate("chat"));
 
         Chat.StatusChanged += status => RunOnUiThread(() =>
         {
-            _statusBar?.SetStatus(status);
-            _statusBar?.SetModes(Chat.FullPermissionMode, Chat.AutomationEnabled);
+            _chatStatus = status;
+            _statusBar?.SetStatus(_treeStatus ?? status);
+            _statusBar?.SetModes(Chat.FullPermissionMode, Chat.AutomationEnabled, Chat.PermissionModeLabel, Chat.CanTogglePermission);
         });
         Chat.FocusTreeRequested += FocusTreePane;
         Settings.CloseRequested += () => Navigate("chat");
@@ -365,17 +536,37 @@ internal sealed class AppShell : IDisposable
         Models.CloseRequested += () => Navigate("chat");
         Devices.CloseRequested += () => Navigate("chat");
         Models.ConfigureRequested += () => Navigate("providers");
+        Projects.CloseRequested += () => Navigate("chat");
+        Chats.CloseRequested += () => Navigate("chat");
+        Search.CloseRequested += () => Navigate("chat");
+        History.CloseRequested += () => Navigate(_historyReturnPage);
+        Mcp.CloseRequested += () => Navigate("chat");
+        Workers.CloseRequested += () => Navigate("chat");
+        Capabilities.CloseRequested += () => Navigate("chat");
+        Review.CloseRequested += () => Navigate("chat");
+        Search.HistoryRequested = request => ShowLocalHistory(request, "search");
+        Chats.HistoryRequested = state => ShowLocalHistory(new(state), "chats");
+        Projects.ShowChatsRequested = project => { Chats.SetProject(project); Navigate("chats"); };
 
         _top.Add(_statusBar, _treePane, _contentHost, _helpDialog);
 
+        _mainLoop = TuiApplication.MainLoop;
         _treeRefreshTimer = new Timer(OnTreeRefreshTick, null, TreeRefreshIntervalMs, TreeRefreshIntervalMs);
         CheckNarrowTerminal();
         _initialized = true;
     }
 
+    internal void ShowLocalHistory(CliHistoryRequest request, string returnPage = "chat", bool readOnly = false)
+    {
+        _historyReturnPage = returnPage;
+        History.SetReadOnly(readOnly);
+        History.SetRequest(request);
+        Navigate("history");
+    }
+
     /// <summary>
     /// Registers the handler invoked when the user connects to a device from the
-    /// Devices page (press 'c' on a row). The handler receives the device id and
+    /// Devices page (Enter or Actions > Connect on a row). The handler receives the device id and
     /// display name; the app switches the chat to that remote session.
     /// </summary>
     public void SetDevicesConnectHandler(Action<string, string?> handler)
@@ -441,7 +632,7 @@ internal sealed class AppShell : IDisposable
         });
     }
 
-    /// <summary>Toggles the persistent tree pane visibility (t key, spec §3.1 narrow terminals).</summary>
+    /// <summary>Toggles the persistent tree pane visibility through the visible shell menu.</summary>
     private void ToggleTreeVisibility()
     {
         RunOnUiThread(() =>
@@ -541,90 +732,103 @@ internal sealed class AppShell : IDisposable
                 return;
             }
 
-            _helpDialog.Visible = !_helpDialog.Visible;
-            if (_helpDialog.Visible)
-            {
-                _top?.BringSubviewToFront(_helpDialog);
-                _helpDialog.SetFocus();
-            }
-            else
-            {
-                FocusContent();
-            }
-
-            _top?.SetNeedsDisplay();
+            SetHelpVisibleUnsafe(!_helpDialog.Visible);
         });
     }
 
-    private static Dialog CreateHelpDialog()
+    private void SetHelpVisibleUnsafe(bool visible)
+    {
+        if (_helpDialog == null) return;
+        _helpDialog.Visible = visible;
+        if (visible) { _top?.BringSubviewToFront(_helpDialog); _helpDialog.SetFocus(); }
+        // Native Dialog.ProcessKey may update focus after its KeyPress callback.
+        // Restore the active page after that dispatch has completed.
+        else FocusContent();
+        _top?.SetNeedsDisplay();
+    }
+
+    private Dialog CreateHelpDialog()
     {
         var helpText = string.Join(Environment.NewLine,
-            "Automaton CLI — keybindings",
+            "Automaton CLI — navigation and actions",
             "",
-            "Tree pane:",
-            "  ↑/↓            move selection",
-            "  ←/→ or +/-     collapse / expand",
-            "  Enter          open node (thread, device, page)",
-            "  r              refresh tree",
-            "  n              new thread under project",
+            "Navigation:",
+            "  Tab / Shift+Tab move between controls",
+            "  Arrow keys      choose a tree node, row or menu item",
+            "  Enter           open the selection or press a button",
+            "  F6              move between tree and content",
+            "  Find            filter the tree; Enter moves to results",
+            "  Escape          clear Find, dismiss a dialog or go back",
             "",
-            "Global:",
-            "  Tab / F6       cycle focus (tree ↔ content)",
-            "  t              toggle tree visibility",
-            "  - / +          narrow / widen tree pane (20-48)",
-            "  m              switch model (provider — model)",
-            "  e              cycle reasoning effort (low→medium→high→xhigh→off)",
-            "  p              toggle permission (ask / full)",
-            "  a              toggle automation (start / stop)",
-            "  ?              this help",
-            "  Ctrl+Q         quit",
-            "  Alt+1..7       pages: chat, inbox, goals, calendar, models, devices, settings",
-            "  Esc            cancel current model run / dismiss",
+            "Pages and menus:",
+            "  Select a destination in the tree and press Enter.",
+            "  Use Actions for the selected row's available operations.",
+            "  Choose an action with arrows, then press Enter.",
+            "  Refresh updates the list; Back returns to chat.",
+            "  Projects > Manage projects registers folders and creates chats.",
+            "  Tools contains Chats, Search chats, MCP servers and Goals.",
+            "  Settings has General, Providers, Model options, Prompts, Connection, Logging",
+            "  and Device categories; Save applies the edited settings.",
             "",
-            "Workspace pages:",
-            "  Esc            back to chat   r refresh",
-            "  Inbox:   m mark read   a archive",
-            "  Goals:   c complete   x cancel   d delete   n new goal",
-            "  Calendar:c complete   x cancel",
-            "  Models:  s set active c configure provider",
-            "  Devices: c connect to the selected device",
-            "",
-            "Content pane (existing keys unchanged):",
+            "Chat:",
+            "  Tab to the model, permission, automation or Send/Cancel controls.",
+            "  Enter sends; Ctrl+J inserts a new line in the composer.",
             "  PgUp/PgDn      scroll transcript",
             "  Ctrl+C/A/V/X   clipboard",
-            "  F4             dismiss code preview",
-            "  F9             toggle code preview",
+            "  Code blocks stay inline in the conversation.",
+            "  Ctrl+Q         quit",
             "",
             "Slash commands: /clear /compact /showcontext /settings",
-            "  /connection /devices /session /projects /quit");
+            "  /connection /devices /session /projects /chats /goals /tasks",
+            "  /calendar /inbox /search [query] /search-peer [query]",
+            "  /attach PATH /attachments /detach NUMBER|all",
+            "  /mcp (local servers: configure, test, connect, disconnect, reconnect)",
+            "  Menu > Tools and diagnostics: local checks and chat/run tool capabilities.",
+            "  Menu > Local chat tools: switch standard/read-only review while idle.",
+            "  /history [local chat] /refresh /quit");
 
-        var dialog = new Dialog("Help", 72, 20)
+        var dialog = new ShellHelpDialog(() => SetHelpVisibleUnsafe(false))
         {
+            X = 1,
+            Y = 1,
+            Width = Dim.Fill(1),
+            Height = Dim.Fill(1),
             ColorScheme = Colors.Dialog,
             CanFocus = true,
             Modal = false,
             Visible = false
         };
 
-        var label = new Label(helpText)
+        var help = new TextView
         {
+            Text = helpText,
+            ReadOnly = true,
+            WordWrap = true,
+            AllowsTab = false,
+            CanFocus = true,
             X = 1,
             Y = 1,
             Width = Dim.Fill(1),
             Height = Dim.Fill(1),
-            ColorScheme = Colors.Dialog
+            ColorScheme = CliTheme.DialogTextScheme
         };
-        dialog.Add(label);
-        dialog.KeyPress += args =>
-        {
-            if (args.KeyEvent.Key == Key.Esc || args.KeyEvent.Key == Key.Q)
-            {
-                args.Handled = true;
-                dialog.Visible = false;
-                dialog.SuperView?.SetNeedsDisplay();
-            }
-        };
+        dialog.Add(help);
+        var close = new Button("Close");
+        close.Clicked += () => SetHelpVisibleUnsafe(false);
+        dialog.AddButton(close);
+        close.X = 0; close.Y = Pos.AnchorEnd(1);
+        help.Height = Dim.Fill(2);
         return dialog;
+    }
+
+    private sealed class ShellHelpDialog(Action close) : Dialog("Help")
+    {
+        public override bool ProcessKey(KeyEvent keyEvent)
+        {
+            if (keyEvent.Key == Key.Esc)
+            { close(); return true; }
+            return base.ProcessKey(keyEvent);
+        }
     }
 
     /// <summary>
@@ -635,6 +839,7 @@ internal sealed class AppShell : IDisposable
     private void OnProjectsTreeActivated(ProjectsTreeSelection selection)
     {
         AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: entry");
+        if (HasBlockingOverlay) return;
 
         if (selection == null)
         {
@@ -647,6 +852,8 @@ internal sealed class AppShell : IDisposable
         // opening Devices -> Overview / Connect (or any other workspace page).
         if (selection.IsTopLevel && !string.IsNullOrWhiteSpace(selection.TopLevelAction))
         {
+            if (selection.TopLevelAction == "goals") Goals.SetProject(selection.ProjectId);
+            if (selection.TopLevelAction == "chats") Chats.SetProject(selection.ProjectId);
             Navigate(selection.TopLevelAction);
             AutomatonDebug.Log($"[TREE] OnProjectsTreeActivated: opened page {selection.TopLevelAction}");
             return;
@@ -660,19 +867,7 @@ internal sealed class AppShell : IDisposable
 
         AutomatonDebug.Log($"[TREE] OnProjectsTreeActivated: project={selection.ProjectId}, thread={selection.ThreadId}, device={selection.RemoteDeviceId}, newThread={selection.IsCreateNewThread}, topLevel={selection.TopLevelAction}");
 
-        var handler = _projectsTreeHandler;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await handler(selection);
-                AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: handler completed");
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogError($"[TREE] OnProjectsTreeActivated: handler failed: {ex.Message}");
-            }
-        });
+        BeginTreeActivation(selection, _projectsTreeHandler);
 
         AutomatonDebug.Log("[TREE] OnProjectsTreeActivated: exit");
     }
@@ -694,21 +889,7 @@ internal sealed class AppShell : IDisposable
             return;
         }
 
-        TuiApplication.MainLoop.Invoke(() =>
-        {
-            try
-            {
-                // Ask every connected peer for tree deltas first, so the rebuild
-                // below renders their latest chats (mirrors the desktop's polling).
-                _remoteTreeCache?.PollConnectedDevices();
-                _treePane.Refresh();
-                CheckNarrowTerminal();
-            }
-            catch (Exception ex)
-            {
-                AutomatonDebug.LogError($"[TREE] OnTreeRefreshTick: refresh failed: {ex.Message}");
-            }
-        });
+        QueueRemoteRefresh(poll: true);
     }
 
     /// <summary>
@@ -716,6 +897,9 @@ internal sealed class AppShell : IDisposable
     /// left-hand tree pane (thread, remote device, or "+ New Thread").
     /// </summary>
     public void SetProjectsTreeHandler(Func<ProjectsTreeSelection, Task> handler)
+        => SetProjectsTreeHandler((selection, _) => handler(selection));
+
+    public void SetProjectsTreeHandler(Func<ProjectsTreeSelection, CancellationToken, Task> handler, IHostedWork? workHost = null)
     {
         AutomatonDebug.Log("[TREE] SetProjectsTreeHandler: entry");
 
@@ -726,6 +910,7 @@ internal sealed class AppShell : IDisposable
         }
 
         _projectsTreeHandler = handler;
+        _treeActivationHost = workHost;
         AutomatonDebug.Log("[TREE] SetProjectsTreeHandler: exit, handler registered");
     }
 
@@ -735,7 +920,8 @@ internal sealed class AppShell : IDisposable
     /// </summary>
     public void AttachTreeServices(
         Core.Services.RemoteSessionService? remoteSessionService,
-        Core.Services.DeviceTopologyService? deviceTopologyService)
+        Core.Services.DeviceTopologyService? deviceTopologyService,
+        string? selectedPeerId = null)
     {
         AutomatonDebug.Log($"[TREE] AttachTreeServices: entry, remoteSessions={remoteSessionService != null}, topology={deviceTopologyService != null}");
 
@@ -749,7 +935,12 @@ internal sealed class AppShell : IDisposable
         // tree and must live as long as the shell. Event handlers fire on socket
         // threads, so the Changed handler marshals the refresh onto the main loop.
         _remoteTreeCache?.Dispose();
-        _remoteTreeCache = new RemoteTreeCache(remoteSessionService, deviceTopologyService);
+        _remoteTreeCache = new RemoteTreeCache(remoteSessionService, deviceTopologyService, selectedPeerId: selectedPeerId);
+        Devices.RemoteTrees = _remoteTreeCache;
+        Devices.RemoteRenameHandler = remoteSessionService != null && deviceTopologyService != null
+            ? new Services.CliPeerChatRename(new Services.CliPeerTreeTransport(remoteSessionService, deviceTopologyService)).RenameAsync : null;
+        Devices.RemoteCreateHandler = remoteSessionService != null && deviceTopologyService != null
+            ? new Services.CliPeerChatCreation(new Services.CliPeerTreeTransport(remoteSessionService, deviceTopologyService)).CreateAsync : null;
         _remoteTreeCache.Changed += OnRemoteTreeCacheChanged;
 
         TuiApplication.MainLoop.Invoke(() =>
@@ -771,7 +962,33 @@ internal sealed class AppShell : IDisposable
 
     private void OnRemoteTreeCacheChanged()
     {
-        RunOnUiThread(() => RefreshRemoteUiUnsafe());
+        QueueRemoteRefresh();
+    }
+
+    internal RemoteTreeCache? RemoteTrees => _remoteTreeCache;
+
+    internal void RevealPeer(string peerId, string? chatId = null)
+    {
+        TuiApplication.MainLoop.Invoke(() =>
+        {
+            _treePane?.Refresh();
+            if (chatId == null)
+            {
+                _treePane?.RevealPeer(peerId);
+                FocusTreePane();
+            }
+            else
+            {
+                _treePane?.SetCurrent(new ProjectsTreeSelection { RemoteDeviceId = peerId, RemoteStateId = chatId });
+                NavigateCore("chat");
+            }
+        });
+    }
+
+    private void QueueRemoteRefresh(bool poll = false)
+    {
+        if (_disposed || !_initialized || _mainLoop == null || !ReferenceEquals(_mainLoop, TuiApplication.MainLoop)) return;
+        _remoteRefresh.Request(poll);
     }
 
     /// <summary>Top-level key routing: page dialogs first, then shell global keys, then page fallbacks.</summary>
@@ -779,13 +996,9 @@ internal sealed class AppShell : IDisposable
     {
         var page = _contentHost?.Current;
 
-        if (page != null && page.HandleDialogKeys(args))
-        {
-            return;
-        }
-
         // Global shell keys (keyboard-first navigation, spec §3.2).
-        if (args.KeyEvent.IsCtrl && (args.KeyEvent.Key & Key.Q) == Key.Q)
+        if (KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.Q, requireCtrl: true) ||
+            KeyUtils.MatchesSpecialKey(args.KeyEvent, (Key)'q', requireCtrl: true))
         {
             args.Handled = true;
             Chat.AddSystemMessage("Quitting...");
@@ -793,68 +1006,32 @@ internal sealed class AppShell : IDisposable
             return;
         }
 
-        if (KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.Tab) || KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.F6))
+        if (Chat.HandleInteractionKeys(args) || Chat.HasModalUi && Chat.HandleDialogKeys(args)) return;
+        if (_navigationMenu != null)
+        {
+            args.Handled = true; _navigationMenu.ProcessKey(args.KeyEvent); return;
+        }
+        if (_treePane?.HandleMenuKey(args) == true) return;
+        if (_helpDialog?.Visible == true)
+        {
+            args.Handled = true;
+            if (args.KeyEvent.Key == Key.Esc) ToggleHelpDialog();
+            else _helpDialog.ProcessKey(args.KeyEvent);
+            return;
+        }
+        if (page != null && page.HandleDialogKeys(args)) return;
+
+        if (KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.F6))
         {
             args.Handled = true;
             CycleFocus();
             return;
         }
 
-        if (KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.t) || KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.T))
-        {
-            args.Handled = true;
-            ToggleTreeVisibility();
-            return;
-        }
-
-        if (KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.m) || KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.M))
-        {
-            args.Handled = true;
-            page?.HandleShellCommand(ShellCommand.ShowModelPicker);
-            return;
-        }
-
-        if (KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.e) || KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.E))
-        {
-            args.Handled = true;
-            page?.HandleShellCommand(ShellCommand.CycleReasoningEffort);
-            return;
-        }
-
-        if (KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.p) || KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.P))
-        {
-            args.Handled = true;
-            page?.HandleShellCommand(ShellCommand.TogglePermissionMode);
-            return;
-        }
-
-        if (KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.a) || KeyUtils.MatchesSpecialKey(args.KeyEvent, Key.A))
-        {
-            args.Handled = true;
-            page?.HandleShellCommand(ShellCommand.ToggleAutomationMode);
-            return;
-        }
-
-        if (args.KeyEvent.Key == (Key)'-')
-        {
-            args.Handled = true;
-            AdjustTreePaneWidth(-4);
-            return;
-        }
-
-        if (args.KeyEvent.Key == (Key)'=' || args.KeyEvent.Key == (Key)'+')
-        {
-            args.Handled = true;
-            AdjustTreePaneWidth(4);
-            return;
-        }
-
-        if (KeyUtils.MatchesSpecialKey(args.KeyEvent, (Key)'?'))
-        {
-            args.Handled = true;
-            ToggleHelpDialog();
-            return;
-        }
+        // Editing text owns ordinary characters. Shell accelerators must never
+        // steal letters from tree search, settings, or the message composer.
+        if (!args.KeyEvent.IsAlt && !args.KeyEvent.IsCtrl &&
+            _top?.MostFocused is TextField or TextView or Automaton.Cli.Widgets.ComposerView) return;
 
         if (args.KeyEvent.IsAlt)
         {
@@ -879,7 +1056,7 @@ internal sealed class AppShell : IDisposable
             }
         }
 
-        page?.HandleGlobalKeyFallback(args);
+        if (_treePane?.IsFocused() != true) page?.HandleGlobalKeyFallback(args);
     }
 
     /// <summary>
@@ -917,11 +1094,15 @@ internal sealed class AppShell : IDisposable
 
     private void RunOnUiThread(Action action)
     {
-        if (_disposed || !_initialized)
+        var loop = _mainLoop;
+        if (_disposed || !_initialized || loop == null || !ReferenceEquals(loop, TuiApplication.MainLoop))
         {
             return;
         }
 
-        TuiApplication.MainLoop?.Invoke(action);
+        loop.Invoke(() =>
+        {
+            if (!_disposed && ReferenceEquals(loop, TuiApplication.MainLoop)) action();
+        });
     }
 }

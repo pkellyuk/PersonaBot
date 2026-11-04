@@ -1,24 +1,27 @@
-﻿using System;
+using Automaton.Cli.Widgets;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Cli.Shell;
 using NStack;
 using Terminal.Gui;
 using TuiApplication = Terminal.Gui.Application;
 
 namespace Automaton.Cli.Services;
 
-internal sealed class SettingsDialog
+internal sealed partial class SettingsDialog
 {
     private View? _dialog;
-    private bool _saved;
 
     // Working configs
     private readonly AppConfig _workingAppConfig;
+    private readonly AppConfig _originalConfig;
     private readonly ConnectionConfig _workingConnectionConfig;
     private readonly SyslogConfig _workingSyslogConfig;
     private readonly string _configPath;
+    private readonly bool _providersOnly;
 
     // Provider fields
     private ListView? _providerListView;
@@ -62,19 +65,25 @@ internal sealed class SettingsDialog
     private DeviceIdentity? _workingDeviceIdentity;
 
     private Label? _mainStatusLabel;
+    private ComboBox? _themeSelector;
 
     public SettingsDialog(
         AppConfig appConfig,
         ConnectionConfig connectionConfig,
         SyslogConfig syslogConfig,
         string configPath,
-        DeviceIdentity? deviceIdentity = null)
+        DeviceIdentity? deviceIdentity = null,
+        CliPromptTemplateEdit? promptEdit = null,
+        bool providersOnly = false)
     {
-        _workingAppConfig = CloneAppConfig(appConfig);
-        _workingConnectionConfig = CloneConnectionConfig(connectionConfig);
-        _workingSyslogConfig = CloneSyslogConfig(syslogConfig);
+        _originalConfig = CliConfigurationEdit.Clone(appConfig);
+        _workingAppConfig = CliConfigurationEdit.Clone(appConfig);
+        _workingConnectionConfig = CliConfigurationEdit.Clone(connectionConfig);
+        _workingSyslogConfig = CliConfigurationEdit.Clone(syslogConfig);
         _configPath = configPath;
         _workingDeviceIdentity = CloneDeviceIdentity(deviceIdentity);
+        _promptEdit = promptEdit;
+        _providersOnly = providersOnly;
         BuildProviders();
     }
 
@@ -100,12 +109,11 @@ internal sealed class SettingsDialog
         saveButton.Clicked += SaveAndClose;
         closeButton.Clicked += () =>
         {
-            _saved = false;
             Result = null;
             Closed?.Invoke();
         };
 
-        var frame = new FrameView("Settings")
+        var frame = new FrameView(_providersOnly ? "Providers" : "Settings")
         {
             X = 0,
             Y = 0,
@@ -144,30 +152,20 @@ internal sealed class SettingsDialog
     {
         if (_dialog == null) return;
 
-        var scrollView = new ScrollView()
-        {
-            X = 0,
-            Y = 0,
-            Width = Dim.Fill(),
-            Height = Dim.Fill() - 1,
-            ShowHorizontalScrollIndicator = false,
-            ShowVerticalScrollIndicator = true,
-            CanFocus = true,
-            ColorScheme = Colors.Dialog
-        };
-
-        // Set content size for scrolling
-        scrollView.ContentSize = new Size(108, 64);
-
         var contentView = new View()
         {
             X = 0,
             Y = 0,
-            Width = 108,
-            Height = 64
+            Width = Dim.Fill(),
+            Height = Dim.Fill()
         };
 
-        var y = 0;
+        contentView.Add(new Label("Theme") { X = 1, Y = 0, Width = 12, Height = 1 });
+        _themeSelector = new ComboBox { X = 14, Y = 0, Width = 24, Height = 5, ReadOnly = true, ColorScheme = Colors.Dialog };
+        _themeSelector.SetSource(CliTheme.AvailableNames.ToList());
+        _themeSelector.SelectedItem = Array.FindIndex(CliTheme.AvailableNames, name => string.Equals(name, _workingAppConfig.Theme, StringComparison.OrdinalIgnoreCase));
+        contentView.Add(_themeSelector);
+        var y = 2;
 
         // === PROVIDER SECTION (original layout: list on left, editor on right) ===
         var providersFrame = new FrameView("LLM Providers")
@@ -187,52 +185,15 @@ internal sealed class SettingsDialog
         };
         _providerListView.SelectedItemChanged += args =>
         {
-            // ASSERTION: Providers list must not be empty when selection changes
-            Assertions.Assert(_providers.Count > 0, 
-                "Provider list is empty during selection change. Cannot process provider selection.",
-                $"args.Item={args.Item}, _providers.Count={_providers.Count}");
-            
-            // ASSERTION: New selection index must be in valid range
-            Assertions.AssertInRange(args.Item, 0, _providers.Count - 1, "args.Item");
-            
-            AutomatonDebug.Log($"[SettingsDialog.SelectedItemChanged] _selectedProviderIndex={_selectedProviderIndex}, args.Item={args.Item}, _providers.Count={_providers.Count}");
-            
-            // Only pull edits if we have a valid PREVIOUS selection AND the provider has meaningful data
-            // Guard against pulling empty/default values on first load
-            if (_selectedProviderIndex >= 0 && _selectedProviderIndex < _providers.Count)
+            if (_loadingProviderSelection) return;
+            if (!TryPullProviderEdits())
             {
-                var currentProvider = _providers[_selectedProviderIndex];
-                AutomatonDebug.Log($"[SettingsDialog.SelectedItemChanged] currentProvider.Name={currentProvider.Name ?? "NULL"}");
-                
-                // ASSERTION: Verify current provider exists before saving
-                Assertions.AssertNotNull(currentProvider, "currentProvider");
-                
-                // Only pull edits if this provider has actual configuration (not a placeholder)
-                bool hasValidData = !string.IsNullOrEmpty(currentProvider.Type) || 
-                                     !string.IsNullOrEmpty(currentProvider.ApiKey) ||
-                                     !string.IsNullOrEmpty(currentProvider.BaseUrl) ||
-                                     !string.IsNullOrEmpty(currentProvider.Model);
-                
-                if (hasValidData)
-                {
-                    AutomatonDebug.Log($"[SettingsDialog.SelectedItemChanged] Calling PullSelectedProviderEdits()");
-                    PullSelectedProviderEdits();
-                }
-                else
-                {
-                    AutomatonDebug.Log($"[SettingsDialog.SelectedItemChanged] Skipping PullSelectedProviderEdits() (provider has no valid data)");
-                }
-            }
-            else
-            {
-                AutomatonDebug.Log($"[SettingsDialog.SelectedItemChanged] Skipping PullSelectedProviderEdits() (_selectedProviderIndex out of range)");
+                _loadingProviderSelection = true;
+                try { _providerListView.SelectedItem = _selectedProviderIndex; }
+                finally { _loadingProviderSelection = false; }
+                return;
             }
             _selectedProviderIndex = args.Item;
-            AutomatonDebug.Log($"[SettingsDialog.SelectedItemChanged] After setting _selectedProviderIndex={_selectedProviderIndex}");
-            for (int i = 0; i < _providers.Count; i++)
-            {
-                AutomatonDebug.Log($"[SettingsDialog.SelectedItemChanged] After event _providers[{i}].Name={_providers[i].Name ?? "NULL"}, Model={_providers[i].Model ?? "NULL"}");
-            }
             LoadProviderIntoEditor(_selectedProviderIndex);
         };
 
@@ -247,8 +208,10 @@ internal sealed class SettingsDialog
 
         var moveDownButton = new Button("Move Down") { X = Pos.Right(moveUpButton) + 1, Y = Pos.Top(moveUpButton), Width = 12 };
         moveDownButton.Clicked += () => MoveSelectedProvider(1);
+        var resetProviderButton = new Button("Reset") { Width = 12 };
+        resetProviderButton.Clicked += ResetSelectedProvider;
 
-        providersFrame.Add(_providerListView, addProviderButton, deleteProviderButton, moveUpButton, moveDownButton);
+        providersFrame.Add(_providerListView, addProviderButton, deleteProviderButton, moveUpButton, moveDownButton, resetProviderButton);
 
         var editorFrame = new FrameView("Provider Configuration")
         {
@@ -262,22 +225,22 @@ internal sealed class SettingsDialog
         _providerDefaultCheckBox = new CheckBox(14, 0, "Use as default");
 
         var nameLabel = new Label("Name") { X = 0, Y = 2, Width = 18 };
-        _providerNameField = new TextField(string.Empty) { X = 18, Y = 2, Width = Dim.Fill(1) };
+        _providerNameField = new CliTextField(string.Empty) { X = 18, Y = 2, Width = Dim.Fill(1) };
 
         var typeLabel = new Label("Type") { X = 0, Y = 4, Width = 18 };
-        _providerTypeField = new TextField(string.Empty) { X = 18, Y = 4, Width = Dim.Fill(1) };
+        _providerTypeField = new CliTextField(string.Empty) { X = 18, Y = 4, Width = Dim.Fill(1) };
 
         var apiKeyLabel = new Label("API Key") { X = 0, Y = 6, Width = 18 };
-        _providerApiKeyField = new TextField(string.Empty) { X = 18, Y = 6, Width = Dim.Fill(1), Secret = true };
+        _providerApiKeyField = new CliTextField(string.Empty) { X = 18, Y = 6, Width = Dim.Fill(1), Secret = true };
 
         var baseUrlLabel = new Label("Base URL") { X = 0, Y = 8, Width = 18 };
-        _providerBaseUrlField = new TextField(string.Empty) { X = 18, Y = 8, Width = Dim.Fill(1) };
+        _providerBaseUrlField = new CliTextField(string.Empty) { X = 18, Y = 8, Width = Dim.Fill(1) };
 
         var modelLabel = new Label("Model") { X = 0, Y = 10, Width = 18 };
-        _providerModelField = new TextField(string.Empty) { X = 18, Y = 10, Width = Dim.Fill(1) };
+        _providerModelField = new CliTextField(string.Empty) { X = 18, Y = 10, Width = Dim.Fill(1) };
 
         var maxContextLabel = new Label("Max Context Tokens") { X = 0, Y = 12, Width = 18 };
-        _providerMaxContextField = new TextField(string.Empty) { X = 18, Y = 12, Width = 16 };
+        _providerMaxContextField = new CliTextField(string.Empty) { X = 18, Y = 12, Width = 16 };
 
         editorFrame.Add(
             _providerEnabledCheckBox,
@@ -336,7 +299,7 @@ internal sealed class SettingsDialog
             Y = 4,
             Width = 12
         };
-        _remoteListenPortField = new TextField("8443")
+        _remoteListenPortField = new CliTextField("8443")
         {
             X = 13,
             Y = 4,
@@ -349,7 +312,7 @@ internal sealed class SettingsDialog
             Y = 6,
             Width = 12
         };
-        _remoteServerField = new TextField("https://localhost")
+        _remoteServerField = new CliTextField("https://localhost")
         {
             X = 13,
             Y = 6,
@@ -362,7 +325,7 @@ internal sealed class SettingsDialog
             Y = 6,
             Width = 6
         };
-        _remoteServerPortField = new TextField("8443")
+        _remoteServerPortField = new CliTextField("8443")
         {
             X = 41,
             Y = 6,
@@ -375,7 +338,7 @@ internal sealed class SettingsDialog
             Y = 8,
             Width = 12
         };
-        _remoteSharedKeyField = new TextField("")
+        _remoteSharedKeyField = new CliTextField("")
         {
             X = 13,
             Y = 8,
@@ -419,7 +382,7 @@ internal sealed class SettingsDialog
             Y = 1,
             Width = 10
         };
-        _syslogServerIpField = new TextField("")
+        _syslogServerIpField = new CliTextField("")
         {
             X = 27,
             Y = 1,
@@ -432,7 +395,7 @@ internal sealed class SettingsDialog
             Y = 1,
             Width = 6
         };
-        _syslogServerPortField = new TextField("514")
+        _syslogServerPortField = new CliTextField("514")
         {
             X = 53,
             Y = 1,
@@ -517,7 +480,7 @@ internal sealed class SettingsDialog
             Y = 1,
             Width = 12
         };
-        _deviceNameField = new TextField("")
+        _deviceNameField = new CliTextField("")
         {
             X = 13,
             Y = 1,
@@ -560,9 +523,7 @@ internal sealed class SettingsDialog
             ColorScheme = Colors.Base
         };
 
-        contentView.Add(providersFrame, editorFrame, _providerStatusLabel, remoteFrame, syslogFrame, deviceFrame, _mainStatusLabel);
-        scrollView.Add(contentView);
-        _dialog.Add(scrollView);
+        BuildCategorizedLayout(contentView, providersFrame, editorFrame, remoteFrame, syslogFrame, deviceFrame);
     }
 
     private void BuildProviders()
@@ -604,6 +565,8 @@ internal sealed class SettingsDialog
             
             var draft = new ProviderDraft
             {
+                OriginalKey = kvp.Key,
+                Configuration = CliConfigurationEdit.Clone(kvp.Value),
                 Name = kvp.Key,
                 Type = kvp.Value.Type ?? "openai-compatible",
                 ApiKey = kvp.Value.ApiKey ?? "",
@@ -664,37 +627,16 @@ internal sealed class SettingsDialog
 
     private void LoadProviderList()
     {
-        if (_providerListView == null) return;
-
-        AutomatonDebug.Log($"[SettingsDialog.LoadProviderList] Before SetSource: _providers.Count={_providers.Count}");
-        for (int i = 0; i < _providers.Count; i++)
+        if (_providerListView == null || _providers.Count == 0) return;
+        _loadingProviderSelection = true;
+        try
         {
-            AutomatonDebug.Log($"[SettingsDialog.LoadProviderList] Before SetSource _providers[{i}].Name={_providers[i].Name}, Model={_providers[i].Model}, MaxContextTokens={_providers[i].MaxContextTokens}");
+            _selectedProviderIndex = Math.Clamp(_selectedProviderIndex, 0, _providers.Count - 1);
+            _providerListView.SetSource(_providers.Select(provider => provider.IsDefault ? $"{provider.Name} *" : provider.Name).ToList());
+            _providerListView.SelectedItem = _selectedProviderIndex;
         }
-
-        var names = _providers.Select(p => p.IsDefault ? $"{p.Name} *" : p.Name).ToList();
-        AutomatonDebug.Log($"[SettingsDialog.LoadProviderList] About to call SetSource");
-        _providerListView.SetSource(names);
-        AutomatonDebug.Log($"[SettingsDialog.LoadProviderList] After SetSource: _providers.Count={_providers.Count}");
-        for (int i = 0; i < _providers.Count; i++)
-        {
-            AutomatonDebug.Log($"[SettingsDialog.LoadProviderList] After SetSource _providers[{i}].Name={_providers[i].Name}, Model={_providers[i].Model}, MaxContextTokens={_providers[i].MaxContextTokens}");
-        }
-
-        if (_providers.Count > 0)
-        {
-            _selectedProviderIndex = -1;
-            AutomatonDebug.Log($"[SettingsDialog.LoadProviderList] About to set SelectedItem=0");
-            _providerListView.SelectedItem = 0;
-            AutomatonDebug.Log($"[SettingsDialog.LoadProviderList] After setting SelectedItem=0: _providers.Count={_providers.Count}");
-            for (int i = 0; i < _providers.Count; i++)
-            {
-                AutomatonDebug.Log($"[SettingsDialog.LoadProviderList] After SelectedItem _providers[{i}].Name={_providers[i].Name}, Model={_providers[i].Model}, MaxContextTokens={_providers[i].MaxContextTokens}");
-            }
-            _selectedProviderIndex = 0;
-            AutomatonDebug.Log($"[SettingsDialog.LoadProviderList] About to call LoadProviderIntoEditor(0)");
-            LoadProviderIntoEditor(0);
-        }
+        finally { _loadingProviderSelection = false; }
+        LoadProviderIntoEditor(_selectedProviderIndex);
     }
 
     private void LoadProviderIntoEditor(int index)
@@ -746,13 +688,14 @@ internal sealed class SettingsDialog
         _providerMaxContextField!.Text = provider.MaxContextTokens > 0 ? provider.MaxContextTokens.ToString() : "";
         _providerEnabledCheckBox!.Checked = provider.IsEnabled;
         _providerDefaultCheckBox!.Checked = provider.IsDefault;
+        LoadProviderOptions(provider);
         AutomatonDebug.Log($"[SettingsDialog.LoadProviderIntoEditor] Loaded provider into editor");
     }
 
     private void AddProvider()
     {
         // Save current edits first
-        PullSelectedProviderEdits();
+        if (!TryPullProviderEdits()) return;
 
         var providerKey = $"provider-{_providers.Count + 1}";
         while (_providers.Any(provider => string.Equals(provider.Name, providerKey, StringComparison.OrdinalIgnoreCase)))
@@ -820,7 +763,7 @@ internal sealed class SettingsDialog
             return;
         }
 
-        PullSelectedProviderEdits();
+        if (!TryPullProviderEdits()) return;
         (_providers[index], _providers[newIndex]) = (_providers[newIndex], _providers[index]);
         LoadProviderList();
         _providerListView!.SelectedItem = newIndex;
@@ -859,42 +802,51 @@ internal sealed class SettingsDialog
 
         provider.IsEnabled = _providerEnabledCheckBox!.Checked == true;
         provider.IsDefault = _providerDefaultCheckBox!.Checked == true;
+        if (provider.IsDefault) foreach (var other in _providers.Where(other => other != provider)) other.IsDefault = false;
     }
 
-    private void SaveProvider()
+    private bool SaveProvider()
     {
-        if (_selectedProviderIndex < 0 || _selectedProviderIndex >= _providers.Count) return;
+        if (_selectedProviderIndex < 0 || _selectedProviderIndex >= _providers.Count) return true;
 
-        PullSelectedProviderEdits();
+        if (!TryPullProviderEdits()) return false;
 
-        // Update config
-        var existingProviders = _workingAppConfig.Providers.ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
+        if (_providers.Any(provider => string.IsNullOrWhiteSpace(provider.Name)) ||
+            _providers.GroupBy(provider => provider.Name, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
+        {
+            ShowError("Provider names must be non-empty and unique.");
+            return false;
+        }
+
+        var selectedProvider = _workingAppConfig.Llm.Provider;
+        if (!_providers.Any(provider => provider.IsDefault)) _providers[0].IsDefault = true;
         _workingAppConfig.Providers.Clear();
         foreach (var p in _providers)
         {
-            if (string.IsNullOrWhiteSpace(p.Name)) continue;
-
-            existingProviders.TryGetValue(p.Name, out var existingProvider);
-            _workingAppConfig.Providers[p.Name] = new ProviderConfig
+            var provider = CliConfigurationEdit.Clone(p.Configuration);
+            provider.Type = p.Type ?? provider.Type;
+            provider.ApiKey = CliConfigurationEdit.EditedText(p.Configuration.ApiKey, p.ApiKey);
+            provider.BaseUrl = CliConfigurationEdit.EditedText(p.Configuration.BaseUrl, p.BaseUrl);
+            provider.DefaultModel = CliConfigurationEdit.EditedText(p.Configuration.DefaultModel, p.Model);
+            if (p.MaxContextTokens != p.Configuration.MaxContextTokens.GetValueOrDefault())
             {
-                Type = p.Type,
-                ApiKey = p.ApiKey,
-                BaseUrl = p.BaseUrl,
-                DefaultModel = p.Model,
-                MaxContextTokens = p.MaxContextTokens > 0 ? p.MaxContextTokens : null,
-                // Not editable in this dialog; carried across so saving here does not
-                // silently drop a value set in the desktop settings screen.
-                MaxOutputTokens = existingProvider?.MaxOutputTokens,
-                ReasoningEffortLevels = existingProvider?.ReasoningEffortLevels,
-                Enabled = p.IsEnabled,
-                RequestParameters = existingProvider?.RequestParameters ?? new()
-            };
+                provider.MaxContextTokens = p.MaxContextTokens > 0 ? p.MaxContextTokens : null;
+            }
+            provider.Enabled = p.IsEnabled;
+            _workingAppConfig.Providers.Add(p.Name!, provider);
+
+            if (p.OriginalKey != null && selectedProvider == p.OriginalKey)
+            {
+                _workingAppConfig.Llm.Provider = p.Name!;
+            }
 
             if (p.IsDefault)
             {
-                _workingAppConfig.DefaultProvider = p.Name;
+                _workingAppConfig.DefaultProvider = p.Name!;
             }
         }
+
+        return true;
     }
 
     private void LoadRemoteSettings()
@@ -921,6 +873,7 @@ internal sealed class SettingsDialog
         _remoteListenPortField!.Enabled = isMaster;
         _remoteServerField!.Enabled = isSlave;
         _remoteServerPortField!.Enabled = isSlave;
+        RefreshRelayTrust();
     }
 
     private void SaveRemoteSettings()
@@ -934,13 +887,13 @@ internal sealed class SettingsDialog
             _workingConnectionConfig.Master.ListenPort = listenPort;
         }
 
-        _workingConnectionConfig.Slave.Server = _remoteServerField?.Text?.ToString();
+        _workingConnectionConfig.Slave.Server = CliConfigurationEdit.EditedText(_workingConnectionConfig.Slave.Server, _remoteServerField?.Text?.ToString());
         if (int.TryParse(_remoteServerPortField?.Text?.ToString(), out var serverPort))
         {
             _workingConnectionConfig.Slave.Port = serverPort;
         }
 
-        _workingConnectionConfig.Auth.SharedKey = _remoteSharedKeyField?.Text?.ToString();
+        _workingConnectionConfig.Auth.SharedKey = CliConfigurationEdit.EditedText(_workingConnectionConfig.Auth.SharedKey, _remoteSharedKeyField?.Text?.ToString());
 
         var modeDesc = _workingConnectionConfig.Mode switch
         {
@@ -1023,15 +976,28 @@ internal sealed class SettingsDialog
 
     private void SaveAndClose()
     {
-        SaveProvider();
-        SaveRemoteSettings();
-        SaveSyslogSettings();
-        SaveDeviceSettings();
+        if (!_providersOnly && !SaveGeneralSettings()) return;
+        if (!SaveProvider())
+        {
+            return;
+        }
+        if (!_providersOnly) { SaveRemoteSettings(); SaveSyslogSettings(); SaveDeviceSettings(); }
+        if (!_providersOnly && _themeSelector is { SelectedItem: >= 0 } && _themeSelector.SelectedItem < CliTheme.AvailableNames.Length)
+            _workingAppConfig.Theme = CliTheme.AvailableNames[_themeSelector.SelectedItem];
 
-        _saved = true;
         _mainStatusLabel!.Text = "Settings saved. Restart may be required for all changes to take effect.";
-        Result = new SettingsDialogResult(true, _workingAppConfig, _workingConnectionConfig, _workingSyslogConfig, _workingDeviceIdentity);
+        Result = new SettingsDialogResult(true, _workingAppConfig, _workingConnectionConfig, _workingSyslogConfig, _workingDeviceIdentity, _originalConfig,
+            _promptEdit == null ? null : _promptEdit with { Edited = _promptField?.Text.ToString() },
+            _relayPinEdit == null ? null : _relayPinEdit with { Edited = _relayPinField?.Text.ToString() });
         Closed?.Invoke();
+    }
+
+    internal void ShowError(string message)
+    {
+        if (_mainStatusLabel != null)
+        {
+            _mainStatusLabel.Text = message;
+        }
     }
 
     private void LoadDeviceSettings()
@@ -1085,68 +1051,10 @@ internal sealed class SettingsDialog
         };
     }
 
-    private static AppConfig CloneAppConfig(AppConfig config)
-    {
-        return new AppConfig
-        {
-            EnableDirectorFullToolAccess = config.EnableDirectorFullToolAccess,
-            Theme = config.Theme,
-            DefaultProvider = config.DefaultProvider,
-            Llm = config.Llm,
-            Providers = config.Providers.ToDictionary(kvp => kvp.Key, kvp => new ProviderConfig
-            {
-                Type = kvp.Value.Type,
-                ApiKey = kvp.Value.ApiKey,
-                BaseUrl = kvp.Value.BaseUrl,
-                DefaultModel = kvp.Value.DefaultModel,
-                MaxContextTokens = kvp.Value.MaxContextTokens,
-                Enabled = kvp.Value.Enabled,
-                RequestParameters = kvp.Value.RequestParameters.ToDictionary(param => param.Key, param => param.Value)
-            })
-        };
-    }
-
-    private static ConnectionConfig CloneConnectionConfig(ConnectionConfig config)
-    {
-        return new ConnectionConfig
-        {
-            Mode = config.Mode,
-            Auth = new SharedAuthSettings
-            {
-                SharedKey = config.Auth.SharedKey
-            },
-            Master = new MasterConnectionSettings
-            {
-                ListenPort = config.Master.ListenPort,
-                CertificateThumbprint = config.Master.CertificateThumbprint,
-                CertificatePath = config.Master.CertificatePath
-            },
-            Slave = new SlaveConnectionSettings
-            {
-                Server = config.Slave.Server,
-                Port = config.Slave.Port
-            }
-        };
-    }
-
-    private static SyslogConfig CloneSyslogConfig(SyslogConfig settings)
-    {
-        return new SyslogConfig
-        {
-            SyslogEnabled = settings.SyslogEnabled,
-            SyslogServerIp = settings.SyslogServerIp,
-            SyslogServerPort = settings.SyslogServerPort,
-            SyslogMinimumSeverity = settings.SyslogMinimumSeverity,
-            SyslogAsyncLogging = settings.SyslogAsyncLogging,
-            SyslogIncludeTimestamp = settings.SyslogIncludeTimestamp,
-            SyslogIncludeSeverity = settings.SyslogIncludeSeverity,
-            SyslogIncludeHostname = settings.SyslogIncludeHostname,
-            SyslogIncludeThreadId = settings.SyslogIncludeThreadId
-        };
-    }
-
     private class ProviderDraft
     {
+        public string? OriginalKey { get; init; }
+        public ProviderConfig Configuration { get; init; } = new();
         public string? Name { get; set; }
         public string? Type { get; set; }
         public string? ApiKey { get; set; }
@@ -1163,4 +1071,7 @@ public sealed record SettingsDialogResult(
     AppConfig? Config,
     ConnectionConfig? ConnectionConfig,
     SyslogConfig? SyslogConfig,
-    DeviceIdentity? DeviceIdentity = null);
+    DeviceIdentity? DeviceIdentity = null,
+    AppConfig? OriginalConfig = null,
+    CliPromptTemplateEdit? PromptEdit = null,
+    CliRelayPinEdit? RelayPinEdit = null);

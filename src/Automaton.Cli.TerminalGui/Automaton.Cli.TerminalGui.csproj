@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Terminal.Gui</RootNamespace>
+    <AssemblyName>Terminal.Gui</AssemblyName>
+    <Version>1.19.0-automaton.2</Version>
+    <AssemblyVersion>1.19.0.0</AssemblyVersion>
+    <FileVersion>1.19.0.2</FileVersion>
+    <AssemblyInformationalVersion>1.19.0+automaton.inputfix.2</AssemblyInformationalVersion>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>Terminal.Gui.snk</AssemblyOriginatorKeyFile>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NStack.Core" Version="1.1.1" />
+    <PackageReference Include="System.Management" Version="9.0.4" />
+  </ItemGroup>
+</Project>

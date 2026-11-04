@@ -1,46 +1,115 @@
-using System;
-using System.IO;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Metadata.Profiles.Exif;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using Xunit;
 
 namespace Automaton.Core.Tests;
 
-/// <summary>
-/// How attachments are prepared before they go to a chat - at the desk and, since XPHONEATTACH,
-/// from the phone, whose camera stores a portrait photo on its side with an EXIF "rotate me".
-/// </summary>
 public sealed class AttachmentPreparerTests
 {
-    [Fact]
-    public void A_photo_tagged_to_rotate_comes_out_upright()
+    private static byte[] Fixture(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Attachments", "Fixtures", name));
+
+    [Theory]
+    [InlineData(1, 80, 40, "red")]
+    [InlineData(2, 80, 40, "green")]
+    [InlineData(3, 80, 40, "yellow")]
+    [InlineData(4, 80, 40, "blue")]
+    [InlineData(5, 40, 80, "red")]
+    [InlineData(6, 40, 80, "blue")]
+    [InlineData(7, 40, 80, "yellow")]
+    [InlineData(8, 40, 80, "green")]
+    public void Phone_photo_orientation_is_applied_to_dimensions_and_pixels(int origin, int width, int height, string topLeft)
     {
-        // 200 wide, 100 high, tagged "rotate 90 degrees clockwise to view" (orientation 6), as a
-        // phone stores a portrait shot: upright, it is 100 wide and 200 high.
-        using var stored = new Image<Rgb24>(200, 100, new Rgb24(200, 30, 30));
-        stored.Metadata.ExifProfile = new ExifProfile();
-        stored.Metadata.ExifProfile.SetValue(ExifTag.Orientation, (ushort)6);
-        using var file = new MemoryStream();
-        stored.SaveAsJpeg(file);
+        var prepared = AttachmentPreparer.Prepare("portrait.jpg", Fixture($"orientation-{origin}.jpg"));
+        Assert.Null(prepared.Error); Assert.Equal(ChatAttachmentKind.Image, prepared.Kind);
+        using var image = SKBitmap.Decode(Convert.FromBase64String(prepared.Base64Data!));
+        Assert.Equal(width, image.Width); Assert.Equal(height, image.Height);
+        var expected = topLeft switch { "red" => SKColors.Red, "green" => new SKColor(0, 128, 0), "blue" => SKColors.Blue, _ => SKColors.Yellow };
+        var pixel = image.GetPixel(5, 5);
+        Assert.InRange(Math.Abs(pixel.Red - expected.Red), 0, 15);
+        Assert.InRange(Math.Abs(pixel.Green - expected.Green), 0, 15);
+        Assert.InRange(Math.Abs(pixel.Blue - expected.Blue), 0, 15);
+    }
 
-        var prepared = AttachmentPreparer.Prepare("portrait.jpg", file.ToArray());
-
-        Assert.Equal(ChatAttachmentKind.Image, prepared.Kind);
-        Assert.Null(prepared.Error);
-        using var sent = Image.Load(Convert.FromBase64String(prepared.Base64Data!));
-        Assert.Equal(100, sent.Width);
-        Assert.Equal(200, sent.Height);
+    [Theory]
+    [InlineData("quadrants.png", "image/png")]
+    [InlineData("quadrants.bmp", "image/jpeg")]
+    [InlineData("quadrants.gif", "image/jpeg")]
+    [InlineData("quadrants.webp", "image/jpeg")]
+    [InlineData("quadrants.tiff", "image/jpeg")]
+    [InlineData("multipage.tiff", "image/jpeg")]
+    [InlineData("animated.gif", "image/jpeg")]
+    public void Supported_formats_produce_readable_bounded_static_images(string file, string mediaType)
+    {
+        var bytes = Fixture(file); AttachmentImageCodec.ValidateHeaders(bytes);
+        var prepared = AttachmentPreparer.Prepare(file, bytes);
+        Assert.Null(prepared.Error); Assert.Equal(mediaType, prepared.MediaType); Assert.Equal(bytes.Length, prepared.ByteSize);
+        using var image = SKBitmap.Decode(Convert.FromBase64String(prepared.Base64Data!));
+        Assert.Equal(80, image.Width); Assert.Equal(40, image.Height);
+        Assert.InRange(image.GetPixel(5, 5).Red, (byte)240, (byte)255);
     }
 
     [Fact]
-    public void A_text_file_is_inlined()
+    public void Png_transparency_is_preserved()
     {
-        var prepared = AttachmentPreparer.Prepare("notes.txt", System.Text.Encoding.UTF8.GetBytes("hello from the phone"));
+        var prepared = AttachmentPreparer.Prepare("alpha.png", Fixture("alpha.png"));
+        using var image = SKBitmap.Decode(Convert.FromBase64String(prepared.Base64Data!));
+        Assert.InRange(image.GetPixel(1, 1).Alpha, (byte)89, (byte)91);
+    }
 
-        Assert.Equal(ChatAttachmentKind.Text, prepared.Kind);
-        Assert.Contains("hello from the phone", prepared.TextContent);
+    [Theory]
+    [InlineData("too-many-frames.gif")]
+    [InlineData("too-many-pages.tiff")]
+    public void Excessive_frame_counts_are_refused_before_pixel_decode(string file)
+    {
+        var bytes = Fixture(file);
+        Assert.Contains("decoded-frame budget", Assert.Throws<ArgumentException>(() => AttachmentImageCodec.ValidateHeaders(bytes)).Message);
+        Assert.NotNull(AttachmentPreparer.Prepare(file, bytes).Error);
+    }
+
+    [Theory]
+    [InlineData(1, 80, 40)]
+    [InlineData(2, 80, 40)]
+    [InlineData(3, 80, 40)]
+    [InlineData(4, 80, 40)]
+    [InlineData(5, 40, 80)]
+    [InlineData(6, 40, 80)]
+    [InlineData(7, 40, 80)]
+    [InlineData(8, 40, 80)]
+    public void Tiff_orientation_matches_the_phone_photo_orientation(int origin, int width, int height)
+    {
+        var prepared = AttachmentPreparer.Prepare("scan.tiff", Fixture($"tiff-orientation-{origin}.tiff"));
+        Assert.Null(prepared.Error);
+        using var image = SKBitmap.Decode(Convert.FromBase64String(prepared.Base64Data!));
+        Assert.Equal(width, image.Width); Assert.Equal(height, image.Height);
+        var jpg = AttachmentPreparer.Prepare("photo.jpg", Fixture($"orientation-{origin}.jpg"));
+        using var expected = SKBitmap.Decode(Convert.FromBase64String(jpg.Base64Data!));
+        var actualPixel = image.GetPixel(5, 5); var expectedPixel = expected.GetPixel(5, 5);
+        Assert.InRange(Math.Abs(actualPixel.Red - expectedPixel.Red), 0, 15);
+        Assert.InRange(Math.Abs(actualPixel.Green - expectedPixel.Green), 0, 15);
+        Assert.InRange(Math.Abs(actualPixel.Blue - expectedPixel.Blue), 0, 15);
+    }
+
+    [Fact]
+    public void Large_noisy_images_fit_the_wire_budget_without_upscaling()
+    {
+        using var original = new SKBitmap(2000, 1700); var random = new Random(17);
+        var colours = new SKColor[original.Width * original.Height];
+        for (var i = 0; i < colours.Length; i++) colours[i] = new SKColor((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256));
+        original.Pixels = colours;
+        using var encoded = original.Encode(SKEncodedImageFormat.Png, 100);
+        var prepared = AttachmentPreparer.Prepare("noise.png", encoded.ToArray());
+        Assert.Null(prepared.Error); var sent = Convert.FromBase64String(prepared.Base64Data!);
+        Assert.InRange(sent.Length, 1, 260 * 1024);
+        using var image = SKBitmap.Decode(sent); Assert.True(Math.Max(image.Width, image.Height) <= AttachmentPreparer.MaxImageEdge);
+    }
+
+    [Fact]
+    public void Corrupt_images_report_an_attachment_error_and_nonimages_remain_text_or_staged()
+    {
+        Assert.NotNull(AttachmentPreparer.Prepare("broken.png", [137, 80, 78, 71]).Error);
+        var bytes = System.Text.Encoding.UTF8.GetBytes("hello from the phone"); AttachmentImageCodec.ValidateHeaders(bytes);
+        Assert.Equal("hello from the phone", AttachmentPreparer.Prepare("notes.txt", bytes).TextContent);
+        Assert.Equal(ChatAttachmentKind.Staged, AttachmentPreparer.Prepare("file.pdf", [1, 2, 3]).Kind);
     }
 }

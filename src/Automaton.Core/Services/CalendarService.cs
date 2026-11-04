@@ -181,6 +181,10 @@ public partial class CalendarService
     }
 
     public Task DeleteTaskAsync(string taskId)
+        => DeleteTaskAsync(taskId, onlyIfIdle: false);
+
+    /// <summary>Optional atomic idle guard for editors racing a scheduler claim.</summary>
+    public Task DeleteTaskAsync(string taskId, bool onlyIfIdle)
     {
         if (string.IsNullOrWhiteSpace(taskId))
         {
@@ -192,8 +196,9 @@ public partial class CalendarService
             AutomatonDebug.Log($"CalendarService.DeleteTaskAsync: Entry - taskId={taskId}");
             var db = Database;
             // Occurrences cascade-delete via FK
-            db.Execute("DELETE FROM CalendarTasks WHERE Id = @Id",
-                new SqliteParameter("@Id", taskId));
+            var changed = db.Execute("DELETE FROM CalendarTasks WHERE Id = @Id AND (@OnlyIfIdle=0 OR ClaimedRunId IS NULL)",
+                new SqliteParameter("@Id", taskId), new SqliteParameter("@OnlyIfIdle", onlyIfIdle ? 1 : 0));
+            if (onlyIfIdle && changed != 1) throw new InvalidOperationException("The calendar entry is running or no longer exists. Stop its run and refresh before deleting.");
             RaiseChanged();
             AutomatonDebug.Log($"CalendarService.DeleteTaskAsync: Exit - taskId={taskId}");
         });
@@ -206,29 +211,34 @@ public partial class CalendarService
             var db = Database;
             var now = DateTime.UtcNow;
 
-            var task = GetTaskAsync(taskId).Result;
-            if (task == null) return;
-
-            if (task.TaskType == CalendarTaskType.Recurring && occurrenceDate.HasValue)
+            db.ExecuteInTransaction((_, _) =>
             {
-                // Mark individual occurrence
-                db.Execute(@"
-                    INSERT OR REPLACE INTO CalendarTaskOccurrences (TaskId, OccurrenceDate, Status, CompletedAt)
-                    VALUES (@TaskId, @OccurrenceDate, @Status, @CompletedAt)",
-                    new SqliteParameter("@TaskId", taskId),
-                    new SqliteParameter("@OccurrenceDate", occurrenceDate.Value.ToString("yyyy-MM-dd")),
-                    new SqliteParameter("@Status", CalendarTaskStatus.Completed.ToString()),
-                    new SqliteParameter("@CompletedAt", now.ToString("O")));
-            }
-            else
-            {
-                // Mark one-off task as completed
-                db.Execute("UPDATE CalendarTasks SET Status = @Status, CompletedAt = @CompletedAt, UpdatedAt = @UpdatedAt WHERE Id = @Id",
-                    new SqliteParameter("@Id", taskId),
-                    new SqliteParameter("@Status", CalendarTaskStatus.Completed.ToString()),
-                    new SqliteParameter("@CompletedAt", now.ToString("O")),
-                    new SqliteParameter("@UpdatedAt", now.ToString("O")));
-            }
+                var row = db.Query("SELECT * FROM CalendarTasks WHERE Id=@Id", new SqliteParameter("@Id", taskId)).FirstOrDefault();
+                if (row == null) return;
+                var task = RowToTask(row);
+                if (task.TaskType == CalendarTaskType.Recurring && occurrenceDate.HasValue)
+                {
+                    // Mark individual occurrence
+                    db.Execute(@"
+                        INSERT OR REPLACE INTO CalendarTaskOccurrences (TaskId, OccurrenceDate, Status, CompletedAt)
+                        VALUES (@TaskId, @OccurrenceDate, @Status, @CompletedAt)",
+                        new SqliteParameter("@TaskId", taskId),
+                        new SqliteParameter("@OccurrenceDate", occurrenceDate.Value.ToString("yyyy-MM-dd")),
+                        new SqliteParameter("@Status", CalendarTaskStatus.Completed.ToString()),
+                        new SqliteParameter("@CompletedAt", now.ToString("O")));
+                    ReconcileCompletedOccurrences(taskId, out var occurrenceAdvanced);
+                }
+                else
+                {
+                    // Mark one-off task as completed
+                    db.Execute("UPDATE CalendarTasks SET Status = @Status, CompletedAt = @CompletedAt, UpdatedAt = @UpdatedAt WHERE Id = @Id",
+                        new SqliteParameter("@Id", taskId),
+                        new SqliteParameter("@Status", CalendarTaskStatus.Completed.ToString()),
+                        new SqliteParameter("@CompletedAt", now.ToString("O")),
+                        new SqliteParameter("@UpdatedAt", now.ToString("O")));
+                }
+            });
+            RaiseChanged();
         });
     }
 

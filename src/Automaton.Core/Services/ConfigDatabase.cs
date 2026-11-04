@@ -14,7 +14,9 @@ public sealed class ConfigDatabase : IDisposable
     private static readonly object _lock = new();
     private static ConfigDatabase? _instance;
     private static string _databaseFileName = "config.db";
+    private static bool _durableCommitsRequired;
     private readonly string _connectionString;
+    private readonly string _synchronousMode;
     private bool _disposed;
 
     /// <summary>
@@ -77,10 +79,29 @@ public sealed class ConfigDatabase : IDisposable
     /// </summary>
     public string DatabasePath { get; }
 
-    private ConfigDatabase() : this(Path.Combine(AutomatonPaths.HomeDirectory, _databaseFileName)) { }
-
-    public ConfigDatabase(string databasePath)
+    /// <summary>
+    /// Requests FULL synchronization for this process's singleton. Call before
+    /// first access to Instance. Other hosts retain NORMAL unless they opt in.
+    /// An initialized database cannot silently change its connection policy.
+    /// </summary>
+    public static void RequireDurableCommits()
     {
+        lock (_lock)
+        {
+            if (_instance != null && _instance._synchronousMode != "FULL")
+                throw new InvalidOperationException("Durable commits must be selected before the configuration database is initialized.");
+            _durableCommitsRequired = true;
+        }
+    }
+
+    private ConfigDatabase() : this(Path.Combine(AutomatonPaths.HomeDirectory, _databaseFileName), _durableCommitsRequired) { }
+
+    public ConfigDatabase(string databasePath) : this(databasePath, false) { }
+
+    /// <summary>Creates an independent database with an explicit write-durability policy.</summary>
+    public ConfigDatabase(string databasePath, bool durableCommits)
+    {
+        _synchronousMode = durableCommits ? "FULL" : "NORMAL";
         AutomatonDebug.Log("ConfigDatabase: Constructor entry");
         // Ensure directory exists
         DatabasePath = Path.GetFullPath(databasePath);
@@ -98,7 +119,7 @@ public sealed class ConfigDatabase : IDisposable
 
         // Enable WAL mode for better concurrency.
         using var walCommand = connection.CreateCommand();
-        walCommand.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
+        walCommand.CommandText = $"PRAGMA journal_mode=WAL; PRAGMA synchronous={_synchronousMode};";
         walCommand.ExecuteNonQuery();
 
         // Create tables
@@ -120,7 +141,7 @@ public sealed class ConfigDatabase : IDisposable
         connection.Open();
 
         using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=30000;";
+        command.CommandText = $"PRAGMA foreign_keys=ON; PRAGMA synchronous={_synchronousMode}; PRAGMA busy_timeout=30000;";
         command.ExecuteNonQuery();
 
         return connection;
@@ -201,7 +222,7 @@ public sealed class ConfigDatabase : IDisposable
     /// The scope must be synchronous. A transaction holds SQLite's write lock, so awaiting
     /// inside one would let another flow queue behind it.
     /// </summary>
-    internal void ExecuteInTransaction(Action<SqliteConnection, SqliteTransaction> action)
+    public void ExecuteInTransaction(Action<SqliteConnection, SqliteTransaction> action)
     {
         // Already inside one: join it. Committing a nested scope would end the outer one
         // early and leave the rest of its work outside any transaction.

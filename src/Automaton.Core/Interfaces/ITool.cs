@@ -137,6 +137,10 @@ public class ToolAttachment
 /// </summary>
 public class ToolContext
 {
+    /// <summary>Copies the context's scope/callback references with an independent operation token.</summary>
+    public ToolContext WithCancellation(CancellationToken token)
+    { var copy = (ToolContext)MemberwiseClone(); copy.CancellationToken = token; return copy; }
+
     [JsonPropertyName("sessionId")]
     public string SessionId { get; set; } = string.Empty;
 
@@ -216,6 +220,10 @@ public class ToolContext
     [JsonIgnore]
     public Func<PermissionRequest, Task>? AskPermissionCallback { get; set; }
 
+    /// <summary>Optional host prompt with a nested operation's cancellation lifetime.</summary>
+    [JsonIgnore]
+    public Func<PermissionRequest, CancellationToken, Task>? AskPermissionWithCancellationCallback { get; set; }
+
     /// <summary>
     /// The ids of the tools this conversation is actually being offered, set by the turn
     /// processor from the schemas it sends. A chat's tool list is fixed when the chat is
@@ -227,6 +235,10 @@ public class ToolContext
 
     [JsonIgnore]
     public Func<QuestionRequest, Task<QuestionResponse>>? AskQuestionCallback { get; set; }
+
+    /// <summary>Optional host question with a nested operation's cancellation lifetime.</summary>
+    [JsonIgnore]
+    public Func<QuestionRequest, CancellationToken, Task<QuestionResponse>>? AskQuestionWithCancellationCallback { get; set; }
 
     [JsonIgnore]
     public Action<UIMessage>? UIMessageCallback { get; set; }

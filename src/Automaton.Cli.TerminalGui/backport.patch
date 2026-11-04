@@ -1,0 +1,403 @@
+--- a/ConsoleDrivers/NetDriver.cs
++++ b/ConsoleDrivers/NetDriver.cs
+@@ -6,14 +6,31 @@
+ //
+ using System;
+ using System.Collections.Generic;
++using System.Collections.Concurrent;
+ using System.Diagnostics;
+ using System.Linq;
+ using System.Runtime.InteropServices;
++using System.Runtime.ExceptionServices;
+ using System.Threading;
+ using System.Threading.Tasks;
+ using NStack;
+ 
+ namespace Terminal.Gui {
++	/// <summary>CLI-scoped literal terminal paste, dispatched in input order.</summary>
++	public enum TerminalPasteKind { Started, Completed, Rejected }
++	public readonly struct TerminalPasteEvent {
++		public TerminalPasteKind Kind { get; }
++		public string Text { get; }
++		public TerminalPasteEvent (TerminalPasteKind kind, string text = null) { Kind = kind; Text = text; }
++	}
++	public interface ITerminalPasteDecoder {
++		void Process (ConsoleKeyInfo key, Action<ConsoleKeyInfo> forward, Action<TerminalPasteEvent> paste);
++		void FlushPending (Action<ConsoleKeyInfo> forward);
++	}
++	public interface ITerminalPasteDriver {
++		ITerminalPasteDecoder PasteDecoder { get; set; }
++		event Action<TerminalPasteEvent> Paste;
++	}
+ 	internal class NetWinVTConsole {
+ 		IntPtr InputHandle, OutputHandle, ErrorHandle;
+ 		uint originalInputConsoleMode, originalOutputConsoleMode, originalErrorConsoleMode;
+@@ -109,7 +126,11 @@
+ 		ManualResetEventSlim inputReady = new ManualResetEventSlim (false);
+ 		ManualResetEventSlim waitForStart = new ManualResetEventSlim (false);
+ 		ManualResetEventSlim winChange = new ManualResetEventSlim (false);
+-		Queue<InputResult?> inputResultQueue = new Queue<InputResult?> ();
++		ConcurrentQueue<InputResult?> inputResultQueue = new ConcurrentQueue<InputResult?> ();
++		ExceptionDispatchInfo inputFailure;
++		readonly Queue<ConsoleKeyInfo> forwardedKeys = new Queue<ConsoleKeyInfo> ();
++		readonly Action<ConsoleKeyInfo> forwardKey;
++		readonly Action<TerminalPasteEvent> pasteEvent;
+ 		ConsoleDriver consoleDriver;
+ 		volatile ConsoleKeyInfo [] cki = null;
+ 		static volatile bool isEscSeq;
+@@ -127,25 +148,39 @@
+ 				throw new ArgumentNullException ("Console driver instance must be provided.");
+ 			}
+ 			this.consoleDriver = consoleDriver;
+-			Task.Run (ProcessInputResultQueue, TokenSource.Token);
+-			Task.Run (CheckWinChange, TokenSource.Token);
++			forwardKey = forwardedKeys.Enqueue;
++			pasteEvent = EmitPaste;
++			Task.Run (() => RunInputWorker (ProcessInputResultQueue), TokenSource.Token);
++			Task.Run (() => RunInputWorker (CheckWinChange), TokenSource.Token);
++		}
++
++		void RunInputWorker (Action worker)
++		{
++			try { worker (); }
++			catch (OperationCanceledException) when (TokenSource.IsCancellationRequested) { }
++			catch (Exception error) {
++				Interlocked.CompareExchange (ref inputFailure, ExceptionDispatchInfo.Capture (error), null);
++				inputReady.Set ();
++			}
+ 		}
+ 
+ 		public InputResult? ReadConsoleInput ()
+ 		{
+ 			while (!TokenSource.IsCancellationRequested) {
++				Volatile.Read (ref inputFailure)?.Throw ();
+ 				waitForStart.Set ();
+ 				winChange.Set ();
+ 
+ 				if (inputResultQueue.Count == 0) {
+-					inputReady.Wait ();
++					inputReady.Wait (TokenSource.Token);
+ 					inputReady.Reset ();
+ 				}
+ #if PROCESS_REQUEST
+ 				neededProcessRequest = false;
+ #endif
+-				if (inputResultQueue.Count > 0) {
+-					return inputResultQueue.Dequeue ();
++				Volatile.Read (ref inputFailure)?.Throw ();
++				if (inputResultQueue.TryDequeue (out var input)) {
++					return input;
+ 				}
+ 			}
+ 
+@@ -155,7 +190,7 @@
+ 		void ProcessInputResultQueue ()
+ 		{
+ 			while (!TokenSource.IsCancellationRequested) {
+-				waitForStart.Wait ();
++				waitForStart.Wait (TokenSource.Token);
+ 				waitForStart.Reset ();
+ 
+ 				if (inputResultQueue.Count == 0) {
+@@ -176,13 +211,11 @@
+ 				ConsoleKeyInfo consoleKeyInfo = default;
+ 
+ 				try {
+-					if (Console.KeyAvailable) {
+-						consoleKeyInfo = Console.ReadKey (true);
+-					} else {
++					if (!TryReadDecodedKey (out consoleKeyInfo)) {
++						if (inputResultQueue.Count != 0) return;
++						if (HasConsoleKeys) continue;
+ 						Task.Delay (100, TokenSource.Token).Wait (TokenSource.Token);
+-						if (Console.KeyAvailable) {
+-							consoleKeyInfo = Console.ReadKey (true);
+-						}
++						continue;
+ 					}
+ 				} catch (OperationCanceledException) {
+ 
+@@ -198,7 +231,7 @@
+ 					isEscSeq = true;
+ 					newConsoleKeyInfo = consoleKeyInfo;
+ 					cki = EscSeqUtils.ResizeArray (consoleKeyInfo, cki);
+-					if (!Console.KeyAvailable) {
++					if (!HasConsoleKeys) {
+ 						DecodeEscSeq (ref newConsoleKeyInfo, ref key, cki, ref mod);
+ 						cki = null;
+ 						isEscSeq = false;
+@@ -207,7 +240,7 @@
+ 				} else if (consoleKeyInfo.KeyChar == (char)Key.Esc && isEscSeq) {
+ 					DecodeEscSeq (ref newConsoleKeyInfo, ref key, cki, ref mod);
+ 					cki = null;
+-					if (!Console.KeyAvailable) {
++					if (!HasConsoleKeys) {
+ 						isEscSeq = false;
+ 					}
+ 					break;
+@@ -222,10 +255,39 @@
+ 			}
+ 		}
+ 
++		bool HasConsoleKeys => forwardedKeys.Count != 0 || Console.KeyAvailable;
++		bool TryReadDecodedKey (out ConsoleKeyInfo key)
++		{
++			if (forwardedKeys.Count != 0) { key = forwardedKeys.Dequeue (); return true; }
++			var decoder = (consoleDriver as ITerminalPasteDriver)?.PasteDecoder;
++			if (!Console.KeyAvailable) {
++				decoder?.FlushPending (forwardKey);
++			} else {
++				var raw = Console.ReadKey (true);
++				if (decoder == null) forwardedKeys.Enqueue (raw);
++				else decoder.Process (raw, forwardKey, pasteEvent);
++			}
++			if (forwardedKeys.Count != 0) { key = forwardedKeys.Dequeue (); return true; }
++			key = default; return false;
++		}
++		void EmitPaste (TerminalPasteEvent value)
++		{
++			// Finish any preceding legacy escape sequence before paste ownership
++			// is captured on the UI thread. Paste bytes never enter that parser.
++			if (value.Kind == TerminalPasteKind.Started) {
++				if (cki != null) {
++					ConsoleKeyInfo info = default; ConsoleKey key = 0; ConsoleModifiers modifiers = 0;
++					DecodeEscSeq (ref info, ref key, cki, ref modifiers);
++				}
++				cki = null; isEscSeq = false;
++			}
++			inputResultQueue.Enqueue (new InputResult { EventType = EventType.Paste, Paste = value });
++		}
++
+ 		void CheckWinChange ()
+ 		{
+ 			while (!TokenSource.IsCancellationRequested) {
+-				winChange.Wait ();
++				winChange.Wait (TokenSource.Token);
+ 				winChange.Reset ();
+ 				WaitWinChange ();
+ 				inputReady.Set ();
+@@ -499,7 +561,8 @@
+ 			Mouse = 2,
+ 			WindowSize = 3,
+ 			WindowPosition = 4,
+-			RequestResponse = 5
++			RequestResponse = 5,
++			Paste = 6
+ 		}
+ 
+ 		[Flags]
+@@ -561,10 +624,21 @@
+ 			public WindowSizeEvent WindowSizeEvent;
+ 			public WindowPositionEvent WindowPositionEvent;
+ 			public RequestResponseEvent RequestResponseEvent;
++			public TerminalPasteEvent Paste;
+ 		}
+ 	}
+ 
+-	internal class NetDriver : ConsoleDriver {
++	internal class NetDriver : ConsoleDriver, ITerminalPasteDriver {
++		ITerminalPasteDecoder pasteDecoder;
++		public ITerminalPasteDecoder PasteDecoder {
++			get => Volatile.Read (ref pasteDecoder);
++			set {
++				Volatile.Write (ref pasteDecoder, value);
++				Console.Out.Write (value == null ? "\x1b[?2004l" : "\x1b[?2004h");
++				Console.Out.Flush ();
++			}
++		}
++		public event Action<TerminalPasteEvent> Paste;
+ 		const int COLOR_BLACK = 30;
+ 		const int COLOR_RED = 31;
+ 		const int COLOR_GREEN = 32;
+@@ -706,7 +780,10 @@
+ 
+ 		public override void End ()
+ 		{
++			Console.Out.Write ("\x1b[?2004l");
++			Console.Out.Flush ();
+ 			mainLoop.Dispose ();
++			Volatile.Write (ref pasteDecoder, null);
+ 
+ 			if (IsWinPlatform) {
+ 				NetWinConsole.Cleanup ();
+@@ -1222,6 +1299,9 @@
+ 		void ProcessInput (NetEvents.InputResult inputEvent)
+ 		{
+ 			switch (inputEvent.EventType) {
++			case NetEvents.EventType.Paste:
++				Paste?.Invoke (inputEvent.Paste);
++				break;
+ 			case NetEvents.EventType.Key:
+ 				ConsoleKeyInfo consoleKeyInfo = inputEvent.ConsoleKeyInfo;
+ 				if (consoleKeyInfo.Key == ConsoleKey.Packet) {
+@@ -1465,10 +1545,13 @@
+ 	internal class NetMainLoop : IMainLoopDriver, IDisposable {
+ 		ManualResetEventSlim keyReady = new ManualResetEventSlim (false);
+ 		ManualResetEventSlim waitForProbe = new ManualResetEventSlim (false);
+-		Queue<NetEvents.InputResult?> inputResult = new Queue<NetEvents.InputResult?> ();
++		ConcurrentQueue<NetEvents.InputResult> inputResult = new ConcurrentQueue<NetEvents.InputResult> ();
++		ExceptionDispatchInfo inputFailure;
+ 		MainLoop mainLoop;
+ 		CancellationTokenSource tokenSource = new CancellationTokenSource ();
+ 		internal NetEvents netEvents;
++		readonly Func<NetEvents.InputResult?> readInput;
++		internal Task InputTask;
+ 
+ 		/// <summary>
+ 		/// Invoked when a Key is pressed.
+@@ -1490,27 +1573,36 @@
+ 			netEvents = new NetEvents (consoleDriver);
+ 		}
+ 
++		// Allows deterministic input-loop regression tests without a real console.
++		internal NetMainLoop (Func<NetEvents.InputResult?> readInput)
++		{
++			this.readInput = readInput ?? throw new ArgumentNullException (nameof (readInput));
++		}
++
+ 		void NetInputHandler ()
+ 		{
+-			while (!tokenSource.IsCancellationRequested) {
+-				waitForProbe.Wait ();
+-				waitForProbe.Reset ();
+-				if (inputResult.Count == 0) {
+-					inputResult.Enqueue (netEvents.ReadConsoleInput ());
+-				}
+-				while (inputResult.Count > 0 && inputResult.Peek () == null) {
+-					inputResult.Dequeue ();
+-				}
+-				if (inputResult.Count > 0) {
+-					keyReady.Set ();
+-				}
++			try {
++				while (!tokenSource.IsCancellationRequested) {
++					waitForProbe.Wait (tokenSource.Token);
++					waitForProbe.Reset ();
++					if (inputResult.IsEmpty) {
++						var input = readInput != null ? readInput () : netEvents.ReadConsoleInput ();
++						if (input.HasValue) inputResult.Enqueue (input.Value);
++					}
++					if (!inputResult.IsEmpty) keyReady.Set ();
++				}
++			}
++			catch (OperationCanceledException) when (tokenSource.IsCancellationRequested) { }
++			catch (Exception error) {
++				Volatile.Write (ref inputFailure, ExceptionDispatchInfo.Capture (error));
++				keyReady.Set ();
+ 			}
+ 		}
+ 
+ 		void IMainLoopDriver.Setup (MainLoop mainLoop)
+ 		{
+ 			this.mainLoop = mainLoop;
+-			Task.Run (NetInputHandler, tokenSource.Token);
++			InputTask = Task.Run (NetInputHandler, tokenSource.Token);
+ 		}
+ 
+ 		void IMainLoopDriver.Wakeup ()
+@@ -1522,7 +1614,7 @@
+ 		{
+ 			waitForProbe.Set ();
+ 
+-			if (CheckTimers (wait, out var waitTimeout)) {
++			if (!inputResult.IsEmpty || Volatile.Read (ref inputFailure) != null || CheckTimers (wait, out var waitTimeout)) {
+ 				return true;
+ 			}
+ 
+@@ -1537,7 +1629,7 @@
+ 			}
+ 
+ 			if (!tokenSource.IsCancellationRequested) {
+-				return inputResult.Count > 0 || CheckTimers (wait, out _);
++				return !inputResult.IsEmpty || Volatile.Read (ref inputFailure) != null || CheckTimers (wait, out _);
+ 			}
+ 
+ 			tokenSource.Token.ThrowIfCancellationRequested ();
+@@ -1569,15 +1661,16 @@
+ 
+ 		void IMainLoopDriver.MainIteration ()
+ 		{
+-			while (inputResult.Count > 0) {
+-				ProcessInput?.Invoke (inputResult.Dequeue ().Value);
++			Volatile.Read (ref inputFailure)?.Throw ();
++			while (inputResult.TryDequeue (out var input)) {
++				ProcessInput?.Invoke (input);
+ 			}
+ 		}
+ 
+ 		public void Dispose ()
+ 		{
+ 			tokenSource.Cancel ();
+-			netEvents.TokenSource.Cancel ();
++			netEvents?.TokenSource.Cancel ();
+ 		}
+ 	}
+-}
+\ No newline at end of file
++}
+--- a/Core/Clipboard/Clipboard.cs
++++ b/Core/Clipboard/Clipboard.cs
+@@ -26,12 +26,30 @@
+ 	/// </remarks>
+ 	public static class Clipboard {
+ 		static ustring contents;
++		[ThreadStatic] static bool hasLiteralText;
++		[ThreadStatic] static ustring literalText;
++
++		/// <summary>Supply literal terminal text to a synchronous widget paste without touching the OS clipboard or its fallback cache.</summary>
++		public static IDisposable UseInMemoryText (string text) => new LiteralTextScope (text);
++		sealed class LiteralTextScope : IDisposable {
++			readonly bool previousActive = hasLiteralText;
++			readonly ustring previousText = literalText;
++			readonly int thread = Environment.CurrentManagedThreadId;
++			bool disposed;
++			internal LiteralTextScope (string text) { literalText = text ?? string.Empty; hasLiteralText = true; }
++			public void Dispose () {
++				if (disposed) return;
++				if (thread != Environment.CurrentManagedThreadId) throw new InvalidOperationException ("Literal clipboard scope must end on its owning thread.");
++				hasLiteralText = previousActive; literalText = previousText; disposed = true;
++			}
++		}
+ 
+ 		/// <summary>
+ 		/// Gets (copies from) or sets (pastes to) the contents of the OS clipboard.
+ 		/// </summary>
+ 		public static ustring Contents {
+ 			get {
++				if (hasLiteralText) return literalText;
+ 				try {
+ 					if (IsSupported) {
+ 						return contents = ustring.Make (Application.Driver.Clipboard.GetClipboardData ());
+@@ -43,6 +61,7 @@
+ 				}
+ 			}
+ 			set {
++				if (hasLiteralText) return;
+ 				try {
+ 					if (IsSupported) {
+ 						if (value == null) {
+@@ -64,7 +83,7 @@
+ 		/// </summary>
+ 		/// <remarks>
+ 		/// </remarks>
+-		public static bool IsSupported { get => Application.Driver.Clipboard.IsSupported; }
++		public static bool IsSupported { get => hasLiteralText || Application.Driver.Clipboard.IsSupported; }
+ 
+ 		/// <summary>
+ 		/// Copies the contents of the OS clipboard to <paramref name="result"/> if possible.
+@@ -73,6 +92,7 @@
+ 		/// <returns><see langword="true"/> the OS clipboard was retrieved, <see langword="false"/> otherwise.</returns>
+ 		public static bool TryGetClipboardData (out string result)
+ 		{
++			if (hasLiteralText) { result = literalText?.ToString () ?? string.Empty; return true; }
+ 			if (IsSupported && Application.Driver.Clipboard.TryGetClipboardData (out result)) {
+ 				if (contents != result) {
+ 					contents = result;
+@@ -90,6 +110,7 @@
+ 		/// <returns><see langword="true"/> the OS clipboard was set, <see langword="false"/> otherwise.</returns>
+ 		public static bool TrySetClipboardData (string text)
+ 		{
++			if (hasLiteralText) return false;
+ 			if (IsSupported && Application.Driver.Clipboard.TrySetClipboardData (text)) {
+ 				contents = text;
+ 				return true;

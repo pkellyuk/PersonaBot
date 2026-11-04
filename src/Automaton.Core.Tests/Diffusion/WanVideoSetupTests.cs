@@ -270,7 +270,7 @@ public sealed class WanVideoSetupTests
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
 
             using var stream = new FileStream(full, FileMode.Create, FileAccess.Write);
-            stream.SetLength(size);
+            SparseTestFile.SetLength(stream, size);
         }
 
         public void Dispose()

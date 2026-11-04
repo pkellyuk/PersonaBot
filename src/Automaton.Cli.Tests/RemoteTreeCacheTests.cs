@@ -1,4 +1,4 @@
-﻿using Automaton.Cli.Shell;
+using Automaton.Cli.Shell;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Xunit;
@@ -12,6 +12,58 @@ namespace Automaton.Cli.Tests;
 /// </summary>
 public sealed class RemoteTreeCacheTests
 {
+    [Fact]
+    public void A_scoped_browser_polls_only_its_selected_peer_even_after_topology_changes()
+    {
+        var topology = new DeviceTopologyService(); var requests = new List<string>();
+        using var cache = new RemoteTreeCache(null, topology, (id, _) => requests.Add(id), selectedPeerId: "selected");
+        topology.UpdateTopology("relay", [new() { DeviceId = "selected" }, new() { DeviceId = "other" }]);
+        cache.PollConnectedDevices();
+        Assert.Equal(new[] { "selected" }, requests); Assert.False(cache.RequestDeviceTree("other"));
+        topology.UpdateTopology("relay", [new() { DeviceId = "third" }, new() { DeviceId = "selected" }]);
+        cache.PollConnectedDevices(); Assert.Equal(new[] { "selected", "selected" }, requests);
+    }
+    [Fact]
+    public void Targeted_refresh_keeps_revision_and_only_contacts_selected_online_peer()
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new() { DeviceId = "first" }, new() { DeviceId = "second" }, new() { DeviceId = "offline", Status = "offline" }]);
+        var requests = new List<(string Id, long Revision)>();
+        using var cache = new RemoteTreeCache(null, topology, (id, revision) => requests.Add((id, revision)));
+        cache.ApplyTreeResponseForTest(new() { SourceDeviceId = "second", Revision = 17, Snapshot = SnapshotWith(new RemoteTreeThreadItem { Id = "chat" }) });
+        Assert.True(cache.RequestDeviceTree("second"));
+        Assert.Equal(("second", 17L), Assert.Single(requests));
+        Assert.False(cache.RequestDeviceTree("offline")); Assert.False(cache.RequestDeviceTree("missing"));
+        topology.Clear(); Assert.False(cache.RequestDeviceTree("second"));
+        Assert.Single(requests);
+    }
+
+    [Fact]
+    public void Poll_skips_offline_and_disposal_prevents_further_requests()
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new() { DeviceId = "online" }, new() { DeviceId = "connected", Status = "CONNECTED" }, new() { DeviceId = "offline", Status = "offline" }]);
+        var requests = new List<string>();
+        using var cache = new RemoteTreeCache(null, topology, (id, _) => requests.Add(id));
+        cache.PollConnectedDevices(); Assert.Equal(new[] { "connected", "online" }, requests.Order().ToArray());
+        cache.Dispose(); cache.PollConnectedDevices(); Assert.False(cache.RequestDeviceTree("online")); Assert.Equal(2, requests.Count);
+        using var detached = new RemoteTreeCache(null, null, (_, _) => throw new Exception("Unexpected send"));
+        Assert.False(detached.RequestDeviceTree("online"));
+    }
+
+    [Fact]
+    public void Summary_distinguishes_missing_from_empty_and_reports_cached_counts()
+    {
+        using var cache = new RemoteTreeCache(null, null);
+        Assert.Null(cache.GetSummary("peer"));
+        cache.ApplyTreeResponseForTest(new() { SourceDeviceId = "peer", SessionId = "new-session", IsEmpty = true, Snapshot = new() });
+        Assert.Null(cache.GetSummary("peer")); // Revision/session bookkeeping is not a received tree.
+        cache.ApplyTreeResponseForTest(new() { SourceDeviceId = "peer", Revision = 3, Snapshot = new() {
+            Projects = [new() { Id = "project", Name = "Example" }], Threads = [new() { Id = "chat", ProjectId = "project" }] } });
+        Assert.Equal(new RemoteTreeSummary(1, 1, 3), cache.GetSummary("peer"));
+        cache.ApplySnapshotForTest("empty", new()); Assert.Equal(new RemoteTreeSummary(0, 0, 1), cache.GetSummary("empty"));
+    }
+
     private static RemoteTreeSnapshot SnapshotWith(params RemoteTreeThreadItem[] threads) => new()
     {
         Projects = [],

@@ -14,14 +14,16 @@ internal static class RemoteConversationRequestFactory
         string displayName,
         string fallbackWorkingDirectory,
         string userMessage,
-        string? systemPrompt = null)
+        string? systemPrompt = null,
+        List<ChatAttachment>? attachments = null,
+        int? promptProtocolVersion = null)
     {
         if (string.IsNullOrWhiteSpace(stateId))
         {
             throw new ArgumentException("Remote conversation state id is required.", nameof(stateId));
         }
 
-        if (string.IsNullOrWhiteSpace(userMessage))
+        if (string.IsNullOrWhiteSpace(userMessage) && attachments?.Count is not > 0)
         {
             throw new ArgumentException("Remote conversation message is required.", nameof(userMessage));
         }
@@ -34,6 +36,9 @@ internal static class RemoteConversationRequestFactory
             FallbackWorkingDirectory = fallbackWorkingDirectory,
             UserMessage = userMessage,
             SystemPrompt = systemPrompt,
+            Attachments = attachments,
+            AttachmentProtocolVersion = attachments?.Count > 0 ? 1 : null,
+            PromptProtocolVersion = promptProtocolVersion == 1 ? 1 : null,
         };
     }
 }

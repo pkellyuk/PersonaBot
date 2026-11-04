@@ -185,7 +185,6 @@ class Terminal:
         self.until(lambda: text in self.text(), text)
 
     def capture(self, name):
-        (results / (name + '.vt')).write_bytes(bytes(self.raw))
         (results / (name + '.vt')).write_bytes(self.raw)
         (results / (name + '.txt')).write_text(self.text(), encoding='utf-8')
         (results / (name + '.json')).write_text(json.dumps({

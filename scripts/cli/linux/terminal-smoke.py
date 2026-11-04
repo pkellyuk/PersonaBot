@@ -350,7 +350,6 @@ class Terminal:
                  for y in range(self.screen.lines)]
         (results / (name + '.json')).write_text(json.dumps({'columns': self.screen.columns, 'rows': self.screen.lines,
             'cursor': {'x': self.screen.cursor.x, 'y': self.screen.cursor.y, 'hidden': self.screen.cursor.hidden}, 'cells': cells}, ensure_ascii=False), encoding='utf-8')
-        (results / (name + '.vt')).write_bytes(bytes(self.raw))
 
     def focus_menu(self):
         self.focus_button('Menu')

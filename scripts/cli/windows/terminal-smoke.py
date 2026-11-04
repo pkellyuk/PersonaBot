@@ -58,6 +58,8 @@ for filename, digest in [
     assert hashlib.sha256(wheel.read_bytes()).hexdigest() == digest, 'Test wheel checksum mismatch'
     sys.path.insert(0, str(wheel))
 import pyte
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'fixtures'))
+from vt_screen import CellDisplay
 
 results = pathlib.Path(args.results).resolve()
 results.mkdir(parents=True, exist_ok=False)
@@ -137,7 +139,7 @@ class Terminal:
         self.raw = bytearray()
         terminal = self
 
-        class Screen(pyte.Screen):
+        class Screen(CellDisplay, pyte.Screen):
             def write_process_input(self, data):
                 terminal.send(data)
 
@@ -183,6 +185,7 @@ class Terminal:
         self.until(lambda: text in self.text(), text)
 
     def capture(self, name):
+        (results / (name + '.vt')).write_bytes(bytes(self.raw))
         (results / (name + '.vt')).write_bytes(self.raw)
         (results / (name + '.txt')).write_text(self.text(), encoding='utf-8')
         (results / (name + '.json')).write_text(json.dumps({

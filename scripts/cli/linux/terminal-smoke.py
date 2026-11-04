@@ -78,6 +78,8 @@ for filename, digest in [
     assert hashlib.sha256(wheel.read_bytes()).hexdigest() == digest, 'Test wheel checksum mismatch'
     sys.path.insert(0, str(wheel))
 import pyte
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'fixtures'))
+from vt_screen import CellDisplay
 from peer_relay_fixture import PeerRelay
 
 results = pathlib.Path(args.results).resolve()
@@ -138,7 +140,7 @@ class Terminal:
         fd = self.fd
         owner = self
 
-        class Screen(pyte.Screen):
+        class Screen(CellDisplay, pyte.Screen):
             def write_process_input(self, data):
                 owner.send(data)
 
@@ -338,6 +340,8 @@ class Terminal:
         self.settle(.1)
 
     def capture(self, name):
+        # Retain the wire evidence even if a decoder/snapshot assertion fails.
+        (results / (name + '.vt')).write_bytes(bytes(self.raw))
         if args.decoder_url:
             self.screen.snapshot()
         (results / (name + '.txt')).write_text(self.text(), encoding='utf-8')

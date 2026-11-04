@@ -109,6 +109,8 @@ jobs:
           $wheels = Join-Path $env:RUNNER_TEMP 'cli-pty-wheels'
           python3 -m pip download --disable-pip-version-check --require-hashes --only-binary=:all: --dest $wheels -r scripts/cli/linux/terminal-requirements.txt
           if ($LASTEXITCODE) { throw 'Pinned terminal test dependencies could not be downloaded.' }
+          python3 -B scripts/cli/linux/test-vt-screen.py --wheels $wheels
+          if ($LASTEXITCODE) { throw 'Terminal decoder regression checks failed.' }
           openssl version
           if ($LASTEXITCODE) { throw 'The native peer fixture requires OpenSSL on PATH.' }
           $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-linux-x64.zip"
@@ -140,6 +142,8 @@ jobs:
           $wheels = Join-Path $env:RUNNER_TEMP 'cli-conpty-wheels'
           python -m pip download --disable-pip-version-check --require-hashes --only-binary=:all: --dest $wheels -r scripts/cli/linux/terminal-requirements.txt
           if ($LASTEXITCODE) { throw 'Pinned terminal test dependencies could not be downloaded.' }
+          python -B scripts/cli/linux/test-vt-screen.py --wheels $wheels
+          if ($LASTEXITCODE) { throw 'Terminal decoder regression checks failed.' }
           $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-win-x64.zip"
           $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
           python -B scripts/cli/windows/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-windows-terminal --pointer-actions --pages --widgets --workspace-actions --model-selection --goal-actions --calendar-actions --search-actions --goal-review --calendar-controls --theme-palette src/Automaton.UI/Styles/ColorPalette.axaml

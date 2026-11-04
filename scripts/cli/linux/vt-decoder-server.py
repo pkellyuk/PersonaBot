@@ -29,13 +29,15 @@ for name, digest in [
     assert hashlib.sha256(wheel.read_bytes()).hexdigest() == digest
     sys.path.insert(0, str(wheel))
 import pyte
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'fixtures'))
+from vt_screen import CellDisplay
 
 token = secrets.token_hex(32)
 pathlib.Path(args.token_file).write_text(token, encoding='ascii')
 screens = {}
 gate = threading.Lock()
 
-class Screen(pyte.Screen):
+class Screen(CellDisplay, pyte.Screen):
     def __init__(self, columns, rows):
         self.replies = []
         super().__init__(columns, rows)

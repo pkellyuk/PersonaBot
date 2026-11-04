@@ -2,6 +2,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from menu_navigation import navigate_menu
 
 
 def exercise_models(open_terminal, server, check, profile, original_model='conpty-model'):
@@ -21,13 +22,13 @@ def exercise_models(open_terminal, server, check, profile, original_model='conpt
     try:
         terminal = open_terminal()
         terminal.wait_for('Model: fixture')
-        terminal.navigate(14, 'Select model (Enter picks, Esc closes)')
+        navigate_menu(terminal, 'Choose chat model', 'Select model (Enter picks, Esc closes)')
         terminal.send(b'\x1b')
         terminal.until(lambda: 'Select model (Enter picks' not in terminal.text(), 'Model picker cancels')
         check('native model picker Cancel preserves the chat model and makes no request',
               saved().get('selectedProviderKey') != 'zfixture' and len(server.requests) == count)
 
-        terminal.navigate(14, 'Select model (Enter picks, Esc closes)')
+        navigate_menu(terminal, 'Choose chat model', 'Select model (Enter picks, Esc closes)')
         terminal.wait_for('zfixture — alternate-model')
         terminal.send(b'\x1b[H'); terminal.settle(.2)
         for _ in range(20):
@@ -62,11 +63,11 @@ def exercise_models(open_terminal, server, check, profile, original_model='conpt
         check('native restart restores the saved conversation provider and model',
               saved().get('selectedProviderKey') == 'zfixture' and saved().get('selectedModelId') == 'alternate-model'
               and len(server.requests) == count + 1)
-        terminal.navigate(4, '[ Actions ]')
+        navigate_menu(terminal, 'Models', '[ Actions ]')
         terminal.focus_button('Actions'); terminal.send(b'\r'); terminal.wait_for('Models — Actions')
         terminal.send(b'\r')  # Use selected model, first row/provider: fixture.
         terminal.until(lambda: saved().get('selectedProviderKey') == 'fixture', 'Models page switches the saved chat')
-        terminal.navigate(0, 'Model: fixture')
+        navigate_menu(terminal, 'Chat', 'Model: fixture')
         terminal.ready_composer(); terminal.send('Native Models page probe'); terminal.send(b'\r')
         terminal.until(lambda: len(server.requests) == count + 2, 'Models page request arrives')
         terminal.wait_for('Model request ' + str(count + 2) + ' complete.')

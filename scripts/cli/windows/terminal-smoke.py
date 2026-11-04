@@ -225,14 +225,8 @@ class Terminal:
         raise AssertionError(label + ' button not reachable using Tab')
 
     def navigate(self, index, expected):
-        self.focus_button('Menu')
-        self.send(b'\r')
-        self.wait_for('Automaton — Menu')
-        self.send(b'\x1b[B' * index)
-        self.settle(.2)
-        self.send(b'\r')
-        self.wait_for(expected)
-        self.until(lambda: 'Automaton — Menu' not in self.text(), 'Navigation menu closes')
+        from menu_navigation import navigate_menu_index
+        navigate_menu_index(self, index, expected)
 
     def ready_composer(self):
         self.focus_button('Send')

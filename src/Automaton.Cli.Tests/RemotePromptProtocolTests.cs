@@ -14,20 +14,22 @@ namespace Automaton.Cli.Tests;
 [Collection("SearchHistoryUi")]
 public sealed class RemotePromptProtocolTests
 {
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Real_owner_and_client_close_a_nested_prompt_and_continue_the_same_turn(bool question)
     {
-        var closed = false; var shown = 0; var nestedCancelled = false;
+        var displayed = Signal(); var closed = Signal(); var shown = 0; var nestedCancelled = false;
         var runner = new Runner(async (interactions, token) =>
         {
-            using var nested = CancellationTokenSource.CreateLinkedTokenSource(token); nested.CancelAfter(150);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            {
-                if (question) await interactions.Question(new() { Question = "expire" }, nested.Token);
-                else await interactions.Permission(new() { Permission = "expire" }, nested.Token);
-            });
+            using var nested = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task pending = question ? interactions.Question(new() { Question = "expire" }, nested.Token)
+                : interactions.Permission(new() { Permission = "expire" }, nested.Token);
+            await displayed.Task.WaitAsync(token);
+            nested.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await pending);
             nestedCancelled = true; Assert.False(token.IsCancellationRequested);
             await interactions.Permission(new() { Permission = "continue" }, token);
         });
@@ -35,11 +37,18 @@ public sealed class RemotePromptProtocolTests
         using var bridge = harness.Bridge(async (text, token) =>
         {
             shown++;
-            if (text.Contains("expire", StringComparison.Ordinal)) try { await Task.Delay(Timeout.Infinite, token); } finally { closed = true; }
+            if (text.Contains("expire", StringComparison.Ordinal))
+            {
+                displayed.TrySetResult();
+                try { await Task.Delay(Timeout.Infinite, token); } finally { closed.TrySetResult(); }
+            }
             return true;
-        }, async (_, token) => { shown++; try { await Task.Delay(Timeout.Infinite, token); return new(); } finally { closed = true; } });
+        }, async (_, token) => { shown++; displayed.TrySetResult(); try { await Task.Delay(Timeout.Infinite, token); return new(); } finally { closed.TrySetResult(); } });
         var status = await harness.Run(bridge, version: 1);
-        Assert.Equal("status", status.Kind); Assert.True(nestedCancelled); Assert.True(closed); Assert.Equal(2, shown);
+        // WaitAsync cancellation may win before the callback's finally resumes.
+        // Observe real callback closure separately, rather than assuming scheduler order.
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal("status", status.Kind); Assert.True(nestedCancelled); Assert.Equal(2, shown);
         Assert.Equal(2, harness.Closed.Count); Assert.Single(harness.Replies); Assert.Equal(1, runner.ModernCalls); Assert.Equal(0, runner.LegacyCalls);
         Assert.All(harness.Closed, envelope => { Assert.Equal(harness.RequestId, envelope.ReplyTo); Assert.Equal("client", envelope.TargetDeviceId); });
     }
@@ -119,12 +128,14 @@ public sealed class RemotePromptProtocolTests
     [Fact]
     public async Task Actual_AI_service_carries_nested_cancellation_and_preserves_global_permission_override()
     {
-        var registry = new ToolRegistry(); var probe = new Probe(); await registry.RegisterAsync(probe);
+        var displayed = Signal(); var closed = Signal();
+        var registry = new ToolRegistry(); var probe = new Probe(displayed.Task); await registry.RegisterAsync(probe);
         var provider = new Provider("probe", "{}"); var service = Service(provider, registry, permissionOverride: "all");
         var harness = await Harness.Create(service); var cancelled = false;
         using var bridge = harness.Bridge((_, _) => throw new Exception("Global all must not ask for permission"), async (_, token) =>
-        { try { await Task.Delay(Timeout.Infinite, token); return new(); } finally { cancelled = true; } });
+        { displayed.TrySetResult(); try { await Task.Delay(Timeout.Infinite, token); return new(); } finally { cancelled = true; closed.TrySetResult(); } });
         var result = await harness.Run(bridge, 1);
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal("status", result.Kind); Assert.True(probe.Continued); Assert.True(cancelled); Assert.Equal(2, provider.Calls); Assert.Single(harness.Closed);
     }
 
@@ -136,10 +147,11 @@ public sealed class RemotePromptProtocolTests
         // phase time to reach the question, keeping the turn watchdog separate
         // so a root timeout cannot masquerade as script-deadline completion.
         var provider = new Provider("csharp_script", JsonSerializer.Serialize(new { script = "File.WriteAllText(\"remote-script.pid\", Environment.ProcessId.ToString()); await Context.AskQuestionCallback!(new QuestionRequest { Question = \"Expire remote script\" }); return 1;", timeoutMs = 10000 }));
-        var harness = await Harness.Create(Service(provider, registry)); var cancelled = false; var shown = false;
+        var harness = await Harness.Create(Service(provider, registry)); var cancelled = false; var shown = false; var closed = Signal();
         using var bridge = harness.Bridge((_, _) => Task.FromResult(true), async (_, token) =>
-        { shown = true; try { await Task.Delay(Timeout.Infinite, token); return new(); } finally { cancelled = true; } });
+        { shown = true; try { await Task.Delay(Timeout.Infinite, token); return new(); } finally { cancelled = true; closed.TrySetResult(); } });
         var result = await harness.Run(bridge, 1, watchdog: TimeSpan.FromSeconds(30));
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal("status", result.Kind); Assert.True(shown); Assert.True(cancelled); Assert.Equal(2, provider.Calls);
         var closures = harness.Closed.Select(envelope => JsonSerializer.Deserialize<RemotePromptClosedBody>(
             ConnectionMessageSerializer.DeserializeBody<SessionEventBody>(envelope)!.Chunk!)!).ToArray();
@@ -155,11 +167,13 @@ public sealed class RemotePromptProtocolTests
     {
         var registry = new ToolRegistry(); await registry.RegisterAsync(new RootBoundProbe());
         var provider = new Provider("root-probe", "{}"); var harness = await Harness.Create(Service(provider, registry, permissionOverride: "all"));
-        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); var cancelled = false;
+        var shown = Signal(); var closed = Signal(); var cancelled = false;
         using var bridge = harness.Bridge((_, _) => throw new Exception("Unexpected permission"), async (_, token) =>
-        { shown.TrySetResult(); try { await Task.Delay(Timeout.Infinite, token); return new(); } finally { cancelled = true; } });
+        { shown.TrySetResult(); try { await Task.Delay(Timeout.Infinite, token); return new(); } finally { cancelled = true; closed.TrySetResult(); } });
         var running = harness.Run(bridge, 1); await shown.Task.WaitAsync(TimeSpan.FromSeconds(3)); harness.Cancel();
-        Assert.Equal("error", (await running.WaitAsync(TimeSpan.FromSeconds(3))).Kind); Assert.True(cancelled); Assert.Equal(1, provider.Calls);
+        var result = await running.WaitAsync(TimeSpan.FromSeconds(3));
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal("error", result.Kind); Assert.True(cancelled); Assert.Equal(1, provider.Calls);
     }
 
     private static RemoteConversationService Service(Provider provider, IToolRegistry registry, string permissionOverride = "ask")
@@ -180,15 +194,18 @@ public sealed class RemotePromptProtocolTests
                 : new AIResponse { Text = "Turn completed after the prompt ended.", FinishReason = "stop" });
         }
     }
-    private sealed class Probe : ITool
+    private sealed class Probe(Task displayed) : ITool
     {
         public string Id => "probe"; public string Description => "Nested cancellation fixture"; public JsonSchema Parameters { get; } = new() { Type = "object" }; internal bool Continued;
         public async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {
             Assert.NotNull(context.AskPermissionWithCancellationCallback); Assert.NotNull(context.AskQuestionWithCancellationCallback);
             await context.AskPermissionWithCancellationCallback(new() { Permission = "probe" }, context.CancellationToken);
-            using var nested = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken); nested.CancelAfter(100);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => context.AskQuestionWithCancellationCallback(new() { Question = "expire probe" }, nested.Token));
+            using var nested = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
+            var pending = context.AskQuestionWithCancellationCallback(new() { Question = "expire probe" }, nested.Token);
+            await displayed.WaitAsync(context.CancellationToken);
+            nested.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await pending);
             Assert.False(context.CancellationToken.IsCancellationRequested); Continued = true; return new() { Output = "Nested prompt ended" };
         }
     }

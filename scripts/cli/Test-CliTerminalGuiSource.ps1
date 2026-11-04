@@ -17,7 +17,7 @@ function Resolve-SourceFile([string]$relative) {
     if ([IO.Path]::IsPathRooted($relative) -or $relative.Contains('\')) { throw 'Invalid terminal source path.' }
     $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
     if (-not $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Terminal source path escapes its root.' }
-    if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Terminal source links are not accepted.' }
+    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Terminal source links are not accepted.' }
     return $path
 }
 $expectedPatched = @('ConsoleDrivers/NetDriver.cs','Core/Clipboard/Clipboard.cs')
@@ -34,13 +34,13 @@ foreach ($entry in $metadata.upstreamFiles) {
     $expected = if ($patched.ContainsKey($entry.path)) { $patched[$entry.path] } else { $entry.sha256 }
     if ((Get-FileHash -LiteralPath (Resolve-SourceFile $entry.path)).Hash -ne $expected) { throw "Terminal source hash mismatch: $($entry.path)" }
 }
-foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -Filter '*.cs' -File) {
+foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -Filter '*.cs' -File -Force) {
     $relative = [IO.Path]::GetRelativePath($root, $file.FullName).Replace('\','/')
     if ($relative -match '^(obj|bin)/') { continue }
     if (-not $paths.Contains($relative)) { throw "Untracked terminal source file: $relative" }
 }
 if ((Get-FileHash -LiteralPath (Resolve-SourceFile 'backport.patch')).Hash -ne $metadata.patchSha256) { throw 'Terminal backport patch hash changed.' }
-foreach ($name in @('Automaton.Cli.TerminalGui.csproj','packages.lock.json','source-provenance.json','BACKPORT.md','backport.patch','.gitattributes')) {
+foreach ($name in @('Automaton.Cli.TerminalGui.csproj','packages.lock.json','source-provenance.json','backport.patch','.gitattributes')) {
     $null = Resolve-SourceFile $name
     $null = $paths.Add($name)
 }

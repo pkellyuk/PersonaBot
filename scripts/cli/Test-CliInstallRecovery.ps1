@@ -46,6 +46,8 @@ try {
     $pendingReceipt = Join-Path $root ('.receipt-' + [guid]::NewGuid().ToString('N') + '.json')
     $candidate = Read-Receipt $root; $candidate.active = $key1
     $candidate | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $pendingReceipt
+    # Unix treats the dot-prefixed name as hidden. Exercise that attribute on Windows too.
+    if ($IsWindows) { [IO.File]::SetAttributes($pendingReceipt, [IO.FileAttributes]::Hidden) }
     $null = Invoke-Installer @('-Action','Repair','-InstallDirectory',$root)
     Require (-not (Test-Path -LiteralPath $pendingReceipt) -and (Read-Receipt $root).active -eq $key2) 'Pending receipt repair activated an uncommitted pointer or retained validated residue.'
     $checks.Add('interrupted receipt commit preserves committed activation')
@@ -53,7 +55,7 @@ try {
     $before = Snapshot $root
     $null = Invoke-Installer @('-Action','Repair','-InstallDirectory',$root) $true
     Require ((Snapshot $root) -eq $before) 'Partial receipt was deleted or changed.'
-    Remove-Item -LiteralPath $pendingReceipt
+    Remove-Item -LiteralPath $pendingReceipt -Force
     $checks.Add('partial receipt preserved')
     # An interrupted first install has a managed receipt but no active pointer.
     $fresh = Join-Path $sandbox 'interrupted first install'; [IO.Directory]::CreateDirectory($fresh) | Out-Null

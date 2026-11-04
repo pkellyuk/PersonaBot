@@ -179,7 +179,8 @@ exec pwsh -NoLogo -NoProfile -File "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 $receiptTemp = Join-Path $root ('.receipt-' + [guid]::NewGuid().ToString('N') + '.json')
 $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $receiptTemp -Encoding utf8
 [IO.File]::Move($receiptTemp,$marker,$true)
-foreach ($candidate in $recoveredReceiptFiles) { Remove-Item -LiteralPath $candidate.path }
+# Dot-prefixed receipts are hidden on Unix; remove only these prevalidated files.
+foreach ($candidate in $recoveredReceiptFiles) { Remove-Item -LiteralPath $candidate.path -Force }
 Write-Output ("Installed/activated: " + $receipt.active + ". Launch with pwsh -File `"$launcher`".")
 }
 finally {

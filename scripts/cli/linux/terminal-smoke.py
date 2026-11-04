@@ -843,7 +843,9 @@ try:
         check('native A to B switching restores B saved reply and model', 'Native peer transcript ready.' not in terminal.text())
         terminal.filter_tree('')
         terminal.wait_for('Settings')
-        check('native clearing tree search restores the unfiltered destinations', terminal.tree_filter() == '' and 'Inbox' in terminal.text())
+        check('native clearing tree search restores scoped peer destinations', terminal.tree_filter() == ''
+              and 'Selected peer' in terminal.text() and 'Settings' in terminal.text()
+              and 'Peer-only chats' in terminal.text() and 'Inbox' not in terminal.text())
         terminal.capture('peer-browser-restored')
         terminal.close()
         check('native bare peer browser quits normally', terminal.status == 0)

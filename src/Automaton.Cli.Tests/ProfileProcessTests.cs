@@ -276,7 +276,10 @@ public sealed partial class ProfileProcessTests
     {
         var script = "File.WriteAllText(\"budget-script.pid\", Environment.ProcessId.ToString()); var tool = await GetService<IToolRegistry>()!.GetToolAsync(\"write\"); for(int i=0;i<2;i++) await tool!.ExecuteAsync(JsonSerializer.Serialize(new { filePath = Path.Combine(WorkingDirectory, i + \".txt\"), content = \"written\" }), Context); return 1;";
         await using var provider = new FakeProvider((_, _, _) => Task.FromResult(ToolReply("csharp_script", new { script, noTimeout = true }))); Seed(provider.Url);
-        var result = await Run("run", "Exercise nested host tools", "--allow-tool", "csharp_script", "--allow-tool", "write", "--max-tool-calls", "2", "--cwd", Workspace, "--format", "json");
+        // Separate cold worker/compiler startup from the tool-budget assertions.
+        // The CLI still has its own finite deadline, shorter than this process watchdog.
+        using var child = Start(Profile, "run", "Exercise nested host tools", "--allow-tool", "csharp_script", "--allow-tool", "write", "--max-tool-calls", "2", "--timeout", "30", "--cwd", Workspace, "--format", "json");
+        var result = await child.Complete(TimeSpan.FromSeconds(45));
         Assert.Equal(6, result.Exit); Assert.True(File.Exists(Path.Combine(Workspace, "0.txt"))); Assert.False(File.Exists(Path.Combine(Workspace, "1.txt"))); Assert.Equal(1, provider.Count);
         Assert.Equal(2, Json(result.Output).GetProperty("usage").GetProperty("toolCalls").GetInt32());
         var pid = int.Parse(await File.ReadAllTextAsync(Path.Combine(Workspace, "budget-script.pid"))); try { using var process = Process.GetProcessById(pid); Assert.True(process.HasExited); } catch (ArgumentException) { }
@@ -690,10 +693,13 @@ public sealed partial class ProfileProcessTests
     public async Task Mcp_batch_timeout_cancels_the_tool_without_replay_and_releases_the_profile_after_cleanup()
     {
         await using var provider = new FakeProvider((_, _, _) => Task.FromResult(ToolReply("mcp_fixture_echo", new { text = "Once" }))); Seed(provider.Url);
-        var definition = Path.Combine(Workspace, "mcp.json"); var mcpServer = McpFixtures.Stdio(Workspace, "hang"); mcpServer.ToolTimeoutSeconds = 10;
+        var definition = Path.Combine(Workspace, "mcp.json"); var mcpServer = McpFixtures.Stdio(Workspace, "hang"); mcpServer.ToolTimeoutSeconds = 30;
         await File.WriteAllTextAsync(definition, JsonSerializer.Serialize(mcpServer));
         Assert.Equal(0, (await Run("mcp", "set", "--file", definition)).Exit);
-        var run = await Run("run", "Run once", "--cwd", Workspace, "--mcp", "fixture", "--allow-tool", "mcp_fixture_echo", "--timeout", "2", "--format", "json");
+        // Leave room for a cold stdio process to initialize before testing the
+        // batch deadline. It must expire before the tool's own 30-second limit.
+        using var child = Start(Profile, "run", "Run once", "--cwd", Workspace, "--mcp", "fixture", "--allow-tool", "mcp_fixture_echo", "--timeout", "10", "--format", "json");
+        var run = await child.Complete(TimeSpan.FromSeconds(25));
         Assert.Equal(124, run.Exit); McpFixtures.AssertExited(Workspace);
         Assert.Single(McpFixtures.Records(Workspace), item => item.GetProperty("method").GetString() == "tools/call");
         Assert.Equal(1, provider.Count);
@@ -1245,9 +1251,9 @@ public sealed partial class ProfileProcessTests
         }
         internal void Kill() { if (!_process.HasExited) _process.Kill(entireProcessTree: true); }
         internal void KillRootOnly() { if (!_process.HasExited) _process.Kill(); }
-        internal async Task<ProcessResult> Complete()
+        internal async Task<ProcessResult> Complete(TimeSpan? watchdog = null)
         {
-            try { await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(12)); }
+            try { await _process.WaitForExitAsync().WaitAsync(watchdog ?? TimeSpan.FromSeconds(12)); }
             finally { if (!_process.HasExited) Kill(); }
             return new(_process.ExitCode, await _output, await _error);
         }

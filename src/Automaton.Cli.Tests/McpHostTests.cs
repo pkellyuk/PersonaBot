@@ -68,11 +68,18 @@ public sealed class McpHostTests
         var registry = new ToolRegistry();
         await using (var host = new CliMcpHost(registry))
         {
-            await host.ConnectAsync(McpFixtures.Stdio(_folder, "hang"), default);
+            var definition = McpFixtures.Stdio(_folder, "hang"); definition.ToolTimeoutSeconds = 30;
+            await host.ConnectAsync(definition, default);
             var tool = (await registry.GetToolAsync("mcp_fixture_echo"))!;
-            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tool.ExecuteAsync("{}", new() { CancellationToken = stop.Token, AskPermissionCallback = _ => Task.CompletedTask }).WaitAsync(TimeSpan.FromSeconds(6)));
+            using var stop = new CancellationTokenSource();
+            var calling = tool.ExecuteAsync("{}", new() { CancellationToken = stop.Token, AskPermissionCallback = _ => Task.CompletedTask });
+            using var dispatched = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            while (!McpFixtures.Records(_folder).Any(item => item.GetProperty("method").GetString() == "tools/call"))
+                await Task.Delay(10, dispatched.Token);
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => calling.WaitAsync(TimeSpan.FromSeconds(6)));
         }
+        Assert.Single(McpFixtures.Records(_folder), item => item.GetProperty("method").GetString() == "tools/call");
         McpFixtures.AssertExited(_folder);
     }
 

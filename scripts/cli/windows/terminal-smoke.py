@@ -288,10 +288,15 @@ memory_relay = None
 started = time.monotonic()
 sandbox = tempfile.TemporaryDirectory(prefix="automaton-cli-conpty-")
 try:
-    root = pathlib.Path(sandbox.name)
+    # Windows runner TEMP may pass through a junction or a short-path alias.
+    # Compare physical candidates with a physical root, keeping traversal checks.
+    root = pathlib.Path(sandbox.name).resolve()
+    summary['temporaryRoot'] = sandbox.name
+    summary['fixtureRoot'] = str(root)
     payload = root / 'package'
     with zipfile.ZipFile(archive) as package:
-        assert all((payload / name).resolve().is_relative_to(payload) for name in package.namelist())
+        for name in package.namelist():
+            assert (payload / name).resolve().is_relative_to(payload), 'Archive path escapes fixture: ' + repr(name)
         package.extractall(payload)
     manifest = json.loads((payload / 'cli-package.json').read_text(encoding='utf-8-sig'))
     summary['packageVersion'] = manifest['version']

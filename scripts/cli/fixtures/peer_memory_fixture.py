@@ -66,11 +66,17 @@ def exercise_peer_memory(terminal, server, relay, check):
     def search_page():
         terminal.focus_button('Menu'); terminal.send(b'\r'); terminal.wait_for('Automaton — Menu')
         # The peer-only menu omits local chat/project entries; use its visible label.
+        labels = ['Chat', 'Workers', 'Inbox', 'Calendar', 'Models', 'Projects',
+                  'Devices', 'Settings / themes', 'All chats', 'Search chats']
         for _ in range(30):
-            terminal.settle(.1)
+            terminal.until(lambda: any(selected(label) for label in labels),
+                           'Peer navigation has a decoded selection')
             if selected('Search chats'):
                 break
+            previous = next(label for label in labels if selected(label))
             terminal.send(b'\x1b[B')
+            terminal.until(lambda: not selected(previous),
+                           'Peer navigation acknowledges the arrow key')
         terminal.until(lambda: selected('Search chats'), 'Peer search navigation is visibly selected')
         terminal.send(b'\r'); terminal.wait_for('[ Actions ]')
         terminal.until(lambda: 'Automaton — Menu' not in terminal.text(), 'Peer search navigation closes')

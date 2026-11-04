@@ -10,6 +10,9 @@ namespace Automaton.Cli.Tests;
 public sealed partial class ProfileProcessTests
 {
     private async Task<ProcessResult> RunDevices(params string[] args)
+        => await RunDevicesWithWatchdog(TimeSpan.FromSeconds(12), args);
+
+    private async Task<ProcessResult> RunDevicesWithWatchdog(TimeSpan watchdog, params string[] args)
     {
         using var child = Start(Profile, null, args, new Dictionary<string, string>
         {
@@ -17,7 +20,7 @@ public sealed partial class ProfileProcessTests
             [ConnectionConfigService.MasterHostOverrideVariable] = "",
             [ConnectionConfigService.MasterPortOverrideVariable] = ""
         });
-        return await child.Complete();
+        return await child.Complete(watchdog);
     }
 
     private void SeedDevices(DeviceRelayFixture relay, string? key = null, string? pin = null)
@@ -87,7 +90,10 @@ public sealed partial class ProfileProcessTests
         await using var relay = await DeviceRelayFixture.Start();
         SeedDevices(relay, key: kind == "wrong-key" ? "wrong-key" : null, pin: kind == "wrong-pin" ? new string('0', 64) : null);
         var id = kind == "missing-peer" ? "missing-peer" : "fixture-peer";
-        var result = await RunDevices("devices", "connect", id, "--check", "--timeout", kind == "timeout" ? "1" : "5", "--format", "json");
+        // Refusal tests must reach the TLS/authentication decision even on a cold,
+        // loaded CI host. Keep the deliberately stalled request's deadline short.
+        var result = await RunDevicesWithWatchdog(TimeSpan.FromSeconds(45),
+            "devices", "connect", id, "--check", "--timeout", kind == "timeout" ? "1" : "30", "--format", "json");
         Assert.True(result.Exit == expected, result.Output + result.Error); Assert.Empty(result.Error);
         Assert.DoesNotContain(DeviceRelayFixture.Key, result.Output); Assert.DoesNotContain(relay.Endpoint.Host, result.Output);
         Assert.Equal(0, (await RunDevices("devices", "status", "--format", "json")).Exit);

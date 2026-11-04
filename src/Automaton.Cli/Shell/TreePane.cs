@@ -28,13 +28,15 @@ internal sealed partial class TreePane : FrameView
     private List<ProjectsTreeItem> _visibleNodes = [];
     private ProjectsTreeItem? _current;
     private bool _hasBuilt;
+    private string? _selectedPeerId;
 
     /// <summary>Raised when the user activates (Enter / double-click) an openable node.</summary>
     public event Action<ProjectsTreeSelection>? NodeActivated;
 
-    public TreePane()
+    public TreePane(string? selectedPeerId = null)
     {
-        Title = "Projects & Remote";
+        _selectedPeerId = selectedPeerId;
+        Title = selectedPeerId == null ? "Projects & Remote" : "Peer-only chats";
         CanFocus = false;
         ColorScheme = Colors.Base;
 
@@ -78,8 +80,10 @@ internal sealed partial class TreePane : FrameView
             => input.HasFocus ? GetFocusColor() : base.GetNormalColor();
     }
 
-    public void AttachData(RemoteSessionService? remoteSessions, DeviceTopologyService? topology, RemoteTreeCache? remoteCache = null)
+    public void AttachData(RemoteSessionService? remoteSessions, DeviceTopologyService? topology, RemoteTreeCache? remoteCache = null, string? selectedPeerId = null)
     {
+        _selectedPeerId = selectedPeerId ?? _selectedPeerId;
+        Title = _selectedPeerId == null ? "Projects & Remote" : "Peer-only chats";
         _remoteSessions = remoteSessions;
         _topology = topology;
         _remoteCache = remoteCache;
@@ -116,7 +120,7 @@ internal sealed partial class TreePane : FrameView
             }
         }
 
-        var newNodes = ShellTreeModel.Build(_remoteSessions, _topology, inboxUnreadCount, _remoteCache);
+        var newNodes = ShellTreeModel.Build(_remoteSessions, _topology, inboxUnreadCount, _remoteCache, selectedPeerId: _selectedPeerId);
 
         // Desktop-style no-op guard (MainWindowViewModel.MenuBuilder.cs): when the
         // rebuild would produce exactly the same tree, leave the TreeView alone —

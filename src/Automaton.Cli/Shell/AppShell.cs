@@ -90,8 +90,11 @@ internal sealed partial class AppShell : IDisposable
     /// <summary>Raised after the user resizes the tree pane (so the app can persist it).</summary>
     public event Action<int>? TreePaneWidthChanged;
 
-    public AppShell()
+    private string? _selectedPeerId;
+
+    public AppShell(string? selectedPeerId = null)
     {
+        _selectedPeerId = selectedPeerId;
         _remoteRefresh = new(action => RunOnUiThread(action), poll =>
         {
             if (_disposed) return;
@@ -448,7 +451,7 @@ internal sealed partial class AppShell : IDisposable
             CanFocus = false
         };
 
-        _treePane = new TreePane
+        _treePane = new TreePane(_selectedPeerId)
         {
             X = 0,
             Y = 0,
@@ -934,8 +937,9 @@ internal sealed partial class AppShell : IDisposable
         // Own the remote tree cache here: it feeds the peer's chat threads into the
         // tree and must live as long as the shell. Event handlers fire on socket
         // threads, so the Changed handler marshals the refresh onto the main loop.
+        _selectedPeerId = selectedPeerId ?? _selectedPeerId;
         _remoteTreeCache?.Dispose();
-        _remoteTreeCache = new RemoteTreeCache(remoteSessionService, deviceTopologyService, selectedPeerId: selectedPeerId);
+        _remoteTreeCache = new RemoteTreeCache(remoteSessionService, deviceTopologyService, selectedPeerId: _selectedPeerId);
         Devices.RemoteTrees = _remoteTreeCache;
         Devices.RemoteRenameHandler = remoteSessionService != null && deviceTopologyService != null
             ? new Services.CliPeerChatRename(new Services.CliPeerTreeTransport(remoteSessionService, deviceTopologyService)).RenameAsync : null;
@@ -947,7 +951,7 @@ internal sealed partial class AppShell : IDisposable
         {
             try
             {
-                _treePane.AttachData(remoteSessionService, deviceTopologyService, _remoteTreeCache);
+                _treePane.AttachData(remoteSessionService, deviceTopologyService, _remoteTreeCache, _selectedPeerId);
                 _remoteTreeCache?.PollConnectedDevices();
                 AutomatonDebug.Log("[TREE] AttachTreeServices: tree data attached and refreshed");
             }

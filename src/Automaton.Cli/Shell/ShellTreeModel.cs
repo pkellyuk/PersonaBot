@@ -160,12 +160,21 @@ internal static class ShellTreeModel
         DeviceTopologyService? topology,
         int? inboxUnreadCount = null,
         RemoteTreeCache? remoteCache = null,
-        Func<List<Dictionary<string, object?>>>? loadProjects = null)
+        Func<List<Dictionary<string, object?>>>? loadProjects = null,
+        string? selectedPeerId = null)
     {
         var roots = new List<ProjectsTreeItem>();
 
         try
         {
+            if (selectedPeerId != null)
+            {
+                roots.Add(new ProjectsTreeItem("info:peer-only", "Local chats: automaton chat", ProjectsTreeNodeType.Info));
+                BuildDevicesRoot(roots, remoteSessions, topology, remoteCache, selectedPeerId);
+                roots.Add(new ProjectsTreeItem("page:settings", "Settings", ProjectsTreeNodeType.TopLevel,
+                    canOpen: true, topLevelAction: "settings"));
+                return roots;
+            }
             BuildTopLevelRoot(roots, inboxUnreadCount);
             try { BuildProjectsRoot(roots, loadProjects); }
             catch (Exception ex)
@@ -486,14 +495,15 @@ internal static class ShellTreeModel
         List<ProjectsTreeItem> roots,
         RemoteSessionService? remoteSessions,
         DeviceTopologyService? topology,
-        RemoteTreeCache? remoteCache = null)
+        RemoteTreeCache? remoteCache = null,
+        string? selectedPeerId = null)
     {
         var devicesRoot = new ProjectsTreeItem(
             key: "group:devices",
             displayName: "Devices",
             nodeType: ProjectsTreeNodeType.Group,
             expandByDefault: true);
-        devicesRoot.Children.Add(new ProjectsTreeItem(
+        if (selectedPeerId == null) devicesRoot.Children.Add(new ProjectsTreeItem(
             key: "page:devices",
             displayName: "Overview / Connect",
             nodeType: ProjectsTreeNodeType.TopLevel,
@@ -542,6 +552,7 @@ internal static class ShellTreeModel
         var localDeviceId = remoteSessions?.LocalDeviceId;
         foreach (var device in devices.Values
             .Where(device => !string.Equals(device.DeviceId, localDeviceId, StringComparison.OrdinalIgnoreCase))
+            .Where(device => selectedPeerId == null || string.Equals(device.DeviceId, selectedPeerId, StringComparison.Ordinal))
             .OrderBy(device => ResolveDeviceDisplayName(device.DeviceName, device.DeviceId, device.Platform),
                 StringComparer.OrdinalIgnoreCase))
         {

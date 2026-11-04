@@ -24,11 +24,12 @@ internal sealed partial class AppShell
             ("Projects", "projects"), ("Devices", "devices"), ("Settings / themes", "settings"),
             ("All chats", "chats"), ("Search chats", "search"), ("Local goals", "goals"), ("Local MCP servers", "mcp"), ("Tools and diagnostics", "capabilities"), ("Review changes", "review") })
         {
+            if (_selectedPeerId != null && page is "chats" or "projects") continue;
             actions.Add((label, () => { if (page == "goals") Goals.SetProject(null); if (page == "chats") Chats.SetProject(null); NavigateCore(page); }));
         }
         actions.Add(("Choose chat model", () => { NavigateCore("chat"); Chat.HandleShellCommand(ShellCommand.ShowModelPicker); }));
         actions.Add(("Cycle reasoning level", () => { NavigateCore("chat"); Chat.HandleShellCommand(ShellCommand.CycleReasoningEffort); }));
-        if (LocalToolsReadOnly != null && ChangeLocalToolsReadOnly != null)
+        if (_selectedPeerId == null && LocalToolsReadOnly != null && ChangeLocalToolsReadOnly != null)
         {
             var readOnly = LocalToolsReadOnly();
             actions.Add((readOnly ? "Local chat tools: read-only (use standard)" : "Local chat tools: standard (use read-only)", () => ChangeLocalToolsReadOnly(!readOnly)));

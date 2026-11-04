@@ -273,7 +273,7 @@ public partial class Application : IAsyncDisposable
         await _connectionCoordinator.ApplyCurrentConfigAsync(_shutdown.Token);
 
         var runtimeUiService = _serviceProvider.GetRequiredService<TerminalGuiRuntimeUiService>();
-        using var shell = new AppShell();
+        using var shell = new AppShell(_peerStartup?.DeviceId);
         shell.ConfigurePageRefreshHost(_hostedWork);
         var chatConsole = shell.Chat;
         if (_peerStartup != null) chatConsole.SetPeerSelectionRequired(true);

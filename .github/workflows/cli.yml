@@ -29,7 +29,9 @@ jobs:
           - { os: windows-2025, rid: win-x64 }
           - { os: ubuntu-24.04, rid: linux-x64 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The broad Linux PTY phase alone took 44 minutes in the acceptance VM.
+    # Keep room for tests, repeat publishing and the remaining native phases.
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh

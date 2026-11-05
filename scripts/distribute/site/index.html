@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Automaton</title>
+<meta name="description" content="Automaton: install the command-line client on Windows or Linux with one line.">
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #16181d; --muted: #5b616e;
+    --line: #dde1e7; --code-bg: #0f1218; --code-text: #e6e9ef; --accent: #2f6fdf;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d0f13; --panel: #151820; --text: #e8eaef; --muted: #9aa1ae;
+      --line: #262b36; --code-bg: #07090c; --code-text: #e6e9ef; --accent: #6b9cff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 16px 40px; }
+  h1 { font-size: 2.1rem; margin: 0 0 6px; letter-spacing: -0.02em; }
+  .lead { color: var(--muted); margin: 0 0 36px; }
+  section {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 20px 20px 18px; margin-bottom: 18px;
+  }
+  h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  .cmd { display: flex; gap: 8px; align-items: stretch; }
+  pre {
+    flex: 1; margin: 0; padding: 12px 14px; overflow-x: auto; border-radius: 7px;
+    background: var(--code-bg); color: var(--code-text);
+    font: 14px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  button {
+    flex: none; border: 1px solid var(--line); border-radius: 7px; padding: 0 14px;
+    background: var(--panel); color: var(--text); font: inherit; font-size: 14px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  .note { color: var(--muted); font-size: 14px; margin: 10px 0 0; }
+  code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.92em; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 32px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Automaton</h1>
+  <p class="lead">A self-hosted AI workspace. The command-line client installs with one line and needs nothing else: .NET is bundled.</p>
+
+  <section>
+    <h2>Linux (x64)</h2>
+    <div class="cmd"><pre id="linux">curl -fsSL https://automaton.design/install.sh | sh</pre><button data-copy="linux">Copy</button></div>
+    <p class="note">Installs to <code>~/.local/share/automaton-cli</code> and links <code>~/.local/bin/automaton</code>. Needs glibc; Alpine is not supported yet.</p>
+  </section>
+
+  <section>
+    <h2>Windows (x64)</h2>
+    <div class="cmd"><pre id="windows">irm https://automaton.design/install.ps1 | iex</pre><button data-copy="windows">Copy</button></div>
+    <p class="note">Run in PowerShell. Installs to <code>%LOCALAPPDATA%\Programs\Automaton CLI</code> and adds it to your user PATH. No admin rights needed.</p>
+  </section>
+
+  <section>
+    <h2>Update or pin a version</h2>
+    <p class="note" style="margin-top:0">Run the same line again to update. To install a particular version, set <code>AUTOMATON_VERSION</code> first. The current release is listed in <a href="/cli/latest.json">latest.json</a>.</p>
+  </section>
+
+  <footer>Automaton is proprietary software, distributed as binaries only. Third-party licences ship inside each download.</footer>
+</main>
+<script>
+  for (const button of document.querySelectorAll('button[data-copy]')) {
+    button.addEventListener('click', async () => {
+      const text = document.getElementById(button.dataset.copy).textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = 'Copied';
+      } catch {
+        button.textContent = 'Select it';
+      }
+      setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+    });
+  }
+</script>
+</body>
+</html>

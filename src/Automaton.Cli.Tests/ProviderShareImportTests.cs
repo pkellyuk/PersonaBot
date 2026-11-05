@@ -25,9 +25,17 @@ public sealed class ProviderShareImportTests
         var sent = new List<ConnectionEnvelope>();
         sessions.OutboundMessageCreated += (_, json) => sent.Add(ConnectionMessageSerializer.DeserializeEnvelope(json)!);
         using var import = new CliProviderShareImport(sessions, store, live);
+        var changed = new List<string>();
+        import.ProvidersChanged += key =>
+        {
+            // Listeners rebuild the picker from the live settings, so it must already be there.
+            Assert.True(live.Providers.ContainsKey(key));
+            changed.Add(key);
+        };
 
         sessions.HandleInboundEnvelope(Share("shared-key", "shared-model"));
 
+        Assert.Equal(new[] { "shared-key" }, changed);
         Assert.Equal("shared-model", store.LoadConfig().Providers["shared-key"].DefaultModel);
         Assert.Equal(new[] { "existing", "shared-key" }, live.Providers.Keys);
         Assert.Equal("shared-model", live.Providers["shared-key"].DefaultModel);
@@ -52,9 +60,12 @@ public sealed class ProviderShareImportTests
         using var import = new CliProviderShareImport(sessions, store, live);
         var notices = new List<string>();
         import.AttachNotifier(notices.Add);
+        var changed = 0;
+        import.ProvidersChanged += _ => changed++;
 
         sessions.HandleInboundEnvelope(Share("shared-key", "theirs"));
 
+        Assert.Equal(0, changed);
         Assert.Equal("mine", store.LoadConfig().Providers["shared-key"].DefaultModel);
         Assert.Equal("mine", live.Providers["shared-key"].DefaultModel);
         Assert.Contains("was not added", Assert.Single(notices));

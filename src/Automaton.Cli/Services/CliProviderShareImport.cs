@@ -69,6 +69,32 @@ internal sealed class CliProviderShareImport : IDisposable
         AutomatonDebug.Log($"[CLI_PROVIDER_SHARE] AttachNotifier: exit, delivered {waiting.Length} waiting notice(s)");
     }
 
+    /// <summary>
+    /// Raised after an imported provider is in the live settings. The chat model picker and
+    /// the Models page hold their own copies of the provider list; the host rebuilds them here.
+    /// </summary>
+    internal event Action<string>? ProvidersChanged;
+
+    private void RaiseProvidersChanged(string providerKey)
+    {
+        var handler = ProvidersChanged;
+        if (handler == null)
+        {
+            AutomatonDebug.Log($"[CLI_PROVIDER_SHARE] RaiseProvidersChanged: no listener yet for provider={providerKey}; screens built later read the live settings");
+            return;
+        }
+
+        try
+        {
+            handler(providerKey);
+            AutomatonDebug.Log($"[CLI_PROVIDER_SHARE] RaiseProvidersChanged: listeners refreshed for provider={providerKey}");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"[CLI_PROVIDER_SHARE] RaiseProvidersChanged: refresh failed for provider={providerKey}: {ex.Message}");
+        }
+    }
+
     private void Notify(string message)
     {
         Action<string>? notifier;
@@ -152,7 +178,8 @@ internal sealed class CliProviderShareImport : IDisposable
                 }
             }
 
-            Notify($"Provider '{e.ProviderKey}' shared from {e.SourceDeviceName} was added. Pick it in Settings or the model selector.");
+            RaiseProvidersChanged(e.ProviderKey);
+            Notify($"Provider '{e.ProviderKey}' shared from {e.SourceDeviceName} was added. Pick it with the model selector (m) or on the Models page.");
             AutomatonDebug.Log($"[CLI_PROVIDER_SHARE] OnProviderShareReceived: exit, provider={e.ProviderKey} available");
         }
         catch (Exception ex)

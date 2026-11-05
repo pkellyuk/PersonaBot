@@ -629,6 +629,33 @@ public partial class Application : IAsyncDisposable
         // switch the active backend on selection.
         UpdateModelChoices(chatConsole);
 
+        // A provider shared from another device lands in the live settings on the relay
+        // thread; the picker and Models page keep their own copies, so rebuild both.
+        if (_providerShareImport != null)
+        {
+            _providerShareImport.ProvidersChanged += providerKey =>
+            {
+                AutomatonDebug.Log($"[CLI_PROVIDER_SHARE] ProvidersChanged: entry provider={providerKey} peerStartup={_peerStartup != null} remoteChat={_activeRemoteConversation != null} remoteSession={_activeRemoteSession != null}");
+                shell.Models.Refresh();
+                if (_peerStartup != null || _activeRemoteConversation != null || _activeRemoteSession != null)
+                {
+                    // The picker lists the peer's models here; returning to a local chat rebuilds it.
+                    AutomatonDebug.Log("[CLI_PROVIDER_SHARE] ProvidersChanged: exit, peer chat open, local picker rebuilt when a local chat loads");
+                    return;
+                }
+
+                UpdateModelChoices(chatConsole);
+                if (RequiresProviderSetup(_appConfig) == false && aiProvider is CliUnconfiguredProvider)
+                {
+                    // The first usable provider: build it before the next local turn.
+                    _pendingProviderReload = true;
+                    AutomatonDebug.Log("[CLI_PROVIDER_SHARE] ProvidersChanged: no provider was configured, reload queued for the next turn");
+                }
+
+                AutomatonDebug.Log($"[CLI_PROVIDER_SHARE] ProvidersChanged: exit, model picker rebuilt with provider={providerKey}");
+            };
+        }
+
         async Task SelectProviderCoreAsync(string providerId)
         {
             if (_peerStartup != null || _activeRemoteConversation != null || _activeRemoteSession != null)

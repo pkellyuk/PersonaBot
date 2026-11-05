@@ -16,6 +16,19 @@ namespace Automaton.Cli.Tests;
 [Collection("Tui")]
 public sealed class CliThemeTests : IDisposable
 {
+    [Fact]
+    public void Dialog_reading_surface_stays_readable_when_focused_and_rethemes_in_place()
+    {
+        var scheme = CliTheme.DialogTextScheme;
+        foreach (var theme in CliTheme.AvailableNames)
+        {
+            CliTheme.Apply(theme);
+            Assert.Same(scheme, CliTheme.DialogTextScheme);
+            Assert.Equal(Colors.Dialog.Normal, scheme.Normal);
+            Assert.Equal(scheme.Normal, scheme.Focus);
+            Assert.NotEqual(scheme.Focus.Foreground, scheme.Focus.Background);
+        }
+    }
     public CliThemeTests()
     {
         TuiApplication.Init(new FakeDriver());
@@ -29,17 +42,17 @@ public sealed class CliThemeTests : IDisposable
     [Theory]
     [InlineData("Light", "Light", true)]
     [InlineData("light", "Light", true)]
-    [InlineData("Sunshine", "Light", true)]
-    [InlineData("Rose", "Light", true)]
-    [InlineData("Mint", "Light", true)]
-    [InlineData("Sakura", "Light", true)]
+    [InlineData("Sunshine", "Sunshine", true)]
+    [InlineData("Rose", "Rose", true)]
+    [InlineData("Mint", "Mint", true)]
+    [InlineData("Sakura", "Sakura", true)]
     [InlineData("Dark", "Dark", false)]
-    [InlineData("Grape", "Dark", false)]
-    [InlineData("Forest", "Dark", false)]
-    [InlineData("Ocean", "Dark", false)]
-    [InlineData("Ember", "Dark", false)]
-    [InlineData("Slate", "Dark", false)]
-    [InlineData("Midnight", "Dark", false)]
+    [InlineData("Grape", "Grape", false)]
+    [InlineData("Forest", "Forest", false)]
+    [InlineData("Ocean", "Ocean", false)]
+    [InlineData("Ember", "Ember", false)]
+    [InlineData("Slate", "Slate", false)]
+    [InlineData("Midnight", "Midnight", false)]
     [InlineData("Default", "Default", false)]
     [InlineData("", "Default", false)]
     [InlineData("unknown-theme", "Default", false)]

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Text;
@@ -11,7 +11,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Automaton.Core.Services;
 
-public sealed class RemoteSessionService
+public sealed partial class RemoteSessionService : IDisposable
 {
     private sealed class PendingRemoteQuery
     {
@@ -23,6 +23,7 @@ public sealed class RemoteSessionService
         public bool IsStreaming { get; init; }
         public List<string> StreamingChunks { get; init; } = [];
         public bool StreamingCompleted { get; set; }
+        public QueryResponseLease? ResponseLease { get; set; }
 
         // Sequence tracking for deduplication and ordering
         public int LastReceivedSeq { get; set; } = -1;
@@ -68,12 +69,19 @@ public sealed class RemoteSessionService
     private readonly Dictionary<string, RemoteDeviceSession> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _sessionSequences = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingRemoteQuery> _pendingQueries = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TaskCompletionSource<RememberSearchResponseBody>> _pendingRememberSearches = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TaskCompletionSource<RememberGetResponseBody>> _pendingRememberGets = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TaskCompletionSource<ToolInvokeResponseBody>> _pendingToolInvokes = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TaskCompletionSource<bool>> _pendingPermissionResponses = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TaskCompletionSource<QuestionResponse>> _pendingQuestionResponses = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, CancellationTokenSource> _activeSessionInputCancellations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingRpc<RememberSearchResponseBody>> _pendingRememberSearches = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingRpc<RememberGetResponseBody>> _pendingRememberGets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingRpc<ToolInvokeResponseBody>> _pendingToolInvokes = new(StringComparer.Ordinal);
+    private sealed record PendingPrompt<T>(string Peer, bool Versioned, TaskCompletionSource<T> Completion)
+    {
+        internal bool Accepts(ConnectionEnvelope envelope, string requestId, string localId) => envelope.SourceDeviceId == Peer
+            && (string.IsNullOrEmpty(envelope.TargetDeviceId) || envelope.TargetDeviceId == localId)
+            && (!Versioned || envelope.TargetDeviceId == localId && envelope.ReplyTo == requestId);
+    }
+    private readonly Dictionary<string, PendingPrompt<bool>> _pendingPermissionResponses = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingPrompt<QuestionResponse>> _pendingQuestionResponses = new(StringComparer.Ordinal);
+    private sealed record ActiveInput(string Peer, CancellationTokenSource Cancellation);
+    private readonly Dictionary<(string Peer, string Id), ActiveInput> _activeSessionInputCancellations = [];
     private readonly Dictionary<string, byte> _activeGenerationStateIds = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -82,7 +90,7 @@ public sealed class RemoteSessionService
     /// exactly what the event added, and never a send of its own on the same chat.
     /// </summary>
     private readonly HashSet<string> _eventTrackedGenerationStateIds = new(StringComparer.Ordinal);
-    private readonly ConcurrentQueue<ConnectionEnvelope> _inboundStateUpdates = new();
+    private readonly ConcurrentQueue<InboundStateUpdate> _inboundStateUpdates = new();
     private readonly object _stateUpdateHistoryLock = new();
     private readonly List<RemoteSessionQueueSnapshotItem> _stateUpdateHistory = [];
     private int _stateUpdateProcessorActive;
@@ -106,6 +114,17 @@ public sealed class RemoteSessionService
         IRemoteConversationService? remoteConversationService = null,
         DeviceTopologyService? deviceTopologyService = null,
         InboxService? inboxService = null)
+        : this(deviceIdentityService, remoteCommandHandler, remoteConversationService, deviceTopologyService, inboxService, null)
+    {
+    }
+
+    public RemoteSessionService(
+        DeviceIdentityService deviceIdentityService,
+        IRemoteCommandHandler remoteCommandHandler,
+        IRemoteConversationService? remoteConversationService,
+        DeviceTopologyService? deviceTopologyService,
+        InboxService? inboxService,
+        IHostedWork? workHost)
     {
         AutomatonDebug.Log("RemoteSessionService: Constructor entry");
         _deviceIdentityService = deviceIdentityService;
@@ -114,15 +133,20 @@ public sealed class RemoteSessionService
         _remoteConversationService = remoteConversationService;
         _deviceTopologyService = deviceTopologyService;
         _inboxService = inboxService;
-        SystemEvents.OnProjectTreeChanged += PublishCurrentTreeSnapshot;
-        SystemEvents.OnConversationSavedDetailed += OnConversationSavedDetailed;
-        SystemEvents.OnConversationStreamingUpdated += OnConversationStreamingUpdated;
-        SystemEvents.OnConversationContextUsage += OnConversationContextUsage;
-        SystemEvents.OnConversationStreamEvent += OnConversationStreamEvent;
-        SystemEvents.OnConversationGenerationStatusChanged += OnConversationGenerationStatusChanged;
+        _workHost = workHost;
+        _retention = workHost?.RemoteRetention;
+        _retention?.Validate();
+        _queryResponseLimits = workHost?.RemoteQueryResponses;
+        _queryResponseLimits?.Validate();
+        SystemEvents.OnProjectTreeChanged += OnHostedProjectTreeChanged;
+        SystemEvents.OnConversationSavedDetailed += OnHostedConversationSaved;
+        SystemEvents.OnConversationStreamingUpdated += OnHostedConversationStreaming;
+        SystemEvents.OnConversationContextUsage += OnHostedContextUsage;
+        SystemEvents.OnConversationStreamEvent += OnHostedStreamEvent;
+        SystemEvents.OnConversationGenerationStatusChanged += OnHostedGenerationStatus;
 
         _busyRebroadcastTimer = new System.Threading.Timer(
-            OnBusyRebroadcastTimerTick,
+            OnHostedBusyTick,
             state: null,
             dueTime: BusyRebroadcastInterval,
             period: BusyRebroadcastInterval);
@@ -232,6 +256,7 @@ public sealed class RemoteSessionService
             {
                 var result = _sessions.Values
                     .OrderByDescending(session => session.Messages.LastOrDefault()?.TimestampUtc ?? DateTime.MinValue)
+                    .Select(session => _retention == null ? session : Clone(session))
                     .ToList();
                 AutomatonDebug.Log($"RemoteSessionService.Sessions: Get exit - count={result.Count}");
                 return result;
@@ -248,21 +273,17 @@ public sealed class RemoteSessionService
             {
                 if (!string.IsNullOrWhiteSpace(remoteDeviceName))
                 {
-                    existing.RemoteDeviceName = remoteDeviceName;
+                    SetSessionName(existing, remoteDeviceName);
                 }
 
+                TouchSession(existing);
                 var result = Clone(existing);
                 AutomatonDebug.Log($"RemoteSessionService.GetOrCreateSession: Exiting - reused existing session");
                 return result;
             }
 
-            var created = new RemoteDeviceSession
-            {
-                RemoteDeviceId = remoteDeviceId,
-                RemoteDeviceName = remoteDeviceName,
-                Messages = []
-            };
-            _sessions[remoteDeviceId] = created;
+            var created = EnsureSession(remoteDeviceId);
+            SetSessionName(created, remoteDeviceName);
             RaiseChanged(created.SessionId);
             var result2 = Clone(created);
             AutomatonDebug.Log($"RemoteSessionService.GetOrCreateSession: Exiting - created new session");
@@ -291,12 +312,8 @@ public sealed class RemoteSessionService
         {
             if (!_sessions.TryGetValue(remoteDeviceId, out session!))
             {
-                session = new RemoteDeviceSession
-                {
-                    RemoteDeviceId = remoteDeviceId,
-                    RemoteDeviceName = remoteDeviceName
-                };
-                _sessions[remoteDeviceId] = session;
+                session = EnsureSession(remoteDeviceId);
+                SetSessionName(session, remoteDeviceName);
             }
 
             AddMessage(session, "system", $"Opening session with {remoteDeviceName}...");
@@ -328,12 +345,7 @@ public sealed class RemoteSessionService
         {
             if (!_sessions.TryGetValue(remoteDeviceId, out session!))
             {
-                session = new RemoteDeviceSession
-                {
-                    RemoteDeviceId = remoteDeviceId,
-                    RemoteDeviceName = remoteDeviceId
-                };
-                _sessions[remoteDeviceId] = session;
+                session = EnsureSession(remoteDeviceId);
             }
 
             AddMessage(session, "outgoing", text.Trim());
@@ -410,18 +422,15 @@ public sealed class RemoteSessionService
 
         lock (_lock)
         {
+            CheckQueryResponseAdmission(remoteDeviceId);
             if (!_sessions.TryGetValue(remoteDeviceId, out var session))
             {
-                session = new RemoteDeviceSession
-                {
-                    RemoteDeviceId = remoteDeviceId,
-                    RemoteDeviceName = remoteDeviceName
-                };
-                _sessions[remoteDeviceId] = session;
+                session = EnsureSession(remoteDeviceId);
+                SetSessionName(session, remoteDeviceName);
             }
             else if (!string.IsNullOrWhiteSpace(remoteDeviceName))
             {
-                session.RemoteDeviceName = remoteDeviceName;
+                SetSessionName(session, remoteDeviceName);
             }
 
             if (recordInSession)
@@ -429,12 +438,12 @@ public sealed class RemoteSessionService
                 AddMessage(session, "outgoing", displayText);
             }
 
-            _pendingQueries[requestId] = new PendingRemoteQuery
+            RegisterPendingQuery(requestId, new PendingRemoteQuery
             {
                 RemoteDeviceId = remoteDeviceId,
                 Completion = completion,
                 RecordInSession = recordInSession
-            };
+            });
         }
 
         if (recordInSession)
@@ -460,26 +469,14 @@ public sealed class RemoteSessionService
                 }
 
                 _pendingQueries.Remove(requestId);
+                CloseQueryResponse(pending);
             }
 
-            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-                ConnectionMessageTypes.SessionCancel,
-                identity.DeviceId,
-                new SessionCancelBody { RequestId = requestId },
-                targetDeviceId: remoteDeviceId,
-                replyTo: requestId));
-
+            SendCancellationControl(identity.DeviceId, remoteDeviceId, requestId);
             pending.Completion.TrySetCanceled(cancellationToken);
         });
 
-        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-            ConnectionMessageTypes.SessionInput,
-            identity.DeviceId,
-            input,
-            targetDeviceId: remoteDeviceId,
-            envelopeId: requestId));
-
-        var result = await completion.Task.ConfigureAwait(false);
+        var result = await SendQueryAndAwaitAsync(requestId, identity.DeviceId, remoteDeviceId, input, completion, cancellationToken).ConfigureAwait(false);
         AutomatonDebug.Log($"RemoteSessionService.QueryAsync: Exiting - success={result.Success}");
         return result;
     }
@@ -558,18 +555,15 @@ public sealed class RemoteSessionService
 
         lock (_lock)
         {
+            CheckQueryResponseAdmission(remoteDeviceId);
             if (!_sessions.TryGetValue(remoteDeviceId, out var session))
             {
-                session = new RemoteDeviceSession
-                {
-                    RemoteDeviceId = remoteDeviceId,
-                    RemoteDeviceName = remoteDeviceName
-                };
-                _sessions[remoteDeviceId] = session;
+                session = EnsureSession(remoteDeviceId);
+                SetSessionName(session, remoteDeviceName);
             }
             else if (!string.IsNullOrWhiteSpace(remoteDeviceName))
             {
-                session.RemoteDeviceName = remoteDeviceName;
+                SetSessionName(session, remoteDeviceName);
             }
 
             if (recordInSession)
@@ -577,7 +571,7 @@ public sealed class RemoteSessionService
                 AddMessage(session, "outgoing", displayText);
             }
 
-            _pendingQueries[requestId] = new PendingRemoteQuery
+            RegisterPendingQuery(requestId, new PendingRemoteQuery
             {
                 RemoteDeviceId = remoteDeviceId,
                 Completion = completion,
@@ -585,7 +579,7 @@ public sealed class RemoteSessionService
                 OnChunk = onTextDelta,
                 OnStreamEvent = onStreamEvent,
                 IsStreaming = true
-            };
+            });
         }
 
         if (recordInSession)
@@ -613,28 +607,17 @@ public sealed class RemoteSessionService
                 }
 
                 _pendingQueries.Remove(requestId);
+                CloseQueryResponse(pending);
             }
 
             AutomatonDebug.LogWarning($"[SESSION_CANCEL] QueryWithStreamingAsync: emitting session_cancel envelope, requestId={requestId}, remoteDeviceId={remoteDeviceId}");
-            EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-                ConnectionMessageTypes.SessionCancel,
-                identity.DeviceId,
-                new SessionCancelBody { RequestId = requestId },
-                targetDeviceId: remoteDeviceId,
-                replyTo: requestId));
+            SendCancellationControl(identity.DeviceId, remoteDeviceId, requestId);
 
             AutomatonDebug.LogWarning($"[SESSION_CANCEL] QueryWithStreamingAsync: session_cancel emitted; cancelling local completion, requestId={requestId}");
             pending.Completion.TrySetCanceled(cancellationToken);
         });
 
-        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-            ConnectionMessageTypes.SessionInput,
-            identity.DeviceId,
-            input,
-            targetDeviceId: remoteDeviceId,
-            envelopeId: requestId));
-
-        var result = await completion.Task.ConfigureAwait(false);
+        var result = await SendQueryAndAwaitAsync(requestId, identity.DeviceId, remoteDeviceId, input, completion, cancellationToken).ConfigureAwait(false);
         AutomatonDebug.Log($"RemoteSessionService.QueryWithStreamingAsync: Exiting - success={result.Success}");
         return result;
     }
@@ -1050,10 +1033,11 @@ public sealed class RemoteSessionService
         }
 
         var inboxService = _inboxService ?? new InboxService();
-        _ = Task.Run(async () =>
+        StartRemoteRequest(envelope, "remote inbox alert", async token =>
         {
             try
             {
+                token.ThrowIfCancellationRequested();
                 if (!string.IsNullOrWhiteSpace(body.Item.Id)
                     && await inboxService.GetAsync(body.Item.Id).ConfigureAwait(false) != null)
                 {
@@ -1061,6 +1045,7 @@ public sealed class RemoteSessionService
                     return;
                 }
 
+                token.ThrowIfCancellationRequested();
                 await inboxService.AddAsync(body.Item).ConfigureAwait(false);
                 AutomatonDebug.Log($"[RemoteSessionService] HandleInboxAlert: stored alert id={body.Item.Id} from {envelope.SourceDeviceId}");
             }
@@ -1068,7 +1053,7 @@ public sealed class RemoteSessionService
             {
                 AutomatonDebug.LogError($"[RemoteSessionService] HandleInboxAlert failed: {ex.Message}");
             }
-        });
+        }, background: true);
     }
 
     private string ResolveDeviceName(string deviceId)
@@ -1261,14 +1246,21 @@ public sealed class RemoteSessionService
             cancellationToken: cancellationToken);
     }
 
-    private async Task<RemoteCommandResult> ExecuteConversationSendStreamingAsync(
+    private Task<RemoteCommandResult> ExecuteConversationSendStreamingAsync(
+        SessionInputBody input, Action<string>? onTextDelta, Action<RemoteConversationStreamEvent>? onStreamEvent,
+        Func<PermissionRequest, Task>? askPermission, Func<QuestionRequest, Task<QuestionResponse>>? askQuestion,
+        RawStreamRecorder? rawStreamRecorder, CancellationToken cancellationToken) =>
+        ExecuteConversationSendWithInteractionsAsync(input, onTextDelta, onStreamEvent, askPermission, askQuestion, rawStreamRecorder, cancellationToken);
+
+    private async Task<RemoteCommandResult> ExecuteConversationSendWithInteractionsAsync(
         SessionInputBody input,
         Action<string>? onTextDelta,
         Action<RemoteConversationStreamEvent>? onStreamEvent,
         Func<PermissionRequest, Task>? askPermission,
         Func<QuestionRequest, Task<QuestionResponse>>? askQuestion,
         RawStreamRecorder? rawStreamRecorder,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RemoteConversationInteractions? interactions = null)
     {
         if (_remoteConversationService == null)
         {
@@ -1279,6 +1271,10 @@ public sealed class RemoteSessionService
             };
         }
 
+        if (input.PromptProtocolVersion != null &&
+            (input.PromptProtocolVersion != 1 || _remoteConversationService is not IRemoteConversationInteractions || interactions == null))
+            return new RemoteCommandResult { Success = false, Output = "This owner cannot provide the requested cancellable prompt protocol." };
+
         var resolvedStateId = ResolveConversationStateId(input.StateId);
         if (string.IsNullOrWhiteSpace(resolvedStateId))
         {
@@ -1287,6 +1283,22 @@ public sealed class RemoteSessionService
 
         // Attachments alone are a valid turn: a pasted screenshot with no typed text. A request to
         // run roles has no message at all.
+        if (input.AttachmentProtocolVersion != null)
+        {
+            try
+            {
+                if (input.AttachmentProtocolVersion != 1) throw new ArgumentException("Unsupported attachment protocol version.");
+                if (input.SelectedProviderKey != null || input.SelectedModelId != null)
+                    throw new ArgumentException("Configure the peer model separately before an attachment send.");
+                var saved = await new ConversationPersistenceService(resolvedStateId).LoadStateAsync().ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("Save or initialize the peer chat before sending attachments.");
+                var model = TryResolveConversationModel(saved);
+                RemoteAttachmentPolicy.Validate(input.Attachments, RemoteAttachmentPolicy.Capabilities(model?.ProviderConfig.Type));
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            { return new RemoteCommandResult { Success = false, Output = ex.Message }; }
+            cancellationToken.ThrowIfCancellationRequested();
+        }
         if (input.RunRoles == null && string.IsNullOrWhiteSpace(input.UserMessage) && (input.Attachments == null || input.Attachments.Count == 0))
         {
             return new RemoteCommandResult { Success = false, Output = "Conversation message is required." };
@@ -1307,8 +1319,11 @@ public sealed class RemoteSessionService
         var sendEnterTimestamp = DateTimeOffset.UtcNow;
         try
         {
+            // The send carries the sender's current settings, newer than anything held mid-turn.
+            var sendSettings = ConversationSettingsChange.FromInput(input);
+            ConversationSettingsDuringTurn.Supersede(resolvedStateId, sendSettings);
             var configureResult = await ApplyConversationSettingsAsync(
-                input,
+                sendSettings,
                 resolvedStateId,
                 input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
             if (!configureResult.Success)
@@ -1321,30 +1336,36 @@ public sealed class RemoteSessionService
             var fallbackWorkingDirectory = ResolveConversationWorkingDirectory(
                 resolvedStateId,
                 input.FallbackWorkingDirectory ?? string.Empty);
-            Action<RemoteConversationStreamEvent> forwardStreamEvent = streamEvent =>
+            void EmitStreamEvent(RemoteConversationStreamEvent streamEvent)
             {
                 SystemEvents.RaiseConversationStreamEvent(new ConversationStreamEventInfo(resolvedStateId, streamEvent));
                 onStreamEvent?.Invoke(streamEvent);
-            };
+            }
 
             // "Run roles now": the same streaming request, carrying the roles to run instead of a
             // user message, so the chat shows it busy, streams the feedback and can be stopped
             // exactly as for a turn.
             var transcript = input.RunRoles != null
-                ? await RunRolesNowForInputAsync(input, resolvedStateId, fallbackWorkingDirectory, onTextDelta, forwardStreamEvent, askPermission, askQuestion, cancellationToken).ConfigureAwait(false)
+                ? await RunRolesNowForInputAsync(input, resolvedStateId, fallbackWorkingDirectory, onTextDelta, EmitStreamEvent, askPermission, askQuestion, cancellationToken).ConfigureAwait(false)
+                : input.PromptProtocolVersion == 1
+                ? await ((IRemoteConversationInteractions)_remoteConversationService).SendMessageWithCancellableInteractionsAsync(
+                    resolvedStateId, input.DisplayName ?? input.StateId ?? "Conversation", fallbackWorkingDirectory, input.UserMessage ?? string.Empty,
+                    interactions!, onTextDelta, EmitStreamEvent, rawStreamRecorder: rawStreamRecorder, attachments: input.Attachments,
+                    cancellationToken: cancellationToken).ConfigureAwait(false)
                 : await _remoteConversationService.SendMessageWithStreamingAsync(
                     resolvedStateId,
                     input.DisplayName ?? input.StateId ?? "Conversation",
                     fallbackWorkingDirectory,
                     input.UserMessage ?? string.Empty,
                     onTextDelta: onTextDelta,
-                    onStreamEvent: forwardStreamEvent,
+                    onStreamEvent: EmitStreamEvent,
                     askPermission: askPermission,
                     askQuestion: askQuestion,
                     rawStreamRecorder: rawStreamRecorder,
                     attachments: input.Attachments,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 
+            cancellationToken.ThrowIfCancellationRequested();
             return new RemoteCommandResult
             {
                 Success = true,
@@ -1376,132 +1397,69 @@ public sealed class RemoteSessionService
     /// a crash from every other surface.
     /// </summary>
     private async Task<QuestionResponse> RequestQuestionFromRemoteAsync(
-        string remoteDeviceId,
-        string sessionRequestId,
-        QuestionRequest request,
-        CancellationToken cancellationToken)
+        string remoteDeviceId, string sessionRequestId, QuestionRequest request,
+        CancellationToken cancellationToken, int? protocolVersion = null)
     {
-        AutomatonDebug.Log($"[RemoteSessionService] Enter {nameof(RequestQuestionFromRemoteAsync)} - device={remoteDeviceId}, question='{request?.Question}'");
-
-        if (request == null)
-        {
-            throw new ArgumentNullException(nameof(request));
-        }
-
-        var identity = _deviceIdentityService.LoadOrCreate();
-        var questionRequestId = Guid.NewGuid().ToString();
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        var requestId = Guid.NewGuid().ToString();
         var completion = new TaskCompletionSource<QuestionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        lock (_lock)
-        {
-            _pendingQuestionResponses[questionRequestId] = completion;
-        }
-
-        AutomatonDebug.Log($"[RemoteSessionService] Forwarding question to remote device {remoteDeviceId}: requestId={questionRequestId}, options={request.Options?.Count ?? 0}");
-        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-            ConnectionMessageTypes.SessionEvent,
-            identity.DeviceId,
-            new SessionEventBody
-            {
-                Kind = "question_request",
-                Stream = "question_request",
-                Chunk = JsonSerializer.Serialize(new RemoteQuestionRequestBody
-                {
-                    RequestId = questionRequestId,
-                    Request = request
-                }),
-                Seq = NextSequence(remoteDeviceId)
-            },
-            targetDeviceId: remoteDeviceId,
-            replyTo: sessionRequestId));
-
+        lock (_lock) _pendingQuestionResponses[requestId] = new(remoteDeviceId, protocolVersion == 1, completion);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(QuestionRequest.AnswerTimeout);
-
-        using var registration = timeout.Token.Register(() =>
+        try
         {
-            TaskCompletionSource<QuestionResponse>? pending;
-            lock (_lock)
-            {
-                if (!_pendingQuestionResponses.TryGetValue(questionRequestId, out pending))
-                {
-                    return;
-                }
-
-                _pendingQuestionResponses.Remove(questionRequestId);
-            }
-
-            // Cancelling the turn is a different thing from nobody answering, and
-            // the tool reports them differently.
-            if (cancellationToken.IsCancellationRequested)
-            {
-                pending.TrySetCanceled(cancellationToken);
-                return;
-            }
-
-            AutomatonDebug.LogWarning($"[RemoteSessionService] {nameof(RequestQuestionFromRemoteAsync)}: no answer from {remoteDeviceId} within {QuestionRequest.AnswerTimeout.TotalMinutes:F0} minutes, giving up on requestId={questionRequestId}");
-            pending.TrySetResult(QuestionResponse.Unanswered());
-        });
-
-        var response = await completion.Task.ConfigureAwait(false);
-        AutomatonDebug.Log($"[RemoteSessionService] Exit {nameof(RequestQuestionFromRemoteAsync)} - requestId={questionRequestId}, timedOut={response.TimedOut}, answerLength={response.Answer?.Length ?? 0}");
-        return response;
+            EmitPrompt(remoteDeviceId, sessionRequestId, "question_request",
+                JsonSerializer.Serialize(new RemoteQuestionRequestBody { RequestId = requestId, Request = request }));
+            var response = await completion.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return response;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return QuestionResponse.Unanswered();
+        }
+        finally
+        {
+            lock (_lock) _pendingQuestionResponses.Remove(requestId);
+            if (protocolVersion == 1) EmitPromptClosed(remoteDeviceId, sessionRequestId, requestId, "question");
+        }
     }
 
     private async Task RequestPermissionFromRemoteAsync(
-        string remoteDeviceId,
-        string sessionRequestId,
-        PermissionRequest request,
-        CancellationToken cancellationToken)
+        string remoteDeviceId, string sessionRequestId, PermissionRequest request,
+        CancellationToken cancellationToken, int? protocolVersion = null)
     {
-        var identity = _deviceIdentityService.LoadOrCreate();
-        var permissionRequestId = Guid.NewGuid().ToString();
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        var requestId = Guid.NewGuid().ToString();
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        lock (_lock)
+        lock (_lock) _pendingPermissionResponses[requestId] = new(remoteDeviceId, protocolVersion == 1, completion);
+        try
         {
-            _pendingPermissionResponses[permissionRequestId] = completion;
+            EmitPrompt(remoteDeviceId, sessionRequestId, "permission_request",
+                JsonSerializer.Serialize(new RemotePermissionRequestBody { RequestId = requestId, Request = request }));
+            var granted = await completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!granted) throw new UnauthorizedAccessException($"Permission denied for {request.Permission}");
         }
-
-        AutomatonDebug.Log($"[RemoteSessionService] Forwarding permission request to remote device {remoteDeviceId}: requestId={permissionRequestId}, permission={request.Permission}");
-        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-            ConnectionMessageTypes.SessionEvent,
-            identity.DeviceId,
-            new SessionEventBody
-            {
-                Kind = "permission_request",
-                Stream = "permission_request",
-                Chunk = JsonSerializer.Serialize(new RemotePermissionRequestBody
-                {
-                    RequestId = permissionRequestId,
-                    Request = request
-                }),
-                Seq = NextSequence(remoteDeviceId)
-            },
-            targetDeviceId: remoteDeviceId,
-            replyTo: sessionRequestId));
-
-        using var registration = cancellationToken.Register(() =>
+        finally
         {
-            TaskCompletionSource<bool>? pending;
-            lock (_lock)
-            {
-                if (!_pendingPermissionResponses.TryGetValue(permissionRequestId, out pending))
-                {
-                    return;
-                }
-
-                _pendingPermissionResponses.Remove(permissionRequestId);
-            }
-
-            pending.TrySetCanceled(cancellationToken);
-        });
-
-        var granted = await completion.Task.ConfigureAwait(false);
-        if (!granted)
-        {
-            throw new UnauthorizedAccessException($"Permission denied for {request.Permission}");
+            lock (_lock) _pendingPermissionResponses.Remove(requestId);
+            if (protocolVersion == 1) EmitPromptClosed(remoteDeviceId, sessionRequestId, requestId, "permission");
         }
+    }
+
+    private void EmitPrompt(string peer, string parent, string stream, string chunk) =>
+        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(ConnectionMessageTypes.SessionEvent,
+            _deviceIdentityService.LoadOrCreate().DeviceId,
+            new SessionEventBody { Kind = stream, Stream = stream, Chunk = chunk, Seq = NextSequence(peer) },
+            targetDeviceId: peer, replyTo: parent));
+
+    private void EmitPromptClosed(string peer, string parent, string requestId, string kind)
+    {
+        try { EmitPrompt(peer, parent, "prompt_closed", JsonSerializer.Serialize(new RemotePromptClosedBody { RequestId = requestId, PromptKind = kind })); }
+        catch (Exception ex) { AutomatonDebug.LogWarning("Could not deliver remote prompt closure: " + ex.Message); }
     }
 
     private Task<RemoteCommandResult> ExecuteConversationGetAsync(SessionInputBody input)
@@ -1522,6 +1480,10 @@ public sealed class RemoteSessionService
 
     private async Task<RemoteCommandResult> ExecuteConversationSendAsync(SessionInputBody input, CancellationToken cancellationToken)
     {
+        if (input.PromptProtocolVersion != null)
+            return new RemoteCommandResult { Success = false, Output = "Cancellable prompts require the streaming conversation protocol." };
+        if (input.AttachmentProtocolVersion != null)
+            return new RemoteCommandResult { Success = false, Output = "Bounded attachment sends require the streaming conversation protocol." };
         if (_remoteConversationService == null)
         {
             return new RemoteCommandResult
@@ -1557,8 +1519,11 @@ public sealed class RemoteSessionService
         var sendEnterTimestamp = DateTimeOffset.UtcNow;
         try
         {
+            // The send carries the sender's current settings, newer than anything held mid-turn.
+            var sendSettings = ConversationSettingsChange.FromInput(input);
+            ConversationSettingsDuringTurn.Supersede(resolvedStateId, sendSettings);
             var configureResult = await ApplyConversationSettingsAsync(
-                input,
+                sendSettings,
                 resolvedStateId,
                 input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
             if (!configureResult.Success)
@@ -1629,20 +1594,126 @@ public sealed class RemoteSessionService
             return new RemoteCommandResult { Success = false, Output = "Conversation state id is required." };
         }
 
-        var result = await ApplyConversationSettingsAsync(
-            input,
-            resolvedStateId,
-            input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
-        if (!result.Success)
+        AutomatonDebug.Log($"RemoteSessionService.ExecuteConversationConfigureAsync: Entry - stateId='{resolvedStateId}'");
+        var change = ConversationSettingsChange.FromInput(input);
+        var fallbackWorkingDirectory = input.FallbackWorkingDirectory ?? string.Empty;
+        var persistence = new ConversationPersistenceService(resolvedStateId);
+
+        // A turn keeps the whole state in memory and saves it when it ends, so a change written
+        // now would be overwritten by that save, and refusing it loses it just the same: the
+        // desktop does not retry. The change is held for the turn to save instead.
+        using (var settingsLease = ConversationExecutionGate.TryEnter(resolvedStateId))
         {
-            return result;
+            if (settingsLease == null)
+            {
+                if (ConversationSettingsDuringTurn.Hold(resolvedStateId, change))
+                {
+                    StartHeldSettingsWriter(resolvedStateId, fallbackWorkingDirectory);
+                }
+
+                AutomatonDebug.Log($"RemoteSessionService.ExecuteConversationConfigureAsync: Exit - stateId='{resolvedStateId}' is mid-turn; held {change} for the turn to save");
+                return await BuildTranscriptResultAsync(
+                    persistence,
+                    resolvedStateId,
+                    input.DisplayName ?? input.StateId ?? "Conversation").ConfigureAwait(false);
+            }
+
+            // Anything still held is older than this request and goes underneath it.
+            var held = ConversationSettingsDuringTurn.Take(resolvedStateId);
+            var toApply = held == null ? change : held.OverlaidWith(change);
+            var result = await ApplyConversationSettingsAsync(
+                toApply,
+                resolvedStateId,
+                fallbackWorkingDirectory).ConfigureAwait(false);
+            if (!result.Success)
+            {
+                if (held != null && ConversationSettingsDuringTurn.Restore(resolvedStateId, held))
+                {
+                    StartHeldSettingsWriter(resolvedStateId, fallbackWorkingDirectory);
+                }
+
+                AutomatonDebug.LogWarning($"RemoteSessionService.ExecuteConversationConfigureAsync: Exit - stateId='{resolvedStateId}' save failed: {result.Output}");
+                return result;
+            }
         }
 
-        var persistence = new ConversationPersistenceService(resolvedStateId);
+        AutomatonDebug.Log($"RemoteSessionService.ExecuteConversationConfigureAsync: Exit - stateId='{resolvedStateId}' applied {change}");
         return await BuildTranscriptResultAsync(
             persistence,
             resolvedStateId,
             input.DisplayName ?? input.StateId ?? "Conversation").ConfigureAwait(false);
+    }
+
+    private static void StartHeldSettingsWriter(string stateId, string fallbackWorkingDirectory)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.StartHeldSettingsWriter: stateId='{stateId}'");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await WriteHeldSettingsWhenFreeAsync(stateId, fallbackWorkingDirectory).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"RemoteSessionService.StartHeldSettingsWriter: stateId='{stateId}' writer failed: {ex}");
+            }
+        });
+    }
+
+    /// <summary>
+    /// Writes a chat's held settings once nothing owns the chat. Normally the turn that was running
+    /// has already saved them and there is nothing left; this covers a turn that ended without its
+    /// final save and anything else that held the gate (a scheduled run, a CLI workspace action).
+    /// It waits as long as the chat stays busy, because the change is the user's and must land.
+    /// </summary>
+    private static async Task WriteHeldSettingsWhenFreeAsync(string stateId, string fallbackWorkingDirectory)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Entry - stateId='{stateId}' waiting for the chat to be free");
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            AutomatonDebug.LogWarning("RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Exit - no state id");
+            return;
+        }
+
+        for (var attempt = 1; ; attempt++)
+        {
+            ConversationSettingsChange? change;
+            RemoteCommandResult result;
+            using (await ConversationExecutionGate.EnterAsync(stateId, CancellationToken.None).ConfigureAwait(false))
+            {
+                change = ConversationSettingsDuringTurn.TakeAsWriter(stateId);
+                if (change == null)
+                {
+                    AutomatonDebug.Log($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Exit - stateId='{stateId}' nothing left to write");
+                    return;
+                }
+
+                try
+                {
+                    result = await ApplyConversationSettingsAsync(change, stateId, fallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    result = new RemoteCommandResult { Success = false, Output = ex.Message };
+                }
+            }
+
+            if (result.Success)
+            {
+                AutomatonDebug.Log($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Exit - stateId='{stateId}' wrote {change} on attempt {attempt}");
+                return;
+            }
+
+            // Never dropped: it goes back and is written again once the chat is next free.
+            AutomatonDebug.LogWarning($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: stateId='{stateId}' attempt {attempt} could not write {change}: {result.Output}; holding it again");
+            if (!ConversationSettingsDuringTurn.Restore(stateId, change))
+            {
+                AutomatonDebug.Log($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Exit - stateId='{stateId}' another writer took over");
+                return;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, 2 * attempt))).ConfigureAwait(false);
+        }
     }
 
     private async Task<RemoteCommandResult> BuildTranscriptResultAsync(
@@ -1701,6 +1772,8 @@ public sealed class RemoteSessionService
         {
             DisplayName = displayName,
             Revision = state.Revision,
+            AttachmentCapabilities = _remoteConversationService == null ? null : RemoteAttachmentPolicy.Capabilities(resolvedModel?.ProviderConfig.Type),
+            PromptProtocolVersion = _remoteConversationService is IRemoteConversationInteractions ? 1 : null,
             StateId = stateId,
             SessionId = state.SessionId,
             Directory = state.Directory,
@@ -1739,6 +1812,13 @@ public sealed class RemoteSessionService
                 })
                 .ToList()
         };
+
+        var heldSettings = ConversationSettingsDuringTurn.Peek(stateId);
+        if (heldSettings != null)
+        {
+            AutomatonDebug.Log($"[Transcript] stateId={stateId} showing settings held for the running turn: {heldSettings}");
+            heldSettings.OverlayOn(transcript);
+        }
 
         return new RemoteCommandResult
         {
@@ -1876,7 +1956,14 @@ public sealed class RemoteSessionService
     }
 
     public void HandleInboundEnvelope(ConnectionEnvelope envelope)
+        => RunHostCallback("remote inbound " + envelope?.Type, () => HandleInboundEnvelopeCore(envelope!));
+
+    private void HandleInboundEnvelopeCore(ConnectionEnvelope envelope)
     {
+        if (envelope == null) return;
+        if (_retention != null && (string.IsNullOrWhiteSpace(envelope.SourceDeviceId) || envelope.SourceDeviceId.Length > 128 ||
+            string.IsNullOrWhiteSpace(envelope.Id) || envelope.Id.Length > 128))
+        { FailInboundPeer(envelope.SourceDeviceId, "Remote envelope identity exceeds the host retention limits."); return; }
         AutomatonDebug.Log($"[INBOUNDMESSAGE][{Environment.MachineName}] RemoteSessionService.HandleInboundEnvelope: Entry - type={envelope?.Type}, id={envelope?.Id} target={envelope?.TargetDeviceId} source={envelope?.SourceDeviceId}");
         switch (envelope?.Type)
         {
@@ -1891,7 +1978,7 @@ public sealed class RemoteSessionService
                 HandleSessionOpened(envelope);
                 break;
             case ConnectionMessageTypes.SessionInput:
-                HandleSessionInput(envelope);
+                StartRemoteRequest(envelope, "remote session input", token => HandleSessionInput(envelope, token), background: _workHost != null);
                 break;
             case ConnectionMessageTypes.SessionEvent:
                 HandleSessionEventCore(envelope);
@@ -1930,7 +2017,7 @@ public sealed class RemoteSessionService
                 HandleConversationCompact(envelope);
                 break;
             case ConnectionMessageTypes.ConversationSetPermissionMode:
-                HandleConversationSetPermissionMode(envelope);
+                StartRemoteRequest(envelope, "remote permission mode", token => HandleConversationSetPermissionMode(envelope, token));
                 break;
             case ConnectionMessageTypes.ConversationStop:
                 HandleConversationStop(envelope);
@@ -1971,13 +2058,15 @@ public sealed class RemoteSessionService
                 EnqueueStateUpdate(envelope);
                 break;
             case ConnectionMessageTypes.RememberSearch:
-                Task.Run(() => HandleRememberSearch(envelope));
+                if (TryHandleMemoryPage(envelope)) break;
+                StartRemoteRequest(envelope, "remote legacy search", token => { token.ThrowIfCancellationRequested(); HandleRememberSearch(envelope); return Task.CompletedTask; }, background: true);
                 break;
             case ConnectionMessageTypes.RememberSearchResponse:
                 HandleRememberSearchResponse(envelope);
                 break;
             case ConnectionMessageTypes.RememberGet:
-                HandleRememberGet(envelope);
+                if (TryHandleMemoryPage(envelope)) break;
+                StartRemoteRequest(envelope, "remote legacy history", token => { token.ThrowIfCancellationRequested(); HandleRememberGet(envelope); return Task.CompletedTask; }, background: _workHost != null);
                 break;
             case ConnectionMessageTypes.RememberGetResponse:
                 HandleRememberGetResponse(envelope);
@@ -1988,17 +2077,37 @@ public sealed class RemoteSessionService
             case ConnectionMessageTypes.ToolInvokeResponse:
                 HandleToolInvokeResponse(envelope);
                 break;
+            case ConnectionMessageTypes.Error:
+                HandleRpcTransportError(envelope);
+                break;
         }
         AutomatonDebug.Log("RemoteSessionService.HandleInboundEnvelope: Exiting");
     }
 
     private void EnqueueStateUpdate(ConnectionEnvelope envelope)
     {
-        RecordStateUpdate(envelope, "Queued");
-        _inboundStateUpdates.Enqueue(envelope);
+        var failConnection = _workHost?.CaptureRemotePeerFailure(envelope.SourceDeviceId);
+        var update = ReserveStateUpdate(envelope, failConnection);
+        if (update == null)
+        {
+            RecordStateUpdate(envelope, "Rejected: state queue capacity exceeded");
+            FailInboundPeer(envelope.SourceDeviceId, "Remote state queue capacity exceeded. State must be refreshed after reconnecting.", failConnection);
+            return;
+        }
+        try
+        {
+            var history = RecordStateUpdate(envelope, "Queued");
+            if (_retention != null) update.History = history;
+            _inboundStateUpdates.Enqueue(update);
+        }
+        catch { ReleaseStateUpdate(update); throw; }
         if (Interlocked.Exchange(ref _stateUpdateProcessorActive, 1) == 0)
         {
-            _ = Task.Run(ProcessInboundStateUpdatesAsync);
+            if (!StartRemoteWork("remote state updates", _ => ProcessInboundStateUpdatesAsync(), background: true))
+            {
+                Interlocked.Exchange(ref _stateUpdateProcessorActive, 0);
+                if (_retention != null) DiscardUnstartedStateUpdates();
+            }
         }
     }
 
@@ -2024,121 +2133,136 @@ public sealed class RemoteSessionService
         }
     }
 
-    private async Task ProcessInboundStateUpdatesAsync()
+    private Task ProcessInboundStateUpdatesAsync()
     {
-        try
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+        while (true)
         {
-            while (_inboundStateUpdates.TryDequeue(out var envelope))
+            try
             {
-                UpdateStateUpdateStatus(envelope.Id, "Processing");
-                if (string.Equals(envelope.Type, ConnectionMessageTypes.TreeSnapshot, StringComparison.Ordinal))
+                while (_inboundStateUpdates.TryDequeue(out var update))
                 {
-                    var body = ConnectionMessageSerializer.DeserializeBody<TreeSnapshotBody>(envelope);
-                    if (body?.Snapshot != null)
+                    var envelope = update.Envelope;
+                    try
                     {
-                        TreeSnapshotReceived?.Invoke(this, new RemoteTreeSnapshotEnvelope
+                        UpdateStateUpdateStatus(update, "Processing");
+                        if (string.Equals(envelope.Type, ConnectionMessageTypes.TreeSnapshot, StringComparison.Ordinal))
                         {
-                            SourceDeviceId = envelope.SourceDeviceId,
-                            Snapshot = body.Snapshot,
-                            Sequence = body.Sequence
-                        });
+                            var body = ConnectionMessageSerializer.DeserializeBody<TreeSnapshotBody>(envelope);
+                            if (body?.Snapshot != null)
+                            {
+                                TreeSnapshotReceived?.Invoke(this, new RemoteTreeSnapshotEnvelope
+                                {
+                                    SourceDeviceId = envelope.SourceDeviceId,
+                                    Snapshot = body.Snapshot,
+                                    Sequence = body.Sequence
+                                });
+                            }
+
+                            UpdateStateUpdateStatus(update, "Processed");
+                            continue;
+                        }
+
+                        if (string.Equals(envelope.Type, ConnectionMessageTypes.ConversationUpdated, StringComparison.Ordinal))
+                        {
+                            var body = ConnectionMessageSerializer.DeserializeBody<ConversationUpdatedBody>(envelope);
+                            if (body != null)
+                            {
+                                ConversationUpdatedReceived?.Invoke(this, new RemoteConversationUpdatedEnvelope
+                                {
+                                    SourceDeviceId = envelope.SourceDeviceId,
+                                    Revision = body.Revision,
+                                    DisplayName = body.DisplayName,
+                                    StateId = body.StateId,
+                                    LastSavedAt = body.LastSavedAt,
+                                    Messages = body.Messages,
+                                    IsProcessing = body.IsProcessing,
+                                    StatusText = body.StatusText,
+                                    ContextUsage = body.ContextUsage,
+                                    StreamingMessageId = body.StreamingMessageId,
+                                    StreamingRole = body.StreamingRole,
+                                    StreamingContent = body.StreamingContent,
+                                    StreamingDelta = body.StreamingDelta,
+                                    IsStreamingFinal = body.IsStreamingFinal,
+                                    UserMessage = body.UserMessage,
+                                    StreamEvent = body.StreamEvent
+                                });
+
+                                // A host saved a conversation into the shared config.db. The indexer
+                                // only hears its own process's save event, so this is how a host's turn
+                                // reaches the index without waiting for the reconciliation poll. The
+                                // quiet period absorbs the stream of saves a single turn produces, and a
+                                // state id this machine does not have is a no-op. See SEARCH.md.
+                                Search.SearchIndexer.Current?.QueueConversation(body.StateId);
+                            }
+
+                            UpdateStateUpdateStatus(update, "Processed");
+                            continue;
+                        }
+
+                        // Handle request/response for GET_TREE
+                        if (string.Equals(envelope.Type, ConnectionMessageTypes.TreeResponse, StringComparison.Ordinal))
+                        {
+                            var body = ConnectionMessageSerializer.DeserializeBody<TreeResponseBody>(envelope);
+                            if (body != null)
+                            {
+                                TreeResponseReceived?.Invoke(this, new TreeResponseEnvelope
+                                {
+                                    SourceDeviceId = envelope.SourceDeviceId,
+                                    Revision = body.Revision,
+                                    Snapshot = body.Snapshot,
+                                    IsEmpty = body.IsEmpty,
+                                    SessionId = body.SessionId ?? string.Empty
+                                });
+                            }
+
+                            UpdateStateUpdateStatus(update, "Processed");
+                            continue;
+                        }
+
+                        // Handle request/response for GET_CONVERSATION
+                        if (string.Equals(envelope.Type, ConnectionMessageTypes.ConversationResponse, StringComparison.Ordinal))
+                        {
+                            var body = ConnectionMessageSerializer.DeserializeBody<ConversationResponseBody>(envelope);
+                            if (body != null)
+                            {
+                                ConversationResponseReceived?.Invoke(this, new ConversationResponseEnvelope
+                                {
+                                    SourceDeviceId = envelope.SourceDeviceId,
+                                    Revision = body.Revision,
+                                    StateId = body.StateId,
+                                    DisplayName = body.DisplayName,
+                                    LastSavedAt = body.LastSavedAt,
+                                    Messages = body.Messages,
+                                    IsProcessing = body.IsProcessing,
+                                    StatusText = body.StatusText,
+                                    ContextUsage = body.ContextUsage,
+                                    IsEmpty = body.IsEmpty
+                                });
+                            }
+
+                            UpdateStateUpdateStatus(update, "Processed");
+                            continue;
+                        }
                     }
-
-                    UpdateStateUpdateStatus(envelope.Id, "Processed");
-                    continue;
-                }
-
-                if (string.Equals(envelope.Type, ConnectionMessageTypes.ConversationUpdated, StringComparison.Ordinal))
-                {
-                    var body = ConnectionMessageSerializer.DeserializeBody<ConversationUpdatedBody>(envelope);
-                    if (body != null)
+                    catch (Exception ex) when (_retention != null)
                     {
-                        ConversationUpdatedReceived?.Invoke(this, new RemoteConversationUpdatedEnvelope
-                        {
-                            SourceDeviceId = envelope.SourceDeviceId,
-                            Revision = body.Revision,
-                            DisplayName = body.DisplayName,
-                            StateId = body.StateId,
-                            LastSavedAt = body.LastSavedAt,
-                            Messages = body.Messages,
-                            IsProcessing = body.IsProcessing,
-                            StatusText = body.StatusText,
-                            ContextUsage = body.ContextUsage,
-                            StreamingMessageId = body.StreamingMessageId,
-                            StreamingRole = body.StreamingRole,
-                            StreamingContent = body.StreamingContent,
-                            StreamingDelta = body.StreamingDelta,
-                            IsStreamingFinal = body.IsStreamingFinal,
-                            UserMessage = body.UserMessage,
-                            StreamEvent = body.StreamEvent
-                        });
-
-                        // A host saved a conversation into the shared config.db. The indexer
-                        // only hears its own process's save event, so this is how a host's turn
-                        // reaches the index without waiting for the reconciliation poll. The
-                        // quiet period absorbs the stream of saves a single turn produces, and a
-                        // state id this machine does not have is a no-op. See SEARCH.md.
-                        Search.SearchIndexer.Current?.QueueConversation(body.StateId);
+                        UpdateStateUpdateStatus(update, "Failed");
+                        AutomatonDebug.LogWarning($"Remote state processing failed: {ex.Message}");
+                        FailInboundPeer(envelope.SourceDeviceId, "Remote state could not be applied. State must be refreshed after reconnecting.", update.FailConnection);
                     }
-
-                    UpdateStateUpdateStatus(envelope.Id, "Processed");
-                    continue;
-                }
-
-                // Handle request/response for GET_TREE
-                if (string.Equals(envelope.Type, ConnectionMessageTypes.TreeResponse, StringComparison.Ordinal))
-                {
-                    var body = ConnectionMessageSerializer.DeserializeBody<TreeResponseBody>(envelope);
-                    if (body != null)
-                    {
-                        TreeResponseReceived?.Invoke(this, new TreeResponseEnvelope
-                        {
-                            SourceDeviceId = envelope.SourceDeviceId,
-                            Revision = body.Revision,
-                            Snapshot = body.Snapshot,
-                            IsEmpty = body.IsEmpty,
-                            SessionId = body.SessionId ?? string.Empty
-                        });
-                    }
-
-                    UpdateStateUpdateStatus(envelope.Id, "Processed");
-                    continue;
-                }
-
-                // Handle request/response for GET_CONVERSATION
-                if (string.Equals(envelope.Type, ConnectionMessageTypes.ConversationResponse, StringComparison.Ordinal))
-                {
-                    var body = ConnectionMessageSerializer.DeserializeBody<ConversationResponseBody>(envelope);
-                    if (body != null)
-                    {
-                        ConversationResponseReceived?.Invoke(this, new ConversationResponseEnvelope
-                        {
-                            SourceDeviceId = envelope.SourceDeviceId,
-                            Revision = body.Revision,
-                            StateId = body.StateId,
-                            DisplayName = body.DisplayName,
-                            LastSavedAt = body.LastSavedAt,
-                            Messages = body.Messages,
-                            IsProcessing = body.IsProcessing,
-                            StatusText = body.StatusText,
-                            ContextUsage = body.ContextUsage,
-                            IsEmpty = body.IsEmpty
-                        });
-                    }
-
-                    UpdateStateUpdateStatus(envelope.Id, "Processed");
-                    continue;
+                    finally { ReleaseStateUpdate(update); }
                 }
             }
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _stateUpdateProcessorActive, 0);
-            if (!_inboundStateUpdates.IsEmpty && Interlocked.Exchange(ref _stateUpdateProcessorActive, 1) == 0)
+            catch (Exception ex) { failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex); }
+            finally
             {
-                await ProcessInboundStateUpdatesAsync().ConfigureAwait(false);
+                Interlocked.Exchange(ref _stateUpdateProcessorActive, 0);
             }
+            if (_inboundStateUpdates.IsEmpty || Interlocked.CompareExchange(ref _stateUpdateProcessorActive, 1, 0) != 0) break;
         }
+        failure?.Throw();
+        return Task.CompletedTask;
     }
 
     private void OnConversationSavedDetailed(ConversationSavedEventInfo info)
@@ -2362,12 +2486,7 @@ public sealed class RemoteSessionService
         {
             if (!_sessions.TryGetValue(envelope.SourceDeviceId, out session!))
             {
-                session = new RemoteDeviceSession
-                {
-                    RemoteDeviceId = envelope.SourceDeviceId,
-                    RemoteDeviceName = envelope.SourceDeviceId
-                };
-                _sessions[envelope.SourceDeviceId] = session;
+                session = EnsureSession(envelope.SourceDeviceId);
                 AutomatonDebug.Log($"[REMOTE_BUSY_START] HandleSessionOpen: created new RemoteDeviceSession sessionId={session.SessionId} for remote {envelope.SourceDeviceId}");
             }
             else
@@ -2420,8 +2539,10 @@ public sealed class RemoteSessionService
         RaiseChanged(session.SessionId);
     }
 
-    private async void HandleSessionInput(ConnectionEnvelope envelope)
+    private async Task HandleSessionInput(ConnectionEnvelope envelope, CancellationToken hostToken)
     {
+        hostToken.ThrowIfCancellationRequested();
+        using var outboundFlow = OutboundFlowScope.Enter(_workHost, envelope.SourceDeviceId);
         var body = ConnectionMessageSerializer.DeserializeBody<SessionInputBody>(envelope);
         if (body == null)
         {
@@ -2440,7 +2561,7 @@ public sealed class RemoteSessionService
         var isReplySuggestion = string.Equals(body.Kind, SessionInputBody.KindConversationSuggestReply, StringComparison.Ordinal);
         if (isReplySuggestion)
         {
-            await HandleReplySuggestionInputAsync(envelope, body, identity.DeviceId).ConfigureAwait(false);
+            await HandleReplySuggestionInputAsync(envelope, body, identity.DeviceId, hostToken).ConfigureAwait(false);
             return;
         }
 
@@ -2456,18 +2577,18 @@ public sealed class RemoteSessionService
 
         if (string.Equals(body.Kind, SessionInputBody.KindConversationSendStreaming, StringComparison.Ordinal))
         {
-            using var inputCancellation = new CancellationTokenSource();
+            using var inputCancellation = CancellationTokenSource.CreateLinkedTokenSource(hostToken);
             lock (_lock)
             {
-                _activeSessionInputCancellations[envelope.Id] = inputCancellation;
+                _activeSessionInputCancellations[(envelope.SourceDeviceId, envelope.Id)] = new(envelope.SourceDeviceId, inputCancellation);
             }
 
             try
             {
                 var textChunkSequence = 0;
                 var textSeqLock = new object();
-                var rawStreamRecorder = new RawStreamRecorder();
-                var streamingResult = await ExecuteConversationSendStreamingAsync(
+                var rawStreamRecorder = _workHost?.CreateRawStreamRecorder() ?? new RawStreamRecorder();
+                var streamingResult = await ExecuteConversationSendWithInteractionsAsync(
                     body,
                     delta =>
                     {
@@ -2522,7 +2643,10 @@ public sealed class RemoteSessionService
                         request,
                         inputCancellation.Token),
                     rawStreamRecorder,
-                    inputCancellation.Token).ConfigureAwait(false);
+                    inputCancellation.Token,
+                    interactions: body.PromptProtocolVersion == 1 ? new RemoteConversationInteractions(
+                        (request, token) => RequestPermissionFromRemoteAsync(envelope.SourceDeviceId, envelope.Id, request, token, 1),
+                        (request, token) => RequestQuestionFromRemoteAsync(envelope.SourceDeviceId, envelope.Id, request, token, 1)) : null).ConfigureAwait(false);
 
                 // M3 (XCHAT): after the streaming call returns, replay the
                 // recorded raw SSE lines to the remote as Stream = "raw"
@@ -2550,6 +2674,7 @@ public sealed class RemoteSessionService
                             },
                             targetDeviceId: envelope.SourceDeviceId,
                             replyTo: envelope.Id));
+                        await OutboundFlowScope.WaitAsync(inputCancellation.Token).ConfigureAwait(false);
                     }
                     AutomatonDebug.Log($"[XCHAT-RAW] Emitted {rawStreamRecorder.Lines.Count} raw line(s) to {envelope.SourceDeviceId} for envelope {envelope.Id}");
                 }
@@ -2601,7 +2726,7 @@ public sealed class RemoteSessionService
             {
                 lock (_lock)
                 {
-                    _activeSessionInputCancellations.Remove(envelope.Id);
+                    _activeSessionInputCancellations.Remove((envelope.SourceDeviceId, envelope.Id));
                 }
             }
 
@@ -2609,9 +2734,12 @@ public sealed class RemoteSessionService
         }
 
         RemoteCommandResult result;
+        using var commandLifetime = CancellationTokenSource.CreateLinkedTokenSource(hostToken);
+        lock (_lock) _activeSessionInputCancellations[(envelope.SourceDeviceId, envelope.Id)] = new(envelope.SourceDeviceId, commandLifetime);
         try
         {
-            result = await HandleSessionInputAsync(body);
+            result = await HandleSessionInputAsync(body, commandLifetime.Token);
+            commandLifetime.Token.ThrowIfCancellationRequested();
         }
         catch (Exception ex)
         {
@@ -2621,6 +2749,7 @@ public sealed class RemoteSessionService
                 Output = $"Remote command failed: {ex.Message}"
             };
         }
+        finally { lock (_lock) _activeSessionInputCancellations.Remove((envelope.SourceDeviceId, envelope.Id)); }
 
         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
             ConnectionMessageTypes.SessionEvent,
@@ -2652,15 +2781,20 @@ public sealed class RemoteSessionService
         }
 
         AutomatonDebug.LogWarning($"[SESSION_CANCEL] HandleSessionCancel: received session_cancel for requestId={requestId} (envelopeId={envelope?.Id}, from={envelope?.SourceDeviceId})");
+        if (CancelMemoryPage(envelope, requestId)) return;
+        if ((string.IsNullOrEmpty(envelope.TargetDeviceId) || envelope.TargetDeviceId == LocalDeviceId) &&
+            _workHost?.CancelRemoteRequest(envelope.SourceDeviceId, requestId) == true) return;
 
         CancellationTokenSource? cancellation;
         lock (_lock)
         {
-            if (!_activeSessionInputCancellations.TryGetValue(requestId, out cancellation))
+            if (!_activeSessionInputCancellations.TryGetValue((envelope.SourceDeviceId, requestId), out var active) ||
+                !string.IsNullOrEmpty(envelope.TargetDeviceId) && envelope.TargetDeviceId != LocalDeviceId)
             {
                 AutomatonDebug.LogWarning($"[SESSION_CANCEL] HandleSessionCancel: no active session_input CTS for requestId={requestId} (turn may have already ended, or never started on this host); nothing to cancel");
                 return;
             }
+            cancellation = active.Cancellation;
         }
 
         AutomatonDebug.LogWarning($"[SESSION_CANCEL] HandleSessionCancel: cancelling active session_input CTS for requestId={requestId}; the LLM/tool loop should now unwind");
@@ -2700,7 +2834,7 @@ public sealed class RemoteSessionService
     /// device with a cancellation source registered under the request id, as a streaming send
     /// has, so the asker's session_cancel aborts the model request instead of letting it run on.
     /// </summary>
-    private async Task HandleReplySuggestionInputAsync(ConnectionEnvelope envelope, SessionInputBody body, string localDeviceId)
+    private async Task HandleReplySuggestionInputAsync(ConnectionEnvelope envelope, SessionInputBody body, string localDeviceId, CancellationToken hostToken)
     {
         if (envelope == null)
         {
@@ -2713,10 +2847,10 @@ public sealed class RemoteSessionService
         }
 
         AutomatonDebug.Log($"[ReplySuggestion] RemoteSessionService.HandleReplySuggestionInputAsync: Entry - requestId={envelope.Id}, stateId={body.StateId}, from={envelope.SourceDeviceId}");
-        using var inputCancellation = new CancellationTokenSource();
+        using var inputCancellation = CancellationTokenSource.CreateLinkedTokenSource(hostToken);
         lock (_lock)
         {
-            _activeSessionInputCancellations[envelope.Id] = inputCancellation;
+            _activeSessionInputCancellations[(envelope.SourceDeviceId, envelope.Id)] = new(envelope.SourceDeviceId, inputCancellation);
         }
 
         RemoteCommandResult result;
@@ -2738,7 +2872,7 @@ public sealed class RemoteSessionService
         {
             lock (_lock)
             {
-                _activeSessionInputCancellations.Remove(envelope.Id);
+                _activeSessionInputCancellations.Remove((envelope.SourceDeviceId, envelope.Id));
             }
         }
 
@@ -2799,6 +2933,7 @@ public sealed class RemoteSessionService
 
     private async Task<RemoteCommandResult> HandleSessionInputAsync(SessionInputBody body, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // Route conversation-specific kinds before falling back to text commands
         if (string.Equals(body.Kind, SessionInputBody.KindConversationGet, StringComparison.Ordinal))
         {
@@ -2807,12 +2942,12 @@ public sealed class RemoteSessionService
 
         if (string.Equals(body.Kind, SessionInputBody.KindConversationSend, StringComparison.Ordinal))
         {
-            return await ExecuteConversationSendAsync(body, CancellationToken.None).ConfigureAwait(false);
+            return await ExecuteConversationSendAsync(body, cancellationToken).ConfigureAwait(false);
         }
 
         if (string.Equals(body.Kind, SessionInputBody.KindConversationSendStreaming, StringComparison.Ordinal))
         {
-            return await ExecuteConversationSendStreamingAsync(body, null, null, null, null, null, CancellationToken.None).ConfigureAwait(false);
+            return await ExecuteConversationSendStreamingAsync(body, null, null, null, null, null, cancellationToken).ConfigureAwait(false);
         }
 
         if (string.Equals(body.Kind, SessionInputBody.KindConversationConfigure, StringComparison.Ordinal))
@@ -2841,7 +2976,7 @@ public sealed class RemoteSessionService
             return new RemoteCommandResult { Success = false, Output = "No command received. Try `help`." };
         }
 
-        return await _remoteCommandHandler.ExecuteAsync(body.Text, CancellationToken.None).ConfigureAwait(false);
+        return await _remoteCommandHandler.ExecuteAsync(body.Text, cancellationToken).ConfigureAwait(false);
     }
 
     private void HandleSessionEvent(ConnectionEnvelope envelope)
@@ -2857,7 +2992,7 @@ public sealed class RemoteSessionService
         }
     }
 
-    private void HandleSessionEventCore(ConnectionEnvelope envelope)
+    private void HandleSessionEventUnchecked(ConnectionEnvelope envelope)
     {
         var body = ConnectionMessageSerializer.DeserializeBody<SessionEventBody>(envelope);
         if (body == null)
@@ -2888,11 +3023,12 @@ public sealed class RemoteSessionService
 
             if (!string.IsNullOrWhiteSpace(requestId))
             {
-                TaskCompletionSource<bool>? pendingPermission = null;
+                PendingPrompt<bool>? pendingPermission = null;
                 lock (_lock)
                 {
-                    if (_pendingPermissionResponses.TryGetValue(requestId, out pendingPermission))
+                    if (_pendingPermissionResponses.TryGetValue(requestId, out var candidate) && candidate.Accepts(envelope, requestId, _deviceIdentityService.LoadOrCreate().DeviceId))
                     {
+                        pendingPermission = candidate;
                         _pendingPermissionResponses.Remove(requestId);
                     }
                 }
@@ -2900,10 +3036,11 @@ public sealed class RemoteSessionService
                 if (pendingPermission != null)
                 {
                     AutomatonDebug.Log($"[RemoteSessionService] Received permission response: requestId={requestId}, granted={response?.Granted == true}");
-                    pendingPermission.TrySetResult(response?.Granted == true);
+                    pendingPermission.Completion.TrySetResult(response?.Granted == true);
                     return;
                 }
             }
+            return; // An expired or mismatched approval is control metadata, never session text.
         }
 
         if (string.Equals(body.Stream, "question_response", StringComparison.OrdinalIgnoreCase))
@@ -2929,11 +3066,12 @@ public sealed class RemoteSessionService
 
             if (!string.IsNullOrWhiteSpace(questionRequestId))
             {
-                TaskCompletionSource<QuestionResponse>? pendingQuestion = null;
+                PendingPrompt<QuestionResponse>? pendingQuestion = null;
                 lock (_lock)
                 {
-                    if (_pendingQuestionResponses.TryGetValue(questionRequestId, out pendingQuestion))
+                    if (_pendingQuestionResponses.TryGetValue(questionRequestId, out var candidate) && candidate.Accepts(envelope, questionRequestId, _deviceIdentityService.LoadOrCreate().DeviceId))
                     {
+                        pendingQuestion = candidate;
                         _pendingQuestionResponses.Remove(questionRequestId);
                     }
                 }
@@ -2941,7 +3079,7 @@ public sealed class RemoteSessionService
                 if (pendingQuestion != null)
                 {
                     AutomatonDebug.Log($"[RemoteSessionService] Received question response: requestId={questionRequestId}, timedOut={questionResponse?.Response?.TimedOut == true}");
-                    pendingQuestion.TrySetResult(questionResponse?.Response ?? QuestionResponse.Unanswered());
+                    pendingQuestion.Completion.TrySetResult(questionResponse?.Response ?? QuestionResponse.Unanswered());
                     return;
                 }
 
@@ -2949,7 +3087,12 @@ public sealed class RemoteSessionService
                 // two surfaces can both be showing the same question.
                 AutomatonDebug.Log($"[RemoteSessionService] Question response for {questionRequestId} arrived with nothing waiting - ignoring");
             }
+            return;
         }
+
+        // Prompt closure is control metadata consumed by a negotiated client bridge.
+        // It must never complete a query or become a conversation message.
+        if (string.Equals(body.Stream, "prompt_closed", StringComparison.OrdinalIgnoreCase)) return;
 
         // Forward question_request events the same way permission requests go, so
         // whichever device is driving the chat is the one that gets asked.
@@ -2978,6 +3121,7 @@ public sealed class RemoteSessionService
         }
 
         PendingRemoteQuery? pendingQuery = null;
+        var completingQuery = false;
         if (!string.IsNullOrWhiteSpace(envelope.ReplyTo))
         {
             lock (_lock)
@@ -2993,19 +3137,7 @@ public sealed class RemoteSessionService
                         // This is a completion event or non-streaming query - remove now
                         _pendingQueries.Remove(envelope.ReplyTo);
                         pendingQuery.StreamingCompleted = true;
-                        if (pendingQuery.PendingOutOfOrderChunks.Count > 0)
-                        {
-                            AutomatonDebug.LogWarning($"[STREAMORDER] Stream completed with {pendingQuery.PendingOutOfOrderChunks.Count} chunks still buffered (gap never filled); transcript reconcile will recover content. lastReceived={pendingQuery.LastReceivedSeq} bufferedSeqs=[{string.Join(",", pendingQuery.PendingOutOfOrderChunks.Keys)}]");
-                            pendingQuery.PendingOutOfOrderChunks.Clear();
-                        }
-                        // M4 (XCHAT): flush the raw replay on stream end. This
-                        // is the analog of the owner's post-loop
-                        // FlushPendingReasoningBlock call — it emits a single
-                        // trimmed <think>...</think> block to the OnChunk
-                        // callback for any reasoning that didn't get a
-                        // following content delta, matching what reload
-                        // reconstruction would produce.
-                        FlushRawReplay(pendingQuery);
+                        completingQuery = true;
                     }
                 }
             }
@@ -3013,6 +3145,21 @@ public sealed class RemoteSessionService
 
         if (pendingQuery != null)
         {
+            if (completingQuery)
+            {
+                // Keep lock order pending -> service, and never hold the service
+                // lock while applying replay state or invoking user callbacks.
+                lock (pendingQuery)
+                {
+                    if (pendingQuery.PendingOutOfOrderChunks.Count > 0)
+                    {
+                        AutomatonDebug.LogWarning($"[STREAMORDER] Stream completed with {pendingQuery.PendingOutOfOrderChunks.Count} chunks still buffered; canonical transcript reconciliation will recover content.");
+                        pendingQuery.PendingOutOfOrderChunks.Clear();
+                    }
+                    pendingQuery.PendingRawOutOfOrderChunks.Clear();
+                    FlushRawReplay(pendingQuery);
+                }
+            }
             // For streaming queries, call OnStreamEvent only for structured
             // conversation events. Text chunks and final status payloads share
             // SessionEvent but use different chunk formats.
@@ -3054,6 +3201,9 @@ public sealed class RemoteSessionService
                     var expectedFirstSeq = usingTextSeq ? 1 : -1;
                     DeliverStreamingChunk(pendingQuery, orderingSeq, body.Chunk, expectedFirstSeq);
                 }
+                catch (RemoteQueryResponseException) { throw; }
+                catch (Exception ex) when (_queryResponseLimits != null && ex is FormatException or System.Text.DecoderFallbackException)
+                { throw new RemoteQueryResponseException("Remote query text stream contains invalid base64/UTF-8. The request was not replayed."); }
                 catch (Exception ex)
                 {
                     AutomatonDebug.LogError($"[RemoteSessionService] Error decoding base64 chunk in OnChunk callback: {ex.Message}");
@@ -3087,6 +3237,9 @@ public sealed class RemoteSessionService
                     var expectedFirstSeq = usingTextSeq ? 1 : -1;
                     DeliverRawLineChunk(pendingQuery, orderingSeq, body.Chunk, expectedFirstSeq);
                 }
+                catch (RemoteQueryResponseException) { throw; }
+                catch (Exception ex) when (_queryResponseLimits != null && ex is FormatException or System.Text.DecoderFallbackException)
+                { throw new RemoteQueryResponseException("Remote query raw stream contains invalid base64/UTF-8. The request was not replayed."); }
                 catch (Exception ex)
                 {
                     AutomatonDebug.LogError($"[XCHAT-RAW] Error decoding base64 raw line in DeliverRawLineChunk: {ex.Message}");
@@ -3108,7 +3261,7 @@ public sealed class RemoteSessionService
             // Only complete the query on status or error (final events), or for non-streaming queries
             if (!pendingQuery.IsStreaming || pendingQuery.StreamingCompleted)
             {
-                pendingQuery.Completion.TrySetResult(new RemoteCommandResult
+                CompleteQueryResponse(pendingQuery, new RemoteCommandResult
                 {
                     Success = !string.Equals(body.Kind, "error", StringComparison.OrdinalIgnoreCase),
                     Output = body.Chunk ?? string.Empty
@@ -3364,8 +3517,9 @@ public sealed class RemoteSessionService
         // The actual compaction will happen when the conversation is next loaded
     }
 
-    private async void HandleConversationSetPermissionMode(ConnectionEnvelope envelope)
+    private async Task HandleConversationSetPermissionMode(ConnectionEnvelope envelope, CancellationToken hostToken)
     {
+        hostToken.ThrowIfCancellationRequested();
         var body = ConnectionMessageSerializer.DeserializeBody<ConversationSetPermissionModeBody>(envelope);
         if (body == null)
         {
@@ -3384,6 +3538,7 @@ public sealed class RemoteSessionService
                 var state = await persistence.LoadStateAsync();
                 if (state != null)
                 {
+                    hostToken.ThrowIfCancellationRequested();
                     state.FullPermissionMode = body.FullPermissionMode;
                     await persistence.SaveStateAsync(state);
                     AutomatonDebug.Log($"[RemoteSessionService] HandleConversationSetPermissionMode: Persisted FullPermissionMode={body.FullPermissionMode} to state {stateId}");
@@ -3812,28 +3967,39 @@ public sealed class RemoteSessionService
     {
         if (_sessions.TryGetValue(remoteDeviceId, out var session))
         {
+            TouchSession(session);
             return session;
         }
 
+        MakeSessionCapacity(remoteDeviceId);
         session = new RemoteDeviceSession
         {
             RemoteDeviceId = remoteDeviceId,
             RemoteDeviceName = remoteDeviceId
         };
         _sessions[remoteDeviceId] = session;
+        TouchSession(session);
         return session;
     }
 
-    private static void AddMessage(RemoteDeviceSession session, string direction, string text)
+    private void AddMessage(RemoteDeviceSession session, string direction, string text)
     {
+        if (_retention != null)
+        {
+            if (!_sessions.TryGetValue(session.RemoteDeviceId, out var retained) || !ReferenceEquals(retained, session)) return;
+            if (text.Length > _retention.MessageCharacters) { text = Clip(text, _retention.MessageCharacters); MarkTrimmed(session); }
+            _sessionCharacters += text.Length;
+            TouchSession(session);
+        }
         session.Messages.Add(new RemoteDeviceSessionMessage
         {
             Direction = direction,
             Text = text
         });
+        TrimSessionLog(session);
     }
 
-    private static void DeliverStreamingChunk(PendingRemoteQuery pendingQuery, int seq, string base64Chunk, int expectedFirstSeq)
+    private void DeliverStreamingChunk(PendingRemoteQuery pendingQuery, int seq, string base64Chunk, int expectedFirstSeq)
     {
         AutomatonDebug.Log($"[STREAMORDER] DeliverStreamingChunk: Entry seq={seq} expectedFirstSeq={expectedFirstSeq} last={pendingQuery?.LastReceivedSeq ?? -2}");
         if (pendingQuery == null)
@@ -3848,13 +4014,15 @@ public sealed class RemoteSessionService
             return;
         }
 
-        var decodedChunk = Encoding.UTF8.GetString(Convert.FromBase64String(base64Chunk));
+        var decodedChunk = DecodeQueryChunk(base64Chunk);
+        ChargeDecodedResponse(pendingQuery, decodedChunk.Length);
 
         if (seq < 0)
         {
             AutomatonDebug.Log($"[STREAMORDER] DeliverStreamingChunk: legacy chunk without seq, delivering immediately, length={decodedChunk.Length}");
+            if (!IsQueryResponseActive(pendingQuery)) return;
             pendingQuery.OnChunk?.Invoke(decodedChunk);
-            pendingQuery.StreamingChunks.Add(base64Chunk);
+            if (_queryResponseLimits == null) pendingQuery.StreamingChunks.Add(base64Chunk);
             AutomatonDebug.Log("[STREAMORDER] DeliverStreamingChunk: Exit (legacy)");
             return;
         }
@@ -3896,6 +4064,8 @@ public sealed class RemoteSessionService
             }
             else
             {
+                if (_queryResponseLimits != null && pendingQuery.LastReceivedSeq == int.MaxValue)
+                    throw new RemoteQueryResponseException("Remote query text sequence is exhausted.");
                 expectedNext = pendingQuery.LastReceivedSeq + 1;
             }
 
@@ -3913,6 +4083,7 @@ public sealed class RemoteSessionService
                     return;
                 }
 
+                CheckResponseOrdering(pendingQuery, seq, expectedNext, pendingQuery.PendingOutOfOrderChunks.Count);
                 pendingQuery.PendingOutOfOrderChunks[seq] = decodedChunk;
                 AutomatonDebug.LogWarning($"[STREAMORDER] Buffering out-of-order chunk: seq={seq}, expectedNext={expectedNext}, missing={seq - expectedNext}, bufferedCount={pendingQuery.PendingOutOfOrderChunks.Count}");
                 return;
@@ -3929,7 +4100,7 @@ public sealed class RemoteSessionService
                 var nextSeq = pendingQuery.LastReceivedSeq + 1;
                 pendingQuery.PendingOutOfOrderChunks.Remove(nextSeq);
                 readyChunks.Add(nextChunk);
-                readyBase64Chunks.Add(Convert.ToBase64String(Encoding.UTF8.GetBytes(nextChunk)));
+                if (_queryResponseLimits == null) readyBase64Chunks.Add(Convert.ToBase64String(Encoding.UTF8.GetBytes(nextChunk)));
                 pendingQuery.ProcessedSequences.Add(nextSeq);
                 pendingQuery.LastReceivedSeq = nextSeq;
             }
@@ -3944,8 +4115,9 @@ public sealed class RemoteSessionService
         {
             try
             {
+                if (!IsQueryResponseActive(pendingQuery)) return;
                 pendingQuery.OnChunk?.Invoke(readyChunks[i]);
-                pendingQuery.StreamingChunks.Add(readyBase64Chunks[i]);
+                if (_queryResponseLimits == null) pendingQuery.StreamingChunks.Add(readyBase64Chunks[i]);
             }
             catch (Exception ex)
             {
@@ -3982,7 +4154,8 @@ public sealed class RemoteSessionService
             return;
         }
 
-        var decodedLine = Encoding.UTF8.GetString(Convert.FromBase64String(base64Line));
+        var decodedLine = DecodeQueryChunk(base64Line);
+        ChargeDecodedResponse(pendingQuery, decodedLine.Length);
 
         if (seq < 0)
         {
@@ -4019,6 +4192,8 @@ public sealed class RemoteSessionService
             }
             else
             {
+                if (_queryResponseLimits != null && pendingQuery.LastReceivedRawSeq == int.MaxValue)
+                    throw new RemoteQueryResponseException("Remote query raw sequence is exhausted.");
                 expectedNext = pendingQuery.LastReceivedRawSeq + 1;
             }
 
@@ -4036,6 +4211,7 @@ public sealed class RemoteSessionService
                     return;
                 }
 
+                CheckResponseOrdering(pendingQuery, seq, expectedNext, pendingQuery.PendingRawOutOfOrderChunks.Count);
                 pendingQuery.PendingRawOutOfOrderChunks[seq] = decodedLine;
                 AutomatonDebug.LogWarning($"[XCHAT-RAW] Buffering out-of-order raw line: seq={seq}, expectedNext={expectedNext}, missing={seq - expectedNext}, bufferedCount={pendingQuery.PendingRawOutOfOrderChunks.Count}");
                 return;
@@ -4065,7 +4241,7 @@ public sealed class RemoteSessionService
         {
             try
             {
-                ReplayRawLine(pendingQuery, readyLines[i]);
+                lock (pendingQuery) ReplayRawLine(pendingQuery, readyLines[i]);
             }
             catch (Exception ex)
             {
@@ -4327,34 +4503,11 @@ public sealed class RemoteSessionService
     /// <summary>
     /// Receives a <c>remember_search_response</c> reply and completes the matching pending RPC.
     /// </summary>
-    private void HandleRememberSearchResponse(ConnectionEnvelope envelope)
-    {
-        AutomatonDebug.Log("[REMOTESESSION] HandleRememberSearchResponse: Entry");
-        if (envelope == null || string.IsNullOrWhiteSpace(envelope.ReplyTo))
-        {
-            AutomatonDebug.LogWarning("[REMOTESESSION] HandleRememberSearchResponse: missing replyTo");
-            return;
-        }
-
-        TaskCompletionSource<RememberSearchResponseBody>? tcs;
-        lock (_lock)
-        {
-            if (!_pendingRememberSearches.Remove(envelope.ReplyTo, out tcs))
-            {
-                AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearchResponse: no pending RPC for replyTo='{envelope.ReplyTo}'");
-                return;
-            }
-        }
-
-        var body = ConnectionMessageSerializer.DeserializeBody<RememberSearchResponseBody>(envelope)
-                   ?? new RememberSearchResponseBody { Error = "Empty response body" };
-        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberSearchResponse: completing RPC, hits={body.Hits.Count}, error='{body.Error ?? "<none>"}'");
-        tcs.TrySetResult(body);
-    }
+    private void HandleRememberSearchResponse(ConnectionEnvelope envelope) => CompletePendingRpc(envelope, _pendingRememberSearches);
 
     /// <summary>
     /// Issues a <c>remember_search</c> RPC to another device on the network and awaits its reply.
-    /// Times out after <paramref name="timeout"/> (default 10s) and throws <see cref="TimeoutException"/>.
+    /// Times out after <paramref name="timeout"/> (default 60s) and throws <see cref="TimeoutException"/>.
     /// </summary>
     public async Task<RememberSearchResponseBody> SearchRemoteMemoryAsync(
         string targetDeviceId,
@@ -4402,6 +4555,7 @@ public sealed class RemoteSessionService
         }
 
         Assertions.AssertNotNullOrEmpty(request.Query, "request.Query");
+        if (request.Page != null) cancellationToken.ThrowIfCancellationRequested();
 
         var identity = _deviceIdentityService.LoadOrCreate();
         targetDeviceId = ResolveTargetDeviceId(targetDeviceId, identity.DeviceId);
@@ -4411,37 +4565,8 @@ public sealed class RemoteSessionService
             throw new InvalidOperationException("targetDeviceId is this device; call ConversationSearchService directly instead.");
         }
 
-        var requestId = Guid.NewGuid().ToString();
-        var tcs = new TaskCompletionSource<RememberSearchResponseBody>(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_lock)
-        {
-            _pendingRememberSearches[requestId] = tcs;
-        }
-
-        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(60);
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(effectiveTimeout);
-        await using var registration = timeoutCts.Token.Register(() =>
-        {
-            lock (_lock)
-            {
-                _pendingRememberSearches.Remove(requestId);
-            }
-            tcs.TrySetException(cancellationToken.IsCancellationRequested
-                ? (Exception)new OperationCanceledException(cancellationToken)
-                : new TimeoutException($"remember_search RPC to '{targetDeviceId}' timed out after {effectiveTimeout.TotalSeconds:F0}s"));
-        });
-
-        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-            ConnectionMessageTypes.RememberSearch,
-            identity.DeviceId,
-            request,
-            targetDeviceId: targetDeviceId,
-            envelopeId: requestId));
-
-        var result = await tcs.Task.ConfigureAwait(false);
-        AutomatonDebug.Log($"[REMOTESESSION] SearchRemoteMemoryAsync: Exiting - hits={result.Hits.Count}, error='{result.Error ?? "<none>"}'");
-        return result;
+        return await SendRpcAndAwaitAsync(ConnectionMessageTypes.RememberSearch, identity.DeviceId, targetDeviceId,
+            request, request.Page != null, _pendingRememberSearches, timeout ?? TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -4600,30 +4725,7 @@ public sealed class RemoteSessionService
     /// <summary>
     /// Receives a <c>remember_get_response</c> reply and completes the matching pending RPC.
     /// </summary>
-    private void HandleRememberGetResponse(ConnectionEnvelope envelope)
-    {
-        AutomatonDebug.Log("[REMOTESESSION] HandleRememberGetResponse: Entry");
-        if (envelope == null || string.IsNullOrWhiteSpace(envelope.ReplyTo))
-        {
-            AutomatonDebug.LogWarning("[REMOTESESSION] HandleRememberGetResponse: missing replyTo");
-            return;
-        }
-
-        TaskCompletionSource<RememberGetResponseBody>? tcs;
-        lock (_lock)
-        {
-            if (!_pendingRememberGets.Remove(envelope.ReplyTo, out tcs))
-            {
-                AutomatonDebug.Log($"[REMOTESESSION] HandleRememberGetResponse: no pending RPC for replyTo='{envelope.ReplyTo}'");
-                return;
-            }
-        }
-
-        var body = ConnectionMessageSerializer.DeserializeBody<RememberGetResponseBody>(envelope)
-                   ?? new RememberGetResponseBody { Error = "Empty response body" };
-        AutomatonDebug.Log($"[REMOTESESSION] HandleRememberGetResponse: completing RPC, found={body.Found}, messages={body.Messages.Count}, error='{body.Error ?? "<none>"}'");
-        tcs.TrySetResult(body);
-    }
+    private void HandleRememberGetResponse(ConnectionEnvelope envelope) => CompletePendingRpc(envelope, _pendingRememberGets);
 
     /// <summary>
     /// Issues a <c>remember_get</c> RPC to another device on the network and awaits its reply.
@@ -4668,6 +4770,7 @@ public sealed class RemoteSessionService
         }
 
         Assertions.AssertNotNullOrEmpty(request.ConversationId, "request.ConversationId");
+        if (request.Page != null) cancellationToken.ThrowIfCancellationRequested();
 
         var identity = _deviceIdentityService.LoadOrCreate();
         targetDeviceId = ResolveTargetDeviceId(targetDeviceId, identity.DeviceId);
@@ -4677,37 +4780,8 @@ public sealed class RemoteSessionService
             throw new InvalidOperationException("targetDeviceId is this device; query the local conversation store directly instead.");
         }
 
-        var requestId = Guid.NewGuid().ToString();
-        var tcs = new TaskCompletionSource<RememberGetResponseBody>(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_lock)
-        {
-            _pendingRememberGets[requestId] = tcs;
-        }
-
-        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(60);
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(effectiveTimeout);
-        await using var registration = timeoutCts.Token.Register(() =>
-        {
-            lock (_lock)
-            {
-                _pendingRememberGets.Remove(requestId);
-            }
-            tcs.TrySetException(cancellationToken.IsCancellationRequested
-                ? (Exception)new OperationCanceledException(cancellationToken)
-                : new TimeoutException($"remember_get RPC to '{targetDeviceId}' timed out after {effectiveTimeout.TotalSeconds:F0}s"));
-        });
-
-        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-            ConnectionMessageTypes.RememberGet,
-            identity.DeviceId,
-            request,
-            targetDeviceId: targetDeviceId,
-            envelopeId: requestId));
-
-        var result = await tcs.Task.ConfigureAwait(false);
-        AutomatonDebug.Log($"[REMOTESESSION] GetRemoteConversationAsync: Exiting - found={result.Found}, messages={result.Messages.Count}");
-        return result;
+        return await SendRpcAndAwaitAsync(ConnectionMessageTypes.RememberGet, identity.DeviceId, targetDeviceId,
+            request, request.Page != null, _pendingRememberGets, timeout ?? TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>This device's own canonical DeviceId.</summary>
@@ -4748,11 +4822,14 @@ public sealed class RemoteSessionService
             return;
         }
 
-        _ = Task.Run(() => RunToolInvokeAsync(envelope));
+        StartRemoteRequest(envelope, "remote tool invocation", token => RunToolInvokeAsync(envelope, token), background: true);
     }
 
-    private async Task RunToolInvokeAsync(ConnectionEnvelope envelope)
+    private async Task RunToolInvokeAsync(ConnectionEnvelope envelope, CancellationToken hostToken)
     {
+        hostToken.ThrowIfCancellationRequested();
+        using var invocationLifetime = CancellationTokenSource.CreateLinkedTokenSource(hostToken);
+        lock (_lock) _activeSessionInputCancellations[(envelope.SourceDeviceId, envelope.Id)] = new(envelope.SourceDeviceId, invocationLifetime);
         var identity = _deviceIdentityService.LoadOrCreate();
         var sourceDeviceId = envelope.SourceDeviceId;
         var replyTo = envelope.Id;
@@ -4803,8 +4880,11 @@ public sealed class RemoteSessionService
             }
 
             var context = BuildRemoteToolContext();
+            context.CancellationToken = invocationLifetime.Token;
             AutomatonDebug.Log($"[REMOTESESSION] RunToolInvokeAsync: executing '{body.ToolId}' with directory='{context.Directory}'");
+            invocationLifetime.Token.ThrowIfCancellationRequested();
             var result = await tool.ExecuteAsync(body.ArgsJson ?? "{}", context).ConfigureAwait(false);
+            invocationLifetime.Token.ThrowIfCancellationRequested();
 
             var resultJson = JsonSerializer.Serialize(result);
             AutomatonDebug.Log($"[REMOTESESSION] RunToolInvokeAsync: tool '{body.ToolId}' completed, resultLen={resultJson.Length}");
@@ -4815,6 +4895,7 @@ public sealed class RemoteSessionService
             AutomatonDebug.LogError($"[REMOTESESSION] RunToolInvokeAsync failed: {ex.Message}");
             Reply(new ToolInvokeResponseBody { Error = ex.Message });
         }
+        finally { lock (_lock) _activeSessionInputCancellations.Remove((envelope.SourceDeviceId, envelope.Id)); }
         AutomatonDebug.Log("[REMOTESESSION] RunToolInvokeAsync: Exiting");
     }
 
@@ -4842,30 +4923,7 @@ public sealed class RemoteSessionService
     /// <summary>
     /// Receives a <c>tool_invoke_response</c> reply and completes the matching pending RPC.
     /// </summary>
-    private void HandleToolInvokeResponse(ConnectionEnvelope envelope)
-    {
-        AutomatonDebug.Log("[REMOTESESSION] HandleToolInvokeResponse: Entry");
-        if (envelope == null || string.IsNullOrWhiteSpace(envelope.ReplyTo))
-        {
-            AutomatonDebug.LogWarning("[REMOTESESSION] HandleToolInvokeResponse: missing replyTo");
-            return;
-        }
-
-        TaskCompletionSource<ToolInvokeResponseBody>? tcs;
-        lock (_lock)
-        {
-            if (!_pendingToolInvokes.Remove(envelope.ReplyTo, out tcs))
-            {
-                AutomatonDebug.Log($"[REMOTESESSION] HandleToolInvokeResponse: no pending RPC for replyTo='{envelope.ReplyTo}'");
-                return;
-            }
-        }
-
-        var body = ConnectionMessageSerializer.DeserializeBody<ToolInvokeResponseBody>(envelope)
-                   ?? new ToolInvokeResponseBody { Error = "Empty response body" };
-        AutomatonDebug.Log($"[REMOTESESSION] HandleToolInvokeResponse: completing RPC, error='{body.Error ?? "<none>"}'");
-        tcs.TrySetResult(body);
-    }
+    private void HandleToolInvokeResponse(ConnectionEnvelope envelope) => CompletePendingRpc(envelope, _pendingToolInvokes);
 
     /// <summary>
     /// Issues a <c>tool_invoke</c> RPC to another device: runs <paramref name="toolId"/> there with
@@ -4891,37 +4949,8 @@ public sealed class RemoteSessionService
             throw new InvalidOperationException("targetDeviceId is this device; run the tool locally instead.");
         }
 
-        var requestId = Guid.NewGuid().ToString();
-        var tcs = new TaskCompletionSource<ToolInvokeResponseBody>(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_lock)
-        {
-            _pendingToolInvokes[requestId] = tcs;
-        }
-
-        var effectiveTimeout = timeout ?? TimeSpan.FromMinutes(5);
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(effectiveTimeout);
-        await using var registration = timeoutCts.Token.Register(() =>
-        {
-            lock (_lock)
-            {
-                _pendingToolInvokes.Remove(requestId);
-            }
-            tcs.TrySetException(cancellationToken.IsCancellationRequested
-                ? (Exception)new OperationCanceledException(cancellationToken)
-                : new TimeoutException($"tool_invoke RPC ('{toolId}') to '{targetDeviceId}' timed out after {effectiveTimeout.TotalSeconds:F0}s"));
-        });
-
-        EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
-            ConnectionMessageTypes.ToolInvoke,
-            identity.DeviceId,
-            new ToolInvokeBody { ToolId = toolId, ArgsJson = argsJson },
-            targetDeviceId: targetDeviceId,
-            envelopeId: requestId));
-
-        var result = await tcs.Task.ConfigureAwait(false);
-        AutomatonDebug.Log($"[REMOTESESSION] InvokeRemoteToolAsync: Exiting - error='{result.Error ?? "<none>"}'");
-        return result;
+        return await SendRpcAndAwaitAsync(ConnectionMessageTypes.ToolInvoke, identity.DeviceId, targetDeviceId,
+            new ToolInvokeBody { ToolId = toolId, ArgsJson = argsJson }, false, _pendingToolInvokes, timeout ?? TimeSpan.FromSeconds(300), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -4981,20 +5010,20 @@ public sealed class RemoteSessionService
         {
             _stateUpdateHistory.Add(new RemoteSessionQueueSnapshotItem
             {
-                Id = envelope.Id,
+                Id = RetainedMetadata(envelope.Id),
                 Status = "Outbound",
-                Type = envelope.Type,
-                SourceDeviceId = envelope.SourceDeviceId,
-                TargetDeviceId = envelope.TargetDeviceId,
-                SessionId = envelope.SessionId,
-                ReplyTo = envelope.ReplyTo,
+                Type = RetainedMetadata(envelope.Type),
+                SourceDeviceId = RetainedMetadata(envelope.SourceDeviceId),
+                TargetDeviceId = RetainedMetadata(envelope.TargetDeviceId),
+                SessionId = RetainedMetadata(envelope.SessionId),
+                ReplyTo = RetainedMetadata(envelope.ReplyTo),
                 TimestampUtc = envelope.TsUtc,
-                BodyJson = envelope.Body.ValueKind == JsonValueKind.Undefined ? string.Empty : envelope.Body.GetRawText()
+                BodyJson = DescribeRetainedBody(envelope.Body)
             });
 
-            if (_stateUpdateHistory.Count > 200)
+            if (_stateUpdateHistory.Count > (_retention?.DiagnosticEntries ?? 200))
             {
-                _stateUpdateHistory.RemoveRange(0, _stateUpdateHistory.Count - 200);
+                _stateUpdateHistory.RemoveRange(0, _stateUpdateHistory.Count - (_retention?.DiagnosticEntries ?? 200));
             }
         }
     }
@@ -5119,24 +5148,21 @@ public sealed class RemoteSessionService
     }
 
     private static async Task<RemoteCommandResult> ApplyConversationSettingsAsync(
-        SessionInputBody input,
+        ConversationSettingsChange change,
         string resolvedStateId,
         string fallbackWorkingDirectory)
     {
-        if (input.UseRolesEnabled is null &&
-            input.ShowThinkingEnabled is null &&
-            input.ShowToolCallsEnabled is null &&
-            input.CollapseThinkingEnabled is null &&
-            input.CollapseToolCallsEnabled is null &&
-            input.SelectedProviderKey is null &&
-            input.SelectedModelId is null &&
-            input.ReasoningEffort is null &&
-            input.Verbosity is null &&
-            input.SystemPrompt is null)
+        if (change == null)
+        {
+            throw new ArgumentNullException(nameof(change));
+        }
+
+        if (change.IsEmpty)
         {
             return new RemoteCommandResult { Success = true, Output = string.Empty };
         }
 
+        AutomatonDebug.Log($"RemoteSessionService.ApplyConversationSettingsAsync: Entry - stateId='{resolvedStateId}' change={change}");
         var workingDirectory = ResolveConversationWorkingDirectory(resolvedStateId, fallbackWorkingDirectory);
         var persistence = new ConversationPersistenceService(resolvedStateId);
         var state = await persistence.LoadStateAsync().ConfigureAwait(false) ?? new ConversationState
@@ -5156,86 +5182,13 @@ public sealed class RemoteSessionService
             state.Worktree = string.IsNullOrWhiteSpace(state.Directory) ? workingDirectory : state.Directory;
         }
 
-        if (input.UseRolesEnabled.HasValue)
-        {
-            state.UseRolesEnabled = input.UseRolesEnabled.Value;
-        }
-
-        if (input.ShowThinkingEnabled.HasValue)
-        {
-            state.ShowThinkingEnabled = input.ShowThinkingEnabled.Value;
-        }
-
-        if (input.ShowToolCallsEnabled.HasValue)
-        {
-            state.ShowToolCallsEnabled = input.ShowToolCallsEnabled.Value;
-        }
-
-        if (input.SelectedProviderKey != null)
-        {
-            state.SelectedProviderKey = string.IsNullOrWhiteSpace(input.SelectedProviderKey)
-                ? null
-                : input.SelectedProviderKey.Trim();
-        }
-
-        if (input.SelectedModelId != null)
-        {
-            state.SelectedModelId = string.IsNullOrWhiteSpace(input.SelectedModelId)
-                ? null
-                : input.SelectedModelId.Trim();
-        }
-
-        if (input.ReasoningEffort != null)
-        {
-            state.ReasoningEffort = string.IsNullOrWhiteSpace(input.ReasoningEffort)
-                ? null
-                : input.ReasoningEffort.Trim().ToLowerInvariant();
-        }
-
-        if (input.Verbosity != null)
-        {
-            state.Verbosity = ResponseVerbosity.Normalize(input.Verbosity);
-        }
-
-        if (input.SystemPrompt != null)
-        {
-            UpsertSystemPrompt(state.Messages, input.SystemPrompt);
-        }
+        change.ApplyTo(state);
 
         var saved = await persistence.SaveStateAsync(state).ConfigureAwait(false);
+        AutomatonDebug.Log($"RemoteSessionService.ApplyConversationSettingsAsync: Exit - stateId='{resolvedStateId}' saved={saved}");
         return saved
             ? new RemoteCommandResult { Success = true, Output = string.Empty }
             : new RemoteCommandResult { Success = false, Output = "Failed to save remote conversation settings." };
-    }
-
-    private static void UpsertSystemPrompt(List<Message> messages, string systemPrompt)
-    {
-        // The compaction summary is merged into the system message, and this runs on every
-        // send. Replacing the message outright deleted the summary a turn after it was
-        // written; it is carried onto the new prompt instead.
-        var replaced = messages
-            .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
-            .Select(message => message.Content)
-            .ToList();
-        var content = CompressionSupport.AdoptSummary(systemPrompt, replaced);
-        if (replaced.Any(text => CompressionSupport.ExtractSummaryBlock(text) != null))
-        {
-            AutomatonDebug.Log("RemoteSessionService.UpsertSystemPrompt: carried the compaction summary onto the new system prompt");
-        }
-
-        messages.RemoveAll(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase));
-
-        if (string.IsNullOrWhiteSpace(content))
-        {
-            return;
-        }
-
-        messages.Insert(0, new Message
-        {
-            Id = Guid.NewGuid().ToString(),
-            Role = "system",
-            Content = content
-        });
     }
 
     private void RaiseChanged(string sessionId)
@@ -5244,35 +5197,38 @@ public sealed class RemoteSessionService
         SessionChanged?.Invoke(this, sessionId);
     }
 
-    private void RecordStateUpdate(ConnectionEnvelope envelope, string status)
+    private RemoteSessionQueueSnapshotItem RecordStateUpdate(ConnectionEnvelope envelope, string status)
     {
         lock (_stateUpdateHistoryLock)
         {
-            _stateUpdateHistory.Add(new RemoteSessionQueueSnapshotItem
+            var entry = new RemoteSessionQueueSnapshotItem
             {
-                Id = envelope.Id,
+                Id = RetainedMetadata(envelope.Id),
                 Status = status,
-                Type = envelope.Type,
-                SourceDeviceId = envelope.SourceDeviceId,
-                TargetDeviceId = envelope.TargetDeviceId,
-                SessionId = envelope.SessionId,
-                ReplyTo = envelope.ReplyTo,
+                Type = RetainedMetadata(envelope.Type),
+                SourceDeviceId = RetainedMetadata(envelope.SourceDeviceId),
+                TargetDeviceId = RetainedMetadata(envelope.TargetDeviceId),
+                SessionId = RetainedMetadata(envelope.SessionId),
+                ReplyTo = RetainedMetadata(envelope.ReplyTo),
                 TimestampUtc = envelope.TsUtc,
-                BodyJson = envelope.Body.ValueKind == JsonValueKind.Undefined ? string.Empty : envelope.Body.GetRawText()
-            });
+                BodyJson = DescribeRetainedBody(envelope.Body)
+            };
+            _stateUpdateHistory.Add(entry);
 
-            if (_stateUpdateHistory.Count > 200)
+            if (_stateUpdateHistory.Count > (_retention?.DiagnosticEntries ?? 200))
             {
-                _stateUpdateHistory.RemoveRange(0, _stateUpdateHistory.Count - 200);
+                _stateUpdateHistory.RemoveRange(0, _stateUpdateHistory.Count - (_retention?.DiagnosticEntries ?? 200));
             }
+            return entry;
         }
     }
 
-    private void UpdateStateUpdateStatus(string envelopeId, string status)
+    private void UpdateStateUpdateStatus(string envelopeId, string status, string? peer = null)
     {
         lock (_stateUpdateHistoryLock)
         {
-            var item = _stateUpdateHistory.LastOrDefault(candidate => string.Equals(candidate.Id, envelopeId, StringComparison.Ordinal));
+            var item = _stateUpdateHistory.LastOrDefault(candidate => string.Equals(candidate.Id, envelopeId, StringComparison.Ordinal)
+                && (peer == null || candidate.SourceDeviceId == peer));
             if (item != null)
             {
                 item.Status = status;
@@ -5280,13 +5236,14 @@ public sealed class RemoteSessionService
         }
     }
 
-    private static RemoteDeviceSession Clone(RemoteDeviceSession session)
+    private RemoteDeviceSession Clone(RemoteDeviceSession session)
     {
-        return new RemoteDeviceSession
+        var result = new RemoteDeviceSession
         {
             SessionId = session.SessionId,
             RemoteDeviceId = session.RemoteDeviceId,
             RemoteDeviceName = session.RemoteDeviceName,
+            DiagnosticHistoryTruncated = session.DiagnosticHistoryTruncated,
             Messages = session.Messages
                 .Select(message => new RemoteDeviceSessionMessage
                 {
@@ -5296,5 +5253,8 @@ public sealed class RemoteSessionService
                 })
                 .ToList()
         };
+        if (session.DiagnosticHistoryTruncated)
+            result.Messages.Insert(0, new RemoteDeviceSessionMessage { Direction = "system", Text = TrimNotice });
+        return result;
     }
 }

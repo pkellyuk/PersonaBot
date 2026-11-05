@@ -12,6 +12,7 @@ public sealed class CliConnectionRuntimeCoordinator : IConnectionRuntimeCoordina
     private readonly CliMasterServerService _masterServerService;
     private readonly SlaveConnectionService _slaveConnectionService;
     private ConnectionConfig? _lastAppliedConfig;
+    private string? _lastAppliedRelayPin;
 
     public CliConnectionRuntimeCoordinator(
         ConnectionConfigService connectionConfigService,
@@ -31,7 +32,7 @@ public sealed class CliConnectionRuntimeCoordinator : IConnectionRuntimeCoordina
         if (_lastAppliedConfig is null)
             return true;
 
-        return !ConfigsAreEqual(_lastAppliedConfig, current);
+        return !ConfigsAreEqual(_lastAppliedConfig, current) || _lastAppliedRelayPin != RelayPin(current);
     }
 
     public async Task ApplyCurrentConfigAsync(CancellationToken cancellationToken = default)
@@ -40,10 +41,19 @@ public sealed class CliConnectionRuntimeCoordinator : IConnectionRuntimeCoordina
         await _slaveConnectionService.StopAsync();
 
         var config = _connectionConfigService.LoadOrCreate();
+        var applied = CloneConfig(config);
+        _lastAppliedRelayPin = RelayPin(config);
         switch (config.Mode)
         {
             case ConnectionMode.Master:
                 await _masterServerService.StartAsync(cancellationToken);
+                // Starting the listener persists its generated certificate metadata.
+                // Include only that applied metadata, not unrelated concurrent edits.
+                if (_masterServerService.AppliedCertificate is { } certificate)
+                {
+                    applied.Master.CertificatePath = certificate.Path;
+                    applied.Master.CertificateThumbprint = certificate.Thumbprint;
+                }
                 break;
             case ConnectionMode.Slave:
                 _slaveConnectionService.Start();
@@ -53,7 +63,14 @@ public sealed class CliConnectionRuntimeCoordinator : IConnectionRuntimeCoordina
                 break;
         }
 
-        _lastAppliedConfig = CloneConfig(config);
+        _lastAppliedConfig = applied;
+    }
+
+    private static string? RelayPin(ConnectionConfig config)
+    {
+        if (config.Mode != ConnectionMode.Slave) return null;
+        var endpoint = CliRelayCertificatePolicy.TryEndpoint(config.Slave.Server, config.Slave.Port.ToString());
+        return endpoint == null ? null : CliRelayCertificatePolicy.Read(endpoint);
     }
 
     private static bool ConfigsAreEqual(ConnectionConfig a, ConnectionConfig b)

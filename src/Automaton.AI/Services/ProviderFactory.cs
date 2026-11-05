@@ -11,10 +11,17 @@ namespace Automaton.AI.Services;
 public class ProviderFactory : IProviderFactory
 {
     private readonly ILoggerFactory _loggerFactory;
+    private readonly HttpClient? _httpClient;
 
     public ProviderFactory(ILoggerFactory loggerFactory)
     {
         _loggerFactory = loggerFactory;
+    }
+
+    /// <summary>Opt-in transport supplied and owned by the calling host.</summary>
+    public ProviderFactory(ILoggerFactory loggerFactory, HttpClient httpClient) : this(loggerFactory)
+    {
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     }
 
     public IAIProvider CreateProvider(string providerId, ProviderConfig config)
@@ -53,6 +60,8 @@ public class ProviderFactory : IProviderFactory
     private IAIProvider CreateLlamaCppProvider(string providerId, ProviderConfig config)
     {
         var logger = _loggerFactory.CreateLogger<LlamaCppHttpProvider>();
-        return new LlamaCppHttpProvider(config.BaseUrl!, config.ApiKey, config.RequestParameters, logger);
+        return _httpClient == null
+            ? new LlamaCppHttpProvider(config.BaseUrl!, config.ApiKey, config.RequestParameters, logger)
+            : new LlamaCppHttpProvider(_httpClient, config.BaseUrl!, config.ApiKey, config.RequestParameters, logger);
     }
 }

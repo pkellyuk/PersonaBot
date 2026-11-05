@@ -21,6 +21,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <AndroidAsset Include="..\Automaton.Core\Licenses\BitMiracle.LibTiff.NET-2.4.660.txt" Link="licenses\BitMiracle.LibTiff.NET-2.4.660.txt" />
     <AndroidResource Include="Resources\**\*.xml" />
     <AndroidResource Include="Resources\**\*.png" />
     <AndroidResource Include="Resources\**\*.json" />
@@ -33,6 +34,7 @@
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.0.2" />
     <PackageReference Include="Avalonia.Android" Version="12.0.2" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Android" Version="3.119.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.0.2" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.0.2" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.7" />

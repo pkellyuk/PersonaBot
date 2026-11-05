@@ -1,4 +1,5 @@
-﻿using System.Reflection;
+using System.Reflection;
+using System.Reflection.PortableExecutable;
 using System.Text;
 using System.Text.Json;
 using System.Collections.Immutable;
@@ -19,10 +20,14 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
     private static readonly SemaphoreSlim ExecutionLock = new(1, 1);
 
     private readonly IServiceProvider _serviceProvider;
+    private readonly CSharpScriptExecutionOptions _execution;
 
-    public CSharpScriptTool(IServiceProvider serviceProvider)
+    public CSharpScriptTool(IServiceProvider serviceProvider) : this(serviceProvider, null) { }
+
+    public CSharpScriptTool(IServiceProvider serviceProvider, CSharpScriptExecutionOptions? execution)
     {
         _serviceProvider = serviceProvider;
+        _execution = execution ?? new();
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
@@ -48,7 +53,7 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
         }
 
         var workdir = ResolveWorkingDirectory(parameters.Workdir, context.Directory);
-        await CheckPermissionAsync(context, parameters.Script, workdir);
+        if (!_execution.PermissionAlreadyGranted) await CheckPermissionAsync(context, parameters.Script, workdir);
         var timeoutMs = parameters.NoTimeout ? (int?)null : Math.Clamp(parameters.TimeoutMs ?? 120000, 1, 1800000);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
         if (timeoutMs.HasValue)
@@ -77,8 +82,8 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
         var originalOut = Console.Out;
         var originalError = Console.Error;
         var originalDirectory = Environment.CurrentDirectory;
-        using var stdoutWriter = new StringWriter();
-        using var stderrWriter = new StringWriter();
+        using var stdoutWriter = _execution.OutputWriterFactory?.Invoke() ?? new StringWriter();
+        using var stderrWriter = _execution.OutputWriterFactory?.Invoke() ?? new StringWriter();
 
         try
         {
@@ -98,12 +103,12 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
                 workdir,
                 timeoutMs,
                 returnValue,
-                stdoutWriter.ToString(),
-                stderrWriter.ToString(),
+                (stdoutWriter.ToString() ?? string.Empty),
+                (stderrWriter.ToString() ?? string.Empty),
                 null,
                 null);
 
-            var metadata = BuildMetadata(success: true, workdir, returnValue, stdoutWriter.ToString(), stderrWriter.ToString());
+            var metadata = BuildMetadata(success: true, workdir, returnValue, (stdoutWriter.ToString() ?? string.Empty), (stderrWriter.ToString() ?? string.Empty));
             metadata["strategy"] = strategy;
             if (strategyErrors.Count > 0)
             {
@@ -124,12 +129,12 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
                 workdir,
                 timeoutMs,
                 null,
-                stdoutWriter.ToString(),
-                stderrWriter.ToString(),
+                (stdoutWriter.ToString() ?? string.Empty),
+                (stderrWriter.ToString() ?? string.Empty),
                 "CompilationError",
                 ex.Message);
 
-            var metadata = BuildMetadata(success: false, workdir, null, stdoutWriter.ToString(), stderrWriter.ToString(), "CompilationError");
+            var metadata = BuildMetadata(success: false, workdir, null, (stdoutWriter.ToString() ?? string.Empty), (stderrWriter.ToString() ?? string.Empty), "CompilationError");
             metadata["strategy"] = ex.Strategy;
 
             return new ToolResult
@@ -146,8 +151,8 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
                 workdir,
                 timeoutMs,
                 null,
-                stdoutWriter.ToString(),
-                stderrWriter.ToString(),
+                (stdoutWriter.ToString() ?? string.Empty),
+                (stderrWriter.ToString() ?? string.Empty),
                 "Timeout",
                 ex.Message);
 
@@ -155,7 +160,7 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
             {
                 Title = "C# script timed out",
                 Output = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }),
-                Metadata = BuildMetadata(success: false, workdir, null, stdoutWriter.ToString(), stderrWriter.ToString(), "Timeout")
+                Metadata = BuildMetadata(success: false, workdir, null, (stdoutWriter.ToString() ?? string.Empty), (stderrWriter.ToString() ?? string.Empty), "Timeout")
             };
         }
         catch (Exception ex)
@@ -165,8 +170,8 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
                 workdir,
                 timeoutMs,
                 null,
-                stdoutWriter.ToString(),
-                stderrWriter.ToString(),
+                (stdoutWriter.ToString() ?? string.Empty),
+                (stderrWriter.ToString() ?? string.Empty),
                 ex.GetType().FullName,
                 ex.ToString());
 
@@ -174,7 +179,7 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
             {
                 Title = "C# script failed",
                 Output = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }),
-                Metadata = BuildMetadata(success: false, workdir, null, stdoutWriter.ToString(), stderrWriter.ToString(), ex.GetType().FullName)
+                Metadata = BuildMetadata(success: false, workdir, null, (stdoutWriter.ToString() ?? string.Empty), (stderrWriter.ToString() ?? string.Empty), ex.GetType().FullName)
             };
         }
         finally
@@ -197,12 +202,15 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
             var returnValue = await ExecuteWithScriptingAsync(script, context, workdir, cancellationToken);
             return (returnValue, "roslyn-script");
         }
-        catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+        catch (Exception ex) when (!IsCancellation(ex, cancellationToken) && (_execution.AllowRuntimeFallback || ex is ScriptCompilationException))
         {
             strategyErrors.Add($"roslyn-script: {ex.GetType().FullName}: {ex.Message}");
         }
 
-        var fallbackReturnValue = await ExecuteWithCompiledAssemblyAsync(script, context, workdir, cancellationToken);
+        object? fallbackReturnValue;
+        try { fallbackReturnValue = await ExecuteWithCompiledAssemblyAsync(script, context, workdir, cancellationToken); }
+        catch (ScriptCompilationException ex) when (!_execution.AllowRuntimeFallback)
+        { throw new ScriptCompilationException(ex.Strategy, string.Join(Environment.NewLine, strategyErrors.Append(ex.Message))); }
         return (fallbackReturnValue, "compiled-assembly");
     }
 
@@ -286,7 +294,7 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
         return invocationResult;
     }
 
-    private static ScriptOptions BuildScriptOptions()
+    private ScriptOptions BuildScriptOptions()
     {
         if (OperatingSystem.IsAndroid())
         {
@@ -323,6 +331,7 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
         }
 
         var references = referencePaths
+            .Where(path => !_execution.ManagedReferencesOnly || HasManagedMetadata(path))
             .Select(static path => MetadataReference.CreateFromFile(path))
             .ToArray();
 
@@ -374,6 +383,13 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
                 "Automaton.Core.Services",
                 "Automaton.Tools.Models",
                 "Automaton.Tools.Tools");
+    }
+
+    private static bool HasManagedMetadata(string path)
+    {
+        try { using var file = File.OpenRead(path); using var image = new PEReader(file); return image.HasMetadata; }
+        catch (IOException) { return false; }
+        catch (BadImageFormatException) { return false; }
     }
 
     private static IReadOnlyList<MetadataReference> BuildCompilationReferences()
@@ -604,7 +620,7 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
             });
     }
 
-    private static object CreatePayload(
+    private object CreatePayload(
         bool success,
         string workdir,
         int? timeoutMs,
@@ -629,7 +645,7 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
         };
     }
 
-    private static Dictionary<string, object> BuildMetadata(
+    private Dictionary<string, object> BuildMetadata(
         bool success,
         string workdir,
         object? returnValue,
@@ -649,7 +665,7 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
         };
     }
 
-    private static string FormatValue(object? value)
+    private string FormatValue(object? value)
     {
         if (value == null)
         {
@@ -658,17 +674,34 @@ public sealed class CSharpScriptTool : BaseTool<CSharpScriptToolParameters>
 
         if (value is string text)
         {
-            return text;
+            return CheckValueLength(text);
         }
 
         try
         {
+            if (_execution.MaximumFormattedValueCharacters is int maximum)
+            {
+                using var stream = new LimitedValueStream(checked(maximum * 4));
+                JsonSerializer.Serialize(stream, value, value.GetType(), new JsonSerializerOptions { WriteIndented = true });
+                return CheckValueLength(Encoding.UTF8.GetString(stream.GetBuffer(), 0, checked((int)stream.Length)));
+            }
             return JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true });
         }
-        catch
+        catch (Exception ex) when (ex is not FormattedValueLimitException)
         {
-            return value.ToString() ?? string.Empty;
+            return CheckValueLength(value.ToString() ?? string.Empty);
         }
+    }
+
+    private string CheckValueLength(string value) => _execution.MaximumFormattedValueCharacters is int maximum && value.Length > maximum
+        ? throw new FormattedValueLimitException() : value;
+    private sealed class FormattedValueLimitException() : IOException("Script return value exceeds the configured output limit.");
+    private sealed class LimitedValueStream(int maximum) : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count) { Check(count); base.Write(buffer, offset, count); }
+        public override void Write(ReadOnlySpan<byte> buffer) { Check(buffer.Length); base.Write(buffer); }
+        public override void WriteByte(byte value) { Check(1); base.WriteByte(value); }
+        private void Check(int count) { if (Position + count > maximum) throw new FormattedValueLimitException(); }
     }
 
     public sealed class ScriptGlobals

@@ -24,12 +24,13 @@ using Debug = AutomatonDebug;
 /// <summary>
 /// llama.cpp provider using direct HTTP calls to OpenAI-compatible API.
 /// </summary>
-public class LlamaCppHttpProvider : IAIProvider
+public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
 {
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(20);
     private static readonly TimeSpan StreamingIdleTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan StreamingCompletionGracePeriod = TimeSpan.FromSeconds(10);
     private readonly HttpClient _httpClient;
+    private readonly bool _borrowedClient;
     private readonly ILogger<LlamaCppHttpProvider>? _logger;
     private readonly string _baseUrl;
     private readonly string? _apiKey;
@@ -43,13 +44,35 @@ public class LlamaCppHttpProvider : IAIProvider
         string? apiKey,
         IReadOnlyDictionary<string, JsonElement>? requestParameters = null,
         ILogger<LlamaCppHttpProvider>? logger = null)
+        : this(baseUrl, apiKey, requestParameters, logger, null)
+    {
+    }
+
+    /// <summary>
+    /// Uses a caller-owned HTTP client without changing its defaults or disposing
+    /// it. Credentials are attached to each request, so the client can be pooled.
+    /// The caller must not configure shared default authorization headers/cookies.
+    /// </summary>
+    public LlamaCppHttpProvider(
+        HttpClient httpClient,
+        string baseUrl,
+        string? apiKey,
+        IReadOnlyDictionary<string, JsonElement>? requestParameters = null,
+        ILogger<LlamaCppHttpProvider>? logger = null)
+        : this(baseUrl, apiKey, requestParameters, logger, httpClient ?? throw new ArgumentNullException(nameof(httpClient)))
+    {
+    }
+
+    private LlamaCppHttpProvider(string baseUrl, string? apiKey, IReadOnlyDictionary<string, JsonElement>? requestParameters,
+        ILogger<LlamaCppHttpProvider>? logger, HttpClient? httpClient)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.Constructor] Creating provider for base URL: {baseUrl}");
         
         _baseUrl = NormalizeBaseUrl(baseUrl);
         _apiKey = apiKey;
         _requestParameters = requestParameters ?? new Dictionary<string, JsonElement>();
-        _httpClient = new HttpClient
+        _borrowedClient = httpClient != null;
+        _httpClient = httpClient ?? new HttpClient
         {
             Timeout = RequestTimeout
         };
@@ -57,7 +80,7 @@ public class LlamaCppHttpProvider : IAIProvider
         
         if (!string.IsNullOrEmpty(apiKey))
         {
-            _httpClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {apiKey}");
+            if (!_borrowedClient) _httpClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {apiKey}");
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.Constructor] API key configured");
         }
         
@@ -75,6 +98,10 @@ public class LlamaCppHttpProvider : IAIProvider
         RawStreamRecorder? rawStreamRecorder = null)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.GenerateResponseAsync] Entering for model: {model}");
+        using var accounting = ExecutionBudgetScope.Current?.BeginModel(messages, tools, maxTokens, cancellationToken);
+        if (accounting != null) { cancellationToken = accounting.Token; maxTokens = accounting.MaximumOutputTokens; }
+        var originalDelta = textDeltaCallback;
+        if (accounting != null && originalDelta != null) textDeltaCallback = text => { accounting.AddDelta(text); originalDelta(text); };
         var gateEntered = false;
 
         try
@@ -93,12 +120,11 @@ public class LlamaCppHttpProvider : IAIProvider
 
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.GenerateResponseAsync] HTTP success: {response.StatusCode}");
 
-            if (useStreaming)
-            {
-                return await ReadStreamingResponseAsync(response, textDeltaCallback!, cancellationToken, rawStreamRecorder);
-            }
-
-            return await ReadNonStreamingResponseAsync(response, textDeltaCallback, cancellationToken);
+            var result = useStreaming
+                ? await ReadStreamingResponseAsync(response, textDeltaCallback!, cancellationToken, rawStreamRecorder)
+                : await ReadNonStreamingResponseAsync(response, textDeltaCallback, cancellationToken);
+            accounting?.Complete(result);
+            return result;
         }
         catch (HttpRequestException ex)
         {
@@ -195,6 +221,7 @@ public class LlamaCppHttpProvider : IAIProvider
         {
             attempt++;
             cancellationToken.ThrowIfCancellationRequested();
+            ExecutionBudgetScope.Current?.BeforeModelRequest();
 
             HttpResponseMessage response;
             try
@@ -203,6 +230,9 @@ public class LlamaCppHttpProvider : IAIProvider
                 {
                     Content = new StringContent(json, Encoding.UTF8, "application/json")
                 };
+                request.Options.Set(ModelResponsePolicy.StreamingResponse, useStreaming);
+                if (_borrowedClient && !string.IsNullOrEmpty(_apiKey))
+                    request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
 
                 AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Attempt {attempt} - sending request to {completionsUrl}, streaming: {useStreaming}, content: {json}");
                 response = await _httpClient.SendAsync(
@@ -233,8 +263,8 @@ public class LlamaCppHttpProvider : IAIProvider
 
             var statusCode = response.StatusCode;
             var retryAfter = response.Headers.RetryAfter?.Delta;
-            var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
-            response.Dispose();
+            string errorContent;
+            using (response) errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
             AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] HTTP error {statusCode} on attempt {attempt}: {errorContent}");
 
             if (TransientErrorPolicy.IsTransientHttpStatus(statusCode))
@@ -620,7 +650,9 @@ public class LlamaCppHttpProvider : IAIProvider
             DumpRawSseLine(line);
 
             // M2 (XCHAT): record the raw line for the future replay path. Fire-and-
-            // forget — a recorder failure must never perturb the live decode/apply
+            // forget for legacy recorder failures. An explicit host resource limit
+            // must stop the call rather than return a silently truncated replay.
+            // Other recorder failures must never perturb the live decode/apply
             // stream the user is already seeing. Nulls are excluded by the break
             // above; the line is the verbatim byte string off the socket, including
             // blank SSE separators and the `data: [DONE]` terminator.
@@ -630,6 +662,7 @@ public class LlamaCppHttpProvider : IAIProvider
                 {
                     rawStreamRecorder.RecordLine(line);
                 }
+                catch (ModelResponseLimitException) { throw; }
                 catch (Exception recorderEx)
                 {
                     AutomatonDebug.LogWarning($"[XCHAT-RECORDER] RawStreamRecorder.RecordLine failed; continuing without recording further lines this stream. ex={recorderEx.GetType().Name}: {recorderEx.Message}");
@@ -674,6 +707,8 @@ public class LlamaCppHttpProvider : IAIProvider
                     break;
                 }
             }
+
+            await OutboundFlowScope.WaitAsync(cancellationToken).ConfigureAwait(false);
 
             if (loopAborted)
             {

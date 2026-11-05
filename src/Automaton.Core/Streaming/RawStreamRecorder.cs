@@ -20,6 +20,20 @@
 public sealed class RawStreamRecorder
 {
     private readonly List<string> _lines = new();
+    private readonly int? _maximumCharacters;
+    private readonly int? _maximumLines;
+    private long _characters;
+    private ModelResponseLimitException? _failure;
+
+    public RawStreamRecorder() : this(null, null) { }
+
+    public RawStreamRecorder(int? maximumCharacters, int? maximumLines)
+    {
+        if (maximumCharacters is <= 0) throw new ArgumentOutOfRangeException(nameof(maximumCharacters));
+        if (maximumLines is <= 0) throw new ArgumentOutOfRangeException(nameof(maximumLines));
+        _maximumCharacters = maximumCharacters;
+        _maximumLines = maximumLines;
+    }
 
     /// <summary>
     /// The raw SSE lines in the order they were read off the socket.
@@ -38,6 +52,11 @@ public sealed class RawStreamRecorder
             return;
         }
 
+        if (_failure != null) throw _failure;
+        if ((_maximumLines.HasValue && _lines.Count >= _maximumLines.Value) ||
+            (_maximumCharacters.HasValue && _characters + line.Length > _maximumCharacters.Value))
+            throw _failure = new ModelResponseLimitException("Raw model stream recording limit exhausted.");
+        _characters += line.Length;
         _lines.Add(line);
     }
 }

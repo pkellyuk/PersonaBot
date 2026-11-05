@@ -12,6 +12,14 @@ public static class ConversationExecutionGate
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.Ordinal);
 
+    /// <summary>Acquires exclusive use immediately, or returns null when a turn owns it. Never queues work.</summary>
+    public static IDisposable? TryEnter(string stateId)
+    {
+        if (string.IsNullOrWhiteSpace(stateId)) throw new ArgumentException("stateId is required", nameof(stateId));
+        var gate = Gates.GetOrAdd(stateId, _ => new SemaphoreSlim(1, 1));
+        return gate.Wait(0) ? new Lease(stateId, gate) : null;
+    }
+
     /// <summary>Waits for exclusive use of the conversation. Dispose the lease to release it.</summary>
     public static async Task<IDisposable> EnterAsync(string stateId, CancellationToken token)
     {

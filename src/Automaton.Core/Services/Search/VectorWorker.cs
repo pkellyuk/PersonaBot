@@ -414,6 +414,16 @@ public sealed class VectorWorker : IDisposable
         }
     }
 
+    /// <summary>Cooperatively stops embedding work before disposing its cancellation source.</summary>
+    public async Task StopAsync()
+    {
+        if (_disposed) return;
+        _lifetime.Cancel();
+        _queue.Writer.TryComplete();
+        try { if (_worker != null) await _worker.ConfigureAwait(false); }
+        finally { Dispose(); }
+    }
+
     public void Dispose()
     {
         if (_disposed)

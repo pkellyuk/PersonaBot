@@ -93,6 +93,16 @@ public sealed class SessionInputBody
     [JsonPropertyName("attachments")]
     public List<ChatAttachment>? Attachments { get; set; }
 
+    /// <summary>Opt-in bounded attachment send. Null preserves the existing send behavior.</summary>
+    [JsonPropertyName("attachmentProtocolVersion")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AttachmentProtocolVersion { get; set; }
+
+    /// <summary>Negotiated prompt close/cancellation support. Null preserves legacy prompt behavior.</summary>
+    [JsonPropertyName("promptProtocolVersion")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? PromptProtocolVersion { get; set; }
+
     [JsonPropertyName("useRolesEnabled")]
     public bool? UseRolesEnabled { get; set; }
 
@@ -356,6 +366,16 @@ public sealed class ConversationSetPermissionModeBody
 
     [JsonPropertyName("fullPermissionMode")]
     public bool FullPermissionMode { get; set; }
+}
+
+public sealed class RemotePromptClosedBody
+{
+    [JsonPropertyName("version")]
+    public int Version { get; set; } = 1;
+    [JsonPropertyName("requestId")]
+    public string RequestId { get; set; } = string.Empty;
+    [JsonPropertyName("promptKind")]
+    public string PromptKind { get; set; } = string.Empty;
 }
 
 public sealed class RemotePermissionRequestBody
@@ -741,6 +761,7 @@ public sealed class ConversationResponseBody
 
 public sealed class RememberSearchBody
 {
+    [JsonPropertyName("page")] public MemorySearchPageRequest? Page { get; set; }
     [JsonPropertyName("query")]
     public string Query { get; set; } = string.Empty;
 
@@ -904,6 +925,7 @@ public sealed class ChatLocation
 
 public sealed class RememberSearchResponseBody
 {
+    [JsonPropertyName("page")] public MemorySearchPageResponse? Page { get; set; }
     [JsonPropertyName("hits")]
     public List<RememberSearchHitBody> Hits { get; set; } = new();
 
@@ -923,6 +945,7 @@ public sealed class RememberSearchResponseBody
 
 public sealed class RememberGetBody
 {
+    [JsonPropertyName("page")] public MemoryHistoryPageRequest? Page { get; set; }
     [JsonPropertyName("conversationId")]
     public string ConversationId { get; set; } = string.Empty;
 
@@ -953,6 +976,7 @@ public sealed class RememberGetMessageBody
 
 public sealed class RememberGetResponseBody
 {
+    [JsonPropertyName("page")] public MemoryHistoryPageResponse? Page { get; set; }
     [JsonPropertyName("found")]
     public bool Found { get; set; }
 

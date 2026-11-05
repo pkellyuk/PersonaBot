@@ -19,6 +19,20 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Automaton.Cli\Automaton.Cli.csproj" />
+    <ProjectReference Include="McpFixture\Automaton.Cli.McpFixture.csproj" ReferenceOutputAssembly="false" />
+    <Compile Remove="McpFixture\**\*.cs" />
+    <Compile Include="../../scripts/cli/fixtures/NativeInputLoopHarness.cs" Link="Fixtures/NativeInputLoopHarness.cs" />
   </ItemGroup>
+
+  <Target Name="CopyMcpProcessFixture" AfterTargets="Build">
+    <MSBuild Projects="McpFixture\Automaton.Cli.McpFixture.csproj" Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);TargetFramework=net10.0">
+      <Output TaskParameter="TargetOutputs" ItemName="_CliMcpFixtureAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <_CliMcpFixtureFiles Include="@(_CliMcpFixtureAssembly);@(_CliMcpFixtureAssembly->'%(RootDir)%(Directory)%(Filename).deps.json');@(_CliMcpFixtureAssembly->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_CliMcpFixtureFiles)" DestinationFolder="$(TargetDir)mcp-fixture" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

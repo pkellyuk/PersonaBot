@@ -20,6 +20,8 @@ public sealed class WebSocketTransport : IMcpTransport
     private readonly string _logName;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly CancellationTokenSource _lifetimeCts = new();
+    private readonly int? _maximumMessageBytes;
+    private Task _receiveTask = Task.CompletedTask;
 
     private ClientWebSocket? _socket;
     private bool _closedRaised;
@@ -28,7 +30,7 @@ public sealed class WebSocketTransport : IMcpTransport
     public event Action<JsonObject>? MessageReceived;
     public event Action<string>? Closed;
 
-    public WebSocketTransport(string url, IReadOnlyDictionary<string, string> headers, string logName)
+    public WebSocketTransport(string url, IReadOnlyDictionary<string, string> headers, string logName, int? maximumMessageBytes = null)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
@@ -44,6 +46,7 @@ public sealed class WebSocketTransport : IMcpTransport
         _endpoint = endpoint;
         _headers = headers ?? new Dictionary<string, string>();
         _logName = string.IsNullOrWhiteSpace(logName) ? endpoint.Host : logName;
+        _maximumMessageBytes = maximumMessageBytes;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -82,7 +85,8 @@ public sealed class WebSocketTransport : IMcpTransport
         }
 
         _socket = socket;
-        _ = Task.Run(() => ReceiveLoopAsync(socket, _lifetimeCts.Token), CancellationToken.None);
+        var lifetime = _lifetimeCts.Token;
+        _receiveTask = Task.Run(() => ReceiveLoopAsync(socket, lifetime), CancellationToken.None);
 
         AutomatonDebug.Log($"[MCP][WebSocketTransport.StartAsync] Connected '{_logName}' (subprotocol='{socket.SubProtocol ?? "none"}')");
     }
@@ -119,7 +123,7 @@ public sealed class WebSocketTransport : IMcpTransport
         AutomatonDebug.Log($"[MCP][WebSocketTransport.ReceiveLoop] Started for '{_logName}'");
 
         var buffer = new byte[64 * 1024];
-        var messageBuilder = new MemoryStream();
+        using var messageBuilder = new MemoryStream();
 
         try
         {
@@ -134,6 +138,8 @@ public sealed class WebSocketTransport : IMcpTransport
                     return;
                 }
 
+                if (_maximumMessageBytes is int maximum && result.Count > maximum - messageBuilder.Length)
+                    throw new IOException("MCP WebSocket message exceeded its byte limit.");
                 messageBuilder.Write(buffer, 0, result.Count);
                 if (!result.EndOfMessage)
                 {
@@ -233,8 +239,8 @@ public sealed class WebSocketTransport : IMcpTransport
             }
         }
 
+        await _receiveTask.ConfigureAwait(false);
         _lifetimeCts.Dispose();
-        _sendLock.Dispose();
         AutomatonDebug.Log($"[MCP][WebSocketTransport.DisposeAsync] Exiting for '{_logName}'");
     }
 }

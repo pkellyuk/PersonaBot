@@ -13,6 +13,30 @@ namespace Automaton.Core.Tests.Calendar;
 /// </summary>
 public sealed class CalendarServiceManagementTests : IDisposable
 {
+    [Fact]
+    public async Task Guarded_definition_save_refuses_stale_versions_and_run_claims_while_legacy_overload_is_retained()
+    {
+        var task = CalendarTestDatabase.DueDaily(); await _db.Calendar.CreateTaskAsync(task);
+        var stamp = _db.Database.ExecuteScalar<string>("SELECT UpdatedAt FROM CalendarTasks WHERE Id=@id", new Microsoft.Data.Sqlite.SqliteParameter("@id", task.Id))!;
+        var edit = (await _db.Calendar.GetTaskAsync(task.Id))!; edit.Title = "Must not replace";
+        Assert.True(await _db.Calendar.TryClaimRunAsync(task.Id, "running", "test"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _db.Calendar.SaveDefinitionAsync(edit, false, stamp));
+        await _db.Calendar.ReleaseRunClaimAsync(task.Id, "running");
+        await _db.Calendar.RecordTaskRunAsync(task.Id, "New runtime state");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _db.Calendar.SaveDefinitionAsync(edit, false, stamp));
+        Assert.Equal("New runtime state", (await _db.Calendar.GetTaskAsync(task.Id))!.LastRunError);
+        var fresh = (await _db.Calendar.GetTaskAsync(task.Id))!; fresh.Title = "Saved fresh";
+        var current = _db.Database.ExecuteScalar<string>("SELECT UpdatedAt FROM CalendarTasks WHERE Id=@id", new Microsoft.Data.Sqlite.SqliteParameter("@id", task.Id))!;
+        await _db.Calendar.SaveDefinitionAsync(fresh, false, current);
+        Assert.Equal("Saved fresh", (await _db.Calendar.GetTaskAsync(task.Id))!.Title);
+        Assert.True(await _db.Calendar.TryClaimRunAsync(task.Id, "late-run", "test"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _db.Calendar.DeleteTaskAsync(task.Id, onlyIfIdle: true));
+        Assert.NotNull(await _db.Calendar.GetTaskAsync(task.Id));
+        await _db.Calendar.ReleaseRunClaimAsync(task.Id, "late-run");
+        await _db.Calendar.DeleteTaskAsync(task.Id, onlyIfIdle: true);
+        Assert.Null(await _db.Calendar.GetTaskAsync(task.Id));
+    }
+
     private readonly CalendarTestDatabase _db = new();
 
     public void Dispose()
@@ -238,6 +262,94 @@ public sealed class CalendarServiceManagementTests : IDisposable
         Assert.NotNull(resumed.NextRunAt);
         Assert.True(resumed.NextRunAt > DateTime.UtcNow.AddMinutes(-1),
             $"resume left the schedule in the past at {resumed.NextRunAt:O}, so the missed runs would all replay");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resume_PreservesAnUnrunFutureOneOffDeadline(bool movedDeadline)
+    {
+        var task = CalendarTestDatabase.DueOneOff();
+        var expected = DateTime.UtcNow.Date.AddDays(2).AddHours(9).AddMinutes(30);
+        task.DueDate = expected.Date; task.DueTime = "09:30"; task.Schedule.TimeZoneId = "UTC";
+        task.NextRunAt = expected;
+        await _db.Calendar.CreateTaskAsync(task);
+        if (movedDeadline)
+        {
+            expected = expected.AddDays(1);
+            await _db.Calendar.SetNextAsync(task.Id, expected);
+        }
+        await _db.Calendar.SetStatusAsync(task.Id, CalendarTaskStatus.Paused);
+        await _db.Calendar.ResumeAsync(task.Id);
+        var resumed = (await _db.Calendar.GetTaskAsync(task.Id))!;
+        Assert.Equal(CalendarTaskStatus.Pending, resumed.Status);
+        Assert.Equal(expected, resumed.NextRunAt);
+        Assert.Null(resumed.LastRunAt); Assert.Equal(0, resumed.RunCount);
+    }
+
+    [Theory]
+    [InlineData("expired")]
+    [InlineData("count")]
+    [InlineData("watch-count")]
+    [InlineData("watch-expired")]
+    public async Task Resume_CompletesAnExhaustedSeriesWithoutCreatingAnotherPendingRun(string limit)
+    {
+        var task = CalendarTestDatabase.DueDaily();
+        if (limit.EndsWith("expired")) task.EndDate = DateTime.UtcNow.Date.AddDays(-1);
+        else task.EndAfter = 2;
+        if (limit.StartsWith("watch-"))
+        {
+            task.IsWatch = true; task.IntervalMinutes = 60; task.Objective = "Check without exceeding the limit.";
+        }
+        await _db.Calendar.CreateTaskAsync(task);
+        if (!limit.EndsWith("expired"))
+        {
+            await _db.Calendar.RecordTaskRunAsync(task.Id, null);
+            await _db.Calendar.RecordTaskRunAsync(task.Id, null);
+        }
+        await _db.Calendar.SetStatusAsync(task.Id, CalendarTaskStatus.Paused);
+        var before = (await _db.Calendar.GetTaskAsync(task.Id))!;
+
+        await _db.Calendar.ResumeAsync(task.Id);
+
+        var resumed = (await _db.Calendar.GetTaskAsync(task.Id))!;
+        Assert.Equal(CalendarTaskStatus.Completed, resumed.Status);
+        Assert.Null(resumed.NextRunAt);
+        Assert.Equal(before.RunCount, resumed.RunCount);
+        Assert.Equal(before.LastRunAt, resumed.LastRunAt);
+        Assert.Empty(await _db.Calendar.ListRunsAsync(task.Id));
+    }
+
+    [Fact]
+    public async Task Resume_MakesAnUnrunOverdueOneOffDueNow()
+    {
+        var task = CalendarTestDatabase.DueOneOff();
+        task.DueDate = DateTime.UtcNow.Date.AddDays(-2); task.DueTime = "09:30"; task.Schedule.TimeZoneId = "UTC";
+        await _db.Calendar.CreateTaskAsync(task);
+        await _db.Calendar.SetStatusAsync(task.Id, CalendarTaskStatus.Paused);
+        var before = DateTime.UtcNow;
+        await _db.Calendar.ResumeAsync(task.Id);
+        var after = DateTime.UtcNow;
+        var resumed = (await _db.Calendar.GetTaskAsync(task.Id))!;
+        Assert.Equal(CalendarTaskStatus.Pending, resumed.Status);
+        Assert.InRange(resumed.NextRunAt!.Value, before, after);
+    }
+
+    [Fact]
+    public async Task Resume_RetainsImmediateRetryForAPreviouslyRunOneOff()
+    {
+        var task = CalendarTestDatabase.DueOneOff();
+        task.DueDate = DateTime.UtcNow.Date.AddDays(2); task.DueTime = "09:30"; task.Schedule.TimeZoneId = "UTC";
+        await _db.Calendar.CreateTaskAsync(task);
+        await _db.Calendar.RecordTaskRunAsync(task.Id, "Failed manual run");
+        await _db.Calendar.SetStatusAsync(task.Id, CalendarTaskStatus.Paused);
+        var before = DateTime.UtcNow;
+        await _db.Calendar.ResumeAsync(task.Id);
+        var after = DateTime.UtcNow;
+        var resumed = (await _db.Calendar.GetTaskAsync(task.Id))!;
+        Assert.Equal(CalendarTaskStatus.Pending, resumed.Status);
+        Assert.InRange(resumed.NextRunAt!.Value, before, after);
+        Assert.Equal(1, resumed.RunCount); Assert.NotNull(resumed.LastRunAt);
     }
 
     [Fact]

@@ -18,6 +18,9 @@ public sealed class StdioTransport : IMcpTransport
     private readonly IReadOnlyDictionary<string, string> _environment;
     private readonly string _logName;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly CancellationTokenSource _readLifetime = new();
+    private readonly int? _maximumMessageCharacters;
+    private Task _stdoutTask = Task.CompletedTask, _stderrTask = Task.CompletedTask;
 
     private Process? _process;
     private bool _closedRaised;
@@ -31,7 +34,8 @@ public sealed class StdioTransport : IMcpTransport
         IReadOnlyList<string> arguments,
         string? workingDirectory,
         IReadOnlyDictionary<string, string> environment,
-        string logName)
+        string logName,
+        int? maximumMessageCharacters = null)
     {
         if (string.IsNullOrWhiteSpace(command))
         {
@@ -43,11 +47,16 @@ public sealed class StdioTransport : IMcpTransport
         _environment = environment ?? new Dictionary<string, string>();
         _workingDirectory = workingDirectory;
         _logName = string.IsNullOrWhiteSpace(logName) ? command : logName;
+        _maximumMessageCharacters = maximumMessageCharacters;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        AutomatonDebug.Log($"[MCP][StdioTransport.StartAsync] Entering for '{_logName}': {_command} {string.Join(' ', _arguments)}");
+        cancellationToken.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        AutomatonDebug.Log(_maximumMessageCharacters == null
+            ? $"[MCP][StdioTransport.StartAsync] Entering for '{_logName}': {_command} {string.Join(' ', _arguments)}"
+            : $"[MCP][StdioTransport.StartAsync] Entering for '{_logName}' ({_arguments.Count} configured arguments)");
 
         var (fileName, prefixArguments) = ResolveExecutable(_command);
 
@@ -106,8 +115,8 @@ public sealed class StdioTransport : IMcpTransport
 
         // stdin must be UTF-8 without BOM; wrap the raw stream so Windows doesn't use the console codepage.
         _process = process;
-        _ = Task.Run(() => ReadStdoutLoopAsync(process), CancellationToken.None);
-        _ = Task.Run(() => ReadStderrLoopAsync(process), CancellationToken.None);
+        _stdoutTask = Task.Run(() => ReadStdoutLoopAsync(process), CancellationToken.None);
+        _stderrTask = Task.Run(() => ReadStderrLoopAsync(process), CancellationToken.None);
 
         AutomatonDebug.Log($"[MCP][StdioTransport.StartAsync] Started '{_logName}' pid={process.Id}");
         return Task.CompletedTask;
@@ -191,9 +200,10 @@ public sealed class StdioTransport : IMcpTransport
         AutomatonDebug.Log($"[MCP][StdioTransport.ReadStdoutLoop] Started for '{_logName}'");
         try
         {
+            var bounded = _maximumMessageCharacters is int maximum ? new BoundedMcpLines(process.StandardOutput, maximum) : null;
             while (true)
             {
-                var line = await process.StandardOutput.ReadLineAsync().ConfigureAwait(false);
+                var line = bounded == null ? await process.StandardOutput.ReadLineAsync(_readLifetime.Token).ConfigureAwait(false) : await bounded.ReadLineAsync(_readLifetime.Token).ConfigureAwait(false);
                 if (line == null)
                 {
                     break;
@@ -233,9 +243,10 @@ public sealed class StdioTransport : IMcpTransport
     {
         try
         {
+            var bounded = _maximumMessageCharacters == null ? null : new BoundedMcpLines(process.StandardError, 65536);
             while (true)
             {
-                var line = await process.StandardError.ReadLineAsync().ConfigureAwait(false);
+                var line = bounded == null ? await process.StandardError.ReadLineAsync(_readLifetime.Token).ConfigureAwait(false) : await bounded.ReadLineAsync(_readLifetime.Token).ConfigureAwait(false);
                 if (line == null)
                 {
                     break;
@@ -310,10 +321,14 @@ public sealed class StdioTransport : IMcpTransport
                         // Stream may already be broken; killing below is the fallback.
                     }
 
-                    if (!process.WaitForExit(2000))
+                    using var graceful = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    try { await process.WaitForExitAsync(graceful.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException)
                     {
                         AutomatonDebug.Log($"[MCP][StdioTransport.DisposeAsync] Killing '{_logName}' (did not exit after stdin close)");
                         process.Kill(entireProcessTree: true);
+                        using var killed = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                        await process.WaitForExitAsync(killed.Token).ConfigureAwait(false);
                     }
                 }
             }
@@ -323,12 +338,13 @@ public sealed class StdioTransport : IMcpTransport
             }
             finally
             {
+                _readLifetime.Cancel();
+                await Task.WhenAll(_stdoutTask, _stderrTask).ConfigureAwait(false);
                 process.Dispose();
             }
         }
 
-        _writeLock.Dispose();
+        _readLifetime.Dispose();
         AutomatonDebug.Log($"[MCP][StdioTransport.DisposeAsync] Exiting for '{_logName}'");
-        await Task.CompletedTask;
     }
 }

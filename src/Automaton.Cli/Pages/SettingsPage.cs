@@ -93,7 +93,7 @@ internal sealed class SettingsPage : IShellPage
         }
 
         var snapshot = _snapshotProvider();
-        var form = new SettingsDialog(snapshot.Config, snapshot.Connection, snapshot.Syslog, snapshot.ConfigPath, snapshot.DeviceIdentity);
+        var form = new SettingsDialog(snapshot.Config, snapshot.Connection, snapshot.Syslog, snapshot.ConfigPath, snapshot.DeviceIdentity, CliPromptTemplates.BeginEdit());
         _form = form;
         form.Closed += HandleFormClosed;
 
@@ -115,6 +115,8 @@ internal sealed class SettingsPage : IShellPage
             catch (Exception ex)
             {
                 AutomatonDebug.LogError($"[SettingsPage] apply failed: {ex.Message}");
+                form.ShowError(ex.Message);
+                return;
             }
         }
 

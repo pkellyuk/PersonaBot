@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -205,6 +206,73 @@ public sealed class SearchIndexerTests : IDisposable
 
         using var second = NewIndexer();
         Assert.True(second.TryStart());
+    }
+
+    [Fact]
+    public async Task Graceful_stop_keeps_the_writer_lease_until_the_worker_exits_even_if_the_wait_is_cancelled()
+    {
+        SaveConversation("blocked", "session", 1, "index while shutting down");
+        using var first = NewIndexer();
+        using var second = NewIndexer();
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        first.Indexed += (_, id) => { if (id == "blocked") { entered.TrySetResult(); release.Wait(TimeSpan.FromSeconds(10)); } };
+        Assert.True(first.TryStart());
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            using var cancelled = new CancellationTokenSource();
+            var waiting = first.StopAsync(cancelled.Token);
+            Assert.False(first.IsRunning);
+            Assert.False(second.TryStart());
+            cancelled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+            Assert.False(second.TryStart());
+        }
+        finally { release.Set(); await first.StopAsync().WaitAsync(TimeSpan.FromSeconds(4)); }
+        Assert.True(second.TryStart());
+        await second.StopAsync().WaitAsync(TimeSpan.FromSeconds(4));
+    }
+
+    [Fact]
+    public async Task Graceful_stop_cancels_embeddings_and_retains_ownership_until_a_noncooperative_embedding_finishes()
+    {
+        SaveConversation("embedding", "session", 1, string.Join(" ", Enumerable.Repeat("Search index shutdown must retain writer ownership while embeddings finish.", 20)));
+        var embeddings = new BlockingEmbeddings();
+        using var first = NewIndexer();
+        using var second = NewIndexer();
+        Assert.True(first.TryStart(embeddings));
+        Task? stopping = null;
+        try
+        {
+            await embeddings.Entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            stopping = first.StopAsync();
+            await embeddings.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.False(stopping.IsCompleted);
+            Assert.False(second.TryStart());
+        }
+        finally
+        {
+            embeddings.Release.TrySetResult();
+            await (stopping ?? first.StopAsync()).WaitAsync(TimeSpan.FromSeconds(4));
+        }
+        Assert.True(second.TryStart());
+        await second.StopAsync().WaitAsync(TimeSpan.FromSeconds(4));
+    }
+
+    private sealed class BlockingEmbeddings : IEmbeddingClient
+    {
+        public EmbeddingContract Contract { get; } = new(Path.Combine(Path.GetTempPath(), "shutdown-test.gguf"), 16);
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<bool> IsAvailableAsync(CancellationToken cancellationToken) => Task.FromResult(true);
+        public async Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
+        {
+            using var registration = cancellationToken.Register(() => Cancelled.TrySetResult());
+            Entered.TrySetResult(); await Release.Task;
+            return texts.Select(_ => Enumerable.Repeat(0.25f, 16).ToArray()).ToList();
+        }
     }
 
     [Fact]

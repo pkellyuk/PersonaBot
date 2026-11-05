@@ -15,7 +15,9 @@
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />
     <PackageReference Include="System.Drawing.Common" Version="10.0.7" />
     <!-- Decodes and downscales chat image attachments before they go on the wire. -->
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.4" />
+    <PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
   </ItemGroup>
 
   <ItemGroup>
@@ -27,6 +29,8 @@
 
   <!-- WebRTC audio processing (echo cancellation) for live voice; vendored, see Native/webrtc-apm/README.md. -->
   <ItemGroup>
+    <!-- LibTiff's NuGet package only contains a license URL, so retain upstream's notice with every host. -->
+    <None Include="Licenses\*.txt" Link="licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Native\webrtc-apm\win-x64\webrtc-apm.dll" Link="webrtc-apm.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="Native\voice-models\*.onnx" Link="voice-models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <!-- The face server (FACEUI.md): run by FaceServerLauncher from beside every Automaton executable. -->

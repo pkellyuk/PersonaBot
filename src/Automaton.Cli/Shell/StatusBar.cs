@@ -15,14 +15,17 @@ internal sealed class StatusBar : View
 
     public event Action? PermissionToggleRequested;
     public event Action? AutomationToggleRequested;
+    public event Action? MenuRequested;
 
     public StatusBar()
     {
+        var menu = new Button("Menu") { X = 0, Y = 0, Height = 1, ColorScheme = Colors.Menu };
+        menu.Clicked += () => MenuRequested?.Invoke();
         _permissionButton = new Button("Perm: ASK")
         {
-            X = 0,
+            X = Pos.Right(menu),
             Y = 0,
-            Width = 13,
+            Width = 14,
             Height = 1,
             ColorScheme = Colors.Menu
         };
@@ -45,8 +48,8 @@ internal sealed class StatusBar : View
             Width = Dim.Fill(),
             ColorScheme = Colors.Menu
         };
-        Add(_permissionButton, _automationButton, _label);
-        CanFocus = false;
+        Add(menu, _permissionButton, _automationButton, _label);
+        CanFocus = true;
     }
 
     /// <summary>Updates the status text.</summary>
@@ -57,9 +60,10 @@ internal sealed class StatusBar : View
         SetNeedsDisplay();
     }
 
-    public void SetModes(bool fullPermission, bool automationEnabled)
+    public void SetModes(bool fullPermission, bool automationEnabled, string? permissionLabel = null, bool permissionEditable = true)
     {
-        _permissionButton.Text = fullPermission ? "Perm: FULL" : "Perm: ASK";
+        _permissionButton.Text = permissionLabel ?? (fullPermission ? "Perm: FULL" : "Perm: ASK");
+        _permissionButton.Enabled = permissionEditable;
         _automationButton.Text = automationEnabled ? "Auto: ON" : "Auto: OFF";
         SetNeedsDisplay();
     }

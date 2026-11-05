@@ -214,7 +214,8 @@ public static class ConversationModelResolver
             ProviderKey = null,
             ModelId = null,
             Label = FormatDefaultLabel(defaultSelection.ProviderKey, defaultSelection.ModelId),
-            IsDefault = true
+            IsDefault = true,
+            ReasoningEffortLevels = ReasoningEffortSettings.LevelsFor(defaultSelection.ProviderConfig).ToList()
         });
 
         foreach (var provider in config.Providers)
@@ -235,7 +236,8 @@ public static class ConversationModelResolver
                 ProviderKey = provider.Key,
                 ModelId = modelId,
                 Label = FormatProviderLabel(provider.Key, modelId),
-                IsDefault = false
+                IsDefault = false,
+                ReasoningEffortLevels = ReasoningEffortSettings.LevelsFor(provider.Value).ToList()
             });
         }
 

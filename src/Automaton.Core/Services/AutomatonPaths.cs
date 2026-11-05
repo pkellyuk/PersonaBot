@@ -16,6 +16,27 @@ public static class AutomatonPaths
     public const string AutomatonDirectoryName = ".automaton";
 
     private static string? _homeDirectory;
+    private static readonly object HomeDirectoryLock = new();
+
+    /// <summary>
+    /// Selects a process-local data directory before any path is first used.
+    /// Does not create the directory. Repeating the same selection is harmless;
+    /// changing it after initialization is refused to avoid splitting a profile.
+    /// Applications which do not opt in retain the user-profile default.
+    /// </summary>
+    public static void ConfigureHomeDirectory(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory))
+            throw new ArgumentException("The data directory must be an absolute path.", nameof(directory));
+        var selected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        lock (HomeDirectoryLock)
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (_homeDirectory != null && !string.Equals(Path.TrimEndingDirectorySeparator(_homeDirectory), selected, comparison))
+                throw new InvalidOperationException("The data directory has already been initialized.");
+            _homeDirectory = selected;
+        }
+    }
 
     /// <summary>
     /// Gets the home directory path for Automaton (typically %USERPROFILE%\.automaton\).
@@ -24,13 +45,12 @@ public static class AutomatonPaths
     {
         get
         {
-            if (_homeDirectory == null)
+            lock (HomeDirectoryLock)
             {
-                _homeDirectory = Path.Combine(
+                return _homeDirectory ??= Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                     AutomatonDirectoryName);
             }
-            return _homeDirectory;
         }
     }
 

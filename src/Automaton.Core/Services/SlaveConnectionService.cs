@@ -46,12 +46,35 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
     private readonly ConnectionRuntimeStatusService _connectionRuntimeStatusService;
     private readonly DeviceTopologyService _deviceTopologyService;
     private readonly RemoteSessionService _remoteSessionService;
+    private readonly Automaton.Core.Interfaces.IHostedWork? _workHost;
+    private readonly IConnectionSendQueue? _sendQueue;
+    private readonly ISlaveCertificatePolicy? _certificatePolicy;
     private readonly ScreenViewService? _screenViewService;
     private readonly string[] _capabilities;
     private ClientWebSocket? _client;
     private CancellationTokenSource? _cts;
     private Task? _backgroundTask;
+    private bool _registered;
+    private readonly IConnectionTopologyPolicy? _topologyPolicy;
+    private string? _authenticatedTopologyMaster;
+    private string? _topologyRefusal;
     private string? _activeScreenViewerDeviceId;
+    private IConnectionClientPolicy? _clientPolicy;
+    private string[]? _clientCapabilities;
+
+    /// <summary>Configure before starting; no policy is installed by default.</summary>
+    public void ConfigureClientPolicy(IConnectionClientPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        var capabilities = policy.Capabilities.ToArray();
+        if (capabilities.Length > 64 || capabilities.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 128 || value.Any(char.IsControl)))
+            throw new ArgumentException("Invalid client capability metadata.", nameof(policy));
+        lock (_stateLock)
+        {
+            if (_backgroundTask != null || _cts != null || _client != null || _registered) throw new InvalidOperationException("Configure the client policy before starting the connection.");
+            _clientPolicy = policy; _clientCapabilities = capabilities;
+        }
+    }
 
     public event EventHandler<ScreenFrameReceivedEventArgs>? ScreenFrameReceived;
     public event EventHandler<ConnectionEnvelope>? EnvelopeReceived;
@@ -75,6 +98,47 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         DeviceTopologyService deviceTopologyService,
         RemoteSessionService remoteSessionService,
         ScreenViewService? screenViewService = null)
+        : this(deviceIdentityService, connectionConfigService, connectionRuntimeStatusService, deviceTopologyService, remoteSessionService, screenViewService, null)
+    {
+    }
+
+    public SlaveConnectionService(
+        DeviceIdentityService deviceIdentityService,
+        ConnectionConfigService connectionConfigService,
+        ConnectionRuntimeStatusService connectionRuntimeStatusService,
+        DeviceTopologyService deviceTopologyService,
+        RemoteSessionService remoteSessionService,
+        ScreenViewService? screenViewService,
+        Automaton.Core.Interfaces.IHostedWork? workHost)
+        : this(deviceIdentityService, connectionConfigService, connectionRuntimeStatusService, deviceTopologyService, remoteSessionService, screenViewService, workHost, null)
+    {
+    }
+
+    public SlaveConnectionService(
+        DeviceIdentityService deviceIdentityService, ConnectionConfigService connectionConfigService,
+        ConnectionRuntimeStatusService connectionRuntimeStatusService, DeviceTopologyService deviceTopologyService,
+        RemoteSessionService remoteSessionService, ScreenViewService? screenViewService,
+        IHostedWork? workHost, IConnectionSendQueue? sendQueue)
+        : this(deviceIdentityService, connectionConfigService, connectionRuntimeStatusService, deviceTopologyService,
+            remoteSessionService, screenViewService, workHost, sendQueue, null)
+    {
+    }
+
+    public SlaveConnectionService(
+        DeviceIdentityService deviceIdentityService, ConnectionConfigService connectionConfigService,
+        ConnectionRuntimeStatusService connectionRuntimeStatusService, DeviceTopologyService deviceTopologyService,
+        RemoteSessionService remoteSessionService, ScreenViewService? screenViewService,
+        IHostedWork? workHost, IConnectionSendQueue? sendQueue, ISlaveCertificatePolicy? certificatePolicy)
+        : this(deviceIdentityService, connectionConfigService, connectionRuntimeStatusService, deviceTopologyService,
+            remoteSessionService, screenViewService, workHost, sendQueue, certificatePolicy, null)
+    {
+    }
+
+    public SlaveConnectionService(
+        DeviceIdentityService deviceIdentityService, ConnectionConfigService connectionConfigService,
+        ConnectionRuntimeStatusService connectionRuntimeStatusService, DeviceTopologyService deviceTopologyService,
+        RemoteSessionService remoteSessionService, ScreenViewService? screenViewService,
+        IHostedWork? workHost, IConnectionSendQueue? sendQueue, ISlaveCertificatePolicy? certificatePolicy, IConnectionTopologyPolicy? topologyPolicy)
     {
         AutomatonDebug.Log("SlaveConnectionService: Constructor entry");
         _deviceIdentityService = deviceIdentityService;
@@ -82,6 +146,11 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         _connectionRuntimeStatusService = connectionRuntimeStatusService;
         _deviceTopologyService = deviceTopologyService;
         _remoteSessionService = remoteSessionService;
+        _workHost = workHost;
+        _sendQueue = sendQueue;
+        _certificatePolicy = certificatePolicy;
+        _topologyPolicy = topologyPolicy;
+        if (_sendQueue != null) _sendQueue.Failed += OnSocketFailed;
         _remoteSessionService.OutboundMessageCreated += OnOutboundMessageCreated;
         _screenViewService = screenViewService;
         _capabilities = screenViewService != null
@@ -133,7 +202,9 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         AutomatonDebug.Log("SlaveConnectionService.Start: Exiting - started");
     }
 
-    public async Task StopAsync()
+    public Task StopAsync() => StopAsync(CancellationToken.None);
+
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
         AutomatonDebug.Log("SlaveConnectionService.StopAsync: Entry");
         CancellationTokenSource? cts;
@@ -148,6 +219,9 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
             _cts = null;
             _backgroundTask = null;
             _client = null;
+            _registered = false;
+            _authenticatedTopologyMaster = null;
+            _topologyRefusal = null;
         }
 
         if (cts == null && backgroundTask == null && client == null)
@@ -163,7 +237,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
             if (client?.State == WebSocketState.Open)
             {
-                await client.CloseAsync(WebSocketCloseStatus.NormalClosure, "Stopping slave mode", CancellationToken.None);
+                await client.CloseAsync(WebSocketCloseStatus.NormalClosure, "Stopping slave mode", cancellationToken);
             }
 
             if (backgroundTask != null)
@@ -180,6 +254,15 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         }
         finally
         {
+            // A cancelled/failed close must not abandon the receive loop. Abort
+            // the socket, then retain ownership until its final callbacks return.
+            client?.Abort();
+            if (backgroundTask != null)
+            {
+                try { await backgroundTask.ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { AutomatonDebug.LogError($"[SlaveConnectionService] Background stop failed: {ex.Message}"); }
+            }
             if (_screenViewService != null)
             {
                 _screenViewService.FrameReady -= OnScreenFrameReady;
@@ -213,32 +296,47 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
                 var identity = _deviceIdentityService.LoadOrCreate();
                 using var client = new ClientWebSocket();
-                client.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
                 client.Options.KeepAliveInterval = KeepAlivePing;
                 client.Options.KeepAliveTimeout = KeepAliveTimeout;
-                _client = client;
+                lock (_stateLock) { _client = client; _registered = false; }
 
-                var uri = new Uri($"wss://{config.Slave.Server}:{config.Slave.Port}/ws");
-                _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Connecting, "Connecting to master...", uri.ToString());
-                await client.ConnectAsync(uri, cancellationToken);
-                _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Authenticating, "Connected. Authenticating with master...", uri.ToString());
-                await RegisterAsync(client, identity, config, cancellationToken);
-                _remoteSessionService.PublishCurrentTreeSnapshot();
-                _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Connected, $"Connected to master as {identity.DeviceName}.", uri.ToString());
-
-                using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                var watchdog = WatchForDeafnessAsync(client, identity.DeviceId, watchdogCts.Token);
                 try
                 {
-                    await ReceiveLoopAsync(client, cancellationToken);
+                    var uri = new Uri($"wss://{config.Slave.Server}:{config.Slave.Port}/ws");
+                    // Legacy constructors retain other hosts' existing behavior.
+                    // The CLI opts into its endpoint-scoped validation policy.
+                    client.Options.RemoteCertificateValidationCallback = _certificatePolicy?.CreateValidator(uri) ?? ((_, _, _, _) => true);
+                    _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Connecting, "Connecting to master...", uri.ToString());
+                    await client.ConnectAsync(uri, cancellationToken);
+                    _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Authenticating, "Connected. Authenticating with master...", uri.ToString());
+                    await RegisterAsync(client, identity, config, cancellationToken);
+                    _remoteSessionService.PublishCurrentTreeSnapshot();
+                    _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Connected, $"Connected to master as {identity.DeviceName}.", uri.ToString());
+
+                    using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    var watchdog = WatchForDeafnessAsync(client, identity.DeviceId, watchdogCts.Token);
+                    try
+                    {
+                        await ReceiveLoopAsync(client, cancellationToken);
+                    }
+                    finally
+                    {
+                        watchdogCts.Cancel();
+                        await watchdog;
+                    }
+
+                    _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Idle, "Connection closed. Retrying...", uri.ToString());
                 }
                 finally
                 {
-                    watchdogCts.Cancel();
-                    await watchdog;
+                    if (_sendQueue != null)
+                    {
+                        await _sendQueue.CloseAsync(client).ConfigureAwait(false);
+                        bool current;
+                        lock (_stateLock) { current = _client == null || ReferenceEquals(_client, client); if (current) { _client = null; _registered = false; _authenticatedTopologyMaster = null; _topologyRefusal = null; } }
+                        if (current) _remoteSessionService.NotifyTransportDisconnected(null, "The master transport closed.");
+                    }
                 }
-
-                _connectionRuntimeStatusService.Update(ConnectionMode.Slave, ConnectionRuntimeState.Idle, "Connection closed. Retrying...", uri.ToString());
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -257,10 +355,12 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
     private async Task RegisterAsync(ClientWebSocket client, DeviceIdentity identity, ConnectionConfig config, CancellationToken cancellationToken)
     {
-        var canServeDirector = HostsDirector && (DirectorServiceable?.Invoke() ?? true);
+        using var handshake = _sendQueue == null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (handshake != null) { handshake.CancelAfter(TimeSpan.FromSeconds(10)); cancellationToken = handshake.Token; }
+        var canServeDirector = _clientPolicy == null && HostsDirector && (DirectorServiceable?.Invoke() ?? true);
         var capabilities = canServeDirector
             ? [.. _capabilities, DirectorProtocol.Capability]
-            : _capabilities;
+            : _clientCapabilities ?? _capabilities;
 
         var hello = new RegisterHelloBody
         {
@@ -310,6 +410,17 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         if (ackEnvelope?.Type != ConnectionMessageTypes.RegisterAck)
         {
             throw new InvalidOperationException("Expected register acknowledgement from master.");
+        }
+        _sendQueue?.BindPeer(ackEnvelope.SourceDeviceId, client, relay: true);
+        lock (_stateLock)
+        {
+            if (ReferenceEquals(_client, client))
+            {
+                _registered = true;
+                _authenticatedTopologyMaster = ackEnvelope.SourceDeviceId;
+                _topologyRefusal = null;
+                _remoteSessionService.NotifyRelayConnected(ackEnvelope.SourceDeviceId);
+            }
         }
     }
 
@@ -364,6 +475,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
             if (result.IsBinary)
             {
+                if (_clientPolicy is { AllowBinaryFrames: false }) continue;
                 if (result.BinaryData == null || result.BinaryData.Length == 0)
                 {
                     continue;
@@ -398,8 +510,32 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 continue;
             }
 
+            if (_clientPolicy != null)
+            {
+                string? master;
+                lock (_stateLock) master = ReferenceEquals(_client, client) && _registered ? _authenticatedTopologyMaster : null;
+                if (master == null || !_clientPolicy.AcceptIncoming(envelope, master)) continue;
+            }
+
             // Let external coordinators (e.g. AndroidScreenViewCoordinator) intercept
             // messages before we dispatch them internally.
+            if (envelope.Type == ConnectionMessageTypes.TopologySnapshot && _topologyPolicy != null)
+            {
+                string? master;
+                lock (_stateLock) master = ReferenceEquals(_client, client) && _registered ? _authenticatedTopologyMaster : null;
+                if (master == null) continue;
+                var status = _connectionRuntimeStatusService.Current;
+                if (!_topologyPolicy.TryValidate(envelope, master, out var refusal))
+                {
+                    _topologyRefusal = refusal ?? "Topology update refused by the host policy.";
+                    if (status.State == ConnectionRuntimeState.Connected && status.Message != _topologyRefusal)
+                        _connectionRuntimeStatusService.Update(status.Mode, status.State, _topologyRefusal, status.Endpoint);
+                    continue;
+                }
+                if (_topologyRefusal != null && status.State == ConnectionRuntimeState.Connected && status.Message == _topologyRefusal)
+                    _connectionRuntimeStatusService.Update(status.Mode, status.State, "Connected; topology accepted.", status.Endpoint);
+                _topologyRefusal = null;
+            }
             EnvelopeReceived?.Invoke(this, envelope);
 
             switch (envelope.Type)
@@ -408,7 +544,14 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                     var topology = ConnectionMessageSerializer.DeserializeBody<TopologySnapshotBody>(envelope);
                     if (topology != null)
                     {
+                        var previousPeers = _deviceTopologyService.Devices.Select(device => device.DeviceId).ToArray();
                         _deviceTopologyService.UpdateTopology(topology.MasterDeviceId, topology.Devices);
+                        if (_sendQueue != null)
+                        {
+                            var live = topology.Devices.Select(device => device.DeviceId).ToHashSet(StringComparer.Ordinal);
+                            foreach (var lost in previousPeers.Where(peer => !live.Contains(peer)))
+                                _remoteSessionService.NotifyTransportDisconnected(lost, "The owning peer left the topology.");
+                        }
                         _remoteSessionService.PublishCurrentTreeSnapshot();
                     }
                     break;
@@ -478,8 +621,62 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         }
     }
 
+    private void OnSocketFailed(WebSocket socket, string reason)
+    {
+        bool current; lock (_stateLock) current = ReferenceEquals(_client, socket);
+        if (current) _remoteSessionService.NotifyTransportDisconnected(null, reason);
+    }
+
     private void OnOutboundMessageCreated(object? sender, string json)
     {
+        if (_clientPolicy != null)
+        {
+            var candidate = ConnectionMessageSerializer.DeserializeEnvelope(json);
+            string? master; lock (_stateLock) master = _authenticatedTopologyMaster;
+            if (candidate == null || !_clientPolicy.AcceptOutgoing(candidate, master))
+            {
+                // Unserved broadcasts are expected for a client-only host. Fail
+                // targeted RPCs promptly rather than leaving their callers waiting.
+                if (!string.IsNullOrEmpty(candidate?.TargetDeviceId))
+                    _remoteSessionService.NotifyRequestNotSent(candidate);
+                return;
+            }
+        }
+        if (_workHost != null)
+        {
+            var envelope = ConnectionMessageSerializer.DeserializeEnvelope(json);
+            ClientWebSocket? client; CancellationToken connectionToken; bool active, ready;
+            lock (_stateLock)
+            {
+                client = _client;
+                active = _cts != null; ready = _sendQueue == null || _registered;
+                connectionToken = _cts?.Token ?? CancellationToken.None;
+            }
+            if (client?.State != WebSocketState.Open || !ready)
+            {
+                if (active && _sendQueue != null) _remoteSessionService.NotifyTransportDisconnected(null, "The master transport is not connected and authenticated.");
+                return;
+            }
+            async Task SendOwned(CancellationToken token)
+            {
+                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, connectionToken);
+                try { await SendAsync(client, json, lifetime.Token, envelope).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+                catch (ConnectionRequestCancelledException) { }
+                catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or ConnectionTransportException)
+                { AutomatonDebug.LogWarning($"Slave outbound transport closed: {ex.Message}"); }
+            }
+            if (envelope != null && ConnectionShutdownControl.IsControl(envelope))
+            {
+                if (!_workHost.TryRunCleanup("slave cancellation control", SendOwned))
+                {
+                    client.Abort();
+                    _remoteSessionService.NotifyTransportDisconnected(null, "Cancellation control admission was exhausted or closed.");
+                }
+            }
+            else _workHost.TryRun("slave outbound", SendOwned);
+            return;
+        }
         if (_client?.State != WebSocketState.Open)
         {
             return;
@@ -488,8 +685,21 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         _ = SendAsync(_client, json, _cts?.Token ?? CancellationToken.None);
     }
 
-    private async Task SendAsync(ClientWebSocket client, string json, CancellationToken cancellationToken)
+    private async Task SendAsync(ClientWebSocket client, string json, CancellationToken cancellationToken, ConnectionEnvelope? envelope = null)
     {
+        if (_clientPolicy != null)
+        {
+            envelope ??= ConnectionMessageSerializer.DeserializeEnvelope(json);
+            string? master; lock (_stateLock) master = _authenticatedTopologyMaster;
+            if (envelope == null || (envelope.Type is not (ConnectionMessageTypes.RegisterHello or ConnectionMessageTypes.AuthResponse) && !_clientPolicy.AcceptOutgoing(envelope, master)))
+                throw new InvalidOperationException("The client policy refused this destination or message type; no request was sent.");
+        }
+        if (_sendQueue != null)
+        {
+            try { await _sendQueue.SendTextAsync(client, json, envelope ?? ConnectionMessageSerializer.DeserializeEnvelope(json), cancellationToken).ConfigureAwait(false); }
+            catch (ConnectionTransportException ex) { _remoteSessionService.NotifyTransportDisconnected(null, ex.Message); throw; }
+            return;
+        }
         AutomatonDebug.Log($"[WebSocket SEND] Entry: jsonLength={json?.Length ?? -1}");
         if (client == null)
         {
@@ -537,6 +747,13 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
     private async Task SendBinaryAsync(ClientWebSocket client, byte[] data, CancellationToken cancellationToken)
     {
+        if (_clientPolicy is { AllowBinaryFrames: false }) throw new ConnectionTransportException("Binary hosting is unavailable for this client connection.");
+        if (_sendQueue != null)
+        {
+            try { await _sendQueue.SendBinaryAsync(client, data, cancellationToken).ConfigureAwait(false); }
+            catch (ConnectionTransportException ex) { _remoteSessionService.NotifyTransportDisconnected(null, ex.Message); throw; }
+            return;
+        }
         AutomatonDebug.Log($"[WebSocket SEND BIN] Entry: dataLength={data?.Length ?? -1}");
         if (client == null)
         {
@@ -568,7 +785,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         }
     }
 
-    private static async Task<ConnectionEnvelope?> ReceiveSingleAsync(ClientWebSocket client, CancellationToken cancellationToken)
+    private async Task<ConnectionEnvelope?> ReceiveSingleAsync(ClientWebSocket client, CancellationToken cancellationToken)
     {
         var buffer = new byte[8192];
         using var stream = new MemoryStream();
@@ -585,6 +802,8 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                     return null;
                 }
 
+                if (_sendQueue != null && stream.Length + result.Count > 65536)
+                    throw new ConnectionTransportException("Connection handshake exceeds its size limit.");
                 stream.Write(buffer, 0, result.Count);
                 if (result.EndOfMessage)
                 {
@@ -614,10 +833,16 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
         }
     }
 
-    private static async Task<ReceiveResult?> ReceiveAsync(ClientWebSocket client, CancellationToken cancellationToken)
+    private async Task<ReceiveResult?> ReceiveAsync(ClientWebSocket client, CancellationToken cancellationToken)
     {
         var buffer = new byte[8192];
         using var stream = new MemoryStream();
+        void WriteBounded(int count)
+        {
+            if (_sendQueue != null && stream.Length + count > _sendQueue.MaximumMessageBytes)
+                throw new ConnectionTransportException("Inbound connection frame exceeds its limit.");
+            stream.Write(buffer, 0, count);
+        }
 
         AutomatonDebug.Log("[WebSocket RECEIVE] Starting receive...");
         try
@@ -631,11 +856,11 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
             if (result.MessageType == WebSocketMessageType.Binary)
             {
-                stream.Write(buffer, 0, result.Count);
+                WriteBounded(result.Count);
                 while (!result.EndOfMessage)
                 {
                     result = await client.ReceiveAsync(buffer, cancellationToken);
-                    stream.Write(buffer, 0, result.Count);
+                    WriteBounded(result.Count);
                 }
 
                 var data = stream.ToArray();
@@ -655,11 +880,11 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
                 return null;
             }
 
-            stream.Write(buffer, 0, result.Count);
+            WriteBounded(result.Count);
             while (!result.EndOfMessage)
             {
                 result = await client.ReceiveAsync(buffer, cancellationToken);
-                stream.Write(buffer, 0, result.Count);
+                WriteBounded(result.Count);
             }
 
             var jsonText = Encoding.UTF8.GetString(stream.ToArray());
@@ -793,6 +1018,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
 
     private void OnScreenFrameReady(object? sender, ScreenFrameReadyEventArgs e)
     {
+        if (_clientPolicy is { AllowBinaryFrames: false }) return;
         lock (_stateLock)
         {
             if (_client?.State != WebSocketState.Open)
@@ -870,6 +1096,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
             _screenViewService.Dispose();
         }
         _remoteSessionService.OutboundMessageCreated -= OnOutboundMessageCreated;
+        if (_sendQueue != null) _sendQueue.Failed -= OnSocketFailed;
         _ = StopAsync();
     }
 

@@ -19,6 +19,9 @@ public sealed class McpClient : IAsyncDisposable
 
     private readonly IMcpTransport _transport;
     private readonly string _serverName;
+    private readonly McpClientOptions? _options;
+    private bool _modern;
+    private string _protocolVersion = ProtocolVersion;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> _pendingRequests = new();
 
     private long _nextRequestId;
@@ -28,14 +31,18 @@ public sealed class McpClient : IAsyncDisposable
 
     /// <summary>Server name/version reported during initialize, for diagnostics.</summary>
     public string? ServerInfo { get; private set; }
+    public string NegotiatedProtocolVersion => _protocolVersion;
 
     /// <summary>Raised when the underlying transport closes (process died, stream ended).</summary>
     public event Action<string>? ConnectionClosed;
 
-    public McpClient(IMcpTransport transport, string serverName)
+    public McpClient(IMcpTransport transport, string serverName, McpClientOptions? options = null)
     {
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _serverName = string.IsNullOrWhiteSpace(serverName) ? "mcp-server" : serverName;
+        _options = options;
+        if (options != null && (options.MaximumTools < 1 || options.MaximumListPages < 1 || options.DiscoveryTimeout <= TimeSpan.Zero))
+            throw new ArgumentException("MCP limits must be positive.", nameof(options));
         _transport.MessageReceived += OnMessageReceived;
         _transport.Closed += OnTransportClosed;
     }
@@ -49,9 +56,18 @@ public sealed class McpClient : IAsyncDisposable
 
         await _transport.StartAsync(cancellationToken).ConfigureAwait(false);
 
+        if (_options != null && await TryDiscoverAsync(cancellationToken).ConfigureAwait(false))
+        {
+            _initialized = true;
+            return;
+        }
+
+        _protocolVersion = _options == null ? ProtocolVersion : "2025-11-25";
+        if (_transport is HttpTransport http) http.NegotiatedProtocolVersion = _options == null ? null : _protocolVersion;
+
         var initializeParams = new JsonObject
         {
-            ["protocolVersion"] = ProtocolVersion,
+            ["protocolVersion"] = _protocolVersion,
             ["capabilities"] = new JsonObject(),
             ["clientInfo"] = new JsonObject
             {
@@ -70,6 +86,10 @@ public sealed class McpClient : IAsyncDisposable
         }
 
         var negotiatedVersion = result["protocolVersion"]?.GetValue<string>() ?? "unknown";
+        if (_options != null && negotiatedVersion is not ("2025-11-25" or "2025-06-18" or "2025-03-26" or "2024-11-05"))
+            throw new NotSupportedException($"MCP server selected unsupported protocol '{negotiatedVersion}'.");
+        _protocolVersion = negotiatedVersion;
+        if (_options != null && _transport is HttpTransport legacyHttp) legacyHttp.NegotiatedProtocolVersion = _protocolVersion;
         AutomatonDebug.Log($"[MCP][McpClient.InitializeAsync] '{_serverName}' initialized: server={ServerInfo}, protocol={negotiatedVersion}");
 
         await SendNotificationAsync("notifications/initialized", null, cancellationToken).ConfigureAwait(false);
@@ -88,9 +108,12 @@ public sealed class McpClient : IAsyncDisposable
 
         var tools = new List<McpToolInfo>();
         string? cursor = null;
+        var pages = 0;
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
 
         do
         {
+            if (_options != null && ++pages > _options.MaximumListPages) throw new InvalidDataException("MCP tool listing exceeded its page limit.");
             var listParams = new JsonObject();
             if (!string.IsNullOrEmpty(cursor))
             {
@@ -123,12 +146,15 @@ public sealed class McpClient : IAsyncDisposable
                         Description = toolObject["description"]?.GetValue<string>() ?? string.Empty,
                         InputSchema = JsonSerializer.Deserialize<JsonElement>(inputSchemaNode.ToJsonString())
                     });
+                    if (_options != null && tools.Count > _options.MaximumTools) throw new InvalidDataException("MCP tool listing exceeded its tool limit.");
                 }
             }
 
             cursor = result["nextCursor"]?.GetValue<string>();
+            if (_options != null && !string.IsNullOrEmpty(cursor) && !cursors.Add(cursor)) throw new InvalidDataException("MCP tool listing repeated a pagination cursor.");
         }
         while (!string.IsNullOrEmpty(cursor));
+        if (_options != null && _transport is HttpTransport toolHttp) tools = toolHttp.SetToolSchemas(tools);
 
         AutomatonDebug.Log($"[MCP][McpClient.ListToolsAsync] '{_serverName}' advertises {tools.Count} tool(s)");
         return tools;
@@ -160,7 +186,7 @@ public sealed class McpClient : IAsyncDisposable
         {
             try
             {
-                arguments = JsonNode.Parse(argumentsJson) as JsonObject ?? new JsonObject();
+                arguments = JsonNode.Parse(argumentsJson) as JsonObject ?? (_options == null ? new JsonObject() : throw new ArgumentException("MCP tool arguments must be a JSON object."));
             }
             catch (JsonException ex)
             {
@@ -197,6 +223,17 @@ public sealed class McpClient : IAsyncDisposable
     {
         ThrowIfClosed();
 
+        if (_modern)
+        {
+            parameters ??= new JsonObject();
+            parameters["_meta"] = new JsonObject
+            {
+                ["io.modelcontextprotocol/protocolVersion"] = _protocolVersion,
+                ["io.modelcontextprotocol/clientInfo"] = new JsonObject { ["name"] = "Automaton CLI", ["version"] = typeof(McpClient).Assembly.GetName().Version?.ToString() ?? "0.0.0" },
+                ["io.modelcontextprotocol/clientCapabilities"] = new JsonObject()
+            };
+        }
+
         var requestId = Interlocked.Increment(ref _nextRequestId);
         var message = new JsonObject
         {
@@ -211,16 +248,21 @@ public sealed class McpClient : IAsyncDisposable
 
         var completion = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingRequests[requestId] = completion;
+        var received = false;
 
         try
         {
-            await _transport.SendAsync(message, cancellationToken).ConfigureAwait(false);
-
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(timeout);
 
+            // Bounded clients apply the same deadline to sending/reading HTTP bodies,
+            // rather than starting it only after SendAsync has returned.
+            await _transport.SendAsync(message, _options == null ? cancellationToken : timeoutCts.Token).ConfigureAwait(false);
+
             await using var registration = timeoutCts.Token.Register(() =>
             {
+                if (_options != null && cancellationToken.IsCancellationRequested)
+                { completion.TrySetCanceled(cancellationToken); return; }
                 var reason = cancellationToken.IsCancellationRequested
                     ? "request was cancelled"
                     : $"request timed out after {timeout.TotalSeconds:0}s";
@@ -228,20 +270,53 @@ public sealed class McpClient : IAsyncDisposable
             });
 
             var response = await completion.Task.ConfigureAwait(false);
+            received = true;
 
             if (response["error"] is JsonObject error)
             {
-                var code = error["code"]?.GetValue<long>() ?? 0;
+                var code = error["code"] is JsonValue codeValue && codeValue.TryGetValue<long>(out var longCode) ? longCode :
+                    error["code"] is JsonValue intValue && intValue.TryGetValue<int>(out var intCode) ? intCode : 0;
                 var errorMessage = error["message"]?.GetValue<string>() ?? "unknown error";
+                if (_options != null) throw new McpRequestException(code, $"MCP '{method}' on '{_serverName}' failed ({code}): {errorMessage}", error["data"]?.DeepClone() as JsonObject);
                 throw new InvalidOperationException($"MCP '{method}' on '{_serverName}' failed ({code}): {errorMessage}");
             }
 
-            return response["result"] as JsonObject ?? new JsonObject();
+            var result = response["result"] as JsonObject ?? new JsonObject();
+            if (_options != null && result["resultType"] is JsonNode resultType && resultType.GetValue<string>() != "complete")
+                throw new NotSupportedException($"MCP returned '{resultType}'; this CLI does not advertise sampling, elicitation, roots or task extensions.");
+            return result;
         }
+        catch (OperationCanceledException) when (_options != null && !cancellationToken.IsCancellationRequested)
+        { throw new TimeoutException($"MCP '{method}' on '{_serverName}' timed out."); }
         finally
         {
             _pendingRequests.TryRemove(requestId, out _);
+            if (_options != null && !received && _transport is StdioTransport or WebSocketTransport)
+            {
+                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                try { await SendNotificationAsync("notifications/cancelled", new JsonObject { ["requestId"] = requestId }, cancel.Token).ConfigureAwait(false); }
+                catch (Exception) { /* Closing the owned transport is the remaining cancellation boundary. */ }
+            }
         }
+    }
+
+    private async Task<bool> TryDiscoverAsync(CancellationToken token)
+    {
+        _modern = true;
+        _protocolVersion = "2026-07-28";
+        try
+        {
+            var result = await SendRequestAsync("server/discover", new JsonObject(), _options!.DiscoveryTimeout, token).ConfigureAwait(false);
+            var versions = result["supportedVersions"] as JsonArray ?? throw new InvalidDataException("MCP discovery omitted supported versions.");
+            if (!versions.Any(value => value?.GetValue<string>() == _protocolVersion)) throw new NotSupportedException("No supported modern MCP protocol version was advertised.");
+            var info = result["_meta"]?["io.modelcontextprotocol/serverInfo"];
+            ServerInfo = info == null ? null : $"{info["name"]?.GetValue<string>()} {info["version"]?.GetValue<string>()}".Trim();
+            return true;
+        }
+        catch (McpRequestException ex) when (ex.Code is >= -32099 and <= -32020)
+        { throw new NotSupportedException("The server speaks modern MCP but rejected discovery. No legacy fallback or tool call was attempted.", ex); }
+        catch (Exception ex) when (ex is McpRequestException || ex is TimeoutException && _transport is not HttpTransport || ex is McpHttpException { StatusCode: 400 or 404 or 405 })
+        { token.ThrowIfCancellationRequested(); _modern = false; return false; }
     }
 
     private Task SendNotificationAsync(string method, JsonObject? parameters, CancellationToken cancellationToken)
@@ -282,6 +357,11 @@ public sealed class McpClient : IAsyncDisposable
 
         if (hasMethod && idNode != null)
         {
+            if (_options != null)
+            {
+                OnTransportClosed("Server requested an unadvertised client capability. The CLI does not service sampling, roots or elicitation requests.");
+                return;
+            }
             // Server-initiated request (sampling/roots/elicitation) — politely decline.
             var method = message["method"]?.GetValue<string>() ?? "unknown";
             AutomatonDebug.Log($"[MCP][McpClient.OnMessageReceived] '{_serverName}' requested unsupported '{method}'; replying method-not-found");

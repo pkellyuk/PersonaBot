@@ -1,8 +1,4 @@
 using Automaton.Core.Models;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Processing;
 
 namespace Automaton.Core.Services;
 
@@ -213,15 +209,15 @@ public static class AttachmentPreparer
     {
         try
         {
-            using var image = Image.Load(bytes);
+            using var decoded = AttachmentImageCodec.Decode(bytes);
+            using var image = AttachmentImageCodec.ResizeToFit(decoded, MaxImageEdge);
 
             // A phone's camera stores a portrait photo on its side with an EXIF "rotate me";
             // re-encoding drops that tag, so the turn is applied to the pixels first.
-            image.Mutate(x => x.AutoOrient());
-            ResizeToFit(image, MaxImageEdge);
+            // Decode has already applied the encoded orientation to the pixels.
 
             var wantsPng = string.Equals(Path.GetExtension(fileName), ".png", StringComparison.OrdinalIgnoreCase);
-            var encoded = Encode(image, wantsPng, JpegQuality);
+            var encoded = AttachmentImageCodec.Encode(image, wantsPng, JpegQuality);
             var isPng = wantsPng;
 
             // A 1536px PNG screenshot is routinely over a megabyte, and base64 makes it
@@ -230,9 +226,8 @@ public static class AttachmentPreparer
             {
                 foreach (var (edge, quality) in BudgetSteps)
                 {
-                    using var candidate = image.Clone(_ => { });
-                    ResizeToFit(candidate, edge);
-                    var attempt = Encode(candidate, usePng: false, quality);
+                    using var candidate = AttachmentImageCodec.ResizeToFit(image, edge);
+                    var attempt = AttachmentImageCodec.Encode(candidate, png: false, quality);
 
                     AutomatonDebug.LogInfo(
                         $"AttachmentPreparer: '{fileName}' over budget, trying {edge}px q{quality} -> {FormatSize(attempt.LongLength)}");
@@ -245,6 +240,9 @@ public static class AttachmentPreparer
                     }
                 }
             }
+
+            if (encoded.Length > MaxEncodedImageBytes)
+                throw new ArgumentException("The image could not fit the encoded attachment budget.");
 
             AutomatonDebug.LogInfo(
                 $"AttachmentPreparer: '{fileName}' encoded {FormatSize(originalSize)} -> {FormatSize(encoded.LongLength)} ({(isPng ? "png" : "jpeg")})");
@@ -263,35 +261,6 @@ public static class AttachmentPreparer
             AutomatonDebug.LogError($"AttachmentPreparer.PrepareImage: {ex.GetType().Name}: {ex.Message}");
             return Failed(fileName, $"Could not decode the image: {ex.Message}", originalSize);
         }
-    }
-
-    /// <summary>Scales down so the longest edge is at most <paramref name="maxEdge"/>. Never scales up.</summary>
-    private static void ResizeToFit(Image image, int maxEdge)
-    {
-        var longestEdge = Math.Max(image.Width, image.Height);
-        if (longestEdge <= maxEdge)
-        {
-            return;
-        }
-
-        var scale = (double)maxEdge / longestEdge;
-        var width = Math.Max(1, (int)Math.Round(image.Width * scale));
-        var height = Math.Max(1, (int)Math.Round(image.Height * scale));
-        image.Mutate(x => x.Resize(width, height));
-    }
-
-    private static byte[] Encode(Image image, bool usePng, int quality)
-    {
-        using var output = new MemoryStream();
-        if (usePng)
-        {
-            image.Save(output, new PngEncoder());
-        }
-        else
-        {
-            image.Save(output, new JpegEncoder { Quality = quality });
-        }
-        return output.ToArray();
     }
 
     /// <summary>

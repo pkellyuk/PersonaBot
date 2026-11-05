@@ -160,15 +160,15 @@ public sealed class GoalDirectorTests : GoalTrackingTestBase
         var goal = CreateGoal();
         var queued = await QueueTaskAsync(goal);
         _conversations.OnMessage = call => Service.ReportWorkerOutcome(call.SessionId, "blocked", "Two schemas are possible.", "Should deletes cascade?");
-        string? asked = null;
-        _director.WorkerBlocked += (_, question) => asked = question;
+        var asked = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _director.WorkerBlocked += (_, question) => asked.TrySetResult(question);
 
         await _director.StartGoalAsync(queued.Id);
         var parked = await WaitUntilAsync(queued.Id, NotRunning);
 
         Assert.Equal(DirectorGoalStatus.Blocked, parked.Status);
         Assert.Equal("Should deletes cascade?", parked.BlockedQuestion);
-        Assert.Equal("Should deletes cascade?", asked);
+        Assert.Equal("Should deletes cascade?", await asked.Task.WaitAsync(TimeSpan.FromSeconds(5)));
         var task = Service.GetGoal(Human, goal.Id).Tasks[0];
         Assert.Equal(GoalTaskStatus.Blocked, task.Status);
         Assert.Equal("Should deletes cascade?", task.BlockedReason);

@@ -8,9 +8,9 @@ using Xunit;
 namespace Automaton.Cli.Tests;
 
 /// <summary>
-/// Tests for the pure tree-model logic: node lookup, thread lookup, and
-/// selection mapping. These helpers are DB-free and deterministic, so they
-/// are the safe core to lock down before the AppShell decomposition.
+/// Tests for tree construction, lookup and selection mapping. Lookup helpers
+/// are pure; full construction also reads local projects. Fault injection
+/// verifies that local storage failures cannot remove peer navigation.
 /// </summary>
 public class ShellTreeModelTests
 {
@@ -258,27 +258,29 @@ public class ShellTreeModelTests
     }
 
     [Fact]
-    public void BuildTopLevelRoot_adds_workspace_pages()
+    public void BuildTopLevelRoot_exposes_desktop_destinations_without_a_workspace_wrapper()
     {
         var roots = new List<ProjectsTreeItem>();
         ShellTreeModel.BuildTopLevelRoot(roots);
 
-        var workspace = Assert.Single(roots);
-        Assert.Equal("group:workspace", workspace.Key);
-        Assert.Equal(ProjectsTreeNodeType.Group, workspace.NodeType);
-
-        var pages = workspace.Children.Where(n => n.NodeType == ProjectsTreeNodeType.TopLevel).ToList();
-        Assert.Equal(5, pages.Count);
+        Assert.DoesNotContain(roots, node => node.Key == "group:workspace");
+        var tools = Assert.Single(roots, node => node.Key == "group:tools");
+        Assert.Equal(new[] { "chats", "search", "mcp", "capabilities", "review", "goals" }, tools.Children.Select(node => node.TopLevelAction));
+        var pages = Flatten(roots).Where(n => n.NodeType == ProjectsTreeNodeType.TopLevel).ToList();
+        Assert.Equal(10, pages.Count);
         Assert.All(pages, p => Assert.True(p.CanOpen));
 
         // Inbox / Goals / Calendar / Models / Settings map to workspace pages. Devices has
         // its own top-level branch in the full tree.
         var actions = pages.Select(p => p.TopLevelAction).ToList();
+        Assert.Contains("mcp", actions);
         Assert.Contains("inbox", actions);
         Assert.Contains("goals", actions);
         Assert.Contains("calendar", actions);
         Assert.Contains("models", actions);
         Assert.Contains("settings", actions);
+        Assert.Contains("chats", actions);
+        Assert.Contains("search", actions);
         Assert.Contains(pages, p => p.TopLevelAction == "inbox");
         Assert.Contains(pages, p => p.TopLevelAction == "goals");
         Assert.Contains(pages, p => p.TopLevelAction == "calendar");
@@ -287,13 +289,24 @@ public class ShellTreeModelTests
     }
 
     [Fact]
-    public void BuildTopLevelRoot_workspace_group_has_no_default_expansion()
+    public void BuildTopLevelRoot_secondary_tools_do_not_expand_by_default()
     {
-        // Step 1 of the remote plan: the tree must start fully collapsed.
         var roots = new List<ProjectsTreeItem>();
         ShellTreeModel.BuildTopLevelRoot(roots);
 
         Assert.All(Flatten(roots), node => Assert.False(node.ExpandByDefault));
+    }
+
+    [Fact]
+    public void Build_primary_order_matches_supported_desktop_pages_and_keeps_management_reachable()
+    {
+        var roots = ShellTreeModel.Build(null, null);
+        Assert.Equal(new[] { "Inbox", "Calendar", "Models", "Projects", "Devices", "Tools", "Settings" }, roots.Select(node => node.DisplayName));
+        Assert.True(ShellTreeModel.FindNode(roots, "group:projects")!.ExpandByDefault);
+        Assert.True(ShellTreeModel.FindNode(roots, "group:devices")!.ExpandByDefault);
+        Assert.Equal("projects", ShellTreeModel.ToSelection(ShellTreeModel.FindNode(roots, "page:projects"))!.TopLevelAction);
+        Assert.Equal("devices", ShellTreeModel.ToSelection(ShellTreeModel.FindNode(roots, "page:devices"))!.TopLevelAction);
+        Assert.All(new[] { "inbox", "calendar", "models", "settings" }, page => Assert.Contains(roots, node => node.TopLevelAction == page));
     }
 
     [Fact]
@@ -330,6 +343,7 @@ public class ShellTreeModelTests
         });
 
         var roots = ShellTreeModel.Build(null, topology, inboxUnreadCount: null, remoteCache: cache);
+        Assert.True(roots.Any(root => root.Key == "group:devices"), string.Join(" | ", roots.Select(root => root.Key + ": " + root.DisplayName)));
         var devices = Assert.Single(roots.Where(r => r.Key == "group:devices"));
         var deviceNode = Assert.Single(devices.Children.Where(c => c.Key == "device:d1"));
         var projectNode = Assert.Single(deviceNode.Children.Where(c => c.NodeType == ProjectsTreeNodeType.RemoteProject));
@@ -347,6 +361,34 @@ public class ShellTreeModelTests
         Assert.False(selection.IsTopLevel);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_local_project_read_failure_keeps_remote_chat_navigation_and_recovery_reachable(bool providerFailure)
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "d1", DeviceName = "Peer" }]);
+        using var cache = new RemoteTreeCache(null, topology);
+        cache.ApplySnapshotForTest("d1", new RemoteTreeSnapshot
+        {
+            Projects = [], Threads = [new() { Id = "t1", Name = "Chat", ProjectId = "p1", ProjectName = "Project" }]
+        });
+        var roots = ShellTreeModel.Build(null, topology, remoteCache: cache, loadProjects: () =>
+            throw (providerFailure ? (Exception)new ArgumentOutOfRangeException("fixture") : new IOException("Fixture store unavailable.\u001b[31m")));
+        Assert.Equal(new[] { "Inbox", "Calendar", "Models", "Projects", "Devices", "Tools", "Settings" }, roots.Select(root => root.DisplayName));
+        var chat = ShellTreeModel.FindNode(roots, "remote-thread:d1:t1");
+        Assert.NotNull(chat); Assert.True(chat.CanOpen);
+        Assert.Equal("d1", ShellTreeModel.ToSelection(chat)!.RemoteDeviceId);
+        var local = ShellTreeModel.FindNode(roots, "group:projects")!;
+        Assert.NotNull(ShellTreeModel.FindNode(local.Children, "page:projects"));
+        var error = Assert.Single(local.Children, node => node.Key == "error:projects");
+        Assert.Contains("Reload to retry", error.DisplayName);
+        Assert.DoesNotContain(error.DisplayName, char.IsControl);
+        var recovered = ShellTreeModel.Build(null, topology, remoteCache: cache, loadProjects: () => []);
+        Assert.Null(ShellTreeModel.FindNode(recovered, "error:projects"));
+        Assert.NotNull(ShellTreeModel.FindNode(recovered, "remote-thread:d1:t1"));
+    }
+
     [Fact]
     public void Build_omits_remote_thread_children_when_cache_is_empty()
     {
@@ -359,6 +401,30 @@ public class ShellTreeModelTests
         var devices = Assert.Single(roots.Where(r => r.Key == "group:devices"));
         var deviceNode = Assert.Single(devices.Children.Where(c => c.Key == "device:d1"));
         Assert.Empty(deviceNode.Children);
+    }
+
+    [Theory]
+    [InlineData("", "/srv/peer-project")]
+    [InlineData("/srv/peer-worktree", "/srv/peer-worktree")]
+    public void Remote_activation_carries_the_peers_folder_without_resolving_it_on_this_machine(string threadPath, string expected)
+    {
+        var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "peer", DeviceName = "Linux peer" }]);
+        using var cache = new RemoteTreeCache(null, topology);
+        cache.ApplySnapshotForTest("peer", new RemoteTreeSnapshot
+        {
+            Projects = [new() { Id = "project", Name = "Peer project", Path = "/srv/peer-project" }],
+            Threads = [new() { Id = "chat", Name = "Chat", ProjectId = "project", ProjectPath = threadPath }]
+        });
+
+        var roots = ShellTreeModel.Build(null, topology, remoteCache: cache);
+        var node = Assert.Single(Flatten(roots), item => item.NodeType == ProjectsTreeNodeType.RemoteThread);
+        var selection = ShellTreeModel.ToSelection(node)!;
+        var input = Automaton.Cli.Services.RemoteConversationRequestFactory.CreateStreamingSend(
+            selection.RemoteStateId!, "Chat", selection.RemoteWorkingDirectory!, "hello");
+
+        Assert.Equal(expected, selection.RemoteWorkingDirectory);
+        Assert.Equal(expected, input.FallbackWorkingDirectory);
     }
 
     [Fact]

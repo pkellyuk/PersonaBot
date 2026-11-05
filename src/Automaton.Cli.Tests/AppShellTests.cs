@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,19 +26,25 @@ namespace Automaton.Cli.Tests;
 [Collection("Tui")]
 public sealed class AppShellTests : IDisposable
 {
+    private readonly System.Collections.Generic.List<AppShell> _shells = [];
+    private readonly SynchronizationContext? _previousContext = SynchronizationContext.Current;
     public AppShellTests()
     {
         TuiApplication.Init(new FakeDriver());
+        SynchronizationContext.SetSynchronizationContext(_previousContext);
     }
 
     public void Dispose()
     {
+        foreach (var shell in _shells) shell.Dispose();
         TuiApplication.Shutdown();
+        SynchronizationContext.SetSynchronizationContext(_previousContext);
     }
 
-    private static AppShell CreateInitializedShell()
+    private AppShell CreateInitializedShell()
     {
         var shell = new AppShell();
+        _shells.Add(shell);
         shell.InitializeUi();
         PumpMainLoop();
         TuiApplication.Top.LayoutSubviews();
@@ -51,6 +57,37 @@ public sealed class AppShellTests : IDisposable
         {
             TuiApplication.MainLoop?.MainIteration();
         }
+    }
+
+    [Fact]
+    public void Tree_refresh_is_safe_after_the_terminal_loop_is_closed_or_replaced()
+    {
+        var shell = CreateInitializedShell();
+        var tick = typeof(AppShell).GetMethod("OnTreeRefreshTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        TuiApplication.Shutdown();
+        tick.Invoke(shell, [null]);
+        TuiApplication.Init(new FakeDriver());
+        tick.Invoke(shell, [null]);
+        PumpMainLoop();
+        shell.Dispose();
+        tick.Invoke(shell, [null]);
+    }
+
+    [Fact]
+    public void Remote_event_burst_refreshes_latest_native_tree_and_disposal_suppresses_queued_updates()
+    {
+        var shell = CreateInitializedShell(); var topology = new DeviceTopologyService();
+        topology.UpdateTopology("master", [new() { DeviceId = "burst-peer", DeviceName = "Before" }]);
+        shell.AttachRemoteEvents(null, topology); shell.AttachTreeServices(null, topology); PumpMainLoop();
+        var pane = Assert.Single(TuiApplication.Top.Subviews.OfType<TreePane>());
+        var nodesField = typeof(TreePane).GetField("_nodes", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        System.Collections.Generic.List<ProjectsTreeItem> Nodes() => (System.Collections.Generic.List<ProjectsTreeItem>)nodesField.GetValue(pane)!;
+        var before = Nodes();
+        for (var index = 0; index < 2000; index++) topology.UpdateTopology("master", [new() { DeviceId = "burst-peer", DeviceName = "Latest " + index }]);
+        Assert.Same(before, Nodes()); PumpMainLoop();
+        Assert.Contains("Latest 1999", ShellTreeModel.FindNode(Nodes(), "device:burst-peer")!.DisplayName);
+        var displayed = Nodes(); topology.UpdateTopology("master", [new() { DeviceId = "burst-peer", DeviceName = "Must not render" }]);
+        shell.Dispose(); PumpMainLoop(); Assert.Same(displayed, Nodes());
     }
 
     [Fact]
@@ -79,33 +116,35 @@ public sealed class AppShellTests : IDisposable
     }
 
     [Fact]
-    public void TopLevelKey_minus_adjusts_tree_width_and_raises_event()
+    public void Menu_narrows_tree_width_and_raises_event()
     {
         var shell = CreateInitializedShell();
         var top = TuiApplication.Top;
         var tree = top.Subviews.OfType<TreePane>().Single();
+        tree.FocusTree();
         int? changed = null;
         shell.TreePaneWidthChanged += width => changed = width;
 
-        top.ProcessKey(new KeyEvent((Key)'-', new KeyModifiers()));
+        UiActionTestDriver.ChooseShell("Narrower tree");
         PumpMainLoop();
         top.LayoutSubviews();
 
-        Assert.Equal(24, changed);
-        Assert.Equal(24, tree.Frame.Width);
+        Assert.Equal(26, changed);
+        Assert.Equal(26, tree.Frame.Width);
     }
 
     [Fact]
-    public void TopLevelKey_plus_adjusts_tree_width_up_to_max()
+    public void Menu_widens_tree_width_up_to_max()
     {
         var shell = CreateInitializedShell();
         var top = TuiApplication.Top;
         var tree = top.Subviews.OfType<TreePane>().Single();
+        tree.FocusTree();
 
-        // 28 -> 32 -> 36 -> 40 -> 44 -> 48 (clamped)
-        for (var i = 0; i < 6; i++)
+        // Visible menu changes width in two-column increments, clamped at 48.
+        for (var i = 0; i < 10; i++)
         {
-            top.ProcessKey(new KeyEvent((Key)'+', new KeyModifiers()));
+            UiActionTestDriver.ChooseShell("Wider tree");
         }
 
         PumpMainLoop();
@@ -115,14 +154,15 @@ public sealed class AppShellTests : IDisposable
     }
 
     [Fact]
-    public void TopLevelKey_t_toggles_tree_visibility_and_expands_content()
+    public void Menu_toggles_tree_visibility_and_expands_content()
     {
         var shell = CreateInitializedShell();
         var top = TuiApplication.Top;
         var tree = top.Subviews.OfType<TreePane>().Single();
+        tree.FocusTree();
         var content = top.Subviews.OfType<ContentHost>().Single();
 
-        top.ProcessKey(new KeyEvent(Key.t, new KeyModifiers()));
+        UiActionTestDriver.ChooseShell(tree.Visible ? "Hide tree" : "Show tree");
         PumpMainLoop();
         top.LayoutSubviews();
 
@@ -130,7 +170,8 @@ public sealed class AppShellTests : IDisposable
         Assert.Equal(0, content.Frame.X);
 
         // Toggling again restores the tree.
-        top.ProcessKey(new KeyEvent(Key.t, new KeyModifiers()));
+        top.SetFocus();
+        UiActionTestDriver.ChooseShell(tree.Visible ? "Hide tree" : "Show tree");
         PumpMainLoop();
         top.LayoutSubviews();
 
@@ -230,6 +271,187 @@ public sealed class AppShellTests : IDisposable
         Assert.True(cancellation.IsCancellationRequested);
         shell.Chat.SetAssistantBusy(false);
         PumpMainLoop();
+    }
+
+    private static void LayoutChat(int width, int height)
+    {
+        TuiApplication.Top.Width = width;
+        TuiApplication.Top.Height = height;
+        for (var i = 0; i < 4; i++)
+        {
+            TuiApplication.Top.LayoutSubviews();
+            PumpMainLoop(2);
+        }
+    }
+
+    [Fact]
+    public void Settled_composer_layout_does_not_post_another_no_op_layout_callback()
+    {
+        using var shell = CreateInitializedShell(); LayoutChat(130, 36);
+        PumpMainLoop();
+        typeof(View).GetMethod("OnLayoutComplete", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(shell.Chat.Root, [Activator.CreateInstance(typeof(View.LayoutEventArgs), nonPublic: true)]);
+        var queued = (bool)typeof(ChatPage).GetField("_composerLayoutQueued", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(shell.Chat)!;
+        Assert.False(queued);
+    }
+
+    [Fact]
+    public void Native_style_layout_resize_keeps_the_transcript_scrollbar_at_the_followed_end()
+    {
+        using var shell = CreateInitializedShell(); LayoutChat(130, 36);
+        shell.Chat.AddAssistantMessage(string.Join("\n\n", Enumerable.Range(0, 45).Select(i => "Paragraph " + i + " with enough text to wrap on narrow displays.")));
+        PumpMainLoop();
+        var transcript = Assert.Single(AllDescendants(shell.Chat.Root).OfType<TranscriptView>());
+        transcript.MoveToEnd();
+        LayoutChat(90, 28);
+        var scrollbar = (ScrollBarView)typeof(ChatPage).GetField("_transcriptScrollBar", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(shell.Chat)!;
+        Assert.True(transcript.IsScrolledToEnd()); Assert.Equal(transcript.TopRow, scrollbar.Position);
+        transcript.SetTopRow(7);
+        LayoutChat(130, 36);
+        Assert.Equal(7, transcript.TopRow); Assert.Equal(7, scrollbar.Position);
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(100, 24)]
+    [InlineData(130, 36)]
+    [InlineData(50, 20)]
+    public void Chat_composer_starts_with_four_full_width_lines_and_actions_below_it(int width, int height)
+    {
+        var shell = CreateInitializedShell(); LayoutChat(width, height);
+        var composer = Assert.Single(AllDescendants(shell.Chat.Root).OfType<ComposerView>());
+        var send = Assert.Single(AllDescendants(shell.Chat.Root).OfType<Button>(), button => button.Text?.ToString() == "Send");
+        var cancel = Assert.Single(AllDescendants(shell.Chat.Root).OfType<Button>(), button => button.Text?.ToString() == "Cancel");
+        Assert.Equal(4, composer.Frame.Height);
+        Assert.Equal(composer.SuperView.Bounds.Width - 1, composer.Frame.Right);
+        Assert.True(send.Frame.Y >= composer.Frame.Bottom);
+        Assert.Equal(send.Frame.Y, cancel.Frame.Y);
+        Assert.True(cancel.Frame.Bottom <= composer.SuperView.Bounds.Height);
+    }
+
+    [Fact]
+    public void Typing_without_a_height_change_repaints_the_composer_without_repainting_the_whole_terminal()
+    {
+        var shell = CreateInitializedShell(); LayoutChat(120, 36);
+        var input = Assert.Single(AllDescendants(shell.Chat.Root).OfType<ComposerView>());
+        input.SetFocus(); PumpMainLoop();
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        var clear = typeof(View).GetMethod("ClearNeedsDisplay", flags)!;
+        foreach (var view in AllDescendants(TuiApplication.Top).Prepend(TuiApplication.Top)) clear.Invoke(view, null);
+        var args = new View.KeyEventEventArgs(new KeyEvent(Key.X, new KeyModifiers()));
+        typeof(ChatPage).GetMethod("OnInputKeyPress", flags)!.Invoke(shell.Chat, [args]); PumpMainLoop();
+        Assert.True(args.Handled); Assert.Equal("X", input.Text);
+        var dirty = typeof(View).GetProperty("NeedDisplay", flags)!;
+        Assert.Equal(new Rect(), (Rect)dirty.GetValue(TuiApplication.Top)!);
+        Assert.NotEqual(new Rect(), (Rect)dirty.GetValue(input)!);
+    }
+
+    [Fact]
+    public void Paused_stream_stops_its_redraw_timer_and_later_deltas_rearm_it()
+    {
+        var shell = CreateInitializedShell(); LayoutChat(120, 36);
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        var tokenField = typeof(ChatPage).GetField("_streamUpdateTimerToken", flags)!;
+        object? Token() => tokenField.GetValue(shell.Chat);
+        void Tick()
+        {
+            var token = Token();
+            Assert.NotNull(token);
+            var callback = (Func<MainLoop, bool>)token.GetType().GetField("Callback", flags)!.GetValue(token)!;
+            // Simulate MainLoop removing a one-shot timeout after its callback.
+            Assert.False(callback(TuiApplication.MainLoop));
+            TuiApplication.MainLoop.RemoveTimeout(token);
+            Assert.Null(Token());
+            PumpMainLoop();
+        }
+        shell.Chat.BeginAssistantStream();
+        shell.Chat.AppendAssistantStream("first"); PumpMainLoop(1); Tick();
+        var buffer = typeof(ChatPage).GetField("_streamingAssistantText", flags)!;
+        Assert.Equal("first", buffer.GetValue(shell.Chat));
+        var clear = typeof(View).GetMethod("ClearNeedsDisplay", flags)!;
+        foreach (var view in AllDescendants(TuiApplication.Top).Prepend(TuiApplication.Top)) clear.Invoke(view, null);
+        PumpMainLoop();
+        Assert.Null(Token());
+        Assert.Equal(new Rect(), (Rect)typeof(View).GetProperty("NeedDisplay", flags)!.GetValue(TuiApplication.Top)!);
+        shell.Chat.AppendAssistantStream(" second"); PumpMainLoop(1); Tick();
+        Assert.Equal("first second", buffer.GetValue(shell.Chat));
+        var transcript = Assert.Single(AllDescendants(shell.Chat.Root).OfType<TranscriptView>());
+        var entries = (System.Collections.Generic.List<TranscriptRenderEntry>)typeof(TranscriptView).GetField("_entries", flags)!.GetValue(transcript)!;
+        Assert.Contains(entries, entry => entry.Text.Contains("first second", StringComparison.Ordinal));
+        shell.Chat.CommitAssistantStream(null); PumpMainLoop();
+        Assert.Null(Token()); Assert.Equal(string.Empty, buffer.GetValue(shell.Chat));
+        shell.Chat.BeginAssistantStream(); shell.Chat.AppendAssistantStream("other"); PumpMainLoop(1); Tick();
+        Assert.Equal("other", buffer.GetValue(shell.Chat));
+        shell.Chat.ClearAssistantStream(); PumpMainLoop(); Assert.Null(Token());
+    }
+
+    [Fact]
+    public void Busy_animation_invalidates_its_indicator_without_repainting_the_whole_terminal()
+    {
+        var shell = CreateInitializedShell(); LayoutChat(120, 36);
+        shell.Chat.SetAssistantBusy(true); PumpMainLoop();
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        var token = typeof(ChatPage).GetField("_busyPulseToken", flags)!.GetValue(shell.Chat)!;
+        var callback = (Func<MainLoop, bool>)token.GetType().GetField("Callback", flags)!.GetValue(token)!;
+        var indicator = Assert.Single(AllDescendants(shell.Chat.Root).OfType<ProgressBar>());
+        var clear = typeof(View).GetMethod("ClearNeedsDisplay", flags)!;
+        foreach (var view in AllDescendants(TuiApplication.Top).Prepend(TuiApplication.Top)) clear.Invoke(view, null);
+        Assert.True(callback(TuiApplication.MainLoop));
+        var dirty = typeof(View).GetProperty("NeedDisplay", flags)!;
+        Assert.Equal(new Rect(), (Rect)dirty.GetValue(TuiApplication.Top)!);
+        Assert.NotEqual(new Rect(), (Rect)dirty.GetValue(indicator)!);
+        shell.Chat.SetAssistantBusy(false); PumpMainLoop();
+    }
+
+    [Fact]
+    public void Chat_composer_grows_for_long_drafts_and_returns_to_four_lines_when_cleared()
+    {
+        var shell = CreateInitializedShell(); LayoutChat(130, 36);
+        var composer = Assert.Single(AllDescendants(shell.Chat.Root).OfType<ComposerView>());
+        composer.Text = string.Join('\n', Enumerable.Range(1, 12).Select(i => "Draft line " + i));
+        composer.SetCursorIndex(composer.Text.Length); LayoutChat(130, 36);
+        Assert.Equal(8, composer.Frame.Height);
+        Assert.Equal(composer.Text.Length, composer.GetCursorIndex());
+        var send = Assert.Single(AllDescendants(shell.Chat.Root).OfType<Button>(), button => button.Text?.ToString() == "Send");
+        Assert.True(send.Frame.Y >= composer.Frame.Bottom);
+        composer.Text = string.Empty; LayoutChat(130, 36);
+        Assert.Equal(4, composer.Frame.Height);
+    }
+
+    [Fact]
+    public void Short_terminal_with_queued_input_preserves_transcript_space_and_the_draft_on_resize()
+    {
+        var shell = CreateInitializedShell(); LayoutChat(130, 36);
+        var composer = Assert.Single(AllDescendants(shell.Chat.Root).OfType<ComposerView>());
+        shell.Chat.SetAssistantBusy(true); composer.Text = "queued message";
+        var send = Assert.Single(AllDescendants(shell.Chat.Root).OfType<Button>(), button => button.Text?.ToString() == "Send");
+        InvokeButtonClick(send);
+        var draft = string.Join('\n', Enumerable.Repeat(new string('x', 100), 12));
+        composer.Text = draft; composer.SetCursorIndex(draft.Length); LayoutChat(80, 20);
+        var content = (View)typeof(ChatPage).GetField("_contentArea", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(shell.Chat)!;
+        Assert.InRange(composer.Frame.Height, 1, 4);
+        Assert.True(content.Frame.Height >= 6);
+        Assert.Equal(draft, composer.Text); Assert.Equal(draft.Length, composer.GetCursorIndex());
+        LayoutChat(130, 36);
+        Assert.Equal(8, composer.Frame.Height); Assert.Equal(draft, composer.Text);
+        Assert.True(send.Frame.Y >= composer.Frame.Bottom, $"send={send.Frame}, composer={composer.Frame}, parent={composer.SuperView.Bounds}");
+        shell.Chat.SetAssistantBusy(false);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Composer_newline_shortcuts_edit_the_draft_and_plain_enter_sends_it(bool shiftEnter)
+    {
+        var shell = CreateInitializedShell(); var composer = Assert.Single(AllDescendants(shell.Chat.Root).OfType<ComposerView>());
+        var read = shell.Chat.ReadLineAsync(); composer.Text = "first"; composer.SetCursorIndex(5);
+        var key = shiftEnter ? Key.Enter | Key.ShiftMask : Key.J | Key.CtrlMask;
+        var args = new View.KeyEventEventArgs(new KeyEvent(key, new KeyModifiers { Shift = shiftEnter, Ctrl = !shiftEnter }));
+        var handler = typeof(ChatPage).GetMethod("OnInputKeyPress", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        handler.Invoke(shell.Chat, [args]); Assert.True(args.Handled); Assert.False(read.IsCompleted);
+        composer.ReplaceSelection("second"); Assert.Equal("first\nsecond", composer.Text);
+        handler.Invoke(shell.Chat, [new View.KeyEventEventArgs(new KeyEvent(Key.Enter, new KeyModifiers()))]);
+        Assert.Equal("first\nsecond", await read.WaitAsync(TimeSpan.FromSeconds(2)));
     }
 
     [Fact]
@@ -351,6 +573,33 @@ public sealed class AppShellTests : IDisposable
         Assert.Same(shell.Chat, content.Current);
     }
 
+    [Theory]
+    [InlineData(Key.S, false, false)]
+    [InlineData(Key.U, false, false)]
+    [InlineData(Key.W, false, false)]
+    [InlineData(Key.Y, false, false)]
+    [InlineData(Key.Q, false, true)]
+    [InlineData((Key)'q', false, true)]
+    [InlineData(Key.Q, true, false)]
+    public async Task Quit_shortcut_matches_the_control_letter_instead_of_overlapping_character_bits(Key letter, bool alt, bool quits)
+    {
+        var shell = CreateInitializedShell();
+        var read = shell.Chat.ReadLineAsync(); PumpMainLoop();
+        try
+        {
+            var key = letter | Key.CtrlMask | (alt ? Key.AltMask : 0);
+            TuiApplication.Top.ProcessKey(new KeyEvent(key, new KeyModifiers { Ctrl = true, Alt = alt }));
+            PumpMainLoop(); await Task.Delay(30);
+            if (quits) Assert.Null(await read.WaitAsync(TimeSpan.FromSeconds(2)));
+            else Assert.False(read.IsCompleted, $"Ctrl{(alt ? "+Alt" : "")}+{letter} ended the input loop.");
+        }
+        finally
+        {
+            shell.Chat.SignalInputLoopEnd();
+            await read.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
     [Fact]
     public void Alt2_navigates_to_inbox()
     {
@@ -409,11 +658,96 @@ public sealed class AppShellTests : IDisposable
     }
 
     [Fact]
-    public void ListPage_esc_requests_close_and_action_keys_route()
+    public async Task Inline_page_prompt_owns_typing_before_shell_hotkeys()
+    {
+        using var shell = CreateInitializedShell();
+        shell.Navigate("goals");
+        PumpMainLoop();
+        var waiting = shell.Goals.PromptForTextAsync("Project folder:");
+        const string expected = "remote-path=a+b";
+        foreach (var character in expected)
+            TuiApplication.Top.ProcessKey(new KeyEvent((Key)character, new KeyModifiers()));
+        TuiApplication.Top.ProcessKey(new KeyEvent(Key.Enter, new KeyModifiers()));
+        Assert.Equal(expected, await waiting.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [Fact]
+    public async Task Shell_disposal_completes_active_page_prompt_and_prevents_late_reopening()
+    {
+        var shell = CreateInitializedShell();
+        shell.Navigate("goals");
+        PumpMainLoop();
+        var waiting = shell.Goals.PromptForTextAsync("Unanswered:");
+        shell.Dispose();
+        Assert.Null(await waiting.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Null(await shell.Goals.PromptForTextAsync("Late prompt:"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Inbox_action_keys_reach_the_page_and_help_blocks_actions_behind_it(bool dialogClosesDirectly)
+    {
+        using var shell = CreateInitializedShell();
+        using var database = new ConfigDatabase(System.IO.Path.Combine(CliTestEnvironment.HomeDirectory, "inbox-keys-" + Guid.NewGuid().ToString("N") + ".db"));
+        var service = new InboxService(database);
+        var item = await service.AddAsync(new InboxItem { Message = "Keyboard action test", Title = "Unread alert" });
+        shell.Inbox.Service = service;
+        shell.Navigate("inbox"); PumpMainLoop();
+        var list = shell.Inbox.Root.Subviews.OfType<ListView>().Single();
+        WaitFor(() => list.Source?.ToList().Cast<PageListItem>().Any(row => row.Tag is InboxItem) == true);
+        list.SelectedItem = 0; list.SetFocus();
+        UiActionTestDriver.ChooseShell("Help"); PumpMainLoop();
+        TuiApplication.Top.ProcessKey(new KeyEvent((Key)'m', new KeyModifiers())); PumpMainLoop();
+        CompleteUiAction(shell.Inbox.ActionCompletion);
+        Assert.Equal(InboxItemStatus.Unread, (await service.GetAsync(item.Id))!.Status);
+        if (dialogClosesDirectly)
+        {
+            var help = (Dialog)typeof(AppShell).GetField("_helpDialog", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(shell)!;
+            help.ProcessKey(new KeyEvent(Key.Esc, new KeyModifiers()));
+        }
+        else TuiApplication.Top.ProcessKey(new KeyEvent(Key.Esc, new KeyModifiers()));
+        PumpMainLoop();
+        Assert.True(list.HasFocus);
+        UiActionTestDriver.TryAction(shell.Inbox, (Key)'m');
+        CompleteUiAction(shell.Inbox.ActionCompletion);
+        var read = (await service.GetAsync(item.Id))!.Status;
+        Assert.True(read == InboxItemStatus.Read, $"Mark-read was not applied: status={read}, selected={list.SelectedItem}, footer={shell.Inbox.Root.Subviews.OfType<Label>().FirstOrDefault()?.Text}");
+        UiActionTestDriver.TryAction(shell.Inbox, (Key)'a');
+        CompleteUiAction(shell.Inbox.ActionCompletion);
+        Assert.Equal(InboxItemStatus.Archived, (await service.GetAsync(item.Id))!.Status);
+    }
+
+    [Fact]
+    public void Page_action_completion_waits_for_cleanup_and_busy_refusal_keeps_the_current_action()
+    {
+        var page = new HeldActionPage(); var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); var nextCalls = 0;
+        try
+        {
+            page.Start(async _ => { started.TrySetResult(); await release.Task; });
+            CompleteUiAction(started.Task); var pending = page.ActionCompletion; Assert.False(pending.IsCompleted);
+            page.Start(_ => { nextCalls++; return Task.CompletedTask; });
+            Assert.Same(pending, page.ActionCompletion); Assert.Equal(0, nextCalls);
+            release.TrySetResult(); CompleteUiAction(pending);
+            page.Start(_ => { nextCalls++; return Task.CompletedTask; }); CompleteUiAction(page.ActionCompletion);
+            Assert.Equal(1, nextCalls);
+        }
+        finally
+        {
+            release.TrySetResult();
+            try { CompleteUiAction(page.ActionCompletion); }
+            finally { page.SignalInputLoopEnd(); page.Root.Dispose(); }
+        }
+    }
+
+    [Fact]
+    public void ListPage_fallback_accepts_Escape_and_focused_Enter_but_ignores_character_actions()
     {
         var page = new TestListPage();
         var closed = false;
         page.CloseRequested += () => closed = true;
+        TuiApplication.Top.Add(page.Root); TuiApplication.Top.LayoutSubviews();
         page.OnNavigatedTo();
 
         // Esc closes back to chat.
@@ -422,16 +756,20 @@ public sealed class AppShellTests : IDisposable
         Assert.True(escArgs.Handled);
         Assert.True(closed);
 
-        // 'r' is the base refresh key; other keys route to the page's actions.
+        // Character actions are available through the visible Actions menu.
         var refreshArgs = new View.KeyEventEventArgs(new KeyEvent((Key)'r', new KeyModifiers()));
         page.HandleGlobalKeyFallback(refreshArgs);
-        Assert.True(refreshArgs.Handled);
+        Assert.False(refreshArgs.Handled);
         Assert.Empty(page.HandledKeys);
 
         var actionArgs = new View.KeyEventEventArgs(new KeyEvent((Key)'x', new KeyModifiers()));
         page.HandleGlobalKeyFallback(actionArgs);
-        Assert.True(actionArgs.Handled);
-        Assert.Contains("x", page.HandledKeys);
+        Assert.False(actionArgs.Handled);
+        Assert.Empty(page.HandledKeys);
+        page.FocusContent();
+        var enter = new View.KeyEventEventArgs(new KeyEvent(Key.Enter, new KeyModifiers()));
+        page.HandleGlobalKeyFallback(enter); Assert.True(enter.Handled); Assert.Contains("Enter", page.HandledKeys);
+        page.SignalInputLoopEnd(); TuiApplication.Top.Remove(page.Root); page.Root.Dispose();
     }
 
     [Fact]
@@ -543,6 +881,14 @@ public sealed class AppShellTests : IDisposable
         }
     }
 
+    private static void CompleteUiAction(Task task)
+    {
+        WaitFor(() => task.IsCompleted, attempts: 600);
+        Assert.True(task.IsCompleted, "The page action did not complete while pumping the UI loop.");
+        task.GetAwaiter().GetResult();
+        PumpMainLoop();
+    }
+
     private static void InvokeButtonClick(Button button)
     {
         var clickedField = typeof(Button).GetField(
@@ -564,6 +910,12 @@ public sealed class AppShellTests : IDisposable
         }
     }
 
+    private sealed class HeldActionPage() : WorkspaceListPage("held", "Held")
+    {
+        internal void Start(Func<CancellationToken, Task> action) => RunAction(action);
+        protected override Task<List<PageListItem>> BuildItemsAsync(CancellationToken refreshToken) => Task.FromResult(new List<PageListItem>());
+    }
+
     private sealed class TestListPage : ListPageBase
     {
         public TestListPage()
@@ -573,7 +925,7 @@ public sealed class AppShellTests : IDisposable
 
         public List<string> HandledKeys { get; } = [];
 
-        protected override Task<List<PageListItem>> BuildItemsAsync()
+        protected override Task<List<PageListItem>> BuildItemsAsync(CancellationToken refreshToken)
             => Task.FromResult(new List<PageListItem> { new("item one", 1), new("item two", 2) });
 
         protected override void HandleActionKey(View.KeyEventEventArgs args)

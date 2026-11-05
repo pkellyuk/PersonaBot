@@ -83,6 +83,7 @@ public static class CompressionSupport
         "[Compressed conversation summary]",
         "[Compressed shorthand context]"
     ];
+    internal static IReadOnlyList<string> RecognizedSummaryHeaders => SummaryHeaders;
 
     /// <summary>
     /// Room kept for text that is attached to a request without being part of the conversation

@@ -96,6 +96,39 @@ public sealed class ChildProcessJob : IDisposable
     /// <summary>True when children can be tied to this process here.</summary>
     public bool IsAvailable => _job != null && !_disposed;
 
+    /// <summary>Explicitly terminates this job and waits for its assigned process count to reach zero.</summary>
+    public async Task<bool> TerminateAndWaitAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        if (!IsAvailable) return false;
+        if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
+        if (!TerminateJobObject(_job!, 1)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        var started = Stopwatch.StartNew();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!QueryInformationJobObject(_job!, 1, out var info, (uint)Marshal.SizeOf<JobAccounting>(), out _))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            if (info.ActiveProcesses == 0) return true;
+            if (started.Elapsed >= timeout) throw new TimeoutException("Assigned child processes did not exit before the job deadline.");
+            await Task.Delay(20, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobAccounting
+    {
+        public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TerminateJobObject(SafeJobHandle job, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryInformationJobObject(SafeJobHandle job, int infoClass, out JobAccounting info, uint infoLength, out uint returnedLength);
+
     /// <summary>
     /// Puts <paramref name="process"/> in the job, so it ends when this process does. Returns
     /// false, with the reason logged, when that is not possible; the process runs regardless.

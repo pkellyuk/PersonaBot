@@ -80,8 +80,8 @@ public sealed class ConversationSearchService : IDisposable
         AutomatonDebug.Log($"ConversationSearchService: constructed - available={_db.IsAvailable}, writable={_db.Writable}");
     }
 
-    private static IEmbeddingClient? _embeddings;
-    private static INearestNeighbours? _neighbours;
+    private static readonly object SemanticLock = new();
+    private static SemanticBinding _semantic = new(null, null, null);
     private INearestNeighbours? _defaultScan;
 
     /// <summary>
@@ -98,13 +98,44 @@ public sealed class ConversationSearchService : IDisposable
     /// </remarks>
     public static void ConfigureSemanticSearch(IEmbeddingClient? client, INearestNeighbours? neighbours = null)
     {
-        _embeddings = client;
-        _neighbours = neighbours;
+        lock (SemanticLock) Volatile.Write(ref _semantic, new(client, neighbours, null));
         AutomatonDebug.Log($"ConversationSearchService.ConfigureSemanticSearch: embeddings={client != null}, index={neighbours != null}");
     }
 
+    /// <summary>
+    /// Temporarily installs a host's semantic configuration. Disposing the lease
+    /// restores the previous live binding unless another caller replaced it.
+    /// Clients remain owned by their callers; this lease never disposes them.
+    /// </summary>
+    public static IDisposable UseSemanticSearch(IEmbeddingClient? client, INearestNeighbours? neighbours = null)
+    {
+        lock (SemanticLock)
+        {
+            var binding = new SemanticBinding(client, neighbours, _semantic);
+            Volatile.Write(ref _semantic, binding); return binding;
+        }
+    }
+
+    private sealed class SemanticBinding(IEmbeddingClient? client, INearestNeighbours? neighbours, SemanticBinding? previous) : IDisposable
+    {
+        internal readonly IEmbeddingClient? Client = client;
+        internal readonly INearestNeighbours? Neighbours = neighbours;
+        private readonly SemanticBinding? _previous = previous;
+        private bool _removed;
+        public void Dispose()
+        {
+            lock (SemanticLock)
+            {
+                _removed = true;
+                var current = _semantic;
+                while (current._removed && current._previous != null) current = current._previous;
+                Volatile.Write(ref _semantic, current);
+            }
+        }
+    }
+
     /// <summary>Whether a search here can also match by meaning.</summary>
-    public bool SemanticAvailable => _embeddings != null && _db.IsAvailable;
+    public bool SemanticAvailable => Volatile.Read(ref _semantic).Client != null && _db.IsAvailable;
 
     /// <summary>Raised when a conversation is indexed: (conversation id, indexed-at).</summary>
     public event Action<string, string>? OnConversationIndexed;
@@ -1283,13 +1314,14 @@ public sealed class ConversationSearchService : IDisposable
         int k,
         CancellationToken cancellationToken)
     {
-        var client = _embeddings;
+        var binding = Volatile.Read(ref _semantic);
+        var client = binding.Client;
         if (client == null || !_db.IsAvailable)
         {
             return Array.Empty<ChunkNeighbour>();
         }
 
-        var index = _neighbours ?? (_defaultScan ??= new ManagedVectorScan(_db));
+        var index = binding.Neighbours ?? (_defaultScan ??= new ManagedVectorScan(_db));
 
         try
         {
@@ -1346,12 +1378,79 @@ public sealed class ConversationSearchService : IDisposable
         return trimmed.Length <= 240 ? trimmed : trimmed[..240] + "...";
     }
 
-    private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default)
+    /// <summary>Bounded keyword results. Archive filtering happens before paging; errors are surfaced to the caller.</summary>
+    public List<ConversationMessageHit> SearchMessagePage(string query, int limit, int offset = 0,
+        string? projectId = null, string archive = "active", IReadOnlyCollection<string>? origins = null)
     {
+        if (string.IsNullOrWhiteSpace(query) || query.Length > 1000) throw new ArgumentException("Supply a search query of 1–1000 characters.");
+        if (limit is < 1 or > 101 || offset is < 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (archive is not ("active" or "archived" or "all")) throw new ArgumentException("Unknown archive filter.");
+        if (!_db.IsAvailable) throw new InvalidOperationException("The search index is unavailable.");
+        var filter = NormalizeOrigins(origins);
+        var formatted = FormatFtsQuery(query, out var fallback);
+        var literal = false;
+        // Select the matching strategy at offset zero. A later empty page must not
+        // suddenly switch to broader OR/literal matches and repeat earlier results.
+        if (QueryMessageHits(formatted, 1, null, filter, archive: archive, sourceProjectId: projectId).Count == 0)
+        {
+            if (fallback)
+            {
+                var alternative = BuildOrFallbackQuery(query.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+                if (QueryMessageHits(alternative, 1, null, filter, archive: archive, sourceProjectId: projectId).Count != 0)
+                    formatted = alternative;
+                else literal = true;
+            }
+            else literal = true;
+        }
+        var hits = literal ? QueryLiteralMessageHits(query, limit, null, filter, offset: offset, archive: archive, sourceProjectId: projectId)
+            : QueryMessageHits(formatted, limit, null, filter, offset: offset, archive: archive, sourceProjectId: projectId);
+        AttachPageImportance(hits);
+        return hits;
+    }
+
+    private void AttachPageImportance(List<ConversationMessageHit> hits)
+    {
+        var wanted = hits.Where(hit => !string.IsNullOrWhiteSpace(hit.MessageId))
+            .Select(hit => (hit.StateId, MessageId: hit.MessageId!)).Distinct().ToList();
+        if (wanted.Count == 0) return;
+        try
+        {
+            // Load only the page's tags, rather than every tag in its chats.
+            var parameters = new List<SqliteParameter>();
+            var values = new List<string>();
+            for (var i = 0; i < wanted.Count; i++)
+            {
+                values.Add($"(@s{i},@m{i})");
+                parameters.Add(new($"@s{i}", wanted[i].StateId));
+                parameters.Add(new($"@m{i}", wanted[i].MessageId));
+            }
+            var tags = _source.Query($"WITH page(StateId,MessageId) AS (VALUES {string.Join(",", values)}) SELECT t.StateId,t.MessageId,t.Score FROM MemoryTags t INNER JOIN page p ON t.StateId=p.StateId AND t.MessageId=p.MessageId", parameters.ToArray())
+                .ToDictionary(row => ((string)row["StateId"]!, (string)row["MessageId"]!), row => Convert.ToInt32(row["Score"]));
+            foreach (var hit in hits)
+                if (hit.MessageId != null && tags.TryGetValue((hit.StateId, hit.MessageId), out var score)) hit.Importance = score;
+        }
+        catch (Exception ex) { AutomatonDebug.LogWarning($"ConversationSearchService.AttachPageImportance: {ex.Message}; optional tags unavailable"); }
+    }
+
+    private static string ArchivePredicate(string? archive, string? projectId, List<SqliteParameter> parameters)
+    {
+        if (archive == null) return string.Empty; // Preserve existing search contracts.
+        const string sameState = "replace(trim(t.StateFilePath),char(92),'/')=replace(trim(cs.Id),char(92),'/') COLLATE NOCASE";
+        var archived = $"(COALESCE(cs.IsArchived, 0) <> 0 OR EXISTS (SELECT 1 FROM {SearchDatabase.SourceAlias}.Threads t WHERE {sameState} AND t.IsArchived<>0))";
+        var project = projectId == null ? "" : $" AND (cs.ProjectId=@SourceProject OR EXISTS (SELECT 1 FROM {SearchDatabase.SourceAlias}.Threads t WHERE {sameState} AND t.ProjectId=@SourceProject))";
+        if (projectId != null) parameters.Add(new SqliteParameter("@SourceProject", projectId));
+        return $" AND EXISTS (SELECT 1 FROM {SearchDatabase.SourceAlias}.ConversationState cs WHERE cs.Id=ConversationSearch.StateId" + project +
+            (archive == "all" ? "" : archive == "archived" ? $" AND {archived}" : $" AND NOT {archived}") + ")";
+    }
+
+    private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default, int offset = 0, string? archive = null, string? sourceProjectId = null)
+    {
+        var snippet = $"snippet(ConversationSearch, 6, '{HighlightStart}', '{HighlightEnd}', '...', 24)";
+        if (archive != null) snippet = $"substr({snippet},1,1600)"; // A single token can itself be huge.
         var sql = $@"
             SELECT ConversationId, ProjectId, Role, Timestamp, StateId, MessageId, MessageIndex, Origin,
                    bm25(ConversationSearch) AS Rank,
-                   snippet(ConversationSearch, 6, '{HighlightStart}', '{HighlightEnd}', '...', 24) AS Snippet
+                   {snippet} AS Snippet
             FROM ConversationSearch
             WHERE ConversationSearch MATCH @Query";
 
@@ -1364,11 +1463,13 @@ public sealed class ConversationSearchService : IDisposable
 
         sql += OriginPredicate(origins, parameters);
         sql += DateRangePredicate(dates, "ConversationSearch", parameters);
-        sql += RankOrdering + " LIMIT @Limit";
+        sql += ArchivePredicate(archive, sourceProjectId, parameters);
+        sql += RankOrdering + (archive == null ? "" : ", StateId, MessageIndex, MessageId, rowid") + " LIMIT @Limit OFFSET @Offset";
+        parameters.Add(new SqliteParameter("@Offset", offset));
         return _db.Query(sql, parameters.ToArray()).Select(BuildMessageHit).Where(h => h != null).Select(h => h!).ToList();
     }
 
-    private List<ConversationMessageHit> QueryLiteralMessageHits(string query, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default)
+    private List<ConversationMessageHit> QueryLiteralMessageHits(string query, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default, int offset = 0, string? archive = null, string? sourceProjectId = null)
     {
         // Only a window around the match is read back; whole bodies would pull megabytes to discard.
         var sql = @"
@@ -1388,7 +1489,9 @@ public sealed class ConversationSearchService : IDisposable
 
         sql += OriginPredicate(origins, parameters);
         sql += DateRangePredicate(dates, "ConversationSearch", parameters);
-        sql += " ORDER BY Timestamp DESC LIMIT @Limit";
+        sql += ArchivePredicate(archive, sourceProjectId, parameters);
+        sql += " ORDER BY Timestamp DESC" + (archive == null ? "" : ", StateId, MessageIndex, MessageId, rowid") + " LIMIT @Limit OFFSET @Offset";
+        parameters.Add(new SqliteParameter("@Offset", offset));
 
         var hits = new List<ConversationMessageHit>();
         foreach (var row in _db.Query(sql, parameters.ToArray()))

@@ -1,0 +1,2 @@
+# The upstream SPDX schema is verified by its exact byte hash.
+spdx-schema-2.3.json -text

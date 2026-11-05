@@ -43,7 +43,7 @@ public sealed class ImageGenerationTests : IDisposable
         var full = Path.Combine(_models, relative.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         using var stream = new FileStream(full, FileMode.Create, FileAccess.Write);
-        stream.SetLength(size);
+        SparseTestFile.SetLength(stream, size);
     }
 
     private ImageGenerationService Service(ImagesConfig? images = null, Dictionary<string, DiffusionGenerationConfig>? saved = null) =>

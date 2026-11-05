@@ -1,0 +1,419 @@
+{
+  "schemaVersion": 1,
+  "upstream": "https://github.com/gui-cs/Terminal.Gui",
+  "commit": "79e2d14b68f07ed38c8f1f71aca1af7ab16d8d39",
+  "version": "1.19.0",
+  "archiveUrl": "https://codeload.github.com/gui-cs/Terminal.Gui/tar.gz/79e2d14b68f07ed38c8f1f71aca1af7ab16d8d39",
+  "archiveSha256": "C4171146BF71B9740B7E78300338C3DDFD4B74CB0DAFD6F3A8D6CDBDE912073B",
+  "license": "MIT",
+  "upstreamFiles": [
+    {
+      "path": "LICENSE.MIT.txt",
+      "sha256": "2A7331C273B7C121F5E1F6F10E13D279A739AC310C49B56F2FB251D0490988D0"
+    },
+    {
+      "path": "ConsoleDrivers/CursesDriver/CursesDriver.cs",
+      "sha256": "75BB491EE8907C8F8764FF69D0A2CDAB55D17D35FE978F936AED9AEAC3D18B0B"
+    },
+    {
+      "path": "ConsoleDrivers/CursesDriver/UnixMainLoop.cs",
+      "sha256": "59BF5BB923BBDFBFFCD72FD016A33D54E7EBB3A42DDF3150C4E9CD6A3946E65C"
+    },
+    {
+      "path": "ConsoleDrivers/CursesDriver/UnmanagedLibrary.cs",
+      "sha256": "78CBD0F10632A61F11F5896E4A05434E3E1A8AEB34C5B11E1582B9A1E49526A3"
+    },
+    {
+      "path": "ConsoleDrivers/CursesDriver/binding.cs",
+      "sha256": "423CAE56B1EE5FA3B35961C5D84BBE23C1786425E81BCCB1AE68D3DE2DF05378"
+    },
+    {
+      "path": "ConsoleDrivers/CursesDriver/constants.cs",
+      "sha256": "B27324C323624B7E9274AA2078890696809F2863813F8DACCD064E7B87B3DD95"
+    },
+    {
+      "path": "ConsoleDrivers/CursesDriver/handles.cs",
+      "sha256": "5DA91C2BEF26CE1FDB3E317B016F2817D17D79CEDA4E6F81F20E6FEF90527165"
+    },
+    {
+      "path": "ConsoleDrivers/FakeDriver/FakeConsole.cs",
+      "sha256": "0E3BDEC2682474BDBBFBF75E39D57E4A17087B43C1E6673C8EB13D7CFB8D431D"
+    },
+    {
+      "path": "ConsoleDrivers/FakeDriver/FakeDriver.cs",
+      "sha256": "50978F5FA7201FE017570F054D3AAA7B6629BDEF3939A833A40F87183FC35CE5"
+    },
+    {
+      "path": "ConsoleDrivers/FakeDriver/FakeMainLoop.cs",
+      "sha256": "370416EED2AE572B0CFD4586AF22E0F2EB0561DF63CDD1035071858EEF3B621E"
+    },
+    {
+      "path": "ConsoleDrivers/NetDriver.cs",
+      "sha256": "5A27E4CC26AFC5A69C0555C0F9B7B86C82A84080A7755E0DCBCFE482AAB42F2B"
+    },
+    {
+      "path": "ConsoleDrivers/WindowsDriver.cs",
+      "sha256": "3A1F5115DD383A967EC583F62035CE6EE31994DB35ACCA53BEE967CD1DADBBA2"
+    },
+    {
+      "path": "Core/Application.cs",
+      "sha256": "B531E99B9432A056688539DDAA63AFB400CD9557EDB176F7ED2FF4502FCB78FE"
+    },
+    {
+      "path": "Core/Autocomplete/Autocomplete.cs",
+      "sha256": "8FC5497FDBF21613C012021E612ECF563A851132ED90167FCD7F8B3CCB16B58C"
+    },
+    {
+      "path": "Core/Autocomplete/IAutocomplete.cs",
+      "sha256": "1F7722DBC1EFDB21617189273363C761AC0F5593D383CC117F1482EECA710B6D"
+    },
+    {
+      "path": "Core/Border.cs",
+      "sha256": "E32D335A76D2765D90788EB6F22F5C562AAB2305F9C66B10B874E74728A5AE71"
+    },
+    {
+      "path": "Core/Clipboard/Clipboard.cs",
+      "sha256": "61A743FC39A2CFAB8B6A08A6B5406DC9893CFC8C6A4F1667E29BB1DCC6A16782"
+    },
+    {
+      "path": "Core/Clipboard/ClipboardBase.cs",
+      "sha256": "DE326E9E7C2C0F50D83ED050D3A2A8F8489220FFBB5A11AB8D2147059F37432F"
+    },
+    {
+      "path": "Core/Clipboard/IClipboard.cs",
+      "sha256": "5DF4124B5D03544B0DDCCB3880C560EBBA1FD2D1DA8F10F86B2CF281E244F6AC"
+    },
+    {
+      "path": "Core/CollectionNavigator.cs",
+      "sha256": "8FA609E1771E9F05863984A4F7844E4A2A5D1F6F80D445E5468B072CC1C3062A"
+    },
+    {
+      "path": "Core/Command.cs",
+      "sha256": "FCE93695B926F3DDF5852A30A3A5A839A0B3A66002BA146DABB6C09812FC4863"
+    },
+    {
+      "path": "Core/ConsoleDriver.cs",
+      "sha256": "38AD20D44509D69040AFF814B98B77C03B2C9FF20CC2EC680F827CC42666C296"
+    },
+    {
+      "path": "Core/ConsoleKeyMapping.cs",
+      "sha256": "5272B03F71F0F6293FBF2D1A007C48D2A6E8F5FF070C27F78EE1A2DDDEEACAEE"
+    },
+    {
+      "path": "Core/EscSeqUtils/EscSeqReq.cs",
+      "sha256": "0FCC9C206124968D2DDCCD948A160F77D360FDDD744A3E6082779AF1A00C0E96"
+    },
+    {
+      "path": "Core/EscSeqUtils/EscSeqUtils.cs",
+      "sha256": "13747D5B9F5739CD874FE02A40A63DB4D3E18300A44E4399222CF35C15A9480D"
+    },
+    {
+      "path": "Core/Event.cs",
+      "sha256": "6DB532D8BBDCF8D4C792610DD335584C33284BBA4FB851B78DEA7490BE26B2D6"
+    },
+    {
+      "path": "Core/Graphs/Annotations.cs",
+      "sha256": "7EFE7D34CE5C585CF8A565541AC4292EDC6C6F9430918351AF1BC95E613E0490"
+    },
+    {
+      "path": "Core/Graphs/Axis.cs",
+      "sha256": "F6C9F8C79864BB60EB626B2AD92E90EDF1163F08D07AF2ECBF91C4A125D43DA0"
+    },
+    {
+      "path": "Core/Graphs/GraphCellToRender.cs",
+      "sha256": "AADDD0F5137FD0D68816C7AA35C21EC2CC381A84D4B5A0EE0E988557BE01B63E"
+    },
+    {
+      "path": "Core/Graphs/LineCanvas.cs",
+      "sha256": "2E9660948B6EED0B30C95AEB2BEC33F8A406490B931D08D1049D0B99F9219B8A"
+    },
+    {
+      "path": "Core/Graphs/Orientation.cs",
+      "sha256": "6F5C7A79198786AA70643855F14D6EB077AB15AD1423F6540713878B7BAEEBEF"
+    },
+    {
+      "path": "Core/Graphs/Series.cs",
+      "sha256": "F7B5CDDAADB375036EFE69B2455BFF10A4C0D3B18B9E967AE199C2ADCE34873C"
+    },
+    {
+      "path": "Core/MainLoop.cs",
+      "sha256": "2080FF606E516824539E755C24BAF7597FF14A1CC83D513FBFFC75104513CE01"
+    },
+    {
+      "path": "Core/PosDim.cs",
+      "sha256": "205CF9264E0D8303D9FB843B78DB289524BD511A948E8DD0A3320EA29FB0F621"
+    },
+    {
+      "path": "Core/ReadOnlyCollectionExtensions.cs",
+      "sha256": "6E1E7478EAE89B9B95CF03633AD18AFE5A773E978799058E46C134B2EC6DC3C1"
+    },
+    {
+      "path": "Core/Responder.cs",
+      "sha256": "5D8D83B9C6E744071D44E2E67821CFD493A08F77DD8831C5EB07CCC7D3F955E4"
+    },
+    {
+      "path": "Core/ShortcutHelper.cs",
+      "sha256": "47EB3130D2772643FBD2927077BDD70217C0414115295F1FB07F5E3F4F664D07"
+    },
+    {
+      "path": "Core/StackExtensions.cs",
+      "sha256": "12A2D9FB405FACA90D35ACADDBC22E97C9ED234EE1A66073D995749EA51DC7DD"
+    },
+    {
+      "path": "Core/TextFormatter.cs",
+      "sha256": "912606822342C1F5F1D4B59E7F3EB5B2E7CB893CBFB1205AF80DD3E1E76C78AE"
+    },
+    {
+      "path": "Core/Toplevel.cs",
+      "sha256": "687962386BF92F39F53B4F5FF474F936D26E76A7E5168D6C725C730A5916769E"
+    },
+    {
+      "path": "Core/Trees/AspectGetterDelegate.cs",
+      "sha256": "23F3771885C450EC2B05D68D43DBA0F432B084B4DB1AC215D65DAC3B5FACD3C2"
+    },
+    {
+      "path": "Core/Trees/Branch.cs",
+      "sha256": "406D0D8519465C2A7A170EF642F41F880A95FB8F69A58F1ADB1B0EA6D4654FF2"
+    },
+    {
+      "path": "Core/Trees/DelegateTreeBuilder.cs",
+      "sha256": "744A34B3A816CD2D683F2490B102FB70F7F28AB0039BF10BEB1391371ED24632"
+    },
+    {
+      "path": "Core/Trees/ITreeBuilder.cs",
+      "sha256": "766D6B2A61F855EB2580FFEB67AA3B4B1A406686334DD19860BF6556B0DA6422"
+    },
+    {
+      "path": "Core/Trees/ObjectActivatedEventArgs.cs",
+      "sha256": "FB72E785ED8E2A011FF9C8963B0953430F1A27A070FC67D99F8812A37BAE79DD"
+    },
+    {
+      "path": "Core/Trees/SelectionChangedEventArgs.cs",
+      "sha256": "E245333CFD2D84CC12D180BEAA5A3B5163C0CD27C133A5ED640DA6936EF232E0"
+    },
+    {
+      "path": "Core/Trees/TreeBuilder.cs",
+      "sha256": "034FF15F2F5C968A831C181CA6FA2A3EE9ADFFF22449C082C51F8DE287AB5DD8"
+    },
+    {
+      "path": "Core/Trees/TreeNode.cs",
+      "sha256": "7BEBFA5A2F4FEDBBBFAEEE0FBE4CB53254213F6353F4AF7E3C01A567CEFB41DA"
+    },
+    {
+      "path": "Core/Trees/TreeNodeBuilder.cs",
+      "sha256": "1879906F1A0CF394F653096C1549D89E30A370C7CFF9A8AA5EC6233BAC17A73B"
+    },
+    {
+      "path": "Core/Trees/TreeStyle.cs",
+      "sha256": "5B41AD5DE79C82283C684D6A9B7E16E062C123E4EA10FF9AC72131713A417B3C"
+    },
+    {
+      "path": "Core/View.cs",
+      "sha256": "94DD37AA49C32C260C99BEF366828856484C89B819CE8723E0B7DD601C61F34E"
+    },
+    {
+      "path": "Core/Window.cs",
+      "sha256": "B39F8775B96FCE69E4BE56168717193DAD3294872DECCA09721F079103E4D522"
+    },
+    {
+      "path": "Directory.Build.props",
+      "sha256": "BAF7D1E9B58A1407515027EB7D15E34AC81A1A1CAFECDA92356B274B305B2168"
+    },
+    {
+      "path": "Resources/Strings.Designer.cs",
+      "sha256": "5837A4E90C368B4311EB2C3EE7EA42B30A7FF842411AC0B06C75E33DB0002A24"
+    },
+    {
+      "path": "Resources/Strings.fr-FR.resx",
+      "sha256": "E4FFDB0B52C2E67FE82CB1BDCBE46B7F0C6CC68DC68961A73E1E9B4CD4BAC4BC"
+    },
+    {
+      "path": "Resources/Strings.ja-JP.resx",
+      "sha256": "0906B693F62ABE014DA3FE6951629996027A4C2555863ACCD111AC8A0803DC4D"
+    },
+    {
+      "path": "Resources/Strings.pt-PT.resx",
+      "sha256": "6A7B64AD46CE8B10C0EFACAB0DF6F03DE0F39117984D85A9CF9213AB77ECB69C"
+    },
+    {
+      "path": "Resources/Strings.resx",
+      "sha256": "87ADAB01B80B181E3C07C5F9C54FC252AABF451E6FA575B10AB868F9029BC81D"
+    },
+    {
+      "path": "Upstream.Terminal.Gui.csproj.txt",
+      "sha256": "7184DAE8E60F57FE9385AC1192CE68AEC4A81815F31493115384BE6AD861A454"
+    },
+    {
+      "path": "Terminal.Gui.snk",
+      "sha256": "D8AFD93C24F17581C9F6DAB4CEDFA11CAABBB0BB8F3CECA997D0FF7BEE8CD11C"
+    },
+    {
+      "path": "Types/Point.cs",
+      "sha256": "C9B4CD3CFD9A916DD1A2BACABEC25E6D6A784061B9CE506FEC8E41090BB6CFED"
+    },
+    {
+      "path": "Types/PointF.cs",
+      "sha256": "0D6A5AE782055FDAF0AEEA03121E97AED1BCECFFE1F96BDC48FA52A6D29FE124"
+    },
+    {
+      "path": "Types/Rect.cs",
+      "sha256": "509A3C5B2CF8B20966BD65FE67C10FFC08F2D2F25851B7697D2F14F564B2CBB3"
+    },
+    {
+      "path": "Types/RectangleF.cs",
+      "sha256": "D95FFB33AE9A14AC1A5373C4A81EDC9997D3B2584178BE17CBB2E403A2589766"
+    },
+    {
+      "path": "Types/Size.cs",
+      "sha256": "8159E6D7C3A4FCA254963654B69F4421246A480093AB05599A0C8C1F2A6C77F3"
+    },
+    {
+      "path": "Types/SizeF.cs",
+      "sha256": "D02A0A7EA4C09A56BE03448BA7B494B7F7D9F4A23A91296FC2CE1A1BFF474548"
+    },
+    {
+      "path": "Views/Button.cs",
+      "sha256": "9968F09457AAEDDB8809B41622863C33CA4A611F80C63375873EFC065626D489"
+    },
+    {
+      "path": "Views/CheckBox.cs",
+      "sha256": "DC1D9DC7B01E0F5B8CA3383E93C92AB1444C8895203F8A09F5FEB7001FDFFC18"
+    },
+    {
+      "path": "Views/ColorPicker.cs",
+      "sha256": "42DE8D3E0AE351EE6883BDC02A508CD33E97942E4034F8F0B6C247FE91F103FE"
+    },
+    {
+      "path": "Views/ComboBox.cs",
+      "sha256": "52A5E88C067B49DBECCF78E82B6A06F2E4493E5C8483F42D6AAD5940D00A9092"
+    },
+    {
+      "path": "Views/ContextMenu.cs",
+      "sha256": "81C2F5CADD2A5EA29E4CED1BA77F417F59B5A61916AF8AB7F6FB780FEC7C3115"
+    },
+    {
+      "path": "Views/DateField.cs",
+      "sha256": "E8657157D5FCDBC6DA3B5251AB217165A435ACC33A731A5146B6FACFBA6EAB61"
+    },
+    {
+      "path": "Views/FrameView.cs",
+      "sha256": "EF780D7E242C76D527FCC40045EE3EF7E8681AA6F4DB782A6276B41DD5100D6E"
+    },
+    {
+      "path": "Views/GraphView.cs",
+      "sha256": "9DAEACBA818B1E00B77FF92137685215627CABB18DF9B6B743E5F083117BA820"
+    },
+    {
+      "path": "Views/HexView.cs",
+      "sha256": "7AD2D18C11E6E0B532E136BC07AB66E25675F2A15BB518FB906B48258BBDEF2C"
+    },
+    {
+      "path": "Views/ITreeViewFilter.cs",
+      "sha256": "EC7BDB27F78522811443302693B65D7EB056B49FCD87DEC3CE933103AD96FCEB"
+    },
+    {
+      "path": "Views/Label.cs",
+      "sha256": "8B31E1FE468A09C6C65FA6BB1C0117E11B69E75D0327E235DF05B2B6E3D1699B"
+    },
+    {
+      "path": "Views/LineView.cs",
+      "sha256": "176FAFEEFA5563D249C3C3C8EA39602917CC9755509FED17A85557177F6561A9"
+    },
+    {
+      "path": "Views/ListView.cs",
+      "sha256": "7D82F36FFA2370C112CEBAA053CD5F0190CCB0A493DA459AC561F4332A03523C"
+    },
+    {
+      "path": "Views/Menu.cs",
+      "sha256": "4C47793AF6AF044E0725A588AF2943C028D6EFAF557E0277E20984A7F6AE117B"
+    },
+    {
+      "path": "Views/PanelView.cs",
+      "sha256": "B4DAA9E90C0BEC52F439E3ED287658C9AC92065DF2EBE4BB161B14FDC43DFED4"
+    },
+    {
+      "path": "Views/ProgressBar.cs",
+      "sha256": "5754F6243A7FBCB9BF27A23CE382050522108381BD7D6006AA6AA79A2256FE7B"
+    },
+    {
+      "path": "Views/RadioGroup.cs",
+      "sha256": "697A80098C7160A8026935F741D7CDA8A369B463F966E9919198925DC4483B98"
+    },
+    {
+      "path": "Views/ScrollBarView.cs",
+      "sha256": "74306C0A67884917D9D25ADCD7C8086DE3D94B0595CB31DD820C7DE211031CE8"
+    },
+    {
+      "path": "Views/ScrollView.cs",
+      "sha256": "84CBC3C9EA6CFE3A844A02ADCCDFC36BC84D263D95678030D311D469DA2A37A2"
+    },
+    {
+      "path": "Views/StatusBar.cs",
+      "sha256": "EFADADCCC7D76D52626347B1FFDDA497755980E2421B9E5D4D8C8468F1B55863"
+    },
+    {
+      "path": "Views/TabView.cs",
+      "sha256": "21F39F6D068401684FDFBB7CE484EECC3F03BBDD9EE08F2EDEBFBBEBCEBE2584"
+    },
+    {
+      "path": "Views/TableView.cs",
+      "sha256": "D31F93B7B125645387FC526AE2441DA0F83133BF124E3B08E9F0E48A6355164E"
+    },
+    {
+      "path": "Views/TextField.cs",
+      "sha256": "98078F3E420778E203D2375551E82E0E37C43BFE27B9480AE3A2D68B99CF6B9E"
+    },
+    {
+      "path": "Views/TextValidateField.cs",
+      "sha256": "10C869E10416D01BC33E7F524D2CFCFCB99B5B2D39873720B9B04CBCE870515F"
+    },
+    {
+      "path": "Views/TextView.cs",
+      "sha256": "4533BC900F077AE7E45FE4760C0B393252674C0169E338B4DE0EEAADBF2FD17B"
+    },
+    {
+      "path": "Views/TimeField.cs",
+      "sha256": "5944EA9C895CD0B398D4E7C5F19D2959F0BF3B8808CD172A9E13E81CCB6F77DF"
+    },
+    {
+      "path": "Views/TreeView.cs",
+      "sha256": "49E3130190BA38285D58CBBC82C216A143A4CFD7BE734596C4B5A7484CC35BAA"
+    },
+    {
+      "path": "Views/TreeViewTextFilter.cs",
+      "sha256": "41015877CBA35F711965EA9B38902A0B1A33085ADCC8F107578CE52AC52A56D3"
+    },
+    {
+      "path": "Windows/Dialog.cs",
+      "sha256": "CED60F7FF7E55F605CB41FB6F556B5C4481B4B717E9BABF2E6CCC52AE283F73A"
+    },
+    {
+      "path": "Windows/FileDialog.cs",
+      "sha256": "9DC68C65EBFDE08B98EB7925FD690A738FDF0B0278C0CE8AFEE5E3A18F99AD44"
+    },
+    {
+      "path": "Windows/MessageBox.cs",
+      "sha256": "A71410D3273A5F127D4E89166CBB3CB5294A3B92A33D2DBE16870D08559E08B8"
+    },
+    {
+      "path": "Windows/Wizard.cs",
+      "sha256": "A235959A0FB068BAA6F5386EDB3C0AFDF53F2055EC474617E62198A480566185"
+    }
+  ],
+  "modifiedSourceFiles": [
+    "ConsoleDrivers/NetDriver.cs",
+    "Core/Clipboard/Clipboard.cs"
+  ],
+  "backportVersion": "1.19.0-automaton.2",
+  "patchedSourceFiles": [
+    {
+      "path": "ConsoleDrivers/NetDriver.cs",
+      "sha256": "7BA3D1543D9F8C5FE72A4B7DAF756E6F056D3C061D3F1313FC266A5DCF09BF17"
+    },
+    {
+      "path": "Core/Clipboard/Clipboard.cs",
+      "sha256": "2B6BF00F2B7E70149B7F994F1EF9A9355BC5C60931389AC6105BEA592E2C28F4"
+    }
+  ],
+  "patchSha256": "72F66FD7866DA2577A6EB6CE6304E68C992EB8E9D77F4019AF110806DAC7620B"
+}

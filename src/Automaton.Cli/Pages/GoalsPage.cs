@@ -1,198 +1,125 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
-using Automaton.Core.Services;
-using Automaton.Tools.Tools;
+using System.Text.Json;
+using Automaton.Cli.Services;
+using Automaton.Core.Models;
+using Automaton.Core.Models.Goals;
+using Automaton.Core.Services.Goals;
 using Terminal.Gui;
 
 namespace Automaton.Cli.Pages;
 
-/// <summary>
-/// Goals page (Phase 3, spec §3.5): lists the per-project goals stored via the
-/// <c>set_goals</c> tool (<see cref="GoalStore"/>) with complete / cancel /
-/// delete actions on the selected row and an inline prompt for creating a
-/// simple goal in the selected project.
-/// </summary>
-internal sealed class GoalsPage : ListPageBase
+/// <summary>Human goal management over the shared transactional tracking service.</summary>
+internal sealed class GoalsPage() : WorkspaceListPage("goals", "Local goals")
 {
-    /// <summary>Row tag: which project the goal belongs to and the goal itself.</summary>
-    private sealed record GoalTag(string ProjectId, ProjectGoal Goal);
-
-    public GoalsPage()
-        : base("goals", "Goals")
+    private sealed record GoalTag(string ProjectId, TrackedGoal Goal);
+    private string? _projectId;
+    internal void SetProject(string? projectId) { _projectId = projectId; Refresh(); }
+    internal Func<string, string, CancellationToken, Task>? FocusRequested { get; set; }
+    protected override Task<List<PageListItem>> BuildItemsAsync(CancellationToken refreshToken)
     {
+        var service = new CliGoalService();
+        var projectId = _projectId;
+        var rows = Workspace.Projects().Where(project => projectId == null || project.Id == projectId).SelectMany(project => service.List(project.Id).Select(header => new PageListItem(
+            $"[{header.Goal.Status}] {project.Name}: {header.Goal.Title} — {header.Progress.Describe()}", new GoalTag(project.Id, header.Goal)))).ToList();
+        return Task.FromResult(rows.Count == 0 ? [new PageListItem("No goals here. Choose Actions > New goal to create one in a project and working folder.")] : rows);
     }
-
-    protected override async Task<List<PageListItem>> BuildItemsAsync()
-    {
-        var projectRows = ConfigDatabase.Instance.GetAllProjects();
-        if (projectRows.Count == 0)
-        {
-            return [new PageListItem("No projects yet. Goals are stored per project via set_goals.")];
-        }
-
-        var rows = new List<PageListItem>();
-        foreach (var row in projectRows)
-        {
-            var projectId = row["Id"] as string;
-            if (string.IsNullOrWhiteSpace(projectId))
-            {
-                continue;
-            }
-
-            var projectName = row["Name"] as string;
-            var displayName = !string.IsNullOrWhiteSpace(projectName) ? projectName! : Truncate(projectId, 12);
-
-            var goals = await new GoalStore(projectId).LoadGoalsAsync();
-            foreach (var goal in goals)
-            {
-                rows.Add(new PageListItem(
-                    $"[{goal.Status}] {displayName}: {Truncate(goal.Description, 100)}",
-                    new GoalTag(projectId, goal)));
-            }
-        }
-
-        if (rows.Count == 0)
-        {
-            rows.Add(new PageListItem("No goals yet. Create one with set_goals or press 'n'."));
-        }
-
-        return rows;
-    }
-
-    protected override string BuildFooter()
-    {
-        var hint = "↑/↓ select   c complete   x cancel   d delete   n new   r refresh   Esc back";
-        if (SelectedItem?.Tag is not GoalTag selected)
-        {
-            return hint;
-        }
-
-        var criteria = selected.Goal.SuccessCriteria.Count > 0 ? $", {selected.Goal.SuccessCriteria.Count} criteria" : string.Empty;
-        var milestones = selected.Goal.Milestones.Count > 0 ? $", {selected.Goal.Milestones.Count} milestones" : string.Empty;
-        return $"{hint}   — {selected.Goal.Status}{criteria}{milestones}";
-    }
-
+    protected override string BuildFooter() => $"{(_projectId == null ? "All local projects" : "Selected local project")} · Actions manages goals and changes the project filter.";
     protected override void HandleActionKey(View.KeyEventEventArgs args)
     {
-        var key = args.KeyEvent.Key;
-        if (key == (Key)'c' || key == Key.C)
+        if (args.KeyEvent.IsCtrl || args.KeyEvent.IsAlt || (args.KeyEvent.Key & (Key.CtrlMask | Key.AltMask)) != 0) return;
+        var key = args.KeyEvent.Key == Key.Enter ? 'v' : char.ToLowerInvariant((char)((uint)args.KeyEvent.Key & 0xffff));
+        if (!"vasimkjhfcyboxdnu".Contains(key)) return;
+        var selected = SelectedItem?.Tag as GoalTag;
+        args.Handled = true;
+        if (key == 'u') { SetProject(null); return; }
+        RunAction(async token =>
         {
-            args.Handled = true;
-            _ = ChangeStatusAsync(GoalStatus.Completed, "Completed");
-        }
-        else if (key == (Key)'x' || key == Key.X)
-        {
-            args.Handled = true;
-            _ = ChangeStatusAsync(GoalStatus.Cancelled, "Cancelled");
-        }
-        else if (key == (Key)'d' || key == Key.D)
-        {
-            args.Handled = true;
-            _ = DeleteAsync();
-        }
-        else if (key == (Key)'n' || key == Key.N)
-        {
-            args.Handled = true;
-            _ = CreateAsync();
-        }
-    }
-
-    private async Task ChangeStatusAsync(GoalStatus status, string label)
-    {
-        if (SelectedItem?.Tag is not GoalTag selected)
-        {
-            SetFooter("Select a goal first.");
-            return;
-        }
-
-        var store = new GoalStore(selected.ProjectId);
-        try
-        {
-            var goals = await store.LoadGoalsAsync();
-            var goal = goals.FirstOrDefault(g => g.Id == selected.Goal.Id);
-            if (goal == null)
+            var service = new CliGoalService(); var tracking = service.Tracking;
+            if (key == 'n')
             {
-                SetFooter("Selected goal no longer exists; refreshing.");
+                var project = _projectId ?? await PromptOnUiAsync("Project id or exact name:", token);
+                if (string.IsNullOrWhiteSpace(project)) return;
+                var resolved = Workspace.ResolveProject(project);
+                var description = await PromptOnUiAsync($"New goal in {resolved.Name}:", token);
+                if (string.IsNullOrWhiteSpace(description)) return;
+                var folder = await PromptOnUiAsync("Explicit existing working folder:", token);
+                if (string.IsNullOrWhiteSpace(folder)) return;
+                await MutateAsync(null, () => { service.Create(resolved.Id, description, folder); return Task.CompletedTask; }, token);
+                Refresh(); return;
             }
-            else
+            if (selected == null) throw new InvalidOperationException("Select a local goal first.");
+            var caller = service.Caller(selected.ProjectId); var id = selected.Goal.Id;
+            if (key == 'v') { ShowDetailsOnUi("Goal, tasks, criteria and gate", JsonSerializer.Serialize(service.Show(selected.ProjectId, id), CliGoalCommand.Json), token); return; }
+            if (key == 'h') { ShowDetailsOnUi("Goal journal", JsonSerializer.Serialize(tracking.ReadJournal(caller, id, 100), CliGoalCommand.Json), token); return; }
+            Func<Task> action;
+            var refreshAfterAction = true;
+            switch (key)
             {
-                goal.Status = status;
-                await store.SaveGoalsAsync(goals);
-                SetFooter($"{label}: {Truncate(goal.Description, 40)}");
+                case 'a':
+                    var task = await PromptOnUiAsync("Task description:", token); if (string.IsNullOrWhiteSpace(task)) return;
+                    var dependencies = await PromptOnUiAsync("Depends on task ids (comma separated, empty for none):", token); if (dependencies == null) return;
+                    action = () => { tracking.AddTask(caller, id, task, dependsOn: dependencies.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)); return Task.CompletedTask; }; break;
+                case 's':
+                    var taskRef = await PromptOnUiAsync("Task id (e.g. T1):", token); if (string.IsNullOrWhiteSpace(taskRef)) return;
+                    var statusText = await ChooseOnUiAsync("Task status", Enum.GetNames<GoalTaskStatus>(), token); if (string.IsNullOrWhiteSpace(statusText)) return;
+                    var status = CliGoalService.EnumValue<GoalTaskStatus>(statusText);
+                    var evidence = await PromptOnUiAsync(status == GoalTaskStatus.Blocked ? "Blocked reason:" : "Evidence / note:", token); if (evidence == null) return;
+                    action = () => { tracking.SetTaskStatus(caller, id, taskRef, status, note: evidence, evidence: evidence, blockedReason: evidence); return Task.CompletedTask; }; break;
+                case 'i':
+                    var criterion = await PromptOnUiAsync("Success criterion:", token); if (string.IsNullOrWhiteSpace(criterion)) return;
+                    var proofText = await ChooseOnUiAsync("Required proof", Enum.GetNames<GoalProofKind>(), token); if (string.IsNullOrWhiteSpace(proofText)) return;
+                    var proof = CliGoalService.EnumValue<GoalProofKind>(proofText);
+                    var command = await PromptOnUiAsync("Check command (empty for no command):", token); if (command == null) return;
+                    action = () => { tracking.AddCriterion(caller, id, new GoalCriterionDraft { Description = criterion, RequiredProof = proof, CheckCommand = command }); return Task.CompletedTask; }; break;
+                case 'm':
+                    var criterionRef = await PromptOnUiAsync("Criterion id to confirm as HUMAN (e.g. C1):", token); if (string.IsNullOrWhiteSpace(criterionRef)) return;
+                    var confirmedEvidence = await PromptOnUiAsync("Human evidence:", token); if (string.IsNullOrWhiteSpace(confirmedEvidence)) return;
+                    if (!await ConfirmDetailsAndWaitAsync("Confirm human evidence", $"Goal {id}; criterion {criterionRef}\n\n{confirmedEvidence}", "Confirm", token)) return;
+                    action = () => { tracking.SetCriterionStatus(caller, id, criterionRef, GoalCriterionStatus.Met, confirmedEvidence); return Task.CompletedTask; }; break;
+                case 'k':
+                    action = async () =>
+                    {
+                        var declined = false;
+                        try
+                        {
+                            var outcomes = await tracking.RunChecksAsync(caller, id, null, new ShellGoalCheckRunner(), async (cmd, folder) =>
+                            {
+                                if (!await ConfirmDetailsAndWaitAsync("Run goal check", $"Folder: {folder}\n\nCommand:\n{cmd}", "Run check", token))
+                                {
+                                    declined = true;
+                                    throw new OperationCanceledException(token);
+                                }
+                            }, token);
+                            ShowDetailsOnUi("Check results", JsonSerializer.Serialize(outcomes, CliGoalCommand.Json), token);
+                        }
+                        catch (OperationCanceledException) when (declined && !token.IsCancellationRequested)
+                        {
+                            refreshAfterAction = false;
+                            SetFooter("Checks cancelled.");
+                        }
+                    }; break;
+                case 'j':
+                    var note = await PromptOnUiAsync("Journal note:", token); if (string.IsNullOrWhiteSpace(note)) return;
+                    action = () => { tracking.AppendJournal(caller, id, GoalJournalKinds.Note, note); return Task.CompletedTask; }; break;
+                case 'f': action = () => (FocusRequested ?? throw new InvalidOperationException("Goal focus is still initializing."))(selected.ProjectId, id, token); break;
+                case 'c':
+                    if (!await ConfirmDetailsAndWaitAsync("Complete goal as human", JsonSerializer.Serialize(service.Show(selected.ProjectId, id), CliGoalCommand.Json), "Complete", token)) return;
+                    action = () => { tracking.RequestCompletion(caller, id, "Completed from the CLI Goals page."); return Task.CompletedTask; }; break;
+                case 'y':
+                    if (!await ConfirmDetailsAndWaitAsync("Accept goal review", JsonSerializer.Serialize(service.Show(selected.ProjectId, id), CliGoalCommand.Json), "Accept", token)) return;
+                    action = () => { tracking.AcceptReview(caller, id); return Task.CompletedTask; }; break;
+                case 'b':
+                    var comment = await PromptOnUiAsync("Send back for more work, with comment:", token); if (string.IsNullOrWhiteSpace(comment)) return;
+                    action = () => { tracking.SendBackReview(caller, id, comment); return Task.CompletedTask; }; break;
+                case 'o': action = () => { tracking.SetGoalStatus(caller, id, GoalStatus.Active); return Task.CompletedTask; }; break;
+                case 'x':
+                    var reason = await PromptOnUiAsync("Cancellation reason:", token); if (string.IsNullOrWhiteSpace(reason)) return;
+                    action = () => { tracking.SetGoalStatus(caller, id, GoalStatus.Cancelled, reason); return Task.CompletedTask; }; break;
+                default:
+                    if (!await ConfirmDetailsAndWaitAsync("Delete goal", $"Goal {id}\n\nPermanently delete this goal and its tracking history? Working files are preserved.", "Delete", token)) return;
+                    action = () => { tracking.DeleteGoal(caller, id); return Task.CompletedTask; }; break;
             }
-        }
-        catch (Exception ex)
-        {
-            SetFooter($"{label} failed: {ex.Message}");
-        }
-
-        Refresh();
-    }
-
-    private async Task DeleteAsync()
-    {
-        if (SelectedItem?.Tag is not GoalTag selected)
-        {
-            SetFooter("Select a goal first.");
-            return;
-        }
-
-        var store = new GoalStore(selected.ProjectId);
-        try
-        {
-            var goals = await store.LoadGoalsAsync();
-            var removed = goals.RemoveAll(g => g.Id == selected.Goal.Id);
-            await store.SaveGoalsAsync(goals);
-            SetFooter(removed > 0 ? $"Deleted: {Truncate(selected.Goal.Description, 40)}" : "Selected goal no longer exists.");
-        }
-        catch (Exception ex)
-        {
-            SetFooter($"Delete failed: {ex.Message}");
-        }
-
-        Refresh();
-    }
-
-    private async Task CreateAsync()
-    {
-        var description = await PromptForTextAsync("New goal description: ");
-        if (string.IsNullOrWhiteSpace(description))
-        {
-            return;
-        }
-
-        var projectId = (SelectedItem?.Tag as GoalTag)?.ProjectId
-            ?? ConfigDatabase.Instance.GetAllProjects().FirstOrDefault()?["Id"] as string;
-
-        if (string.IsNullOrWhiteSpace(projectId))
-        {
-            SetFooter("No project to attach the goal to. Create a project first.");
-            return;
-        }
-
-        var store = new GoalStore(projectId);
-        try
-        {
-            var goals = await store.LoadGoalsAsync();
-            goals.Add(new ProjectGoal
-            {
-                Id = Guid.NewGuid().ToString(),
-                ProjectId = projectId,
-                Description = description,
-                Status = GoalStatus.Active,
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow,
-            });
-            await store.SaveGoalsAsync(goals);
-            SetFooter($"Created goal: {Truncate(description, 40)}");
-        }
-        catch (Exception ex)
-        {
-            SetFooter($"Create failed: {ex.Message}");
-        }
-
-        Refresh();
+            await MutateAsync(null, action, token);
+            if (refreshAfterAction) Refresh();
+        });
     }
 }

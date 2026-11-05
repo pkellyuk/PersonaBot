@@ -463,6 +463,56 @@ public sealed class VectorSearchTests : IDisposable
 
     // ── The hybrid query path ─────────────────────────────────────────────
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Semantic_configuration_leases_restore_the_previous_live_client_even_when_disposed_out_of_order(bool outOfOrder)
+    {
+        var original = new FakeEmbeddings(); var first = new FakeEmbeddings(); var second = new FakeEmbeddings();
+        SaveConversation("leased-state", "leased-session", 1, "user", "the search index lives in its own database file beside config");
+        using var indexer = await BackfillAsync(original, keepRunning: true);
+        ConversationSearchService.ConfigureSemanticSearch(original, new ManagedVectorScan(_search));
+        var one = ConversationSearchService.UseSemanticSearch(first, new ManagedVectorScan(_search));
+        var two = ConversationSearchService.UseSemanticSearch(second, new ManagedVectorScan(_search));
+        try
+        {
+            if (outOfOrder) one.Dispose();
+            await _service.SearchAsync("lookup store record"); Assert.Equal(1, second.Calls); Assert.Equal(0, first.Calls);
+            two.Dispose();
+            var before = original.Calls;
+            await _service.SearchAsync("lookup store record");
+            if (outOfOrder) Assert.Equal(before + 1, original.Calls);
+            else { Assert.Equal(1, first.Calls); one.Dispose(); await _service.SearchAsync("lookup store record"); Assert.Equal(before + 1, original.Calls); }
+        }
+        finally { one.Dispose(); two.Dispose(); ConversationSearchService.ConfigureSemanticSearch(null); }
+    }
+
+    [Fact]
+    public async Task Replacing_semantic_configuration_outside_a_lease_survives_that_lease_disposal()
+    {
+        var original = new FakeEmbeddings(); var replacement = new FakeEmbeddings();
+        SaveConversation("leased-state", "leased-session", 1, "user", "the search index lives in its own database file beside config");
+        using var indexer = await BackfillAsync(original, keepRunning: true);
+        ConversationSearchService.ConfigureSemanticSearch(original, new ManagedVectorScan(_search));
+        using var lease = ConversationSearchService.UseSemanticSearch(null);
+        Assert.False(_service.SemanticAvailable);
+        ConversationSearchService.ConfigureSemanticSearch(replacement, new ManagedVectorScan(_search)); lease.Dispose();
+        try { await _service.SearchAsync("lookup store record"); Assert.Equal(1, replacement.Calls); }
+        finally { ConversationSearchService.ConfigureSemanticSearch(null); }
+    }
+
+    [Fact]
+    public void A_null_semantic_lease_temporarily_disables_and_then_restores_the_previous_binding()
+    {
+        ConversationSearchService.ConfigureSemanticSearch(new FakeEmbeddings());
+        try
+        {
+            using (ConversationSearchService.UseSemanticSearch(null)) Assert.False(_service.SemanticAvailable);
+            Assert.True(_service.SemanticAvailable);
+        }
+        finally { ConversationSearchService.ConfigureSemanticSearch(null); }
+    }
+
     /// <summary>
     /// The whole point: a conversation that shares no word with the query is still found.
     /// </summary>

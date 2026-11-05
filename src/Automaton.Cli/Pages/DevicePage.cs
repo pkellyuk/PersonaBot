@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Automaton.Cli.Shell;
+using Automaton.Cli.Services;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Terminal.Gui;
@@ -14,17 +15,67 @@ namespace Automaton.Cli.Pages;
 /// shell forwards <see cref="ConnectRequested"/> to the app's session handler,
 /// which switches the chat to that remote device (same path as the tree).
 /// </summary>
-internal sealed class DevicePage : ListPageBase
+internal sealed class DevicePage : WorkspaceListPage
 {
     private DeviceTopologyService? _topology;
     private ConnectionRuntimeStatusService? _runtimeStatus;
+    internal RemoteTreeCache? RemoteTrees { get; set; }
+    internal Func<CliRemoteThreadTarget, string, CancellationToken, Task<CliRemoteRenameResult>>? RemoteRenameHandler { get; set; }
+    internal event Action<string>? RemoteActionNotice;
+    internal Func<CliRemoteProjectTarget, CancellationToken, Task<CliRemoteCreatedChat>>? RemoteCreateHandler { get; set; }
+    internal event Action<CliRemoteCreatedChat, CancellationToken>? RemoteChatCreated;
+
+    internal void CreateRemoteThread(ProjectsTreeItem node)
+    {
+        if (node.RemoteDeviceId == null || node.ProjectId == null) return;
+        var target = new CliRemoteProjectTarget(node.RemoteDeviceId, node.RemoteDeviceName ?? node.RemoteDeviceId,
+            node.ProjectId, node.ProjectName ?? node.ProjectId);
+        RequestSelection(target.DeviceId);
+        RunAction(async token =>
+        {
+            var handler = RemoteCreateHandler ?? throw new InvalidOperationException("Remote chat controls are still initializing.");
+            if (!await ConfirmDetailsAndWaitAsync("New remote chat",
+                $"Device: {target.DeviceName}\nProject: {target.ProjectName}\n\nCreate an empty chat on this device? Its automation starts disabled.", "Create", token)) return;
+            SetFooter("Waiting for the selected peer to create the chat. Back stops waiting.");
+            try
+            {
+                var result = await handler(target, token);
+                SetFooter($"Peer confirmed new chat: {result.Name}");
+                RemoteActionNotice?.Invoke($"Created remote chat {result.Name} in {result.Target.ProjectName} on {result.Target.DeviceName}.");
+                RemoteChatCreated?.Invoke(result, token);
+            }
+            catch (CliPeerActionUncertainException ex) { RemoteActionNotice?.Invoke(ex.Message); throw; }
+        });
+    }
+
+    internal void RenameRemoteThread(ProjectsTreeItem node)
+    {
+        if (node.RemoteDeviceId == null || node.ProjectId == null || node.RemoteStateId == null) return;
+        var target = new CliRemoteThreadTarget(node.RemoteDeviceId, node.RemoteDeviceName ?? node.RemoteDeviceId,
+            node.ProjectId, node.RemoteStateId, node.RemoteStateName ?? node.DisplayName);
+        var peerLabel = string.Concat(target.DeviceName.Take(160).Select(character => char.IsControl(character) ? '�' : character));
+        RequestSelection(target.DeviceId);
+        RunAction(async token =>
+        {
+            var handler = RemoteRenameHandler ?? throw new InvalidOperationException("Remote chat controls are still initializing.");
+            var name = await PromptOnUiAsync("New remote chat name:", token, target.Name);
+            if (string.IsNullOrWhiteSpace(name)) return;
+            SetFooter($"Waiting for {peerLabel} to confirm. Back stops waiting.");
+            try
+            {
+                var result = await handler(target, name, token);
+                SetFooter(result.Changed ? $"Peer confirmed chat name: {result.Name}" : $"Peer already uses that chat name: {result.Name}");
+            }
+            catch (CliPeerActionUncertainException ex) { RemoteActionNotice?.Invoke(ex.Message); throw; }
+        });
+    }
 
     public DevicePage()
         : base("devices", "Devices")
     {
     }
 
-    /// <summary>Raised when the user presses the connect key on a device row.</summary>
+    /// <summary>Raised by Enter or the visible Connect action on an online device.</summary>
     public event Action<string, string?>? ConnectRequested;
 
     public DeviceTopologyService? Topology
@@ -52,7 +103,7 @@ internal sealed class DevicePage : ListPageBase
         }
     }
 
-    protected override Task<List<PageListItem>> BuildItemsAsync()
+    protected override Task<List<PageListItem>> BuildItemsAsync(CancellationToken refreshToken)
     {
         var topology = _topology;
         if (topology == null)
@@ -72,7 +123,7 @@ internal sealed class DevicePage : ListPageBase
             var name = ShellTreeModel.ResolveDeviceDisplayName(device.DeviceName, device.DeviceId, device.Platform);
             var status = device.Status?.ToLowerInvariant() is "online" or "connected" ? "online" : "offline";
             var glyph = status == "online" ? "●" : "○";
-            rows.Add(new PageListItem($"{glyph} {name} ({status})", device));
+            rows.Add(new PageListItem($"{glyph} {name} ({status})", device, device.DeviceId));
         }
 
         return Task.FromResult(rows);
@@ -106,7 +157,7 @@ internal sealed class DevicePage : ListPageBase
         }
         else
         {
-            rows.Add(new PageListItem("Waiting for peers to connect — the tree refreshes every 5 s (or press 'r')."));
+            rows.Add(new PageListItem("Waiting for peers. The tree updates automatically; Refresh updates this list."));
         }
 
         return rows;
@@ -114,7 +165,7 @@ internal sealed class DevicePage : ListPageBase
 
     protected override string BuildFooter()
     {
-        var hint = "↑/↓ select   c connect   r refresh   Esc back";
+        var hint = "Enter connects. Actions > Details shows device information.";
         if (SelectedItem?.Tag is not ConnectedDeviceInfo device)
         {
             return hint;
@@ -141,11 +192,34 @@ internal sealed class DevicePage : ListPageBase
 
     protected override void HandleActionKey(View.KeyEventEventArgs args)
     {
-        if ((args.KeyEvent.Key == (Key)'c' || args.KeyEvent.Key == Key.C) &&
+        if ((args.KeyEvent.Key is (Key)'v' or Key.V) && SelectedItem?.Tag is ConnectedDeviceInfo selected)
+        {
+            args.Handled = true;
+            ShowDeviceDetails(selected.DeviceId);
+        }
+        else if ((args.KeyEvent.Key is Key.Enter or (Key)'c' or Key.C) &&
             SelectedItem?.Tag is ConnectedDeviceInfo device)
         {
             args.Handled = true;
-            ConnectRequested?.Invoke(device.DeviceId, device.DeviceName);
+            var current = _topology?.Devices.FirstOrDefault(item => item.DeviceId == device.DeviceId);
+            if (current?.Status?.ToLowerInvariant() is "online" or "connected")
+                ConnectRequested?.Invoke(current.DeviceId, current.DeviceName);
+            else SetFooter("Device is offline or no longer advertised. Refresh to update the list.");
         }
+    }
+
+    internal void ShowDeviceDetails(string deviceId)
+    {
+        var device = _topology?.Devices.FirstOrDefault(item => item.DeviceId == deviceId);
+        static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "Unknown"
+            : new string(value.Take(2048).Select(character => char.IsControl(character) ? ' ' : character).ToArray());
+        var tree = RemoteTrees?.GetSummary(deviceId);
+        var text = $"Device: {Display(device?.DeviceName)}\nId: {Display(deviceId)}\n" +
+            $"Status: {(device == null ? "No longer advertised" : Display(device.Status))}\n" +
+            $"Platform: {Display(device?.Platform)}\nRole: {Display(device?.Role)}\n\n" +
+            $"Capabilities:\n{(device?.Capabilities is { Length: > 0 } caps ? string.Join("\n", caps.Take(64).Select(cap => "  • " + Display(cap))) + (caps.Length > 64 ? "\n  … additional capabilities omitted" : "") : "  None advertised")}\n\n" +
+            (tree == null ? "Cached tree: not received." : $"Cached tree: {tree.Projects} projects, {tree.Chats} chats\nTree revision: {tree.Revision}") +
+            (RemoteTrees?.GetNotice(deviceId) is { } notice ? "\n\n" + notice : "\n\nTree totals reflect the latest accepted snapshot.");
+        ShowDetailsOnUi("Device details", text, PageToken);
     }
 }

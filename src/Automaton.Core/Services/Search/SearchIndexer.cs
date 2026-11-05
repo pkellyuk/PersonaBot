@@ -65,6 +65,9 @@ public sealed class SearchIndexer : IDisposable
     private int _reconciling;
     private int _reconcileAgain;
     private bool _disposed;
+    private volatile bool _stopping;
+    private Task? _stopTask;
+    private Task _vectorReconcile = Task.CompletedTask;
 
     private readonly record struct IndexWork(string Source, string Id);
 
@@ -84,7 +87,8 @@ public sealed class SearchIndexer : IDisposable
         _options = options ?? new SearchIndexerOptions();
     }
 
-    public bool IsRunning => _lock != null && !_disposed;
+    public bool IsRunning => _lock != null && !_disposed && !_stopping;
+    public string DatabasePath => _db.DatabasePath;
 
     /// <summary>How many rows are queued and not yet indexed.</summary>
     public int Pending
@@ -250,6 +254,7 @@ public sealed class SearchIndexer : IDisposable
 
     private void Queue(string source, string id)
     {
+        if (_stopping || _disposed) return;
         if (string.IsNullOrWhiteSpace(id))
         {
             return;
@@ -311,6 +316,7 @@ public sealed class SearchIndexer : IDisposable
     /// </summary>
     public async Task ReconcileAsync(CancellationToken token)
     {
+        if (_stopping || _disposed || token.IsCancellationRequested) return;
         if (Interlocked.Exchange(ref _reconciling, 1) == 1)
         {
             // One is running. It will go round again when it finishes, so a request that
@@ -322,6 +328,7 @@ public sealed class SearchIndexer : IDisposable
 
         try
         {
+            if (_stopping || token.IsCancellationRequested) return;
             do
             {
                 Interlocked.Exchange(ref _reconcileAgain, 0);
@@ -336,7 +343,11 @@ public sealed class SearchIndexer : IDisposable
                 var vectors = _vectors;
                 if (vectors != null)
                 {
-                    _ = Task.Run(() => vectors.Reconcile());
+                    lock (_sync)
+                    {
+                        if (!_stopping && _vectorReconcile.IsCompleted)
+                            _vectorReconcile = Task.Run(() => vectors.Reconcile());
+                    }
                 }
 
                 AutomatonDebug.Log($"SearchIndexer.ReconcileAsync: Exit - queued {queued}, removed {removed}");
@@ -485,6 +496,35 @@ public sealed class SearchIndexer : IDisposable
 
             await Task.Delay(_options.QuietPeriod, token).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Stops owned workers before releasing the writer lease. Cancelling the wait does not release it early.</summary>
+    public Task StopAsync(CancellationToken token = default)
+    {
+        lock (_sync)
+        {
+            _stopTask ??= StopCoreAsync();
+            return _stopTask.WaitAsync(token);
+        }
+    }
+
+    private async Task StopCoreAsync()
+    {
+        if (_disposed) return;
+        _stopping = true;
+        _lifetime.Cancel();
+        _ftsQueue.Writer.TryComplete();
+        var timer = Interlocked.Exchange(ref _reconcileTimer, null);
+        if (timer != null) await timer.DisposeAsync().ConfigureAwait(false);
+        while (Volatile.Read(ref _reconciling) != 0) await Task.Delay(10).ConfigureAwait(false);
+        Task vectors;
+        lock (_sync) vectors = _vectorReconcile;
+        try
+        {
+            await Task.WhenAll(_ftsWorker ?? Task.CompletedTask, vectors,
+                _vectors?.StopAsync() ?? Task.CompletedTask).ConfigureAwait(false);
+        }
+        finally { Dispose(); }
     }
 
     public void Dispose()

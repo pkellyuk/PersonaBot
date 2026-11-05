@@ -289,6 +289,14 @@ public partial class MainWindow : Window
                 archiveItem.IsVisible = MainWindowViewModel.CanArchive(selectedItem);
                 archiveItem.CommandParameter = selectedItem;
             }
+            var inviteGuestItem = FindContextMenuItem("InviteGuestMenuItem");
+            if (inviteGuestItem != null)
+            {
+                // Only this machine's own chats: a guest's turn must run where its
+                // no-tools rule is enforced (GUESTS.md).
+                inviteGuestItem.IsVisible = MainWindowViewModel.CanInviteGuest(selectedItem);
+                inviteGuestItem.CommandParameter = selectedItem;
+            }
             var openFolderItem = FindContextMenuItem("OpenFolderMenuItem");
             if (openFolderItem != null)
             {
@@ -716,6 +724,42 @@ public partial class MainWindow : Window
         }
 
         AutomatonDebug.Log("MainWindow.OnRestoreArchivedChatClick: Exit");
+    }
+
+    private void OnInviteGuestMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        var selectedItem = _contextMenuTargetItem ?? _attachedViewModel?.SelectedMenuItem;
+        AutomatonDebug.Log($"MainWindow.OnInviteGuestMenuItemClick: '{selectedItem?.Label}'");
+        _attachedViewModel?.OpenGuestInviteDialog(selectedItem);
+    }
+
+    private async void OnCopyGuestLinkClick(object? sender, RoutedEventArgs e)
+    {
+        var dialog = _attachedViewModel?.GuestInviteDialog;
+        if (dialog is null || string.IsNullOrEmpty(dialog.Link))
+        {
+            return;
+        }
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null)
+        {
+            AutomatonDebug.LogWarning("MainWindow.OnCopyGuestLinkClick: no clipboard");
+            dialog.CopyLabel = "Copy failed";
+            return;
+        }
+
+        try
+        {
+            await ClipboardExtensions.SetTextAsync(clipboard, dialog.Link);
+            dialog.CopyLabel = "Copied";
+            AutomatonDebug.Log("MainWindow.OnCopyGuestLinkClick: guest link copied");
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"MainWindow.OnCopyGuestLinkClick: {ex.Message}");
+            dialog.CopyLabel = "Copy failed";
+        }
     }
 
     private void OnOpenFolderMenuItemClick(object? sender, RoutedEventArgs e)

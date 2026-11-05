@@ -217,6 +217,13 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private bool _masterWebUiEnabled;
 
+    /// <summary>
+    /// The public address guest invite links start with (GUESTS.md), e.g.
+    /// <c>https://relay.example.com</c>. Empty means this machine's own name and port.
+    /// </summary>
+    [ObservableProperty]
+    private string _masterGuestLinkBase = string.Empty;
+
     /// <summary>Browsers currently signed in, shown next to the revoke button.</summary>
     [ObservableProperty]
     private string _webUiSessionSummary = string.Empty;

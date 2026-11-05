@@ -241,6 +241,29 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Socket_AnswersAGuestInviteWithItsOutcomeThenTheChatsInvites()
+    {
+        // GUESTS.md. The fake bridge has no guests, so the default answer - a refusal that
+        // says why - is what comes back, followed by the (empty) list for that chat.
+        var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;
+
+        using var socket = await ConnectAsync(token);
+        await DrainOpeningFramesAsync(socket);
+
+        await SendTextAsync(socket, """{"type":"inviteGuest","key":"chat-1","text":"Alice","options":["history"]}""");
+
+        using var invite = JsonDocument.Parse(await ReceiveTextAsync(socket));
+        Assert.Equal("GuestInvite", invite.RootElement.GetProperty("event").GetString());
+        Assert.Equal("chat-1", invite.RootElement.GetProperty("key").GetString());
+        Assert.False(invite.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal("Guest invites are not available here.", invite.RootElement.GetProperty("error").GetString());
+
+        using var list = JsonDocument.Parse(await ReceiveTextAsync(socket));
+        Assert.Equal("GuestInvites", list.RootElement.GetProperty("event").GetString());
+        Assert.Equal(0, list.RootElement.GetProperty("invites").GetArrayLength());
+    }
+
+    [Fact]
     public async Task Socket_IgnoresAMalformedFrameAndStaysOpen()
     {
         var token = _sessions.Approve(_sessions.BeginPairing("10.0.0.5", "Firefox").Id)!;

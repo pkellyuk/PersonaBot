@@ -1,8 +1,9 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.Guests;
 using Automaton.Core.Streaming;
 
 namespace Automaton.AI.Services;
@@ -145,7 +146,37 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
         RemoteConversationInteractions? interactions, CancellationToken cancellationToken)
     {
         return RunConversationAsync(stateId, displayName, fallbackWorkingDirectory, userMessage, onTextDelta, onStreamEvent,
-            askPermission, askQuestion, calendarTaskId, rawStreamRecorder, attachments, rolesNow: null, interactions, cancellationToken);
+            askPermission, askQuestion, calendarTaskId, rawStreamRecorder, attachments, rolesNow: null, interactions, guest: null, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<RemoteConversationTranscript> SendGuestMessageAsync(
+        string stateId,
+        string displayName,
+        string fallbackWorkingDirectory,
+        GuestTurn guest,
+        string guestMessage,
+        Action<string>? onTextDelta = null,
+        Action<RemoteConversationStreamEvent>? onStreamEvent = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (guest == null)
+        {
+            throw new ArgumentNullException(nameof(guest));
+        }
+
+        if (string.IsNullOrWhiteSpace(guest.GuestName))
+        {
+            throw new ArgumentException("A guest turn needs the guest's name.", nameof(guest));
+        }
+
+        AutomatonDebug.Log($"RemoteConversationService.SendGuestMessageAsync: Entry - stateId={stateId}, guest='{guest.GuestName}', invite={guest.InviteId}, length={guestMessage?.Length ?? 0}");
+
+        // No permission or question callbacks, no attachments, no calendar task, no raw
+        // recorder and no interactions: a guest's turn has nothing to ask anyone about.
+        return RunConversationAsync(stateId, displayName, fallbackWorkingDirectory, guestMessage ?? string.Empty, onTextDelta, onStreamEvent,
+            askPermission: null, askQuestion: null, calendarTaskId: null, rawStreamRecorder: null, attachments: null,
+            rolesNow: null, interactions: null, guest, cancellationToken);
     }
 
     /// <summary>
@@ -172,7 +203,7 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
         }
 
         return RunConversationAsync(stateId, displayName, fallbackWorkingDirectory, string.Empty, onTextDelta, onStreamEvent,
-            askPermission, askQuestion, calendarTaskId: null, rawStreamRecorder: null, attachments: null, rolesNow: roleKeys, interactions: null, cancellationToken);
+            askPermission, askQuestion, calendarTaskId: null, rawStreamRecorder: null, attachments: null, rolesNow: roleKeys, interactions: null, guest: null, cancellationToken);
     }
 
     private async Task<RemoteConversationTranscript> RunConversationAsync(
@@ -189,6 +220,7 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
         IReadOnlyList<ChatAttachment>? attachments,
         IReadOnlyList<string>? rolesNow,
         RemoteConversationInteractions? interactions,
+        GuestTurn? guest,
         CancellationToken cancellationToken)
     {
         AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Entry - stateId={stateId}, messageLength={userMessage?.Length ?? 0}, attachments={attachments?.Count ?? 0}, streaming={onTextDelta != null}, rolesNow={(rolesNow == null ? "no" : rolesNow.Count == 0 ? "all" : string.Join(",", rolesNow))}");
@@ -238,6 +270,15 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
                 (userMessage ?? string.Empty).Trim(),
                 state.Directory ?? fallbackWorkingDirectory ?? string.Empty);
 
+            // Saved with the guest's tag, so the model, the owner's transcript and every
+            // later turn can tell who said it. The tag goes on first: whatever the guest
+            // typed, including a tag of their own, comes after their real one.
+            if (guest != null)
+            {
+                messageText = GuestMessageFormat.Wrap(guest.GuestName, messageText);
+                AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: tagged message as guest '{guest.GuestName}' (invite {guest.InviteId})");
+            }
+
             state.Messages.Add(new Message
             {
                 Id = Guid.NewGuid().ToString(),
@@ -281,6 +322,15 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
             Messages = state.Messages ?? [],
             AskPermissionCallback = async request =>
             {
+                // A guest's turn has no tools, so nothing should ever ask. If something does,
+                // the answer is no - ahead of FULL mode and the global override, which are the
+                // owner's settings for the owner's turns.
+                if (guest != null)
+                {
+                    AutomatonDebug.LogWarning($"[RemoteConversationService] Denying '{request.Permission}' on guest '{guest.GuestName}'s turn");
+                    throw new UnauthorizedAccessException("Nothing needing permission can run while a guest is talking.");
+                }
+
                 // The global override from Settings comes first, read live so a change applies
                 // to the very next request. "all" also covers unattended runs, whose ask
                 // callback would otherwise stop the run for a human who is not there.
@@ -310,7 +360,13 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
                     $"Permission denied for '{request.Permission}'. The conversation is in ASK mode. " +
                     "Click the 'Perm: ASK' button in Chat Controls to switch to FULL mode and allow tool execution.");
             },
-            AskQuestionCallback = effectiveAskQuestion,
+            // A guest's question would surface as a prompt to the owner, who did not ask it.
+            AskQuestionCallback = guest == null ? effectiveAskQuestion : _ =>
+            {
+                AutomatonDebug.LogWarning($"[RemoteConversationService] Refusing a question on guest '{guest.GuestName}'s turn");
+                throw new InvalidOperationException("Questions cannot be asked while a guest is talking.");
+            },
+            Guest = guest,
             AskPermissionWithCancellationCallback = interactions == null ? null : async (request, token) =>
             {
                 using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, token);
@@ -336,7 +392,8 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
         }
 
         // A host capability is offered only after its parent has a durable turn.
-        using var hostBinding = saveSuccess ? _bindTurn?.Invoke(toolContext, new HostedConversationTurnBinding(
+        // Not for a guest: a hosted capability is a tool, and a guest's turn has none.
+        using var hostBinding = saveSuccess && guest == null ? _bindTurn?.Invoke(toolContext, new HostedConversationTurnBinding(
             modelSelection.ProviderKey, modelSelection.ModelId, modelSelection.Resolution.ProviderConfig,
             state.ReasoningEffort, state.FullPermissionMode, state.DisplayName ?? displayName,
             modelSelection.CompressionSettings, modelSelection.Configuration, modelSelection.Runtime)) : null;
@@ -631,7 +688,13 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
         // Roles run here, in the host, because this is the only place a completed turn
         // is observed for a normal chat — the UI hands every send to the conversation
         // host and never runs the turn itself.
-        if (processingException == null)
+        // Roles review work and can send the model off to do more of it, with tools; a
+        // guest's turn does no work, so they have nothing to review.
+        if (processingException == null && guest != null)
+        {
+            AutomatonDebug.Log($"[Roles] SendMessageWithStreamingAsync: skipping roles for {stateId} - guest '{guest.GuestName}'s turn");
+        }
+        else if (processingException == null)
         {
             await RunConfiguredRolesAsync(
                 state,

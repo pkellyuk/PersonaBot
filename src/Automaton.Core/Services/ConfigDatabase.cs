@@ -453,6 +453,28 @@ public sealed class ConfigDatabase : IDisposable
 
             CREATE INDEX IF NOT EXISTS idx_websessions_expires ON WebSessions(ExpiresAt);
 
+            -- Guest invites into one chat (GUESTS.md). Like WebSessions, only SHA-256
+            -- hashes of the link token and the guest's cookie are kept. Times are UTC
+            -- round-trip strings so they compare as text inside the claim UPDATE.
+            CREATE TABLE IF NOT EXISTS GuestInvites (
+                Id              TEXT PRIMARY KEY,
+                StateId         TEXT NOT NULL,
+                ChatName        TEXT NOT NULL,
+                GuestName       TEXT NOT NULL,
+                TokenHash       TEXT NOT NULL UNIQUE,
+                SessionHash     TEXT UNIQUE,
+                ShowHistory     INTEGER NOT NULL DEFAULT 0,
+                HistoryAnchorId TEXT,
+                CreatedAt       TEXT NOT NULL,
+                ExpiresAt       TEXT NOT NULL,
+                ClaimedAt       TEXT,
+                ClaimedFrom     TEXT,
+                RevokedAt       TEXT,
+                LastSeenAt      TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_guestinvites_state ON GuestInvites(StateId);
+
             CREATE TABLE IF NOT EXISTS DirectorGoals (
                 Id               TEXT PRIMARY KEY,
                 Title            TEXT NOT NULL,

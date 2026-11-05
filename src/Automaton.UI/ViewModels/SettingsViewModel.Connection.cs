@@ -40,6 +40,7 @@ public partial class SettingsViewModel : ViewModelBase
             MasterPort = _connectionConfig.Master.ListenPort;
             MasterCertificateThumbprint = _connectionConfig.Master.CertificateThumbprint ?? string.Empty;
             MasterWebUiEnabled = _connectionConfig.Master.WebUiEnabled;
+            MasterGuestLinkBase = _connectionConfig.Master.GuestLinkBase ?? string.Empty;
             RefreshWebUiSessionSummary();
             SlaveServer = _connectionConfig.Slave.Server ?? string.Empty;
             SlavePort = _connectionConfig.Slave.Port;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -274,6 +275,7 @@ public sealed class WebUiHub : IAsyncDisposable
                         canCreateChat = actions.CanCreateChat,
                         canRename = actions.CanRename,
                         canDelete = actions.CanDelete,
+                        canInviteGuest = actions.CanInviteGuest,
                         messageCount = actions.MessageCount,
                     }),
                     cancellationToken);
@@ -291,6 +293,44 @@ public sealed class WebUiHub : IAsyncDisposable
             case "deleteChat":
                 await ReportActionAsync(connection, await _bridge.DeleteChatAsync(key ?? string.Empty), cancellationToken);
                 break;
+
+            case "inviteGuest":
+            {
+                // GUESTS.md. "key" is the chat's tree key, "text" the guest's name, and
+                // "options" carries "history" when they may see the chat so far.
+                var showHistory = options.Contains("history", StringComparer.Ordinal);
+                var invite = await _bridge.InviteGuestAsync(key ?? string.Empty, text ?? string.Empty, showHistory);
+                await connection.SendAsync(
+                    JsonSerializer.Serialize(new
+                    {
+                        @event = "GuestInvite",
+                        key,
+                        ok = invite.Ok,
+                        link = invite.Link,
+                        error = invite.Error,
+                        warning = invite.Warning,
+                    }),
+                    cancellationToken);
+                await SendGuestInvitesAsync(connection, key ?? string.Empty, cancellationToken);
+                break;
+            }
+
+            case "listGuests":
+                await SendGuestInvitesAsync(connection, key ?? string.Empty, cancellationToken);
+                break;
+
+            case "endGuest":
+            {
+                // "text" is the invite id; "key" the chat, so its list can be re-sent.
+                var ended = await _bridge.EndGuestInviteAsync(text ?? string.Empty);
+                if (!ended.Ok)
+                {
+                    await ReportActionAsync(connection, ended, cancellationToken);
+                }
+
+                await SendGuestInvitesAsync(connection, key ?? string.Empty, cancellationToken);
+                break;
+            }
 
             case "describeClear":
             {
@@ -328,6 +368,20 @@ public sealed class WebUiHub : IAsyncDisposable
                 AutomatonDebug.Log($"WebUiHub: ignoring unknown inbound type '{type}'");
                 break;
         }
+    }
+
+    /// <summary>The invites into one chat, for the browser's guest dialog.</summary>
+    private async Task SendGuestInvitesAsync(Connection connection, string key, CancellationToken cancellationToken)
+    {
+        var rows = _bridge.ListGuestInvites(key);
+        await connection.SendAsync(
+            JsonSerializer.Serialize(new
+            {
+                @event = "GuestInvites",
+                key,
+                invites = rows.Select(row => new { id = row.Id, name = row.GuestName, status = row.Status, detail = row.Detail, canEnd = row.CanEnd }),
+            }),
+            cancellationToken);
     }
 
     /// <summary>

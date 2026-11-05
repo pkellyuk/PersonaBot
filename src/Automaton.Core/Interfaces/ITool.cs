@@ -203,6 +203,15 @@ public class ToolContext
     [JsonPropertyName("conversationStateId")]
     public string? ConversationStateId { get; set; }
 
+    /// <summary>
+    /// Set for the whole of a turn a guest started through an invite link (GUESTS.md); null
+    /// otherwise. Such a turn is sent with no tools, any tool call is refused, and
+    /// <c>GuestContextProvider</c> tells the model who is talking. Never serialized: a turn
+    /// cannot become a guest's, or stop being one, by what crosses a wire.
+    /// </summary>
+    [JsonIgnore]
+    public Automaton.Core.Services.Guests.GuestTurn? Guest { get; set; }
+
     /// <summary>The chat's model is on a provider marked as a cloud model (ProviderConfig.IsCloud).</summary>
     [JsonPropertyName("isCloudModel")]
     public bool IsCloudModel { get; set; }

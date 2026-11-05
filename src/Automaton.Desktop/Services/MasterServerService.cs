@@ -14,6 +14,8 @@ using Automaton.Core.Services;
 using Automaton.Core.Services.FileTransfer;
 using Automaton.Core.Services.WebUi;
 using Automaton.Desktop.Services.WebUi;
+using Automaton.Core.Services.Guests;
+using Automaton.Desktop.Services.Guests;
 using Automaton.UI.Surfaces;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -70,6 +72,9 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
     // stops and restarts the listener; a hub carried across that boundary would
     // be holding sockets belonging to a Kestrel host that no longer exists.
     private WebUiHub? _webUiHub;
+    private GuestInviteService? _guestInvites;
+    private GuestChatService? _guestChats;
+    private GuestHub? _guestHub;
 
     private IHost? _host;
     private X509Certificate2? _serverCertificate;
@@ -112,6 +117,18 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         _webUiFeatures = features;
         AutomatonDebug.Log(
             $"MasterServerService.AttachWebUi: WebUI collaborators attached, calendar={(features?.Calendar != null)}, search={(features?.Search != null)}");
+    }
+
+    /// <summary>
+    /// Supplies the guest invites and the service that runs guests' turns (GUESTS.md). Like
+    /// the WebUI, must be called before <see cref="StartAsync"/>; the guest routes are mapped
+    /// only while the WebUI is being served, on the same listener.
+    /// </summary>
+    public void AttachGuests(GuestInviteService invites, GuestChatService chats)
+    {
+        _guestInvites = invites ?? throw new ArgumentNullException(nameof(invites));
+        _guestChats = chats ?? throw new ArgumentNullException(nameof(chats));
+        AutomatonDebug.Log("MasterServerService.AttachGuests: guest invites attached");
     }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -164,6 +181,15 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
                         _webUiHub = new WebUiHub(_webUiChatBridge);
                         WebUiEndpoints.Map(app, _webUiSessionService, _webUiHub, _webUiFeatures);
                         AutomatonDebug.Log("MasterServerService.StartAsync: WebUI endpoints mapped");
+
+                        // Guests ride the WebUI's listener, so they are served only while it is.
+                        // Without an invite the routes grant nothing at all.
+                        if (_guestInvites != null && _guestChats != null)
+                        {
+                            _guestHub = new GuestHub(_guestInvites, _guestChats);
+                            GuestEndpoints.Map(app, _guestInvites, _guestHub);
+                            AutomatonDebug.Log("MasterServerService.StartAsync: guest endpoints mapped");
+                        }
                     }
                 });
             });
@@ -202,6 +228,13 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
             // next Start, so a restarted master does not inherit dead sockets.
             await _webUiHub.DisposeAsync();
             _webUiHub = null;
+        }
+
+        if (_guestHub != null)
+        {
+            // Closes every guest page's socket; the pages reconnect when the master is back.
+            await _guestHub.DisposeAsync();
+            _guestHub = null;
         }
 
         _screenViewService.StopCapture();

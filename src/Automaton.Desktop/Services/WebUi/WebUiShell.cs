@@ -516,6 +516,21 @@ window.__AUTOMATON_WEBUI__ = true;
     background: var(--bg-elev-2); color: var(--text-dim);
   }
   .webui-dialog button.danger { background: var(--err); border-color: var(--err); color: #fff; }
+  .webui-dialog button:disabled { opacity: .5; cursor: default; }
+  .webui-guest input[type=text] {
+    width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 9px 11px; margin: 6px 0;
+    border-radius: 8px; border: 1px solid var(--line); background: var(--bg-elev-2); color: var(--text);
+  }
+  .webui-guest-check { display: flex; gap: 8px; align-items: center; color: var(--text-dim); font-size: 13px; margin: 4px 0 8px; }
+  .webui-guest-error { color: var(--err) !important; }
+  .webui-guest-link { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+  .webui-guest-linkrow { display: flex; gap: 8px; align-items: center; }
+  .webui-guest-linkrow input[type=text] { margin: 0; font-size: 12px; }
+  .webui-guest-list { margin-top: 12px; }
+  .webui-guest-head { font-size: 12px; font-weight: 600; color: var(--text-dim); margin-bottom: 4px; }
+  .webui-guest-row { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); color: var(--text); font-size: 13px; }
+  .webui-guest-text { flex: 1; min-width: 0; }
+  .webui-guest-detail { color: var(--text-faint); font-size: 12px; }
   .webui-burger {
     display: none;
     background: transparent; border: 1px solid var(--line); color: var(--text-dim);
@@ -1034,6 +1049,7 @@ window.__AUTOMATON_WEBUI__ = true;
       '<div class="head" id="webuiMenuHead"></div>' +
       '<button type="button" id="webuiMenuNew">New chat</button>' +
       '<button type="button" id="webuiMenuRename">Rename\u2026</button>' +
+      '<button type="button" id="webuiMenuGuest">Invite a guest\u2026</button>' +
       '<button type="button" class="danger" id="webuiMenuDelete">Delete\u2026</button>';
     document.body.appendChild(menuEl);
 
@@ -1046,6 +1062,10 @@ window.__AUTOMATON_WEBUI__ = true;
       if (n) askText("Rename chat", n.label, function (name) {
         post({ type: "renameChat", key: n.key, text: name });
       });
+    });
+    menuEl.querySelector("#webuiMenuGuest").addEventListener("click", function () {
+      var n = menuNode; hideMenu();
+      if (n) openGuestDialog(n);
     });
     menuEl.querySelector("#webuiMenuDelete").addEventListener("click", function () {
       var n = menuNode; hideMenu();
@@ -1089,8 +1109,10 @@ window.__AUTOMATON_WEBUI__ = true;
     menuEl.querySelector("#webuiMenuNew").disabled = !a.canCreateChat;
     menuEl.querySelector("#webuiMenuRename").disabled = !a.canRename;
     menuEl.querySelector("#webuiMenuDelete").disabled = !a.canDelete;
+    // Shown only where it applies: a chat on the master itself (GUESTS.md).
+    menuEl.querySelector("#webuiMenuGuest").hidden = !a.canInviteGuest;
 
-    if (!a.canCreateChat && !a.canRename && !a.canDelete) { hideMenu(); return; }
+    if (!a.canCreateChat && !a.canRename && !a.canDelete && !a.canInviteGuest) { hideMenu(); return; }
 
     menuEl.hidden = false;
     // Placed after unhiding so the measured size is real, and kept on screen.
@@ -1167,6 +1189,172 @@ window.__AUTOMATON_WEBUI__ = true;
 
   function askConfirm(title, body, okLabel, onOk) {
     openPrompt(title, body, okLabel, false, "", function () { onOk(); });
+  }
+
+  // ---------- Guest invites (GUESTS.md) ----------
+  // A single-use link into one chat. The master makes it and keeps only a hash, so
+  // the link is shown here once, straight from the answer to this browser's request.
+  var guestEl = null;
+  var guestKey = null;
+
+  function ensureGuestDialog() {
+    if (guestEl) return;
+    guestEl = document.createElement("div");
+    guestEl.className = "webui-veil";
+    guestEl.hidden = true;
+    guestEl.innerHTML =
+      '<div class="webui-dialog webui-guest" role="dialog" aria-modal="true">' +
+        '<h2>Invite a guest</h2>' +
+        '<p id="webuiGuestIntro"></p>' +
+        '<input id="webuiGuestName" type="text" maxlength="40" placeholder="Guest name" autocomplete="off">' +
+        '<label class="webui-guest-check"><input id="webuiGuestHistory" type="checkbox"> Let them see the conversation so far</label>' +
+        '<p class="webui-guest-error" id="webuiGuestError" hidden></p>' +
+        '<div class="webui-guest-link" id="webuiGuestLinkBox" hidden>' +
+          '<p>Send this link to your guest. It is shown only now.</p>' +
+          '<div class="webui-guest-linkrow">' +
+            '<input id="webuiGuestLink" type="text" readonly>' +
+            '<button type="button" id="webuiGuestCopy">Copy</button>' +
+          '</div>' +
+          '<p class="warn" id="webuiGuestWarn" hidden></p>' +
+        '</div>' +
+        '<div class="webui-guest-list" id="webuiGuestList"></div>' +
+        '<div class="row">' +
+          '<button type="button" id="webuiGuestClose">Close</button>' +
+          '<button type="button" class="danger" id="webuiGuestCreate">Create link</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(guestEl);
+
+    guestEl.addEventListener("click", function (e) { if (e.target === guestEl) closeGuestDialog(); });
+    guestEl.querySelector("#webuiGuestClose").addEventListener("click", closeGuestDialog);
+    guestEl.querySelector("#webuiGuestCreate").addEventListener("click", createGuestInvite);
+    guestEl.querySelector("#webuiGuestName").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") createGuestInvite();
+    });
+    guestEl.querySelector("#webuiGuestCopy").addEventListener("click", function () {
+      var input = guestEl.querySelector("#webuiGuestLink");
+      var button = guestEl.querySelector("#webuiGuestCopy");
+      var done = function () { button.textContent = "Copied"; };
+      var fallback = function () {
+        // No clipboard API (an insecure origin, or permission refused): select it
+        // so a long-press or Ctrl+C takes it.
+        input.focus();
+        input.select();
+        button.textContent = "Selected";
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(input.value).then(done, fallback);
+        } else {
+          fallback();
+        }
+      } catch (e) {
+        fallback();
+      }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && guestEl && !guestEl.hidden) closeGuestDialog();
+    });
+  }
+
+  function openGuestDialog(node) {
+    ensureGuestDialog();
+    guestKey = node.key;
+    guestEl.querySelector("#webuiGuestIntro").textContent =
+      "Into \u201C" + node.label + "\u201D. The link works once. The guest sees only this chat, " +
+      "and the assistant answers them with no tools.";
+    guestEl.querySelector("#webuiGuestName").value = "";
+    guestEl.querySelector("#webuiGuestHistory").checked = false;
+    guestEl.querySelector("#webuiGuestError").hidden = true;
+    guestEl.querySelector("#webuiGuestLinkBox").hidden = true;
+    guestEl.querySelector("#webuiGuestLink").value = "";
+    guestEl.querySelector("#webuiGuestList").textContent = "";
+    guestEl.querySelector("#webuiGuestCreate").disabled = false;
+    guestEl.hidden = false;
+    guestEl.querySelector("#webuiGuestName").focus();
+    post({ type: "listGuests", key: guestKey });
+  }
+
+  function closeGuestDialog() {
+    if (!guestEl) return;
+    guestEl.hidden = true;
+    guestKey = null;
+    // The link is shown once; it is not left sitting in a hidden field.
+    guestEl.querySelector("#webuiGuestLink").value = "";
+  }
+
+  function showGuestError(text) {
+    var el = guestEl.querySelector("#webuiGuestError");
+    el.textContent = text || "";
+    el.hidden = !text;
+  }
+
+  function createGuestInvite() {
+    if (!guestEl || !guestKey) return;
+    var name = guestEl.querySelector("#webuiGuestName").value.trim();
+    if (!name) { showGuestError("Give the guest a name. The assistant and the chat use it to tell them apart."); return; }
+    showGuestError("");
+    guestEl.querySelector("#webuiGuestCreate").disabled = true;
+    var options = guestEl.querySelector("#webuiGuestHistory").checked ? ["history"] : [];
+    if (!post({ type: "inviteGuest", key: guestKey, text: name, options: options })) {
+      guestEl.querySelector("#webuiGuestCreate").disabled = false;
+      showGuestError("Not connected to Automaton. Try again in a moment.");
+    }
+  }
+
+  function applyGuestInvite(evt) {
+    if (!guestEl || guestEl.hidden || evt.key !== guestKey) return;
+    guestEl.querySelector("#webuiGuestCreate").disabled = false;
+    if (!evt.ok) { showGuestError(evt.error || "The invite could not be made."); return; }
+
+    showGuestError("");
+    guestEl.querySelector("#webuiGuestName").value = "";
+    guestEl.querySelector("#webuiGuestHistory").checked = false;
+    guestEl.querySelector("#webuiGuestLink").value = evt.link || "";
+    guestEl.querySelector("#webuiGuestCopy").textContent = "Copy";
+    var warn = guestEl.querySelector("#webuiGuestWarn");
+    warn.textContent = evt.warning || "";
+    warn.hidden = !evt.warning;
+    guestEl.querySelector("#webuiGuestLinkBox").hidden = false;
+  }
+
+  function applyGuestInvites(evt) {
+    if (!guestEl || guestEl.hidden || evt.key !== guestKey) return;
+    var list = guestEl.querySelector("#webuiGuestList");
+    list.textContent = "";
+    var invites = evt.invites || [];
+    if (!invites.length) return;
+
+    var head = document.createElement("div");
+    head.className = "webui-guest-head";
+    head.textContent = "Invites into this chat";
+    list.appendChild(head);
+
+    invites.forEach(function (invite) {
+      var row = document.createElement("div");
+      row.className = "webui-guest-row";
+      var text = document.createElement("div");
+      text.className = "webui-guest-text";
+      var title = document.createElement("div");
+      title.textContent = invite.name + " \u00B7 " + invite.status;
+      var detail = document.createElement("div");
+      detail.className = "webui-guest-detail";
+      detail.textContent = invite.detail || "";
+      text.appendChild(title);
+      text.appendChild(detail);
+      row.appendChild(text);
+      if (invite.canEnd) {
+        var end = document.createElement("button");
+        end.type = "button";
+        end.textContent = "End";
+        end.addEventListener("click", function () {
+          end.disabled = true;
+          post({ type: "endGuest", key: guestKey, text: invite.id });
+        });
+        row.appendChild(end);
+      }
+      list.appendChild(row);
+    });
   }
 
   // ---------- Attachments ----------
@@ -3418,6 +3606,8 @@ window.__AUTOMATON_WEBUI__ = true;
       if (evt && evt.event === "ClearTarget") { applyClearTarget(evt); return; }
       if (evt && evt.event === "AttachmentsUpdate") { applyAttachments(evt.items); return; }
       if (evt && evt.event === "NodeActions") { applyNodeActions(evt); return; }
+      if (evt && evt.event === "GuestInvite") { applyGuestInvite(evt); return; }
+      if (evt && evt.event === "GuestInvites") { applyGuestInvites(evt); return; }
       if (evt && evt.event === "EffortUpdate") { applyEffort(evt); return; }
       if (evt && evt.event === "PermissionRequest") { applyPermission(evt); return; }
       if (evt && evt.event === "QuestionRequest") { applyQuestion(evt); return; }

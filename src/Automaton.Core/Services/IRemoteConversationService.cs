@@ -59,4 +59,24 @@ public interface IRemoteConversationService
         AutomatonDebug.Log($"IRemoteConversationService.SuggestNextUserMessageAsync: default implementation declines - stateId={stateId}");
         return Task.FromResult(ReplySuggestionBody.Skipped("this conversation runner does not make suggestions"));
     }
+
+    /// <summary>
+    /// Runs a turn for a guest who came in through an invite link (GUESTS.md). The message is
+    /// saved with the guest's <c>[Guest Name]</c> tag, and the turn runs with no tools, no
+    /// permission or question prompts, no roles and no hosted capabilities. The default
+    /// declines, so a runner that cannot enforce that never runs a guest's turn at all.
+    /// </summary>
+    Task<RemoteConversationTranscript> SendGuestMessageAsync(
+        string stateId,
+        string displayName,
+        string fallbackWorkingDirectory,
+        Automaton.Core.Services.Guests.GuestTurn guest,
+        string guestMessage,
+        Action<string>? onTextDelta = null,
+        Action<RemoteConversationStreamEvent>? onStreamEvent = null,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.LogWarning($"IRemoteConversationService.SendGuestMessageAsync: default implementation declines - stateId={stateId}");
+        throw new NotSupportedException("This conversation runner cannot run a guest's turn.");
+    }
 }

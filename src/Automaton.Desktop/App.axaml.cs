@@ -598,6 +598,15 @@ public partial class App : Application
             () => provider.GetRequiredService<ConnectionConfigService>().LoadOrCreate().Mode));
 
         services.AddSingleton<WebUiSessionService>(_ => new WebUiSessionService(ConfigDatabase.Instance));
+
+        // Guest invites into one chat (GUESTS.md). The runner is resolved per turn: it is
+        // built late, and can be absent when its construction failed.
+        services.AddSingleton<Automaton.Core.Services.Guests.GuestInviteService>(_ =>
+            new Automaton.Core.Services.Guests.GuestInviteService(ConfigDatabase.Instance));
+        services.AddSingleton<Automaton.Core.Services.Guests.GuestChatService>(provider =>
+            new Automaton.Core.Services.Guests.GuestChatService(
+                provider.GetRequiredService<Automaton.Core.Services.Guests.GuestInviteService>(),
+                () => provider.GetService<IRemoteConversationService>()));
         services.AddSingleton<ScreenViewCoordinator>();
         services.AddSingleton<IScreenViewCoordinator>(sp => sp.GetRequiredService<ScreenViewCoordinator>());
         services.AddSingleton<IConnectionRuntimeCoordinator, DesktopConnectionRuntimeCoordinator>();
@@ -651,6 +660,9 @@ public partial class App : Application
         };
 
         masterServer.AttachWebUi(sessions, viewModel, features);
+        masterServer.AttachGuests(
+            serviceProvider.GetRequiredService<Automaton.Core.Services.Guests.GuestInviteService>(),
+            serviceProvider.GetRequiredService<Automaton.Core.Services.Guests.GuestChatService>());
         viewModel.AttachWebUiSessions(sessions);
         viewModel.StartWebUiMirror();
     }

@@ -176,6 +176,14 @@
                                             <PathIcon Data="{x:Static shared:UiIcons.Archive}"/>
                                         </MenuItem.Icon>
                                     </MenuItem>
+                                    <!-- GUESTS.md: a single-use web link into this one chat. Local chats only. -->
+                                    <MenuItem Header="Invite a guest..."
+                                              x:Name="InviteGuestMenuItem"
+                                              Click="OnInviteGuestMenuItemClick">
+                                        <MenuItem.Icon>
+                                            <PathIcon Data="{x:Static shared:UiIcons.OpenLink}"/>
+                                        </MenuItem.Icon>
+                                    </MenuItem>
                                     <Separator x:Name="ContextMenuSeparator"/>
                                     <MenuItem Header="Open Folder"
                                               x:Name="OpenFolderMenuItem"
@@ -827,6 +835,146 @@
             </Border>
         </Border>
         
+        <!-- Guest invite dialog (GUESTS.md): make a single-use link into one chat, and end its invites. -->
+        <Border Grid.Row="0" Grid.RowSpan="2" Grid.ColumnSpan="2"
+                IsVisible="{Binding ShowGuestInviteDialog, FallbackValue=False}"
+                Background="#80000000"
+                Padding="24">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MinWidth="380"
+                    MaxWidth="560">
+                <Border Background="{StaticResource BgDialogBrush}"
+                        CornerRadius="8"
+                        Padding="24">
+                    <ScrollViewer MaxHeight="640" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Spacing="14" DataContext="{Binding GuestInviteDialog}" x:DataType="vm:GuestInviteDialogViewModel">
+                            <TextBlock Text="Invite a guest"
+                                       FontSize="18"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding ChatName, StringFormat='Into “{0}”. The link works once. The guest sees only this chat, and the assistant answers them with no tools.'}"
+                                       TextWrapping="Wrap"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextTertiaryBrush}"/>
+
+                            <StackPanel Spacing="8" IsVisible="{Binding IsAvailable}">
+                                <TextBlock Text="Guest name"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <TextBox Text="{Binding GuestName, Mode=TwoWay}"
+                                         MaxLength="40"
+                                         FontSize="14"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         Background="{StaticResource BgSecondaryBrush}"
+                                         BorderThickness="0"
+                                         Padding="12"
+                                         Watermark="Who is it for?"/>
+                                <CheckBox Content="Let them see the conversation so far"
+                                          IsChecked="{Binding ShowHistory, Mode=TwoWay}"
+                                          Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <Button Content="Create link"
+                                        Command="{Binding CreateCommand}"
+                                        IsEnabled="{Binding CanCreate}"
+                                        HorizontalAlignment="Left"
+                                        Background="{StaticResource AccentPrimaryBrush}"
+                                        Foreground="White"
+                                        Padding="16,8"
+                                        CornerRadius="6"
+                                        FontWeight="SemiBold"/>
+                            </StackPanel>
+
+                            <TextBlock Text="{Binding Error}"
+                                       IsVisible="{Binding HasError}"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource ErrorBrush}"/>
+
+                            <Border IsVisible="{Binding HasLink}"
+                                    Background="{StaticResource BgSecondaryBrush}"
+                                    CornerRadius="6"
+                                    Padding="12">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Send this link to your guest. It is shown only now."
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextTertiaryBrush}"/>
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBox Grid.Column="0"
+                                                 Text="{Binding Link}"
+                                                 IsReadOnly="True"
+                                                 FontSize="12"
+                                                 TextWrapping="Wrap"
+                                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                                 Background="{StaticResource BgPrimaryBrush}"
+                                                 BorderThickness="0"
+                                                 Padding="8"/>
+                                        <Button Grid.Column="1"
+                                                Content="{Binding CopyLabel}"
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Top"
+                                                Background="{StaticResource BgTertiaryBrush}"
+                                                Foreground="{StaticResource TextSecondaryBrush}"
+                                                Padding="12,8"
+                                                CornerRadius="6"
+                                                Click="OnCopyGuestLinkClick"/>
+                                    </Grid>
+                                    <TextBlock Text="{Binding Warning}"
+                                               IsVisible="{Binding HasWarning}"
+                                               TextWrapping="Wrap"
+                                               FontSize="12"
+                                               Foreground="{StaticResource WarningBrush}"/>
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Spacing="6" IsVisible="{Binding HasInvites}">
+                                <TextBlock Text="Invites into this chat"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextTertiaryBrush}"/>
+                                <ItemsControl ItemsSource="{Binding Invites}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:GuestInviteRowViewModel">
+                                            <Grid ColumnDefinitions="*,Auto" Margin="0,4">
+                                                <StackPanel Grid.Column="0" Spacing="2">
+                                                    <TextBlock Foreground="{StaticResource TextPrimaryBrush}">
+                                                        <Run Text="{Binding GuestName}" FontWeight="SemiBold"/>
+                                                        <Run Text=" · "/>
+                                                        <Run Text="{Binding Status}"/>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding Detail}"
+                                                               TextWrapping="Wrap"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextDimBrush}"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="1"
+                                                        Content="End"
+                                                        IsVisible="{Binding CanEnd}"
+                                                        Command="{Binding EndCommand}"
+                                                        VerticalAlignment="Center"
+                                                        Margin="8,0,0,0"
+                                                        Background="{StaticResource BgTertiaryBrush}"
+                                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                                        Padding="12,6"
+                                                        CornerRadius="6"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <Button Content="Close"
+                                    Command="{Binding CloseCommand}"
+                                    HorizontalAlignment="Right"
+                                    Background="{StaticResource BgTertiaryBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    Padding="20,10"
+                                    CornerRadius="6"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Border>
+        </Border>
+
         <!-- Archived Chats Inline Dialog Overlay: every archived chat on this device and its peers, each with Restore. -->
         <Border Grid.Row="0" Grid.RowSpan="2" Grid.ColumnSpan="2"
                 IsVisible="{Binding ShowArchivedChats, FallbackValue=False}"

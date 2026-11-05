@@ -223,6 +223,20 @@ public interface IWebUiChatBridge
     /// What clearing the current chat would destroy, so the browser can name it
     /// in its own confirmation rather than raising one on the desktop.
     /// </summary>
+    /// <summary>
+    /// Makes a guest invite into the chat at tree <paramref name="key"/> (GUESTS.md). The
+    /// default declines, so a bridge without guests offers none.
+    /// </summary>
+    Task<WebUiGuestInviteResult> InviteGuestAsync(string key, string guestName, bool showHistory) =>
+        Task.FromResult(WebUiGuestInviteResult.Failed("Guest invites are not available here."));
+
+    /// <summary>The invites into the chat at tree <paramref name="key"/>, newest first.</summary>
+    IReadOnlyList<WebUiGuestInviteRow> ListGuestInvites(string key) => Array.Empty<WebUiGuestInviteRow>();
+
+    /// <summary>Ends one guest invite; its guest is put out at once.</summary>
+    Task<WebUiActionResult> EndGuestInviteAsync(string inviteId) =>
+        Task.FromResult(WebUiActionResult.Failed("Guest invites are not available here."));
+
     WebUiClearTarget DescribeClearTarget();
 
     /// <summary>
@@ -235,6 +249,26 @@ public interface IWebUiChatBridge
 /// <summary>An image from the transcript, ready to serve.</summary>
 public sealed record WebUiImage(byte[] Bytes, string MediaType);
 
+/// <summary>The outcome of making a guest invite (GUESTS.md).</summary>
+/// <param name="Ok">True when an invite was made.</param>
+/// <param name="Link">The link to hand the guest; shown once, never stored.</param>
+/// <param name="Error">Why no invite was made.</param>
+/// <param name="Warning">Made, but guests cannot reach it yet - and why.</param>
+public readonly record struct WebUiGuestInviteResult(bool Ok, string? Link, string? Error, string? Warning)
+{
+    public static WebUiGuestInviteResult Failed(string error) => new(false, null, error, null);
+}
+
+/// <summary>One invite into a chat, as the owner's list shows it.</summary>
+/// <param name="Id">The invite id, for ending it.</param>
+/// <param name="GuestName">Who it is for.</param>
+/// <param name="Status"><c>Waiting</c>, <c>Joined</c> or <c>Ended</c>.</param>
+/// <param name="Detail">A short line on when and from where.</param>
+public sealed record WebUiGuestInviteRow(string Id, string GuestName, string Status, string Detail)
+{
+    public bool CanEnd => !string.Equals(Status, "Ended", StringComparison.Ordinal);
+}
+
 /// <summary>Which tree actions a node supports, and what to call it in the menu.</summary>
 /// <param name="Label">The node's name, for the menu heading and confirmations.</param>
 /// <param name="CanCreateChat">True for a project, or a chat inside one.</param>
@@ -246,7 +280,8 @@ public readonly record struct WebUiNodeActions(
     bool CanCreateChat,
     bool CanRename,
     bool CanDelete,
-    int MessageCount);
+    int MessageCount,
+    bool CanInviteGuest = false);
 
 /// <summary>The outcome of a tree action.</summary>
 public readonly record struct WebUiActionResult(bool Ok, string? Error)

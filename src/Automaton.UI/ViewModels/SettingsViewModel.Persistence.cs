@@ -131,6 +131,9 @@ public partial class SettingsViewModel : ViewModelBase
                 ? null
                 : MasterCertificateThumbprint.Trim();
             _connectionConfig.Master.WebUiEnabled = MasterWebUiEnabled;
+            _connectionConfig.Master.GuestLinkBase = string.IsNullOrWhiteSpace(MasterGuestLinkBase)
+                ? null
+                : MasterGuestLinkBase.Trim().TrimEnd('/');
             _connectionConfig.Slave.Server = string.IsNullOrWhiteSpace(SlaveServer) ? null : SlaveServer.Trim();
             _connectionConfig.Slave.Port = SlavePort;
             CheckSettingsResult(RunSettingsStep("[SETTINGS]->[CONNECTION]->[SAVING]", "Save connection settings", () =>

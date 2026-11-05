@@ -55,7 +55,7 @@ public static class RequestContextProviders
 
     private static List<IRequestContextProvider> Defaults()
     {
-        return new List<IRequestContextProvider> { new GoalDigestProvider(), new TaskLists.TaskListContextProvider(), new VerbosityContextProvider() };
+        return new List<IRequestContextProvider> { new GoalDigestProvider(), new TaskLists.TaskListContextProvider(), new VerbosityContextProvider(), new GuestContextProvider() };
     }
 
     /// <summary>Replaces the provider list. Pass null to restore the default.</summary>
@@ -107,6 +107,14 @@ public static class RequestContextProviders
         var combined = new StringBuilder();
         foreach (var provider in providers)
         {
+            // A guest's turn gets only what is safe for a guest to have shaped their reply:
+            // the goal digest and task list describe the owner's work and are none of theirs.
+            if (context.Guest != null && !IsGuestSafe(provider))
+            {
+                AutomatonDebug.Log($"RequestContextProviders.Build: {provider.GetType().Name} withheld from guest '{context.Guest.GuestName}'s turn");
+                continue;
+            }
+
             try
             {
                 var part = provider.BuildTransientContext(context, toolIds);
@@ -130,6 +138,10 @@ public static class RequestContextProviders
 
         return combined.Length == 0 ? null : combined.ToString();
     }
+
+    /// <summary>The providers whose text may go on a guest's turn. See GUESTS.md.</summary>
+    public static bool IsGuestSafe(IRequestContextProvider provider) =>
+        provider is GuestContextProvider or VerbosityContextProvider;
 
     /// <summary>
     /// Attaches <paramref name="text"/> to the end of the last user message, on a copy.

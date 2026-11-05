@@ -54,7 +54,8 @@ public partial class MainWindowViewModel
             CanCreateChat: inProject,
             CanRename: isChat,
             CanDelete: isChat,
-            MessageCount: CountMessagesFor(item));
+            MessageCount: CountMessagesFor(item),
+            CanInviteGuest: CanInviteGuest(item));
     }
 
     /// <summary>

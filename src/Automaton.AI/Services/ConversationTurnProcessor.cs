@@ -527,6 +527,17 @@ public sealed class ConversationTurnProcessor
                 AutomatonDebug.Log($"ConversationTurnProcessor.ProcessAsync: Processing tool call - tool={toolCall.Tool}, id={toolCall.Id}");
                 hooks.OnToolCallStarting?.Invoke(toolCall);
 
+                // Offered no tools, a model can still write a call. On a guest's turn it is
+                // answered as an error and never reaches the registry.
+                if (context.Guest != null)
+                {
+                    AutomatonDebug.LogWarning($"ConversationTurnProcessor.ProcessAsync: refused tool call {toolCall.Tool} on guest '{context.Guest.GuestName}'s turn");
+                    var refusal = new InvalidOperationException("No tools can be used while a guest is talking. Reply in words.");
+                    context.Messages.Add(ConversationMessageFactory.CreateToolErrorMessage(toolCall, refusal, "Error: " + refusal.Message));
+                    hooks.OnToolCallFailed?.Invoke(toolCall, refusal);
+                    continue;
+                }
+
                 try
                 {
                     var tool = await _toolRegistry.GetToolAsync(toolCall.Tool).ConfigureAwait(false);
@@ -1212,6 +1223,13 @@ public sealed class ConversationTurnProcessor
             toolSchemas.Remove(Automaton.Core.Services.Workers.BackgroundWorkerInfo.ToolId))
         {
             AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: {Automaton.Core.Services.Workers.BackgroundWorkerInfo.ToolId} withheld (cloud model={context.IsCloudModel}, worker chat={Automaton.Core.Services.Workers.BackgroundWorkerInfo.IsWorkerChat(context.ConversationStateId)})");
+        }
+
+        // A guest's turn is talk only (GUESTS.md): the model is offered nothing to call.
+        if (context.Guest != null && toolSchemas.Count > 0)
+        {
+            AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: all {toolSchemas.Count} tool(s) withheld - guest '{context.Guest.GuestName}'s turn");
+            toolSchemas = new Dictionary<string, JsonSchema>();
         }
 
         // Tools consult this so their messages never name a tool this chat was not given.

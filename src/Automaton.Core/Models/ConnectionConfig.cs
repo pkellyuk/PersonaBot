@@ -48,6 +48,14 @@ public sealed class MasterConnectionSettings
     /// </summary>
     [JsonPropertyName("webUiEnabled")]
     public bool WebUiEnabled { get; set; }
+
+    /// <summary>
+    /// The public address guest invite links start with, e.g. <c>https://relay.example.com</c>
+    /// (GUESTS.md). Empty means this machine's own name and listen port, which only works
+    /// for a guest who can reach this machine directly.
+    /// </summary>
+    [JsonPropertyName("guestLinkBase")]
+    public string? GuestLinkBase { get; set; }
 }
 
 public sealed class SlaveConnectionSettings

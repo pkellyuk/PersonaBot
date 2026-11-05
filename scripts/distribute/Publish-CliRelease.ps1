@@ -496,4 +496,4 @@ $moves.Add("mv -f $(Quote "$pointerStage/latest.json") $(Quote "$SiteRoot/cli/la
 $moves.Add("chmod 644 $(Quote "$SiteRoot/cli/latest.json") $(Quote $SiteRoot)/cli/*/latest.txt")
 $moves.Add("rmdir $(Quote $pointerStage)")
 $null = Invoke-Remote ([string]::Join(' && ', $moves))
-Write-Step "exit: published $Version for $([string]::Join(', ', $released.Keys))"
+Write-Step "exit: published $Version for $(@($released.Keys) -join ', ')"

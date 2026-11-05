@@ -72,7 +72,7 @@ public sealed class McpClient : IAsyncDisposable
             ["clientInfo"] = new JsonObject
             {
                 ["name"] = "Automaton",
-                ["version"] = typeof(McpClient).Assembly.GetName().Version?.ToString() ?? "0.0.0"
+                ["version"] = Automaton.Core.BuildInfo.Id
             }
         };
 
@@ -229,7 +229,7 @@ public sealed class McpClient : IAsyncDisposable
             parameters["_meta"] = new JsonObject
             {
                 ["io.modelcontextprotocol/protocolVersion"] = _protocolVersion,
-                ["io.modelcontextprotocol/clientInfo"] = new JsonObject { ["name"] = "Automaton CLI", ["version"] = typeof(McpClient).Assembly.GetName().Version?.ToString() ?? "0.0.0" },
+                ["io.modelcontextprotocol/clientInfo"] = new JsonObject { ["name"] = "Automaton CLI", ["version"] = Automaton.Core.BuildInfo.Id },
                 ["io.modelcontextprotocol/clientCapabilities"] = new JsonObject()
             };
         }

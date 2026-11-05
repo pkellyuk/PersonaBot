@@ -4,15 +4,17 @@
 #   curl -fsSL https://automaton.design/install.sh | sh
 #
 # Installs the self-contained CLI (no .NET needed) for the current user:
-#   ~/.local/share/automaton-cli/versions/<version>   one folder per version
-#   ~/.local/share/automaton-cli/current              symlink to the active version
-#   ~/.local/bin/automaton                            symlink to current/automaton
-# Running it again updates to the latest release; versions sit side by side, so
-# a CLI that is already running keeps working while the link moves.
+#   ~/.local/share/automaton-cli/builds/<build>   one folder per build
+#   ~/.local/share/automaton-cli/current          symlink to the active build
+#   ~/.local/bin/automaton                        symlink to current/automaton
+# A build is named by its commit and commit date, e.g. a8df8d3-2026-11-05;
+# Automaton has no version numbers. Running this again updates to the latest
+# release; builds sit side by side, so a CLI that is already running keeps
+# working while the link moves.
 #
 # Optional environment:
-#   AUTOMATON_VERSION        install this version instead of the latest
-#   AUTOMATON_INSTALL_DIR    where versions live (default ~/.local/share/automaton-cli)
+#   AUTOMATON_BUILD          install this build (e.g. a8df8d3-2026-11-05) instead of the latest
+#   AUTOMATON_INSTALL_DIR    where builds live (default ~/.local/share/automaton-cli)
 #   AUTOMATON_BIN_DIR        where the automaton command goes (default ~/.local/bin)
 #   AUTOMATON_DOWNLOAD_BASE  release site (default https://automaton.design)
 #
@@ -66,12 +68,9 @@ sha256_of() {
     fi
 }
 
-# "automaton --version" prints "Automaton CLI <version>+<commit>".
-is_version() {
-    case "$1" in
-        *"Automaton CLI $2+"*|*"Automaton CLI $2"|*"Automaton CLI $2 "*) return 0 ;;
-    esac
-    return 1
+# "automaton --version" prints exactly one line: "Automaton CLI <build>".
+is_build() {
+    [ "$(printf '%s\n' "$1" | head -n 1)" = "Automaton CLI $2" ]
 }
 
 main() {
@@ -79,7 +78,7 @@ main() {
     base="${base%/}"
     root="${AUTOMATON_INSTALL_DIR:-$HOME/.local/share/automaton-cli}"
     bindir="${AUTOMATON_BIN_DIR:-$HOME/.local/bin}"
-    version="${AUTOMATON_VERSION:-}"
+    build="${AUTOMATON_BUILD:-}"
 
     os="$(uname -s)"
     arch="$(uname -m)"
@@ -96,57 +95,57 @@ main() {
     need mktemp
     need uname
 
-    if [ -z "$version" ]; then
+    if [ -z "$build" ]; then
         say "finding the latest release"
         pointer="$(fetch "$base/cli/$rid/latest.txt")" || fail "could not read $base/cli/$rid/latest.txt"
-        # One line: version file sha256 bytes
+        # One line: build file sha256 bytes
         set -- $pointer
         [ "$#" -ge 3 ] || fail "the release pointer was not understood: $pointer"
-        version="$1"
+        build="$1"
         file="$2"
         expected="$3"
     else
-        file="automaton-cli-$version-$rid.tar.gz"
-        sums="$(fetch "$base/cli/$version/$file.sha256")" || fail "version $version was not found on $base"
+        file="automaton-cli-$build-$rid.tar.gz"
+        sums="$(fetch "$base/cli/$build/$file.sha256")" || fail "build $build was not found on $base"
         set -- $sums
         expected="$1"
     fi
-    case "$version" in
-        *[!0-9A-Za-z.-]*|'') fail "unexpected version text: $version" ;;
+    case "$build" in
+        *[!0-9A-Za-z.-]*|''|.*) fail "unexpected build text: $build" ;;
     esac
     case "$file" in
         */*|*..*) fail "unexpected archive name: $file" ;;
     esac
     expected="$(printf '%s' "$expected" | tr 'A-F' 'a-f')"
-    say "version $version ($rid)"
+    say "build $build ($rid)"
 
-    target="$root/versions/$version"
-    if [ -x "$target/automaton" ] && is_version "$("$target/automaton" --version 2>/dev/null)" "$version"; then
-        say "version $version is already installed; making it active"
+    target="$root/builds/$build"
+    if [ -x "$target/automaton" ] && is_build "$("$target/automaton" --version 2>/dev/null)" "$build"; then
+        say "build $build is already installed; making it active"
     else
         work="$(mktemp -d "${TMPDIR:-/tmp}/automaton-install.XXXXXX")"
         # Removed however main() ends; the trap holds the literal path.
         trap "rm -rf '$work'" EXIT INT TERM
 
         say "downloading $file"
-        fetch_to "$base/cli/$version/$file" "$work/$file" || fail "download failed: $base/cli/$version/$file"
+        fetch_to "$base/cli/$build/$file" "$work/$file" || fail "download failed: $base/cli/$build/$file"
         actual="$(sha256_of "$work/$file")"
         [ "$actual" = "$expected" ] || fail "checksum mismatch for $file (expected $expected, got $actual); nothing was installed"
         say "checksum verified"
 
-        mkdir -p "$root/versions"
-        stage="$root/versions/.stage-$$"
+        mkdir -p "$root/builds"
+        stage="$root/builds/.stage-$$"
         rm -rf "$stage"
         mkdir -p "$stage"
         tar -xzf "$work/$file" -C "$stage" || { rm -rf "$stage"; fail "could not unpack $file"; }
 
         # The CLI must start before it replaces anything. --version reads no profile.
-        if ! check="$("$stage/automaton" --version 2>&1)" || ! is_version "$check" "$version"; then
+        if ! check="$("$stage/automaton" --version 2>&1)" || ! is_build "$check" "$build"; then
             rm -rf "$stage"
             case "$check" in
                 *ICU*|*icu*) fail "the CLI needs the ICU library: install libicu (apt install libicu-dev, dnf install libicu) and run this again" ;;
             esac
-            fail "the downloaded CLI did not start as version $version; nothing was installed. It printed: $check"
+            fail "the downloaded CLI did not start as build $build; nothing was installed. It printed: $check"
         fi
 
         rm -rf "$target"
@@ -154,38 +153,60 @@ main() {
         say "unpacked to $target"
     fi
 
-    # Swap the active version with one rename so nothing ever sees it half-made.
+    # Swap the active build with one rename so nothing ever sees it half-made.
     # A "current" that is a real folder is a copy made by hand. Keep it, as the
-    # version to roll back to, rather than linking inside it.
+    # build to roll back to, rather than linking inside it.
     if [ -d "$root/current" ] && [ ! -L "$root/current" ]; then
         kept="unmanaged-$(date +%Y%m%d%H%M%S)"
-        mv "$root/current" "$root/versions/$kept"
-        say "moved the existing hand-made install to $root/versions/$kept"
+        mv "$root/current" "$root/builds/$kept"
+        say "moved the existing hand-made install to $root/builds/$kept"
     fi
 
     # -T stops mv treating the old link as a directory to move into; where mv
     # lacks -T, ln -n replaces the old link in place instead.
-    ln -sfn "versions/$version" "$root/current.new"
+    ln -sfn "builds/$build" "$root/current.new"
     if ! mv -Tf "$root/current.new" "$root/current" 2>/dev/null; then
         rm -f "$root/current.new"
-        ln -sfn "versions/$version" "$root/current"
+        ln -sfn "builds/$build" "$root/current"
+    fi
+
+    # Installs from before builds were named by commit kept them in versions/.
+    # Carry them over so the newest still counts as the one to roll back to. A
+    # CLI running from one keeps working: Linux renames under open files.
+    if [ -d "$root/versions" ]; then
+        for dir in $(ls -1A "$root/versions" 2>/dev/null); do
+            case "$dir" in
+                .stage-*)
+                    rm -rf "$root/versions/$dir"
+                    continue
+                    ;;
+            esac
+            if [ -e "$root/builds/$dir" ]; then
+                say "dropped $root/versions/$dir: $root/builds/$dir already exists"
+                rm -rf "$root/versions/$dir"
+            else
+                mv "$root/versions/$dir" "$root/builds/$dir"
+                say "carried the earlier install $dir over to $root/builds/$dir"
+            fi
+        done
+        rmdir "$root/versions" 2>/dev/null || say "left $root/versions in place: it is not empty"
     fi
 
     mkdir -p "$bindir"
     ln -sfn "$root/current/automaton" "$bindir/automaton"
     say "linked $bindir/automaton"
 
-    # Keep the active version and the one before it, for a quick roll back.
+    # Keep the active build and the one before it, for a quick roll back.
     previous=""
-    for dir in $(ls -1t "$root/versions" 2>/dev/null); do
+    for dir in $(ls -1t "$root/builds" 2>/dev/null); do
         case "$dir" in .stage-*) continue ;; esac
-        [ "$dir" = "$version" ] && continue
+        [ "$dir" = "$build" ] && continue
         if [ -z "$previous" ]; then
             previous="$dir"
             continue
         fi
-        rm -rf "$root/versions/$dir"
-        say "removed old version $dir"
+        rm -rf "$root/builds/$dir"
+        say "removed old build $dir"
     done
 
     say "installed: $("$bindir/automaton" --version 2>/dev/null | head -n 1)"

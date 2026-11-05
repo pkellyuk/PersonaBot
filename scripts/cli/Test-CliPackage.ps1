@@ -27,10 +27,7 @@ try {
     if (Test-Path -LiteralPath (Join-Path $package.Root 'sbom.spdx.json')) {
         $null = & (Join-Path $PSScriptRoot 'Test-CliSbom.ps1') -Payload $package.Root -Version $manifest.version -Runtime $manifest.runtime
     }
-    foreach ($guide in @('CLI-USAGE.md','cli-packaging.md','cli-production-plan.md','cli-release-acceptance.md','cli-redesign.md','cli-soak.md','cli-completion-audit.md')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $package.Root $guide) -PathType Leaf)) { throw "Packaged operator guide is missing: $guide" }
-    }
-    if (-not ([IO.File]::ReadAllText((Join-Path $package.Root 'CLI-USAGE.md')).Contains('devices connect DEVICE_ID --check'))) { throw 'Packaged command guide is missing device inspection usage.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $package.Root 'THIRD-PARTY-NOTICES.md') -PathType Leaf)) { throw 'Packaged third-party notice is missing.' }
     $native = Join-Path $package.Root $manifest.entryPoint
     if (-not $IsWindows) {
         foreach ($hostName in @('automaton','Automaton.Cli')) { [IO.File]::SetUnixFileMode((Join-Path $package.Root $hostName), [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute -bor [IO.UnixFileMode]::GroupRead -bor [IO.UnixFileMode]::GroupExecute -bor [IO.UnixFileMode]::OtherRead -bor [IO.UnixFileMode]::OtherExecute) }
@@ -38,7 +35,7 @@ try {
     $help = Invoke-CliNative $native @('--help') $sandbox -Environment $environment -TimeoutSeconds 20
     if (-not $help.Output.Contains('Automaton CLI') -or (Test-Path -LiteralPath $testProfile)) { throw 'Packaged help failed or touched the profile.' }
     $version = Invoke-CliNative $native @('--version') $sandbox -Environment $environment -TimeoutSeconds 20
-    if (-not $version.Output.Contains($manifest.version)) { throw 'Published version does not match its manifest.' }
+    if ($version.Output.Trim() -cne ('Automaton CLI ' + $manifest.version)) { throw 'Published version does not match its manifest.' }
     $doctor = Invoke-CliNative $native @('doctor','--format','json') $sandbox -Environment $environment -ExpectedExit @(5) -TimeoutSeconds 20
     if (($doctor.Output | ConvertFrom-Json).exitCode -ne 5 -or (Test-Path -LiteralPath (Join-Path $testProfile 'configcli.db'))) { throw 'Packaged diagnostics failed or created a database.' }
     $projects = Invoke-CliNative $native @('project','list','--format','json') $sandbox -Environment $environment -TimeoutSeconds 20
@@ -47,17 +44,17 @@ try {
     $null = Invoke-CliNative pwsh @('-NoProfile','-File',$installer,'-InstallDirectory',$installation,'-PackageDirectory',$package.Root) $sandbox
     $launcher = Join-Path $installation 'automaton.ps1'
     $installed = Invoke-CliNative pwsh @('-NoProfile','-File',$launcher,'--version') $sandbox -Environment $environment
-    if (-not $installed.Output.Contains($manifest.version)) { throw 'Installed launcher version failed.' }
+    if ($installed.Output.Trim() -cne ('Automaton CLI ' + $manifest.version)) { throw 'Installed launcher version failed.' }
     if ($UpgradeArchive) {
         $upgrade = Expand-TestPackage $UpgradeArchive 'upgrade'
         $installer = Join-Path $upgrade.Root 'Install-Cli.ps1'
         $null = Invoke-CliNative pwsh @('-NoProfile','-File',$installer,'-InstallDirectory',$installation,'-PackageDirectory',$upgrade.Root) $sandbox
         $updated = Invoke-CliNative pwsh @('-NoProfile','-File',$launcher,'--version') $sandbox -Environment $environment
-        if (-not $updated.Output.Contains($upgrade.Manifest.version)) { throw 'Upgrade did not activate its new version.' }
+        if ($updated.Output.Trim() -cne ('Automaton CLI ' + $upgrade.Manifest.version)) { throw 'Upgrade did not activate its new version.' }
         $oldKey = $manifest.version + '-' + $manifest.runtime
         $null = Invoke-CliNative pwsh @('-NoProfile','-File',$installer,'-Action','Rollback','-InstallDirectory',$installation,'-Version',$oldKey) $sandbox
         $rolledBack = Invoke-CliNative pwsh @('-NoProfile','-File',$launcher,'--version') $sandbox -Environment $environment
-        if (-not $rolledBack.Output.Contains($manifest.version)) { throw 'Rollback did not restore the previous version.' }
+        if ($rolledBack.Output.Trim() -cne ('Automaton CLI ' + $manifest.version)) { throw 'Rollback did not restore the previous version.' }
     }
     # Recover a completed copy whose version was never registered. This also
     # exercises first-install activation recovery against the real native payload.
@@ -68,9 +65,9 @@ try {
     $interruptedReceipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $installedMarker
     $null = Invoke-CliNative pwsh @('-NoProfile','-File',$installer,'-Action','Repair','-InstallDirectory',$installation,'-Version',$recoveryKey) $sandbox
     $recovered = Invoke-CliNative pwsh @('-NoProfile','-File',$launcher,'--version') $sandbox -Environment $environment
-    if (-not $recovered.Output.Contains($manifest.version)) { throw 'Repair failed to reactivate the installed native payload.' }
+    if ($recovered.Output.Trim() -cne ('Automaton CLI ' + $manifest.version)) { throw 'Repair failed to reactivate the installed native payload.' }
     # A changed payload must fail integrity validation before installation.
-    $tampered = Join-Path $package.Root 'CLI-USAGE.md'; $original = [IO.File]::ReadAllBytes($tampered)
+    $tampered = Join-Path $package.Root 'THIRD-PARTY-NOTICES.md'; $original = [IO.File]::ReadAllBytes($tampered)
     try {
         [IO.File]::AppendAllText($tampered,'tampered')
         $refused = $false; try { $null = Get-CliPackageManifest $package.Root } catch { $refused = $true }

@@ -1,0 +1,102 @@
+<Project>
+
+  <!--
+    Automaton has no version numbers. A build is named by the commit it came from
+    and that commit's date, e.g. "a8df8d3-2026-11-05" (short sha, then the
+    committer date as git stores it). Nothing here is maintained by hand.
+
+    Every project under the repository imports this file (src/ has no
+    Directory.Build.targets of its own), including AndroidHelper, which sits
+    outside src/.
+
+    Stamped into each assembly:
+      InformationalVersion                 the build id
+      AssemblyMetadata AutomatonBuildId    the build id
+      AssemblyMetadata AutomatonCommit     the full commit sha
+      AssemblyMetadata AutomatonCommitDate yyyy-MM-dd
+    Automaton.Core.BuildInfo reads these back at run time.
+
+    -p:AutomatonBuildId=... overrides the id and nothing else. Only the CLI
+    package test uses it, to build a second, distinguishable package from the
+    same commit for its upgrade/rollback check.
+
+    The assembly version itself is left at the SDK default (1.0.0.0). .NET needs
+    one, it carries no meaning here, and binding never depends on it because
+    every Automaton assembly ships together.
+
+    The commit is HEAD when the build ran. A build from a dirty tree reports the
+    last commit; the CLI release scripts refuse a dirty tree for that reason.
+  -->
+
+  <PropertyGroup>
+    <!-- The SDK would otherwise append "+<sha>" to InformationalVersion itself. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- On Windows Exec runs a .cmd file, where a lone % starts a variable name. -->
+    <_AutomatonPercent Condition="'$(OS)' == 'Windows_NT'">%25%25</_AutomatonPercent>
+    <_AutomatonPercent Condition="'$(OS)' != 'Windows_NT'">%25</_AutomatonPercent>
+  </PropertyGroup>
+
+  <Target Name="AutomatonStampBuild" BeforeTargets="PrepareForBuild;GetAssemblyVersion;_GetAndroidPackageName">
+    <Exec Command="git show -s &quot;--format=$(_AutomatonPercent)H $(_AutomatonPercent)cs $(_AutomatonPercent)ct&quot; HEAD"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          ConsoleToMSBuild="true"
+          EchoOff="true"
+          IgnoreExitCode="true"
+          IgnoreStandardErrorWarningFormat="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low"
+          ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_AutomatonGitHead" />
+      <Output TaskParameter="ExitCode" PropertyName="_AutomatonGitExit" />
+    </Exec>
+
+    <!-- "<40-hex sha> <yyyy-MM-dd> <unix seconds>" -->
+    <PropertyGroup Condition="'$(_AutomatonGitExit)' == '0' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_AutomatonGitHead)', '^[0-9a-f]{40} \d{4}-\d{2}-\d{2} \d+$'))">
+      <AutomatonCommit>$(_AutomatonGitHead.Substring(0, 40))</AutomatonCommit>
+      <AutomatonCommitDate>$(_AutomatonGitHead.Substring(41, 10))</AutomatonCommitDate>
+      <AutomatonCommitSeconds>$(_AutomatonGitHead.Substring(52))</AutomatonCommitSeconds>
+      <_AutomatonDerivedBuildId>$(AutomatonCommit.Substring(0, 7))-$(AutomatonCommitDate)</_AutomatonDerivedBuildId>
+    </PropertyGroup>
+
+    <Warning Condition="'$(AutomatonCommit)' == ''"
+             Text="Automaton build id: git did not report HEAD for $(MSBuildProjectName) (exit '$(_AutomatonGitExit)', output '$(_AutomatonGitHead)'). This build is stamped 'unknown'." />
+
+    <PropertyGroup>
+      <AutomatonCommit Condition="'$(AutomatonCommit)' == ''">unknown</AutomatonCommit>
+      <AutomatonCommitDate Condition="'$(AutomatonCommitDate)' == ''">unknown</AutomatonCommitDate>
+      <AutomatonBuildId Condition="'$(AutomatonBuildId)' == '' and '$(_AutomatonDerivedBuildId)' != ''">$(_AutomatonDerivedBuildId)</AutomatonBuildId>
+      <AutomatonBuildId Condition="'$(AutomatonBuildId)' == ''">unknown</AutomatonBuildId>
+      <InformationalVersion>$(AutomatonBuildId)</InformationalVersion>
+    </PropertyGroup>
+
+    <!--
+      Android insists on an integer versionCode that grows with every install it
+      should accept as an update. Seconds since 2020-09-13 (1,600,000,000) do that
+      for the commit, and stay under Android's 2,100,000,000 ceiling until 2036+16.
+      The name Android shows is the build id.
+    -->
+    <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
+      <ApplicationDisplayVersion>$(AutomatonBuildId)</ApplicationDisplayVersion>
+      <ApplicationVersion Condition="'$(AutomatonCommitSeconds)' != ''">$([MSBuild]::Subtract($(AutomatonCommitSeconds), 1600000000))</ApplicationVersion>
+      <ApplicationVersion Condition="'$(AutomatonCommitSeconds)' == ''">1</ApplicationVersion>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>AutomatonBuildId</_Parameter1>
+        <_Parameter2>$(AutomatonBuildId)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>AutomatonCommit</_Parameter1>
+        <_Parameter2>$(AutomatonCommit)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>AutomatonCommitDate</_Parameter1>
+        <_Parameter2>$(AutomatonCommitDate)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+
+    <Message Importance="low" Text="Automaton build id for $(MSBuildProjectName): $(AutomatonBuildId) (commit $(AutomatonCommit), $(AutomatonCommitDate))" />
+  </Target>
+
+</Project>

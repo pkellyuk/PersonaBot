@@ -45,6 +45,7 @@
     <Compile Include="..\src\Automaton.Core\Voice\VoiceActivation.cs" Link="Voice\VoiceActivation.cs" />
     <Compile Include="..\src\Automaton.Core\Director\DirectorClientContracts.cs" Link="Director\DirectorClientContracts.cs" />
     <Compile Include="..\src\Automaton.Core\Director\DirectorSlaveClient.cs" Link="Director\DirectorSlaveClient.cs" />
+    <Compile Include="..\src\Automaton.Core\BuildInfo.cs" Link="Protocol\BuildInfo.cs" />
     <Compile Include="..\src\Automaton.Core\Director\DirectorSession.cs" Link="Director\DirectorSession.cs" />
     <Compile Include="..\src\Automaton.Core\Director\DirectorAutoSend.cs" Link="Director\DirectorAutoSend.cs" />
     <Compile Include="..\src\Automaton.Core\Director\DirectorVpsClient.cs" Link="Director\DirectorVpsClient.cs" />

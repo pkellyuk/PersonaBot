@@ -28,7 +28,7 @@ internal sealed class CliDeviceInspector : IAsyncDisposable
             CliRelayCertificatePolicy.Validate(certificate, errors, settings.Pin, DateTimeOffset.UtcNow);
         await _socket.ConnectAsync(settings.Endpoint, token).ConfigureAwait(false);
         var hello = ConnectionMessageSerializer.CreateEnvelope(ConnectionMessageTypes.RegisterHello, _identity,
-            new RegisterHelloBody { DeviceName = "Automaton CLI inspection", Platform = "cli", Role = "slave", Capabilities = [], AppVersion = typeof(CliDeviceInspector).Assembly.GetName().Version?.ToString() ?? "1.0" });
+            new RegisterHelloBody { DeviceName = "Automaton CLI inspection", Platform = "cli", Role = "slave", Capabilities = [], AppBuildId = Automaton.Core.BuildInfo.Id });
         await SendAsync(hello, token);
         var challengeEnvelope = await ReceiveAsync(token);
         var challenge = challengeEnvelope.Type == ConnectionMessageTypes.AuthChallenge ? ConnectionMessageSerializer.DeserializeBody<AuthChallengeBody>(challengeEnvelope) : null;

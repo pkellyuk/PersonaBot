@@ -14,25 +14,26 @@ The usage guide, licences, third-party notices and SBOM stay. The package manife
 Windows ships as a .zip; Linux as a .tar.gz, so the execute bits survive without
 unzip. Output is laid out exactly as the site serves it:
   <out>/site/install.sh, install.ps1, index.html
-  <out>/site/cli/<version>/automaton-cli-<version>-<rid>.(zip|tar.gz)[.sha256]
-  <out>/site/cli/<rid>/latest.txt     "version file sha256 bytes", read by the installers
+  <out>/site/cli/<build>/automaton-cli-<build>-<rid>.(zip|tar.gz)[.sha256]
+  <out>/site/cli/<rid>/latest.txt     "build file sha256 bytes", read by the installers
   <out>/site/cli/latest.json          the same, for people and tools
 
--Upload copies the version folder to the server, unpacks and runs the Linux build
+Automaton has no version numbers. <build> is the commit and its date, e.g.
+a8df8d3-2026-11-05 (Get-AutomatonBuildId), the same string the binaries print
+for --version. Releasing means committing, then running this.
+
+-Upload copies the build folder to the server, unpacks and runs the Linux build
 there, and only then moves the latest pointers, so a broken build never becomes
-"latest". Published version folders are never overwritten.
+"latest". Published build folders are never overwritten, so each commit can be
+released once.
 
 .EXAMPLE
-pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1 -Version 0.7.1
-pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1 -Version 0.7.1 -Upload
+pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1
+pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1 -Upload
 pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1 -SiteOnly -Upload
 #>
 [CmdletBinding(DefaultParameterSetName = 'Release')]
 param(
-    [Parameter(Mandatory, ParameterSetName = 'Release')]
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')]
-    [string]$Version,
-
     [Parameter(ParameterSetName = 'Release')]
     [ValidateSet('win-x64', 'linux-x64')]
     [string[]]$Runtime = @('win-x64', 'linux-x64'),
@@ -54,6 +55,8 @@ param(
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.ZipFile, System.Formats.Tar
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $siteSource = Join-Path $PSScriptRoot 'site'
+# The commit this release is, e.g. a8df8d3-2026-11-05. -SiteOnly ships no build.
+$Build = if ($SiteOnly) { '' } else { Get-AutomatonBuildId $repository }
 
 # Files Publish-Cli.ps1 packs for operators that the public release leaves out.
 $internalFiles = @(
@@ -130,9 +133,9 @@ function Get-PublicPayload([string]$Archive, [string]$Destination, [string]$Rid)
     Write-Step "Get-PublicPayload: entry archive=$Archive rid=$Rid"
     [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Destination)
     $original = Get-CliPackageManifest $Destination
-    if ($original.runtime -ne $Rid -or $original.version -ne $Version)
+    if ($original.runtime -ne $Rid -or $original.version -ne $Build)
     {
-        throw "Package is $($original.version)/$($original.runtime), expected $Version/$Rid."
+        throw "Package is $($original.version)/$($original.runtime), expected $Build/$Rid."
     }
 
     $removed = [Collections.Generic.List[string]]::new()
@@ -188,9 +191,9 @@ function Test-WindowsPayload([string]$Payload)
         # A missing DOTNET_ROOT proves the bundled runtime is the one that runs.
         $environment = @{ AUTOMATON_CLI_HOME = $profileDirectory; DOTNET_ROOT = (Join-Path $profileDirectory 'no-dotnet'); DOTNET_MULTILEVEL_LOOKUP = '0' }
         $result = Invoke-CliNative (Join-Path $Payload 'automaton.exe') @('--version') $Payload -Environment $environment -TimeoutSeconds 30
-        if (-not $result.Output.Contains($Version))
+        if ($result.Output.Trim() -cne "Automaton CLI $Build")
         {
-            throw "automaton.exe --version printed '$($result.Output.Trim())', expected $Version."
+            throw "automaton.exe --version printed '$($result.Output.Trim())', expected $Build."
         }
 
         Write-Step "Test-WindowsPayload: automaton.exe --version -> $($result.Output.Trim())"
@@ -355,12 +358,12 @@ function Write-Checksum([string]$Archive)
 
 if (-not $OutputDirectory)
 {
-    $OutputDirectory = if ($SiteOnly) { Join-Path $repository 'artifacts/release/site-only' } else { Join-Path $repository "artifacts/release/$Version" }
+    $OutputDirectory = if ($SiteOnly) { Join-Path $repository 'artifacts/release/site-only' } else { Join-Path $repository "artifacts/release/$Build" }
 }
 
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $site = Join-Path $output 'site'
-Write-Step "entry: version=$Version runtimes=$([string]::Join(',', $Runtime)) upload=$Upload siteOnly=$SiteOnly output=$output"
+Write-Step "entry: build=$Build runtimes=$([string]::Join(',', $Runtime)) upload=$Upload siteOnly=$SiteOnly output=$output"
 
 if ($SiteOnly)
 {
@@ -387,11 +390,11 @@ if ($Upload)
 
 if (Test-Path -LiteralPath $output)
 {
-    throw "Output directory already exists: $output. Use a new version or remove it."
+    throw "Output directory already exists: $output. Remove it, or commit and release the new commit."
 }
 
-$versionSite = Join-Path $site "cli/$Version"
-[IO.Directory]::CreateDirectory($versionSite) | Out-Null
+$buildSite = Join-Path $site "cli/$Build"
+[IO.Directory]::CreateDirectory($buildSite) | Out-Null
 Copy-SiteFiles $site
 $builds = Join-Path $output 'build'
 $commitSeconds = [long](Invoke-CliNative git @('show', '-s', '--format=%ct', 'HEAD') $repository).Output.Trim()
@@ -401,7 +404,7 @@ $released = [ordered]@{}
 foreach ($rid in $Runtime)
 {
     Write-Step "building $rid (Publish-Cli.ps1, several minutes)"
-    $built = & (Join-Path $repository 'scripts/cli/Publish-Cli.ps1') -Runtime $rid -Version $Version -OutputDirectory (Join-Path $builds $rid)
+    $built = & (Join-Path $repository 'scripts/cli/Publish-Cli.ps1') -Runtime $rid -BuildId $Build -OutputDirectory (Join-Path $builds $rid)
     $zip = @($built | Where-Object { $_ -is [string] -and $_.EndsWith('.zip') })[-1]
     if (-not $zip -or -not (Test-Path -LiteralPath $zip -PathType Leaf))
     {
@@ -419,26 +422,26 @@ foreach ($rid in $Runtime)
     if ($rid -eq 'win-x64')
     {
         Test-WindowsPayload $payload
-        $fileName = "automaton-cli-$Version-$rid.zip"
-        New-ZipArchive $payload (Join-Path $versionSite $fileName) $stamp
+        $fileName = "automaton-cli-$Build-$rid.zip"
+        New-ZipArchive $payload (Join-Path $buildSite $fileName) $stamp
     }
     else
     {
-        $fileName = "automaton-cli-$Version-$rid.tar.gz"
-        New-TarGzArchive $payload (Join-Path $versionSite $fileName) $stamp
+        $fileName = "automaton-cli-$Build-$rid.tar.gz"
+        New-TarGzArchive $payload (Join-Path $buildSite $fileName) $stamp
     }
 
-    $archive = Join-Path $versionSite $fileName
+    $archive = Join-Path $buildSite $fileName
     $hash = Write-Checksum $archive
     $bytes = (Get-Item -LiteralPath $archive).Length
-    $released[$rid] = [ordered]@{ file = $fileName; url = "/cli/$Version/$fileName"; sha256 = $hash; bytes = $bytes; sourceRevision = $manifest.sourceRevision }
+    $released[$rid] = [ordered]@{ file = $fileName; url = "/cli/$Build/$fileName"; sha256 = $hash; bytes = $bytes; sourceRevision = $manifest.sourceRevision }
     $pointerDirectory = Join-Path $site "cli/$rid"
     [IO.Directory]::CreateDirectory($pointerDirectory) | Out-Null
-    [IO.File]::WriteAllText((Join-Path $pointerDirectory 'latest.txt'), "$Version $fileName $hash $bytes`n", [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $pointerDirectory 'latest.txt'), "$Build $fileName $hash $bytes`n", [Text.UTF8Encoding]::new($false))
     Write-Step ("{0}: {1} {2:N1} MB sha256 {3}" -f $rid, $fileName, ($bytes / 1MB), $hash)
 }
 
-$latest = [ordered]@{ product = 'Automaton CLI'; version = $Version; released = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); runtimes = $released }
+$latest = [ordered]@{ product = 'Automaton CLI'; build = $Build; commit = @($released.Values)[0].sourceRevision; released = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); runtimes = $released }
 $latest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $site 'cli/latest.json') -Encoding utf8
 Write-Step "release laid out under $site"
 
@@ -448,18 +451,18 @@ if (-not $Upload)
     return
 }
 
-$remoteVersion = "$SiteRoot/cli/$Version"
-$exists = Invoke-Remote "if [ -e $(Quote $remoteVersion) ]; then echo EXISTS; fi"
+$remoteBuild = "$SiteRoot/cli/$Build"
+$exists = Invoke-Remote "if [ -e $(Quote $remoteBuild) ]; then echo EXISTS; fi"
 if ($exists.Contains('EXISTS'))
 {
-    throw "Version $Version is already published at $remoteVersion; published versions are immutable."
+    throw "Build $Build is already published at $remoteBuild; published builds are immutable. Commit, then release the new commit."
 }
 
 # Upload into a hidden folder, then rename it into place.
-$remoteStage = "$SiteRoot/cli/.upload-$Version-" + [guid]::NewGuid().ToString('N')
+$remoteStage = "$SiteRoot/cli/.upload-$Build-" + [guid]::NewGuid().ToString('N')
 $null = Invoke-Remote "mkdir -p $(Quote $remoteStage)"
-Send-Files @(Get-ChildItem -LiteralPath $versionSite -File | ForEach-Object FullName) $remoteStage
-$null = Invoke-Remote "chmod 644 $(Quote $remoteStage)/* && chmod 755 $(Quote $remoteStage) && mv $(Quote $remoteStage) $(Quote $remoteVersion)"
+Send-Files @(Get-ChildItem -LiteralPath $buildSite -File | ForEach-Object FullName) $remoteStage
+$null = Invoke-Remote "chmod 644 $(Quote $remoteStage)/* && chmod 755 $(Quote $remoteStage) && mv $(Quote $remoteStage) $(Quote $remoteBuild)"
 
 if ($released.Contains('linux-x64'))
 {
@@ -467,11 +470,11 @@ if ($released.Contains('linux-x64'))
     # starts there before anyone is pointed at it.
     $linux = $released['linux-x64']
     $check = Invoke-Remote ("set -e; t=`$(mktemp -d); trap 'rm -rf `"`$t`"' EXIT; " +
-        "cd $(Quote $remoteVersion) && sha256sum -c $(Quote ($linux.file + '.sha256')) && " +
+        "cd $(Quote $remoteBuild) && sha256sum -c $(Quote ($linux.file + '.sha256')) && " +
         "tar -xzf $(Quote $linux.file) -C `"`$t`" && AUTOMATON_CLI_HOME=`"`$t/profile`" `"`$t/automaton`" --version") 120
-    if (-not $check.Contains($Version))
+    if (-not ($check -split "`n" | ForEach-Object { $_.Trim() }).Contains("Automaton CLI $Build"))
     {
-        throw "The Linux build did not report $Version on the server: $check"
+        throw "The Linux build did not report $Build on the server: $check"
     }
 
     Write-Step "server check passed: $($check.Trim() -replace '\s+', ' ')"
@@ -496,4 +499,4 @@ $moves.Add("mv -f $(Quote "$pointerStage/latest.json") $(Quote "$SiteRoot/cli/la
 $moves.Add("chmod 644 $(Quote "$SiteRoot/cli/latest.json") $(Quote $SiteRoot)/cli/*/latest.txt")
 $moves.Add("rmdir $(Quote $pointerStage)")
 $null = Invoke-Remote ([string]::Join(' && ', $moves))
-Write-Step "exit: published $Version for $(@($released.Keys) -join ', ')"
+Write-Step "exit: published $Build for $(@($released.Keys) -join ', ')"

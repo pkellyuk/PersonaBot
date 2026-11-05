@@ -2,12 +2,15 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('win-x64','linux-x64')][string]$Runtime,
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')][string]$Version = '0.7.0-cli.preview.1',
+    # Automaton has no version numbers: a package is named by its commit and commit date
+    # (Get-AutomatonBuildId). Override only to tell two packages of one commit apart.
+    [ValidatePattern('^[0-9A-Za-z.-]+$')][string]$BuildId,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$AllowVulnerablePreview
 )
 . (Join-Path $PSScriptRoot 'Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+if (-not $BuildId) { $BuildId = Get-AutomatonBuildId $repository }
 $project = Join-Path $repository 'src/Automaton.Cli'
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('automaton-cli-publish-' + [guid]::NewGuid().ToString('N'))
@@ -17,8 +20,8 @@ $environment = @{ DOTNET_CLI_TELEMETRY_OPTOUT='1'; DOTNET_NOLOGO='1'; MSBUILDDIS
 $environment['ArtifactsPath'] = $build
 $environment['RuntimeIdentifiers'] = 'win-x64;linux-x64'
 $environment['PathMap'] = "$repository=/_/src,$build=/_/build"
-$name = "automaton-cli-$Version-$Runtime"
-if (Test-Path -LiteralPath (Join-Path $output "$name.zip")) { throw 'Output archive already exists; use a new output directory/version.' }
+$name = "automaton-cli-$BuildId-$Runtime"
+if (Test-Path -LiteralPath (Join-Path $output "$name.zip")) { throw 'Output archive already exists; use a new output directory or build id.' }
 try {
     $null = & (Join-Path $PSScriptRoot 'Test-CliTerminalGuiSource.ps1')
     [IO.Directory]::CreateDirectory($stage) | Out-Null
@@ -40,9 +43,9 @@ try {
         foreach ($framework in $auditProject.frameworks) {
         foreach ($kind in @('topLevelPackages','transitivePackages')) { foreach ($package in $framework[$kind]) { if ($null -ne $package -and $package.ContainsKey('vulnerabilities') -and $package.vulnerabilities.Count -gt 0) { $package } } }
     } })
-    if ($vulnerable.Count -gt 0 -and (-not $AllowVulnerablePreview -or $Version -notlike '*-*')) { throw 'Dependency advisories block release. Audit saved; only an explicitly allowed prerelease preview can be built.' }
+    if ($vulnerable.Count -gt 0 -and -not $AllowVulnerablePreview) { throw 'Dependency advisories block release. Audit saved; only an explicitly allowed preview (-AllowVulnerablePreview) can be built.' }
     $publish = Invoke-CliNative dotnet @('publish','Automaton.Cli.csproj','-c','Release','-r',$Runtime,'--self-contained','true','--no-restore','--artifacts-path',$build,
-        '--output',$payload,'--disable-build-servers','-p:ContinuousIntegrationBuild=true','-p:PublishTrimmed=false','-p:PublishSingleFile=false','-p:PublishReadyToRun=false','-p:UseSharedCompilation=false',"-p:CliReleaseVersion=$Version") $project -Environment $environment -TimeoutSeconds 600
+        '--output',$payload,'--disable-build-servers','-p:ContinuousIntegrationBuild=true','-p:PublishTrimmed=false','-p:PublishSingleFile=false','-p:PublishReadyToRun=false','-p:UseSharedCompilation=false',"-p:AutomatonBuildId=$BuildId") $project -Environment $environment -TimeoutSeconds 600
     $publish.Output | Set-Content -LiteralPath (Join-Path $output "$name-publish.log") -Encoding utf8
     foreach ($forbidden in @('webrtc-apm.dll','voice-models','face-server')) { if (Test-Path -LiteralPath (Join-Path $payload $forbidden)) { throw "Desktop-only asset leaked into CLI publish: $forbidden" } }
     $apphost = if ($Runtime -eq 'win-x64') { 'Automaton.Cli.exe' } else { 'Automaton.Cli' }
@@ -51,11 +54,6 @@ try {
     Copy-Item -LiteralPath (Join-Path $payload $apphost) -Destination (Join-Path $payload $entryPoint)
     $runtimeConfig = Get-Content -LiteralPath (Join-Path $payload 'Automaton.Cli.runtimeconfig.json') -Raw | ConvertFrom-Json
     if ($runtimeConfig.runtimeOptions.PSObject.Properties.Name -contains 'frameworks') { throw 'Package unexpectedly requires installed shared frameworks.' }
-    Copy-Item -LiteralPath (Join-Path $repository 'docs/cli-usage.md') -Destination (Join-Path $payload 'CLI-USAGE.md')
-    foreach ($guide in @('cli-packaging.md','cli-production-plan.md','cli-release-acceptance.md','cli-redesign.md','cli-soak.md','cli-completion-audit.md')) {
-        $guideText = [IO.File]::ReadAllText((Join-Path $repository ('docs/' + $guide))).Replace('(cli-usage.md', '(CLI-USAGE.md')
-        [IO.File]::WriteAllText((Join-Path $payload $guide), $guideText)
-    }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Common.ps1') -Destination $payload
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-Cli.ps1') -Destination $payload
     $assetFile = Join-Path $build 'obj/Automaton.Cli/project.assets.json'
@@ -134,12 +132,12 @@ try {
     $commitSeconds = [long](Invoke-CliNative git @('show','-s','--format=%ct','HEAD') $repository).Output.Trim()
     $creationTime = [DateTimeOffset]::FromUnixTimeSeconds($commitSeconds)
     $stamp = [DateTimeOffset]::FromUnixTimeSeconds([Math]::Max(315532800,$commitSeconds))
-    & (Join-Path $PSScriptRoot 'New-CliSbom.ps1') -Payload $payload -Version $Version -Runtime $Runtime -SourceRevision $revision -SourceDirty:$dirty -CreationTime $creationTime
-    $null = & (Join-Path $PSScriptRoot 'Test-CliSbom.ps1') -Payload $payload -Version $Version -Runtime $Runtime
+    & (Join-Path $PSScriptRoot 'New-CliSbom.ps1') -Payload $payload -Version $BuildId -Runtime $Runtime -SourceRevision $revision -SourceDirty:$dirty -CreationTime $creationTime
+    $null = & (Join-Path $PSScriptRoot 'Test-CliSbom.ps1') -Payload $payload -Version $BuildId -Runtime $Runtime
     $files = @(Get-ChildItem -LiteralPath $payload -Recurse -File | Sort-Object FullName | ForEach-Object {
         [ordered]@{ path=[IO.Path]::GetRelativePath($payload,$_.FullName).Replace('\','/'); bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
     })
-    [ordered]@{ schemaVersion=1; product='Automaton.Cli'; version=$Version; runtime=$Runtime; selfContained=$true; entryPoint=$entryPoint;
+    [ordered]@{ schemaVersion=1; product='Automaton.Cli'; version=$BuildId; runtime=$Runtime; selfContained=$true; entryPoint=$entryPoint;
         sdk=$sdk; sdkPolicy=$pin.sdk; sourceRevision=$revision; sourceDirty=$dirty; advisoryPackages=@($vulnerable | ForEach-Object id);
         buildChecksClean=($vulnerable.Count -eq 0 -and -not $dirty); productionCertified=$false; assets=$files } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $payload 'cli-package.json') -Encoding utf8
     $null = Get-CliPackageManifest $payload

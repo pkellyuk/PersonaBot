@@ -10,7 +10,6 @@
     <AssemblyName>Automaton.Cli</AssemblyName>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
-    <Version Condition="'$(CliReleaseVersion)' != ''">$(CliReleaseVersion)</Version>
   </PropertyGroup>
 
   <ItemGroup>

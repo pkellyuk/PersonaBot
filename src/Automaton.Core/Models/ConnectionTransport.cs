@@ -528,8 +528,10 @@ public sealed class RegisterHelloBody
     [JsonPropertyName("role")]
     public string Role { get; set; } = string.Empty;
 
+    /// <summary>The sender's build id (short commit and commit date, see BuildInfo). The wire name
+    /// stays "appVersion" so devices on older builds still parse the hello.</summary>
     [JsonPropertyName("appVersion")]
-    public string AppVersion { get; set; } = string.Empty;
+    public string AppBuildId { get; set; } = string.Empty;
 
     [JsonPropertyName("capabilities")]
     public string[] Capabilities { get; set; } = [];

@@ -19,7 +19,7 @@ class Program
         if (command.Command == "help") { Console.WriteLine(CliCommandLine.Help); return 0; }
         if (command.Command == "version")
         {
-            Console.WriteLine($"Automaton CLI {typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? typeof(Program).Assembly.GetName().Version?.ToString()}");
+            Console.WriteLine($"Automaton CLI {Automaton.Core.BuildInfo.Id}");
             return 0;
         }
         if (command.Command == "completion") { Console.WriteLine(CliCommandLine.Completion(command.Prompt!)); return 0; }

@@ -27,6 +27,16 @@ function Invoke-CliNative {
     finally { $process.Dispose() }
 }
 
+# Automaton has no version numbers. A build is its short commit plus that commit's
+# date ("a8df8d3-2026-11-05"), the same string Directory.Build.targets stamps into
+# every assembly, so a package name and the binary's --version agree.
+function Get-AutomatonBuildId {
+    param([Parameter(Mandatory)][string]$Repository)
+    $head = (Invoke-CliNative git @('show','-s','--format=%H %cs','HEAD') $Repository).Output.Trim()
+    if ($head -notmatch '^([0-9a-f]{40}) ([0-9]{4}-[0-9]{2}-[0-9]{2})$') { throw "git did not report HEAD as '<sha> <date>': $head" }
+    return $Matches[1].Substring(0, 7) + '-' + $Matches[2]
+}
+
 function Remove-CliOwnedDirectory {
     param([string]$Path, [string]$Parent)
     $absolute = [IO.Path]::GetFullPath($Path)

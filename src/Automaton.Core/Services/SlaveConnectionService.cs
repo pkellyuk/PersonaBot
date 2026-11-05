@@ -367,7 +367,7 @@ public sealed class SlaveConnectionService : IDisposable, IScreenViewCoordinator
             DeviceName = identity.DeviceName,
             Platform = identity.Platform.ToString().ToLowerInvariant(),
             Role = "slave",
-            AppVersion = Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "1.0.0",
+            AppBuildId = BuildInfo.Id,
             Capabilities = capabilities
         };
 

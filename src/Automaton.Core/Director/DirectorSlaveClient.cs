@@ -525,7 +525,7 @@ public sealed class DirectorSlaveClient : IDirectorTransport, IDisposable
             DeviceName = _settings.DeviceName,
             Platform = _settings.Platform,
             Role = "slave",
-            AppVersion = typeof(DirectorSlaveClient).Assembly.GetName().Version?.ToString() ?? "1.0.0",
+            AppBuildId = Automaton.Core.BuildInfo.Id,
             Capabilities = Capabilities
         };
 

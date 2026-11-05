@@ -4,14 +4,16 @@
 #
 # Runs in the Windows PowerShell 5.1 every Windows 10/11 machine has; PowerShell 7
 # is not needed. Installs the self-contained CLI (no .NET needed) for this user:
-#   %LOCALAPPDATA%\Programs\Automaton CLI\versions\<version>   one folder per version
-# and puts the active version's folder on the user PATH, so "automaton" works in
-# any new terminal. Running it again updates to the latest release. Versions sit
-# side by side, so a CLI that is already running keeps working.
+#   %LOCALAPPDATA%\Programs\Automaton CLI\builds\<build>   one folder per build
+# and puts the active build's folder on the user PATH, so "automaton" works in
+# any new terminal. A build is named by its commit and commit date, e.g.
+# a8df8d3-2026-11-05; Automaton has no version numbers. Running this again
+# updates to the latest release. Builds sit side by side, so a CLI that is
+# already running keeps working.
 #
 # Optional environment:
-#   AUTOMATON_VERSION        install this version instead of the latest
-#   AUTOMATON_INSTALL_DIR    where versions live
+#   AUTOMATON_BUILD          install this build (e.g. a8df8d3-2026-11-05) instead of the latest
+#   AUTOMATON_INSTALL_DIR    where builds live
 #   AUTOMATON_DOWNLOAD_BASE  release site (default https://automaton.design)
 #   AUTOMATON_NO_PATH=1      leave PATH alone
 #
@@ -48,13 +50,14 @@
     $base = if ($env:AUTOMATON_DOWNLOAD_BASE) { $env:AUTOMATON_DOWNLOAD_BASE.TrimEnd('/') } else { 'https://automaton.design' }
     $root = if ($env:AUTOMATON_INSTALL_DIR) { $env:AUTOMATON_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Automaton CLI' }
     $root = [IO.Path]::GetFullPath($root)
-    $version = $env:AUTOMATON_VERSION
+    $build = $env:AUTOMATON_BUILD
     $rid = 'win-x64'
 
-    # "automaton --version" prints "Automaton CLI <version>+<commit>".
-    function Test-Version([string]$Output, [string]$Expected)
+    # "automaton --version" prints exactly one line: "Automaton CLI <build>".
+    function Test-Build([string]$Output, [string]$Expected)
     {
-        return $Output -match ('(^|\s)Automaton CLI ' + [regex]::Escape($Expected) + '(\+|\s|$)')
+        $first = @($Output -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
+        return $first.Count -gt 0 -and $first[0].Trim() -ceq "Automaton CLI $Expected"
     }
 
     if (-not [Environment]::Is64BitOperatingSystem)
@@ -62,10 +65,10 @@
         throw 'automaton: the CLI needs 64-bit Windows.'
     }
 
-    if ([string]::IsNullOrWhiteSpace($version))
+    if ([string]::IsNullOrWhiteSpace($build))
     {
         Say 'finding the latest release'
-        # One line: version file sha256 bytes
+        # One line: build file sha256 bytes
         $pointer = (Get-Text "$base/cli/$rid/latest.txt").Trim()
         $fields = $pointer -split '\s+'
         if ($fields.Count -lt 3)
@@ -73,19 +76,19 @@
             throw "automaton: the release pointer was not understood: $pointer"
         }
 
-        $version = $fields[0]
+        $build = $fields[0]
         $file = $fields[1]
         $expected = $fields[2]
     }
     else
     {
-        $file = "automaton-cli-$version-$rid.zip"
-        $expected = ((Get-Text "$base/cli/$version/$file.sha256").Trim() -split '\s+')[0]
+        $file = "automaton-cli-$build-$rid.zip"
+        $expected = ((Get-Text "$base/cli/$build/$file.sha256").Trim() -split '\s+')[0]
     }
 
-    if ($version -notmatch '^[0-9A-Za-z.-]+$')
+    if ($build -notmatch '^[0-9A-Za-z-][0-9A-Za-z.-]*$')
     {
-        throw "automaton: unexpected version text: $version"
+        throw "automaton: unexpected build text: $build"
     }
 
     if ($file -notmatch '^[0-9A-Za-z.-]+\.zip$')
@@ -93,30 +96,30 @@
         throw "automaton: unexpected archive name: $file"
     }
 
-    Say "version $version ($rid)"
-    $versions = Join-Path $root 'versions'
-    $target = Join-Path $versions $version
+    Say "build $build ($rid)"
+    $builds = Join-Path $root 'builds'
+    $target = Join-Path $builds $build
     $exe = Join-Path $target 'automaton.exe'
     $installed = $false
     if (Test-Path -LiteralPath $exe)
     {
-        $installed = Test-Version (& $exe --version 2>$null | Out-String) $version
+        $installed = Test-Build (& $exe --version 2>$null | Out-String) $build
     }
 
     if ($installed)
     {
-        Say "version $version is already installed; making it active"
+        Say "build $build is already installed; making it active"
     }
     else
     {
         $work = Join-Path ([IO.Path]::GetTempPath()) ('automaton-install-' + [guid]::NewGuid().ToString('N'))
-        $stage = Join-Path $versions ('.stage-' + [guid]::NewGuid().ToString('N'))
+        $stage = Join-Path $builds ('.stage-' + [guid]::NewGuid().ToString('N'))
         [void][IO.Directory]::CreateDirectory($work)
         try
         {
             $archive = Join-Path $work $file
             Say "downloading $file"
-            Invoke-WebRequest -Uri "$base/cli/$version/$file" -OutFile $archive -UseBasicParsing
+            Invoke-WebRequest -Uri "$base/cli/$build/$file" -OutFile $archive -UseBasicParsing
             $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
             if ($actual -ne $expected.ToUpperInvariant())
             {
@@ -130,9 +133,9 @@
 
             # The CLI must start before it replaces anything. --version reads no profile.
             $check = (& (Join-Path $stage 'automaton.exe') --version 2>&1 | Out-String)
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Version $check $version))
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Build $check $build))
             {
-                throw "automaton: the downloaded CLI did not start as version $version; nothing was installed. It printed: $check"
+                throw "automaton: the downloaded CLI did not start as build $build; nothing was installed. It printed: $check"
             }
 
             if (Test-Path -LiteralPath $target)
@@ -154,31 +157,65 @@
         }
     }
 
-    # The active version's own folder goes on PATH, swapped on each update. A
+    # The active build's own folder goes on PATH, swapped on each update. A
     # "current" junction would be simpler, but the .NET host loads its DLLs through
     # the path it was started from: moving a junction under a running CLI would
-    # feed it the new version's DLLs part way through. With a real path each CLI
-    # keeps its own folder, terminals already open keep the version they started
+    # feed it the new build's DLLs part way through. With a real path each CLI
+    # keeps its own folder, terminals already open keep the build they started
     # with, and new terminals get the new one.
-    [IO.File]::WriteAllText((Join-Path $root 'active.txt'), "$version`r`n")
-    Say "active version is now $version"
+    [IO.File]::WriteAllText((Join-Path $root 'active.txt'), "$build`r`n")
+    Say "active build is now $build"
 
-    # Keep the active version and the one before it, so a terminal opened before
-    # this update still works. A version still running is locked; it is left for
+    # Installs from before builds were named by commit kept them in versions\.
+    # Carry them over so the newest still counts as the one to roll back to. One
+    # that a running CLI holds open cannot move; it is left for the next run.
+    $legacy = Join-Path $root 'versions'
+    if (Test-Path -LiteralPath $legacy)
+    {
+        foreach ($old in @(Get-ChildItem -LiteralPath $legacy -Directory -Force))
+        {
+            $destination = Join-Path $builds $old.Name
+            try
+            {
+                if ($old.Name.StartsWith('.stage-') -or (Test-Path -LiteralPath $destination))
+                {
+                    Remove-Item -LiteralPath $old.FullName -Recurse -Force
+                    Say "dropped $($old.FullName)"
+                }
+                else
+                {
+                    Move-Item -LiteralPath $old.FullName -Destination $destination
+                    Say "carried the earlier install $($old.Name) over to $destination"
+                }
+            }
+            catch
+            {
+                Say "left $($old.FullName) for now (still in use)"
+            }
+        }
+
+        if (@(Get-ChildItem -LiteralPath $legacy -Force).Count -eq 0)
+        {
+            Remove-Item -LiteralPath $legacy -Force
+        }
+    }
+
+    # Keep the active build and the one before it, so a terminal opened before
+    # this update still works. A build still running is locked; it is left for
     # the next run.
-    $older = @(Get-ChildItem -LiteralPath $versions -Directory |
-        Where-Object { $_.Name -ne $version -and -not $_.Name.StartsWith('.stage-') } |
+    $older = @(Get-ChildItem -LiteralPath $builds -Directory |
+        Where-Object { $_.Name -ne $build -and -not $_.Name.StartsWith('.stage-') } |
         Sort-Object LastWriteTime -Descending | Select-Object -Skip 1)
     foreach ($old in $older)
     {
         try
         {
             Remove-Item -LiteralPath $old.FullName -Recurse -Force
-            Say "removed old version $($old.Name)"
+            Say "removed old build $($old.Name)"
         }
         catch
         {
-            Say "kept old version $($old.Name) for now (still in use)"
+            Say "kept old build $($old.Name) for now (still in use)"
         }
     }
 
@@ -188,12 +225,14 @@
         return
     }
 
-    # Any earlier version of ours comes off PATH; this one goes on.
-    $ours = $versions.TrimEnd('\') + '\'
+    # Any earlier build of ours comes off PATH, including one from the old
+    # versions\ folder; this one goes on.
+    $ours = @(($builds.TrimEnd('\') + '\'), ($legacy.TrimEnd('\') + '\'))
     $swap = {
         param([string]$PathText)
         $kept = @($PathText -split ';' | Where-Object {
-            $_ -ne '' -and -not ($_.TrimEnd('\') + '\').StartsWith($ours, [StringComparison]::OrdinalIgnoreCase)
+            $entry = $_.TrimEnd('\') + '\'
+            $_ -ne '' -and -not ($ours | Where-Object { $entry.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
         })
         return (($kept + $target) -join ';')
     }

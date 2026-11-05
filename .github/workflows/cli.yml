@@ -75,11 +75,14 @@ jobs:
           TARGET_RID: ${{ matrix.rid }}
         run: |
           $allow = $env:ALLOW_PREVIEW -eq 'true'
-          $version = '0.7.0-ci.' + $env:GITHUB_RUN_NUMBER
-          ./scripts/cli/Publish-Cli.ps1 -Runtime $env:TARGET_RID -Version $version -OutputDirectory artifacts/cli -AllowVulnerablePreview:$allow
+          # No version numbers: the package is named by its commit and commit date.
+          . ./scripts/cli/Common.ps1
+          $version = Get-AutomatonBuildId (Get-Location).Path
+          "AUTOMATON_BUILD_ID=$version" | Add-Content -LiteralPath $env:GITHUB_ENV
+          ./scripts/cli/Publish-Cli.ps1 -Runtime $env:TARGET_RID -BuildId $version -OutputDirectory artifacts/cli -AllowVulnerablePreview:$allow
           $repeat = Join-Path $env:RUNNER_TEMP 'cli-repeat-package'
           try {
-            ./scripts/cli/Publish-Cli.ps1 -Runtime $env:TARGET_RID -Version $version -OutputDirectory $repeat -AllowVulnerablePreview:$allow
+            ./scripts/cli/Publish-Cli.ps1 -Runtime $env:TARGET_RID -BuildId $version -OutputDirectory $repeat -AllowVulnerablePreview:$allow
             $packageName = "automaton-cli-$version-$($env:TARGET_RID).zip"
             $firstHash = (Get-FileHash -LiteralPath (Join-Path 'artifacts/cli' $packageName) -Algorithm SHA256).Hash
             $repeatHash = (Get-FileHash -LiteralPath (Join-Path $repeat $packageName) -Algorithm SHA256).Hash
@@ -91,12 +94,12 @@ jobs:
               Get-ChildItem -LiteralPath $repeat -File | Where-Object Extension -ne '.zip' | Copy-Item -Destination $evidence.FullName
             }
           }
-          ./scripts/cli/Publish-Cli.ps1 -Runtime $env:TARGET_RID -Version ($version + '.upgrade') -OutputDirectory artifacts/cli -AllowVulnerablePreview:$allow
+          ./scripts/cli/Publish-Cli.ps1 -Runtime $env:TARGET_RID -BuildId ($version + '.upgrade') -OutputDirectory artifacts/cli -AllowVulnerablePreview:$allow
           ./scripts/cli/Test-CliPackage.ps1 -Archive ("artifacts/cli/automaton-cli-$version-$($env:TARGET_RID).zip") -UpgradeArchive ("artifacts/cli/automaton-cli-$version.upgrade-$($env:TARGET_RID).zip") -RunProcessTests
       - name: Native Linux package processes (isolated profiles and loopback provider)
         if: matrix.rid == 'linux-x64'
         run: |
-          $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-linux-x64.zip"
+          $archive = "artifacts/cli/automaton-cli-$env:AUTOMATON_BUILD_ID-linux-x64.zip"
           $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
           python3 scripts/cli/linux/acceptance.py --archive $archive --sha256 $checksum --results artifacts/cli-linux-native --fixtures src/Automaton.Core.Tests/Attachments/Fixtures
           if ($LASTEXITCODE) { throw 'Native Linux package acceptance failed.' }
@@ -114,7 +117,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Terminal decoder regression checks failed.' }
           openssl version
           if ($LASTEXITCODE) { throw 'The native peer fixture requires OpenSSL on PATH.' }
-          $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-linux-x64.zip"
+          $archive = "artifacts/cli/automaton-cli-$env:AUTOMATON_BUILD_ID-linux-x64.zip"
           $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
           python3 scripts/cli/linux/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-linux-terminal --bulk-input --settings-edit --peer-browser --peer-reconnect --questions --widgets --workspace-actions --model-selection --goal-actions --calendar-actions --search-actions --goal-review --calendar-controls --theme-palette src/Automaton.UI/Styles/ColorPalette.axaml
           if ($LASTEXITCODE) { throw 'Native Linux PTY interaction failed.' }
@@ -131,7 +134,7 @@ jobs:
       - name: Native Linux detached process ownership
         if: matrix.rid == 'linux-x64'
         run: |
-          $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-linux-x64.zip"
+          $archive = "artifacts/cli/automaton-cli-$env:AUTOMATON_BUILD_ID-linux-x64.zip"
           $checksum = (Get-FileHash -LiteralPath $archive).Hash
           foreach ($mode in @('completed','cancel','hard-kill')) {
             python3 -B scripts/cli/linux/process-ownership.py --archive $archive --sha256 $checksum --results "artifacts/cli-linux-owned-$mode" --mode $mode
@@ -145,7 +148,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Pinned terminal test dependencies could not be downloaded.' }
           python -B scripts/cli/linux/test-vt-screen.py --wheels $wheels
           if ($LASTEXITCODE) { throw 'Terminal decoder regression checks failed.' }
-          $archive = "artifacts/cli/automaton-cli-0.7.0-ci.$env:GITHUB_RUN_NUMBER-win-x64.zip"
+          $archive = "artifacts/cli/automaton-cli-$env:AUTOMATON_BUILD_ID-win-x64.zip"
           $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
           python -B scripts/cli/windows/terminal-smoke.py --archive $archive --sha256 $checksum --wheels $wheels --results artifacts/cli-windows-terminal --pointer-actions --pages --widgets --workspace-actions --model-selection --goal-actions --calendar-actions --search-actions --goal-review --calendar-controls --theme-palette src/Automaton.UI/Styles/ColorPalette.axaml
           if ($LASTEXITCODE) { throw 'Native Windows ConPTY interaction failed.' }

@@ -6,11 +6,22 @@ namespace Automaton.Core.Services.Search;
 /// <summary>Tuning for the vector worker; defaults are the deployment's, tests shorten them.</summary>
 public sealed record VectorWorkerOptions
 {
-    /// <summary>How many chunks are sent to the embedding server at once.</summary>
+    /// <summary>How many conversations are taken from the queue between health checks.</summary>
     public int BatchSize { get; init; } = 32;
+
+    /// <summary>
+    /// How many chunks are sent to the embedding server in one request. Small on purpose: each
+    /// request has its own 60-second timeout, and on a CPU-only server (about 45 tokens a second)
+    /// that covers two chunks of 2,000 characters of code with room to spare and four with none.
+    /// Nothing is lost by it, because <c>--parallel 1</c> embeds inputs one at a time anyway.
+    /// </summary>
+    public int ChunksPerRequest { get; init; } = 2;
 
     /// <summary>How long to wait after the server refuses or fails before trying again.</summary>
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>The longest a conversation that keeps failing waits between attempts.</summary>
+    public TimeSpan MaxRetryDelay { get; init; } = TimeSpan.FromHours(1);
 }
 
 /// <summary>
@@ -49,6 +60,9 @@ public sealed class VectorWorker : IDisposable
     private readonly HashSet<string> _pending = new(StringComparer.Ordinal);
     private readonly object _sync = new();
     private readonly CancellationTokenSource _lifetime = new();
+
+    // Touched only by the worker loop, so it needs no lock.
+    private readonly Dictionary<WorkItem, int> _failures = new();
 
     private Task? _worker;
     private bool _disposed;
@@ -251,6 +265,7 @@ public sealed class VectorWorker : IDisposable
                     try
                     {
                         await EmbedOneAsync(item, token).ConfigureAwait(false);
+                        _failures.Remove(item);
                         Done(item);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -267,8 +282,9 @@ public sealed class VectorWorker : IDisposable
                     }
                     catch (Exception ex)
                     {
-                        AutomatonDebug.LogWarning($"VectorWorker.RunAsync: {item.Source}:{item.Id} failed: {ex.Message}");
-                        Done(item);
+                        var retryIn = NextRetryDelay(item);
+                        AutomatonDebug.LogWarning($"VectorWorker.RunAsync: {item.Source}:{item.Id} failed, retrying in {retryIn}: {ex.Message}");
+                        RequeueAfter(item, retryIn, token);
                         await Task.Delay(_options.RetryDelay, token).ConfigureAwait(false);
                     }
                 }
@@ -318,7 +334,7 @@ public sealed class VectorWorker : IDisposable
         }
 
         var texts = chunks.Select(c => EmbeddingContract.DocumentText(c.Role, c.Text)).ToList();
-        var vectors = await _embeddings.EmbedAsync(texts, token).ConfigureAwait(false);
+        var vectors = await EmbedInRequestsAsync(texts, token).ConfigureAwait(false);
 
         // The source can have moved while we were embedding. Committing vectors built from the
         // previous content would leave the index quietly describing a conversation that no
@@ -339,6 +355,22 @@ public sealed class VectorWorker : IDisposable
 
         _index.ReplaceChunks(Generation, fingerprint, item.Source, item.Id, chunks, vectors, loaded.Fingerprint);
         Embedded?.Invoke(item.Source, item.Id);
+    }
+
+    /// <summary>
+    /// Embeds a conversation a few chunks at a time. Sending it whole gave the request timeout a
+    /// size limit: on a CPU server every conversation past about 2,700 tokens timed out, was
+    /// retried at the same size, and burned the CPU indefinitely without storing a vector.
+    /// </summary>
+    private async Task<IReadOnlyList<float[]>> EmbedInRequestsAsync(IReadOnlyList<string> texts, CancellationToken token)
+    {
+        var vectors = new List<float[]>(texts.Count);
+        foreach (var request in texts.Chunk(_options.ChunksPerRequest))
+        {
+            vectors.AddRange(await _embeddings.EmbedAsync(request, token).ConfigureAwait(false));
+        }
+
+        return vectors;
     }
 
     /// <summary>
@@ -404,6 +436,28 @@ public sealed class VectorWorker : IDisposable
         {
             _queue.Writer.TryWrite(item);
         }
+    }
+
+    /// <summary>Records a failure and doubles the wait for each one in a row, up to the cap.</summary>
+    private TimeSpan NextRetryDelay(WorkItem item)
+    {
+        var failures = _failures.GetValueOrDefault(item) + 1;
+        _failures[item] = failures;
+
+        var ticks = _options.RetryDelay.Ticks * (1L << Math.Min(failures - 1, 16));
+        return TimeSpan.FromTicks(Math.Min(ticks, _options.MaxRetryDelay.Ticks));
+    }
+
+    private void RequeueAfter(WorkItem item, TimeSpan delay, CancellationToken token)
+    {
+        // The pending entry stays set for the whole wait. Clearing it would let the reconcile
+        // timer queue the item straight back, and would let a drained queue activate a generation
+        // that is still missing this conversation.
+        _ = Task.Delay(delay, token).ContinueWith(
+            _ => _queue.Writer.TryWrite(item),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnRanToCompletion,
+            TaskScheduler.Default);
     }
 
     private void Done(WorkItem item)

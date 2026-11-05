@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -460,6 +461,63 @@ public sealed class VectorSearchTests : IDisposable
         Assert.Null(new VectorIndex(_search).ActiveGeneration());
     }
 
+    /// <summary>
+    /// A conversation sent whole made the request timeout a size limit: past it, every attempt
+    /// timed out and nothing was ever stored. Vectors must also come back in chunk order, or a
+    /// conversation's chunks are stored against each other's embeddings.
+    /// </summary>
+    [Fact]
+    public async Task ALongConversation_IsEmbeddedInSmallRequests_WithVectorsInChunkOrder()
+    {
+        var embeddings = new FakeEmbeddings();
+        SaveConversation("state-1", "session-1", 1,
+            "user", "the first message is about tuning the search index for long transcripts",
+            "assistant", "the second message is about bananas growing on trees in warm places",
+            "user", "the third message is about the desktop client scrolling a paged chat",
+            "assistant", "the fourth message is about a retry delay that doubles on each failure",
+            "user", "the fifth message is about the embedding server running without a GPU");
+
+        await BackfillAsync(embeddings);
+
+        var rows = _search.Query($"SELECT Role, Text, Embedding FROM {VectorIndex.ChunkTable(1)}");
+        Assert.True(rows.Count >= 3, $"expected a conversation long enough to split, got {rows.Count} chunk(s)");
+        Assert.Equal(rows.Count, embeddings.Calls);
+        Assert.Equal(new VectorWorkerOptions().ChunksPerRequest, embeddings.LargestRequest);
+
+        foreach (var row in rows)
+        {
+            var text = EmbeddingContract.DocumentText((string)row["Role"]!, (string)row["Text"]!);
+            Assert.Equal(VectorIndex.ToBlob(embeddings.Vector(text)), (byte[])row["Embedding"]!);
+        }
+    }
+
+    /// <summary>
+    /// The first conversation fails on its own before anything is stored, so nothing but the
+    /// pending entry can hold the generation back once the second has been embedded.
+    /// </summary>
+    [Fact]
+    public async Task AFailingConversation_StaysPendingAndKeepsTheGenerationUnpublishedUntilItSucceeds()
+    {
+        var embeddings = new FakeEmbeddings { FailTextsContaining = "unlucky" };
+        SaveConversation("state-1", "session-1", 1, "user", "an unlucky message long enough to be embedded by the worker");
+
+        using var indexer = NewIndexer();
+        Assert.True(indexer.TryStart(embeddings));
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => embeddings.Failures > 0, "the conversation was never attempted");
+
+        SaveConversation("state-2", "session-2", 1, "user", "a healthy message long enough to be embedded by the worker");
+        await indexer.ReconcileAsync(CancellationToken.None);
+        await WaitForAsync(() => CountChunks(1) > 0, "the healthy conversation waited behind the failing one");
+
+        Assert.True(indexer.Vectors!.Pending > 0, "a failing conversation must stay pending between attempts");
+        Assert.Null(new VectorIndex(_search).ActiveGeneration());
+
+        embeddings.FailTextsContaining = null;
+        await WaitForAsync(() => new VectorIndex(_search).ActiveGeneration() != null, "the retry never published the generation");
+        Assert.Equal(2, _search.Query("SELECT Id FROM VectorProgress").Count);
+    }
+
 
     // ── The hybrid query path ─────────────────────────────────────────────
 
@@ -717,13 +775,27 @@ public sealed class VectorSearchTests : IDisposable
 
         public bool ReturnTooFewDimensions { get; set; }
 
+        public string? FailTextsContaining { get; set; }
+
         public int Calls { get; private set; }
+
+        public int Failures { get; private set; }
+
+        public int LargestRequest { get; private set; }
 
         public Task<bool> IsAvailableAsync(CancellationToken cancellationToken) => Task.FromResult(Up);
 
         public Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
         {
+            var fail = FailTextsContaining;
+            if (fail != null && texts.Any(t => t.Contains(fail, StringComparison.Ordinal)))
+            {
+                Failures++;
+                throw new HttpRequestException("the embedding server timed out");
+            }
+
             Calls += texts.Count;
+            LargestRequest = Math.Max(LargestRequest, texts.Count);
 
             if (ReturnTooFewDimensions)
             {

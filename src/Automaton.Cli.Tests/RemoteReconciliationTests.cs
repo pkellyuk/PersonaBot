@@ -511,7 +511,7 @@ public sealed class RemoteReconciliationTests : IDisposable
     }
 
     [Fact]
-    public async Task Owner_configuration_refuses_a_held_turn_and_then_saves_without_replacing_history()
+    public async Task Owner_configuration_is_held_during_a_held_turn_and_then_saves_without_replacing_history()
     {
         using var wire = new Wire();
         var id = "owner-config-" + Guid.NewGuid().ToString("N");
@@ -523,13 +523,25 @@ public sealed class RemoteReconciliationTests : IDisposable
             .GetMethod("ExecuteConversationConfigureAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(wire.Sessions, [input])!;
         using (await ConversationExecutionGate.EnterAsync(id, default))
         {
-            var busy = await Configure();
-            Assert.False(busy.Success); Assert.Contains("busy", busy.Output);
+            // Held, not refused: accepted and shown at once, but nothing written while the gate is owned.
+            var held = await Configure();
+            Assert.True(held.Success, held.Output);
+            Assert.Equal("updated", JsonSerializer.Deserialize<RemoteConversationTranscript>(held.Output)!.SelectedProviderKey);
             Assert.Equal("old", (await persistence.LoadStateAsync())!.SelectedProviderKey);
         }
-        Assert.True((await Configure()).Success);
+        // Once the owner lets go, the held change is written by the host's own writer.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
         var state = (await persistence.LoadStateAsync())!;
+        while (state.SelectedProviderKey != "updated" && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+            state = (await persistence.LoadStateAsync())!;
+        }
         Assert.Equal("updated", state.SelectedProviderKey); Assert.Equal("updated-model", state.SelectedModelId);
+        Assert.Null(ConversationSettingsDuringTurn.Peek(id));
+        Assert.True((await Configure()).Success);
+        state = (await persistence.LoadStateAsync())!;
+        Assert.Equal("updated", state.SelectedProviderKey);
         Assert.Equal("Preserve my work", Assert.Single(state.Messages).Content);
     }
 

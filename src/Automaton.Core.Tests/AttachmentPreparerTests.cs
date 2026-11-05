@@ -60,11 +60,56 @@ public sealed class AttachmentPreparerTests
     [Theory]
     [InlineData("too-many-frames.gif")]
     [InlineData("too-many-pages.tiff")]
-    public void Excessive_frame_counts_are_refused_before_pixel_decode(string file)
+    public void Long_animations_and_many_page_tiffs_send_their_first_frame(string file)
     {
+        // Only the first frame is ever decoded, so the frames after it cost nothing and are no
+        // reason to refuse the attachment.
         var bytes = Fixture(file);
+        AttachmentImageCodec.ValidateHeaders(bytes);
+        var prepared = AttachmentPreparer.Prepare(file, bytes);
+        Assert.Null(prepared.Error);
+        Assert.Equal("image/jpeg", prepared.MediaType);
+        using var image = SKBitmap.Decode(Convert.FromBase64String(prepared.Base64Data!));
+        Assert.NotNull(image);
+    }
+
+    [Fact]
+    public void A_photo_over_the_pixel_budget_is_decoded_smaller_and_keeps_its_content()
+    {
+        // 9600x7200 is 69 megapixels: over the budget, as a 108 or 200 megapixel phone photo is.
+        using var original = new SKBitmap(9600, 7200, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using (var canvas = new SKCanvas(original))
+        {
+            canvas.Clear(SKColors.Blue);
+            using var red = new SKPaint { Color = SKColors.Red };
+            canvas.DrawRect(0, 0, 4800, 3600, red);
+        }
+
+        using var encoded = original.Encode(SKEncodedImageFormat.Jpeg, 80);
+        var bytes = encoded.ToArray();
+        AttachmentImageCodec.ValidateHeaders(bytes);
+
+        var prepared = AttachmentPreparer.Prepare("huge-photo.jpg", bytes);
+
+        Assert.Null(prepared.Error);
+        using var image = SKBitmap.Decode(Convert.FromBase64String(prepared.Base64Data!));
+        Assert.Equal(AttachmentPreparer.MaxImageEdge, Math.Max(image.Width, image.Height));
+        Assert.Equal(4d / 3, (double)image.Width / image.Height, 2);
+        Assert.InRange(image.GetPixel(10, 10).Red, (byte)200, (byte)255);
+        Assert.InRange(image.GetPixel(image.Width - 10, image.Height - 10).Blue, (byte)200, (byte)255);
+    }
+
+    [Fact]
+    public void An_image_over_the_pixel_budget_that_cannot_be_decoded_smaller_is_refused()
+    {
+        // PNG has no reduced-size decode, so a 69 megapixel one would need all of its pixels.
+        using var original = new SKBitmap(9600, 7200, SKColorType.Rgba8888, SKAlphaType.Premul);
+        original.Erase(SKColors.Green);
+        using var encoded = original.Encode(SKEncodedImageFormat.Png, 100);
+        var bytes = encoded.ToArray();
+
         Assert.Contains("decoded-frame budget", Assert.Throws<ArgumentException>(() => AttachmentImageCodec.ValidateHeaders(bytes)).Message);
-        Assert.NotNull(AttachmentPreparer.Prepare(file, bytes).Error);
+        Assert.NotNull(AttachmentPreparer.Prepare("huge.png", bytes).Error);
     }
 
     [Theory]

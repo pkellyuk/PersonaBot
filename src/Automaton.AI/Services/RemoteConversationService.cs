@@ -597,11 +597,28 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
             throw new InvalidOperationException("Messages list is null.");
         }
         
+        // Settings changed while this turn ran were held rather than written, because this save
+        // would have overwritten them. They go into it instead.
+        var heldSettings = ConversationSettingsDuringTurn.Take(stateId);
+        if (heldSettings != null)
+        {
+            AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: saving settings changed during the turn for {stateId}: {heldSettings}");
+            heldSettings.ApplyTo(state);
+        }
+
         // Save the full state (with AI response or error) after processing
         saveSuccess = persistence != null && await persistence.SaveStateAsync(state).ConfigureAwait(false);
         if (!saveSuccess)
         {
             AutomatonDebug.LogError($"RemoteConversationService.SendMessageWithStreamingAsync: Failed to persist final conversation state for {stateId} with {state.Messages.Count} messages");
+            if (heldSettings != null)
+            {
+                // The writer started when they were first held is still waiting for this turn's
+                // gate, so it writes them as soon as the turn lets go. Were none waiting, they
+                // stay held for the next turn's save, and the transcript keeps showing them.
+                var noWriterWaiting = ConversationSettingsDuringTurn.Restore(stateId, heldSettings, callerStartsWriter: false);
+                AutomatonDebug.LogWarning($"RemoteConversationService.SendMessageWithStreamingAsync: settings held for {stateId} were put back after the failed save (noWriterWaiting={noWriterWaiting})");
+            }
         }
 
         AutomatonDebug.Log($"RemoteConversationService.SendMessageWithStreamingAsync: Exiting - messageCount={state.Messages?.Count ?? 0}, saveSuccess={saveSuccess}, processingFailed={processingException != null}");

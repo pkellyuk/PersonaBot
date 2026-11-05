@@ -1294,8 +1294,11 @@ public sealed partial class RemoteSessionService : IDisposable
         var sendEnterTimestamp = DateTimeOffset.UtcNow;
         try
         {
+            // The send carries the sender's current settings, newer than anything held mid-turn.
+            var sendSettings = ConversationSettingsChange.FromInput(input);
+            ConversationSettingsDuringTurn.Supersede(resolvedStateId, sendSettings);
             var configureResult = await ApplyConversationSettingsAsync(
-                input,
+                sendSettings,
                 resolvedStateId,
                 input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
             if (!configureResult.Success)
@@ -1485,8 +1488,11 @@ public sealed partial class RemoteSessionService : IDisposable
         var sendEnterTimestamp = DateTimeOffset.UtcNow;
         try
         {
+            // The send carries the sender's current settings, newer than anything held mid-turn.
+            var sendSettings = ConversationSettingsChange.FromInput(input);
+            ConversationSettingsDuringTurn.Supersede(resolvedStateId, sendSettings);
             var configureResult = await ApplyConversationSettingsAsync(
-                input,
+                sendSettings,
                 resolvedStateId,
                 input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
             if (!configureResult.Success)
@@ -1557,24 +1563,126 @@ public sealed partial class RemoteSessionService : IDisposable
             return new RemoteCommandResult { Success = false, Output = "Conversation state id is required." };
         }
 
-        using var settingsLease = ConversationExecutionGate.TryEnter(resolvedStateId);
-        if (settingsLease == null)
-            return new RemoteCommandResult { Success = false, Output = "The conversation is busy. Wait for its turn to finish before changing settings." };
+        AutomatonDebug.Log($"RemoteSessionService.ExecuteConversationConfigureAsync: Entry - stateId='{resolvedStateId}'");
+        var change = ConversationSettingsChange.FromInput(input);
+        var fallbackWorkingDirectory = input.FallbackWorkingDirectory ?? string.Empty;
+        var persistence = new ConversationPersistenceService(resolvedStateId);
 
-        var result = await ApplyConversationSettingsAsync(
-            input,
-            resolvedStateId,
-            input.FallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
-        if (!result.Success)
+        // A turn keeps the whole state in memory and saves it when it ends, so a change written
+        // now would be overwritten by that save, and refusing it loses it just the same: the
+        // desktop does not retry. The change is held for the turn to save instead.
+        using (var settingsLease = ConversationExecutionGate.TryEnter(resolvedStateId))
         {
-            return result;
+            if (settingsLease == null)
+            {
+                if (ConversationSettingsDuringTurn.Hold(resolvedStateId, change))
+                {
+                    StartHeldSettingsWriter(resolvedStateId, fallbackWorkingDirectory);
+                }
+
+                AutomatonDebug.Log($"RemoteSessionService.ExecuteConversationConfigureAsync: Exit - stateId='{resolvedStateId}' is mid-turn; held {change} for the turn to save");
+                return await BuildTranscriptResultAsync(
+                    persistence,
+                    resolvedStateId,
+                    input.DisplayName ?? input.StateId ?? "Conversation").ConfigureAwait(false);
+            }
+
+            // Anything still held is older than this request and goes underneath it.
+            var held = ConversationSettingsDuringTurn.Take(resolvedStateId);
+            var toApply = held == null ? change : held.OverlaidWith(change);
+            var result = await ApplyConversationSettingsAsync(
+                toApply,
+                resolvedStateId,
+                fallbackWorkingDirectory).ConfigureAwait(false);
+            if (!result.Success)
+            {
+                if (held != null && ConversationSettingsDuringTurn.Restore(resolvedStateId, held))
+                {
+                    StartHeldSettingsWriter(resolvedStateId, fallbackWorkingDirectory);
+                }
+
+                AutomatonDebug.LogWarning($"RemoteSessionService.ExecuteConversationConfigureAsync: Exit - stateId='{resolvedStateId}' save failed: {result.Output}");
+                return result;
+            }
         }
 
-        var persistence = new ConversationPersistenceService(resolvedStateId);
+        AutomatonDebug.Log($"RemoteSessionService.ExecuteConversationConfigureAsync: Exit - stateId='{resolvedStateId}' applied {change}");
         return await BuildTranscriptResultAsync(
             persistence,
             resolvedStateId,
             input.DisplayName ?? input.StateId ?? "Conversation").ConfigureAwait(false);
+    }
+
+    private static void StartHeldSettingsWriter(string stateId, string fallbackWorkingDirectory)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.StartHeldSettingsWriter: stateId='{stateId}'");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await WriteHeldSettingsWhenFreeAsync(stateId, fallbackWorkingDirectory).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                AutomatonDebug.LogError($"RemoteSessionService.StartHeldSettingsWriter: stateId='{stateId}' writer failed: {ex}");
+            }
+        });
+    }
+
+    /// <summary>
+    /// Writes a chat's held settings once nothing owns the chat. Normally the turn that was running
+    /// has already saved them and there is nothing left; this covers a turn that ended without its
+    /// final save and anything else that held the gate (a scheduled run, a CLI workspace action).
+    /// It waits as long as the chat stays busy, because the change is the user's and must land.
+    /// </summary>
+    private static async Task WriteHeldSettingsWhenFreeAsync(string stateId, string fallbackWorkingDirectory)
+    {
+        AutomatonDebug.Log($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Entry - stateId='{stateId}' waiting for the chat to be free");
+        if (string.IsNullOrWhiteSpace(stateId))
+        {
+            AutomatonDebug.LogWarning("RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Exit - no state id");
+            return;
+        }
+
+        for (var attempt = 1; ; attempt++)
+        {
+            ConversationSettingsChange? change;
+            RemoteCommandResult result;
+            using (await ConversationExecutionGate.EnterAsync(stateId, CancellationToken.None).ConfigureAwait(false))
+            {
+                change = ConversationSettingsDuringTurn.TakeAsWriter(stateId);
+                if (change == null)
+                {
+                    AutomatonDebug.Log($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Exit - stateId='{stateId}' nothing left to write");
+                    return;
+                }
+
+                try
+                {
+                    result = await ApplyConversationSettingsAsync(change, stateId, fallbackWorkingDirectory ?? string.Empty).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    result = new RemoteCommandResult { Success = false, Output = ex.Message };
+                }
+            }
+
+            if (result.Success)
+            {
+                AutomatonDebug.Log($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Exit - stateId='{stateId}' wrote {change} on attempt {attempt}");
+                return;
+            }
+
+            // Never dropped: it goes back and is written again once the chat is next free.
+            AutomatonDebug.LogWarning($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: stateId='{stateId}' attempt {attempt} could not write {change}: {result.Output}; holding it again");
+            if (!ConversationSettingsDuringTurn.Restore(stateId, change))
+            {
+                AutomatonDebug.Log($"RemoteSessionService.WriteHeldSettingsWhenFreeAsync: Exit - stateId='{stateId}' another writer took over");
+                return;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, 2 * attempt))).ConfigureAwait(false);
+        }
     }
 
     private async Task<RemoteCommandResult> BuildTranscriptResultAsync(
@@ -1673,6 +1781,13 @@ public sealed partial class RemoteSessionService : IDisposable
                 })
                 .ToList()
         };
+
+        var heldSettings = ConversationSettingsDuringTurn.Peek(stateId);
+        if (heldSettings != null)
+        {
+            AutomatonDebug.Log($"[Transcript] stateId={stateId} showing settings held for the running turn: {heldSettings}");
+            heldSettings.OverlayOn(transcript);
+        }
 
         return new RemoteCommandResult
         {
@@ -5002,24 +5117,21 @@ public sealed partial class RemoteSessionService : IDisposable
     }
 
     private static async Task<RemoteCommandResult> ApplyConversationSettingsAsync(
-        SessionInputBody input,
+        ConversationSettingsChange change,
         string resolvedStateId,
         string fallbackWorkingDirectory)
     {
-        if (input.UseRolesEnabled is null &&
-            input.ShowThinkingEnabled is null &&
-            input.ShowToolCallsEnabled is null &&
-            input.CollapseThinkingEnabled is null &&
-            input.CollapseToolCallsEnabled is null &&
-            input.SelectedProviderKey is null &&
-            input.SelectedModelId is null &&
-            input.ReasoningEffort is null &&
-            input.Verbosity is null &&
-            input.SystemPrompt is null)
+        if (change == null)
+        {
+            throw new ArgumentNullException(nameof(change));
+        }
+
+        if (change.IsEmpty)
         {
             return new RemoteCommandResult { Success = true, Output = string.Empty };
         }
 
+        AutomatonDebug.Log($"RemoteSessionService.ApplyConversationSettingsAsync: Entry - stateId='{resolvedStateId}' change={change}");
         var workingDirectory = ResolveConversationWorkingDirectory(resolvedStateId, fallbackWorkingDirectory);
         var persistence = new ConversationPersistenceService(resolvedStateId);
         var state = await persistence.LoadStateAsync().ConfigureAwait(false) ?? new ConversationState
@@ -5039,86 +5151,13 @@ public sealed partial class RemoteSessionService : IDisposable
             state.Worktree = string.IsNullOrWhiteSpace(state.Directory) ? workingDirectory : state.Directory;
         }
 
-        if (input.UseRolesEnabled.HasValue)
-        {
-            state.UseRolesEnabled = input.UseRolesEnabled.Value;
-        }
-
-        if (input.ShowThinkingEnabled.HasValue)
-        {
-            state.ShowThinkingEnabled = input.ShowThinkingEnabled.Value;
-        }
-
-        if (input.ShowToolCallsEnabled.HasValue)
-        {
-            state.ShowToolCallsEnabled = input.ShowToolCallsEnabled.Value;
-        }
-
-        if (input.SelectedProviderKey != null)
-        {
-            state.SelectedProviderKey = string.IsNullOrWhiteSpace(input.SelectedProviderKey)
-                ? null
-                : input.SelectedProviderKey.Trim();
-        }
-
-        if (input.SelectedModelId != null)
-        {
-            state.SelectedModelId = string.IsNullOrWhiteSpace(input.SelectedModelId)
-                ? null
-                : input.SelectedModelId.Trim();
-        }
-
-        if (input.ReasoningEffort != null)
-        {
-            state.ReasoningEffort = string.IsNullOrWhiteSpace(input.ReasoningEffort)
-                ? null
-                : input.ReasoningEffort.Trim().ToLowerInvariant();
-        }
-
-        if (input.Verbosity != null)
-        {
-            state.Verbosity = ResponseVerbosity.Normalize(input.Verbosity);
-        }
-
-        if (input.SystemPrompt != null)
-        {
-            UpsertSystemPrompt(state.Messages, input.SystemPrompt);
-        }
+        change.ApplyTo(state);
 
         var saved = await persistence.SaveStateAsync(state).ConfigureAwait(false);
+        AutomatonDebug.Log($"RemoteSessionService.ApplyConversationSettingsAsync: Exit - stateId='{resolvedStateId}' saved={saved}");
         return saved
             ? new RemoteCommandResult { Success = true, Output = string.Empty }
             : new RemoteCommandResult { Success = false, Output = "Failed to save remote conversation settings." };
-    }
-
-    private static void UpsertSystemPrompt(List<Message> messages, string systemPrompt)
-    {
-        // The compaction summary is merged into the system message, and this runs on every
-        // send. Replacing the message outright deleted the summary a turn after it was
-        // written; it is carried onto the new prompt instead.
-        var replaced = messages
-            .Where(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
-            .Select(message => message.Content)
-            .ToList();
-        var content = CompressionSupport.AdoptSummary(systemPrompt, replaced);
-        if (replaced.Any(text => CompressionSupport.ExtractSummaryBlock(text) != null))
-        {
-            AutomatonDebug.Log("RemoteSessionService.UpsertSystemPrompt: carried the compaction summary onto the new system prompt");
-        }
-
-        messages.RemoveAll(message => string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase));
-
-        if (string.IsNullOrWhiteSpace(content))
-        {
-            return;
-        }
-
-        messages.Insert(0, new Message
-        {
-            Id = Guid.NewGuid().ToString(),
-            Role = "system",
-            Content = content
-        });
     }
 
     private void RaiseChanged(string sessionId)

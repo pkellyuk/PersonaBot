@@ -4,11 +4,19 @@ using Orientation = BitMiracle.LibTiff.Classic.Orientation;
 
 namespace Automaton.Core.Services;
 
-/// <summary>Shared, bounded static-image decoding for desktop, terminal and phone attachments.</summary>
+/// <summary>
+/// Shared, bounded static-image decoding for desktop, terminal and phone attachments. Only the
+/// first frame of an animation or the first page of a TIFF is ever decoded, so only that frame is
+/// measured against the pixel budget; the rest are never allocated. A photo larger than the budget
+/// is decoded at a reduced size when its format can do that (JPEG and WebP: every modern phone
+/// photo), since it is downscaled to <see cref="AttachmentPreparer.MaxImageEdge"/> straight after.
+/// </summary>
 public static class AttachmentImageCodec
 {
     public const long MaxDecodedPixels = 64L * 1024 * 1024;
-    public const int MaxFrames = 64;
+
+    // Reduced sizes Skia can decode to directly, largest first; JPEG supports all of them.
+    private static readonly float[] DecodeScales = [1f / 2, 1f / 4, 1f / 8];
 
     private static bool IsTiff(byte[] bytes) => bytes.Length >= 4 &&
         ((bytes[0] == 73 && bytes[1] == 73 && bytes[2] == 42 && bytes[3] == 0) ||
@@ -17,46 +25,93 @@ public static class AttachmentImageCodec
     /// <summary>Checks dimensions before allocating decoded pixels. Non-images are allowed.</summary>
     public static void ValidateHeaders(byte[] bytes)
     {
+        ArgumentNullException.ThrowIfNull(bytes);
         if (IsTiff(bytes)) { using var stream = new MemoryStream(bytes, false); using var tiff = OpenTiff(stream); ValidateTiff(tiff); return; }
         using var data = SKData.CreateCopy(bytes);
         using var codec = SKCodec.Create(data);
-        if (codec != null) Validate(codec.Info.Width, codec.Info.Height, Math.Max(1, codec.FrameCount));
+        if (codec == null)
+        {
+            return;
+        }
+
+        var size = DecodeSize(codec);
+        AutomatonDebug.Log($"AttachmentImageCodec.ValidateHeaders: {codec.EncodedFormat} {codec.Info.Width}x{codec.Info.Height} frames={Math.Max(1, codec.FrameCount)} decodes at {size.Width}x{size.Height}");
     }
 
-    private static void Validate(int width, int height, int frames)
+    private static void Validate(int width, int height)
     {
-        if (width <= 0 || height <= 0 || frames > MaxFrames || (long)width * height > MaxDecodedPixels / frames)
-            throw new ArgumentException("The image exceeds the 64 megapixel decoded-frame budget or 64-frame limit.");
+        if (width <= 0 || height <= 0 || (long)width * height > MaxDecodedPixels)
+            throw new ArgumentException("The image exceeds the 64 megapixel decoded-frame budget.");
+    }
+
+    /// <summary>
+    /// The size the first frame is decoded at: full size when it fits the budget, otherwise the
+    /// largest reduced size the format can decode to directly that does. Throws when neither fits.
+    /// </summary>
+    private static SKSizeI DecodeSize(SKCodec codec)
+    {
+        var width = codec.Info.Width;
+        var height = codec.Info.Height;
+        if (width <= 0 || height <= 0)
+        {
+            Validate(width, height);
+        }
+
+        if ((long)width * height <= MaxDecodedPixels)
+        {
+            return new SKSizeI(width, height);
+        }
+
+        foreach (var scale in DecodeScales)
+        {
+            var scaled = codec.GetScaledDimensions(scale);
+            // A format that cannot scale answers with its full size.
+            if (scaled.Width <= 0 || scaled.Height <= 0 || (scaled.Width >= width && scaled.Height >= height))
+            {
+                continue;
+            }
+
+            if ((long)scaled.Width * scaled.Height <= MaxDecodedPixels)
+            {
+                AutomatonDebug.Log($"AttachmentImageCodec.DecodeSize: {codec.EncodedFormat} {width}x{height} is over the budget; decoding at {scaled.Width}x{scaled.Height} (scale {scale})");
+                return scaled;
+            }
+        }
+
+        AutomatonDebug.LogWarning($"AttachmentImageCodec.DecodeSize: {codec.EncodedFormat} {width}x{height} is over the budget and cannot be decoded smaller; refusing it");
+        Validate(width, height);
+        return new SKSizeI(width, height);
     }
 
     internal static SKBitmap Decode(byte[] bytes)
     {
+        ArgumentNullException.ThrowIfNull(bytes);
         if (IsTiff(bytes)) return DecodeTiff(bytes);
         using var data = SKData.CreateCopy(bytes);
         using var codec = SKCodec.Create(data) ?? throw new ArgumentException("Unsupported or invalid image data.");
-        Validate(codec.Info.Width, codec.Info.Height, Math.Max(1, codec.FrameCount));
-        using var bitmap = new SKBitmap(new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
-        if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) != SKCodecResult.Success)
+        var size = DecodeSize(codec);
+        AutomatonDebug.Log($"AttachmentImageCodec.Decode: {codec.EncodedFormat} {codec.Info.Width}x{codec.Info.Height} frames={Math.Max(1, codec.FrameCount)} decoding the first frame at {size.Width}x{size.Height}");
+        using var bitmap = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        var result = codec.GetPixels(bitmap.Info, bitmap.GetPixels());
+        if (result != SKCodecResult.Success)
+        {
+            AutomatonDebug.LogWarning($"AttachmentImageCodec.Decode: {codec.EncodedFormat} decode returned {result}");
             throw new ArgumentException("The image pixels are incomplete or corrupt.");
+        }
+
         return Orient(bitmap, (int)codec.EncodedOrigin);
     }
 
     private static Tiff OpenTiff(Stream stream) => Tiff.ClientOpen("attachment", "r", stream, new TiffStream())
         ?? throw new ArgumentException("Invalid TIFF image.");
 
+    /// <summary>Measures the first page, the only one decoded; later pages are never read.</summary>
     private static void ValidateTiff(Tiff tiff)
     {
-        long pixels = 0; var frames = 0;
-        do
-        {
-            var width = tiff.GetField(TiffTag.IMAGEWIDTH)?[0].ToInt() ?? 0;
-            var height = tiff.GetField(TiffTag.IMAGELENGTH)?[0].ToInt() ?? 0;
-            Validate(width, height, 1);
-            pixels += (long)width * height;
-            if (++frames > MaxFrames || pixels > MaxDecodedPixels)
-                throw new ArgumentException("The image exceeds the 64 megapixel decoded-frame budget or 64-frame limit.");
-        } while (tiff.ReadDirectory());
-        if (!tiff.SetDirectory(0)) throw new ArgumentException("Invalid TIFF image directory.");
+        var width = tiff.GetField(TiffTag.IMAGEWIDTH)?[0].ToInt() ?? 0;
+        var height = tiff.GetField(TiffTag.IMAGELENGTH)?[0].ToInt() ?? 0;
+        AutomatonDebug.Log($"AttachmentImageCodec.ValidateTiff: first page {width}x{height}");
+        Validate(width, height);
     }
 
     private static SKBitmap DecodeTiff(byte[] bytes)

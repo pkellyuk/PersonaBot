@@ -70,14 +70,21 @@ public sealed class DeviceInspectorTests
         Assert.Single(fixture.Received, message => message.Type == ConnectionMessageTypes.GetTree);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Unknown_or_wrong_certificate_pins_are_never_learned_or_accepted(bool wrong)
+    [Fact]
+    public async Task A_wrong_certificate_pin_is_never_learned_or_accepted()
     {
         await using var fixture = await DeviceRelayFixture.Start(); await using var client = new CliDeviceInspector();
-        await Assert.ThrowsAsync<WebSocketException>(() => client.InspectAsync(fixture.Settings with { Pin = wrong ? new string('0', 64) : null }, null, CancellationToken.None));
+        await Assert.ThrowsAsync<WebSocketException>(() => client.InspectAsync(fixture.Settings with { Pin = new string('0', 64) }, null, CancellationToken.None));
         Assert.Empty(fixture.Received);
+    }
+
+    [Fact]
+    public async Task An_unpinned_inspection_accepts_the_self_signed_relay_like_the_desktop()
+    {
+        await using var fixture = await DeviceRelayFixture.Start(); await using var client = new CliDeviceInspector();
+        var inspection = await client.InspectAsync(fixture.Settings with { Pin = null }, null, CancellationToken.None);
+        Assert.NotNull(inspection);
+        Assert.Contains(fixture.Received, envelope => envelope.Type == ConnectionMessageTypes.RegisterHello);
     }
 
     [Fact]

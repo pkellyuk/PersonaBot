@@ -50,7 +50,7 @@ internal sealed record CliDeviceCommand(string Action, string? DeviceId = null, 
             {
                 data = new { configured = connection.Configured, mode = connection.Mode.ToString(), overridden = connection.Overridden,
                     relayConfigured = connection.Endpoint != null, pairingKeyConfigured = !string.IsNullOrWhiteSpace(connection.SharedKey),
-                    trust = connection.Pin == null ? "OS certificate and hostname validation" : "endpoint SHA-256 pin",
+                    trust = connection.Pin == null ? "accepts the relay certificate (unpinned, as the desktop does)" : "endpoint SHA-256 pin",
                     scope = "Stored/effective CLI configuration only; no connection attempt or running-process status. Endpoint and credentials omitted." };
             }
             else

@@ -31,7 +31,7 @@ internal sealed partial class SettingsDialog
             _relayPinField.Text = _relayPinEdit?.Edited ?? "";
         }
         _relayTrustLabel!.Text = endpoint == null ? "Choose Slave and a valid relay host/port to edit trust." :
-            $"Trust for {endpoint}\nBlank: OS trust. Use a verified pin. Save reconnects after trust changes.";
+            $"Trust for {endpoint}\nBlank: accept the relay certificate, as the desktop does. A pin accepts only that certificate. Save reconnects after trust changes.";
     }
 
     private bool ValidateRelayTrust()

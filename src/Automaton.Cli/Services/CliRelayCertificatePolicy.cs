@@ -10,25 +10,60 @@ namespace Automaton.Cli.Services;
 
 public sealed record CliRelayPinEdit(string Endpoint, string? Original, string? Edited);
 
-/// <summary>CLI-only, endpoint-scoped trust. Never learns or accepts an unknown certificate.</summary>
+/// <summary>
+/// CLI-only, endpoint-scoped relay trust. With no pin the CLI accepts the relay's certificate as
+/// the desktop and phone do (the RELAY relay is self-signed; <see cref="SlaveConnectionService"/>
+/// accepts any certificate when no policy is supplied); the pairing key's HMAC challenge is what
+/// authenticates the relay. A saved pin is an opt-in stricter mode: only that exact certificate,
+/// within its validity dates, is accepted.
+/// </summary>
 internal sealed class CliRelayCertificatePolicy : ISlaveCertificatePolicy
 {
     public CliRelayCertificatePolicy() { }
 
     public RemoteCertificateValidationCallback CreateValidator(Uri endpoint)
     {
-        var pin = Normalize(Read(Endpoint(endpoint)));
+        ArgumentNullException.ThrowIfNull(endpoint);
+        var authority = Endpoint(endpoint);
+        var pin = Normalize(Read(authority));
+        AutomatonDebug.Log($"CliRelayCertificatePolicy.CreateValidator: {authority} trust={(pin == null ? "accept relay certificate (unpinned)" : "SHA-256 pin")}");
         // Snapshot trust for this attempt. A reconnect reads current settings.
         return (_, certificate, _, errors) => Validate(certificate, errors, pin, DateTimeOffset.UtcNow);
     }
 
     internal static bool Validate(X509Certificate? certificate, SslPolicyErrors errors, string? pin, DateTimeOffset now)
     {
-        if (certificate == null || errors.HasFlag(SslPolicyErrors.RemoteCertificateNotAvailable)) return false;
+        if (pin == null)
+        {
+            // Unpinned matches the desktop: accept whatever the relay presents.
+            if (errors != SslPolicyErrors.None)
+            {
+                AutomatonDebug.Log($"CliRelayCertificatePolicy.Validate: unpinned relay certificate accepted despite {errors} (subject={certificate?.Subject ?? "none"})");
+            }
+
+            return true;
+        }
+
+        if (certificate == null || errors.HasFlag(SslPolicyErrors.RemoteCertificateNotAvailable))
+        {
+            AutomatonDebug.LogWarning("CliRelayCertificatePolicy.Validate: pinned relay presented no certificate; refusing");
+            return false;
+        }
+
         using var peer = new X509Certificate2(certificate);
-        if (now.UtcDateTime < peer.NotBefore.ToUniversalTime() || now.UtcDateTime > peer.NotAfter.ToUniversalTime()) return false;
-        return pin == null ? errors == SslPolicyErrors.None :
-            CryptographicOperations.FixedTimeEquals(Convert.FromHexString(pin), peer.GetCertHash(HashAlgorithmName.SHA256));
+        if (now.UtcDateTime < peer.NotBefore.ToUniversalTime() || now.UtcDateTime > peer.NotAfter.ToUniversalTime())
+        {
+            AutomatonDebug.LogWarning($"CliRelayCertificatePolicy.Validate: pinned relay certificate is outside its dates ({peer.NotBefore:O} to {peer.NotAfter:O}); refusing");
+            return false;
+        }
+
+        var matches = CryptographicOperations.FixedTimeEquals(Convert.FromHexString(pin), peer.GetCertHash(HashAlgorithmName.SHA256));
+        if (!matches)
+        {
+            AutomatonDebug.LogWarning($"CliRelayCertificatePolicy.Validate: relay certificate does not match the saved pin (subject={peer.Subject}); refusing");
+        }
+
+        return matches;
     }
 
     internal static string Endpoint(Uri endpoint)
@@ -51,7 +86,7 @@ internal sealed class CliRelayCertificatePolicy : ISlaveCertificatePolicy
         if (string.IsNullOrWhiteSpace(pin)) return null;
         var normalized = pin.Trim().Replace(":", "").Replace(" ", "").Replace("-", "");
         if (normalized.Length != 64 || normalized.Any(ch => !Uri.IsHexDigit(ch)))
-            throw new ArgumentException("Relay fingerprint must contain exactly 64 SHA-256 hex digits, or be blank for OS trust.");
+            throw new ArgumentException("Relay fingerprint must contain exactly 64 SHA-256 hex digits, or be blank to accept the relay certificate.");
         return normalized.ToUpperInvariant();
     }
 

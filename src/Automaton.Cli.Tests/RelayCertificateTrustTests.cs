@@ -38,15 +38,16 @@ public sealed class RelayCertificateTrustTests
     private static object? Field(object value, string name) => value.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(value);
 
     [Theory]
-    [InlineData(SslPolicyErrors.None, true)]
-    [InlineData(SslPolicyErrors.RemoteCertificateChainErrors, false)]
-    [InlineData(SslPolicyErrors.RemoteCertificateNameMismatch, false)]
-    [InlineData(SslPolicyErrors.RemoteCertificateNotAvailable, false)]
-    public void An_unpinned_connection_requires_platform_trust(SslPolicyErrors errors, bool expected)
+    [InlineData(SslPolicyErrors.None)]
+    [InlineData(SslPolicyErrors.RemoteCertificateChainErrors)]
+    [InlineData(SslPolicyErrors.RemoteCertificateNameMismatch)]
+    [InlineData(SslPolicyErrors.RemoteCertificateChainErrors | SslPolicyErrors.RemoteCertificateNameMismatch)]
+    public void An_unpinned_connection_accepts_the_relay_certificate_like_the_desktop(SslPolicyErrors errors)
     {
+        // The RELAY relay is self-signed; the desktop and phone accept it, and so does an unpinned CLI.
         using var certificate = Certificate();
-        Assert.Equal(expected, CliRelayCertificatePolicy.Validate(certificate, errors, null, DateTimeOffset.UtcNow));
-        Assert.False(CliRelayCertificatePolicy.Validate(null, SslPolicyErrors.None, null, DateTimeOffset.UtcNow));
+        Assert.True(CliRelayCertificatePolicy.Validate(certificate, errors, null, DateTimeOffset.UtcNow));
+        Assert.True(CliRelayCertificatePolicy.Validate(certificate, errors, null, DateTimeOffset.UtcNow.AddDays(3)));
     }
 
     [Fact]
@@ -71,18 +72,23 @@ public sealed class RelayCertificateTrustTests
     [Fact]
     public void Pins_are_endpoint_scoped_and_snapshotted_for_each_reconnect()
     {
-        using var certificate = Certificate(); var pin = Fingerprint(certificate);
+        using var certificate = Certificate(); using var other = Certificate(); var pin = Fingerprint(certificate);
         var endpoint = Endpoint(); var uri = new Uri(endpoint + "/ws"); var policy = new CliRelayCertificatePolicy();
         var unpinned = policy.CreateValidator(uri);
         CliRelayCertificatePolicy.Save(CliRelayCertificatePolicy.BeginEdit(endpoint) with { Edited = pin.ToLowerInvariant() });
         var pinned = policy.CreateValidator(uri);
-        Assert.False(unpinned(this, certificate, null, SslPolicyErrors.RemoteCertificateChainErrors));
+        // Taken before the pin was saved: still accepts any relay certificate, as the desktop does.
+        Assert.True(unpinned(this, other, null, SslPolicyErrors.RemoteCertificateChainErrors));
         Assert.True(pinned(this, certificate, null, SslPolicyErrors.RemoteCertificateChainErrors));
-        Assert.False(policy.CreateValidator(new Uri(endpoint.Replace(":8443", ":8444")))(this, certificate, null, SslPolicyErrors.RemoteCertificateChainErrors));
-        Assert.False(policy.CreateValidator(new Uri(Endpoint()))(this, certificate, null, SslPolicyErrors.RemoteCertificateChainErrors));
+        Assert.False(pinned(this, other, null, SslPolicyErrors.RemoteCertificateChainErrors));
+        // The pin belongs to its endpoint only; another port or host stays unpinned.
+        Assert.True(policy.CreateValidator(new Uri(endpoint.Replace(":8443", ":8444")))(this, other, null, SslPolicyErrors.RemoteCertificateChainErrors));
+        Assert.True(policy.CreateValidator(new Uri(Endpoint()))(this, other, null, SslPolicyErrors.RemoteCertificateChainErrors));
         CliRelayCertificatePolicy.Save(CliRelayCertificatePolicy.BeginEdit(endpoint) with { Edited = "" });
+        // A validator is a snapshot: clearing the pin does not loosen one already taken.
         Assert.True(pinned(this, certificate, null, SslPolicyErrors.RemoteCertificateChainErrors));
-        Assert.False(policy.CreateValidator(uri)(this, certificate, null, SslPolicyErrors.RemoteCertificateChainErrors));
+        Assert.False(pinned(this, other, null, SslPolicyErrors.RemoteCertificateChainErrors));
+        Assert.True(policy.CreateValidator(uri)(this, other, null, SslPolicyErrors.RemoteCertificateChainErrors));
         Assert.Equal(new string('A', 64), CliRelayCertificatePolicy.Normalize(string.Join(":", Enumerable.Repeat("aa", 32))));
         Assert.Equal("wss://example.test:8443", CliRelayCertificatePolicy.TryEndpoint("EXAMPLE.test", "8443"));
         Assert.Equal("wss://[::1]:8443", CliRelayCertificatePolicy.TryEndpoint("[::1]", "8443"));
@@ -141,10 +147,10 @@ public sealed class RelayCertificateTrustTests
     }
 
     [Theory]
-    [InlineData("unpinned", false)]
+    [InlineData("unpinned", true)]
     [InlineData("wrong-pin", false)]
     [InlineData("verified-pin", true)]
-    public async Task Actual_slave_TLS_rejects_untrusted_relays_before_registration_and_accepts_an_exact_pin(string trust, bool expected)
+    public async Task Actual_slave_TLS_accepts_an_unpinned_self_signed_relay_refuses_a_wrong_pin_and_accepts_an_exact_pin(string trust, bool expected)
     {
         using var certificate = Certificate(); using var other = Certificate();
         var builder = WebApplication.CreateSlimBuilder(); builder.Logging.ClearProviders();

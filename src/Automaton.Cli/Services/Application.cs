@@ -78,6 +78,7 @@ public partial class Application : IAsyncDisposable
     private RemoteSessionService? _remoteSessionService;
     private CliRemoteInteractionBridge? _remoteInteractions;
     private CliInboxBridge? _inboxBridge;
+    private CliProviderShareImport? _providerShareImport;
     private CliRemoteConversationClient? _remoteConversations;
     private Timer? _remoteRefreshTimer;
     private int _remoteRefreshPending;
@@ -268,6 +269,11 @@ public partial class Application : IAsyncDisposable
                 _currentProjectLabel = target.ProjectName ?? string.Empty;
             }
         }
+        // Before the connection starts, so a provider shared from another device is
+        // imported into configcli.db and the live settings even during startup.
+        _providerShareImport = new CliProviderShareImport(
+            _serviceProvider.GetRequiredService<RemoteSessionService>(), _configService, _appConfig);
+
         // Apply connection configuration (starts Master or Slave mode based on config)
         _connectionCoordinator = _serviceProvider.GetRequiredService<IConnectionRuntimeCoordinator>();
         await _connectionCoordinator.ApplyCurrentConfigAsync(_shutdown.Token);
@@ -278,6 +284,7 @@ public partial class Application : IAsyncDisposable
         var chatConsole = shell.Chat;
         if (_peerStartup != null) chatConsole.SetPeerSelectionRequired(true);
         runtimeUiService.Attach(chatConsole);
+        _providerShareImport.AttachNotifier(chatConsole.AddSystemMessage);
 
         // Phase 4: the shell renders with the configured theme (AppConfig.Theme),
         // applied when the TUI initializes.
@@ -3097,6 +3104,7 @@ public partial class Application : IAsyncDisposable
             _serviceProvider.GetRequiredService<SlaveConnectionService>().EnvelopeReceived -= _inboxBridge.OnInbound;
             _inboxBridge.Dispose();
         }
+        _providerShareImport?.Dispose();
         if (_remoteSessionService != null)
         {
             _remoteSessionService.ConversationUpdatedReceived -= OnRemoteConversationUpdated;

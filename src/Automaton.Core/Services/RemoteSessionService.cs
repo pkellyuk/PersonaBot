@@ -966,6 +966,12 @@ public sealed partial class RemoteSessionService : IDisposable
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(body.ProviderKey) || body.ProviderConfig == null)
+        {
+            AutomatonDebug.LogWarning($"[RemoteSessionService] HandleProviderShare: discarded share from {envelope.SourceDeviceId} with key='{body.ProviderKey}' configPresent={body.ProviderConfig != null}");
+            return;
+        }
+
         var sourceDeviceId = envelope.SourceDeviceId;
         var sourceDeviceName = ResolveDeviceName(sourceDeviceId);
 
@@ -981,7 +987,7 @@ public sealed partial class RemoteSessionService : IDisposable
             if (configService == null)
             {
                 message = "Config service not available";
-                AutomatonDebug.LogError($"[RemoteSessionService] {message}");
+                AutomatonDebug.LogError($"[RemoteSessionService] {message}: provider={body.ProviderKey} from {sourceDeviceName} was not imported (no ConfigService and no service provider set)");
             }
             else
             {
@@ -1112,8 +1118,21 @@ public sealed partial class RemoteSessionService : IDisposable
         _serviceProvider = provider;
     }
 
-    private static IConfigService? GetConfigService()
+    /// <summary>
+    /// The config store an inbound provider share is imported into. A host that does not
+    /// call <see cref="SetServiceProvider"/> (the CLI) sets this instead; when it is set it
+    /// wins over the static provider, so one process's import never lands in another
+    /// host's config.
+    /// </summary>
+    public IConfigService? ConfigService { get; set; }
+
+    private IConfigService? GetConfigService()
     {
+        if (ConfigService != null)
+        {
+            return ConfigService;
+        }
+
         return _serviceProvider?.GetService(typeof(IConfigService)) as IConfigService;
     }
 

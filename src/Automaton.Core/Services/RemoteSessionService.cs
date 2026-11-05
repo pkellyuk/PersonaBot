@@ -2676,9 +2676,19 @@ public sealed partial class RemoteSessionService : IDisposable
                 // the session status frame so the remote sees raw lines first.
                 if (rawStreamRecorder.Lines.Count > 0)
                 {
+                    // Blank lines are SSE event separators and decode to nothing.
+                    // They are not sent and take no sequence number, so the
+                    // numbering the remote waits on has no holes.
                     var rawChunkSequence = 0;
+                    var blankLinesSkipped = 0;
                     foreach (var rawLine in rawStreamRecorder.Lines)
                     {
+                        if (string.IsNullOrWhiteSpace(rawLine))
+                        {
+                            blankLinesSkipped++;
+                            continue;
+                        }
+
                         rawChunkSequence++;
                         EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
                             ConnectionMessageTypes.SessionEvent,
@@ -2695,7 +2705,7 @@ public sealed partial class RemoteSessionService : IDisposable
                             replyTo: envelope.Id));
                         await OutboundFlowScope.WaitAsync(inputCancellation.Token).ConfigureAwait(false);
                     }
-                    AutomatonDebug.Log($"[XCHAT-RAW] Emitted {rawStreamRecorder.Lines.Count} raw line(s) to {envelope.SourceDeviceId} for envelope {envelope.Id}");
+                    AutomatonDebug.Log($"[XCHAT-RAW] Emitted {rawChunkSequence} raw line(s) to {envelope.SourceDeviceId} for envelope {envelope.Id}, skipped {blankLinesSkipped} blank separator line(s)");
                 }
 
                 EmitOutbound(ConnectionMessageSerializer.CreateEnvelope(
@@ -3243,11 +3253,14 @@ public sealed partial class RemoteSessionService : IDisposable
             // to the same text-delta stream, so replaying both is harmless
             // if it does happen (the OnChunk consumer on the UI side
             // dedupes by content equality).
+            // An empty chunk is let through when it is numbered: older owners
+            // send blank SSE separator lines that way, and each one holds a
+            // TextSeq slot the reorder buffer waits for.
             if (pendingQuery.IsStreaming &&
                 pendingQuery.OnChunk != null &&
                 string.Equals(body.Kind, "output", StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(body.Stream, "raw", StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrEmpty(body.Chunk))
+                (!string.IsNullOrEmpty(body.Chunk) || body.TextSeq >= 0))
             {
                 try
                 {
@@ -4167,13 +4180,22 @@ public sealed partial class RemoteSessionService : IDisposable
             return;
         }
 
-        if (string.IsNullOrEmpty(base64Line))
+        // Owners before 5 Nov 2026 number every recorded SSE line, including the
+        // blank separator between events, and send that blank line as an empty
+        // chunk. It carries nothing to replay but it does hold a sequence number:
+        // dropping it strands every later line in the reorder buffer.
+        if (string.IsNullOrEmpty(base64Line) && seq < 0)
         {
-            AutomatonDebug.LogWarning($"[XCHAT-RAW] DeliverRawLineChunk: empty raw line for seq={seq}, skipping");
+            AutomatonDebug.LogWarning($"[XCHAT-RAW] DeliverRawLineChunk: empty raw line without TextSeq, nothing to replay, skipping");
             return;
         }
 
-        var decodedLine = DecodeQueryChunk(base64Line);
+        if (string.IsNullOrEmpty(base64Line))
+        {
+            AutomatonDebug.Log($"[XCHAT-RAW] DeliverRawLineChunk: blank separator line seq={seq}, taking its sequence slot");
+        }
+
+        var decodedLine = string.IsNullOrEmpty(base64Line) ? string.Empty : DecodeQueryChunk(base64Line);
         ChargeDecodedResponse(pendingQuery, decodedLine.Length);
 
         if (seq < 0)

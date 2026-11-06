@@ -27,6 +27,15 @@ public sealed class RejectedRequestArgumentsTests
     private const string AzureRefusal =
         "{\"error\":{\"code\":\"unrecognized_request_argument\",\"message\":\"Unrecognized request argument supplied: chat_template_kwargs\",\"details\":\"Unrecognized request argument supplied: chat_template_kwargs\"}}";
 
+    private const string TokenLimitRefusal =
+        "{\"error\":{\"message\":\"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.\",\"type\":\"invalid_request_error\",\"param\":\"max_tokens\",\"code\":\"unsupported_parameter\"}}";
+
+    private const string TemperatureRefusal =
+        "{\"error\":{\"message\":\"Unsupported value: 'temperature' does not support 0.2 with this model. Only the default (1) value is supported.\",\"type\":\"invalid_request_error\",\"param\":\"temperature\",\"code\":\"unsupported_value\"}}";
+
+    private const string Reply =
+        "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}";
+
     private static readonly string[] Optional = { "chat_template_kwargs", "reasoning_effort", "reasoning_budget_tokens" };
 
     [Fact]
@@ -86,6 +95,69 @@ public sealed class RejectedRequestArgumentsTests
         // A new provider, as the next turn builds, goes straight to the request that works.
         await Ask();
         Assert.Equal(4, server.Requests.Count);
+    }
+
+    [Fact]
+    public async Task AModelThatWantsMaxCompletionTokens_GetsThem_AndItsNeighbourKeepsMaxTokens()
+    {
+        // One Azure address, two deployments, and GPT 6.1 refuses one field per answer.
+        using var server = new FakeEndpoint(body =>
+        {
+            var request = JsonDocument.Parse(body).RootElement;
+            if (request.GetProperty("model").GetString() != "gpt-6.1-terra")
+            {
+                return (200, Reply);
+            }
+
+            if (request.TryGetProperty("max_tokens", out _))
+            {
+                return (400, TokenLimitRefusal);
+            }
+
+            return request.TryGetProperty("temperature", out _) ? (400, TemperatureRefusal) : (200, Reply);
+        });
+
+        Task<AIResponse> Ask(string model) => new LlamaCppHttpProvider(server.BaseUrl, null).GenerateResponseAsync(
+            new List<Message> { new() { Id = "u", Role = "user", Content = "hi" } },
+            new Dictionary<string, JsonSchema>(),
+            model,
+            temperature: 0.2,
+            maxTokens: 500);
+
+        var reply = await Ask("gpt-6.1-terra");
+
+        Assert.Equal("hello", reply.Text);
+        Assert.Equal(3, server.Requests.Count);
+        var accepted = JsonDocument.Parse(server.Requests[^1]).RootElement;
+        Assert.Equal(500, accepted.GetProperty("max_completion_tokens").GetInt32());
+        Assert.False(accepted.TryGetProperty("max_tokens", out _));
+        Assert.False(accepted.TryGetProperty("temperature", out _));
+
+        // The next turn goes straight to the request that works.
+        await Ask("gpt-6.1-terra");
+        Assert.Equal(4, server.Requests.Count);
+
+        await Ask("DeepSeek-V4-Flash");
+        Assert.Equal(5, server.Requests.Count);
+        var neighbour = JsonDocument.Parse(server.Requests[^1]).RootElement;
+        Assert.Equal(500, neighbour.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(0.2, neighbour.GetProperty("temperature").GetDouble());
+    }
+
+    [Fact]
+    public async Task ARefusalThatComesBackAfterTheChange_ReachesTheChatInsteadOfLooping()
+    {
+        using var server = new FakeEndpoint(_ => (400, TokenLimitRefusal));
+        var provider = new LlamaCppHttpProvider(server.BaseUrl, null);
+
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => provider.GenerateResponseAsync(
+            new List<Message> { new() { Id = "u", Role = "user", Content = "hi" } },
+            new Dictionary<string, JsonSchema>(),
+            "model",
+            maxTokens: 500));
+
+        Assert.Contains("max_completion_tokens", failure.Message);
+        Assert.Equal(2, server.Requests.Count);
     }
 
     [Fact]

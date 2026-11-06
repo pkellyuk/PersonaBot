@@ -116,7 +116,7 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
             // Validate and sanitize: ensure only one system prompt at position 0
             json = SanitizeRequestJson(json);
 
-            using var response = await SendRequestWithRetryAsync(json, useStreaming, cancellationToken);
+            using var response = await SendRequestWithRetryAsync(json, model, useStreaming, cancellationToken);
 
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.GenerateResponseAsync] HTTP success: {response.StatusCode}");
 
@@ -188,10 +188,16 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
             ["tools"] = openAiTools.Count > 0 ? openAiTools : null,
             ["tool_choice"] = openAiTools.Count > 0 ? "auto" : null,
             ["temperature"] = temperature,
-            ["max_tokens"] = maxTokens,
+            [RejectedRequestArguments.TokenLimitField(_baseUrl, model)] = maxTokens,
             ["stream"] = useStreaming
         };
-        ApplyRequestParameters(requestBody);
+        ApplyRequestParameters(requestBody, model);
+
+        // Off the body altogether: a dictionary's nulls are written out, not ignored.
+        if (RejectedRequestArguments.IsRejected(_baseUrl, model, "temperature"))
+        {
+            requestBody.Remove("temperature");
+        }
 
         var json = JsonSerializer.Serialize(requestBody, new JsonSerializerOptions
         {
@@ -205,6 +211,7 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
 
     private async Task<HttpResponseMessage> SendRequestWithRetryAsync(
         string json,
+        string model,
         bool useStreaming,
         CancellationToken cancellationToken)
     {
@@ -275,24 +282,21 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
                 continue;
             }
 
-            // A strict endpoint refuses a field it does not know, and names it. The field is
-            // one of ours and optional, so the request goes again without it.
-            if (statusCode == System.Net.HttpStatusCode.BadRequest)
-            {
-                var refused = RejectedRequestArguments.Named(
+            // A strict endpoint refuses a field it does not take, and names it. The field is
+            // ours to change, so the request goes again without it, or under the name asked for.
+            if (statusCode == System.Net.HttpStatusCode.BadRequest &&
+                RejectedRequestArguments.TryRevise(
+                    _baseUrl,
+                    model,
+                    json,
                     errorContent,
-                    _requestParameters.Keys.Where(key => !ReservedRequestParameterKeys.Contains(key) && !RejectedRequestArguments.IsRejected(_baseUrl, key)));
-                if (refused.Count > 0)
-                {
-                    AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.SendRequestWithRetryAsync] {_baseUrl} refused {string.Join(", ", refused)}; sending without, and leaving it out from now on");
-                    foreach (var argument in refused)
-                    {
-                        RejectedRequestArguments.Remember(_baseUrl, argument);
-                    }
-
-                    json = RejectedRequestArguments.Without(json, refused);
-                    continue;
-                }
+                    _requestParameters.Keys.Where(key => !ReservedRequestParameterKeys.Contains(key)),
+                    out var revised,
+                    out var refused))
+            {
+                AutomatonDebug.LogWarning($"[LlamaCppHttpProvider.SendRequestWithRetryAsync] {_baseUrl} refused {string.Join(", ", refused)} for {model}; changing the request, and keeping the change for this model from now on");
+                json = revised;
+                continue;
             }
 
             // Non-transient (e.g. 400 malformed, 401/403 auth, 404). Retrying would just
@@ -467,13 +471,13 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
         "max_tokens"
     };
 
-    private void ApplyRequestParameters(Dictionary<string, object?> requestBody)
+    private void ApplyRequestParameters(Dictionary<string, object?> requestBody, string model)
     {
         foreach (var parameter in _requestParameters)
         {
             if (string.IsNullOrWhiteSpace(parameter.Key) ||
                 ReservedRequestParameterKeys.Contains(parameter.Key) ||
-                RejectedRequestArguments.IsRejected(_baseUrl, parameter.Key))
+                RejectedRequestArguments.IsRejected(_baseUrl, model, parameter.Key))
             {
                 continue;
             }

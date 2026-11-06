@@ -5,14 +5,17 @@ using Android.Graphics;
 using Android.Views;
 using Android.Widget;
 using Automaton.Core.Services;
+using AndroidHelper.Presentation;
 
 namespace AndroidHelper;
 
 /// <summary>
 /// Who said one line, and in what colour.
 /// </summary>
-public sealed class TranscriptEntry
+public sealed record TranscriptEntry
 {
+    public string? Key { get; init; }
+    public string? Group { get; init; }
     public required string Who { get; init; }
     public required string Text { get; init; }
     public required Color Accent { get; init; }
@@ -24,7 +27,7 @@ public sealed class TranscriptEntry
     /// <see cref="Text"/> formatted once (MarkdownText), the first time the row is shown: a long
     /// reply is not re-parsed every time it scrolls past.
     /// </summary>
-    internal Java.Lang.ICharSequence? Formatted { get; set; }
+    internal IReadOnlyList<ChatBlock>? Formatted { get; set; }
 }
 
 /// <summary>
@@ -38,7 +41,20 @@ public sealed class TranscriptEntry
 public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
 {
     private readonly Context _context;
-    private readonly List<TranscriptEntry> _entries = new();
+    private readonly TranscriptRows<TranscriptEntry> _entries = new(e => e.Key, e => e.Group,
+        (a, b) => a.Who == b.Who && a.Text == b.Text && a.Accent.Equals(b.Accent) && Nullable.Equals(a.Ink, b.Ink));
+
+    private sealed class RowHolder : Java.Lang.Object
+    {
+        public long Id;
+        public TranscriptEntry? Entry;
+    }
+
+    public static long? BoundId(View? view) => (view?.Tag as RowHolder)?.Id;
+    public int FindPosition(long id) => _entries.IndexOf(id);
+    public override bool HasStableIds => true;
+    public void ReplaceAll(IEnumerable<TranscriptEntry> entries) => _entries.ReplaceAll(entries);
+    public void ReplaceGroup(string group, IEnumerable<TranscriptEntry> entries) => _entries.ReplaceGroup(group, entries);
 
     public TranscriptAdapter(Context context)
     {
@@ -51,9 +67,9 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
 
     public override int Count => _entries.Count;
 
-    public override TranscriptEntry this[int position] => _entries[position];
+    public override TranscriptEntry this[int position] => _entries[position].Item;
 
-    public override long GetItemId(int position) => position;
+    public override long GetItemId(int position) => _entries[position].Id;
 
     public void Add(TranscriptEntry entry)
     {
@@ -66,48 +82,9 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
         _entries.Add(entry);
     }
 
-    /// <summary>Drops the oldest rows until no more than <paramref name="limit"/> remain.</summary>
-    public void TrimTo(int limit)
-    {
-        if (limit <= 0)
-        {
-            AutomatonDebug.LogError($"TranscriptAdapter.TrimTo: limit is {limit}");
-            return;
-        }
-
-        while (_entries.Count > limit)
-        {
-            _entries.RemoveAt(0);
-        }
-    }
-
     public void Clear()
     {
         _entries.Clear();
-    }
-
-    /// <summary>Removes the newest <paramref name="count"/> rows (a streaming reply's bubbles, redrawn whole).</summary>
-    public void RemoveLast(int count)
-    {
-        if (count <= 0)
-        {
-            return;
-        }
-
-        var keep = Math.Max(0, _entries.Count - count);
-        _entries.RemoveRange(keep, _entries.Count - keep);
-    }
-
-    /// <summary>Replaces the newest row - a reply still being written grows in place.</summary>
-    public void ReplaceLast(TranscriptEntry entry)
-    {
-        if (entry == null || _entries.Count == 0)
-        {
-            AutomatonDebug.LogError("TranscriptAdapter.ReplaceLast: nothing to replace");
-            return;
-        }
-
-        _entries[^1] = entry;
     }
 
     public override View GetView(int position, View? convertView, ViewGroup? parent)
@@ -115,17 +92,17 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
         if (position < 0 || position >= _entries.Count)
         {
             AutomatonDebug.LogError($"TranscriptAdapter.GetView: position {position} is out of range");
-            return convertView ?? BuildRow();
+            return BuildRow();
         }
 
         var row = convertView as LinearLayout ?? BuildRow();
-        Bind(row, _entries[position]);
+        Bind(row, _entries[position].Item, _entries[position].Id);
         return row;
     }
 
     /// <summary>
-    /// The row skeleton. Built once per recycled view and re-filled by
-    /// <see cref="Bind"/>, so scrolling a long conversation allocates nothing.
+    /// The recycled row skeleton. Parsed documents stay with their immutable entry;
+    /// native block views are rebuilt only when a recycled row binds different content.
     /// </summary>
     private LinearLayout BuildRow()
     {
@@ -139,6 +116,13 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
                 ViewGroup.LayoutParams.WrapContent)
         };
         row.SetPadding(0, pad / 2, 0, pad / 2);
+        row.Tag = new RowHolder();
+        row.LongClick += (_, _) =>
+        {
+            if ((row.Tag as RowHolder)?.Entry is { } entry &&
+                _context.GetSystemService(Context.ClipboardService) is ClipboardManager clipboard)
+                clipboard.PrimaryClip = ClipData.NewPlainText(entry.Who, entry.Text);
+        };
 
         var stripe = new View(_context)
         {
@@ -165,23 +149,20 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
         who.SetTypeface(NeonTheme.MonoBold, TypefaceStyle.Bold);
         column.AddView(who);
 
-        // Prose in the ordinary face: monospace is kept for code (MarkdownText), where it means something.
-        var body = new TextView(_context)
-        {
-            TextSize = 15f
-        };
-        body.SetTypeface(Typeface.Default, TypefaceStyle.Normal);
-        body.SetLineSpacing(0f, 1.1f);
-        body.SetTextColor(NeonTheme.Ink);
-        body.SetPadding(0, NeonTheme.Dip(_context, 2f), 0, 0);
-        column.AddView(body);
+        var body = new LinearLayout(_context) { Orientation = Orientation.Vertical };
+        column.AddView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
 
         row.AddView(column);
         return row;
     }
 
-    private void Bind(LinearLayout row, TranscriptEntry entry)
+    private void Bind(LinearLayout row, TranscriptEntry entry, long id)
     {
+        if (row.Tag is not RowHolder holder)
+            row.Tag = holder = new RowHolder();
+        if (holder.Id == id && ReferenceEquals(holder.Entry, entry)) return;
+        holder.Id = id;
+        holder.Entry = entry;
         if (row.ChildCount < 2)
         {
             AutomatonDebug.LogError("TranscriptAdapter.Bind: row is not the expected shape");
@@ -207,11 +188,11 @@ public sealed class TranscriptAdapter : BaseAdapter<TranscriptEntry>
             NeonTheme.Glow(who, entry.Accent, 8f);
         }
 
-        if (column.GetChildAt(1) is TextView body)
+        if (column.GetChildAt(1) is LinearLayout body)
         {
-            entry.Formatted ??= MarkdownText.Format(entry.Text);
-            body.TextFormatted = entry.Formatted;
-            body.SetTextColor(entry.Ink ?? NeonTheme.Ink);
+            body.RemoveAllViews();
+            entry.Formatted ??= TranscriptMarkdown.Parse(entry.Text);
+            body.AddView(MarkdownText.CreateView(_context, entry.Formatted, entry.Ink ?? NeonTheme.Ink));
         }
     }
 }

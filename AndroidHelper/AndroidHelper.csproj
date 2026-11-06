@@ -56,6 +56,7 @@
 
   <ItemGroup>
     <AndroidAsset Include="..\src\Automaton.Core\Licenses\BitMiracle.LibTiff.NET-2.4.660.txt" Link="licenses\BitMiracle.LibTiff.NET-2.4.660.txt" />
+    <PackageReference Include="Markdig" Version="1.4.0" />
     <PackageReference Include="Xamarin.AndroidX.AppCompat" Version="1.7.1.3" />
     <!-- Photos and files sent to a chat are prepared as the desktop prepares them (AttachmentPreparer). -->
     <PackageReference Include="SkiaSharp" Version="3.119.4" />

@@ -14,6 +14,7 @@ using Android.Widget;
 using Automaton.Core.Director;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using AndroidHelper.Presentation;
 
 namespace AndroidHelper;
 
@@ -74,8 +75,15 @@ public class ChatActivity : Activity
     // The chat as last drawn, redrawn when Tools or Think changes.
     private ChatTranscript? _lastTranscript;
 
-    // How many rows at the end are the reply being streamed (its thinking, then its words); redrawn whole.
-    private int _streamEntries;
+    // Streaming groups identify their own rows, even when unrelated notices are appended.
+    private string _replyGroup = string.Empty;
+    private string _directorGroup = string.Empty;
+    private readonly TranscriptLoadGate _loads = new();
+    private int _historyLimit = MessagesShown;
+    private Button? _earlier;
+    private int _notifiedCount;
+    private EventHandler? _tailLayout;
+    private bool _touchingTranscript;
 
     // A streamed reply arrives a few characters at a time, dozens of times a second. Each piece only
     // records the text so far; the bubbles are redrawn at most ten times a second (ReplyRedrawMs).
@@ -135,6 +143,7 @@ public class ChatActivity : Activity
         _pages = new PageNavigator(
             this,
             DirectorPage.Chat,
+            blocksSwipeAt: e => PageNavigator.IsInside(_transcriptList, e),
             pullDownAt: e => PageNavigator.IsAbove(_transcriptList, e),
             pulledDown: OpenChats);
         AutomatonDebug.LogInfo("ChatActivity.OnCreate: Exit");
@@ -177,7 +186,7 @@ public class ChatActivity : Activity
                 _loadedKey = newKey;
                 _loadWaiting = false;
                 _transcript?.Clear();
-                _transcript?.NotifyDataSetChanged();
+                NotifyTranscriptChanged();
             }
 
             SetStatus("A new chat: its first message makes it, in this phone's own project.");
@@ -221,6 +230,9 @@ public class ChatActivity : Activity
             _chat.DevicesChanged -= OnDevicesChanged;
         }
 
+        _loads.Invalidate();
+        _touchingTranscript = false;
+        CancelTailFollow();
         PauseVoice();
         _pages?.Snapshot();
 
@@ -252,8 +264,18 @@ public class ChatActivity : Activity
         }
     }
 
-    public override bool DispatchTouchEvent(MotionEvent? e) =>
-        _pages != null ? _pages.Dispatch(e, ev => base.DispatchTouchEvent(ev)) : base.DispatchTouchEvent(e);
+    public override bool DispatchTouchEvent(MotionEvent? e)
+    {
+        // Observe touches before selectable text or a horizontal code/table view consumes them.
+        if (e?.ActionMasked == MotionEventActions.Down && PageNavigator.IsInside(_transcriptList, e))
+        {
+            _touchingTranscript = true;
+            CancelTailFollow();
+        }
+        else if (e?.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel)
+            _touchingTranscript = false;
+        return _pages != null ? _pages.Dispatch(e, ev => base.DispatchTouchEvent(ev)) : base.DispatchTouchEvent(e);
+    }
 
     /// <summary>The chat list, slid down over this screen (a pull down on the header, or the title).</summary>
     private void OpenChats()
@@ -345,7 +367,15 @@ public class ChatActivity : Activity
         _transcriptList.Divider = null;
         _transcriptList.Selector = new Android.Graphics.Drawables.ColorDrawable(Color.Transparent);
         _transcriptList.CacheColorHint = Color.Transparent;
-        _transcriptList.TranscriptMode = TranscriptMode.Normal;
+        _transcriptList.TranscriptMode = TranscriptMode.Disabled;
+        _earlier = new Button(this) { Text = "Load earlier messages", Visibility = ViewStates.Gone };
+        _earlier.Click += (_, _) =>
+        {
+            if (_loading || _turnRunning || _historyLimit >= 400) return;
+            _historyLimit = Math.Min(400, _historyLimit + MessagesShown);
+            _ = LoadAsync();
+        };
+        root.AddView(_earlier);
         root.AddView(_transcriptList);
 
         // What waits to go with the next message: a chip each, tapped to take it off.
@@ -543,8 +573,19 @@ public class ChatActivity : Activity
             return;
         }
 
+        if (_turnRunning) return; // A stale history response must not replace a streaming turn.
         var device = _settings.ChatDeviceId;
         var state = _settings.ChatStateId;
+        var key = $"{device}/{state}";
+        var firstOpen = _loadedKey != key || _transcript?.Count == 0;
+        if (_loadedKey != key)
+        {
+            _historyLimit = MessagesShown;
+            _lastTranscript = null;
+            _transcript?.Clear();
+            NotifyTranscriptChanged();
+        }
+        var ticket = _loads.Begin(key);
         // A choice not yet read back belongs to the chat it was made in.
         if (_loadedKey != $"{device}/{state}")
         {
@@ -559,15 +600,16 @@ public class ChatActivity : Activity
         AutomatonDebug.LogInfo($"ChatActivity.LoadAsync: Entry - {state} on {device}");
         try
         {
-            var transcript = await _chat.LoadAsync(device, state, MessagesShown);
+            var transcript = await _chat.LoadAsync(device, state, _historyLimit);
             RunOnUiThread(() =>
             {
+                if (!_loads.IsCurrent(ticket, $"{_settings?.ChatDeviceId}/{_settings?.ChatStateId}") || _turnRunning) return;
                 _loading = false;
                 _deskBusy = transcript.IsProcessing;
 
                 // Send or Stop as things stand: only a turn sent from this screen can be stopped here.
                 SetTurnRunning(_turnId != null);
-                Render(transcript, toBottom: true);
+                Render(transcript, toBottom: firstOpen);
                 SetStatus(transcript.IsProcessing ? (transcript.StatusText ?? "Working at the desk…") : string.Empty);
                 RenderBusy();
             });
@@ -577,6 +619,7 @@ public class ChatActivity : Activity
             AutomatonDebug.LogWarning($"ChatActivity.LoadAsync: {ex.Message} - will try again when the device is reachable");
             RunOnUiThread(() =>
             {
+                if (!_loads.IsCurrent(ticket, $"{_settings?.ChatDeviceId}/{_settings?.ChatStateId}") || _turnRunning) return;
                 _loading = false;
                 _loadWaiting = true;
                 RenderBusy();
@@ -613,13 +656,15 @@ public class ChatActivity : Activity
         ShowVerbosity(_pendingVerbosity ?? stored);
 
         _lastTranscript = transcript;
-        _streamEntries = 0;
+        _replyGroup = string.Empty;
         var showTools = _settings.ChatShowTools;
         var showThinking = _settings.ChatShowThinking;
-        _transcript.Clear();
-        if (transcript.HasMore)
+        var rendered = new List<TranscriptEntry>();
+        if (_earlier != null)
         {
-            _transcript.Add(Note("Earlier messages are on the desk."));
+            _earlier.Visibility = transcript.HasMore ? ViewStates.Visible : ViewStates.Gone;
+            _earlier.Enabled = _historyLimit < 400;
+            _earlier.Text = _historyLimit < 400 ? "Load earlier messages" : "Showing up to 400 messages; full history is on the desk";
         }
 
         // A tool call's own part stays "pending" for good; how it went is in the "tool" message
@@ -631,15 +676,22 @@ public class ChatActivity : Activity
             .GroupBy(p => p.CallId!)
             .ToDictionary(g => g.Key, g => g.Last().State!);
 
+        var messageIndex = 0;
         foreach (var message in transcript.Messages)
         {
+            var ordinals = new Dictionary<string, int>();
             foreach (var entry in Entries(message, outcomes, transcript.IsProcessing, showTools, showThinking))
             {
-                _transcript.Add(entry);
+                ordinals.TryGetValue(entry.Who, out var ordinal);
+                ordinals[entry.Who] = ordinal + 1;
+                var messageKey = string.IsNullOrWhiteSpace(message.Id) ? $"legacy:{messageIndex}" : message.Id;
+                rendered.Add(entry with { Key = $"{_loadedKey}/{messageKey}/{entry.Who}/{ordinal}" });
             }
+            messageIndex++;
         }
 
-        _transcript.NotifyDataSetChanged();
+        _transcript.ReplaceAll(rendered);
+        NotifyTranscriptChanged();
         if (toBottom)
         {
             ScrollToEnd();
@@ -670,7 +722,7 @@ public class ChatActivity : Activity
                     yield break;
                 }
 
-                var shown = WithAttachments(text.Trim(), message.Attachments);
+                var shown = WithAttachments(text.Trim('\r', '\n'), message.Attachments);
                 if (string.IsNullOrWhiteSpace(shown))
                 {
                     yield break;
@@ -697,7 +749,7 @@ public class ChatActivity : Activity
                         case "text":
                             if (!string.IsNullOrWhiteSpace(part.Text))
                             {
-                                words.Append(words.Length > 0 ? "\n" : string.Empty).Append(part.Text.Trim());
+                                words.Append(words.Length > 0 ? "\n" : string.Empty).Append(part.Text);
                                 anyWords = true;
                             }
 
@@ -778,36 +830,9 @@ public class ChatActivity : Activity
         }
     }
 
-    private static readonly System.Text.RegularExpressions.Regex ThinkBlock =
-        new("<think>(.*?)(</think>|$)", System.Text.RegularExpressions.RegexOptions.Singleline);
+    private static (string Thinking, string Answer) SplitThinking(string text) => TranscriptText.SplitThinking(text);
 
-    /// <summary>
-    /// Separates a model's inline thinking from its answer. A block still open (the reply is still
-    /// streaming) is thinking so far; a closing tag with no opening one means everything before
-    /// it was thinking (the opening tag was in the prompt).
-    /// </summary>
-    private static (string Thinking, string Answer) SplitThinking(string text)
-    {
-        var thinking = new System.Text.StringBuilder();
-        var answer = text;
-        var close = answer.IndexOf("</think>", StringComparison.Ordinal);
-        var open = answer.IndexOf("<think>", StringComparison.Ordinal);
-        if (close >= 0 && (open < 0 || close < open))
-        {
-            thinking.Append(answer[..close]);
-            answer = answer[(close + "</think>".Length)..];
-        }
-
-        foreach (System.Text.RegularExpressions.Match match in ThinkBlock.Matches(answer))
-        {
-            thinking.Append(thinking.Length > 0 ? "\n" : string.Empty).Append(match.Groups[1].Value);
-        }
-
-        answer = ThinkBlock.Replace(answer, string.Empty);
-        return (thinking.ToString().Trim(), answer.Trim());
-    }
-
-    private static TranscriptEntry Reply(string text) => new() { Who = "Automaton", Text = text.Trim(), Accent = NeonTheme.Magenta };
+    private static TranscriptEntry Reply(string text) => new() { Who = "Automaton", Text = text.Trim('\r', '\n'), Accent = NeonTheme.Magenta };
 
     private static TranscriptEntry Thinking(string text)
     {
@@ -1157,9 +1182,14 @@ public class ChatActivity : Activity
         RenderChips();
         _composer.Text = string.Empty;
         _transcript.Add(new TranscriptEntry { Who = "You", Text = WithAttachments(text, attachments), Accent = NeonTheme.Cyan });
-        _transcript.Add(new TranscriptEntry { Who = "Automaton", Text = "…", Accent = NeonTheme.Magenta });
-        _streamEntries = 1;
-        _transcript.NotifyDataSetChanged();
+        _loads.Invalidate();
+        _loading = false;
+        // Reconciliation must not shrink an already-open history back to the host's
+        // small end-of-turn snapshot. Reserve another history window for the turn.
+        _historyLimit = Math.Min(400, _historyLimit + MessagesShown);
+        var replyGroup = _replyGroup = Guid.NewGuid().ToString("N");
+        _transcript.Add(new TranscriptEntry { Who = "Automaton", Text = "…", Accent = NeonTheme.Magenta, Key = replyGroup + "/Automaton", Group = replyGroup });
+        NotifyTranscriptChanged();
         ScrollToEnd();
         SetTurnRunning(true);
         SetStatus("Sending…");
@@ -1191,8 +1221,8 @@ public class ChatActivity : Activity
                 // Not sent: the attachments wait again, rather than being lost with the message.
                 _pending.InsertRange(0, attachments);
                 RenderChips();
-                _transcript.ReplaceLast(Note($"Not sent: {ex.Message}"));
-                _transcript.NotifyDataSetChanged();
+                _transcript.ReplaceGroup(replyGroup, [Note($"Not sent: {ex.Message}") with { Key = replyGroup + "/error", Group = replyGroup }]);
+                NotifyTranscriptChanged();
                 SetTurnRunning(false);
                 SetStatus(string.Empty);
             });
@@ -1256,14 +1286,13 @@ public class ChatActivity : Activity
             entries.Add(new TranscriptEntry { Who = "Automaton", Text = "…", Accent = NeonTheme.Magenta });
         }
 
-        _transcript.RemoveLast(_streamEntries);
-        foreach (var entry in entries)
+        if (_replyGroup.Length == 0) return;
+        _transcript.ReplaceGroup(_replyGroup, entries.Select(entry => entry with
         {
-            _transcript.Add(entry);
-        }
-
-        _streamEntries = entries.Count;
-        _transcript.NotifyDataSetChanged();
+            Key = _replyGroup + "/" + entry.Who,
+            Group = _replyGroup
+        }));
+        NotifyTranscriptChanged();
     }
 
     private void OnActivity(string turnId, string line)
@@ -1291,13 +1320,14 @@ public class ChatActivity : Activity
             SetTurnRunning(false);
             if (transcript != null && transcript.Messages.Count > 0)
             {
-                Render(transcript);
+                if (_historyLimit > MessagesShown) _ = LoadAsync();
+                else Render(transcript);
                 SetStatus(string.Empty);
             }
             else
             {
                 _transcript?.Add(Note(error ?? "The turn ended."));
-                _transcript?.NotifyDataSetChanged();
+                NotifyTranscriptChanged();
                 ScrollToEnd();
                 SetStatus(string.Empty);
             }
@@ -1600,7 +1630,7 @@ public class ChatActivity : Activity
             _transcript?.Add(Note(on
                 ? (DirectorMode ? "Live with this chat's Director - just talk, and talk over it to interrupt." : "Live - just talk, and talk over the reply to interrupt.")
                 : message));
-            _transcript?.NotifyDataSetChanged();
+            NotifyTranscriptChanged();
             _liveLine = on ? "Listening" : string.Empty;
             _liveThinking = false;
             SetStatus(_liveLine);
@@ -1631,7 +1661,7 @@ public class ChatActivity : Activity
         RunOnUiThread(() =>
         {
             _transcript?.Add(new TranscriptEntry { Who = "You", Text = text, Accent = NeonTheme.Cyan });
-            _transcript?.NotifyDataSetChanged();
+            NotifyTranscriptChanged();
         });
     }
 
@@ -1668,14 +1698,14 @@ public class ChatActivity : Activity
             {
                 _awaitingDirector = false;
                 RenderBusy();
-                _transcript.ReplaceLast(entry);
+                _transcript.ReplaceGroup(_directorGroup, [entry with { Key = _directorGroup, Group = _directorGroup }]);
             }
             else
             {
                 _transcript.Add(entry);
             }
 
-            _transcript.NotifyDataSetChanged();
+            NotifyTranscriptChanged();
         });
     }
 
@@ -1706,8 +1736,9 @@ public class ChatActivity : Activity
         AutomatonDebug.LogInfo($"ChatActivity.SendToDirectorAsync: {text.Length} chars about chat {_settings.ChatStateId}");
         FollowChatDevice();
         _transcript.Add(new TranscriptEntry { Who = "You → Director", Text = text, Accent = NeonTheme.Cyan });
-        _transcript.Add(new TranscriptEntry { Who = "Director", Text = "…", Accent = NeonTheme.Violet });
-        _transcript.NotifyDataSetChanged();
+        var directorGroup = _directorGroup = Guid.NewGuid().ToString("N");
+        _transcript.Add(new TranscriptEntry { Who = "Director", Text = "…", Accent = NeonTheme.Violet, Key = directorGroup, Group = directorGroup });
+        NotifyTranscriptChanged();
         ScrollToEnd();
         _awaitingDirector = true;
         RenderBusy();
@@ -1720,8 +1751,8 @@ public class ChatActivity : Activity
             {
                 _awaitingDirector = false;
                 RenderBusy();
-                _transcript.ReplaceLast(Note("Not sent: not connected."));
-                _transcript.NotifyDataSetChanged();
+                _transcript.ReplaceGroup(directorGroup, [Note("Not sent: not connected.") with { Key = directorGroup, Group = directorGroup }]);
+                NotifyTranscriptChanged();
                 SetStatus(string.Empty);
             });
         }
@@ -1739,6 +1770,7 @@ public class ChatActivity : Activity
         }
 
         var busy = _loading || _turnRunning || _awaitingDirector || _deskBusy || _liveThinking;
+        if (_earlier != null) _earlier.Enabled = !_loading && !_turnRunning && _historyLimit < 400;
         var wanted = busy ? ViewStates.Visible : ViewStates.Invisible;
         if (_busy.Visibility != wanted)
         {
@@ -1776,22 +1808,48 @@ public class ChatActivity : Activity
     /// a long reply made jump. For the next layout the list is told to always follow the end, then
     /// left to follow it only while it shows.
     /// </summary>
+    private void NotifyTranscriptChanged()
+    {
+        if (_transcript == null || _transcriptList == null) return;
+        var list = _transcriptList;
+        var firstPosition = list.FirstVisiblePosition;
+        var first = list.GetChildAt(0);
+        var anchor = TranscriptAdapter.BoundId(first);
+        var top = first?.Top ?? list.PaddingTop;
+        var last = list.GetChildAt(list.ChildCount - 1);
+        var atEnd = !_touchingTranscript && (_notifiedCount == 0 || (list.LastVisiblePosition >= _notifiedCount - 1 &&
+            last != null && last.Bottom <= list.Height - list.PaddingBottom + NeonTheme.Dip(this, 16)));
+        CancelTailFollow();
+        _transcript.NotifyDataSetChanged();
+        _notifiedCount = _transcript.Count;
+        if (atEnd) ScrollToEnd();
+        else if (_transcript.Count > 0)
+        {
+            var position = anchor is { } id ? _transcript.FindPosition(id) : -1;
+            list.SetSelectionFromTop(position >= 0 ? position : Math.Clamp(firstPosition, 0, _transcript.Count - 1), top - list.PaddingTop);
+        }
+    }
+
+    private void CancelTailFollow()
+    {
+        if (_transcriptList is not { } list) return;
+        list.TranscriptMode = TranscriptMode.Disabled;
+        if (_tailLayout != null && list.ViewTreeObserver is { IsAlive: true } observer)
+            observer.GlobalLayout -= _tailLayout;
+        _tailLayout = null;
+    }
+
     private void ScrollToEnd()
     {
         var list = _transcriptList;
-        if (list == null || _transcript == null || _transcript.Count == 0)
-        {
-            return;
-        }
-
+        if (list == null || _transcript == null || _transcript.Count == 0) return;
+        CancelTailFollow();
+        // Follow one layout only. Touching the list cancels it immediately; no delayed
+        // 400 ms callback can take scrolling back from the person reading the chat.
+        _tailLayout = (_, _) => CancelTailFollow();
+        if (list.ViewTreeObserver is { IsAlive: true } observer)
+            observer.GlobalLayout += _tailLayout;
         list.TranscriptMode = TranscriptMode.AlwaysScroll;
         list.RequestLayout();
-        _ui.PostDelayed(() =>
-        {
-            if (_transcriptList != null)
-            {
-                _transcriptList.TranscriptMode = TranscriptMode.Normal;
-            }
-        }, 400);
     }
 }

@@ -1,265 +1,151 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text.RegularExpressions;
+using Android.Content;
 using Android.Graphics;
 using Android.Text;
 using Android.Text.Style;
-using Java.Lang;
+using Android.Views;
+using Android.Widget;
+using AndroidHelper.Presentation;
+using TableColumnAlign = Markdig.Extensions.Tables.TableColumnAlign;
+using ClipboardManager = Android.Content.ClipboardManager;
 
 namespace AndroidHelper;
 
-/// <summary>
-/// A model's markdown as a phone can show it in a chat bubble: headings bold, **bold**, *italic*,
-/// `code` and code blocks in monospace on a dark band, bullets as bullets, and tables - which never
-/// fit a phone's width - as one small block per row ("Header: value" lines). Nothing is clickable:
-/// the bubble is a list row.
-/// </summary>
+/// <summary>Native formatted blocks. Tables and code scroll inside their message; prose wraps.</summary>
 public static class MarkdownText
 {
-    private static readonly Regex HeadingLine = new(@"^\s{0,3}(#{1,6})\s+(.*)$", RegexOptions.Compiled);
-    private static readonly Regex BulletLine = new(@"^(\s*)[-*+]\s+(.*)$", RegexOptions.Compiled);
-    private static readonly Regex NumberedLine = new(@"^(\s*)(\d+[.)])\s+(.*)$", RegexOptions.Compiled);
-    private static readonly Regex RuleLine = new(@"^\s{0,3}([-*_])(\s*\1){2,}\s*$", RegexOptions.Compiled);
-    private static readonly Regex TableRule = new(@"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$", RegexOptions.Compiled);
+    private static readonly Color CodeBand = Color.ParseColor("#141024");
 
-    private static readonly Color CodeBand = Color.Argb(255, 20, 16, 36);
+    public static View CreateView(Context context, IReadOnlyList<ChatBlock> blocks, Color ink)
+    {
+        var column = Column(context);
+        foreach (var block in blocks)
+        {
+            var view = Render(context, block, ink);
+            var layout = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            layout.BottomMargin = NeonTheme.Dip(context, 8);
+            column.AddView(view, layout);
+        }
+        return column;
+    }
 
-    /// <summary>Formats <paramref name="markdown"/> for a TextView.</summary>
-    public static ICharSequence Format(string? markdown)
+    private static LinearLayout Column(Context context) => new(context) { Orientation = Orientation.Vertical };
+
+    private static View Render(Context context, ChatBlock block, Color ink)
+    {
+        switch (block)
+        {
+            case Paragraph paragraph:
+                var text = Text(context, paragraph.Runs, ink);
+                if (paragraph.Heading > 0)
+                {
+                    text.TextSize = 15f * (paragraph.Heading switch { 1 => 1.5f, 2 => 1.3f, _ => 1.1f });
+                    text.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
+                }
+                return text;
+            case Code code:
+                var codePanel = Column(context);
+                codePanel.SetBackgroundColor(CodeBand);
+                var bar = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+                var language = new TextView(context) { Text = string.IsNullOrWhiteSpace(code.Language) ? "Code" : code.Language, TextSize = 11 };
+                language.SetTextColor(NeonTheme.Dim);
+                bar.AddView(language, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+                var copy = new Button(context) { Text = "Copy", TextSize = 11 };
+                copy.Click += (_, _) =>
+                {
+                    if (context.GetSystemService(Context.ClipboardService) is ClipboardManager clipboard)
+                        clipboard.PrimaryClip = ClipData.NewPlainText("Code", code.Text);
+                };
+                bar.AddView(copy);
+                codePanel.AddView(bar);
+                var codeText = Text(context, [new(code.Text)], ink);
+                codeText.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
+                codeText.TextSize = 13;
+                codeText.SetHorizontallyScrolling(true);
+                codeText.SetPadding(NeonTheme.Dip(context, 8), NeonTheme.Dip(context, 6), NeonTheme.Dip(context, 8), NeonTheme.Dip(context, 6));
+                var codeScroll = new HorizontalScrollView(context) { FillViewport = false };
+                codeScroll.AddView(codeText, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+                codePanel.AddView(codeScroll);
+                return codePanel;
+            case ChatTable table:
+                var tableLayout = new TableLayout(context) { StretchAllColumns = false };
+                for (var row = 0; row < table.Rows.Count; row++)
+                {
+                    var tr = new TableRow(context);
+                    if (row == 0 && table.HasHeader) tr.SetBackgroundColor(NeonTheme.PanelHigh);
+                    for (var col = 0; col < table.Rows[row].Count; col++)
+                    {
+                        var cell = Text(context, table.Rows[row][col], ink);
+                        cell.SetMinWidth(NeonTheme.Dip(context, 96));
+                        cell.SetMaxWidth(NeonTheme.Dip(context, 240));
+                        cell.SetPadding(NeonTheme.Dip(context, 10), NeonTheme.Dip(context, 6), NeonTheme.Dip(context, 10), NeonTheme.Dip(context, 6));
+                        if (row == 0 && table.HasHeader) cell.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
+                        cell.Gravity = col < table.Alignments.Count ? table.Alignments[col] switch
+                        {
+                            TableColumnAlign.Right => GravityFlags.Right,
+                            TableColumnAlign.Center => GravityFlags.CenterHorizontal,
+                            _ => GravityFlags.Left
+                        } : GravityFlags.Left;
+                        tr.AddView(cell);
+                    }
+                    tableLayout.AddView(tr);
+                    var divider = new View(context); divider.SetBackgroundColor(NeonTheme.Dim);
+                    tableLayout.AddView(divider, new TableLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, NeonTheme.Dip(context, 1)));
+                }
+                var tableScroll = new HorizontalScrollView(context) { FillViewport = false };
+                tableScroll.AddView(tableLayout, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+                return tableScroll;
+            case ChatList list:
+                var items = Column(context);
+                for (var i = 0; i < list.Items.Count; i++)
+                {
+                    var row = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+                    var marker = Text(context, [new(list.Ordered ? $"{list.Start + i}." : "•")], ink);
+                    marker.SetPadding(0, 0, NeonTheme.Dip(context, 10), 0);
+                    row.AddView(marker);
+                    row.AddView(CreateView(context, list.Items[i], ink), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+                    items.AddView(row);
+                }
+                return items;
+            case Quote quote:
+                var quoted = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+                var stripe = new View(context); stripe.SetBackgroundColor(NeonTheme.Violet);
+                quoted.AddView(stripe, new LinearLayout.LayoutParams(NeonTheme.Dip(context, 3), ViewGroup.LayoutParams.MatchParent));
+                var body = CreateView(context, quote.Blocks, ink);
+                body.SetPadding(NeonTheme.Dip(context, 12), 0, 0, 0);
+                quoted.AddView(body, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+                return quoted;
+            default:
+                var rule = new View(context); rule.SetBackgroundColor(NeonTheme.Dim);
+                rule.SetMinimumHeight(NeonTheme.Dip(context, 1));
+                return rule;
+        }
+    }
+
+    private static TextView Text(Context context, IReadOnlyList<TextRun> runs, Color ink)
     {
         var output = new SpannableStringBuilder();
-        if (string.IsNullOrEmpty(markdown))
+        foreach (var run in runs)
         {
-            return output;
+            var start = output.Length();
+            output.Append(run.Text);
+            var end = output.Length();
+            if (start == end) continue;
+            var bold = run.Style.HasFlag(TextStyle.Bold);
+            var italic = run.Style.HasFlag(TextStyle.Italic);
+            if (bold || italic) output.SetSpan(new StyleSpan(bold && italic ? TypefaceStyle.BoldItalic : bold ? TypefaceStyle.Bold : TypefaceStyle.Italic), start, end, SpanTypes.ExclusiveExclusive);
+            if (run.Style.HasFlag(TextStyle.Code))
+            {
+                output.SetSpan(new TypefaceSpan("monospace"), start, end, SpanTypes.ExclusiveExclusive);
+                output.SetSpan(new BackgroundColorSpan(CodeBand), start, end, SpanTypes.ExclusiveExclusive);
+            }
+            if (run.Style.HasFlag(TextStyle.Strike)) output.SetSpan(new StrikethroughSpan(), start, end, SpanTypes.ExclusiveExclusive);
+            if (run.Style.HasFlag(TextStyle.Link)) output.SetSpan(new UnderlineSpan(), start, end, SpanTypes.ExclusiveExclusive);
         }
-
-        var lines = markdown.Replace("\r\n", "\n").Split('\n');
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i];
-
-            // A fenced code block, as it is: monospace on a band.
-            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
-            {
-                var code = new List<string>();
-                i++;
-                while (i < lines.Length && !lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal))
-                {
-                    code.Add(lines[i]);
-                    i++;
-                }
-
-                NewParagraph(output);
-                Styled(output, string.Join("\n", code), new TypefaceSpan("monospace"), new RelativeSizeSpan(0.85f), new BackgroundColorSpan(CodeBand));
-                continue;
-            }
-
-            // A table: header, rule, rows - each row becomes a block of "Header: value" lines.
-            if (line.TrimStart().StartsWith('|') && i + 1 < lines.Length && TableRule.IsMatch(lines[i + 1]))
-            {
-                var headers = Cells(line);
-                i += 2;
-                var first = true;
-                while (i < lines.Length && lines[i].TrimStart().StartsWith('|'))
-                {
-                    var cells = Cells(lines[i]);
-                    NewParagraph(output);
-                    if (!first)
-                    {
-                        output.Append("\n");
-                    }
-
-                    first = false;
-                    for (var c = 0; c < cells.Count; c++)
-                    {
-                        if (c > 0)
-                        {
-                            output.Append("\n");
-                        }
-
-                        var header = c < headers.Count ? headers[c] : string.Empty;
-                        if (header.Length > 0 && headers.Count > 1)
-                        {
-                            Styled(output, header + ": ", new StyleSpan(TypefaceStyle.Bold));
-                        }
-
-                        Inline(output, cells[c]);
-                    }
-
-                    i++;
-                }
-
-                i--;
-                continue;
-            }
-
-            NewLine(output, i);
-            if (RuleLine.IsMatch(line))
-            {
-                Styled(output, "────────", new ForegroundColorSpan(NeonTheme.Dim));
-                continue;
-            }
-
-            var heading = HeadingLine.Match(line);
-            if (heading.Success)
-            {
-                var start = output.Length();
-                Inline(output, heading.Groups[2].Value);
-                output.SetSpan(new StyleSpan(TypefaceStyle.Bold), start, output.Length(), SpanTypes.ExclusiveExclusive);
-                output.SetSpan(new RelativeSizeSpan(heading.Groups[1].Value.Length <= 2 ? 1.2f : 1.1f), start, output.Length(), SpanTypes.ExclusiveExclusive);
-                continue;
-            }
-
-            var bullet = BulletLine.Match(line);
-            if (bullet.Success)
-            {
-                output.Append(new string(' ', bullet.Groups[1].Value.Length) + "• ");
-                Inline(output, bullet.Groups[2].Value);
-                continue;
-            }
-
-            var numbered = NumberedLine.Match(line);
-            if (numbered.Success)
-            {
-                output.Append(new string(' ', numbered.Groups[1].Value.Length) + numbered.Groups[2].Value + " ");
-                Inline(output, numbered.Groups[3].Value);
-                continue;
-            }
-
-            if (line.TrimStart().StartsWith('>'))
-            {
-                var start = output.Length();
-                Inline(output, line.TrimStart().TrimStart('>').TrimStart());
-                output.SetSpan(new StyleSpan(TypefaceStyle.Italic), start, output.Length(), SpanTypes.ExclusiveExclusive);
-                output.SetSpan(new ForegroundColorSpan(NeonTheme.Dim), start, output.Length(), SpanTypes.ExclusiveExclusive);
-                continue;
-            }
-
-            Inline(output, line);
-        }
-
-        return output;
-    }
-
-    /// <summary>A line break before every line but the first.</summary>
-    private static void NewLine(SpannableStringBuilder output, int index)
-    {
-        if (index > 0 && output.Length() > 0)
-        {
-            output.Append("\n");
-        }
-    }
-
-    /// <summary>A block (code, a table row) starts on a line of its own.</summary>
-    private static void NewParagraph(SpannableStringBuilder output)
-    {
-        if (output.Length() > 0 && output.CharAt(output.Length() - 1) != '\n')
-        {
-            output.Append("\n");
-        }
-    }
-
-    private static List<string> Cells(string row)
-    {
-        var trimmed = row.Trim();
-        if (trimmed.StartsWith('|'))
-        {
-            trimmed = trimmed[1..];
-        }
-
-        if (trimmed.EndsWith('|'))
-        {
-            trimmed = trimmed[..^1];
-        }
-
-        return trimmed.Split('|').Select(c => c.Trim()).ToList();
-    }
-
-    private static void Styled(SpannableStringBuilder output, string text, params Java.Lang.Object[] spans)
-    {
-        var start = output.Length();
-        output.Append(text);
-        foreach (var span in spans)
-        {
-            output.SetSpan(span, start, output.Length(), SpanTypes.ExclusiveExclusive);
-        }
-    }
-
-    /// <summary>`code`, **bold**, __bold__, *italic*, and [text](link) shown as its text.</summary>
-    private static void Inline(SpannableStringBuilder output, string text)
-    {
-        var i = 0;
-        while (i < text.Length)
-        {
-            if (text[i] == '`')
-            {
-                var end = text.IndexOf('`', i + 1);
-                if (end > i)
-                {
-                    Styled(output, text[(i + 1)..end], new TypefaceSpan("monospace"), new BackgroundColorSpan(CodeBand));
-                    i = end + 1;
-                    continue;
-                }
-            }
-
-            if ((text.AsSpan(i).StartsWith("**") || text.AsSpan(i).StartsWith("__")) && i + 2 < text.Length)
-            {
-                var marker = text.Substring(i, 2);
-                var end = text.IndexOf(marker, i + 2, StringComparison.Ordinal);
-                if (end > i + 2)
-                {
-                    var start = output.Length();
-                    Inline(output, text[(i + 2)..end]);
-                    output.SetSpan(new StyleSpan(TypefaceStyle.Bold), start, output.Length(), SpanTypes.ExclusiveExclusive);
-                    i = end + 2;
-                    continue;
-                }
-            }
-
-            // *italic*, but not a lone * or one before a space ("2 * 3").
-            if (text[i] == '*' && i + 1 < text.Length && !char.IsWhiteSpace(text[i + 1]))
-            {
-                var end = text.IndexOf('*', i + 1);
-                if (end > i + 1 && !char.IsWhiteSpace(text[end - 1]))
-                {
-                    var start = output.Length();
-                    Inline(output, text[(i + 1)..end]);
-                    output.SetSpan(new StyleSpan(TypefaceStyle.Italic), start, output.Length(), SpanTypes.ExclusiveExclusive);
-                    i = end + 1;
-                    continue;
-                }
-            }
-
-            if (text[i] == '[')
-            {
-                var close = text.IndexOf("](", i + 1, StringComparison.Ordinal);
-                var paren = close > i ? text.IndexOf(')', close + 2) : -1;
-                if (close > i && paren > close)
-                {
-                    Styled(output, text[(i + 1)..close], new UnderlineSpan());
-                    i = paren + 1;
-                    continue;
-                }
-            }
-
-            var next = NextMarker(text, i + 1);
-            output.Append(text[i..next]);
-            i = next;
-        }
-    }
-
-    /// <summary>Where the next character that might start formatting is, or the end.</summary>
-    private static int NextMarker(string text, int from)
-    {
-        for (var i = from; i < text.Length; i++)
-        {
-            if (text[i] is '`' or '*' or '_' or '[')
-            {
-                return i;
-            }
-        }
-
-        return text.Length;
+        var text = new TextView(context) { TextSize = 15, TextFormatted = output };
+        text.SetTypeface(Typeface.Default, TypefaceStyle.Normal);
+        text.SetTextColor(ink);
+        text.SetLineSpacing(0, 1.1f);
+        text.SetTextIsSelectable(true);
+        return text;
     }
 }

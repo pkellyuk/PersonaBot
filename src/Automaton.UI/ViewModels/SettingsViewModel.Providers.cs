@@ -150,6 +150,37 @@ public partial class SettingsViewModel : ViewModelBase
         ProviderShareNotification?.Invoke(this, "Provider broadcast sent");
     }
 
+    /// <summary>
+    /// Sends every configured provider to the connected devices, one share each. A device
+    /// that already has a provider of the same key keeps its own, as with a single share.
+    /// </summary>
+    [RelayCommand]
+    private void ShareAllProviders()
+    {
+        if (_remoteSessionService == null)
+        {
+            StatusMessage = "Connection service not available.";
+            return;
+        }
+
+        if (_config.Providers.Count == 0)
+        {
+            StatusMessage = "No providers to share.";
+            return;
+        }
+
+        foreach (var (key, providerConfig) in _config.Providers.ToList())
+        {
+            var name = Providers.FirstOrDefault(p => p.Key == key)?.Name ?? key;
+            _remoteSessionService.ShareProvider(key, providerConfig, name);
+        }
+
+        var message = $"Broadcast {_config.Providers.Count} provider(s)";
+        AutomatonDebug.Log($"[SETTINGS]->[PROVIDERS]->[SHARE_ALL] {message}");
+        StatusMessage = message;
+        ProviderShareNotification?.Invoke(this, message);
+    }
+
     [RelayCommand]
     private void DeleteProvider(string? key)
     {

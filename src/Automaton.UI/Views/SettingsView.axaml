@@ -483,7 +483,7 @@
                 </Border>
 
                 <Grid IsVisible="{Binding #SettingsRoot.UseCompactLayout, Converter={StaticResource InverseBoolConverter}}"
-                      ColumnDefinitions="*,Auto,Auto,Auto"
+                      ColumnDefinitions="*,Auto,Auto,Auto,Auto"
                       Margin="0,0,0,10"
                       >
                     <TextBlock Text="LLM Providers"
@@ -509,6 +509,15 @@
                             Padding="12,8"
                             Margin="8,0,0,0"/>
                     <Button Grid.Column="3"
+                            Content="Share All Providers"
+                            IsVisible="{Binding ShowProviderSettings}"
+                            Command="{Binding ShareAllProvidersCommand}"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            Foreground="{StaticResource TextPrimaryBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            Margin="8,0,0,0"/>
+                    <Button Grid.Column="4"
                             Content="Delete Provider"
                             IsVisible="{Binding ShowProviderSettings}"
                             IsEnabled="{Binding CanDeleteSelectedProvider}"
@@ -539,6 +548,14 @@
                     <Button Content="Share Provider"
                             IsVisible="{Binding ShowProviderSettings}"
                             Command="{Binding ShareProviderCommand}"
+                            Background="{StaticResource BgTertiaryBrush}"
+                            Foreground="{StaticResource TextPrimaryBrush}"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            HorizontalAlignment="Stretch"/>
+                    <Button Content="Share All Providers"
+                            IsVisible="{Binding ShowProviderSettings}"
+                            Command="{Binding ShareAllProvidersCommand}"
                             Background="{StaticResource BgTertiaryBrush}"
                             Foreground="{StaticResource TextPrimaryBrush}"
                             CornerRadius="6"

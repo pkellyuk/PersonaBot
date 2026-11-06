@@ -32,7 +32,7 @@ internal sealed record CliModelCommand(string Action, string? Provider = null, s
         return result;
     }
 
-    private static bool Supported(ProviderConfig provider) => provider.Type?.ToLowerInvariant() is "mock" or "llamacpp" or "openai-compatible" or "openai_compatible";
+    private static bool Supported(ProviderConfig provider) => provider.Type?.ToLowerInvariant() == "mock" || Automaton.Core.Models.ProviderTypes.IsOpenAIHttp(provider.Type);
 
     internal static CliModelSelection Select(AppConfig config, string? provider, string? model)
     {

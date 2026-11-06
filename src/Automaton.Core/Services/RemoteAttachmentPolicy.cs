@@ -8,7 +8,7 @@ public static class RemoteAttachmentPolicy
 {
     public static RemoteAttachmentCapabilities Capabilities(string? providerType) => new()
     {
-        Images = providerType?.ToLowerInvariant() is "llamacpp" or "openai-compatible" or "openai_compatible"
+        Images = ProviderTypes.IsOpenAIHttp(providerType)
     };
 
     public static void Validate(IReadOnlyList<ChatAttachment>? attachments, RemoteAttachmentCapabilities? capabilities)

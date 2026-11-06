@@ -135,9 +135,9 @@ internal sealed record CliDiagnosticsCommand(string Action, string Format = "tex
         try
         {
             var selection = CliModelSelection.Resolve(config, null, null, null); var provider = selection.Provider;
-            if (provider.Type?.ToLowerInvariant() is not ("mock" or "llamacpp" or "openai-compatible" or "openai_compatible"))
+            if (!(provider.Type?.ToLowerInvariant() == "mock" || Automaton.Core.Models.ProviderTypes.IsOpenAIHttp(provider.Type)))
                 return new("model", "unsupported", "The selected provider type is not supported by the CLI provider factory.");
-            if (provider.Type.ToLowerInvariant() != "mock" && (!Uri.TryCreate(provider.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")))
+            if (provider.Type?.ToLowerInvariant() != "mock" && (!Uri.TryCreate(provider.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")))
                 return new("model", "invalid", "The selected provider needs an absolute HTTP(S) base URL. Endpoint and credentials were omitted.");
             return new("model", "configured", Safe(selection.ProviderKey) + " / " + Safe(selection.ModelId) + ": local selection/limits valid; authentication and model execution were not tested.");
         }

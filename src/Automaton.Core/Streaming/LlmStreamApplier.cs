@@ -116,6 +116,28 @@ public static class LlmStreamApplier
                 builder.Apply(toolCall.Id, toolCall.Type, toolCall.Name, toolCall.ArgumentsFragment);
                 break;
 
+            case ToolCallArgumentsDoneEvent argumentsDone:
+                if (!toolCalls.TryGetValue(argumentsDone.Index, out var doneBuilder))
+                {
+                    doneBuilder = new StreamingToolCallBuilder();
+                    toolCalls[argumentsDone.Index] = doneBuilder;
+                }
+                doneBuilder.ReplaceArguments(argumentsDone.Arguments);
+                break;
+
+            case ReasoningItemEvent reasoningItem:
+                aiResponse.ReasoningItems.Add(new ProviderReasoningItem
+                {
+                    Id = reasoningItem.Id,
+                    EncryptedContent = reasoningItem.EncryptedContent
+                });
+                break;
+
+            case StreamFailedEvent failed:
+                aiResponse.StreamError = failed.Message;
+                aiResponse.FinishReason = "error";
+                break;
+
             case UsageEvent usage:
                 aiResponse.Usage = new AIUsage
                 {
@@ -251,6 +273,18 @@ public sealed class StreamingToolCallBuilder
         {
             _arguments.Append(argumentsFragment);
         }
+    }
+
+    /// <summary>Takes the complete arguments in place of the fragments gathered so far.</summary>
+    public void ReplaceArguments(string? arguments)
+    {
+        if (arguments == null)
+        {
+            return;
+        }
+
+        _arguments.Clear();
+        _arguments.Append(arguments);
     }
 
     public ToolCallRequest? ToToolCallRequest()

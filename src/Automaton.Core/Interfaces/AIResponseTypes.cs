@@ -67,6 +67,29 @@ public class AIResponse
     /// made the call - so the agent loop has to say so, or it makes the same oversized call again.
     /// </summary>
     public List<string> TruncatedToolCalls { get; set; } = new();
+
+    /// <summary>
+    /// The reasoning items a <c>/responses</c> endpoint returned, in order. The model needs them
+    /// back on the next request of the same turn, or it starts each tool step without its own
+    /// thinking. Empty for <c>/chat/completions</c>.
+    /// </summary>
+    public List<ProviderReasoningItem> ReasoningItems { get; set; } = new();
+
+    /// <summary>
+    /// Set when the endpoint reported a failure inside a stream that had started successfully
+    /// (a <c>/responses</c> <c>response.failed</c> or <c>error</c> event).
+    /// </summary>
+    public string? StreamError { get; set; }
+}
+
+/// <summary>One reasoning item from a <c>/responses</c> reply, kept to send back unchanged.</summary>
+public class ProviderReasoningItem
+{
+    [System.Text.Json.Serialization.JsonPropertyName("id")]
+    public string? Id { get; set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("encrypted_content")]
+    public string? EncryptedContent { get; set; }
 }
 
 /// <summary>

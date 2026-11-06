@@ -67,6 +67,7 @@ public partial class MainWindowViewModel
             });
         }
 
+        ProviderReasoningItems.Attach(assistantMessage, response);
         return assistantMessage;
     }
 

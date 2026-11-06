@@ -35,8 +35,7 @@ public class ProviderFactory : IProviderFactory
         }
 
         // OpenAI-compatible endpoints require a base URL.
-        if ((providerType == "llamacpp" || providerType == "openai-compatible" || providerType == "openai_compatible")
-            && string.IsNullOrEmpty(config.BaseUrl))
+        if (ProviderTypes.IsOpenAIHttp(providerType) && string.IsNullOrEmpty(config.BaseUrl))
         {
             throw new ArgumentException($"Base URL is required for provider: {providerId}");
         }
@@ -47,6 +46,8 @@ public class ProviderFactory : IProviderFactory
             "llamacpp" => CreateLlamaCppProvider(providerId, config),
             "openai-compatible" => CreateLlamaCppProvider(providerId, config),
             "openai_compatible" => CreateLlamaCppProvider(providerId, config),
+            ProviderTypes.OpenAIResponses => CreateResponsesProvider(config),
+            "openai_responses" => CreateResponsesProvider(config),
             _ => throw new NotSupportedException($"Provider type not supported: {config.Type}")
         };
     }
@@ -63,5 +64,13 @@ public class ProviderFactory : IProviderFactory
         return _httpClient == null
             ? new LlamaCppHttpProvider(config.BaseUrl!, config.ApiKey, config.RequestParameters, logger)
             : new LlamaCppHttpProvider(_httpClient, config.BaseUrl!, config.ApiKey, config.RequestParameters, logger);
+    }
+
+    private IAIProvider CreateResponsesProvider(ProviderConfig config)
+    {
+        var logger = _loggerFactory.CreateLogger<LlamaCppHttpProvider>();
+        return _httpClient == null
+            ? new OpenAIResponsesProvider(config.BaseUrl!, config.ApiKey, config.RequestParameters, logger)
+            : new OpenAIResponsesProvider(_httpClient, config.BaseUrl!, config.ApiKey, config.RequestParameters, logger);
     }
 }

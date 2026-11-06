@@ -47,6 +47,8 @@ public static class ConversationMessageFactory
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CreateAssistantMessage: Added tool part - tool={tc.Tool}, callId={tc.Id}");
         }
 
+        ProviderReasoningItems.Attach(assistantMessage, response);
+
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[PROVIDERHTTPCHECK] CreateAssistantMessage: Exit - {assistantMessage.Parts.Count} parts total");
         return assistantMessage;
     }

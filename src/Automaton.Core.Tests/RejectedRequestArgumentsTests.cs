@@ -67,7 +67,7 @@ public sealed class RejectedRequestArgumentsTests
     {
         // As Azure does: refuses the first unknown field it reaches, one per answer.
         var strict = new[] { "chat_template_kwargs", "reasoning_budget_tokens" };
-        using var server = new FakeEndpoint(body =>
+        using var server = new FakeModelEndpoint(body =>
         {
             var refused = strict.FirstOrDefault(field => JsonDocument.Parse(body).RootElement.TryGetProperty(field, out _));
             return refused == null
@@ -101,7 +101,7 @@ public sealed class RejectedRequestArgumentsTests
     public async Task AModelThatWantsMaxCompletionTokens_GetsThem_AndItsNeighbourKeepsMaxTokens()
     {
         // One Azure address, two deployments, and GPT 6.1 refuses one field per answer.
-        using var server = new FakeEndpoint(body =>
+        using var server = new FakeModelEndpoint(body =>
         {
             var request = JsonDocument.Parse(body).RootElement;
             if (request.GetProperty("model").GetString() != "gpt-6.1-terra")
@@ -147,7 +147,7 @@ public sealed class RejectedRequestArgumentsTests
     [Fact]
     public async Task ARefusalThatComesBackAfterTheChange_ReachesTheChatInsteadOfLooping()
     {
-        using var server = new FakeEndpoint(_ => (400, TokenLimitRefusal));
+        using var server = new FakeModelEndpoint(_ => (400, TokenLimitRefusal));
         var provider = new LlamaCppHttpProvider(server.BaseUrl, null);
 
         var failure = await Assert.ThrowsAnyAsync<Exception>(() => provider.GenerateResponseAsync(
@@ -163,7 +163,7 @@ public sealed class RejectedRequestArgumentsTests
     [Fact]
     public async Task ARefusalOfAnythingElse_StillReachesTheChat()
     {
-        using var server = new FakeEndpoint(_ => (400, "{\"error\":{\"message\":\"Unrecognized request argument supplied: logit_bias\"}}"));
+        using var server = new FakeModelEndpoint(_ => (400, "{\"error\":{\"message\":\"Unrecognized request argument supplied: logit_bias\"}}"));
         var provider = new LlamaCppHttpProvider(server.BaseUrl, null);
 
         var failure = await Assert.ThrowsAnyAsync<Exception>(() => provider.GenerateResponseAsync(
@@ -173,79 +173,5 @@ public sealed class RejectedRequestArgumentsTests
 
         Assert.Contains("logit_bias", failure.Message);
         Assert.Single(server.Requests);
-    }
-
-    /// <summary>Just enough HTTP on a local port, so the real provider sends its real request.</summary>
-    private sealed class FakeEndpoint : IDisposable
-    {
-        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-        private readonly Func<string, (int Status, string Body)> _answer;
-        private readonly CancellationTokenSource _stop = new();
-
-        public FakeEndpoint(Func<string, (int Status, string Body)> answer)
-        {
-            _answer = answer;
-            _listener.Start();
-            BaseUrl = $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/v1";
-            _ = Task.Run(ServeAsync);
-        }
-
-        public string BaseUrl { get; }
-
-        public List<string> Requests { get; } = new();
-
-        private async Task ServeAsync()
-        {
-            while (!_stop.IsCancellationRequested)
-            {
-                try
-                {
-                    using var client = await _listener.AcceptTcpClientAsync(_stop.Token);
-                    var stream = client.GetStream();
-                    var body = await ReadBodyAsync(stream);
-                    Requests.Add(body);
-                    var (status, answer) = _answer(body);
-                    var bytes = Encoding.UTF8.GetBytes(answer);
-                    var head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : "Bad Request")}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
-                    await stream.WriteAsync(Encoding.ASCII.GetBytes(head));
-                    await stream.WriteAsync(bytes);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-            }
-        }
-
-        private static async Task<string> ReadBodyAsync(NetworkStream stream)
-        {
-            var received = new MemoryStream();
-            var buffer = new byte[8192];
-            while (true)
-            {
-                var read = await stream.ReadAsync(buffer);
-                received.Write(buffer, 0, read);
-                var text = Encoding.UTF8.GetString(received.ToArray());
-                var split = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-                if (split < 0)
-                {
-                    continue;
-                }
-
-                var length = text[..split].Split("\r\n")
-                    .First(line => line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
-                    .Split(':')[1].Trim();
-                if (received.Length >= split + 4 + int.Parse(length))
-                {
-                    return text[(split + 4)..];
-                }
-            }
-        }
-
-        public void Dispose()
-        {
-            _stop.Cancel();
-            _listener.Stop();
-        }
     }
 }

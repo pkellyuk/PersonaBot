@@ -23,6 +23,9 @@ using Debug = AutomatonDebug;
 
 /// <summary>
 /// llama.cpp provider using direct HTTP calls to OpenAI-compatible API.
+/// <see cref="OpenAIResponsesProvider"/> derives from it to speak <c>/responses</c> instead: it
+/// replaces the request, the endpoint path and the whole-reply parse, and shares the rest -
+/// sending, retries, refused fields, streaming, loop detection and truncation.
 /// </summary>
 public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
 {
@@ -32,12 +35,15 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
     private readonly HttpClient _httpClient;
     private readonly bool _borrowedClient;
     private readonly ILogger<LlamaCppHttpProvider>? _logger;
-    private readonly string _baseUrl;
+    private protected readonly string _baseUrl;
     private readonly string? _apiKey;
-    private readonly IReadOnlyDictionary<string, JsonElement> _requestParameters;
+    private protected readonly IReadOnlyDictionary<string, JsonElement> _requestParameters;
     private readonly SemaphoreSlim _requestGate = new(1, 1);
 
-    public string Id => "llamacpp";
+    public virtual string Id => "llamacpp";
+
+    /// <summary>The endpoint path under the base URL that requests go to.</summary>
+    private protected virtual string RequestPath => "chat/completions";
 
     public LlamaCppHttpProvider(
         string baseUrl,
@@ -63,7 +69,7 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
     {
     }
 
-    private LlamaCppHttpProvider(string baseUrl, string? apiKey, IReadOnlyDictionary<string, JsonElement>? requestParameters,
+    private protected LlamaCppHttpProvider(string baseUrl, string? apiKey, IReadOnlyDictionary<string, JsonElement>? requestParameters,
         ILogger<LlamaCppHttpProvider>? logger, HttpClient? httpClient)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.Constructor] Creating provider for base URL: {baseUrl}");
@@ -111,10 +117,7 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
             AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.GenerateResponseAsync] Generating response with llama.cpp at {_baseUrl}, model: {model}");
 
             var useStreaming = textDeltaCallback != null;
-            var json = BuildChatRequestPayload(messages, tools, model, temperature, maxTokens, useStreaming);
-
-            // Validate and sanitize: ensure only one system prompt at position 0
-            json = SanitizeRequestJson(json);
+            var json = BuildRequestJson(messages, tools, model, temperature, maxTokens, useStreaming);
 
             using var response = await SendRequestWithRetryAsync(json, model, useStreaming, cancellationToken);
 
@@ -144,6 +147,26 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
             }
         }
     }
+
+    /// <summary>The request body for this provider's API format.</summary>
+    private protected virtual string BuildRequestJson(
+        List<Message> messages,
+        Dictionary<string, JsonSchema> tools,
+        string model,
+        double? temperature,
+        int? maxTokens,
+        bool useStreaming)
+    {
+        // Validate and sanitize: ensure only one system prompt at position 0
+        return SanitizeRequestJson(BuildChatRequestPayload(messages, tools, model, temperature, maxTokens, useStreaming));
+    }
+
+    /// <summary>
+    /// The request fields a 400 may name as refused and that can be taken off the request.
+    /// Only the configured extras: what the request needs is never dropped.
+    /// </summary>
+    private protected virtual IEnumerable<string> OptionalRequestFields() =>
+        _requestParameters.Keys.Where(key => !ReservedRequestParameterKeys.Contains(key));
 
     private string BuildChatRequestPayload(
         List<Message> messages,
@@ -220,7 +243,7 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
             throw new ArgumentException("Request JSON must not be empty.", nameof(json));
         }
 
-        var completionsUrl = $"{_baseUrl}/chat/completions";
+        var completionsUrl = $"{_baseUrl}/{RequestPath}";
         var attempt = 0;
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.SendRequestWithRetryAsync] Entry - url={completionsUrl}, streaming={useStreaming}");
 
@@ -290,7 +313,7 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
                     model,
                     json,
                     errorContent,
-                    _requestParameters.Keys.Where(key => !ReservedRequestParameterKeys.Contains(key)),
+                    OptionalRequestFields(),
                     out var revised,
                     out var refused))
             {
@@ -371,16 +394,7 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
         var responseJson = await response.Content.ReadAsStringAsync(cancellationToken);
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.ReadNonStreamingResponseAsync] Response received, length: {responseJson.Length}");
 
-        var responseObj = JsonSerializer.Deserialize<OpenAIResponse>(responseJson);
-
-        if (responseObj == null)
-        {
-            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[LlamaCppHttpProvider.ReadNonStreamingResponseAsync] Failed to deserialize response");
-            throw new InvalidOperationException("Failed to deserialize response");
-        }
-
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.ReadNonStreamingResponseAsync] Deserialized response successfully");
-        var aiResponse = CreateAiResponse(responseObj);
+        var aiResponse = ParseResponse(responseJson);
 
         if (textDeltaCallback != null)
         {
@@ -405,13 +419,31 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
         return aiResponse;
     }
 
+    /// <summary>A whole (non-streamed) reply in this provider's API format.</summary>
+    private protected virtual AIResponse ParseResponse(string responseJson)
+    {
+        var responseObj = JsonSerializer.Deserialize<OpenAIResponse>(responseJson);
+
+        if (responseObj == null)
+        {
+            AutomatonDebug.Log(AutomatonDebug.DEBUG_ERROR, $"[LlamaCppHttpProvider.ReadNonStreamingResponseAsync] Failed to deserialize response");
+            throw new InvalidOperationException("Failed to deserialize response");
+        }
+
+        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[LlamaCppHttpProvider.ReadNonStreamingResponseAsync] Deserialized response successfully");
+        return CreateAiResponse(responseObj);
+    }
+
     private static string NormalizeBaseUrl(string baseUrl)
     {
+        // A base URL pasted with its endpoint path still on it, in either format.
         var normalized = baseUrl.Trim().TrimEnd('/');
-        const string completionsPath = "/chat/completions";
-        if (normalized.EndsWith(completionsPath, StringComparison.OrdinalIgnoreCase))
+        foreach (var endpointPath in new[] { "/chat/completions", "/responses" })
         {
-            normalized = normalized[..^completionsPath.Length].TrimEnd('/');
+            if (normalized.EndsWith(endpointPath, StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = normalized[..^endpointPath.Length].TrimEnd('/');
+            }
         }
 
         return normalized;
@@ -748,6 +780,14 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
         LlmStreamApplier.FlushPendingReasoningBlock(liveThinkState, textDeltaCallback);
 
         FinalizeStreamingResponse(aiResponse, contentBuilder, reasoningBuilder, toolCalls);
+
+        // The HTTP status was 200, but the endpoint said in the stream that the reply failed.
+        // A partial reply is not an answer: say what the endpoint said.
+        if (!string.IsNullOrWhiteSpace(aiResponse.StreamError))
+        {
+            AutomatonDebug.LogError($"[LlamaCppHttpProvider.ReadStreamingResponseAsync] The endpoint failed the reply mid-stream: {aiResponse.StreamError}");
+            throw new InvalidOperationException($"The model endpoint at {_baseUrl} failed the reply: {aiResponse.StreamError}");
+        }
 
         if (aiResponse.Text == null)
         {
@@ -1144,7 +1184,7 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
         return (validToolCallIds, skippedDeepSeekToolCallIds);
     }
 
-    private static HashSet<string> CollectToolResultCallIds(List<Message> messages)
+    private protected static HashSet<string> CollectToolResultCallIds(List<Message> messages)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, "[PROVIDERHTTPCHECK] CollectToolResultCallIds: Entry");
         var toolResultCallIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1393,12 +1433,12 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
         return string.Join("\n", reasoningParts);
     }
 
-    private static string StripInlineThinking(string? content)
+    private protected static string StripInlineThinking(string? content)
     {
         return SplitInlineThinking(content).VisibleText;
     }
 
-    private static (string VisibleText, string? Reasoning) SplitInlineThinking(string? content)
+    private protected static (string VisibleText, string? Reasoning) SplitInlineThinking(string? content)
     {
         if (string.IsNullOrEmpty(content))
         {
@@ -1438,7 +1478,7 @@ public class LlamaCppHttpProvider : IAIProvider, IExecutionBudgetAwareProvider
         return (visible.Trim(), reasoning.Count == 0 ? null : string.Join("\n", reasoning));
     }
 
-    private object ConvertSchema(JsonSchema schema)
+    private protected object ConvertSchema(JsonSchema schema)
     {
         // Externally supplied schemas (e.g. MCP tools) are passed through verbatim so no
         // JSON-schema features are lost in the simplified typed model below.

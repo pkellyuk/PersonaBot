@@ -60,7 +60,7 @@ internal static class CliAttachments
     {
         if (attachments.Any(item => item.IsImage && (!string.IsNullOrEmpty(item.Error) || string.IsNullOrEmpty(item.Base64Data))))
             throw new InvalidOperationException("A saved image payload is unavailable. Restore the profile's attachment cache before continuing this chat.");
-        if (attachments.Any(item => item.IsImage) && providerType.ToLowerInvariant() is not ("llamacpp" or "openai-compatible" or "openai_compatible"))
+        if (attachments.Any(item => item.IsImage) && !Automaton.Core.Models.ProviderTypes.IsOpenAIHttp(providerType))
             throw new InvalidOperationException("The selected provider transport cannot send image attachments. Choose an image-capable endpoint.");
     }
 }

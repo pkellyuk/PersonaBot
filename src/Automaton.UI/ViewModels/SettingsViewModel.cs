@@ -377,7 +377,8 @@ public partial class SettingsViewModel : ViewModelBase
     // Fixed provider types - can be extended in the future
     private static readonly IReadOnlyList<string> _providerTypes = new[]
     {
-        "openai-compatible"
+        Automaton.Core.Models.ProviderTypes.OpenAICompatible,
+        Automaton.Core.Models.ProviderTypes.OpenAIResponses
         // Future: "anthropic", "google", etc.
     };
 

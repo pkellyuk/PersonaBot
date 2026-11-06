@@ -31,6 +31,12 @@ public static class RejectedRequestArguments
     private const string CompletionTokenLimit = "max_completion_tokens";
     private const string Temperature = "temperature";
 
+    /// <summary>
+    /// The readable summary of a <c>/responses</c> model's thinking. OpenAI refuses it to an
+    /// organisation it has not verified, and it is only ever for display, so it can go.
+    /// </summary>
+    public const string ReasoningSummary = "reasoning.summary";
+
     private static readonly string[] RefusalPhrases =
     {
         "unrecognized_request_argument",
@@ -91,8 +97,15 @@ public static class RejectedRequestArguments
             dropped.Add(Temperature);
         }
 
+        if (body["reasoning"] is JsonObject reasoning && reasoning.ContainsKey("summary") && RefusesReasoningSummary(errorContent))
+        {
+            reasoning.Remove("summary");
+            Remember(endpoint, model, ReasoningSummary);
+            dropped.Add(ReasoningSummary);
+        }
+
         var renamed = body.ContainsKey(TokenLimit) && AsksForCompletionTokenLimit(errorContent);
-        foreach (var argument in dropped)
+        foreach (var argument in dropped.Where(argument => argument != ReasoningSummary))
         {
             body.Remove(argument);
             Remember(endpoint, model, argument);
@@ -122,6 +135,14 @@ public static class RejectedRequestArguments
         !string.IsNullOrEmpty(errorContent) &&
         Mentions(errorContent, Temperature) &&
         (IsRefusal(errorContent) || errorContent.Contains("unsupported value", StringComparison.OrdinalIgnoreCase));
+
+    private static bool RefusesReasoningSummary(string? errorContent) =>
+        !string.IsNullOrEmpty(errorContent) &&
+        Mentions(errorContent, ReasoningSummary) &&
+        (IsRefusal(errorContent) ||
+         errorContent.Contains("unsupported value", StringComparison.OrdinalIgnoreCase) ||
+         errorContent.Contains("unsupported_value", StringComparison.OrdinalIgnoreCase) ||
+         errorContent.Contains("verified", StringComparison.OrdinalIgnoreCase));
 
     private static bool AsksForCompletionTokenLimit(string? errorContent) =>
         IsRefusal(errorContent) &&

@@ -50,6 +50,13 @@ public static class OpenAIStreamDecoder
             return new LlmStreamEvent[] { new StreamDoneEvent() };
         }
 
+        // A /responses payload names its event in a top-level "type"; a chat chunk never has one.
+        if ((payload.Contains("\"response.", StringComparison.Ordinal) || payload.Contains("\"error\"", StringComparison.Ordinal)) &&
+            OpenAIResponsesStreamDecoder.TryDecode(payload, out var responsesEvents))
+        {
+            return responsesEvents;
+        }
+
         var chunk = JsonSerializer.Deserialize<OpenAIStreamChunk>(payload);
         if (chunk == null)
         {

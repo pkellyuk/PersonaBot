@@ -1,0 +1,424 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shared="using:Automaton.UI"
+             xmlns:controls="using:Automaton.UI.Controls"
+             xmlns:vm="using:Automaton.UI.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="700"
+             x:Class="Automaton.UI.Views.GroupChatView"
+             x:DataType="vm:GroupChatViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="Button.flat">
+            <Setter Property="Background" Value="{StaticResource BgTertiaryBrush}"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style Selector="Button.link">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style Selector="TextBlock.dim">
+            <Setter Property="Foreground" Value="{StaticResource TextTertiaryBrush}"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+        <Style Selector="TextBlock.heading">
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style Selector="TextBox.code">
+            <Setter Property="FontFamily" Value="Cascadia Mono,Consolas,Courier New"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid>
+        <TextBlock Text="Group chat is not available in this window."
+                   IsVisible="{Binding IsUnavailable}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Foreground="{StaticResource TextTertiaryBrush}"/>
+
+        <Grid ColumnDefinitions="200,*,270" IsVisible="{Binding IsAvailable}" Background="{StaticResource BgPrimaryBrush}">
+
+            <!-- ============================== Groups ============================== -->
+            <Border Grid.Column="0" Background="{StaticResource BgSecondaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,0,1,0">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="12,12,12,6">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Data="{x:Static shared:UiIcons.Chat}" Width="16" Height="16"
+                                      Foreground="{StaticResource AccentPrimaryBrush}"/>
+                            <TextBlock Text="Groups" Classes="heading" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="flat" Content="+ New" Command="{Binding ShowNewGroupCommand}"
+                                ToolTip.Tip="Start a new group"/>
+                    </Grid>
+
+                    <Border DockPanel.Dock="Top" IsVisible="{Binding ShowNewGroup}" Margin="10,0,10,8" Padding="8"
+                            Background="{StaticResource BgCardBrush}" CornerRadius="6"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="1">
+                        <StackPanel Spacing="6">
+                            <TextBox Text="{Binding NewGroupName}" PlaceholderText="name, e.g. pricing" FontSize="12"/>
+                            <TextBox Text="{Binding NewGroupDirectory}" PlaceholderText="working directory" FontSize="11"/>
+                            <Button Classes="flat" Content="Create" Command="{Binding CreateGroupCommand}" HorizontalAlignment="Right"/>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock DockPanel.Dock="Bottom" Text="{Binding McpStatus}" Classes="dim" TextWrapping="Wrap" Margin="12,8"/>
+
+                    <ListBox ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}"
+                             Background="Transparent" Margin="4,0">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:GroupListItemViewModel">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="{Binding Name}" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}"
+                                               TextTrimming="CharacterEllipsis"/>
+                                    <Border Grid.Column="1" IsVisible="{Binding HasUnread}" Background="{StaticResource AccentPrimaryBrush}"
+                                            CornerRadius="8" Padding="6,0" MinWidth="18">
+                                        <TextBlock Text="{Binding Unread}" FontSize="10" Foreground="White" HorizontalAlignment="Center"/>
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!-- ============================== Channel ============================== -->
+            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto">
+                <TextBlock Grid.RowSpan="4" Text="Create a group to start: + New on the left."
+                           IsVisible="{Binding NoGroup}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Foreground="{StaticResource TextTertiaryBrush}"/>
+
+                <!-- Header -->
+                <Border Grid.Row="0" IsVisible="{Binding HasGroup}" Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,0,0,1" Padding="14,10">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="{Binding Title}" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="discussing…" IsVisible="{Binding IsDiscussing}" Classes="dim" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                            <Button Classes="flat" Content="Stop all" Command="{Binding StopAllCommand}"
+                                    IsEnabled="{Binding IsDiscussing}"
+                                    ToolTip.Tip="Stop the discussion. Assignments keep running; they have their own Stop."/>
+                            <ToggleButton x:Name="SettingsToggle" Content="Settings" Padding="8,4" FontSize="12" CornerRadius="4"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Group settings -->
+                <Border Grid.Row="1" IsVisible="{Binding #SettingsToggle.IsChecked}" Padding="14,8"
+                        Background="{StaticResource BgCardBrush}" BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" RowDefinitions="Auto">
+                        <TextBlock Text="Directory" Classes="heading" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBox Grid.Column="1" Text="{Binding GroupDirectory}" FontSize="12"/>
+                        <TextBlock Grid.Column="2" Text="Rounds" Classes="heading" VerticalAlignment="Center" Margin="12,0,8,0"/>
+                        <NumericUpDown Grid.Column="3" Value="{Binding RoundCap}" Minimum="1" Maximum="10" FormatString="0" Width="110"
+                                       ToolTip.Tip="How many discussion rounds one message of yours can start"/>
+                        <Button Grid.Column="4" Classes="flat" Content="Save" Command="{Binding SaveGroupSettingsCommand}" Margin="8,0,0,0"/>
+                        <Button Grid.Column="5" Classes="flat" Content="Delete group" Command="{Binding DeleteGroupCommand}" Margin="8,0,0,0"
+                                Foreground="{StaticResource TextTertiaryBrush}"/>
+                    </Grid>
+                </Border>
+
+                <!-- Transcript -->
+                <ScrollViewer x:Name="TranscriptScroller" Grid.Row="2" IsVisible="{Binding HasGroup}"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="10,8,10,12" Spacing="1">
+                        <ItemsControl ItemsSource="{Binding Messages}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:GroupMessageViewModel">
+                                    <Grid ColumnDefinitions="44,118,*" IsVisible="{Binding IsShown}" Margin="0,2">
+                                        <TextBlock Grid.Column="0" Text="{Binding Time}" ToolTip.Tip="{Binding TimeTip}"
+                                                   Classes="dim" Margin="0,3,0,0"/>
+
+                                        <!-- Who: a name for talk, "@Name ›" for a worker's lines -->
+                                        <TextBlock Grid.Column="1" Text="{Binding AuthorName}" Foreground="{Binding AuthorBrush}"
+                                                   FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,1,8,0"
+                                                   IsVisible="{Binding !IsWorkerLine}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding WorkPrefix}" Foreground="{Binding AuthorBrush}"
+                                                   FontSize="12" TextTrimming="CharacterEllipsis" Margin="10,2,8,0" Opacity="0.85"
+                                                   IsVisible="{Binding IsWorkerLine}"/>
+
+                                        <StackPanel Grid.Column="2">
+                                            <!-- Talk -->
+                                            <StackPanel IsVisible="{Binding IsChat}" Spacing="2">
+                                                <Border IsVisible="{Binding IsAssignment}" Background="{StaticResource BgTertiaryBrush}"
+                                                        CornerRadius="3" Padding="6,1" HorizontalAlignment="Left">
+                                                    <TextBlock Text="assignment" FontSize="10" Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                </Border>
+                                                <controls:MarkdownText Text="{Binding Text}"/>
+                                            </StackPanel>
+
+                                            <!-- Streamed work text -->
+                                            <Border IsVisible="{Binding IsWork}" BorderBrush="{Binding AuthorBrush}" BorderThickness="2,0,0,0" Padding="8,0,0,0" Opacity="0.9">
+                                                <controls:MarkdownText Text="{Binding Text}"/>
+                                            </Border>
+
+                                            <!-- A tool step: one line, details folded -->
+                                            <StackPanel IsVisible="{Binding IsTool}">
+                                                <Button Classes="link" Command="{Binding ToggleDetailCommand}" IsEnabled="{Binding HasDetail}"
+                                                        HorizontalAlignment="Left" Padding="8,0,0,0">
+                                                    <TextBlock Text="{Binding Text}" FontFamily="Cascadia Mono,Consolas,Courier New" FontSize="11"
+                                                               Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                                </Button>
+                                                <Border IsVisible="{Binding ShowDetail}" Background="{StaticResource BgCardBrush}" CornerRadius="4"
+                                                        Padding="8,6" Margin="8,2,0,4" MaxHeight="320">
+                                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                                        <SelectableTextBlock Text="{Binding Detail}" FontFamily="Cascadia Mono,Consolas,Courier New" FontSize="11"
+                                                                             TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                    </ScrollViewer>
+                                                </Border>
+                                            </StackPanel>
+
+                                            <!-- How an assignment ended -->
+                                            <Border IsVisible="{Binding IsOutcome}" Background="{StaticResource BgCardBrush}"
+                                                    BorderBrush="{Binding AuthorBrush}" BorderThickness="2,0,0,0" CornerRadius="0,4,4,0" Padding="10,6">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Text="{Binding OutcomeLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding AuthorBrush}"/>
+                                                    <controls:MarkdownText Text="{Binding Text}"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Automaton's own notices -->
+                                            <TextBlock IsVisible="{Binding IsSystem}" Text="{Binding Text}" FontStyle="Italic" FontSize="12"
+                                                       Foreground="{StaticResource TextTertiaryBrush}" TextWrapping="Wrap"/>
+
+                                            <!-- A fold standing for several steps -->
+                                            <Button IsVisible="{Binding IsFold}" Classes="link" Command="{Binding ToggleFoldCommand}"
+                                                    HorizontalAlignment="Left" Padding="8,0,0,0">
+                                                <TextBlock Text="{Binding Text, StringFormat='{}{0} ▸'}" FontSize="11"
+                                                           Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Replies being written -->
+                        <ItemsControl ItemsSource="{Binding Live}" IsVisible="{Binding HasLive}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:GroupLiveViewModel">
+                                    <Grid ColumnDefinitions="44,118,*" Margin="0,2" Opacity="0.7">
+                                        <TextBlock Text="…" Classes="dim"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="{Binding NameBrush}" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding Text}" TextWrapping="Wrap" FontSize="13"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Workers' permission prompts and questions -->
+                        <ItemsControl ItemsSource="{Binding Interactions}" IsVisible="{Binding HasInteractions}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:GroupInteractionViewModel">
+                                    <Border Margin="162,6,40,6" Padding="12,8" CornerRadius="6" Background="{StaticResource BgCardBrush}"
+                                            BorderBrush="{Binding NameBrush}" BorderThickness="1">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12" Foreground="{Binding NameBrush}"/>
+                                            <TextBlock Text="{Binding Prompt}" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                            <ItemsControl ItemsSource="{Binding Options}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel/>
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:GroupInteractionOption">
+                                                        <Button Classes="flat" Content="{Binding Label}" Command="{Binding Command}" Margin="0,0,6,4"/>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding AcceptsTyping}">
+                                                <TextBox Text="{Binding TypedAnswer}" PlaceholderText="or type an answer" FontSize="12"/>
+                                                <Button Grid.Column="1" Classes="flat" Content="Answer" Command="{Binding SendTypedCommand}" Margin="6,0,0,0"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Composer -->
+                <Border Grid.Row="3" IsVisible="{Binding HasGroup}" Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="0,1,0,0" Padding="12,8">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   Foreground="#E06C6C" FontSize="12" TextWrapping="Wrap"/>
+
+                        <ItemsControl ItemsSource="{Binding MentionSuggestions}" IsVisible="{Binding HasMentionSuggestions}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="6"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Classes="flat" Content="{Binding StringFormat='@{0}'}"
+                                            Command="{Binding $parent[ItemsControl].DataContext.AcceptMentionCommand}"
+                                            CommandParameter="{Binding}"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <ToggleButton IsVisible="{Binding AssignChipVisible}" IsChecked="{Binding AssignEnabled}"
+                                          VerticalAlignment="Bottom" Margin="0,0,8,0" Padding="8,5" CornerRadius="12" FontSize="12"
+                                          ToolTip.Tip="On: the named members are given this as work. Off: it is sent as chat addressed to them.">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="{Binding AssignChipText}"/>
+                                    <TextBlock Text="✓" IsVisible="{Binding AssignEnabled}"/>
+                                    <TextBlock Text="off" IsVisible="{Binding !AssignEnabled}" Opacity="0.7"/>
+                                </StackPanel>
+                            </ToggleButton>
+                            <TextBox x:Name="Composer" Grid.Column="1" Text="{Binding DraftText}" AcceptsReturn="True" TextWrapping="Wrap"
+                                     MaxHeight="160" MinHeight="36" FontSize="13"
+                                     PlaceholderText="Message the group. @Name at the start assigns work; Enter sends, Shift+Enter for a new line, Tab completes a name."/>
+                            <Button Grid.Column="2" Classes="flat" Content="Send" Command="{Binding SendCommand}"
+                                    VerticalAlignment="Bottom" Margin="8,0,0,0" Padding="14,7"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- ============================== Members ============================== -->
+            <Border Grid.Column="2" Background="{StaticResource BgSecondaryBrush}"
+                    BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="1,0,0,0" IsVisible="{Binding HasGroup}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="12" Spacing="8">
+                        <TextBlock Text="Members" Classes="heading"/>
+
+                        <Grid ColumnDefinitions="Auto,*">
+                            <Ellipse Width="8" Height="8" Fill="{x:Static vm:GroupChatColours.Operator}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Grid.Column="1" Text="Operator (you)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}"/>
+                        </Grid>
+
+                        <ItemsControl ItemsSource="{Binding Members}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:GroupMemberViewModel">
+                                    <StackPanel Margin="0,4">
+                                        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                                            <Ellipse Width="8" Height="8" Fill="{Binding NameBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <StackPanel Grid.Column="1">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <TextBlock Text="{Binding Name}" Foreground="{Binding NameBrush}" FontWeight="SemiBold" FontSize="13"/>
+                                                    <TextBlock Text="⇄" IsVisible="{Binding IsConnected}" FontSize="11" ToolTip.Tip="Connected over MCP"
+                                                               Foreground="{StaticResource AccentPrimaryBrush}"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding Subtitle}" Classes="dim" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Activity}" Classes="dim" FontStyle="Italic" TextTrimming="CharacterEllipsis"
+                                                           IsVisible="{Binding Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Classes="flat" Content="{Binding ModeButtonText}" ToolTip.Tip="{Binding ModeTip}"
+                                                    Command="{Binding $parent[ItemsControl].DataContext.ModeCommand}" CommandParameter="{Binding}"
+                                                    VerticalAlignment="Top" MinWidth="58"/>
+                                            <Button Grid.Column="3" Classes="flat" Content="⋯" Margin="4,0,0,0" VerticalAlignment="Top"
+                                                    Command="{Binding $parent[ItemsControl].DataContext.MenuCommand}" CommandParameter="{Binding}"/>
+                                        </Grid>
+
+                                        <!-- The member's menu -->
+                                        <Border IsVisible="{Binding ShowMenu}" Margin="16,6,0,0" Padding="8" CornerRadius="6"
+                                                Background="{StaticResource BgCardBrush}" BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="1">
+                                            <StackPanel Spacing="6">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <TextBox Text="{Binding RenameText}" FontSize="12"/>
+                                                    <Button Grid.Column="1" Classes="flat" Content="Rename" Margin="6,0,0,0"
+                                                            Command="{Binding $parent[ItemsControl].DataContext.RenameCommand}" CommandParameter="{Binding}"/>
+                                                </Grid>
+                                                <Button Classes="flat" Content="Change model…" IsVisible="{Binding !IsAgent}"
+                                                        Command="{Binding $parent[ItemsControl].DataContext.ChangeModelCommand}" CommandParameter="{Binding}"/>
+                                                <Button Classes="flat" Content="New token…" IsVisible="{Binding IsAgent}"
+                                                        ToolTip.Tip="Issue a new token; the old one stops working"
+                                                        Command="{Binding $parent[ItemsControl].DataContext.ReissueTokenCommand}" CommandParameter="{Binding}"/>
+                                                <Button Classes="flat" Content="Reset work chat" IsEnabled="{Binding IsNotBusy}" IsVisible="{Binding !IsAgent}"
+                                                        ToolTip.Tip="Its next assignment starts a fresh work chat"
+                                                        Command="{Binding $parent[ItemsControl].DataContext.ResetWorkChatCommand}" CommandParameter="{Binding}"/>
+                                                <Button Classes="flat" Content="Remove from group"
+                                                        Command="{Binding $parent[ItemsControl].DataContext.RemoveCommand}" CommandParameter="{Binding}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
+                            <Button Classes="flat" Content="+ Add model" Command="{Binding ShowAddModelCommand}"/>
+                            <Button Classes="flat" Content="+ Add agent" Command="{Binding ShowAddAgentCommand}"/>
+                        </StackPanel>
+
+                        <!-- Add or change a model member -->
+                        <Border IsVisible="{Binding ShowAddModel}" Padding="10" CornerRadius="6" Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="1">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="{Binding ModelPanelTitle}" Classes="heading"/>
+                                <ComboBox ItemsSource="{Binding ModelChoices}" SelectedItem="{Binding SelectedModelChoice}" HorizontalAlignment="Stretch" FontSize="12">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:GroupModelChoice">
+                                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <ComboBox ItemsSource="{Binding Efforts}" SelectedItem="{Binding SelectedEffort}" HorizontalAlignment="Stretch" FontSize="12"
+                                          ToolTip.Tip="Thinking level"/>
+                                <TextBox Text="{Binding NewMemberName}" PlaceholderText="name, e.g. Qwen" FontSize="12" IsVisible="{Binding ShowNameField}"/>
+                                <Button Classes="flat" Content="{Binding ModelPanelButton}" Command="{Binding ConfirmModelCommand}" HorizontalAlignment="Right"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Add an agent member -->
+                        <Border IsVisible="{Binding ShowAddAgent}" Padding="10" CornerRadius="6" Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="1">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Add an external agent" Classes="heading"/>
+                                <TextBlock Text="Claude Code, Codex or any MCP client. It joins over this machine's local MCP endpoint." Classes="dim" TextWrapping="Wrap"/>
+                                <TextBox Text="{Binding NewAgentName}" PlaceholderText="name, e.g. Claude" FontSize="12"/>
+                                <Button Classes="flat" Content="Add" Command="{Binding ConfirmAddAgentCommand}" HorizontalAlignment="Right"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Shown once: the token and how to connect -->
+                        <Border IsVisible="{Binding HasAgentSetup}" Padding="10" CornerRadius="6" Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource AccentPrimaryBrush}" BorderThickness="1">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="{Binding AgentSetup.Name, StringFormat='Connect {0}'}" Classes="heading"/>
+                                <TextBlock Text="The token is shown only now. Copy what you need before closing this." Classes="dim" TextWrapping="Wrap"/>
+
+                                <TextBlock Text="Claude Code" Classes="dim"/>
+                                <TextBox Classes="code" Text="{Binding AgentSetup.ClaudeCommand}"/>
+                                <Button Classes="flat" Content="Copy" Command="{Binding CopyCommand}" CommandParameter="{Binding AgentSetup.ClaudeCommand}" HorizontalAlignment="Right"/>
+
+                                <TextBlock Text="Codex: ~/.codex/config.toml, then set the token" Classes="dim"/>
+                                <TextBox Classes="code" Text="{Binding AgentSetup.CodexConfig}"/>
+                                <Button Classes="flat" Content="Copy" Command="{Binding CopyCommand}" CommandParameter="{Binding AgentSetup.CodexConfig}" HorizontalAlignment="Right"/>
+                                <TextBox Classes="code" Text="{Binding AgentSetup.CodexTokenCommand}"/>
+                                <Button Classes="flat" Content="Copy" Command="{Binding CopyCommand}" CommandParameter="{Binding AgentSetup.CodexTokenCommand}" HorizontalAlignment="Right"/>
+
+                                <TextBlock Text="Then tell the agent" Classes="dim"/>
+                                <TextBox Classes="code" Text="{Binding AgentSetup.JoinPrompt}"/>
+                                <Button Classes="flat" Content="Copy" Command="{Binding CopyCommand}" CommandParameter="{Binding AgentSetup.JoinPrompt}" HorizontalAlignment="Right"/>
+
+                                <Button Classes="flat" Content="Done" Command="{Binding CloseAgentSetupCommand}" HorizontalAlignment="Right"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Button Classes="flat" Content="Restart MCP endpoint" Command="{Binding RestartMcpCommand}" Margin="0,10,0,0"
+                                HorizontalAlignment="Left" ToolTip.Tip="Re-read Settings → Group chat and listen again"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -79,4 +79,20 @@ public interface IRemoteConversationService
         AutomatonDebug.LogWarning($"IRemoteConversationService.SendGuestMessageAsync: default implementation declines - stateId={stateId}");
         throw new NotSupportedException("This conversation runner cannot run a guest's turn.");
     }
+
+    /// <summary>
+    /// Runs one group chat member's chat turn (MULTICHAT.md §3): the request is built by the
+    /// caller from the channel, nothing is saved to any conversation, only the turn's read-only
+    /// allowlist is offered, and <c>pass</c> ends it. The default declines, so a runner that
+    /// cannot enforce the allowlist never runs one.
+    /// </summary>
+    Task<Automaton.Core.Services.GroupChat.GroupTurnResult> RunGroupTurnAsync(
+        Automaton.Core.Services.GroupChat.GroupTurnRequest request,
+        Action<string>? onTextDelta = null,
+        Action<RemoteConversationStreamEvent>? onStreamEvent = null,
+        CancellationToken cancellationToken = default)
+    {
+        AutomatonDebug.LogWarning($"IRemoteConversationService.RunGroupTurnAsync: default implementation declines - member={request?.MemberName}");
+        throw new NotSupportedException("This conversation runner cannot run a group chat turn.");
+    }
 }

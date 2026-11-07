@@ -626,6 +626,11 @@ public partial class MainWindowViewModel
                     InboxViewModel?.LoadAsync().FireAndForget();
                     StatusText = "Inbox";
                     break;
+                case "GroupChat":
+                    InitializeGroupChat();
+                    GroupChatViewModel?.LoadAsync().FireAndForget();
+                    StatusText = "Group chat";
+                    break;
                 case "Director":
                     InitializeDirector();
                     DirectorViewModel?.LoadAsync().FireAndForget();
@@ -757,6 +762,21 @@ public partial class MainWindowViewModel
             }
 
             viewModel.LoadAsync().FireAndForget();
+        }
+
+        /// <summary>Builds the Group chat page on first navigation (MULTICHAT.md §7).</summary>
+        private void InitializeGroupChat()
+        {
+            if (GroupChatViewModel != null)
+            {
+                return;
+            }
+
+            AutomatonDebug.Log("[GROUPCHAT] MainWindowViewModel.InitializeGroupChat: building the page");
+            GroupChatViewModel = new GroupChatViewModel(
+                _serviceProvider?.GetService<Automaton.Core.Services.GroupChat.GroupChatService>(),
+                _serviceProvider?.GetService<Automaton.Core.Services.GroupChat.IGroupMcpEndpoint>(),
+                () => _serviceProvider?.GetService<Automaton.Core.Services.IConfigService>()?.LoadOrCreateConfig());
         }
 
         private void InitializeInbox()

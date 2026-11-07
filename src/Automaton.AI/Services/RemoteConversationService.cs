@@ -179,6 +179,155 @@ public sealed class RemoteConversationService : IRemoteConversationInteractions
             rolesNow: null, interactions: null, guest, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task<Automaton.Core.Services.GroupChat.GroupTurnResult> RunGroupTurnAsync(
+        Automaton.Core.Services.GroupChat.GroupTurnRequest request,
+        Action<string>? onTextDelta = null,
+        Action<RemoteConversationStreamEvent>? onStreamEvent = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (request == null)
+        {
+            throw new ArgumentNullException(nameof(request));
+        }
+
+        if (request.Messages == null || request.Messages.Count == 0)
+        {
+            throw new ArgumentException("A group turn needs its request messages.", nameof(request));
+        }
+
+        if (request.Turn == null)
+        {
+            throw new ArgumentException("A group turn needs its GroupTurn.", nameof(request));
+        }
+
+        AutomatonDebug.Log($"[GROUPCHAT] RemoteConversationService.RunGroupTurnAsync: Entry - member={request.MemberName}, group={request.GroupId}, model={request.ProviderKey}:{request.ModelId}, messages={request.Messages.Count}, mayPass={request.Turn.MayPass}");
+
+        // A member's own model, never another: like a role, a member whose provider is gone is
+        // skipped (the caller posts why) rather than quietly answered by a different model.
+        var config = CurrentConfig;
+        var resolution = ConversationModelResolver.Resolve(config, request.ProviderKey, request.ModelId);
+        if (resolution.Substituted)
+        {
+            AutomatonDebug.LogWarning($"[GROUPCHAT] RemoteConversationService.RunGroupTurnAsync: Exit - {request.MemberName}'s model is unavailable: {resolution.SubstitutionReason}");
+            throw new InvalidOperationException($"{request.MemberName}'s model {request.ProviderKey}:{request.ModelId} is not available ({resolution.SubstitutionReason}).");
+        }
+
+        var effectiveConfig = ReasoningEffortSettings.ApplyTo(resolution.ProviderConfig, request.ReasoningEffort);
+        var provider = _providerFactory.CreateProvider(resolution.ProviderKey, effectiveConfig);
+        var maxOutput = effectiveConfig.MaxOutputTokens ?? _llmConfig.MaxTokens;
+
+        // Copies: the processor appends to the list, and the caller's request stays as built.
+        var messages = request.Messages
+            .Select(message => new Message { Id = message.Id, Role = message.Role, Content = message.Content })
+            .ToList();
+        var firstNew = messages.Count;
+
+        var toolContext = new ToolContext
+        {
+            SessionId = $"group-{request.GroupId}-{request.MemberId}",
+            MessageId = Guid.NewGuid().ToString(),
+            Agent = "group-chat",
+            Directory = request.Directory,
+            Worktree = request.Directory,
+            IsCloudModel = resolution.ProviderConfig?.IsCloud == true,
+            CancellationToken = cancellationToken,
+            Messages = messages,
+            // Only allowlisted read-only tools can run on this turn, and there is nobody at a
+            // prompt to ask, so what reaches a permission check is allowed - and logged.
+            AskPermissionCallback = permission =>
+            {
+                AutomatonDebug.Log($"[GROUPCHAT] RemoteConversationService.RunGroupTurnAsync: allowing read-only '{permission.Permission}' for {request.MemberName}");
+                return Task.CompletedTask;
+            },
+            AskQuestionCallback = _ =>
+            {
+                AutomatonDebug.LogWarning($"[GROUPCHAT] RemoteConversationService.RunGroupTurnAsync: refusing a question on {request.MemberName}'s chat turn");
+                throw new InvalidOperationException("Questions cannot be asked from the group chat. Ask in your reply instead.");
+            },
+            GroupTurn = request.Turn,
+            UIMessageCallback = _ => { }
+        };
+
+        var hooks = new ConversationTurnProcessorHooks
+        {
+            // A chat turn reads a little and answers; a long tool run belongs in an assignment.
+            MaxToolRoundTripsPerUserMessage = 12,
+            MaxRoundTripBudgetRefills = 0,
+            MaxOutputTokens = maxOutput,
+            EnforceToolUseGrounding = false,
+            OnTextDelta = onTextDelta,
+            OnToolCallStarting = toolCall =>
+                onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                {
+                    Kind = "tool_call_started",
+                    ToolName = toolCall.Tool,
+                    ToolArguments = ConversationMessageFactory.DeserializeToolArgumentsSafely(toolCall.Arguments)
+                }),
+            OnToolCallCompleted = (toolCall, result) =>
+                onStreamEvent?.Invoke(new RemoteConversationStreamEvent { Kind = "tool_call_completed", ToolName = toolCall.Tool, ToolResult = result }),
+            OnToolCallFailed = (toolCall, ex) =>
+                onStreamEvent?.Invoke(new RemoteConversationStreamEvent { Kind = "tool_call_failed", ToolName = toolCall.Tool, ErrorMessage = ex.Message }),
+            OnTurnIncomplete = reason =>
+                onStreamEvent?.Invoke(new RemoteConversationStreamEvent { Kind = "turn_incomplete", ErrorMessage = reason }),
+            OnProviderRetrying = (attempt, delay, error) =>
+                onStreamEvent?.Invoke(new RemoteConversationStreamEvent
+                {
+                    Kind = "provider_retrying",
+                    ErrorMessage = $"Lost the connection to the model ({error.Message.TrimEnd('.')}). Retrying in {delay.TotalSeconds:0}s, attempt {attempt}."
+                }),
+            GenerateResponseAsync = async (requestMessages, toolSchemas, textDelta, token) =>
+            {
+                var streamed = new StringBuilder();
+                Action<string>? forward = textDelta == null ? null : delta =>
+                {
+                    streamed.Append(delta);
+                    textDelta(delta);
+                };
+
+                var response = await provider.GenerateResponseAsync(
+                    requestMessages,
+                    toolSchemas,
+                    resolution.ModelId,
+                    temperature: _llmConfig.Temperature,
+                    maxTokens: maxOutput,
+                    cancellationToken: token,
+                    textDeltaCallback: forward).ConfigureAwait(false);
+
+                if (response != null && string.IsNullOrEmpty(response.Text) && streamed.Length > 0)
+                {
+                    response.Text = streamed.ToString();
+                }
+
+                AutomatonDebug.Log($"[GROUPCHAT] RemoteConversationService.RunGroupTurnAsync: {request.MemberName} answered - textLength={response?.Text?.Length ?? 0}, toolCalls={response?.ToolCalls?.Count ?? 0}, finish='{response?.FinishReason}'");
+                return response;
+            }
+        };
+
+        await _conversationTurnProcessor.ProcessAsync(toolContext, hooks, cancellationToken).ConfigureAwait(false);
+
+        if (request.Turn.Passed)
+        {
+            AutomatonDebug.Log($"[GROUPCHAT] RemoteConversationService.RunGroupTurnAsync: Exit - {request.MemberName} passed (tool)");
+            return Automaton.Core.Services.GroupChat.GroupTurnResult.Pass();
+        }
+
+        var reply = messages
+            .Skip(firstNew)
+            .Where(message => string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+            .Select(message => ConversationSearchService.StripReasoning(message.Content) ?? string.Empty)
+            .LastOrDefault(text => !string.IsNullOrWhiteSpace(text)) ?? string.Empty;
+
+        if (request.Turn.MayPass && Automaton.Core.Services.GroupChat.GroupChatToolPolicy.IsPassText(reply))
+        {
+            AutomatonDebug.Log($"[GROUPCHAT] RemoteConversationService.RunGroupTurnAsync: Exit - {request.MemberName} passed (text '{reply.Trim()}')");
+            return Automaton.Core.Services.GroupChat.GroupTurnResult.Pass();
+        }
+
+        AutomatonDebug.Log($"[GROUPCHAT] RemoteConversationService.RunGroupTurnAsync: Exit - {request.MemberName} replied, {reply.Length} char(s)");
+        return Automaton.Core.Services.GroupChat.GroupTurnResult.Reply(reply.Trim());
+    }
+
     /// <summary>
     /// "Run roles now": the named roles (every enabled one when the list is empty) review the
     /// conversation as it stands - its last turn, its goal, its git state - and the assistant

@@ -475,6 +475,64 @@ public sealed class ConfigDatabase : IDisposable
 
             CREATE INDEX IF NOT EXISTS idx_guestinvites_state ON GuestInvites(StateId);
 
+            -- Group chat channels (MULTICHAT.md §5). A channel is not a conversation: it has
+            -- many authors. Each member's work chat is an ordinary conversation, named by
+            -- WorkStateId. Busy is never stored - it is a running assignment.
+            CREATE TABLE IF NOT EXISTS GroupChats (
+                Id          TEXT PRIMARY KEY,
+                Name        TEXT NOT NULL,
+                Directory   TEXT NOT NULL,
+                RoundCap    INTEGER NOT NULL DEFAULT 3,
+                CreatedUtc  TEXT NOT NULL,
+                UpdatedUtc  TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS GroupMembers (
+                Id              TEXT PRIMARY KEY,
+                GroupId         TEXT NOT NULL,
+                Name            TEXT NOT NULL,
+                Kind            TEXT NOT NULL,
+                ProviderKey     TEXT,
+                ModelId         TEXT,
+                ReasoningEffort TEXT,
+                Mode            TEXT NOT NULL DEFAULT 'chat',
+                Position        INTEGER NOT NULL DEFAULT 0,
+                WorkStateId     TEXT,
+                AgentTokenHash  TEXT UNIQUE,
+                LastSeenUtc     TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_groupmembers_group ON GroupMembers(GroupId);
+
+            -- Seq is the per-group cursor that the page and MCP waits page on.
+            CREATE TABLE IF NOT EXISTS GroupMessages (
+                Id           TEXT PRIMARY KEY,
+                GroupId      TEXT NOT NULL,
+                Seq          INTEGER NOT NULL,
+                AuthorId     TEXT NOT NULL,
+                Kind         TEXT NOT NULL,
+                AssignmentId TEXT,
+                Text         TEXT NOT NULL,
+                Detail       TEXT,
+                CreatedUtc   TEXT NOT NULL
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_groupmessages_seq ON GroupMessages(GroupId, Seq);
+
+            CREATE TABLE IF NOT EXISTS GroupAssignments (
+                Id          TEXT PRIMARY KEY,
+                GroupId     TEXT NOT NULL,
+                MemberId    TEXT NOT NULL,
+                MessageId   TEXT NOT NULL,
+                Text        TEXT NOT NULL,
+                Status      TEXT NOT NULL,
+                StartedUtc  TEXT NOT NULL,
+                EndedUtc    TEXT,
+                Outcome     TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_groupassignments_group ON GroupAssignments(GroupId, Status);
+
             CREATE TABLE IF NOT EXISTS DirectorGoals (
                 Id               TEXT PRIMARY KEY,
                 Title            TEXT NOT NULL,

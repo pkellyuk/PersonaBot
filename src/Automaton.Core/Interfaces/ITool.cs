@@ -212,6 +212,14 @@ public class ToolContext
     [JsonIgnore]
     public Automaton.Core.Services.Guests.GuestTurn? Guest { get; set; }
 
+    /// <summary>
+    /// Set for a group chat member's chat turn (MULTICHAT.md §3.5); null otherwise. Only the
+    /// turn's read-only allowlist is offered, any other call is refused, and <c>pass</c> ends
+    /// the turn. Never serialized, for the same reason as <see cref="Guest"/>.
+    /// </summary>
+    [JsonIgnore]
+    public Automaton.Core.Services.GroupChat.GroupTurn? GroupTurn { get; set; }
+
     /// <summary>The chat's model is on a provider marked as a cloud model (ProviderConfig.IsCloud).</summary>
     [JsonPropertyName("isCloudModel")]
     public bool IsCloudModel { get; set; }

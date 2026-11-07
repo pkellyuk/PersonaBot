@@ -538,6 +538,33 @@ public sealed class ConversationTurnProcessor
                     continue;
                 }
 
+                // A group chat member's chat turn may use its read-only allowlist and pass,
+                // nothing else; a model can still write a call it was not offered.
+                if (context.GroupTurn != null)
+                {
+                    if (string.Equals(toolCall.Tool, Automaton.Core.Services.GroupChat.GroupChatToolPolicy.PassToolId, StringComparison.OrdinalIgnoreCase) &&
+                        context.GroupTurn.MayPass)
+                    {
+                        AutomatonDebug.Log($"[GROUPCHAT] ConversationTurnProcessor.ProcessAsync: {context.GroupTurn.MemberName} passed");
+                        context.GroupTurn.Passed = true;
+                        context.Messages.Add(ConversationMessageFactory.CreateToolMessage(toolCall, new ToolResult { Title = "pass", Output = "Passed." }));
+                        hooks.OnToolCallCompleted?.Invoke(toolCall, new ToolResult { Title = "pass", Output = "Passed." });
+                        continue;
+                    }
+
+                    if (!Automaton.Core.Services.GroupChat.GroupChatToolPolicy.IsAllowed(context.GroupTurn, toolCall.Tool) ||
+                        string.Equals(toolCall.Tool, Automaton.Core.Services.GroupChat.GroupChatToolPolicy.PassToolId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AutomatonDebug.LogWarning($"[GROUPCHAT] ConversationTurnProcessor.ProcessAsync: refused tool call {toolCall.Tool} on {context.GroupTurn.MemberName}'s chat turn");
+                        var refusal = new InvalidOperationException(context.GroupTurn.MayPass || !string.Equals(toolCall.Tool, Automaton.Core.Services.GroupChat.GroupChatToolPolicy.PassToolId, StringComparison.OrdinalIgnoreCase)
+                            ? Automaton.Core.Services.GroupChat.GroupChatToolPolicy.RefusalText
+                            : "Operator asked you directly, so you cannot pass this turn. Reply in words.");
+                        context.Messages.Add(ConversationMessageFactory.CreateToolErrorMessage(toolCall, refusal, "Error: " + refusal.Message));
+                        hooks.OnToolCallFailed?.Invoke(toolCall, refusal);
+                        continue;
+                    }
+                }
+
                 try
                 {
                     var tool = await _toolRegistry.GetToolAsync(toolCall.Tool).ConfigureAwait(false);
@@ -598,6 +625,13 @@ public sealed class ConversationTurnProcessor
                 {
                     StopForHuman(context, response.ToolCalls, callIndex + 1, halt);
                 }
+            }
+
+            // Passing ends a member's chat turn: there is nothing more for it to say.
+            if (context.GroupTurn?.Passed == true)
+            {
+                AutomatonDebug.Log($"[GROUPCHAT] ConversationTurnProcessor.ProcessAsync: Exit - {context.GroupTurn.MemberName}'s turn ended by pass at round trip {roundTrip}");
+                return;
             }
 
             // Each call's image was added right after its own result. With two or more calls
@@ -1230,6 +1264,28 @@ public sealed class ConversationTurnProcessor
         {
             AutomatonDebug.Log($"ConversationTurnProcessor.BuildRequestToolSchemasAsync: all {toolSchemas.Count} tool(s) withheld - guest '{context.Guest.GuestName}'s turn");
             toolSchemas = new Dictionary<string, JsonSchema>();
+        }
+
+        // A group chat member's chat turn is offered its read-only allowlist, plus pass when it
+        // may decline (MULTICHAT.md §3.5). Everything else is withheld.
+        if (context.GroupTurn != null)
+        {
+            var before = toolSchemas.Count;
+            toolSchemas = toolSchemas
+                .Where(entry => Automaton.Core.Services.GroupChat.GroupChatToolPolicy.IsAllowed(context.GroupTurn, entry.Key))
+                .ToDictionary(entry => entry.Key, entry => entry.Value);
+            if (context.GroupTurn.MayPass)
+            {
+                toolSchemas[Automaton.Core.Services.GroupChat.GroupChatToolPolicy.PassToolId] = new JsonSchema
+                {
+                    Type = "object",
+                    Description = "Decline this turn in the group chat because you have nothing useful to add. Nothing is posted.",
+                    Properties = new Dictionary<string, JsonSchemaProperty>(),
+                    Required = new List<string>()
+                };
+            }
+
+            AutomatonDebug.Log($"[GROUPCHAT] ConversationTurnProcessor.BuildRequestToolSchemasAsync: {context.GroupTurn.MemberName}'s chat turn offered {toolSchemas.Count} of {before} tool(s) (mayPass={context.GroupTurn.MayPass})");
         }
 
         // Tools consult this so their messages never name a tool this chat was not given.

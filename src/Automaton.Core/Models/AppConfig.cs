@@ -77,6 +77,26 @@ public class AppConfig
     /// <summary>Full-duplex voice conversation (LIVEVOICE.md).</summary>
     [JsonPropertyName("liveVoice")]
     public Voice.LiveVoiceConfig LiveVoice { get; set; } = new();
+
+    /// <summary>Group chats and the local MCP endpoint external agents join them through (MULTICHAT.md).</summary>
+    [JsonPropertyName("groupChat")]
+    public GroupChatConfig GroupChat { get; set; } = new();
+}
+
+/// <summary>Settings for group chats' MCP endpoint (MULTICHAT.md §6).</summary>
+public class GroupChatConfig
+{
+    public const int DefaultMcpPort = 8766;
+
+    /// <summary>Serve the MCP endpoint that agent members (Claude Code, Codex) connect to. Only ever on 127.0.0.1.</summary>
+    [JsonPropertyName("mcpEnabled")]
+    public bool McpEnabled { get; set; } = true;
+
+    [JsonPropertyName("mcpPort")]
+    public int McpPort { get; set; } = DefaultMcpPort;
+
+    /// <summary>The port to use: the configured one when it is a valid port, else the default.</summary>
+    public int EffectivePort => McpPort is > 0 and < 65536 ? McpPort : DefaultMcpPort;
 }
 
 public class DirectorConfig

@@ -607,6 +607,21 @@ public partial class App : Application
             new Automaton.Core.Services.Guests.GuestChatService(
                 provider.GetRequiredService<Automaton.Core.Services.Guests.GuestInviteService>(),
                 () => provider.GetService<IRemoteConversationService>()));
+        // Group chats (MULTICHAT.md). The runner is resolved per turn, as for guests; the work
+        // chats start from the same system prompt template as an ordinary chat.
+        services.AddSingleton<Automaton.Core.Services.GroupChat.GroupChatService>(provider =>
+            new Automaton.Core.Services.GroupChat.GroupChatService(
+                new Automaton.Core.Services.GroupChat.ConfigDatabaseGroupChatStore(ConfigDatabase.Instance),
+                () => provider.GetService<IRemoteConversationService>(),
+                () => provider.GetService<IConfigService>()?.LoadOrCreateConfig(),
+                () => Automaton.UI.Services.SystemPromptTemplate.Resolve(
+                    provider.GetService<Automaton.UI.Services.SettingsService>()?.LoadSystemPromptTemplate())));
+        services.AddSingleton<Automaton.Desktop.Services.GroupChat.GroupMcpHost>(provider =>
+            new Automaton.Desktop.Services.GroupChat.GroupMcpHost(
+                provider.GetRequiredService<Automaton.Core.Services.GroupChat.GroupChatService>(),
+                provider.GetRequiredService<IConfigService>()));
+        services.AddSingleton<Automaton.Core.Services.GroupChat.IGroupMcpEndpoint>(provider =>
+            provider.GetRequiredService<Automaton.Desktop.Services.GroupChat.GroupMcpHost>());
         services.AddSingleton<ScreenViewCoordinator>();
         services.AddSingleton<IScreenViewCoordinator>(sp => sp.GetRequiredService<ScreenViewCoordinator>());
         services.AddSingleton<IConnectionRuntimeCoordinator, DesktopConnectionRuntimeCoordinator>();
@@ -725,6 +740,38 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// Starts the group chat's 127.0.0.1 MCP endpoint, unless it is turned off in Settings.
+    /// Independent of master or slave mode: agents on this machine join this machine's groups.
+    /// </summary>
+    private static void StartGroupChatMcp(IServiceProvider serviceProvider)
+    {
+        AutomatonDebug.Log("App.StartGroupChatMcp: Entry");
+        try
+        {
+            var host = serviceProvider.GetRequiredService<Automaton.Desktop.Services.GroupChat.GroupMcpHost>();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await host.RestartAsync().ConfigureAwait(false);
+                    AutomatonDebug.Log($"App.StartGroupChatMcp: running={host.IsRunning}, url={host.Url}, error={host.Error ?? "none"}");
+                }
+                catch (Exception ex)
+                {
+                    AutomatonDebug.LogError($"App.StartGroupChatMcp: the MCP endpoint did not start - {ex.GetType().Name}: {ex.Message}");
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogError($"App.StartGroupChatMcp: Exit - could not build the MCP endpoint - {ex.GetType().Name}: {ex.Message}");
+            return;
+        }
+
+        AutomatonDebug.Log("App.StartGroupChatMcp: Exit - starting in the background");
+    }
+
     private static void StartConnectionServices(IServiceProvider serviceProvider)
     {
         // Before the connection starts, not after: the slave advertises the "director"
@@ -733,6 +780,7 @@ public partial class App : Application
         // phone's picker does not list this machine until it happens to reconnect.
         var serviceability = StartRemoteDirectorHosts(serviceProvider);
         AttachWebUi(serviceProvider);
+        StartGroupChatMcp(serviceProvider);
         var coordinator = serviceProvider.GetRequiredService<IConnectionRuntimeCoordinator>();
 
         if (serviceability == null)

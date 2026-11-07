@@ -1693,6 +1693,40 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Group chat (MULTICHAT.md §6.1): the local MCP endpoint that external agents
+                     (Claude Code, Codex) join group chats through. Only ever on 127.0.0.1. -->
+                <Border Background="{StaticResource BgSecondaryBrush}"
+                        BorderBrush="{StaticResource BorderPrimaryBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="15"
+                        Margin="0,15,0,0">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Group chat"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <CheckBox Grid.Column="1"
+                                      Content="Serve the MCP endpoint"
+                                      IsChecked="{Binding GroupChatMcpEnabled}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      ToolTip.Tip="External agents join group chats through it. Off: only models on this desktop can be members."/>
+                        </Grid>
+
+                        <TextBlock Text="Agent members (Claude Code, Codex) connect to http://127.0.0.1:PORT/mcp with the token they were given when added. It listens on this machine only. Saving restarts it."
+                                   Foreground="{StaticResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="11"/>
+
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="Port" VerticalAlignment="Center" Foreground="{StaticResource TextTertiaryBrush}"/>
+                            <NumericUpDown Value="{Binding GroupChatMcpPort}" Minimum="1" Maximum="65535" FormatString="0" Width="140"
+                                           IsEnabled="{Binding GroupChatMcpEnabled}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- The model's own computer (XVPS.md): offered to chats or not, which VirtualBox
                      machine, the guest login; memory and processors are changed on VirtualBox directly. -->
                 <Border Background="{StaticResource BgSecondaryBrush}"

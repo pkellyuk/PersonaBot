@@ -613,6 +613,16 @@
                             </ContentControl.ContentTemplate>
                         </ContentControl>
 
+                        <!-- Group chat View (several models and agents in one channel; MULTICHAT.md) -->
+                        <ContentControl Content="{Binding GroupChatViewModel}"
+                                        IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=GroupChat}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="vm:GroupChatViewModel">
+                                    <views:GroupChatView />
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
                         <!-- Summaries View (one conversation's compaction summaries, opened from the node beside its chat) -->
                         <ContentControl Content="{Binding SummariesViewModel}"
                                         IsVisible="{Binding SelectedMenuItem.EffectiveViewType, Converter={x:Static converters:EffectiveViewTypeConverter.Instance}, ConverterParameter=Summaries}">

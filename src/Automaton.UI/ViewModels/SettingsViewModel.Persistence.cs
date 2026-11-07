@@ -64,6 +64,7 @@ public partial class SettingsViewModel : ViewModelBase
                 : DirectorSystemPrompt?.Trim() ?? string.Empty;
             ApplyDirectorModelSettings();
             ApplyVpsSettings();
+            ApplyGroupChatSettings();
 
             // Update providers from UI
             _config.Providers.Clear();
@@ -117,6 +118,7 @@ public partial class SettingsViewModel : ViewModelBase
 
             CheckSettingsResult(RunSettingsStep("[SETTINGS]->[PROVIDERS]->[ROLES]->[SAVING]", "Save provider and role config", () =>
                 _configService.SaveConfig(_config)));
+            AfterGroupChatSettingsSaved();
 
             _deviceIdentity.DeviceName = string.IsNullOrWhiteSpace(DeviceName)
                 ? _deviceIdentity.DeviceName
@@ -285,6 +287,7 @@ public partial class SettingsViewModel : ViewModelBase
             CheckSettingsResult(LoadTtsProviders());
             CheckSettingsResult(LoadSyslogSettings());
             CheckSettingsResult(LoadVpsSettings());
+            CheckSettingsResult(LoadGroupChatSettings());
             CheckSettingsResult(LoadConnectionRuntimeStatus());
         }
         finally

@@ -496,6 +496,7 @@ public partial class SettingsViewModel : ViewModelBase
             CheckSettingsResult(LoadTtsProviders());
             CheckSettingsResult(LoadSyslogSettings());
             CheckSettingsResult(LoadVpsSettings());
+            CheckSettingsResult(LoadGroupChatSettings());
             CheckSettingsResult(LoadConnectionRuntimeStatus());
         }
         finally

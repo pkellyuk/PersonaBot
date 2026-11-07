@@ -84,6 +84,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private Timer? _providerReloadDebounceTimer;
     private readonly MenuItemModel _welcomeMenuItem;
     private readonly MenuItemModel _inboxMenuItem;
+    private readonly MenuItemModel _groupChatMenuItem;
     private readonly MenuItemModel _directorMenuItem;
     private readonly MenuItemModel _calendarMenuItem;
     private readonly MenuItemModel _modelsMenuItem;
@@ -520,6 +521,10 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private InboxViewModel? _inboxViewModel;
 
+    // Group chat ViewModel (workspace-level, several models and agents in one channel; MULTICHAT.md)
+    [ObservableProperty]
+    private GroupChatViewModel? _groupChatViewModel;
+
     // Director ViewModel (workspace-level, the Voice Director's roster and transcript)
     [ObservableProperty]
     private DirectorViewModel? _directorViewModel;
@@ -833,6 +838,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         _welcomeMenuItem = new MenuItemModel("Welcome", UiIcons.AppLogo, "Welcome");
         _inboxMenuItem = new MenuItemModel("Inbox", UiIcons.Inbox, "Inbox");
+        _groupChatMenuItem = new MenuItemModel("Group chat", UiIcons.Chat, "GroupChat");
         _directorMenuItem = new MenuItemModel("Director", UiIcons.Microphone, "Director");
         _calendarMenuItem = new MenuItemModel("Calendar", UiIcons.Calendar, "Calendar");
         _modelsMenuItem = new MenuItemModel("Models", UiIcons.Models, "Models");
@@ -851,6 +857,7 @@ public partial class MainWindowViewModel : ViewModelBase
             _welcomeMenuItem,
             _directorMenuItem,
             _inboxMenuItem,
+            _groupChatMenuItem,
             _calendarMenuItem,
             _modelsMenuItem,
             _musicMenuItem,

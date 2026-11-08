@@ -271,20 +271,52 @@ public sealed class NativeChatTests
     });
 
     [Fact]
-    public Task IdleLayoutDoesNotFightViewportChangesOrReenableFollowing() => Run(() =>
+    public Task APanelCorrectionWhileFollowingReturnsToTheBottom() => Run(() =>
     {
         using var chat = new TranscriptFixture();
         chat.Scroll.Follow();
         Pump();
-        // Simulate the offset correction produced when virtualized items are realized.
+        // The virtual panel re-estimating, or a bubble growing late, moves the view off the
+        // bottom while the reader is following. Left there, that was the bounce (8 Nov 2026):
+        // the chat sat in the middle until the next streamed token.
         chat.Scroller.Offset -= new Vector(0, 100);
         Pump();
-        Assert.True(chat.Scroller.Extent.Height - chat.Scroller.Viewport.Height - chat.Scroller.Offset.Y > 32);
-        var idleOffset = chat.Scroller.Offset.Y;
-        Pump();
-        Assert.InRange(chat.Scroller.Offset.Y, idleOffset - 1, idleOffset + 1);
         Assert.True(chat.Scroll.FollowTail);
-        // Only the next actual content change requests following again.
+        chat.AssertAtBottom();
+    });
+
+    [Fact]
+    public Task APanelThatNeverSettlesCannotKeepTheTranscriptScrolling() => Run(() =>
+    {
+        using var chat = new TranscriptFixture();
+        chat.Scroll.Follow();
+        Pump();
+
+        // Every layout pulls the view up again, as an estimate that never converges would.
+        var corrections = 0;
+        void PullUp(object? sender, EventArgs e)
+        {
+            if (chat.Scroller.Extent.Height - chat.Scroller.Viewport.Height - chat.Scroller.Offset.Y < 50)
+            {
+                corrections++;
+                chat.Scroller.Offset -= new Vector(0, 100);
+            }
+        }
+
+        chat.Scroller.LayoutUpdated += PullUp;
+        for (var i = 0; i < 40; i++)
+        {
+            Pump();
+        }
+
+        var settled = corrections;
+        Pump();
+        Pump();
+        chat.Scroller.LayoutUpdated -= PullUp;
+        Assert.Equal(settled, corrections);
+        Assert.True(chat.Scroll.FollowTail);
+
+        // The next real content change still follows.
         chat.Messages.Add(new Border { Height = 200 });
         Pump();
         chat.AssertAtBottom();

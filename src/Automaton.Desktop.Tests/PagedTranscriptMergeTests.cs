@@ -115,6 +115,47 @@ public sealed class PagedTranscriptMergeTests
         Assert.Equal(-1, MainWindowViewModel.FindFirstUserTranscriptMessage(slice));
     }
 
+    private static RemoteConversationTranscript Slice(int total, int count) => new()
+    {
+        TotalMessageCount = total,
+        HasMore = count < total,
+        Messages = Enumerable.Range(total - count, count)
+            .Select(index => new RemoteConversationTranscriptMessage { Role = index % 2 == 0 ? "user" : "assistant", Content = $"message {index}" })
+            .ToList()
+    };
+
+    /// <summary>
+    /// 8 Nov 2026: each background refresh fetched a hundred more messages than were loaded, and
+    /// they all landed on screen, until a 100-message chat showed its whole history. The refresh
+    /// keeps what was loaded plus what is new, and drops the rest of its safety margin.
+    /// </summary>
+    [Fact]
+    public void ARefreshKeepsTheLoadedWindowPlusNewMessagesOnly()
+    {
+        // 100 of 1,000 were loaded; three arrived since; the refresh asked for 200.
+        var refresh = Slice(total: 1003, count: 200);
+        MainWindowViewModel.TrimRefreshToLoadedWindow(refresh, previousLoadedCount: 100, previousTotalCount: 1000, sessionKey: "test");
+
+        Assert.Equal(103, refresh.Messages.Count);
+        Assert.Equal("message 900", refresh.Messages[0].Content);
+        Assert.Equal("message 1002", refresh.Messages[^1].Content);
+        Assert.True(refresh.HasMore);
+    }
+
+    [Fact]
+    public void AFirstLoadAndAShortSliceAreLeftWhole()
+    {
+        var first = Slice(total: 1000, count: 100);
+        MainWindowViewModel.TrimRefreshToLoadedWindow(first, previousLoadedCount: 0, previousTotalCount: 0, sessionKey: "test");
+        Assert.Equal(100, first.Messages.Count);
+
+        // The whole conversation is shorter than what was loaded plus the new ones.
+        var whole = Slice(total: 60, count: 60);
+        MainWindowViewModel.TrimRefreshToLoadedWindow(whole, previousLoadedCount: 58, previousTotalCount: 58, sessionKey: "test");
+        Assert.Equal(60, whole.Messages.Count);
+        Assert.False(whole.HasMore);
+    }
+
     private static async Task Run(Action test)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(NativeChatTestApp));

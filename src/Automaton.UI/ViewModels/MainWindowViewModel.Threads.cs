@@ -1745,6 +1745,11 @@ public partial class MainWindowViewModel
             string fallbackThreadLabel,
             bool preserveVisibleMessages = false)
         {
+            if (preserveVisibleMessages)
+            {
+                TrimRefreshToLoadedWindow(transcript, session.RemoteLoadedCount, session.RemoteTotalMessageCount, session.Key);
+            }
+
             var totalMessageCount = transcript.TotalMessageCount ?? transcript.Messages.Count;
             ApplyPreparedRemoteTranscriptToSession(
                 session,
@@ -1931,6 +1936,42 @@ public partial class MainWindowViewModel
                         Avalonia.Threading.DispatcherPriority.Background);
                 }
             }
+        }
+
+        /// <summary>
+        /// A background refresh asks for a hundred more messages than are loaded, so the slice is
+        /// sure to cover what is on screen plus anything new. Merged as it came, those extra older
+        /// messages landed on screen too: the merge prepends them, and a fallback rebuild shows the
+        /// whole slice. Every refresh grew the chat by a page the reader never asked for, until a
+        /// 100-message chat showed its whole history (479 bubbles, 8 Nov 2026), crossed into the
+        /// virtualized list and jittered whenever it was scrolled. Cut the slice back to what was
+        /// loaded plus what is new, so only "load older" makes a chat longer.
+        /// </summary>
+        internal static void TrimRefreshToLoadedWindow(RemoteConversationTranscript transcript, int previousLoadedCount, int previousTotalCount, string? sessionKey)
+        {
+            if (transcript == null)
+            {
+                throw new ArgumentNullException(nameof(transcript));
+            }
+
+            if (previousLoadedCount <= 0 || previousTotalCount <= 0)
+            {
+                AutomatonDebug.Log($"[REMOTECHAT] TrimRefreshToLoadedWindow: Exit - nothing loaded before, keeping all {transcript.Messages.Count} (sessionKey={sessionKey})");
+                return;
+            }
+
+            var totalMessageCount = transcript.TotalMessageCount ?? transcript.Messages.Count;
+            var keep = CalculatePreservedRemoteLoadedCount(previousLoadedCount, previousTotalCount, totalMessageCount, transcript.Messages.Count);
+            if (keep <= 0 || transcript.Messages.Count <= keep)
+            {
+                AutomatonDebug.Log($"[REMOTECHAT] TrimRefreshToLoadedWindow: Exit - slice of {transcript.Messages.Count} is within the loaded window of {keep} (sessionKey={sessionKey})");
+                return;
+            }
+
+            var dropped = transcript.Messages.Count - keep;
+            transcript.Messages = transcript.Messages.Skip(dropped).ToList();
+            transcript.HasMore = true;
+            AutomatonDebug.Log($"[REMOTECHAT] TrimRefreshToLoadedWindow: Exit - dropped {dropped} older message(s) the refresh over-fetched; keeping the latest {keep} of {totalMessageCount} (previously {previousLoadedCount} of {previousTotalCount}, sessionKey={sessionKey})");
         }
 
         private static int CalculatePreservedRemoteLoadedCount(

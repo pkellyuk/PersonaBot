@@ -46,7 +46,8 @@ public sealed class ComputerUseSession : IDisposable
     // (XVPS.md section 4.2). Swapped in Begin and put back in End.
     private readonly IComputerScreen _desktopScreen;
     private readonly IComputerInput _desktopInput;
-    private readonly IComputerWindows _desktopWindows = new DesktopWindowService();
+    private readonly IComputerWindows _desktopWindows;
+    private readonly bool _guestOnly;
     private readonly IVpsConnector? _vps;
     private VpsConnection? _vpsConnection;
     private IComputerScreen _capture;
@@ -114,12 +115,28 @@ public sealed class ComputerUseSession : IDisposable
         _desktopScreen = capture ?? throw new ArgumentNullException(nameof(capture));
         _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
         _desktopInput = input ?? throw new ArgumentNullException(nameof(input));
+        _desktopWindows = new DesktopWindowService();
         _vps = vps;
         _capture = _desktopScreen;
         _input = _desktopInput;
         _windows = _desktopWindows;
         _changes = new ScreenChangeDetector(_capture, _windows);
         _textFinder = new ScreenTextFinder(_capture, _windows);
+    }
+
+    /// <summary>Guest-only composition: there is no host screen, input or window fallback.</summary>
+    public ComputerUseSession(IComputerScreen screen, GridOverlayRenderer renderer, IComputerInput input)
+    {
+        _guestOnly = true;
+        _desktopScreen = screen ?? throw new ArgumentNullException(nameof(screen));
+        _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
+        _desktopInput = input ?? throw new ArgumentNullException(nameof(input));
+        _desktopWindows = NoComputerWindows.Instance;
+        _capture = screen;
+        _input = input;
+        _windows = _desktopWindows;
+        _changes = new ScreenChangeDetector(screen, _windows);
+        _textFinder = new ScreenTextFinder(screen, _windows);
     }
 
     /// <summary>True while the session drives the VPS rather than the Windows desktop.</summary>
@@ -1667,7 +1684,7 @@ public sealed class ComputerUseSession : IDisposable
             {
                 while (!cts.Token.IsCancellationRequested)
                 {
-                    if (DesktopInputService.IsChordDown(KillChord))
+                    if (!_guestOnly && DesktopInputService.IsChordDown(KillChord))
                     {
                         AutomatonDebug.LogWarning($"ComputerUseSession.Watchdog: {KillChordDescription} pressed, revoking desktop control");
                         End($"revoked by the operator with {KillChordDescription}");

@@ -1,0 +1,45 @@
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+
+namespace Waiter;
+
+public sealed class QmpClient : IAsyncDisposable
+{
+    private readonly TcpClient _socket = new();
+    private readonly SemaphoreSlim _gate = new(1);
+    private StreamReader? _reader;
+    private StreamWriter? _writer;
+    public async Task ConnectAsync(int port, CancellationToken token)
+    {
+        await _socket.ConnectAsync("127.0.0.1", port, token);
+        _reader = new StreamReader(_socket.GetStream(), Encoding.UTF8, false, leaveOpen: true);
+        _writer = new StreamWriter(_socket.GetStream(), new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+        var greeting = await _reader.ReadLineAsync(token);
+        if (greeting is null || !greeting.Contains("QMP")) throw new IOException("QEMU did not send a QMP greeting.");
+        await ExecuteAsync("qmp_capabilities", null, token);
+    }
+    public async Task<JsonElement> ExecuteAsync(string operation, object? arguments = null, CancellationToken token = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        await _gate.WaitAsync(timeout.Token);
+        try
+        {
+            var id = Guid.NewGuid().ToString("N");
+            await _writer!.WriteLineAsync(JsonSerializer.Serialize(new { execute = operation, arguments = arguments ?? new { }, id }).AsMemory(), timeout.Token);
+            while (true)
+            {
+                var line = await _reader!.ReadLineAsync(timeout.Token) ?? throw new IOException("QEMU disconnected.");
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("id", out var receivedId) || receivedId.GetString() != id) continue;
+                if (root.TryGetProperty("error", out var error)) throw new IOException(error.GetRawText());
+                return root.GetProperty("return").Clone();
+            }
+        }
+        finally { _gate.Release(); }
+    }
+    public void Execute(string name, object args) => ExecuteAsync(name, args).GetAwaiter().GetResult();
+    public ValueTask DisposeAsync() { _socket.Dispose(); return ValueTask.CompletedTask; }
+}

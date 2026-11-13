@@ -22,8 +22,9 @@ public sealed partial class MainWindow
         if (_savedSession.FrozenFrame != null)
         {
             _screen.SetFrame(_savedSession.FrozenFrame);
-            await PauseDesktopAsync();
+            await PauseDesktopAsync(freeze: true);
         }
+        else if (_savedSession.AiPaused) await PauseDesktopAsync();
         if (_savedSession.Interrupted && string.IsNullOrWhiteSpace(_prompt.Text))
             _prompt.Text = "Continue the previous test from the restored desktop. Inspect the current screen first.";
     }
@@ -37,7 +38,7 @@ public sealed partial class MainWindow
             SnapshotTag = "waiter-" + Guid.NewGuid().ToString("N"), CpuCount = _vm.CpuCount, MemoryMb = _vm.MemoryMb,
             Draft = _prompt.Text ?? "", Attachment = _attachment,
             FrozenFrame = wasFrozen ? _screen.ExportAnnotatedPng() : null,
-            Interrupted = _run != null, Transcript = _entries.ToList()
+            Interrupted = _run != null, AiPaused = _pauseReady || _pausePending, Transcript = _entries.ToList()
         };
         if (_screen.HasAnnotations) state.Attachment = _screen.ExportAnnotatedPng();
         _frozen = true; _pendingHover = null;

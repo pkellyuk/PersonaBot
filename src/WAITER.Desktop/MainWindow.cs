@@ -152,7 +152,7 @@ public sealed partial class MainWindow : Window
             _chat = new TestingChat(_settings, _tools);
             await RestoreSessionAsync();
             _transcriptRestored = true;
-            _pause.IsEnabled = true;
+            _pause.IsEnabled = _freeze.IsEnabled = true;
             _settings.SetupComplete = true;
             if (!_preview) _settings.Save();
             _send.IsEnabled = !_preview; SetStatus("Ready · Linux guest only · " + _settings.CpuCount + " CPUs · 1280 × 800" + (_preview ? " · Preview (AI disabled)" : ""));

@@ -9,6 +9,55 @@ using Xunit;
 
 public sealed class WorkspaceTests
 {
+    [Fact]
+    public async Task ManualChangesAreReportedOnceWithoutPausingTheConversation()
+    {
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        using var session = tools.Session;
+        var provider = new CallbackProvider((messages, _) =>
+        {
+            Assert.Single(messages.Where(m => m.Content.Contains("operator interacted with the guest desktop manually")));
+            return Task.FromResult(new AIResponse { Text = "Continuing" });
+        });
+        using var chat = new TestingChat(new Settings { Model = "fixture" }, tools, provider);
+        chat.NotifyOperatorInteraction(); chat.NotifyOperatorInteraction();
+        Assert.False(chat.Control.IsPaused);
+        await chat.RunAsync("Continue testing", (_, _) => { }, CancellationToken.None);
+        Assert.False(chat.Control.IsPaused);
+        await chat.RunAsync("Next task", (_, _) => { }, CancellationToken.None);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Fact]
+    public async Task OperatorCanInteractWhileAiRemainsPaused()
+    {
+        var control = new RunControl();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await control.PauseAsync(timeout.Token);
+        var aiExecuted = false;
+        var ai = control.ActAsync(() => { aiExecuted = true; return Task.FromResult(1); }, timeout.Token);
+        var operatorExecuted = false;
+        await control.OperatorActAsync(() => { operatorExecuted = true; return Task.CompletedTask; }, timeout.Token);
+        Assert.True(operatorExecuted); Assert.True(control.IsPaused); Assert.False(aiExecuted);
+        control.Resume(); await ai; Assert.True(aiExecuted);
+    }
+
+    [Fact]
+    public async Task OperatorInputWaitsForCurrentAiActionWithoutAutomaticallyPausing()
+    {
+        var control = new RunControl();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var finish = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ai = control.ActAsync(() => finish.Task, timeout.Token);
+        var operatorExecuted = false;
+        var input = control.OperatorActAsync(() => { operatorExecuted = true; return Task.CompletedTask; }, timeout.Token);
+        Assert.False(operatorExecuted); Assert.False(control.IsPaused);
+        finish.SetResult(1); await ai; await input;
+        Assert.True(operatorExecuted); Assert.False(control.IsPaused);
+        Assert.Equal(2, await control.ActAsync(() => Task.FromResult(2), timeout.Token));
+    }
+
     [Theory]
     [InlineData(1280, 800)]
     [InlineData(824, 700)]
@@ -39,13 +88,14 @@ public sealed class WorkspaceTests
             SnapshotTag = "waiter-" + Guid.NewGuid().ToString("N"), CpuCount = 4, MemoryMb = 4096, Draft = "Draft to keep", Attachment = [1, 2, 3],
             History = [new Message { Role = "user", Content = "Original task" }, new Message { Role = "assistant", Content = "Original answer" }],
             PendingInstructions = [TestingChat.CreateInstruction("Keep this guidance", [1, 2, 3])],
-            Transcript = [new TranscriptEntry("You", "Original task", null, DateTimeOffset.Now)], Interrupted = true
+            Transcript = [new TranscriptEntry("You", "Original task", null, DateTimeOffset.Now)], Interrupted = true, AiPaused = true
         };
         try
         {
             SessionStore.Save(state, path);
             var loaded = SessionStore.Load(path)!;
             Assert.Equal(state.SnapshotTag, loaded.SnapshotTag); Assert.Equal(state.Draft, loaded.Draft); Assert.Equal(state.Attachment, loaded.Attachment);
+            Assert.True(loaded.AiPaused);
             Assert.Equal(state.Transcript[0].Time, loaded.Transcript[0].Time);
             using var chat = new TestingChat(new Settings { Model = "fixture" }, tools, new CallbackProvider((messages, _) =>
             {

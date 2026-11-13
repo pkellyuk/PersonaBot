@@ -45,4 +45,12 @@ public sealed class RunControl
             finally { _action.Release(); }
         }
     }
+
+    /// <summary>Operator input shares the action lock, but remains available while AI is paused.</summary>
+    public async Task OperatorActAsync(Func<Task> action, CancellationToken token)
+    {
+        await _action.WaitAsync(token);
+        try { token.ThrowIfCancellationRequested(); await action(); }
+        finally { _action.Release(); }
+    }
 }

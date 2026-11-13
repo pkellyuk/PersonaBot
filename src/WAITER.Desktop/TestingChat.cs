@@ -12,6 +12,9 @@ namespace Waiter;
 public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider? suppliedProvider = null) : IDisposable
 {
     public RunControl Control { get; } = new();
+    private int _operatorInteractionPending;
+    private const string OperatorInteractionNote = "The operator interacted with the guest desktop manually. Inspect the current screen before continuing.";
+    public void NotifyOperatorInteraction() => Interlocked.Exchange(ref _operatorInteractionPending, 1);
     public void Restore(SessionState state)
     {
         _history.RemoveRange(1, _history.Count - 1);
@@ -23,6 +26,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     {
         state.History = _history.ToList();
         state.PendingInstructions = _operatorMessages.ToList();
+        if (Volatile.Read(ref _operatorInteractionPending) != 0) state.PendingInstructions.Add(CreateInstruction(OperatorInteractionNote));
     }
     private readonly ConcurrentQueue<Message> _operatorMessages = new();
     public void QueueInstruction(string text, byte[]? image = null) => _operatorMessages.Enqueue(CreateInstruction(text, image));
@@ -61,6 +65,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         for (var turn = 0; turn < maxTurns; turn++)
         {
             await Control.WaitAsync(token);
+            if (Interlocked.Exchange(ref _operatorInteractionPending, 0) != 0) _history.Add(CreateInstruction(OperatorInteractionNote));
             while (_operatorMessages.TryDequeue(out var instruction)) _history.Add(instruction);
             // Re-read preferences each request, including during a multi-tool run.
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter", settings.CreateProviderConfig());

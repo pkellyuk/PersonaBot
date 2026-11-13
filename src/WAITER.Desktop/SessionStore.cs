@@ -16,6 +16,7 @@ public sealed class SessionState
     public byte[]? Attachment { get; set; }
     public byte[]? FrozenFrame { get; set; }
     public bool Interrupted { get; set; }
+    public bool AiPaused { get; set; }
 }
 
 public sealed record TranscriptEntry(string Role, string Text, byte[]? Image, DateTimeOffset Time);

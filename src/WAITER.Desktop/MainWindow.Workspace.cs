@@ -17,16 +17,16 @@ public sealed partial class MainWindow
     private bool _pauseReady;
     private bool _pausePending;
     private TaskCompletionSource? _pauseCompletion;
-    private bool _manualChanged;
     private byte[]? _attachment;
     private readonly SemaphoreSlim _manualInput = new(1, 1);
     private ScreenPoint? _pendingHover;
     private readonly DispatcherTimer _hoverTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
-    private readonly Button _pause = new() { Content = "Ⅱ Pause & freeze", IsEnabled = false };
+    private readonly Button _pause = new() { Content = "Ⅱ Pause AI", IsEnabled = false };
+    private readonly Button _freeze = new() { Content = "Freeze & annotate", IsEnabled = false };
     private readonly ToggleButton _draw = new() { Content = "✎ Draw", IsEnabled = false };
     private readonly Button _attach = new() { Content = "Attach screenshot", IsEnabled = false };
     private readonly TextBlock _desktopState = new() { Text = "LIVE", Foreground = Brush("#34D399"), FontSize = 11, FontWeight = FontWeight.Bold };
-    private readonly TextBlock _hint = new() { Text = "Hover or click to interact · AI pauses when you take over", FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _hint = new() { Text = "Hover, click, scroll or type · Pause AI when you want to take over", FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _attachmentPreview = new() { IsVisible = false, Spacing = 8, Margin = new Thickness(12, 10, 12, 0) };
     private readonly Grid _busy = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10, Margin = new Thickness(12, 10, 12, 0), IsVisible = false };
     private readonly ComboBox _verbosity = new() { ItemsSource = ResponseVerbosity.Options, MinWidth = 110, FontSize = 12 };
@@ -45,12 +45,12 @@ public sealed partial class MainWindow
         var setup = Button("Setup", async () =>
         {
             if (_booting || _run != null || _pausePending || _manualInput.CurrentCount == 0) { _status.Text = "Stop the current test before changing settings."; return; }
-            _pause.IsEnabled = false;
+            _pause.IsEnabled = false; _freeze.IsEnabled = false;
             ResumeDesktop();
             if (_vm != null)
             {
                 try { await SaveSessionAsync(); }
-                catch (Exception ex) { _status.Text = "Session could not be saved: " + ex.Message; _pause.IsEnabled = true; return; }
+                catch (Exception ex) { _status.Text = "Session could not be saved: " + ex.Message; _pause.IsEnabled = _freeze.IsEnabled = true; return; }
                 await _vm.DisposeAsync(); _vm = null;
             }
             _chat?.Dispose(); _chat = null; _tools?.Session.Dispose(); _tools = null; _computer = null; _humanComputer = null; _send.IsEnabled = false;
@@ -68,7 +68,7 @@ public sealed partial class MainWindow
         Grid.SetRow(_screen, 1); desktop.Children.Add(_screen);
         var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var control in new Control[] { _pause, _draw, Button("Undo", () => _screen.UndoAnnotation()), Button("Clear", () => _screen.ClearAnnotations()), _attach })
+        foreach (var control in new Control[] { _pause, _freeze, _draw, Button("Undo", () => _screen.UndoAnnotation()), Button("Clear", () => _screen.ClearAnnotations()), _attach })
         { control.Margin = new Thickness(0, 0, 6, 6); toolbar.Children.Add(control); }
         controls.Children.Add(toolbar);
         controls.Children.Add(new TextBlock { Text = "↖ AI  ·  blue                 ↖ YOU  ·  amber                 Ink  ·  pink", Foreground = Brush("#A9B5CC"), FontSize = 11 });
@@ -121,8 +121,10 @@ public sealed partial class MainWindow
         Grid.SetRow(composerBorder, 2); chat.Children.Add(composerBorder);
         var chatCard = Card(chat); Grid.SetColumn(chatCard, 2); body.Children.Add(chatCard); root.Children.Add(body); _workspace = root; Content = root;
 
-        _pause.Click += async (_, _) => { if (_frozen) ResumeDesktop(); else await PauseDesktopAsync(); };
-        _draw.IsCheckedChanged += (_, _) => { _pendingHover = null; _screen.Annotating = _draw.IsChecked == true && _pauseReady; _hint.Text = _screen.Annotating ? "Draw on the frozen screen, then attach it to your message." : _frozen ? "Frozen frame · clicks go to the live guest. Resume to see changes." : "Hover or click to interact · AI pauses when you take over"; };
+        _pause.Click += async (_, _) => { if (_pauseReady) ResumeDesktop(); else await PauseDesktopAsync(); };
+        _freeze.Click += async (_, _) => { if (_frozen) SetScreenFrozen(false); else await PauseDesktopAsync(freeze: true); };
+        ToolTip.SetTip(_freeze, "Pause AI and freeze a frame for annotation. Unfreeze keeps AI paused and restores the live view.");
+        _draw.IsCheckedChanged += (_, _) => { _pendingHover = null; _screen.Annotating = _draw.IsChecked == true && _pauseReady && _frozen; UpdateDesktopHint(); };
         _attach.Click += (_, _) => StageScreenshot();
         _screen.GuestHover += point => _pendingHover = point;
         _hoverTimer.Tick += async (_, _) =>
@@ -148,41 +150,59 @@ public sealed partial class MainWindow
         _prompt.KeyDown += async (_, e) => { if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { e.Handled = true; await SendAsync(); } };
     }
 
-    private async Task PauseDesktopAsync()
+    private async Task PauseDesktopAsync(bool freeze = false)
     {
-        if (_chat == null || _pausePending || _frozen) return;
-        _frozen = true; _pausePending = true; _pause.IsEnabled = false;
+        if (_chat == null || _pausePending) return;
+        if (freeze) SetScreenFrozen(true);
+        if (_pauseReady) return;
+        _pausePending = true; _pause.IsEnabled = false; _freeze.IsEnabled = false;
         _pendingHover = null;
         _pauseCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _desktopState.Text = "FREEZING"; _desktopState.Foreground = Brush("#FBBF24");
-        _hint.Text = "Frame frozen · waiting for the current AI action to finish…";
+        _desktopState.Text = "PAUSING AI"; _desktopState.Foreground = Brush("#FBBF24");
+        _hint.Text = "Waiting for the current AI action to finish. Desktop input will remain available.";
         try
         {
             await _chat.Control.PauseAsync(_lifetime.Token);
-            _pauseReady = true; _draw.IsEnabled = true; _attach.IsEnabled = true;
+            _pauseReady = true; _draw.IsEnabled = _frozen; _attach.IsEnabled = _frozen;
             UpdateBusyIndicator();
-            _desktopState.Text = "PAUSED"; _pause.Content = "▶ Resume";
-            _hint.Text = "AI paused · draw and attach a screenshot, or click to use the guest.";
+            _desktopState.Text = _frozen ? "FROZEN" : "AI PAUSED · LIVE"; _pause.Content = "▶ Resume AI";
+            UpdateDesktopHint();
             if (_run != null) _send.IsEnabled = true;
         }
         catch (OperationCanceledException) { }
-        finally { _pausePending = false; _pause.IsEnabled = !_lifetime.IsCancellationRequested; _pauseCompletion.TrySetResult(); }
+        finally { _pausePending = false; _pause.IsEnabled = _freeze.IsEnabled = !_lifetime.IsCancellationRequested; _pauseCompletion.TrySetResult(); }
     }
+
+    private void SetScreenFrozen(bool frozen)
+    {
+        if (!frozen)
+        {
+            if (_screen.HasAnnotations) SetAttachment(_screen.ExportAnnotatedPng());
+            _draw.IsChecked = false; _screen.Annotating = false; _screen.ClearAnnotations();
+        }
+        _frozen = frozen;
+        _freeze.Content = frozen ? "Unfreeze screen" : "Freeze & annotate";
+        _draw.IsEnabled = _attach.IsEnabled = frozen && _pauseReady;
+        _desktopState.Text = frozen ? "FROZEN" : _pauseReady ? "AI PAUSED · LIVE" : "LIVE";
+        _desktopState.Foreground = Brush(_pauseReady || frozen ? "#FBBF24" : "#34D399");
+        UpdateDesktopHint();
+    }
+
+    private void UpdateDesktopHint() => _hint.Text = _screen.Annotating
+        ? "Draw on the frozen screen, then attach it to your message."
+        : _frozen ? "Frozen frame · unfreeze to see your desktop interactions. AI stays paused."
+        : _pauseReady ? "AI paused · desktop is live. Hover, click, scroll or type; resume AI when ready."
+        : "Hover, click, scroll or type · Pause AI when you want to take over";
 
     private void ResumeDesktop()
     {
         if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
         _draw.IsChecked = false; _screen.Annotating = false;
         _screen.ClearAnnotations(); _frozen = false; _pauseReady = false;
-        _draw.IsEnabled = false; _attach.IsEnabled = false; _pause.Content = "Ⅱ Pause & freeze";
+        _draw.IsEnabled = false; _attach.IsEnabled = false; _pause.Content = "Ⅱ Pause AI"; _freeze.Content = "Freeze & annotate";
         _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
-        _hint.Text = "Hover or click to interact · AI pauses when you take over";
+        UpdateDesktopHint();
         if (_computer != null) _screen.SetAiPointer(_computer.GetCursorPosition());
-        if (_manualChanged)
-        {
-            _chat?.QueueInstruction("The operator interacted with the guest desktop manually. Inspect the current screen before continuing.");
-            _manualChanged = false;
-        }
         _chat?.Control.Resume(); _send.IsEnabled = _chat != null && !_preview && _run == null;
         UpdateBusyIndicator();
     }
@@ -220,14 +240,15 @@ public sealed partial class MainWindow
         {
             if (_pausePending && _pauseCompletion != null) await _pauseCompletion.Task;
             if (_closing) return;
-            if (_run != null && !_pauseReady) await PauseDesktopAsync();
-            _pause.IsEnabled = false; _send.IsEnabled = false;
-            await Task.Run(() => action(_humanComputer), _lifetime.Token);
-            _manualChanged = true;
+            _send.IsEnabled = false;
+            var execute = () => Task.Run(() => { if (!_closing) action(_humanComputer); }, _lifetime.Token);
+            if (_chat != null) await _chat.Control.OperatorActAsync(execute, _lifetime.Token);
+            else await execute();
+            if (!hover) _chat?.NotifyOperatorInteraction();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { SetStatus("Guest input: " + ex.Message); }
-        finally { _manualInput.Release(); _pause.IsEnabled = _chat != null; _send.IsEnabled = !_preview && _chat != null && (_run == null || _pauseReady); }
+        finally { _manualInput.Release(); _pause.IsEnabled = _freeze.IsEnabled = _chat != null && !_pausePending && !_closing; _send.IsEnabled = !_preview && _chat != null && (_run == null || _pauseReady); }
     }
 
     private void StageScreenshot()

@@ -29,7 +29,7 @@ public sealed partial class PersonaBotView
             gesture.Writer.TryComplete();
             if (ReferenceEquals(_pointerGesture, gesture)) _pointerGesture = null;
             _manualInput.Release();
-            _send.IsEnabled = !_preview && !_closing && _chat != null && (_run == null || _pauseReady);
+            UpdateSendEnabled();
         }
     }
 }

@@ -66,7 +66,7 @@ public sealed partial class PersonaBotView
     private SessionState CaptureChat()
     {
         var state = new SessionState { Draft = _prompt.Text ?? "", Attachment = _screen.HasAnnotations ? _screen.ExportAnnotatedPng() : _attachment, Transcript = _entries.ToList(), AiPaused = _pauseReady, Interrupted = _run != null };
-        _chat?.Capture(state); return state;
+        _chat?.Capture(state); CaptureQueue(state); return state;
     }
     private void ChangeChat(Action action)
     {
@@ -103,11 +103,12 @@ public sealed partial class PersonaBotView
             foreach (var entry in state.Transcript) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);
             _prompt.Text = state.Draft;
             if (state.Attachment != null) SetAttachment(state.Attachment);
+            RestoreQueue(state);
             RefreshChatList(); _prompt.Focus();
             SetStatus("Ready · " + _platform.MachineSummary(_vm!) + " · Chats share this desktop");
         }
         catch (Exception ex) { SetStatus("Chat could not be switched: " + ex.Message); }
-        finally { _switchingChat = false; _send.IsEnabled = !_preview && _chat != null; }
+        finally { _switchingChat = false; UpdateSendEnabled(); }
     }
     private void RenameChat(SavedChat chat)
     {

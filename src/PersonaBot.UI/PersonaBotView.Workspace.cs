@@ -159,6 +159,7 @@ public sealed partial class PersonaBotView
         var progress = new ProgressBar { IsIndeterminate = true, Height = 8, MinWidth = 20, MaxWidth = 90, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(progress, 1); _busy.Children.Add(progress); Grid.SetColumn(_busy, 1); preferenceRow.Children.Add(_busy); composer.Children.Add(preferenceRow);
         composer.Children.Add(_attachmentPreview);
+        composer.Children.Add(_queueStrip);
         foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) _prompt.Resources[key] = Brush("#182235");
         composer.Children.Add(new Border { Background = Brush("#182235"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 0), Child = _prompt });
         var actions = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
@@ -257,7 +258,7 @@ public sealed partial class PersonaBotView
         var multiline = _multiline.IsChecked == true;
         _prompt.AcceptsReturn = multiline;
         _prompt.MinHeight = multiline ? (_platform.PreferCompactLayout ? 64 : 86) : 48;
-        _composerHint.Text = multiline ? "Enter: new line · Send or Ctrl+S" : "Enter to send";
+        ApplyComposerHint();
     }
 
     private async Task PauseDesktopAsync(bool freeze = false)
@@ -277,7 +278,7 @@ public sealed partial class PersonaBotView
             UpdateBusyIndicator();
             _desktopState.Text = _frozen ? "FROZEN" : "AI PAUSED · LIVE"; _pause.Content = "▶ Resume AI";
             UpdateDesktopHint();
-            if (_run != null) _send.IsEnabled = true;
+            UpdateSendEnabled();
         }
         catch (OperationCanceledException) { }
         finally { _pausePending = false; _pause.IsEnabled = _freeze.IsEnabled = !_lifetime.IsCancellationRequested; _pauseCompletion.TrySetResult(); }
@@ -313,7 +314,7 @@ public sealed partial class PersonaBotView
         _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
         UpdateDesktopHint();
         if (_computer != null) _screen.SetAiPointer(_computer.GetCursorPosition());
-        _chat?.Control.Resume(); _send.IsEnabled = _chat != null && !_preview && _run == null;
+        _chat?.Control.Resume(); UpdateSendEnabled();
         UpdateBusyIndicator();
     }
 
@@ -358,7 +359,7 @@ public sealed partial class PersonaBotView
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { SetStatus("Guest input: " + ex.Message); }
-        finally { _manualInput.Release(); _pause.IsEnabled = _freeze.IsEnabled = _chat != null && !_pausePending && !_closing; _send.IsEnabled = !_preview && _chat != null && (_run == null || _pauseReady); }
+        finally { _manualInput.Release(); _pause.IsEnabled = _freeze.IsEnabled = _chat != null && !_pausePending && !_closing; UpdateSendEnabled(); }
     }
 
     private void StageScreenshot()
@@ -405,34 +406,63 @@ public sealed partial class PersonaBotView
         _messages.Children.Add(new Border { Background = Brush(role switch { "You" => "#2C5EE8", "Tool" or "Result" => "#17382E", "Error" => "#4A1F28", _ => "#1B263B" }), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), Padding = new Thickness(14, 10), Child = panel });
         if (wasAtEnd || role == "You") Dispatcher.UIThread.Post(() => _scroll?.ScrollToEnd(), DispatcherPriority.Loaded);
     }
+    /// <summary>
+    /// The composer's Send: idle, it starts an instruction; while the AI runs it queues the message
+    /// (PersonaBotView.Queue.cs); while the AI is paused it hands the message to the running
+    /// instruction as guidance, with any annotated screenshot.
+    /// </summary>
     private async Task SendAsync()
     {
-        if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0 || (_run != null && !_pauseReady)) return;
+        if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0) return;
         if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && !(_pauseReady && _screen.HasAnnotations)) return;
         if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
         var image = _attachment;
         var text = string.IsNullOrWhiteSpace(_prompt.Text) ? "Please review the marked area in this screenshot." : _prompt.Text!;
-        _prompt.Text = ""; AppendMessage("You", text, image); ClearAttachment();
+        _prompt.Text = ""; ClearAttachment();
         _screen.ClearAnnotations();
-        if (_run != null)
+        if (_run != null && _pauseReady)
         {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync: AI paused, message passed to the running instruction");
+            AppendMessage("You", text, image);
             _chat.QueueInstruction(text, image); ResumeDesktop(); return;
         }
+        if (_run != null)
+        {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync: AI busy, message queued");
+            _queue.Enqueue(text, image);
+            return;
+        }
+        await StartRunAsync(text, image);
+    }
+
+    /// <summary>Runs one instruction (typed or from the queue), then lets the queue continue.</summary>
+    private async Task StartRunAsync(string text, byte[]? image)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (_chat == null) return;
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync enter: {text.Length} chars, image={image != null}, queued={_queue.Count}");
+        AppendMessage("You", text, image);
         ResumeDesktop();
+        _queueHeld = false;
         _run = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _runFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingHover = null;
         UpdateBusyIndicator();
-        _send.IsEnabled = false; _stop.IsEnabled = true;
+        _stop.IsEnabled = true; UpdateSendEnabled();
         try { await Task.Run(() => _chat.RunAsync(text, AddMessage, _run.Token, image)); }
-        catch (OperationCanceledException) { AddMessage("PersonaBot", "Stopped. Inspect the desktop or send another instruction when ready."); }
+        catch (OperationCanceledException)
+        {
+            if (!_immediatePending) AddMessage("PersonaBot", "Stopped. Inspect the desktop or send another instruction when ready.");
+        }
         catch (Exception ex) { AddMessage("Error", ex.Message); }
         finally
         {
-            _run.Dispose(); _run = null; _send.IsEnabled = !_preview; _stop.IsEnabled = false;
+            _run.Dispose(); _run = null; _stop.IsEnabled = false; UpdateSendEnabled();
             UpdateBusyIndicator();
             _runFinished.TrySetResult();
             try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { SetStatus("Chat could not be saved: " + ex.Message); }
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.StartRunAsync exit");
+            ContinueQueueAfterRun();
         }
     }
 }

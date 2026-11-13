@@ -76,6 +76,7 @@ public sealed partial class PersonaBotView : UserControl
         _provider.SelectedIndex = _settings.ProviderType == "openai-responses" ? 1 : 0;
         _send.Click += async (_, _) => await SendAsync();
         _stop.Click += (_, _) => { _run?.Cancel(); };
+        InitializeQueue();
         AttachedToVisualTree += async (_, _) =>
         {
             if (_started)
@@ -185,7 +186,9 @@ public sealed partial class PersonaBotView : UserControl
             await _platform.PrepareAsync(_settings, SetStatus, _lifetime.Token);
             _vm = _platform.CreateRuntime(_settings);
             _vm.DisplayReady += () => _ = RefreshScreenAsync();
-            SetStatus("Booting your Linux testing computer…");
+            SetStatus(_savedSession?.SnapshotTag != null && _vm.SupportsCheckpoints
+                ? "Restoring your saved desktop… loading its memory can take a few minutes."
+                : "Booting your Linux testing computer…");
             await _vm.StartAsync(_settings, _lifetime.Token, _savedSession);
             await _platform.AfterStartAsync(_vm, _settings, SetStatus, _lifetime.Token);
             _computer = new GuestComputer(_vm);
@@ -204,7 +207,7 @@ public sealed partial class PersonaBotView : UserControl
             {
                 _settings.Save();
             }
-            _send.IsEnabled = !_preview;
+            UpdateSendEnabled();
             SetStatus("Ready · Linux guest only · " + _platform.MachineSummary(_vm) + (_preview ? " · Preview (AI disabled)" : ""));
             AddMessage("PersonaBot", _preview ? "Desktop preview: no provider calls are made. Close and reopen normally to configure your AI provider." : _savedSession != null ? (_vm.Restored
                 ? "Your desktop and chat are restored. Send a message when you're ready to continue."
@@ -318,7 +321,7 @@ public sealed partial class PersonaBotView : UserControl
         try
         {
             var state = new SessionState { CpuCount = _vm.CpuCount, MemoryMb = _vm.MemoryMb, Draft = _prompt.Text ?? "", Attachment = _attachment, Interrupted = _run != null, AiPaused = _pauseReady || _pausePending, Transcript = _entries.ToList() };
-            _chat.Capture(state);
+            _chat.Capture(state); CaptureQueue(state);
             _chatStore?.Save(_chatStore.ActiveId, state);
             await Task.Run(() => SessionStore.Save(state));
             _savedSession = state;

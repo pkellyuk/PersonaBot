@@ -17,6 +17,8 @@ public sealed class SessionState
     public byte[]? FrozenFrame { get; set; }
     public bool Interrupted { get; set; }
     public bool AiPaused { get; set; }
+    /// <summary>Messages still waiting in the chat's queue. Restored held: they never start on their own after reopening.</summary>
+    public List<QueuedMessage> Queue { get; set; } = [];
 }
 
 public sealed record TranscriptEntry(string Role, string Text, byte[]? Image, DateTimeOffset Time);

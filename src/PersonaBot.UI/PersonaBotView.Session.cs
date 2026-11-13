@@ -19,6 +19,7 @@ public sealed partial class PersonaBotView
         }
         _prompt.Text = _savedSession.Draft;
         if (_savedSession.Attachment != null) SetAttachment(_savedSession.Attachment);
+        RestoreQueue(_savedSession);
         if (_savedSession.FrozenFrame != null && _vm?.Restored == true)
         {
             _screen.SetFrame(_savedSession.FrozenFrame);
@@ -42,6 +43,7 @@ public sealed partial class PersonaBotView
             Interrupted = _run != null, AiPaused = _pauseReady || _pausePending, Transcript = _entries.ToList()
         };
         if (_screen.HasAnnotations) state.Attachment = _screen.ExportAnnotatedPng();
+        CaptureQueue(state);
         _frozen = true; _pendingHover = null;
         _run?.Cancel();
         if (_runFinished != null) await _runFinished.Task;

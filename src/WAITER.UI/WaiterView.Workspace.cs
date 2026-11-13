@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -109,7 +110,7 @@ public sealed partial class WaiterView
         }
         body.Children.Add(desktopCard);
         var splitter = new GridSplitter { Width = 4, ResizeDirection = GridResizeDirection.Columns, Background = Brush("#2A3853") }; Grid.SetColumn(splitter, 1); body.Children.Add(splitter);
-        var chat = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), MinWidth = 340 };
+        var chat = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         var chatHeader = new DockPanel { Margin = new Thickness(14, 12) };
         var report = Button("Save report", () =>
         {
@@ -119,10 +120,15 @@ public sealed partial class WaiterView
         });
         report.Padding = new Thickness(10, 4); DockPanel.SetDock(report, Dock.Right); chatHeader.Children.Add(report);
         var title = new StackPanel { Spacing = 3 };
-        title.Children.Add(new TextBlock { Text = "Testing chat", FontWeight = FontWeight.SemiBold });
+        _chatTitle = new TextBlock { Text = "Testing chat", FontWeight = FontWeight.SemiBold };
+        title.Children.Add(_chatTitle);
         _modelLabel.Text = _preview ? "Preview · AI disabled" : _settings.Model;
         title.Children.Add(_modelLabel);
-        chatHeader.Children.Add(title); chat.Children.Add(chatHeader);
+        var dragChat = new Border { Background = Brushes.Transparent, Child = title };
+        chatHeader.Children.Add(dragChat);
+        var chatHeading = new StackPanel(); chatHeading.Children.Add(chatHeader);
+        if (!compact) chatHeading.Children.Add(BuildChatLayoutToolbar(dragChat));
+        chat.Children.Add(chatHeading);
         _scroll = new ScrollViewer { Content = _messages, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         Grid.SetRow(_scroll, 1); chat.Children.Add(_scroll);
         var composer = new StackPanel { Spacing = 8 };
@@ -165,7 +171,11 @@ public sealed partial class WaiterView
         Grid.SetColumn(_composerHint, 1); inputOptions.Children.Add(_multiline); inputOptions.Children.Add(_composerHint); actions.Children.Add(inputOptions); composer.Children.Add(actions);
         var composerBorder = new Border { Background = Brush("#0F172A"), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(0, 1, 0, 0), Child = composer };
         Grid.SetRow(composerBorder, 2); chat.Children.Add(composerBorder);
-        var chatCard = Card(chat);
+        var chatLayer = new Grid(); chatLayer.Children.Add(chat);
+        var resizeChat = new Thumb { Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Cursor = new Cursor(StandardCursorType.BottomRightCorner), Background = Brush("#415271"), IsVisible = false };
+        resizeChat.Template = new FuncControlTemplate<Thumb>((_, _) => new Border { Background = Brushes.Transparent, Child = new TextBlock { Text = "◢", Foreground = Brush("#A9B5CC"), FontSize = 16, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom } });
+        ToolTip.SetTip(resizeChat, "Resize floating chat"); chatLayer.Children.Add(resizeChat);
+        var chatCard = Card(chatLayer);
         if (_platform.PreferCompactLayout)
         {
             // A phone shows one pane at a time: the desktop or the chat, a tab apart.
@@ -189,6 +199,7 @@ public sealed partial class WaiterView
         {
             Grid.SetColumn(chatCard, 2); body.Children.Add(chatCard); root.Children.Add(body);
             AddChatSidebar(root, body);
+            InitializeChatLayout(body, desktopCard, chatCard, splitter, resizeChat);
         }
         _workspace = root; Content = root;
 

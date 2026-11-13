@@ -25,6 +25,13 @@ public sealed class Settings
     public string Model { get; set; } = "";
     public string? Verbosity { get; set; }
     public bool MultilineInput { get; set; }
+    public string ChatDockPosition { get; set; } = "Right";
+    public bool ChatFloating { get; set; }
+    public double ChatOverlayOpacity { get; set; } = .86;
+    public double ChatOverlayWidth { get; set; } = 460;
+    public double ChatOverlayHeight { get; set; } = 600;
+    public double ChatOverlayX { get; set; } = .95;
+    public double ChatOverlayY { get; set; } = .12;
     public string? ReasoningEffort { get; set; }
     public List<string>? ReasoningEffortLevels { get; set; }
     public string ProtectedApiKey { get; set; } = "";

@@ -380,3 +380,7 @@ FodyWeavers.xsd
 *.qcow2
 *.iso
 waiter-*.log
+
+# macOS host publish output and Finder metadata
+/artifacts/
+.DS_Store

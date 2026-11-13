@@ -35,12 +35,20 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 /usr/bin/ditto "$repo/artifacts/mac-publish" "$app/Contents/MacOS"
 iconset="$repo/artifacts/PersonaBot.iconset"
 mkdir -p "$iconset"
-# A local repository asset is used until the PersonaBot website icon is separately authorized.
-icon="$repo/src/Automaton.UI/Assets/robot-logo.png"
+# The PersonaBot app icon (the Accountant), already padded to Apple's 824/1024 icon grid.
+# Frames up to 48 px use the head-only small icon; larger frames use the full icon.
+icon="$repo/src/WAITER.UI/Assets/personabot-icon-macos-1024.png"
+small_icon="$repo/src/WAITER.UI/Assets/personabot-icon-small-macos-512.png"
+iconframe() {
+    local pixels=$1 out=$2 source="$icon"
+    if (( pixels <= 48 )); then
+        source="$small_icon"
+    fi
+    /usr/bin/sips -z "$pixels" "$pixels" "$source" --out "$out" >/dev/null
+}
 for size in 16 32 128 256 512; do
-    /usr/bin/sips -z "$size" "$size" "$icon" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-    double=$((size * 2))
-    /usr/bin/sips -z "$double" "$double" "$icon" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    iconframe "$size" "$iconset/icon_${size}x${size}.png"
+    iconframe $((size * 2)) "$iconset/icon_${size}x${size}@2x.png"
 done
 /usr/bin/iconutil -c icns "$iconset" -o "$app/Contents/Resources/PersonaBot.icns"
 cat > "$app/Contents/Info.plist" <<'PLIST'

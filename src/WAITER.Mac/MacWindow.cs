@@ -17,6 +17,8 @@ public sealed class MacWindow : Window
         MinWidth = 1000;
         MinHeight = 650;
         Background = new SolidColorBrush(Color.Parse("#0B1020"));
+        // The bundle's .icns gives the Dock icon; this covers runs outside the .app (dotnet run).
+        Icon = AppIcon.Load();
         _view = new WaiterView(new MacPlatform(), preview);
         _view.ShutdownCompleted += () =>
         {

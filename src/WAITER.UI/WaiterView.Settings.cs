@@ -17,7 +17,15 @@ public sealed partial class WaiterView
         var key = new TextBox { PasswordChar = '●', PlaceholderText = "Leave blank to keep the saved key" };
         var turns = new NumericUpDown { Minimum = 1, Maximum = 10000, Value = candidate.MaxModelTurns };
         var error = new TextBlock { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
+        var dock = new ComboBox { ItemsSource = ChatLayout.Positions, SelectedItem = ChatLayout.NormalizePosition(candidate.ChatDockPosition), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var floating = new CheckBox { Content = "Float chat over the desktop", IsChecked = candidate.ChatFloating };
+        var opacity = new Slider { Minimum = 40, Maximum = 100, Value = candidate.ChatOverlayOpacity * 100 };
         var form = new StackPanel { Spacing = 8 };
+        if (!_platform.PreferCompactLayout)
+        {
+            form.Children.Add(Label("Chat dock position")); form.Children.Add(dock); form.Children.Add(floating);
+            form.Children.Add(Label("Floating chat opacity · 40–100%")); form.Children.Add(opacity);
+        }
         form.Children.Add(new TextBlock { Text = _vm == null ? "Testing computer is starting." : $"Running: {_vm.CpuCount} cores · {_vm.MemoryMb} MB RAM · {_settings.Model}", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
         form.Children.Add(Label("LLM provider")); form.Children.Add(provider);
         form.Children.Add(Label("API base URL")); form.Children.Add(url);
@@ -32,6 +40,8 @@ public sealed partial class WaiterView
             try
             {
                 if (_run != null) { error.Text = "Stop the current AI instruction before saving provider settings."; return; }
+                candidate.ChatDockPosition = dock.SelectedItem as string ?? "Right";
+                candidate.ChatFloating = floating.IsChecked == true; candidate.ChatOverlayOpacity = opacity.Value / 100;
                 candidate.ProviderType = provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
                 candidate.BaseUrl = url.Text?.Trim() ?? ""; candidate.Model = model.Text?.Trim() ?? "";
                 candidate.MaxModelTurns = (int)(turns.Value ?? 300);
@@ -40,7 +50,7 @@ public sealed partial class WaiterView
                 if (!_preview) candidate.Save();
                 // TestingChat holds this settings instance; update it after validation and saving.
                 foreach (var property in typeof(Settings).GetProperties().Where(p => p.CanWrite && p.GetMethod?.IsStatic == false && p.Name != nameof(Settings.ApiKey))) property.SetValue(_settings, property.GetValue(candidate));
-                _modelLabel.Text = _settings.Model;
+                _modelLabel.Text = _settings.Model; ApplyChatLayout();
                 CloseModal(); SetStatus("Settings saved · Desktop is still running");
             }
             catch (Exception ex) { error.Text = ex.Message; }

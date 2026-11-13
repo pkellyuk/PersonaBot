@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
     <AssemblyName>WAITER</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The .exe's icon in Explorer, Start and the taskbar: the PersonaBot app icon. -->
+    <ApplicationIcon>../WAITER.UI/Assets/personabot.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.0.2" />

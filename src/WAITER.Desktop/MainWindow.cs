@@ -14,6 +14,7 @@ public sealed class MainWindow : Window
         Title = "WAITER · Windows AI Tester";
         Width = 1440; Height = 940; MinWidth = 1000; MinHeight = 650;
         Background = new SolidColorBrush(Color.Parse("#0B1020"));
+        Icon = AppIcon.Load();
         _view = new WaiterView(new WindowsPlatform(restartVm), preview);
         _view.ShutdownCompleted += () =>
         {

@@ -1,4 +1,4 @@
-using System.Drawing;
+using SkiaSharp;
 
 namespace Automaton.Core.Services.ComputerUse;
 
@@ -14,11 +14,11 @@ public interface IComputerScreen
 
     IReadOnlyList<MonitorInfo> GetMonitors();
 
-    /// <summary>A picture of part of the screen. The caller disposes it.</summary>
-    Bitmap CaptureRegion(ScreenRect region);
+    /// <summary>A picture of part of the screen, in <see cref="SKColorType.Bgra8888"/>. The caller disposes it.</summary>
+    SKBitmap CaptureRegion(ScreenRect region);
 
-    /// <summary>A picture of the whole screen. The caller disposes it.</summary>
-    Bitmap CaptureVirtualDesktop();
+    /// <summary>A picture of the whole screen, in <see cref="SKColorType.Bgra8888"/>. The caller disposes it.</summary>
+    SKBitmap CaptureVirtualDesktop();
 }
 
 /// <summary>The mouse and keyboard computer use drives, on the same machine as its <see cref="IComputerScreen"/>.</summary>

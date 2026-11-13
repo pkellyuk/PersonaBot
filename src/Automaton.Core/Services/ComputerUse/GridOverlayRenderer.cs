@@ -1,8 +1,5 @@
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
-using System.Drawing.Text;
 using System.Runtime.Versioning;
+using SkiaSharp;
 
 namespace Automaton.Core.Services.ComputerUse;
 
@@ -14,8 +11,10 @@ namespace Automaton.Core.Services.ComputerUse;
 /// appearing in its own screenshot, and cropping a region for a zoom step is just
 /// a smaller capture. What the model sees and what the chat shows are the same
 /// bytes.
+///
+/// Drawn with SkiaSharp so the same renderer runs on Windows and Android (ANDROID.md Phase 1).
+/// The <see cref="System.Drawing.Bitmap"/> overloads remain for Windows-only callers.
 /// </summary>
-[SupportedOSPlatform("windows")]
 public sealed class GridOverlayRenderer
 {
     /// <summary>
@@ -61,12 +60,48 @@ public sealed class GridOverlayRenderer
     /// </summary>
     public const int MaxEncodedBytes = JpegBudgetEncoder.DefaultMaxBytes;
 
-    private static readonly Color GridLineColor = Color.FromArgb(150, 0, 255, 102);
-    private static readonly Color ChipFillColor = Color.FromArgb(205, 0, 58, 24);
-    private static readonly Color ChipBorderColor = Color.FromArgb(235, 0, 255, 102);
-    private static readonly Color ChipTextColor = Color.FromArgb(255, 255, 255, 255);
-    private static readonly Color CrosshairColor = Color.FromArgb(255, 0, 255, 102);
-    private static readonly Color CrosshairCoreColor = Color.FromArgb(255, 255, 255, 255);
+    private static readonly SKColor GridLineColor = new(0, 255, 102, 150);
+    private static readonly SKColor ChipFillColor = new(0, 58, 24, 205);
+    private static readonly SKColor ChipBorderColor = new(0, 255, 102, 235);
+    private static readonly SKColor ChipTextColor = new(255, 255, 255, 255);
+    private static readonly SKColor CrosshairColor = new(0, 255, 102, 255);
+    private static readonly SKColor CrosshairCoreColor = new(255, 255, 255, 255);
+    private static readonly SKColor PointerHaloColor = new(0, 0, 0, 190);
+    private static readonly SKColor PointerInkColor = new(255, 40, 90, 235);
+
+    /// <summary>Renders one view from a GDI+ bitmap (Windows callers that capture with GDI+).</summary>
+    [SupportedOSPlatform("windows")]
+    public GridView Render(
+        System.Drawing.Bitmap source,
+        ScreenRect region,
+        int rows = DefaultRows,
+        int columns = DefaultColumns,
+        int targetPixels = DefaultTargetPixels,
+        GridImageEncoding encoding = GridImageEncoding.Jpeg,
+        ScreenPoint? pointer = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        using var skia = SkiaImages.FromGdi(source);
+        return Render(skia, region, rows, columns, targetPixels, encoding, pointer);
+    }
+
+    /// <summary>GDI+ overload of <see cref="RenderTextTargets(SKBitmap, ScreenRect, IReadOnlyList{TextTarget}, int)"/>.</summary>
+    [SupportedOSPlatform("windows")]
+    public GridView RenderTextTargets(System.Drawing.Bitmap source, ScreenRect region, IReadOnlyList<TextTarget> targets, int targetPixels = DefaultTargetPixels)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        using var skia = SkiaImages.FromGdi(source);
+        return RenderTextTargets(skia, region, targets, targetPixels);
+    }
+
+    /// <summary>GDI+ overload of <see cref="RenderPeek(SKBitmap, ScreenRect, ScreenPoint, int)"/>.</summary>
+    [SupportedOSPlatform("windows")]
+    public GridView RenderPeek(System.Drawing.Bitmap source, ScreenRect region, ScreenPoint point, int outputEdge = DefaultPeekEdge)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        using var skia = SkiaImages.FromGdi(source);
+        return RenderPeek(skia, region, point, outputEdge);
+    }
 
     /// <summary>
     /// Renders one view.
@@ -79,7 +114,7 @@ public sealed class GridOverlayRenderer
     /// <param name="columns">Cell columns; produces columns+1 labelled intersection columns.</param>
     /// <param name="targetPixels">Pixel budget for the output image; area, not edge length.</param>
     public GridView Render(
-        Bitmap source,
+        SKBitmap source,
         ScreenRect region,
         int rows = DefaultRows,
         int columns = DefaultColumns,
@@ -147,14 +182,10 @@ public sealed class GridOverlayRenderer
             ScreenPitchY = (double)region.Height / rows
         };
 
-        using var canvas = new Bitmap(imageWidth, imageHeight, PixelFormat.Format32bppArgb);
-        using (var graphics = Graphics.FromImage(canvas))
+        using var canvas = new SKBitmap(SkiaImages.Info(imageWidth, imageHeight));
+        using (var graphics = new SKCanvas(canvas))
         {
-            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            graphics.DrawImage(source, new Rectangle(0, 0, imageWidth, imageHeight));
+            SkiaImages.DrawScaled(graphics, source, new SKRect(0, 0, imageWidth, imageHeight));
 
             BuildLabels(view, scale);
             DrawGridLines(graphics, view, scale, imageWidth, imageHeight);
@@ -181,7 +212,7 @@ public sealed class GridOverlayRenderer
     /// several matches read alike and the model needs to see which is which. No grid:
     /// the labels here are the matches themselves.
     /// </summary>
-    public GridView RenderTextTargets(Bitmap source, ScreenRect region, IReadOnlyList<TextTarget> targets, int targetPixels = DefaultTargetPixels)
+    public GridView RenderTextTargets(SKBitmap source, ScreenRect region, IReadOnlyList<TextTarget> targets, int targetPixels = DefaultTargetPixels)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] RenderTextTargets: Entry - region={region}, {targets?.Count ?? 0} target(s)");
 
@@ -203,51 +234,44 @@ public sealed class GridOverlayRenderer
         var imageWidth = Math.Max(1, (int)Math.Round(region.Width * scale));
         var imageHeight = Math.Max(1, (int)Math.Round(region.Height * scale));
 
-        using var canvas = new Bitmap(imageWidth, imageHeight, PixelFormat.Format32bppArgb);
-        using (var graphics = Graphics.FromImage(canvas))
+        using var canvas = new SKBitmap(SkiaImages.Info(imageWidth, imageHeight));
+        using (var graphics = new SKCanvas(canvas))
         {
-            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            graphics.DrawImage(source, new Rectangle(0, 0, imageWidth, imageHeight));
+            SkiaImages.DrawScaled(graphics, source, new SKRect(0, 0, imageWidth, imageHeight));
 
             var fontSize = Math.Clamp(imageHeight / 42f, 11f, 22f);
-            using var font = new Font("Consolas", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var boxPen = new Pen(CrosshairColor, 2.5f);
-            using var chipBrush = new SolidBrush(ChipFillColor);
-            using var chipPen = new Pen(ChipBorderColor, 1f);
-            using var textBrush = new SolidBrush(ChipTextColor);
+            using var font = ChipFont(fontSize);
+            using var boxPen = Stroke(CrosshairColor, 2.5f);
 
             foreach (var target in targets)
             {
-                var box = new RectangleF(
+                var box = SKRect.Create(
                     (float)((target.Bounds.X - region.X) * scale) - 3f,
                     (float)((target.Bounds.Y - region.Y) * scale) - 3f,
                     (float)(target.Bounds.Width * scale) + 6f,
                     (float)(target.Bounds.Height * scale) + 6f);
 
-                if (box.Right < 0 || box.Bottom < 0 || box.X > imageWidth || box.Y > imageHeight)
+                if (box.Right < 0 || box.Bottom < 0 || box.Left > imageWidth || box.Top > imageHeight)
                 {
                     continue;
                 }
 
-                graphics.DrawRectangle(boxPen, box.X, box.Y, box.Width, box.Height);
+                graphics.DrawRect(box, boxPen);
 
                 // The tag sits above the box, so it never covers the text it names.
-                var size = graphics.MeasureString(target.Label, font);
-                var chip = new RectangleF(box.X, box.Y - size.Height - 4f, size.Width + 8f, size.Height + 2f);
-                if (chip.Y < 0)
+                var size = MeasureChipText(target.Label, font);
+                var chipWidth = size.Width + 8f;
+                var chipHeight = size.Height + 2f;
+                var chipX = box.Left;
+                var chipY = box.Top - size.Height - 4f;
+                if (chipY < 0)
                 {
-                    chip.Y = box.Bottom + 2f;
+                    chipY = box.Bottom + 2f;
                 }
 
-                chip.X = Math.Clamp(chip.X, 0f, Math.Max(0f, imageWidth - chip.Width));
-                chip.Y = Math.Clamp(chip.Y, 0f, Math.Max(0f, imageHeight - chip.Height));
-
-                graphics.FillRectangle(chipBrush, chip);
-                graphics.DrawRectangle(chipPen, chip.X, chip.Y, chip.Width, chip.Height);
-                graphics.DrawString(target.Label, font, textBrush, chip.X + 4f, chip.Y + 1f);
+                chipX = Math.Clamp(chipX, 0f, Math.Max(0f, imageWidth - chipWidth));
+                chipY = Math.Clamp(chipY, 0f, Math.Max(0f, imageHeight - chipHeight));
+                DrawChip(graphics, font, target.Label, SKRect.Create(chipX, chipY, chipWidth, chipHeight));
             }
         }
 
@@ -279,7 +303,7 @@ public sealed class GridOverlayRenderer
     /// read as a whole screen. A peek is a few hundred tokens, which is the point of it:
     /// checking a marker before a click should cost less than a wrong click.
     /// </summary>
-    public GridView RenderPeek(Bitmap source, ScreenRect region, ScreenPoint point, int outputEdge = DefaultPeekEdge)
+    public GridView RenderPeek(SKBitmap source, ScreenRect region, ScreenPoint point, int outputEdge = DefaultPeekEdge)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] RenderPeek: Entry - region={region}, point={point}, outputEdge={outputEdge}");
 
@@ -294,13 +318,10 @@ public sealed class GridOverlayRenderer
         var imageWidth = Math.Max(1, (int)Math.Round(region.Width * scale));
         var imageHeight = Math.Max(1, (int)Math.Round(region.Height * scale));
 
-        using var canvas = new Bitmap(imageWidth, imageHeight, PixelFormat.Format32bppArgb);
-        using (var graphics = Graphics.FromImage(canvas))
+        using var canvas = new SKBitmap(SkiaImages.Info(imageWidth, imageHeight));
+        using (var graphics = new SKCanvas(canvas))
         {
-            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.DrawImage(source, new Rectangle(0, 0, imageWidth, imageHeight));
+            SkiaImages.DrawScaled(graphics, source, new SKRect(0, 0, imageWidth, imageHeight));
             DrawPointerMarker(graphics, region, scale, point);
         }
 
@@ -329,15 +350,13 @@ public sealed class GridOverlayRenderer
     /// through a descent. Quality 92 keeps the thin grid lines and small chip text
     /// clean while cutting the payload by roughly an order of magnitude.
     /// </summary>
-    private static byte[] Encode(Bitmap canvas, GridImageEncoding encoding)
+    private static byte[] Encode(SKBitmap canvas, GridImageEncoding encoding)
     {
         ArgumentNullException.ThrowIfNull(canvas);
 
         if (encoding == GridImageEncoding.Png)
         {
-            using var stream = new MemoryStream();
-            canvas.Save(stream, ImageFormat.Png);
-            return stream.ToArray();
+            return SkiaImages.EncodePng(canvas);
         }
 
         // The ladder and the budget moved to JpegBudgetEncoder when the room watch needed
@@ -513,20 +532,20 @@ public sealed class GridOverlayRenderer
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] BuildLabels: Exit - built {view.Labels.Count} labels");
     }
 
-    private static void DrawGridLines(Graphics graphics, GridView view, double scale, int imageWidth, int imageHeight)
+    private static void DrawGridLines(SKCanvas graphics, GridView view, double scale, int imageWidth, int imageHeight)
     {
-        using var pen = new Pen(GridLineColor, 1.5f);
+        using var pen = Stroke(GridLineColor, 1.5f);
 
         for (var column = 0; column <= view.Columns; column++)
         {
             var x = ToImageX(view, column * view.ScreenPitchX, scale, imageWidth);
-            graphics.DrawLine(pen, x, 0, x, imageHeight);
+            graphics.DrawLine(x, 0, x, imageHeight, pen);
         }
 
         for (var row = 0; row <= view.Rows; row++)
         {
             var y = ToImageY(view, row * view.ScreenPitchY, scale, imageHeight);
-            graphics.DrawLine(pen, 0, y, imageWidth, y);
+            graphics.DrawLine(0, y, imageWidth, y, pen);
         }
     }
 
@@ -548,7 +567,7 @@ public sealed class GridOverlayRenderer
     /// would only ever agree with itself.
     /// </para>
     /// </remarks>
-    private static void DrawPointerMarker(Graphics graphics, ScreenRect region, double scale, ScreenPoint pointer)
+    private static void DrawPointerMarker(SKCanvas graphics, ScreenRect region, double scale, ScreenPoint pointer)
     {
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] DrawPointerMarker: Entry - pointer=({pointer.X},{pointer.Y}), region={region}");
 
@@ -570,30 +589,27 @@ public sealed class GridOverlayRenderer
 
         // Black underneath, colour on top: the marker has to stay visible over a
         // white dialog and a dark toolbar alike.
-        using var halo = new Pen(Color.FromArgb(190, 0, 0, 0), 3.4f);
-        using var ink = new Pen(Color.FromArgb(235, 255, 40, 90), 1.6f);
+        using var halo = Stroke(PointerHaloColor, 3.4f);
+        using var ink = Stroke(PointerInkColor, 1.6f);
 
         foreach (var pen in new[] { halo, ink })
         {
-            graphics.DrawLine(pen, x - arm, y, x - gap, y);
-            graphics.DrawLine(pen, x + gap, y, x + arm, y);
-            graphics.DrawLine(pen, x, y - arm, x, y - gap);
-            graphics.DrawLine(pen, x, y + gap, x, y + arm);
+            graphics.DrawLine(x - arm, y, x - gap, y, pen);
+            graphics.DrawLine(x + gap, y, x + arm, y, pen);
+            graphics.DrawLine(x, y - arm, x, y - gap, pen);
+            graphics.DrawLine(x, y + gap, x, y + arm, pen);
         }
 
         AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[GridOverlayRenderer] DrawPointerMarker: Exit - drawn at image ({x:0.#},{y:0.#})");
     }
 
-    private static void DrawLabelChips(Graphics graphics, GridView view, double scale, int imageWidth, int imageHeight)
+    private static void DrawLabelChips(SKCanvas graphics, GridView view, double scale, int imageWidth, int imageHeight)
     {
         var fontSize = Math.Clamp(imageHeight / 42f, 11f, 22f);
-        using var font = new Font("Consolas", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var chipBrush = new SolidBrush(ChipFillColor);
-        using var chipPen = new Pen(ChipBorderColor, 1f);
-        using var textBrush = new SolidBrush(ChipTextColor);
-        using var crosshairPen = new Pen(CrosshairColor, 2f);
-        using var crosshairBrush = new SolidBrush(CrosshairColor);
-        using var coreBrush = new SolidBrush(CrosshairCoreColor);
+        using var font = ChipFont(fontSize);
+        using var crosshairPen = Stroke(CrosshairColor, 2f);
+        using var crosshairBrush = Fill(CrosshairColor);
+        using var coreBrush = Fill(CrosshairCoreColor);
 
         var arm = Math.Max(6f, fontSize * 0.8f);
 
@@ -605,7 +621,7 @@ public sealed class GridOverlayRenderer
             // The chip sits beside the intersection rather than on it, so the exact
             // click point stays visible. A label centred on the point would hide the
             // very pixels the model is trying to judge it against.
-            var size = graphics.MeasureString(label.Label, font);
+            var size = MeasureChipText(label.Label, font);
             var chipWidth = size.Width + 8f;
             var chipHeight = size.Height + 2f;
 
@@ -625,19 +641,49 @@ public sealed class GridOverlayRenderer
             chipX = Math.Clamp(chipX, 0f, Math.Max(0f, imageWidth - chipWidth));
             chipY = Math.Clamp(chipY, 0f, Math.Max(0f, imageHeight - chipHeight));
 
-            var chip = new RectangleF(chipX, chipY, chipWidth, chipHeight);
-            graphics.FillRectangle(chipBrush, chip);
-            graphics.DrawRectangle(chipPen, chip.X, chip.Y, chip.Width, chip.Height);
-            graphics.DrawString(label.Label, font, textBrush, chip.X + 4f, chip.Y + 1f);
+            DrawChip(graphics, font, label.Label, SKRect.Create(chipX, chipY, chipWidth, chipHeight));
 
             // The crosshair, not the chip, marks where a click lands, so it has to
             // read at a glance even against busy pixels: long green arms for the
             // axis, a white core so it stays visible on a green or bright target.
-            graphics.DrawLine(crosshairPen, x - arm, y, x + arm, y);
-            graphics.DrawLine(crosshairPen, x, y - arm, x, y + arm);
-            graphics.FillEllipse(crosshairBrush, x - 3.5f, y - 3.5f, 7f, 7f);
-            graphics.FillEllipse(coreBrush, x - 1.5f, y - 1.5f, 3f, 3f);
+            graphics.DrawLine(x - arm, y, x + arm, y, crosshairPen);
+            graphics.DrawLine(x, y - arm, x, y + arm, crosshairPen);
+            graphics.DrawOval(SKRect.Create(x - 3.5f, y - 3.5f, 7f, 7f), crosshairBrush);
+            graphics.DrawOval(SKRect.Create(x - 1.5f, y - 1.5f, 3f, 3f), coreBrush);
         }
+    }
+
+    private static SKFont ChipFont(float size) => new(SkiaImages.ChipTypeface, size) { Edging = SKFontEdging.Antialias };
+
+    private static SKPaint Stroke(SKColor color, float width) =>
+        new() { Color = color, StrokeWidth = width, Style = SKPaintStyle.Stroke, IsAntialias = true };
+
+    private static SKPaint Fill(SKColor color) =>
+        new() { Color = color, Style = SKPaintStyle.Fill, IsAntialias = true };
+
+    /// <summary>
+    /// The chip's text size, laid out the way GDI+'s MeasureString did: the advance width plus
+    /// a sixth of an em of padding each side, and the font's full line height.
+    /// </summary>
+    private static (float Width, float Height) MeasureChipText(string text, SKFont font)
+    {
+        var width = font.MeasureText(text) + font.Size / 3f;
+        var height = font.Spacing;
+        return (width, height);
+    }
+
+    private static void DrawChip(SKCanvas graphics, SKFont font, string text, SKRect chip)
+    {
+        using var chipBrush = Fill(ChipFillColor);
+        using var chipPen = Stroke(ChipBorderColor, 1f);
+        using var textBrush = Fill(ChipTextColor);
+        graphics.DrawRect(chip, chipBrush);
+        graphics.DrawRect(chip, chipPen);
+
+        // GDI+ placed text by its top-left plus a sixth of an em; Skia places by baseline.
+        var x = chip.Left + 4f + font.Size / 6f;
+        var baseline = chip.Top + 1f - font.Metrics.Ascent;
+        graphics.DrawText(text, x, baseline, SKTextAlign.Left, font, textBrush);
     }
 
     private static float ToImageX(GridView view, double offsetFromRegionLeft, double scale, int imageWidth)

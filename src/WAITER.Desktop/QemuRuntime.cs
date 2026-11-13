@@ -2,24 +2,32 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using System.Text.RegularExpressions;
+using Automaton.Core.Services.ComputerUse;
 
 namespace Waiter;
 
-public sealed class QemuRuntime : IAsyncDisposable
+/// <summary>WAITER's Windows guest: Tiny Core Linux in QEMU with TCG, driven over QMP and a serial shell.</summary>
+public sealed class QemuRuntime : IGuestRuntime
 {
     private Process? _process;
     private readonly SemaphoreSlim _captureGate = new(1);
     private bool _suspended;
+    private readonly bool _startFresh;
     public bool Restored { get; private set; }
     public int CpuCount { get; private set; }
     public int MemoryMb { get; private set; }
-    public static bool IsCheckpointTag(string tag) => Regex.IsMatch(tag, "^waiter-[a-f0-9]{32}$");
+    public static bool IsCheckpointTag(string tag) => GuestShellText.IsCheckpointTag(tag);
     public QmpClient Qmp { get; } = new();
     public GuestShell Shell { get; } = new();
+    IGuestShell IGuestRuntime.Shell => Shell;
+    public string Description => "QEMU/TCG";
+    public ScreenRect ScreenBounds { get; } = new(0, 0, 1280, 800);
+    public ITextRecognizer? TextRecognizer => null;
+    public bool SupportsCheckpoints => true;
+    public IGuestInput CreateInput() => new QemuInput(this);
     public event Action? DisplayReady;
     public string DirectoryPath { get; }
-    public QemuRuntime(string directory) => DirectoryPath = directory;
+    public QemuRuntime(string directory, bool startFresh = false) { DirectoryPath = directory; _startFresh = startFresh; }
     private static int Port()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -41,6 +49,7 @@ public sealed class QemuRuntime : IAsyncDisposable
     }
     public async Task StartAsync(Settings settings, CancellationToken token, SessionState? resume = null)
     {
+        if (_startFresh) resume = null;
         var qmpPort = Port();
         var serialPort = Port();
         while (serialPort == qmpPort) serialPort = Port();

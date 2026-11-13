@@ -6,7 +6,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using System.Diagnostics;
 using Automaton.Core.Services.ComputerUse;
-using Drawing = System.Drawing;
+using SkiaSharp;
 
 namespace Waiter;
 
@@ -20,11 +20,24 @@ public sealed class DesktopSurface : Control, IDisposable
     private Point _ai = new(640, 400), _human = new(700, 400);
     private readonly List<(Point Point, bool Ai, long Started)> _ripples = [];
     private readonly DispatcherTimer _animation = new() { Interval = TimeSpan.FromMilliseconds(16) };
+
+    // Touch: a tap clicks, a hold right-clicks, a drag scrolls (ANDROID.md Phase 4).
+    private const double TouchSlop = 12;
+    private const double PixelsPerNotch = 40;
+    private static readonly TimeSpan HoldTime = TimeSpan.FromMilliseconds(550);
+    private Point? _touchStart;
+    private Point _touchGuestStart;
+    private double _touchScrolled;
+    private bool _touchMoved;
+    private long _touchStarted;
+    private bool _mouseDown;
     public bool Annotating { get; set; }
     public bool HasAnnotations => _strokes.Count > 0;
     public event Action<ScreenPoint, Automaton.Core.Services.ComputerUse.MouseButton, int>? GuestClick;
     public event Action<ScreenPoint, int>? GuestScroll;
     public event Action<ScreenPoint>? GuestHover;
+    public event Action<ScreenPoint, Automaton.Core.Services.ComputerUse.MouseButton>? GuestPointerPressed;
+    public event Action? GuestPointerReleased;
     public event Action? AnnotationsChanged;
     public DesktopSurface()
     {
@@ -61,10 +74,22 @@ public sealed class DesktopSurface : Control, IDisposable
         return new Point(rect.X + Math.Clamp(point.X, 0, 1279) * Math.Max(0, rect.Width - 1) / 1279, rect.Y + Math.Clamp(point.Y, 0, 799) * Math.Max(0, rect.Height - 1) / 799);
     }
     private Point? GuestPoint(PointerEventArgs e) => ToGuest(e.GetPosition(this), Bounds.Size);
+    private Point? DragPoint(PointerEventArgs e)
+    {
+        var rect = ImageRect(Bounds.Size);
+        if (rect.Width <= 0 || rect.Height <= 0) return null;
+        var point = e.GetPosition(this);
+        return ToGuest(new Point(Math.Clamp(point.X, rect.Left, rect.Right - .001), Math.Clamp(point.Y, rect.Top, rect.Bottom - .001)), Bounds.Size);
+    }
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (GuestPoint(e) is not { } point) return;
+        if (e.Pointer.Type == PointerType.Touch && !Annotating)
+        {
+            TouchMoved(e);
+            return;
+        }
+        if ((_mouseDown ? DragPoint(e) : GuestPoint(e)) is not { } point) return;
         _human = point;
         if (_stroke != null) _stroke.Add(point);
         else if (!Annotating && _frame != null) GuestHover?.Invoke(new ScreenPoint((int)point.X, (int)point.Y));
@@ -75,20 +100,81 @@ public sealed class DesktopSurface : Control, IDisposable
         base.OnPointerPressed(e);
         if (_frame == null || GuestPoint(e) is not { } point) return;
         Focus(); _human = point;
+        if (e.Pointer.Type == PointerType.Touch && !Annotating)
+        {
+            // Decided on release: a tap, a hold or a scroll.
+            _touchStart = e.GetPosition(this); _touchGuestStart = point; _touchScrolled = 0; _touchMoved = false;
+            _touchStarted = Stopwatch.GetTimestamp();
+            e.Pointer.Capture(this); InvalidateVisual(); e.Handled = true;
+            return;
+        }
         if (Annotating)
         {
             if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
             _stroke = [point]; _strokes.Add(_stroke); e.Pointer.Capture(this); AnnotationsChanged?.Invoke();
         }
-        else GuestClick?.Invoke(new ScreenPoint((int)point.X, (int)point.Y), e.GetCurrentPoint(this).Properties.IsRightButtonPressed
-            ? Automaton.Core.Services.ComputerUse.MouseButton.Right : Automaton.Core.Services.ComputerUse.MouseButton.Left, 1);
+        else
+        {
+            var properties = e.GetCurrentPoint(this).Properties;
+            var button = properties.IsRightButtonPressed ? Automaton.Core.Services.ComputerUse.MouseButton.Right
+                : properties.IsMiddleButtonPressed ? Automaton.Core.Services.ComputerUse.MouseButton.Middle : Automaton.Core.Services.ComputerUse.MouseButton.Left;
+            _mouseDown = true; e.Pointer.Capture(this);
+            GuestPointerPressed?.Invoke(new ScreenPoint((int)point.X, (int)point.Y), button);
+        }
         InvalidateVisual(); e.Handled = true;
     }
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        base.OnPointerReleased(e); _stroke = null; e.Pointer.Capture(null);
+        base.OnPointerReleased(e); _stroke = null;
+        if (_mouseDown)
+        {
+            if (DragPoint(e) is { } point) { _human = point; GuestHover?.Invoke(new ScreenPoint((int)point.X, (int)point.Y)); }
+            _mouseDown = false; GuestPointerReleased?.Invoke(); e.Handled = true;
+        }
+        e.Pointer.Capture(null);
+        if (e.Pointer.Type != PointerType.Touch || _touchStart == null)
+        {
+            return;
+        }
+        var guest = new ScreenPoint((int)_touchGuestStart.X, (int)_touchGuestStart.Y);
+        if (!_touchMoved)
+        {
+            var held = Stopwatch.GetElapsedTime(_touchStarted) >= HoldTime;
+            GuestClick?.Invoke(guest, held ? Automaton.Core.Services.ComputerUse.MouseButton.Right : Automaton.Core.Services.ComputerUse.MouseButton.Left, 1);
+        }
+        _touchStart = null;
+        e.Handled = true;
     }
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { base.OnPointerCaptureLost(e); _stroke = null; }
+
+    /// <summary>A touch drag scrolls the guest under where it started, a notch per <see cref="PixelsPerNotch"/>.</summary>
+    private void TouchMoved(PointerEventArgs e)
+    {
+        if (_touchStart is not { } start)
+        {
+            return;
+        }
+        var position = e.GetPosition(this);
+        var dy = position.Y - start.Y;
+        if (!_touchMoved && Math.Abs(dy) < TouchSlop && Math.Abs(position.X - start.X) < TouchSlop)
+        {
+            return;
+        }
+        _touchMoved = true;
+        var notches = (int)((dy - _touchScrolled) / PixelsPerNotch);
+        if (notches == 0)
+        {
+            return;
+        }
+        _touchScrolled += notches * PixelsPerNotch;
+        // Finger down drags the page down, which is the wheel scrolling up.
+        GuestScroll?.Invoke(new ScreenPoint((int)_touchGuestStart.X, (int)_touchGuestStart.Y), notches);
+        e.Handled = true;
+    }
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e); _stroke = null;
+        if (_mouseDown) { _mouseDown = false; GuestPointerReleased?.Invoke(); }
+    }
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
@@ -124,10 +210,9 @@ public sealed class DesktopSurface : Control, IDisposable
     }
     private static void Pointer(DrawingContext context, Point point, string label, string color, Rect bounds)
     {
-        // Keep the hotspot exact. Flip the arrow body inward at edges instead of shifting its tip.
-        var sx = point.X + 22 > bounds.Right ? -1 : 1;
-        var sy = point.Y + 27 > bounds.Bottom ? -1 : 1;
-        Vector Offset(double x, double y) => new(x * sx, y * sy);
+        // The tip stays at the exact pixel. Like a native cursor, the upright body
+        // may extend past the screen edge; the control clips it without moving the hotspot.
+        Vector Offset(double x, double y) => new(x, y);
         var geometry = new StreamGeometry();
         using (var path = geometry.Open())
         {
@@ -150,24 +235,29 @@ public sealed class DesktopSurface : Control, IDisposable
     }
     public static byte[] RenderAnnotatedPng(byte[] bytes, IEnumerable<IReadOnlyList<Point>> strokes)
     {
-        using var input = new MemoryStream(bytes);
-        using var source = new Drawing.Bitmap(input);
+        ArgumentNullException.ThrowIfNull(bytes);
+        ArgumentNullException.ThrowIfNull(strokes);
         // A fresh raster avoids retaining the decoder's original PNG payload when encoding.
-        using var image = new Drawing.Bitmap(source.Width, source.Height, Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using (var graphics = Drawing.Graphics.FromImage(image))
+        using var image = SkiaImages.Decode(bytes);
+        using (var canvas = new SKCanvas(image))
         {
-            graphics.DrawImage(source, 0, 0, source.Width, source.Height);
-            graphics.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            graphics.ScaleTransform(image.Width / 1280f, image.Height / 800f);
-            using var pen = new Drawing.Pen(Drawing.Color.HotPink, 4) { StartCap = Drawing.Drawing2D.LineCap.Round, EndCap = Drawing.Drawing2D.LineCap.Round, LineJoin = Drawing.Drawing2D.LineJoin.Round };
+            canvas.Scale(image.Width / 1280f, image.Height / 800f);
+            var hotPink = new SKColor(255, 105, 180);
+            using var pen = new SKPaint { Color = hotPink, StrokeWidth = 4, Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round, IsAntialias = true };
+            using var dot = new SKPaint { Color = hotPink, Style = SKPaintStyle.Fill, IsAntialias = true };
             foreach (var stroke in strokes)
             {
-                var points = stroke.Select(p => new Drawing.PointF((float)p.X, (float)p.Y)).ToArray();
-                if (points.Length == 1) graphics.FillEllipse(Drawing.Brushes.HotPink, points[0].X - 2, points[0].Y - 2, 4, 4);
-                if (points.Length > 1) graphics.DrawLines(pen, points);
+                var points = stroke.Select(p => new SKPoint((float)p.X, (float)p.Y)).ToArray();
+                if (points.Length == 1) canvas.DrawOval(SKRect.Create(points[0].X - 2, points[0].Y - 2, 4, 4), dot);
+                if (points.Length > 1)
+                {
+                    using var path = new SKPath();
+                    path.AddPoly(points, close: false);
+                    canvas.DrawPath(path, pen);
+                }
             }
         }
-        using var output = new MemoryStream(); image.Save(output, Drawing.Imaging.ImageFormat.Png); return output.ToArray();
+        return SkiaImages.EncodePng(image);
     }
     public void Dispose() { _animation.Stop(); _frame?.Dispose(); }
 }

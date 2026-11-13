@@ -105,21 +105,27 @@ public sealed class ScreenTextFinder
     /// <summary>The usual enlargement for regions under <see cref="UpscaleBelowEdge"/>.</summary>
     public const int DefaultUpscale = 2;
 
-    private static int? _maxImageDimension;
+    private int? _maxImageDimension;
 
     private readonly IComputerScreen _capture;
     private readonly IComputerWindows _windows;
     private readonly int _upscale;
+    private readonly ITextRecognizer _recognizer;
 
     /// <param name="upscale">
     /// How much to enlarge a region before reading it. The VPS draws its text at about half the
     /// pixel size of Operator's monitors: at 2x Windows OCR read its "Home" icon as "HOfl", at 4x
     /// correctly (22 Oct 2026).
     /// </param>
-    public ScreenTextFinder(IComputerScreen capture, IComputerWindows windows, int upscale = DefaultUpscale)
+    /// <param name="recognizer">
+    /// Reads text from a picture. Windows OCR when omitted on Windows; other platforms must pass one
+    /// (the Android guest uses Tesseract inside its Linux rootfs).
+    /// </param>
+    public ScreenTextFinder(IComputerScreen capture, IComputerWindows windows, int upscale = DefaultUpscale, ITextRecognizer? recognizer = null)
     {
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         _windows = windows ?? throw new ArgumentNullException(nameof(windows));
+        _recognizer = recognizer ?? TextRecognizers.Default();
         if (upscale < 1)
         {
             throw new ArgumentOutOfRangeException(nameof(upscale), upscale, "The upscale must be at least 1.");
@@ -172,12 +178,12 @@ public sealed class ScreenTextFinder
         IReadOnlyList<OcrTextLine> read;
         if (Math.Abs(scale - 1) < 0.001)
         {
-            read = WindowsOcr.Recognize(bitmap);
+            read = _recognizer.Recognize(bitmap);
         }
         else
         {
             using var resized = Resize(bitmap, scale);
-            read = WindowsOcr.Recognize(resized);
+            read = _recognizer.Recognize(resized);
         }
 
         var self = (uint)Environment.ProcessId;
@@ -244,9 +250,9 @@ public sealed class ScreenTextFinder
         return search;
     }
 
-    private static double ChooseScale(ScreenRect region, int upscale)
+    private double ChooseScale(ScreenRect region, int upscale)
     {
-        _maxImageDimension ??= WindowsOcr.MaxImageDimension();
+        _maxImageDimension ??= _recognizer.MaxImageDimension;
 
         var longest = Math.Max(region.Width, region.Height);
 
@@ -263,18 +269,11 @@ public sealed class ScreenTextFinder
         return longest > _maxImageDimension ? (double)_maxImageDimension.Value / longest : 1;
     }
 
-    private static Bitmap Resize(Bitmap source, double scale)
+    private static SkiaSharp.SKBitmap Resize(SkiaSharp.SKBitmap source, double scale)
     {
         var width = Math.Max(1, (int)Math.Round(source.Width * scale));
         var height = Math.Max(1, (int)Math.Round(source.Height * scale));
-
-        var resized = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        using var graphics = Graphics.FromImage(resized);
-        graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        graphics.DrawImage(source, new Rectangle(0, 0, width, height));
-
-        return resized;
+        return SkiaImages.Resize(source, width, height);
     }
 
     private static OcrTextLine ToScreen(OcrTextLine line, ScreenRect region, double scale)

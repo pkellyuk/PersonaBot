@@ -10,9 +10,11 @@ public sealed class GuestTools
 {
     private readonly Dictionary<string, ITool> _tools;
     public IReadOnlyCollection<string> Ids => _tools.Keys;
-    public GuestTools(GuestComputer computer, GuestShell shell)
+    public GuestTools(GuestComputer computer, IGuestShell shell, ITextRecognizer? recognizer = null)
     {
-        Session = new ComputerUseSession((IComputerScreen)computer, new GridOverlayRenderer(), computer);
+        ArgumentNullException.ThrowIfNull(computer);
+        ArgumentNullException.ThrowIfNull(shell);
+        Session = new ComputerUseSession((IComputerScreen)computer, new GridOverlayRenderer(), computer, recognizer);
         ITool[] tools = [new BeginGuest(Session), new ComputerUseEndTool(Session), new ComputerUseScreensTool(Session),
             new ComputerUseGridTool(Session), new ComputerUseZoomOutTool(Session), new ComputerUseScreenshotTool(Session),
             new ComputerUseClickTool(Session), new ComputerUseClickAtTool(Session), new ComputerUseMoveTool(Session),
@@ -59,10 +61,10 @@ public sealed class GuestTools
             return Task.FromResult(new ToolResult { Title = "Guest control ready", Output = "Use cu_grid to inspect the Linux guest desktop." });
         }
     }
-    private sealed class ShellTool(GuestShell shell) : SimpleTool
+    private sealed class ShellTool(IGuestShell shell) : SimpleTool
     {
         public override string Id => "bash";
-        public override string Description => "Execute a Linux shell script inside the QEMU guest as root. Supports commands, search, edits, downloads, package installation and test scripts. No Windows commands or paths are available. Commands are bounded to 150 seconds.";
+        public override string Description => "Execute a Linux shell script inside the separate Linux testing guest as root. Supports commands, search, edits, downloads, package installation and test scripts. No Windows commands or paths are available. Commands are bounded to 150 seconds.";
         public override JsonSchema Parameters { get; } = Schema("command");
         public override async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {
@@ -70,7 +72,7 @@ public sealed class GuestTools
             return new ToolResult { Title = "Guest shell", Output = await shell.ExecuteAsync(String(doc.RootElement, "command"), context.CancellationToken) };
         }
     }
-    private sealed class ReadTool(GuestShell shell) : SimpleTool
+    private sealed class ReadTool(IGuestShell shell) : SimpleTool
     {
         public override string Id => "read";
         public override string Description => "Read up to 600 lines of a file inside the Linux guest. For chunking, use bash with sed.";
@@ -78,10 +80,10 @@ public sealed class GuestTools
         public override async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {
             using var doc = JsonDocument.Parse(args);
-            return new ToolResult { Title = "Guest file", Output = await shell.ExecuteAsync("head -n 600 -- " + GuestShell.Quote(String(doc.RootElement, "path")), context.CancellationToken) };
+            return new ToolResult { Title = "Guest file", Output = await shell.ExecuteAsync("head -n 600 -- " + GuestShellText.Quote(String(doc.RootElement, "path")), context.CancellationToken) };
         }
     }
-    private sealed class WriteTool(GuestShell shell) : SimpleTool
+    private sealed class WriteTool(IGuestShell shell) : SimpleTool
     {
         public override string Id => "write";
         public override string Description => "Write a UTF-8 text file inside the Linux guest, replacing its existing contents. Use /home/tc for persistent files.";
@@ -89,8 +91,8 @@ public sealed class GuestTools
         public override async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {
             using var doc = JsonDocument.Parse(args);
-            var octal = GuestShell.Octal(Encoding.UTF8.GetBytes(String(doc.RootElement, "content")));
-            return new ToolResult { Title = "Guest file saved", Output = await shell.ExecuteAsync("printf '%b' '" + octal + "' > " + GuestShell.Quote(String(doc.RootElement, "path")) + "; r=$?; sync; exit $r", context.CancellationToken) };
+            var octal = GuestShellText.Octal(Encoding.UTF8.GetBytes(String(doc.RootElement, "content")));
+            return new ToolResult { Title = "Guest file saved", Output = await shell.ExecuteAsync("printf '%b' '" + octal + "' > " + GuestShellText.Quote(String(doc.RootElement, "path")) + "; r=$?; sync; exit $r", context.CancellationToken) };
         }
     }
 }

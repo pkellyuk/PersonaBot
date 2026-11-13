@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    WAITER on Android (ANDROID.md). The shared Avalonia interface (WAITER.UI) on a phone or tablet,
+    with a Debian desktop running inside the app under proot instead of a QEMU virtual machine.
+
+    jniLibs/<abi>/*.so holds proot, its loader and their two libraries, produced by
+    tools/fetch-proot.ps1 (pinned and SHA-256 verified; not committed). Android 10+ only executes
+    files from the app's native library directory, which is why they are packaged as lib*.so.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>com.waiter.app</ApplicationId>
+    <ApplicationTitle>WAITER</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+    <RootNamespace>Waiter.Android</RootNamespace>
+    <AssemblyName>WAITER.Android</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <RuntimeIdentifiers>android-x64;android-arm64</RuntimeIdentifiers>
+    <AndroidSdkPlatform>36</AndroidSdkPlatform>
+    <!-- See WAITER.Core.csproj: the guest-only computer-use path does not use Win32. -->
+    <NoWarn>$(NoWarn);CA1416;XA4211</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Android" Version="12.0.2" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Android" Version="3.119.4" />
+    <!-- The Debian rootfs is published as .tar.xz; .NET has no xz decoder of its own. -->
+    <PackageReference Include="SharpCompress" Version="0.38.0" />
+    <ProjectReference Include="../WAITER.UI/WAITER.UI.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AndroidAsset Include="Guest\*.sh" Link="guest\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <Target Name="RequireProotBinaries" BeforeTargets="Build" Condition="!Exists('jniLibs\x86_64\libproot.so') Or !Exists('jniLibs\arm64-v8a\libproot.so')">
+    <Error Text="proot binaries are missing. Run src/WAITER.Android/tools/fetch-proot.ps1 first." />
+  </Target>
+
+</Project>

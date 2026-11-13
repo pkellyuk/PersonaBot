@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="src/WAITER.Core/WAITER.Core.csproj" />
+  <Project Path="src/WAITER.UI/WAITER.UI.csproj" />
   <Project Path="src/WAITER.Desktop/WAITER.Desktop.csproj" />
   <Project Path="src/WAITER.Tests/WAITER.Tests.csproj" />
 </Solution>

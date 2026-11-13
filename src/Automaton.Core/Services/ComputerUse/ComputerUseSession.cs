@@ -125,9 +125,11 @@ public sealed class ComputerUseSession : IDisposable
     }
 
     /// <summary>Guest-only composition: there is no host screen, input or window fallback.</summary>
-    public ComputerUseSession(IComputerScreen screen, GridOverlayRenderer renderer, IComputerInput input)
+    /// <param name="recognizer">Reads on-screen text for cu_find; Windows OCR when omitted on Windows.</param>
+    public ComputerUseSession(IComputerScreen screen, GridOverlayRenderer renderer, IComputerInput input, ITextRecognizer? recognizer = null)
     {
         _guestOnly = true;
+        _recognizer = recognizer;
         _desktopScreen = screen ?? throw new ArgumentNullException(nameof(screen));
         _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
         _desktopInput = input ?? throw new ArgumentNullException(nameof(input));
@@ -136,8 +138,11 @@ public sealed class ComputerUseSession : IDisposable
         _input = input;
         _windows = _desktopWindows;
         _changes = new ScreenChangeDetector(screen, _windows);
-        _textFinder = new ScreenTextFinder(screen, _windows);
+        _textFinder = new ScreenTextFinder(screen, _windows, ScreenTextFinder.DefaultUpscale, recognizer);
     }
+
+    /// <summary>The guest's text recogniser, kept so every <see cref="UseMachine"/> rebuild uses it; null means the platform default.</summary>
+    private readonly ITextRecognizer? _recognizer;
 
     /// <summary>True while the session drives the VPS rather than the Windows desktop.</summary>
     public bool IsOnVps => _vpsConnection != null;
@@ -161,7 +166,7 @@ public sealed class ComputerUseSession : IDisposable
         _input = input;
         _windows = windows;
         _changes = new ScreenChangeDetector(screen, windows);
-        _textFinder = new ScreenTextFinder(screen, windows, ocrUpscale);
+        _textFinder = new ScreenTextFinder(screen, windows, ocrUpscale, _recognizer);
     }
 
     /// <summary>Back to the desktop, releasing the VPS connection if there was one.</summary>

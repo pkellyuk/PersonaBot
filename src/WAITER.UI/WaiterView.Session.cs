@@ -1,6 +1,6 @@
 namespace Waiter;
 
-public sealed partial class MainWindow
+public sealed partial class WaiterView
 {
     private readonly List<TranscriptEntry> _entries = [];
     private SessionState? _savedSession;
@@ -11,7 +11,7 @@ public sealed partial class MainWindow
     private async Task RestoreSessionAsync()
     {
         if (_preview || _savedSession == null || _chat == null) return;
-        _chat.Restore(_savedSession);
+        _chat.Restore(_savedSession, desktopRestarted: _vm?.Restored == false);
         if (!_transcriptRestored)
         {
             foreach (var entry in _savedSession.Transcript) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);
@@ -19,7 +19,7 @@ public sealed partial class MainWindow
         }
         _prompt.Text = _savedSession.Draft;
         if (_savedSession.Attachment != null) SetAttachment(_savedSession.Attachment);
-        if (_savedSession.FrozenFrame != null)
+        if (_savedSession.FrozenFrame != null && _vm?.Restored == true)
         {
             _screen.SetFrame(_savedSession.FrozenFrame);
             await PauseDesktopAsync(freeze: true);
@@ -35,7 +35,8 @@ public sealed partial class MainWindow
         var wasFrozen = _frozen;
         var state = new SessionState
         {
-            SnapshotTag = "waiter-" + Guid.NewGuid().ToString("N"), CpuCount = _vm.CpuCount, MemoryMb = _vm.MemoryMb,
+            // A runtime without RAM checkpoints (Android's proot) saves the chat only; the desktop restarts.
+            SnapshotTag = _vm.SupportsCheckpoints ? "waiter-" + Guid.NewGuid().ToString("N") : null, CpuCount = _vm.CpuCount, MemoryMb = _vm.MemoryMb,
             Draft = _prompt.Text ?? "", Attachment = _attachment,
             FrozenFrame = wasFrozen ? _screen.ExportAnnotatedPng() : null,
             Interrupted = _run != null, AiPaused = _pauseReady || _pausePending, Transcript = _entries.ToList()
@@ -49,12 +50,21 @@ public sealed partial class MainWindow
         {
             // Capture only after the provider/tool loop and operator input have settled.
             _chat.Capture(state); state.Transcript = _entries.ToList();
-            SetStatus("Saving the QEMU desktop and chat. This can take a moment…");
+            _chatStore?.Save(_chatStore.ActiveId, state);
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-            await _vm.Shell.SynchronizeAsync(timeout.Token);
-            await _vm.SuspendAsync(state.SnapshotTag, timeout.Token);
-            try { SessionStore.Save(state); }
-            catch { await _vm.ResumeAsync(); throw; }
+            if (state.SnapshotTag == null)
+            {
+                SetStatus("Saving the chat…");
+                SessionStore.Save(state);
+            }
+            else
+            {
+                SetStatus("Saving the Linux desktop and chat. This can take a moment…");
+                await _vm.Shell.SynchronizeAsync(timeout.Token);
+                await _vm.SuspendAsync(state.SnapshotTag, timeout.Token);
+                try { SessionStore.Save(state); }
+                catch { await _vm.ResumeAsync(); throw; }
+            }
             var previous = _savedSession?.SnapshotTag;
             _savedSession = state;
             if (previous != null && previous != state.SnapshotTag)

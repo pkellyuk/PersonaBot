@@ -4,7 +4,7 @@ using System.Text;
 namespace Waiter;
 
 /// <summary>Shell commands go exclusively to the VM's second emulated serial port.</summary>
-public sealed class GuestShell : IAsyncDisposable
+public sealed class GuestShell : IGuestShell, IAsyncDisposable
 {
     private readonly TcpClient _socket = new();
     private readonly SemaphoreSlim _gate = new(1);
@@ -26,7 +26,7 @@ public sealed class GuestShell : IAsyncDisposable
         try
         {
             var id = Guid.NewGuid().ToString("N");
-            var bytes = Encoding.UTF8.GetBytes("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C LC_ALL=C\nunset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY\n" + script + "\n");
+            var bytes = Encoding.UTF8.GetBytes("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C LC_ALL=C\nunset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY\n" + script.Replace("\r\n", "\n") + "\n");
             if (bytes.Length > 128000) throw new ArgumentException("Guest script exceeds the transfer limit; write smaller chunks.");
             async Task TransferLine(string command)
             {
@@ -87,6 +87,6 @@ public sealed class GuestShell : IAsyncDisposable
         finally { _gate.Release(); }
     }
     public ValueTask DisposeAsync() { _socket.Dispose(); return ValueTask.CompletedTask; }
-    public static string Quote(string text) => "'" + text.Replace("'", "'\"'\"'") + "'";
-    public static string Octal(byte[] bytes) => string.Concat(bytes.Select(b => "\\0" + Convert.ToString(b, 8).PadLeft(3, '0')));
+    public static string Quote(string text) => GuestShellText.Quote(text);
+    public static string Octal(byte[] bytes) => GuestShellText.Octal(bytes);
 }

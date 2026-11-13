@@ -24,10 +24,10 @@ public static class SessionSmokeCheck
                 try { await GuestDesktop.EnsureAsync(vm.Shell, Write, timeout.Token); }
                 catch
                 {
-                    Write(await vm.Shell.ExecuteAsync("cat /home/tc/icewm.log /home/tc/startx.log /home/tc/Xorg.log /home/tc/xserver.log /tmp/wm_errors; cat /home/tc/.xsession /home/tc/.desktop; ps | grep -E 'Xorg|Xfbdev|icewm|flwm'", timeout.Token));
+                    Write(await vm.Shell.ExecuteAsync("cat /home/tc/jwm.log /home/tc/startx.log /home/tc/Xorg.log /home/tc/xserver.log /tmp/wm_errors; cat /home/tc/.xsession /home/tc/.desktop; ps | grep -E 'Xorg|Xfbdev|jwm|flwm'", timeout.Token));
                     throw;
                 }
-                Write(await vm.Shell.ExecuteAsync("pidof icewm; cat /home/tc/.desktop; echo WAITER_RAM_RESUME_OK > /tmp/waiter-resume-proof", timeout.Token));
+                Write(await vm.Shell.ExecuteAsync("pidof jwm; cat /home/tc/.desktop; echo WAITER_RAM_RESUME_OK > /tmp/waiter-resume-proof", timeout.Token));
                 Write(await vm.Shell.ExecuteAsync("cat > /tmp/waiter-pointer.pl <<'PERL'\n" + PointerProbe + "\nPERL", timeout.Token));
                 var computer = new GuestComputer(vm);
                 foreach (var point in new[] { new ScreenPoint(0, 0), new ScreenPoint(1279, 0), new ScreenPoint(0, 799), new ScreenPoint(1279, 799), new ScreenPoint(640, 400), new ScreenPoint(100, 100), new ScreenPoint(1278, 798) })
@@ -39,14 +39,14 @@ public static class SessionSmokeCheck
                     var lines = position.Split('\n').Select(line => line.Trim()).ToArray();
                     if (!lines.Contains("X=" + point.X) || !lines.Contains("Y=" + point.Y)) pointerPassed = false;
                 }
-                File.WriteAllBytes(Path.Combine(Settings.Root, "desktop-icewm.png"), await vm.CaptureAsync(timeout.Token));
+                File.WriteAllBytes(Path.Combine(Settings.Root, "desktop-jwm.png"), await vm.CaptureAsync(timeout.Token));
                 await vm.SuspendAsync(state.SnapshotTag, timeout.Token);
                 Write("Snapshot saved");
             }
             await using (var resumed = new QemuRuntime(Settings.VmDirectory))
             {
                 await resumed.StartAsync(settings, timeout.Token, state);
-                var proof = await resumed.Shell.ExecuteAsync("cat /tmp/waiter-resume-proof; pidof icewm", timeout.Token);
+                var proof = await resumed.Shell.ExecuteAsync("cat /tmp/waiter-resume-proof; pidof jwm", timeout.Token);
                 Write(proof);
                 if (!proof.Contains("WAITER_RAM_RESUME_OK") || !proof.EndsWith("Exit code: 0")) throw new IOException("RAM and window-manager state did not resume.");
                 await resumed.DeleteCheckpointAsync(state.SnapshotTag);
@@ -56,7 +56,7 @@ public static class SessionSmokeCheck
         }
         catch (Exception ex) { Write("SESSION_SMOKE_FAIL " + ex); Environment.ExitCode = 1; }
     }
-    // Independent X11 QueryPointer probe; uses Perl already required by IceWM.
+    // Independent X11 QueryPointer probe; uses Perl already required by JWM.
     // This avoids depending on xdotool builds that can crash against Tiny Core's Xfbdev.
     private const string PointerProbe = """
         use strict;

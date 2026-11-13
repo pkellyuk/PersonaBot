@@ -165,10 +165,18 @@ public sealed class ScreenSnapshot
     /// <summary>The windows at the same moment, on a "before" picture only.</summary>
     public WindowSnapshot? Windows { get; internal set; }
 
+    /// <summary>GDI+ overload of <see cref="FromBitmap(SkiaSharp.SKBitmap, ScreenRect, int)"/>.</summary>
+    public static ScreenSnapshot FromBitmap(Bitmap bitmap, ScreenRect region, int blockSize = DefaultBlockSize)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        using var skia = SkiaImages.FromGdi(bitmap);
+        return FromBitmap(skia, region, blockSize);
+    }
+
     /// <summary>
     /// Builds a snapshot from a bitmap covering <paramref name="region"/> exactly.
     /// </summary>
-    public static ScreenSnapshot FromBitmap(Bitmap bitmap, ScreenRect region, int blockSize = DefaultBlockSize)
+    public static ScreenSnapshot FromBitmap(SkiaSharp.SKBitmap bitmap, ScreenRect region, int blockSize = DefaultBlockSize)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
 
@@ -185,18 +193,18 @@ public sealed class ScreenSnapshot
         var sums = new long[blocksX * blocksY * 3];
         var counts = new int[blocksX * blocksY];
 
-        var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        // Bgra8888 is the layout every screen hands over; anything else is converted once here.
+        using var converted = bitmap.ColorType == SkiaSharp.SKColorType.Bgra8888 ? null : SkiaImages.Normalise(bitmap);
+        var pixels = converted ?? bitmap;
+        var stride = pixels.RowBytes;
+        var all = pixels.GetPixelSpan();
 
-        try
         {
-            var stride = Math.Abs(data.Stride);
-            var row = new byte[stride];
-
             // Every other pixel on both axes. A block still gets sixteen samples, which
             // is plenty for an average, and the pass is four times cheaper.
             for (var y = 0; y < height; y += 2)
             {
-                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, stride);
+                var row = all.Slice(y * stride, width * 4);
                 var blockRow = (y / blockSize) * blocksX;
 
                 for (var x = 0; x < width; x += 2)
@@ -211,10 +219,6 @@ public sealed class ScreenSnapshot
                     counts[block]++;
                 }
             }
-        }
-        finally
-        {
-            bitmap.UnlockBits(data);
         }
 
         var means = new byte[sums.Length];

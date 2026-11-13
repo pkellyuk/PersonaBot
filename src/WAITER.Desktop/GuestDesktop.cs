@@ -4,15 +4,15 @@ public static class GuestDesktop
 {
     public static async Task EnsureAsync(GuestShell shell, Action<string> status, CancellationToken token)
     {
-        status("Preparing the IceWM desktop…");
+        status("Preparing the JWM desktop…");
         var output = await shell.ExecuteAsync(InstallScript, token);
-        if (!output.EndsWith("Exit code: 0")) throw new IOException("IceWM setup failed: " + output);
+        if (!output.EndsWith("Exit code: 0")) throw new IOException("JWM setup failed: " + output);
     }
 
     public const string InstallScript = """
         set -e
-        if ! test -x /usr/local/bin/icewm; then
-            su tc -c 'tce-load -wi icewm'
+        if ! test -x /usr/local/bin/jwm; then
+            su tc -c 'tce-load -wi jwm'
         fi
         if ! test -x /usr/local/bin/Xorg; then
             su tc -c 'tce-load -wi Xorg-7.7'
@@ -21,12 +21,8 @@ public static class GuestDesktop
         # unused node; keep real kernel framebuffers intact.
         if ! test -d /sys/class/graphics/fb0; then rm -f /dev/fb0; fi
         mkdir -p /home/tc/.icewm
-        if ! test -f /home/tc/.icewm/waiter-config-v4; then
+        if ! test -f /home/tc/.icewm/waiter-config-v4 && ! test -f /opt/waiter/display-v1; then
             test -f /home/tc/.desktop.before-waiter || cp /home/tc/.desktop /home/tc/.desktop.before-waiter
-            printf 'DESKTOP=icewm\nICONS=none\n' > /home/tc/.desktop
-            printf 'TaskBarAutoHide=0\nTaskBarShowCPUStatus=0\nTaskBarShowNetStatus=0\nWorkspaceNames=" Desktop "\n' > /home/tc/.icewm/preferences
-            printf 'prog "Firefox" firefox firefox -profile /home/tc/.mozilla/firefox/waiter\nprog "Terminal" xterm aterm\nseparator\n' > /home/tc/.icewm/menu
-            printf 'prog "Firefox" firefox firefox -profile /home/tc/.mozilla/firefox/waiter\nprog "Terminal" xterm aterm\n' > /home/tc/.icewm/toolbar
             test -f /home/tc/.xsession.before-waiter || cp /home/tc/.xsession /home/tc/.xsession.before-waiter
             sed -i '/^\[ -d \/sys\/class\/graphics\/fb0 \]/d' /home/tc/.xsession
             sed -i '1c\sudo /usr/local/bin/Xorg :0 -nolisten tcp -auth /home/tc/.Xauthority -logfile /home/tc/Xorg.log >/home/tc/xserver.log 2>\&1 \&' /home/tc/.xsession
@@ -67,21 +63,52 @@ public static class GuestDesktop
         rm -f /home/tc/.X.d/00-waiter-xorg-config
         # startx can still be starting after the serial boot-ready signal.
         if ! pidof Xfbdev Xvesa Xorg >/dev/null; then
-            su tc -c 'DESKTOP=icewm ICONS=none startx > /home/tc/startx.log 2>&1 &'
+            su tc -c 'DESKTOP=jwm ICONS=none startx > /home/tc/startx.log 2>&1 &'
         fi
         i=0
         while ! su tc -c 'DISPLAY=:0 xset q' >/dev/null 2>&1; do
             i=$((i + 1)); test "$i" -lt 45
             sleep 1
         done
-        if ! pidof icewm >/dev/null; then
-            su tc -c 'DISPLAY=:0 icewm --replace > /home/tc/icewm.log 2>&1 &'
+        mkdir -p /opt/waiter
+        touch /opt/waiter/display-v1
+        config_changed=0
+        if ! test -f /home/tc/.waiter-jwm-v1; then
+            test ! -f /home/tc/.jwmrc || cp /home/tc/.jwmrc /home/tc/.jwmrc.before-waiter
+            cat > /home/tc/.jwmrc <<'END'
+        <?xml version="1.0"?>
+        <JWM>
+          <RootMenu onroot="3">
+            <Program label="Firefox">firefox -profile /home/tc/.mozilla/firefox/waiter</Program>
+            <Program label="Terminal">aterm</Program>
+          </RootMenu>
+          <WindowStyle><Font>sans-10</Font><Width>3</Width><Height>26</Height>
+            <Foreground>#dce5f5</Foreground><Background>#263449</Background><Outline>#415271</Outline>
+            <Active><Foreground>#ffffff</Foreground><Background>#315b91</Background><Outline>#4f8cff</Outline></Active>
+          </WindowStyle>
+          <TrayStyle><Font>sans-10</Font><Foreground>#ffffff</Foreground><Background>#182235</Background></TrayStyle>
+          <Tray x="0" y="-1" height="34"><TrayButton label="Start">root:3</TrayButton><TaskList maxwidth="260"/><Clock format="%H:%M"/></Tray>
+          <Desktops width="1" height="1"/>
+          <Key mask="A" key="Tab">nextstacked</Key><Key mask="A" key="F4">close</Key>
+        </JWM>
+        END
+            chown tc:staff /home/tc/.jwmrc
+            su tc -c 'DISPLAY=:0 jwm -p'
+            config_changed=1
+            touch /home/tc/.waiter-jwm-v1
+        fi
+        printf 'DESKTOP=jwm\nICONS=none\n' > /home/tc/.desktop
+        chown tc:staff /home/tc/.desktop /home/tc/.waiter-jwm-v1
+        sed -i '/^icewm.tcz$/d' /mnt/sda1/tce/onboot.lst
+        if ! pidof jwm >/dev/null; then
+            killall icewm icewm-session icewmbg flwm_topside wbar 2>/dev/null || true
+            sleep 1
+            su tc -c 'DISPLAY=:0 jwm > /home/tc/jwm.log 2>&1 &'
             sleep 3
         fi
-        pidof icewm
+        if test "$config_changed" = 1; then su tc -c 'DISPLAY=:0 jwm -restart'; sleep 1; fi
+        pidof jwm
         killall wbar 2>/dev/null || true
-        touch /home/tc/.icewm/waiter-config-v4
-        chown tc:staff /home/tc/.icewm/waiter-config-v4
         sync
         """;
 }

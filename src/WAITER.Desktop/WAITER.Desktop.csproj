@@ -9,11 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.0.2" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.0.2" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.0.2" />
-    <PackageReference Include="Markdig" Version="1.4.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.7" />
-    <ProjectReference Include="../Automaton.AI/Automaton.AI.csproj" />
-    <ProjectReference Include="../WAITER.AutomatonTools/WAITER.AutomatonTools.csproj" />
+    <ProjectReference Include="../WAITER.UI/WAITER.UI.csproj" />
   </ItemGroup>
 </Project>

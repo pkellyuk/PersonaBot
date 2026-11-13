@@ -39,17 +39,13 @@ public sealed class VirtualBoxScreen : IComputerScreen
         };
     }
 
-    public Bitmap CaptureVirtualDesktop()
+    public SkiaSharp.SKBitmap CaptureVirtualDesktop()
     {
-        var png = _machine.TakeScreenshotPng();
-        using var stream = new MemoryStream(png);
-        using var decoded = new Bitmap(stream);
-
-        // A copy detached from the stream, so the caller can keep it after this returns.
-        return new Bitmap(decoded);
+        // Decoded straight into a bitmap the caller owns; nothing stays tied to the PNG bytes.
+        return SkiaImages.Decode(_machine.TakeScreenshotPng());
     }
 
-    public Bitmap CaptureRegion(ScreenRect region)
+    public SkiaSharp.SKBitmap CaptureRegion(ScreenRect region)
     {
         using var whole = CaptureVirtualDesktop();
         var bounds = new Rectangle(0, 0, whole.Width, whole.Height);
@@ -59,7 +55,7 @@ public sealed class VirtualBoxScreen : IComputerScreen
             throw new ArgumentException($"Region {region.X},{region.Y} {region.Width}x{region.Height} is outside the VPS screen {whole.Width}x{whole.Height}.", nameof(region));
         }
 
-        return whole.Clone(wanted, whole.PixelFormat);
+        return SkiaImages.Crop(whole, new ScreenRect(wanted.X, wanted.Y, wanted.Width, wanted.Height));
     }
 }
 

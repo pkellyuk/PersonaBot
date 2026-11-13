@@ -11,7 +11,7 @@ using Automaton.Core.Services.ComputerUse;
 
 namespace Waiter;
 
-public sealed partial class MainWindow
+public sealed partial class WaiterView
 {
     private volatile bool _frozen;
     private bool _pauseReady;
@@ -27,8 +27,12 @@ public sealed partial class MainWindow
     private readonly Button _attach = new() { Content = "Attach screenshot", IsEnabled = false };
     private readonly TextBlock _desktopState = new() { Text = "LIVE", Foreground = Brush("#34D399"), FontSize = 11, FontWeight = FontWeight.Bold };
     private readonly TextBlock _hint = new() { Text = "Hover, click, scroll or type · Pause AI when you want to take over", FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
+    /// <summary>Typing into the guest on a touch screen, where the desktop view gets no keyboard.</summary>
+    private readonly TextBox _guestKeys = new() { PlaceholderText = "Type into the desktop, then Enter", FontSize = 13 };
     private readonly StackPanel _attachmentPreview = new() { IsVisible = false, Spacing = 8, Margin = new Thickness(12, 10, 12, 0) };
-    private readonly Grid _busy = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10, Margin = new Thickness(12, 10, 12, 0), IsVisible = false };
+    private readonly Grid _busy = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+    private readonly CheckBox _multiline = new() { Content = "ML", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _composerHint = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Brush("#76839D"), TextWrapping = TextWrapping.Wrap };
     private readonly ComboBox _verbosity = new() { ItemsSource = ResponseVerbosity.Options, MinWidth = 110, FontSize = 12 };
     private readonly Button _thinking = new() { Background = Brushes.Transparent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 6), FontSize = 12, MinWidth = 110 };
 
@@ -42,24 +46,19 @@ public sealed partial class MainWindow
         if (_workspace != null) { Content = _workspace; return; }
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(18) };
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
-        var setup = Button("Setup", async () =>
-        {
-            if (_booting || _run != null || _pausePending || _manualInput.CurrentCount == 0) { _status.Text = "Stop the current test before changing settings."; return; }
-            _pause.IsEnabled = false; _freeze.IsEnabled = false;
-            ResumeDesktop();
-            if (_vm != null)
-            {
-                try { await SaveSessionAsync(); }
-                catch (Exception ex) { _status.Text = "Session could not be saved: " + ex.Message; _pause.IsEnabled = _freeze.IsEnabled = true; return; }
-                await _vm.DisposeAsync(); _vm = null;
-            }
-            _chat?.Dispose(); _chat = null; _tools?.Session.Dispose(); _tools = null; _computer = null; _humanComputer = null; _send.IsEnabled = false;
-            ClearAttachment(); Content = null; ShowWizard();
-        });
+        var setup = Button("Settings", ShowSettingsPanel);
         DockPanel.SetDock(setup, Dock.Right); header.Children.Add(setup);
+        var compact = _platform.PreferCompactLayout;
         var brand = new StackPanel { Spacing = 4 };
-        brand.Children.Add(new TextBlock { Text = "WAITER", FontSize = 23, FontWeight = FontWeight.Bold, LetterSpacing = 2 });
+        brand.Children.Add(new TextBlock { Text = "WAITER", FontSize = compact ? 18 : 23, FontWeight = FontWeight.Bold, LetterSpacing = 2 });
         brand.Children.Add(_status); header.Children.Add(brand); root.Children.Add(header);
+        if (compact)
+        {
+            // A phone needs the height for the desktop: a smaller header and status line.
+            header.Margin = new Thickness(0, 0, 0, 6);
+            _status.FontSize = 11;
+            setup.Padding = new Thickness(12, 6);
+        }
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,Auto,2*"), ColumnSpacing = 10 }; Grid.SetRow(body, 1);
         var desktop = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         var desktopHeader = new DockPanel { Margin = new Thickness(14, 12) };
@@ -69,10 +68,46 @@ public sealed partial class MainWindow
         var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var control in new Control[] { _pause, _freeze, _draw, Button("Undo", () => _screen.UndoAnnotation()), Button("Clear", () => _screen.ClearAnnotations()), _attach })
-        { control.Margin = new Thickness(0, 0, 6, 6); toolbar.Children.Add(control); }
-        controls.Children.Add(toolbar);
-        controls.Children.Add(new TextBlock { Text = "↖ AI  ·  blue                 ↖ YOU  ·  amber                 Ink  ·  pink", Foreground = Brush("#A9B5CC"), FontSize = 11 });
-        controls.Children.Add(_hint); Grid.SetRow(controls, 2); desktop.Children.Add(controls); body.Children.Add(Card(desktop));
+        {
+            control.Margin = new Thickness(0, 0, 6, 6);
+            if (compact && control is ContentControl button)
+            {
+                button.Padding = new Thickness(10, 5);
+                button.FontSize = 12;
+            }
+            toolbar.Children.Add(control);
+        }
+        if (compact)
+        {
+            // Typing comes first on a phone: the desktop view gets no on-screen keyboard of its own.
+            controls.Margin = new Thickness(8);
+            controls.Spacing = 6;
+            controls.Children.Add(_guestKeys);
+            controls.Children.Add(toolbar);
+            _hint.Text = "Tap to click · hold to right-click · drag to scroll";
+            // The composer must leave the Send button on screen above the keyboard.
+            _prompt.MinHeight = 48;
+            _prompt.MaxHeight = 110;
+            controls.Children.Add(_hint);
+        }
+        else
+        {
+            controls.Children.Add(toolbar);
+            controls.Children.Add(new TextBlock { Text = "↖ AI  ·  blue                 ↖ YOU  ·  amber                 Ink  ·  pink", Foreground = Brush("#A9B5CC"), FontSize = 11 });
+            controls.Children.Add(_hint);
+        }
+        Grid.SetRow(controls, 2); desktop.Children.Add(controls);
+        Control desktopCard = Card(desktop);
+        if (compact)
+        {
+            // The guest screen keeps its 1280 × 800 shape at full width; the card scrolls if the
+            // controls need more room than is left.
+            desktop.RowDefinitions = new RowDefinitions("Auto,Auto,Auto");
+            desktop.SizeChanged += (_, e) => _screen.Height = Math.Max(120, e.NewSize.Width * 800 / 1280);
+            desktopHeader.Margin = new Thickness(10, 6);
+            desktopCard = new ScrollViewer { Content = desktopCard, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        }
+        body.Children.Add(desktopCard);
         var splitter = new GridSplitter { Width = 4, ResizeDirection = GridResizeDirection.Columns, Background = Brush("#2A3853") }; Grid.SetColumn(splitter, 1); body.Children.Add(splitter);
         var chat = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), MinWidth = 340 };
         var chatHeader = new DockPanel { Margin = new Thickness(14, 12) };
@@ -85,15 +120,20 @@ public sealed partial class MainWindow
         report.Padding = new Thickness(10, 4); DockPanel.SetDock(report, Dock.Right); chatHeader.Children.Add(report);
         var title = new StackPanel { Spacing = 3 };
         title.Children.Add(new TextBlock { Text = "Testing chat", FontWeight = FontWeight.SemiBold });
-        title.Children.Add(new TextBlock { Text = _preview ? "Preview · AI disabled" : _settings.Model, Foreground = Brush("#A9B5CC"), FontSize = 11 });
+        _modelLabel.Text = _preview ? "Preview · AI disabled" : _settings.Model;
+        title.Children.Add(_modelLabel);
         chatHeader.Children.Add(title); chat.Children.Add(chatHeader);
         _scroll = new ScrollViewer { Content = _messages, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         Grid.SetRow(_scroll, 1); chat.Children.Add(_scroll);
         var composer = new StackPanel { Spacing = 8 };
-        var preferences = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 10, 12, 0) };
-        preferences.Children.Add(new TextBlock { Text = "Verbosity", FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6) });
+        var preferenceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = new Thickness(12, 10, 12, 0), ColumnSpacing = 4 };
+        var preferences = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var verbosityLabel = new TextBlock { Text = "Verbosity", FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center };
+        preferences.Children.Add(verbosityLabel);
+        preferenceRow.SizeChanged += (_, e) => verbosityLabel.IsVisible = e.NewSize.Width >= 400;
         _verbosity.SelectedItem = ResponseVerbosity.Display(_settings.Verbosity);
-        _verbosity.Margin = new Thickness(0, 0, 10, 6); _thinking.Margin = new Thickness(0, 0, 0, 6);
+        _verbosity.Margin = new Thickness(0); _thinking.Margin = new Thickness(0);
+        _verbosity.MinWidth = compact ? 90 : 100; _thinking.MinWidth = compact ? 94 : 100;
         ToolTip.SetTip(_verbosity, "Reply length: terse, normal or verbose. Applies to the next model request.");
         UpdateThinkingButton();
         _verbosity.SelectionChanged += (_, _) =>
@@ -107,26 +147,59 @@ public sealed partial class MainWindow
             _settings.ReasoningEffort = ReasoningEffortSettings.Next(_settings.ReasoningEffort, levels ?? ReasoningEffortSettings.CycleOrder);
             UpdateThinkingButton(); SaveChatPreferences();
         };
-        preferences.Children.Add(_verbosity); preferences.Children.Add(_thinking); composer.Children.Add(preferences);
+        preferences.Children.Add(_verbosity); preferences.Children.Add(_thinking); preferenceRow.Children.Add(preferences);
         // Match Automaton dev's labelled indeterminate progress bar above the composer.
         _busy.Children.Add(new TextBlock { Text = "AI Busy", FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center });
-        var progress = new ProgressBar { IsIndeterminate = true, Height = 8, MinWidth = 100, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(progress, 1); _busy.Children.Add(progress); composer.Children.Add(_busy);
-        composer.Children.Add(_attachmentPreview); composer.Children.Add(_prompt);
+        var progress = new ProgressBar { IsIndeterminate = true, Height = 8, MinWidth = 20, MaxWidth = 90, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(progress, 1); _busy.Children.Add(progress); Grid.SetColumn(_busy, 1); preferenceRow.Children.Add(_busy); composer.Children.Add(preferenceRow);
+        composer.Children.Add(_attachmentPreview);
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) _prompt.Resources[key] = Brush("#182235");
+        composer.Children.Add(new Border { Background = Brush("#182235"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 0), Child = _prompt });
         var actions = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
         var sendActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         sendActions.Children.Add(_stop); sendActions.Children.Add(_send); DockPanel.SetDock(sendActions, Dock.Right); actions.Children.Add(sendActions);
-        actions.Children.Add(new TextBlock { Text = "Ctrl + Enter to send", VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Brush("#76839D") }); composer.Children.Add(actions);
+        var inputOptions = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        _multiline.IsChecked = _settings.MultilineInput; ApplyMultilineMode();
+        ToolTip.SetTip(_multiline, "Multiline: Enter starts a new line; Send, Ctrl+Enter or Ctrl+S sends.");
+        _multiline.IsCheckedChanged += (_, _) => { _settings.MultilineInput = _multiline.IsChecked == true; ApplyMultilineMode(); SaveChatPreferences(); };
+        Grid.SetColumn(_composerHint, 1); inputOptions.Children.Add(_multiline); inputOptions.Children.Add(_composerHint); actions.Children.Add(inputOptions); composer.Children.Add(actions);
         var composerBorder = new Border { Background = Brush("#0F172A"), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(0, 1, 0, 0), Child = composer };
         Grid.SetRow(composerBorder, 2); chat.Children.Add(composerBorder);
-        var chatCard = Card(chat); Grid.SetColumn(chatCard, 2); body.Children.Add(chatCard); root.Children.Add(body); _workspace = root; Content = root;
+        var chatCard = Card(chat);
+        if (_platform.PreferCompactLayout)
+        {
+            // A phone shows one pane at a time: the desktop or the chat, a tab apart.
+            body.Children.Clear();
+            root.Margin = new Thickness(8);
+            var tabs = new TabControl();
+            tabs.Items.Add(new TabItem { Header = "Chats", Content = BuildChatList() });
+            tabs.Items.Add(new TabItem { Header = "Desktop", Content = desktopCard });
+            // Pinned to the tab's width and height; without this the tab measures the chat at its
+            // widest message and clips both edges. The chat scrolls inside, so nothing is lost.
+            tabs.Items.Add(new TabItem
+            {
+                Header = "Chat",
+                Content = new ScrollViewer { Content = chatCard, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled }
+            });
+            chat.MinWidth = 0;
+            Grid.SetRow(tabs, 1);
+            root.Children.Add(tabs);
+        }
+        else
+        {
+            Grid.SetColumn(chatCard, 2); body.Children.Add(chatCard); root.Children.Add(body);
+            AddChatSidebar(root, body);
+        }
+        _workspace = root; Content = root;
 
         _pause.Click += async (_, _) => { if (_pauseReady) ResumeDesktop(); else await PauseDesktopAsync(); };
         _freeze.Click += async (_, _) => { if (_frozen) SetScreenFrozen(false); else await PauseDesktopAsync(freeze: true); };
         ToolTip.SetTip(_freeze, "Pause AI and freeze a frame for annotation. Unfreeze keeps AI paused and restores the live view.");
         _draw.IsCheckedChanged += (_, _) => { _pendingHover = null; _screen.Annotating = _draw.IsChecked == true && _pauseReady && _frozen; UpdateDesktopHint(); };
         _attach.Click += (_, _) => StageScreenshot();
-        _screen.GuestHover += point => _pendingHover = point;
+        _screen.GuestHover += point => { if (_pointerGesture != null) _pointerGesture.Writer.TryWrite(point); else _pendingHover = point; };
+        _screen.GuestPointerPressed += async (point, button) => await BeginPointerAsync(point, button);
+        _screen.GuestPointerReleased += () => _pointerGesture?.Writer.TryComplete();
         _hoverTimer.Tick += async (_, _) =>
         {
             if (_pendingHover is not { } point || _manualInput.CurrentCount == 0 || _pausePending || _screen.Annotating || _closing) return;
@@ -138,7 +211,7 @@ public sealed partial class MainWindow
         _screen.TextInput += async (_, e) => { if (e.Text is { } text && !_screen.Annotating) await ManualAsync(c => c.TypeText(text)); };
         _screen.KeyDown += async (_, e) =>
         {
-            if (_screen.Annotating) return;
+            if (_screen.Annotating || e.Key is Key.LeftAlt or Key.RightAlt or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
             var special = e.Key is Key.Return or Key.Escape or Key.Back or Key.Delete or Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageDown or Key.PageUp;
             if (!special && !e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
             var key = e.Key switch { Key.Return => "enter", Key.Escape => "esc", Key.Back => "backspace", Key.PageDown => "pagedown", Key.PageUp => "pageup", _ => e.Key.ToString().ToLowerInvariant() };
@@ -147,7 +220,33 @@ public sealed partial class MainWindow
             if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) key = "shift+" + key;
             e.Handled = true; await ManualAsync(c => c.PressKeys(key));
         };
-        _prompt.KeyDown += async (_, e) => { if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { e.Handled = true; await SendAsync(); } };
+        _guestKeys.KeyDown += async (_, e) =>
+        {
+            if (e.Key != Key.Enter)
+            {
+                return;
+            }
+            e.Handled = true;
+            var text = _guestKeys.Text ?? "";
+            _guestKeys.Text = "";
+            await ManualAsync(c =>
+            {
+                if (text.Length > 0)
+                {
+                    c.TypeText(text);
+                }
+                c.PressKeys("enter");
+            });
+        };
+        _prompt.KeyDown += async (_, e) => { if (ComposerInput.ShouldSend(_multiline.IsChecked == true, e.Key, e.KeyModifiers)) { e.Handled = true; await SendAsync(); } };
+    }
+
+    private void ApplyMultilineMode()
+    {
+        var multiline = _multiline.IsChecked == true;
+        _prompt.AcceptsReturn = multiline;
+        _prompt.MinHeight = multiline ? (_platform.PreferCompactLayout ? 64 : 86) : 48;
+        _composerHint.Text = multiline ? "Enter: new line · Send or Ctrl+S" : "Enter to send";
     }
 
     private async Task PauseDesktopAsync(bool freeze = false)
@@ -264,7 +363,7 @@ public sealed partial class MainWindow
     {
             ClearAttachment(); _attachment = image;
             _attachmentPreview.Children.Clear();
-            _attachmentPreview.Children.Add(new Image { Source = new Bitmap(new MemoryStream(_attachment)), Height = 100, HorizontalAlignment = HorizontalAlignment.Left });
+            _attachmentPreview.Children.Add(new Image { Source = new Bitmap(new MemoryStream(_attachment)), Height = _platform.PreferCompactLayout ? 48 : 100, HorizontalAlignment = HorizontalAlignment.Left });
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             line.Children.Add(new TextBlock { Text = "Frozen screenshot attached", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
             line.Children.Add(Button("Remove", () => { ClearAttachment(); _screen.ClearAnnotations(); })); _attachmentPreview.Children.Add(line); _attachmentPreview.IsVisible = true;
@@ -274,7 +373,11 @@ public sealed partial class MainWindow
         foreach (var image in _attachmentPreview.Children.OfType<Image>()) (image.Source as Bitmap)?.Dispose();
         _attachment = null; _attachmentPreview.Children.Clear(); _attachmentPreview.IsVisible = false;
     }
-    private void AddMessage(string role, string text) => Dispatcher.UIThread.Post(() => AppendMessage(role, text));
+    private void AddMessage(string role, string text)
+    {
+        var generation = _chatGeneration;
+        Dispatcher.UIThread.Post(() => { if (generation == _chatGeneration) AppendMessage(role, text); });
+    }
     private void AppendMessage(string role, string text, byte[]? image = null, DateTimeOffset? time = null)
     {
         var timestamp = time ?? DateTimeOffset.Now;
@@ -293,7 +396,7 @@ public sealed partial class MainWindow
     }
     private async Task SendAsync()
     {
-        if (_chat == null || _preview || _pausePending || _manualInput.CurrentCount == 0 || (_run != null && !_pauseReady)) return;
+        if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0 || (_run != null && !_pauseReady)) return;
         if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && !(_pauseReady && _screen.HasAnnotations)) return;
         if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
         var image = _attachment;
@@ -318,6 +421,7 @@ public sealed partial class MainWindow
             _run.Dispose(); _run = null; _send.IsEnabled = !_preview; _stop.IsEnabled = false;
             UpdateBusyIndicator();
             _runFinished.TrySetResult();
+            try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { SetStatus("Chat could not be saved: " + ex.Message); }
         }
     }
 }

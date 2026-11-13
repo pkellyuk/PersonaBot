@@ -1,7 +1,4 @@
 using System.Text.Json;
-using Automaton.AI.Interfaces;
-using Automaton.Core.Interfaces;
-using Automaton.Core.Streaming;
 
 namespace Waiter;
 
@@ -40,31 +37,10 @@ public static class SmokeCheck
             if (!web.Contains("Example Domain")) throw new IOException("Public website could not load through QEMU NAT.");
             await GuestBrowser.EnsureAsync(vm.Shell, Write, timeout.Token);
             Write("Firefox installed and launch requested");
-            using var chat = new TestingChat(settings, tools, new FixtureProvider());
+            using var chat = new TestingChat(settings, tools, new SmokeFixtureProvider());
             await chat.RunAsync("Check the guest screen and run the fixture shell command.", (role, text) => Write(role + ": " + text), timeout.Token);
             Write("SMOKE_PASS");
         }
         catch (Exception ex) { Write("SMOKE_FAIL " + ex); Environment.ExitCode = 1; }
-    }
-    private sealed class FixtureProvider : IAIProvider
-    {
-        public string Id => "offline-fixture";
-        private bool _called;
-        public Task<AIResponse> GenerateResponseAsync(List<Message> messages, Dictionary<string, JsonSchema> tools, string model,
-            double? temperature = null, int? maxTokens = null, CancellationToken cancellationToken = default,
-            Action<string>? textDeltaCallback = null, RawStreamRecorder? rawStreamRecorder = null)
-        {
-            if (tools.ContainsKey("powershell") || tools.ContainsKey("remote")) throw new IOException("Host tools were exposed.");
-            if (!_called)
-            {
-                _called = true;
-                return Task.FromResult(new AIResponse { ToolCalls = [
-                    new() { Id = "fixture-screen", Tool = "cu_grid", Arguments = "{}" },
-                    new() { Id = "fixture-shell", Tool = "bash", Arguments = "{\"command\":\"echo WAITER_MODEL_TOOL_LOOP_OK\"}" }] });
-            }
-            if (!messages.Any(m => m.Attachments.Count > 0) || !messages.Any(m => m.Role == "tool" && m.Content.Contains("WAITER_MODEL_TOOL_LOOP_OK")))
-                throw new IOException("The provider did not receive the guest image and tool result.");
-            return Task.FromResult(new AIResponse { Text = "Offline provider fixture passed: guest tool calls and image feedback are working." });
-        }
     }
 }

@@ -1,0 +1,99 @@
+using Automaton.Core.Services.ComputerUse;
+
+namespace Waiter;
+
+/// <summary>
+/// One Linux testing computer that WAITER's tools target: a QEMU virtual machine on Windows, a
+/// proot userland on Android. Everything the agent can reach goes through this interface, so a
+/// host's tools can never be offered by accident (ANDROID.md §4).
+/// </summary>
+public interface IGuestRuntime : IAsyncDisposable
+{
+    /// <summary>Short words for the status line and the model, e.g. "QEMU/TCG" or "proot on Android".</summary>
+    string Description { get; }
+
+    /// <summary>True when the runtime came back from a saved RAM checkpoint rather than a fresh start.</summary>
+    bool Restored { get; }
+
+    /// <summary>The guest's screen size; tools and viewers use these coordinates.</summary>
+    ScreenRect ScreenBounds { get; }
+
+    IGuestShell Shell { get; }
+
+    /// <summary>Reads on-screen text for cu_find; null uses the platform default (Windows OCR).</summary>
+    ITextRecognizer? TextRecognizer { get; }
+
+    /// <summary>Raised once the framebuffer can be captured.</summary>
+    event Action? DisplayReady;
+
+    Task StartAsync(Settings settings, CancellationToken token, SessionState? resume = null);
+
+    /// <summary>A PNG of the whole guest screen.</summary>
+    Task<byte[]> CaptureAsync(CancellationToken token);
+
+    /// <summary>A new input channel with its own pointer state (the AI and the operator each get one).</summary>
+    IGuestInput CreateInput();
+
+    /// <summary>Whether <see cref="SuspendAsync"/> can save RAM and devices, not just files.</summary>
+    bool SupportsCheckpoints { get; }
+
+    /// <summary>The CPU and memory the running guest was started with; saved with checkpoints.</summary>
+    int CpuCount { get; }
+
+    int MemoryMb { get; }
+
+    Task SuspendAsync(string tag, CancellationToken token);
+
+    Task ResumeAsync();
+
+    Task DeleteCheckpointAsync(string tag);
+}
+
+/// <summary>A root shell inside the guest. Never a host shell.</summary>
+public interface IGuestShell
+{
+    /// <summary>Runs a script and returns its output followed by "\nExit code: n".</summary>
+    Task<string> ExecuteAsync(string script, CancellationToken token = default);
+
+    /// <summary>Waits until no command is running, so a checkpoint sees a quiet shell.</summary>
+    Task SynchronizeAsync(CancellationToken token);
+}
+
+/// <summary>The guest's pointer and keyboard, at the lowest level each runtime offers.</summary>
+public interface IGuestInput
+{
+    /// <summary>Moves the pointer to an absolute, already clamped guest position.</summary>
+    void MoveTo(ScreenPoint point);
+
+    void Button(MouseButton button, bool down);
+
+    /// <summary>One wheel notch; positive is up (or left when horizontal).</summary>
+    void Wheel(bool positive, bool horizontal);
+
+    /// <summary>A key combination such as "ctrl+l", "alt+f4" or "enter".</summary>
+    void PressKeys(string keys);
+
+    void TypeText(string text, Func<bool>? shouldStop);
+}
+
+/// <summary>Shell quoting shared by the guest tools and runtimes.</summary>
+public static class GuestShellText
+{
+    /// <summary>A single-quoted POSIX shell word.</summary>
+    public static string Quote(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return "'" + text.Replace("'", "'\"'\"'") + "'";
+    }
+
+    /// <summary>Bytes as printf %b octal escapes, safe inside single quotes.</summary>
+    public static string Octal(byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        return string.Concat(bytes.Select(b => "\\0" + Convert.ToString(b, 8).PadLeft(3, '0')));
+    }
+
+    /// <summary>The checkpoint tags WAITER writes: "waiter-" and 32 hex digits.</summary>
+    public static bool IsCheckpointTag(string tag) =>
+        tag != null && System.Text.RegularExpressions.Regex.IsMatch(tag, "^waiter-[a-f0-9]{32}$");
+}

@@ -1,0 +1,91 @@
+using Android.Content;
+using Android.Net;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Waiter.Android.Proot;
+
+namespace Waiter.Android;
+
+/// <summary>WAITER on Android: Debian under proot, installed on first run, with no machine sizing to ask for.</summary>
+public sealed class AndroidPlatform : IWaiterPlatform
+{
+    private readonly Context _context;
+
+    public AndroidPlatform(Context context)
+    {
+        _context = context ?? throw new ArgumentNullException(nameof(context));
+        var native = context.ApplicationInfo?.NativeLibraryDir ?? throw new InvalidOperationException("No native library directory.");
+        var files = context.FilesDir?.AbsolutePath ?? throw new InvalidOperationException("No files directory.");
+        var cache = context.CacheDir?.AbsolutePath ?? throw new InvalidOperationException("No cache directory.");
+        Host = new ProotHost(native, files, cache);
+        Installer = new RootfsInstaller(Host, name => context.Assets?.Open("guest/" + name) ?? throw new FileNotFoundException(name));
+    }
+
+    public ProotHost Host { get; }
+
+    public RootfsInstaller Installer { get; }
+
+    public string HostName => "Android";
+
+    public GuestProfile Profile => GuestProfile.AndroidProot;
+
+    public string ApiKeyHint => "API key (encrypted with Android Keystore)";
+
+    /// <summary>Phones get tabs; tablets (600dp and wider on the short side) get the side-by-side workspace.</summary>
+    public bool PreferCompactLayout => (_context.Resources?.Configuration?.SmallestScreenWidthDp ?? 0) < 600;
+
+    public Task PrepareAsync(Settings settings, Action<string> status, CancellationToken token) => Installer.EnsureAsync(status, token);
+
+    public IGuestRuntime CreateRuntime(Settings settings) => new ProotRuntime(Host, Installer, DnsServers, MemoryMb());
+
+    public Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token) => Task.CompletedTask;
+
+    public Control CreateMachineSettings(Settings settings)
+    {
+        var free = new global::Android.OS.StatFs(_context.FilesDir!.AbsolutePath).AvailableBytes / (1024 * 1024 * 1024.0);
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"WAITER installs Debian Linux with IceWM, Firefox ESR and Tesseract inside this app on first run: " +
+                   $"a download of about 100 MB that grows to about 1.5 GB. This device has {free:0.#} GB free. " +
+                   "The desktop is 1280 × 800 and uses this device's own CPU. It cannot see your files, apps or accounts; " +
+                   "it uses this device's network for public and local development sites.",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = Brushes.LightGray
+        });
+        return panel;
+    }
+
+    public void ApplyMachineSettings(Settings settings) => ValidateMachine(settings);
+
+    public void ValidateMachine(Settings settings) => ArgumentNullException.ThrowIfNull(settings);
+
+    public string MachineSummary(IGuestRuntime runtime) => $"{runtime.Description} · {runtime.CpuCount} cores · 1280 × 800";
+
+    /// <summary>The active network's DNS servers, for the guest's resolv.conf.</summary>
+    private IReadOnlyList<string> DnsServers()
+    {
+        try
+        {
+            var connectivity = (ConnectivityManager?)_context.GetSystemService(Context.ConnectivityService);
+            var properties = connectivity?.GetLinkProperties(connectivity.ActiveNetwork);
+            var servers = properties?.DnsServers?.Select(a => a.HostAddress).Where(a => !string.IsNullOrEmpty(a)).Cast<string>().ToList() ?? [];
+            WaiterLog.Info("AndroidPlatform.DnsServers: " + string.Join(", ", servers));
+            return servers.Count > 0 ? servers : ["8.8.8.8", "1.1.1.1"];
+        }
+        catch (Exception ex)
+        {
+            WaiterLog.Warn("AndroidPlatform.DnsServers: " + ex.Message);
+            return ["8.8.8.8", "1.1.1.1"];
+        }
+    }
+
+    private int MemoryMb()
+    {
+        var activity = (global::Android.App.ActivityManager?)_context.GetSystemService(Context.ActivityService);
+        var info = new global::Android.App.ActivityManager.MemoryInfo();
+        activity?.GetMemoryInfo(info);
+        return (int)(info.TotalMem / (1024 * 1024));
+    }
+}

@@ -195,6 +195,22 @@ public sealed class DesktopCaptureService : IComputerScreen
         return bitmap;
     }
 
+    /// <summary>
+    /// Computer use's view of the same capture, in Skia's layout. The GDI+ methods above stay for
+    /// the Windows-only callers that draw on the bitmap directly.
+    /// </summary>
+    SkiaSharp.SKBitmap IComputerScreen.CaptureRegion(ScreenRect region)
+    {
+        using var bitmap = CaptureRegion(region);
+        return SkiaImages.FromGdi(bitmap);
+    }
+
+    SkiaSharp.SKBitmap IComputerScreen.CaptureVirtualDesktop()
+    {
+        using var bitmap = CaptureVirtualDesktop();
+        return SkiaImages.FromGdi(bitmap);
+    }
+
     private static ScreenRect ToScreenRect(RECT rect)
     {
         return new ScreenRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);

@@ -9,6 +9,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        Settings.KeyStore = new DpapiKeyStore();
         if (args.SequenceEqual(new[] { "--smoke-resume" }))
         {
             SessionSmokeCheck.RunAsync().GetAwaiter().GetResult();
@@ -20,6 +21,7 @@ internal static class Program
             return;
         }
         WaiterApp.Preview = args.SequenceEqual(new[] { "--preview-vm" });
+        WaiterApp.RestartVm = args.Contains("--restart-vm");
         AppBuilder.Configure<WaiterApp>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime(args);
     }
 }
@@ -27,6 +29,7 @@ internal static class Program
 public sealed class WaiterApp : Application
 {
     public static bool Preview { get; set; }
+    public static bool RestartVm { get; set; }
     public override void Initialize()
     {
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
@@ -37,7 +40,7 @@ public sealed class WaiterApp : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow(Preview);
+            desktop.MainWindow = new MainWindow(Preview, RestartVm);
         }
         base.OnFrameworkInitializationCompleted();
     }

@@ -19,8 +19,10 @@ namespace Automaton.Core.Services;
 /// is in it - an empty desk and a cluttered room differ by an order of magnitude at the
 /// same setting - so any single choice is either wasteful on the one or over budget on
 /// the other. Stepping down until it fits is the only rule that holds for both.
+///
+/// The <see cref="SkiaSharp.SKBitmap"/> overload runs everywhere (computer use on Android uses it);
+/// the GDI+ overloads are Windows-only.
 /// </summary>
-[SupportedOSPlatform("windows")]
 public static class JpegBudgetEncoder
 {
     /// <summary>
@@ -38,12 +40,52 @@ public static class JpegBudgetEncoder
     /// </summary>
     private static readonly long[] QualityLadder = [92L, 85L, 80L, 72L, 65L, 55L];
 
+    /// <summary>Encodes a Skia bitmap as JPEG within the budget, stepping down the same ladder.</summary>
+    public static byte[] Encode(SkiaSharp.SKBitmap image, int maxBytes = DefaultMaxBytes, string context = "image")
+    {
+        AutomatonDebug.Log(
+            AutomatonDebug.DEBUG_INFO,
+            $"[JpegBudgetEncoder] Encode(Skia): Entry - context={context}, budget={maxBytes / 1024}KB");
+
+        ArgumentNullException.ThrowIfNull(image);
+
+        if (maxBytes <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxBytes), maxBytes, "The budget must be positive.");
+        }
+
+        byte[]? encoded = null;
+        foreach (var quality in QualityLadder)
+        {
+            encoded = ComputerUse.SkiaImages.EncodeJpeg(image, (int)quality);
+            if (encoded.Length <= maxBytes)
+            {
+                AutomatonDebug.Log(
+                    AutomatonDebug.DEBUG_INFO,
+                    $"[JpegBudgetEncoder] Encode(Skia): Exit - {context} at quality {quality} is " +
+                    $"{encoded.Length / 1024}KB, within the {maxBytes / 1024}KB budget");
+                return encoded;
+            }
+
+            AutomatonDebug.Log(
+                AutomatonDebug.DEBUG_INFO,
+                $"[JpegBudgetEncoder] Encode(Skia): {context} at quality {quality} is {encoded.Length / 1024}KB, " +
+                $"over the {maxBytes / 1024}KB budget, stepping down");
+        }
+
+        AutomatonDebug.LogWarning(
+            $"[JpegBudgetEncoder] Encode(Skia): Exit - {context} is {encoded!.Length / 1024}KB at the lowest quality, " +
+            $"still over the {maxBytes / 1024}KB budget; sending anyway.");
+        return encoded;
+    }
+
     /// <summary>
     /// Encodes as JPEG within the budget, or as PNG when this machine has no JPEG codec.
     /// </summary>
     /// <param name="image">The image to encode.</param>
     /// <param name="maxBytes">The budget. Defaults to <see cref="DefaultMaxBytes"/>.</param>
     /// <param name="context">Names the caller in the log, so two callers can be told apart.</param>
+    [SupportedOSPlatform("windows")]
     public static byte[] Encode(Image image, int maxBytes = DefaultMaxBytes, string context = "image")
     {
         AutomatonDebug.Log(
@@ -121,6 +163,7 @@ public static class JpegBudgetEncoder
     /// <param name="maximumEdge">Longest edge of the result, in pixels. Never upscales.</param>
     /// <param name="maxBytes">The byte budget for the result.</param>
     /// <param name="context">Names the caller in the log.</param>
+    [SupportedOSPlatform("windows")]
     public static byte[] Reencode(
         byte[] encodedImage,
         int maximumEdge,

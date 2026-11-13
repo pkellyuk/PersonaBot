@@ -1,17 +1,30 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Automaton.Core.Models;
 
 namespace Waiter;
 
+/// <summary>
+/// Protects the provider API key at rest. Windows uses DPAPI for the current user; Android uses
+/// an AES key held in Android Keystore. Each host sets <see cref="Settings.KeyStore"/> at startup.
+/// </summary>
+public interface IKeyStore
+{
+    string Protect(string plain);
+
+    string Unprotect(string protectedValue);
+}
+
 public sealed class Settings
 {
+    /// <summary>Set by the host before settings are read or written. Unset means no key can be stored.</summary>
+    [JsonIgnore] public static IKeyStore? KeyStore { get; set; }
+
     public string ProviderType { get; set; } = "openai-compatible";
     public string BaseUrl { get; set; } = "https://api.openai.com/v1";
     public string Model { get; set; } = "";
     public string? Verbosity { get; set; }
+    public bool MultilineInput { get; set; }
     public string? ReasoningEffort { get; set; }
     public List<string>? ReasoningEffortLevels { get; set; }
     public string ProtectedApiKey { get; set; } = "";
@@ -25,9 +38,11 @@ public sealed class Settings
     [JsonIgnore] public static string VmDirectory => Path.Combine(Root, "Vm");
     [JsonIgnore] public string ApiKey
     {
-        get => ProtectedApiKey.Length == 0 ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(ProtectedApiKey), null, DataProtectionScope.CurrentUser));
-        set => ProtectedApiKey = value.Length == 0 ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+        get => ProtectedApiKey.Length == 0 ? "" : RequireKeyStore().Unprotect(ProtectedApiKey);
+        set => ProtectedApiKey = string.IsNullOrEmpty(value) ? "" : RequireKeyStore().Protect(value);
     }
+    private static IKeyStore RequireKeyStore() =>
+        KeyStore ?? throw new InvalidOperationException("No key store is configured on this platform, so the API key cannot be stored or read.");
     public static Settings Load()
     {
         var path = Path.Combine(Root, "settings.json");
@@ -45,13 +60,13 @@ public sealed class Settings
         File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(path + ".tmp", path, true);
     }
+    /// <summary>
+    /// Checks the provider and chat settings every platform shares. The testing computer's own
+    /// settings (QEMU path, CPUs, disk) are checked by the platform that uses them.
+    /// </summary>
     public void Validate()
     {
         if (MaxModelTurns is < 1 or > 10000) throw new ArgumentException("Use 1–10000 model turns per instruction.");
-        if (!File.Exists(QemuPath) || !Path.GetFileName(QemuPath).Equals("qemu-system-x86_64.exe", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Choose the installed qemu-system-x86_64.exe executable.");
-        if (CpuCount < 1 || CpuCount > 256 || MemoryMb < 1024 || MemoryMb > 131072 || DiskGb < 4 || DiskGb > 512)
-            throw new ArgumentException("Use 1–256 CPUs, 1024–131072 MB RAM and 4–512 GB disk.");
         if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)))
             throw new ArgumentException("Use an HTTPS provider URL, or HTTP for a loopback provider.");
         if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Enter your provider's vision-capable model ID.");

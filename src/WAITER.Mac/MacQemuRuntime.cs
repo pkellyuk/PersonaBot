@@ -122,17 +122,26 @@ public sealed class MacQemuRuntime : IGuestRuntime
                     await Task.Delay(250, token);
                 }
             }
-            DisplayReady?.Invoke();
             using var bootTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             bootTimeout.CancelAfter(TimeSpan.FromMinutes(25));
             var watch = Stopwatch.StartNew();
             var bootLog = Path.Combine(_directory, "guest-boot.log");
-            while (!ReadBootLog(bootLog).Contains("WAITER_BOOT_READY", StringComparison.Ordinal))
+            while (true)
             {
                 ThrowIfExited();
+                var bootOutput = ReadBootLog(bootLog);
+                if (bootOutput.Contains("WAITER_PROVISION_FAILED", StringComparison.Ordinal))
+                {
+                    throw new IOException("Debian desktop provisioning failed. Check Vm/guest-boot.log for WAITER_PROVISION_FAILED and the preceding package error.");
+                }
+                if (bootOutput.Contains("WAITER_BOOT_READY", StringComparison.Ordinal))
+                {
+                    break;
+                }
                 await Task.Delay(1000, bootTimeout.Token);
             }
             await Transport.ConnectAsync(shellPort, bootTimeout.Token);
+            DisplayReady?.Invoke();
             MacLog.Write($"MacQemuRuntime.StartAsync exit: guest ready after {watch.Elapsed.TotalSeconds:F1}s");
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)

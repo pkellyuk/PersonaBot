@@ -28,7 +28,7 @@ echo "Building PersonaBot Mac with $dotnet"
 "$dotnet" restore WAITER.Mac.slnx --runtime osx-arm64
 "$dotnet" test WAITER.Mac.slnx --no-restore --runtime osx-arm64 --disable-build-servers -m:1 --nologo
 "$dotnet" publish src/WAITER.Mac/WAITER.Mac.csproj -c Release -r osx-arm64 --self-contained true \
-    --disable-build-servers -p:PublishSingleFile=false -p:PublishReadyToRun=false -o artifacts/mac-publish
+    --disable-build-servers -m:1 -p:PublishSingleFile=false -p:PublishReadyToRun=false -o artifacts/mac-publish
 
 app="$repo/artifacts/PersonaBot.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

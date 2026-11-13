@@ -1,14 +1,29 @@
 #!/bin/bash
 # Runs inside Debian only, from cloud-init. The Mac's filesystem is never mounted here.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'result=$?; echo "WAITER_PROVISION_FAILED line=$LINENO exit=$result" > /dev/ttyAMA0; exit "$result"' ERR
 echo 'PersonaBot provisioning enter' > /dev/ttyAMA0
 mkdir -p /opt/waiter /etc/systemd/system/serial-getty@hvc0.service.d
+rm -f /opt/waiter/provisioned
 cat > /etc/systemd/system/serial-getty@hvc0.service.d/personabot.conf <<'EOF'
 [Service]
 ExecStart=
 ExecStart=-/sbin/agetty --autologin root --noclear %I 115200,38400,9600 vt100
 EOF
 systemctl enable serial-getty@hvc0.service
+
+# Install the full graphics kernel only after cloud-init has configured fontconfig.
+# Installing both together can run Plymouth's initramfs hook before fonts.conf exists.
+export DEBIAN_FRONTEND=noninteractive
+test -s /etc/fonts/fonts.conf
+dpkg --configure -a
+apt-get install -y --no-install-recommends linux-image-arm64
+kernel=$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*-arm64' ! -name '*cloud*' | sort -V | tail -1)
+test -n "$kernel"
+test -s "/boot/initrd.img-${kernel##*/vmlinuz-}"
+mkdir -p /etc/default/grub.d
+printf 'GRUB_TOP_LEVEL="%s"\nGRUB_DEFAULT=0\n' "$kernel" > /etc/default/grub.d/90-personabot-graphics.cfg
+update-grub
 
 mkdir -p /home/waiter/.mozilla/firefox/waiter /home/waiter/.icewm /home/waiter/evidence
 cat > /home/waiter/.mozilla/firefox/profiles.ini <<'EOF'
@@ -84,7 +99,7 @@ RestartSec=5
 StandardOutput=journal+console
 StandardError=journal+console
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target
 EOF
 systemctl daemon-reload
 systemctl enable personabot-desktop.service

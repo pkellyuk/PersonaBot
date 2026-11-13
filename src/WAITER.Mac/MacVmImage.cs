@@ -65,20 +65,25 @@ public static class MacVmImage
                 File.Move(variables + ".partial", variables);
             }
             var seed = Path.Combine(Settings.VmDirectory, "seed.iso");
-            if (!File.Exists(seed))
+            var config = BuildCloudConfig();
+            var revision = ConfigRevision(config);
+            var revisionFile = Path.Combine(Settings.VmDirectory, "seed.revision");
+            if (!File.Exists(seed) || !File.Exists(revisionFile) || (await File.ReadAllTextAsync(revisionFile, token)).Trim() != revision)
             {
                 status("Preparing first-boot desktop installation…");
                 var folder = Path.Combine(Settings.VmDirectory, "seed");
                 Directory.CreateDirectory(folder);
-                await File.WriteAllTextAsync(Path.Combine(folder, "meta-data"), "instance-id: personabot-mac-v1\nlocal-hostname: personabot\n", token);
-                await File.WriteAllTextAsync(Path.Combine(folder, "user-data"), BuildCloudConfig(), token);
+                await File.WriteAllTextAsync(Path.Combine(folder, "meta-data"), "instance-id: personabot-mac-" + revision + "\nlocal-hostname: personabot\n", token);
+                await File.WriteAllTextAsync(Path.Combine(folder, "user-data"), config, token);
                 var pending = Path.Combine(Settings.VmDirectory, "seed-pending.iso");
                 if (File.Exists(pending))
                 {
                     File.Delete(pending);
                 }
                 await MacProcess.RunAsync("/usr/bin/hdiutil", ["makehybrid", "-iso", "-joliet", "-default-volume-name", "cidata", "-o", pending, folder], token);
-                File.Move(pending, seed);
+                File.Move(pending, seed, true);
+                await File.WriteAllTextAsync(revisionFile + ".tmp", revision + "\n", token);
+                File.Move(revisionFile + ".tmp", revisionFile, true);
             }
             status("Debian disk ready. First boot installs Firefox and may restart once…");
             MacLog.Write("MacVmImage.PrepareAsync exit");
@@ -87,6 +92,13 @@ public static class MacVmImage
         {
             PrepareGate.Release();
         }
+    }
+
+    public static string ConfigRevision(string config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        MacLog.Write("MacVmImage.ConfigRevision enter/exit");
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config))).ToLowerInvariant();
     }
 
     public static string FirmwareDirectory(string qemuPath)
@@ -147,7 +159,6 @@ public static class MacVmImage
             disable_root: true
             package_update: true
             packages:
-              - linux-image-arm64
               - xserver-xorg
               - xinit
               - x11-xserver-utils
@@ -158,6 +169,7 @@ public static class MacVmImage
               - tesseract-ocr
               - tesseract-ocr-eng
               - fonts-dejavu-core
+              - fontconfig
               - ca-certificates
               - curl
             write_files:
@@ -171,7 +183,7 @@ public static class MacVmImage
               mode: reboot
               delay: now
               timeout: 120
-              condition: true
+              condition: test -f /opt/waiter/provisioned
             """.Replace("ENCODED_SCRIPT", encoded, StringComparison.Ordinal) + "\n";
         MacLog.Write("MacVmImage.BuildCloudConfig exit");
         return result;

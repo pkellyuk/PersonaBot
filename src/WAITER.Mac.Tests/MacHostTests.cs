@@ -38,14 +38,29 @@ public sealed class MacHostTests
         var config = MacVmImage.BuildCloudConfig();
         Assert.StartsWith("#cloud-config", config);
         Assert.Contains("lock_passwd: true", config);
-        Assert.Contains("linux-image-arm64", config);
+        Assert.Contains("- fontconfig", config);
+        Assert.DoesNotContain("- linux-image-arm64", config);
         var encoded = config.Split("content: ")[1].Split('\n')[0].Trim();
         var script = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
         Assert.Contains("--autologin root", script);
         Assert.Contains("WAITER_BOOT_READY", script);
         Assert.Contains("-nolisten tcp", script);
+        Assert.Contains("apt-get install -y --no-install-recommends linux-image-arm64", script);
+        Assert.Contains("GRUB_TOP_LEVEL", script);
+        Assert.DoesNotContain("WantedBy=multi-user.target", script);
+        Assert.Contains("WantedBy=graphical.target", script);
+        Assert.Contains("WAITER_PROVISION_FAILED", script);
         Assert.DoesNotContain("MOZ_DISABLE", script);
         Assert.DoesNotContain("security.sandbox.content.level", script);
+    }
+
+    [Fact]
+    public void ProvisioningRevisionIsStableAndChangesWithScript()
+    {
+        var config = MacVmImage.BuildCloudConfig();
+        Assert.Equal(MacVmImage.ConfigRevision(config), MacVmImage.ConfigRevision(config));
+        Assert.NotEqual(MacVmImage.ConfigRevision(config), MacVmImage.ConfigRevision(config + "\n# migration"));
+        Assert.Matches("\\A[a-f0-9]{64}\\z", MacVmImage.ConfigRevision(config));
     }
 
     [Fact]

@@ -60,7 +60,14 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
+# Finder/iCloud can attach metadata that codesign rejects. Keep quarantine, provenance
+# and signing attributes; remove only these two non-security metadata attributes.
+/usr/bin/xattr -dr com.apple.FinderInfo "$app" 2>/dev/null || true
+/usr/bin/xattr -dr com.apple.ResourceFork "$app" 2>/dev/null || true
 /usr/bin/codesign --force --deep --sign - "$app"
+# A file provider can reattach Finder metadata while the bundle is being signed.
+/usr/bin/xattr -dr com.apple.FinderInfo "$app" 2>/dev/null || true
+/usr/bin/xattr -dr com.apple.ResourceFork "$app" 2>/dev/null || true
 /usr/bin/codesign --verify --deep --strict "$app"
 "$app/Contents/MacOS/PersonaBot" --diagnose
 echo "APP_BUILD_PASS: $app"

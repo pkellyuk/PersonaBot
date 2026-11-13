@@ -36,8 +36,10 @@ public sealed partial class PersonaBotView
         var wasFrozen = _frozen;
         var state = new SessionState
         {
-            // A runtime without RAM checkpoints (Android's proot) saves the chat only; the desktop restarts.
-            SnapshotTag = _vm.SupportsCheckpoints ? "waiter-" + Guid.NewGuid().ToString("N") : null, CpuCount = _vm.CpuCount, MemoryMb = _vm.MemoryMb,
+            // Closing saves the chat and shuts the Linux desktop down, like closing any VM; the next start
+            // boots it fresh. RAM snapshots (slow: the whole memory image) are taken on request instead,
+            // from the snapshot manager.
+            SnapshotTag = null, CpuCount = _vm.CpuCount, MemoryMb = _vm.MemoryMb,
             Draft = _prompt.Text ?? "", Attachment = _attachment,
             FrozenFrame = wasFrozen ? _screen.ExportAnnotatedPng() : null,
             Interrupted = _run != null, AiPaused = _pauseReady || _pausePending, Transcript = _entries.ToList()
@@ -56,7 +58,7 @@ public sealed partial class PersonaBotView
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
             if (state.SnapshotTag == null)
             {
-                SetStatus("Saving the chat…");
+                SetStatus("Saving the chat and shutting down the Linux desktop…");
                 SessionStore.Save(state);
             }
             else
@@ -69,7 +71,9 @@ public sealed partial class PersonaBotView
             }
             var previous = _savedSession?.SnapshotTag;
             _savedSession = state;
-            if (previous != null && previous != state.SnapshotTag)
+            // Only a newer checkpoint replaces an older one. Closing without a checkpoint (the normal
+            // case, PERSONAS.md §1) must not delete one the operator kept in the snapshot manager.
+            if (previous != null && state.SnapshotTag != null && previous != state.SnapshotTag)
             {
                 try { await _vm.DeleteCheckpointAsync(previous); } catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex); }
             }

@@ -77,6 +77,7 @@ public sealed partial class PersonaBotView : UserControl
         _send.Click += async (_, _) => await SendAsync();
         _stop.Click += (_, _) => { _run?.Cancel(); };
         InitializeQueue();
+        InitializeAttachments();
         AttachedToVisualTree += async (_, _) =>
         {
             if (_started)

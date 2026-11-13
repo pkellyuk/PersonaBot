@@ -90,7 +90,7 @@ public sealed class QemuRuntime : IGuestRuntime
         await Qmp.ExecuteAsync("stop", token: token);
         try
         {
-            var result = await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "savevm " + tag }, token, TimeSpan.FromMinutes(3));
+            var result = await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "savevm " + tag }, token, TimeSpan.FromMinutes(10));
             if (!string.IsNullOrWhiteSpace(result.GetString())) throw new IOException("QEMU checkpoint: " + result.GetString());
             var snapshots = await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "info snapshots" }, token);
             if (!(snapshots.GetString() ?? "").Contains(tag, StringComparison.Ordinal)) throw new IOException("QEMU did not confirm the saved checkpoint.");
@@ -104,7 +104,33 @@ public sealed class QemuRuntime : IGuestRuntime
     }
     public async Task DeleteCheckpointAsync(string tag)
     {
-        if (IsCheckpointTag(tag)) await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "delvm " + tag });
+        if (IsCheckpointTag(tag)) await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "delvm " + tag }, timeoutDuration: TimeSpan.FromMinutes(2));
+    }
+    public async Task<IReadOnlyList<GuestCheckpoint>> ListCheckpointsAsync(CancellationToken token)
+    {
+        var output = await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "info snapshots" }, token);
+        var checkpoints = GuestCheckpoints.ParseQemuInfoSnapshots(output.GetString() ?? "");
+        System.Diagnostics.Trace.WriteLine($"QemuRuntime.ListCheckpointsAsync: {checkpoints.Count} checkpoint(s)");
+        return checkpoints;
+    }
+    /// <summary>
+    /// Loads a checkpoint into the running VM. QEMU stops the guest, replaces its RAM and devices and
+    /// carries on; the serial shell is resynchronised afterwards because its stream jumps to the
+    /// checkpoint's moment.
+    /// </summary>
+    public async Task RestoreCheckpointAsync(string tag, CancellationToken token)
+    {
+        if (!IsCheckpointTag(tag)) throw new ArgumentException("Invalid checkpoint tag.");
+        System.Diagnostics.Trace.WriteLine($"QemuRuntime.RestoreCheckpointAsync enter: {tag}");
+        var result = await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "loadvm " + tag }, token, TimeSpan.FromMinutes(10));
+        if (!string.IsNullOrWhiteSpace(result.GetString())) throw new IOException("QEMU restore: " + result.GetString());
+        var status = await Qmp.ExecuteAsync("query-status", token: token);
+        if (!status.GetProperty("running").GetBoolean()) await Qmp.ExecuteAsync("cont", token: token);
+        _suspended = false;
+        using var sync = CancellationTokenSource.CreateLinkedTokenSource(token);
+        sync.CancelAfter(TimeSpan.FromSeconds(30));
+        await Shell.SynchronizeAsync(sync.Token);
+        System.Diagnostics.Trace.WriteLine("QemuRuntime.RestoreCheckpointAsync exit");
     }
     private static string ReadShared(string path)
     {
@@ -127,10 +153,28 @@ public sealed class QemuRuntime : IGuestRuntime
     {
         if (_process is { HasExited: false })
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            if (_suspended) { try { await Qmp.ExecuteAsync("quit", token: timeout.Token); } catch { } }
-            else { try { await Shell.ExecuteAsync("sync; poweroff", timeout.Token); } catch { } }
-            try { await _process.WaitForExitAsync(timeout.Token); } catch { if (!_process.HasExited) _process.Kill(true); }
+            System.Diagnostics.Trace.WriteLine($"QemuRuntime.DisposeAsync: stopping QEMU, suspended={_suspended}");
+            if (_suspended)
+            {
+                // Its RAM is already saved in a checkpoint: nothing in the guest needs to finish.
+                using var quit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try { await Qmp.ExecuteAsync("quit", token: quit.Token); } catch (Exception ex) { System.Diagnostics.Trace.WriteLine("QemuRuntime.DisposeAsync: quit: " + ex.Message); }
+            }
+            else
+            {
+                // A clean guest shutdown, so its persistent disk is never cut off mid-write. poweroff never
+                // answers (the shell goes away with the guest), so the command times out and QEMU exits
+                // when the guest powers off.
+                using var command = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                try { await Shell.ExecuteAsync("sync; poweroff", command.Token); } catch (Exception ex) { System.Diagnostics.Trace.WriteLine("QemuRuntime.DisposeAsync: poweroff: " + ex.Message); }
+            }
+            using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            try { await _process.WaitForExitAsync(exit.Token); }
+            catch (OperationCanceledException)
+            {
+                System.Diagnostics.Trace.WriteLine("QemuRuntime.DisposeAsync: the guest did not power off within 60 s; stopping QEMU");
+                if (!_process.HasExited) _process.Kill(true);
+            }
         }
         await Shell.DisposeAsync();
         await Qmp.DisposeAsync();

@@ -1,0 +1,235 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+
+namespace PersonaBot;
+
+/// <summary>
+/// The snapshot manager (PERSONAS.md §2): the Snapshots button beside Settings lists the desktop's saved
+/// RAM checkpoints and lets the operator take, restore, rename and delete them. Closing the app no longer
+/// takes one (it shuts the VM down), so this is where snapshots come from now.
+/// </summary>
+public sealed partial class PersonaBotView
+{
+    private bool _snapshotBusy;
+    private StackPanel? _snapshotList;
+    private TextBlock? _snapshotMessage;
+
+    private void ShowSnapshotPanel()
+    {
+        Trace.WriteLine("PersonaBotView.ShowSnapshotPanel enter");
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(new TextBlock
+        {
+            Text = "A snapshot saves the whole Linux desktop, including open windows and memory, so you can come back to exactly that moment. "
+                 + "Taking or restoring one pauses the desktop while its memory is written or read (a few minutes).",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC")
+        });
+        if (_vm == null || !_vm.SupportsCheckpoints)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = _vm == null ? "The testing computer isn't running yet." : $"Snapshots aren't available on this testing computer ({_vm.Description}).",
+                TextWrapping = TextWrapping.Wrap
+            });
+            ShowModal("Snapshots", content);
+            return;
+        }
+        var name = new TextBox { PlaceholderText = "Name, e.g. Logged in with a full basket", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var take = Button("Take snapshot", async () => await TakeSnapshotAsync(name));
+        var takeRow = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(take, Dock.Right); take.Margin = new Thickness(8, 0, 0, 0);
+        takeRow.Children.Add(take); takeRow.Children.Add(name);
+        content.Children.Add(takeRow);
+        _snapshotMessage = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brush("#FBBF24") };
+        content.Children.Add(_snapshotMessage);
+        _snapshotList = new StackPanel { Spacing = 8 };
+        content.Children.Add(_snapshotList);
+        ShowModal("Snapshots", content);
+        _ = RefreshSnapshotListAsync();
+        Trace.WriteLine("PersonaBotView.ShowSnapshotPanel exit");
+    }
+
+    /// <summary>Taking or restoring a snapshot changes the desktop under the AI, so the AI must be stopped first.</summary>
+    private bool SnapshotAllowed()
+    {
+        if (_snapshotBusy) { SnapshotMessage("Another snapshot action is still running."); return false; }
+        if (_run != null) { SnapshotMessage("Stop the AI first: a snapshot changes the desktop it is working on."); return false; }
+        if (_vm == null) { SnapshotMessage("The testing computer isn't running."); return false; }
+        return true;
+    }
+
+    private void SnapshotMessage(string text) => Dispatcher.UIThread.Post(() => { if (_snapshotMessage != null) _snapshotMessage.Text = text; });
+
+    private async Task RefreshSnapshotListAsync()
+    {
+        if (_snapshotList == null || _vm == null) return;
+        Trace.WriteLine("PersonaBotView.RefreshSnapshotListAsync enter");
+        _snapshotList.Children.Clear();
+        _snapshotList.Children.Add(new TextBlock { Text = "Loading…", Foreground = Brush("#A9B5CC") });
+        try
+        {
+            var snapshots = SnapshotStore.Describe(await _vm.ListCheckpointsAsync(_lifetime.Token));
+            _snapshotList.Children.Clear();
+            if (snapshots.Count == 0)
+            {
+                _snapshotList.Children.Add(new TextBlock { Text = "No snapshots yet.", Foreground = Brush("#A9B5CC") });
+            }
+            foreach (var snapshot in snapshots)
+            {
+                _snapshotList.Children.Add(SnapshotRow(snapshot));
+            }
+            Trace.WriteLine($"PersonaBotView.RefreshSnapshotListAsync exit: {snapshots.Count}");
+        }
+        catch (Exception ex)
+        {
+            _snapshotList.Children.Clear();
+            SnapshotMessage("Snapshots could not be listed: " + ex.Message);
+        }
+    }
+
+    private Control SnapshotRow(DesktopSnapshot snapshot)
+    {
+        var details = new StackPanel { Spacing = 2 };
+        details.Children.Add(new TextBlock { Text = snapshot.Name, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+        details.Children.Add(new TextBlock
+        {
+            Text = $"{snapshot.Saved?.ToLocalTime().ToString("d MMM yyyy, HH:mm") ?? "date unknown"} · {snapshot.Size}" + (snapshot.Note.Length > 0 ? " · " + snapshot.Note : ""),
+            FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap
+        });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
+        var restore = ConfirmingButton("Restore", "Click again to restore", async () => await RestoreSnapshotAsync(snapshot));
+        var rename = Button("Rename", () => ShowRename(snapshot, details));
+        var delete = ConfirmingButton("Delete", "Click again to delete", async () => await DeleteSnapshotAsync(snapshot));
+        actions.Children.Add(restore); actions.Children.Add(rename); actions.Children.Add(delete);
+        details.Children.Add(actions);
+        return new Border { Background = Brush("#1B263B"), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10), Child = details };
+    }
+
+    /// <summary>A button that needs a second click within 5 seconds, for actions that can't be undone.</summary>
+    private Button ConfirmingButton(string label, string confirmLabel, Func<Task> action)
+    {
+        var button = new Button { Content = label, Padding = new Thickness(14, 6) };
+        var armed = false;
+        button.Click += async (_, _) =>
+        {
+            if (!armed)
+            {
+                armed = true; button.Content = confirmLabel; button.Background = Brush("#7F1D1D");
+                await Task.Delay(5000);
+                armed = false; button.Content = label; button.ClearValue(BackgroundProperty);
+                return;
+            }
+            armed = false; button.Content = label; button.ClearValue(BackgroundProperty);
+            await action();
+        };
+        return button;
+    }
+
+    private void ShowRename(DesktopSnapshot snapshot, StackPanel details)
+    {
+        var box = new TextBox { Text = snapshot.Name };
+        var note = new TextBox { Text = snapshot.Note, PlaceholderText = "Note (optional)" };
+        var save = Button("Save", async () =>
+        {
+            try { SnapshotStore.Name(snapshot.Tag, box.Text ?? "", note.Text ?? ""); await RefreshSnapshotListAsync(); }
+            catch (ArgumentException ex) { SnapshotMessage(ex.Message); }
+        });
+        details.Children.Add(box); details.Children.Add(note); details.Children.Add(save);
+        box.Focus();
+    }
+
+    private async Task TakeSnapshotAsync(TextBox nameBox)
+    {
+        ArgumentNullException.ThrowIfNull(nameBox);
+        if (!SnapshotAllowed()) return;
+        var name = string.IsNullOrWhiteSpace(nameBox.Text) ? $"Snapshot {DateTime.Now:d MMM, HH:mm}" : nameBox.Text.Trim();
+        var tag = SnapshotStore.NewTag();
+        Trace.WriteLine($"PersonaBotView.TakeSnapshotAsync enter: '{name}' {tag}");
+        _snapshotBusy = true; _send.IsEnabled = false;
+        SnapshotMessage("Taking the snapshot… the desktop is paused while its memory is saved. This can take a few minutes.");
+        SetStatus("Taking a desktop snapshot…");
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            using var sync = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            sync.CancelAfter(TimeSpan.FromSeconds(30));
+            await _vm!.Shell.SynchronizeAsync(sync.Token);
+            await _vm.SuspendAsync(tag, _lifetime.Token);
+            await _vm.ResumeAsync();
+            SnapshotStore.Name(tag, name);
+            nameBox.Text = "";
+            SnapshotMessage($"Saved '{name}' in {watch.Elapsed.TotalSeconds:F0} s.");
+            SetStatus("Snapshot saved · " + _platform.MachineSummary(_vm));
+            Trace.WriteLine($"PersonaBotView.TakeSnapshotAsync exit: {watch.Elapsed.TotalSeconds:F0}s");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
+        {
+            SnapshotMessage("The snapshot could not be taken: " + ex.Message);
+            SetStatus("Snapshot failed: " + ex.Message);
+        }
+        finally
+        {
+            _snapshotBusy = false; UpdateSendEnabled();
+            await RefreshSnapshotListAsync();
+        }
+    }
+
+    private async Task RestoreSnapshotAsync(DesktopSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (!SnapshotAllowed()) return;
+        Trace.WriteLine($"PersonaBotView.RestoreSnapshotAsync enter: '{snapshot.Name}' {snapshot.Tag}");
+        _snapshotBusy = true; _send.IsEnabled = false;
+        SnapshotMessage($"Restoring '{snapshot.Name}'… the desktop is paused while its memory is loaded.");
+        SetStatus("Restoring a desktop snapshot…");
+        try
+        {
+            await _vm!.RestoreCheckpointAsync(snapshot.Tag, _lifetime.Token);
+            var when = snapshot.Saved?.ToLocalTime().ToString("d MMM yyyy, HH:mm") ?? "an earlier time";
+            _chat?.QueueInstruction($"The operator restored the desktop snapshot '{snapshot.Name}' from {when}. Open windows, pages and files may differ from what you last saw. Call cu_begin and inspect a fresh cu_grid before acting.");
+            AddMessage("PersonaBot", $"Desktop restored to the snapshot '{snapshot.Name}' ({when}).");
+            SnapshotMessage($"Restored '{snapshot.Name}'.");
+            SetStatus("Snapshot restored · " + _platform.MachineSummary(_vm));
+            _ = RefreshScreenAsync();
+            Trace.WriteLine("PersonaBotView.RestoreSnapshotAsync exit");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
+        {
+            SnapshotMessage("The snapshot could not be restored: " + ex.Message);
+            SetStatus("Restore failed: " + ex.Message);
+        }
+        finally
+        {
+            _snapshotBusy = false; UpdateSendEnabled();
+        }
+    }
+
+    private async Task DeleteSnapshotAsync(DesktopSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (_snapshotBusy || _vm == null) return;
+        Trace.WriteLine($"PersonaBotView.DeleteSnapshotAsync enter: {snapshot.Tag}");
+        _snapshotBusy = true;
+        SnapshotMessage($"Deleting '{snapshot.Name}'…");
+        try
+        {
+            await _vm.DeleteCheckpointAsync(snapshot.Tag);
+            SnapshotStore.Forget(snapshot.Tag);
+            if (_savedSession?.SnapshotTag == snapshot.Tag) _savedSession.SnapshotTag = null;
+            SnapshotMessage($"Deleted '{snapshot.Name}'.");
+        }
+        catch (Exception ex)
+        {
+            SnapshotMessage("The snapshot could not be deleted: " + ex.Message);
+        }
+        finally
+        {
+            _snapshotBusy = false;
+            await RefreshSnapshotListAsync();
+        }
+    }
+}

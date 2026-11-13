@@ -58,6 +58,8 @@ public sealed class PointerGestureTests
         public Task SuspendAsync(string tag, CancellationToken token) => Task.CompletedTask;
         public Task ResumeAsync() => Task.CompletedTask;
         public Task DeleteCheckpointAsync(string tag) => Task.CompletedTask;
+        public Task<IReadOnlyList<GuestCheckpoint>> ListCheckpointsAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<GuestCheckpoint>>([]);
+        public Task RestoreCheckpointAsync(string tag, CancellationToken token) => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

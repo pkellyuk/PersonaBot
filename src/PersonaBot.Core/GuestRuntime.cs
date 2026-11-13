@@ -47,6 +47,37 @@ public interface IGuestRuntime : IAsyncDisposable
     Task ResumeAsync();
 
     Task DeleteCheckpointAsync(string tag);
+
+    /// <summary>The RAM checkpoints saved in the guest's disk (empty where <see cref="SupportsCheckpoints"/> is false).</summary>
+    Task<IReadOnlyList<GuestCheckpoint>> ListCheckpointsAsync(CancellationToken token);
+
+    /// <summary>Replaces the running guest's state with a saved checkpoint (the snapshot manager's Restore).</summary>
+    Task RestoreCheckpointAsync(string tag, CancellationToken token);
+}
+
+/// <summary>A saved RAM checkpoint: its internal tag, size as QEMU reports it (e.g. "1.6 GiB") and when it was taken.</summary>
+public sealed record GuestCheckpoint(string Tag, string Size, DateTimeOffset? Saved);
+
+public static class GuestCheckpoints
+{
+    // ID  TAG  VM SIZE  DATE  VM CLOCK [ICOUNT]; the size is a number and a unit ("1.68 GiB", "0 B").
+    private static readonly System.Text.RegularExpressions.Regex Row = new(
+        @"^\s*(?<id>\S+)\s+(?<tag>waiter-[a-f0-9]{32})\s+(?<size>[\d.]+\s*[KMGT]?i?B)\s+(?<date>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})",
+        System.Text.RegularExpressions.RegexOptions.Multiline);
+
+    /// <summary>
+    /// Reads QEMU's "info snapshots" table. Only PersonaBot's own tags (waiter-…) are listed; QEMU prints
+    /// the date in the host's local time.
+    /// </summary>
+    public static IReadOnlyList<GuestCheckpoint> ParseQemuInfoSnapshots(string output)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        return Row.Matches(output)
+            .Select(m => new GuestCheckpoint(m.Groups["tag"].Value, m.Groups["size"].Value.Trim(),
+                DateTime.TryParse(m.Groups["date"].Value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var saved)
+                    ? new DateTimeOffset(saved) : null))
+            .ToList();
+    }
 }
 
 /// <summary>A root shell inside the guest. Never a host shell.</summary>

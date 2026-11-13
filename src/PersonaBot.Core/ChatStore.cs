@@ -104,8 +104,9 @@ public sealed class ChatStore
         state.Transcript = _db.Query("SELECT Role, Text, Image, Time FROM PersonaBotTranscript WHERE ThreadId = @Id ORDER BY Position", P("@Id", id))
             .Select(row => new TranscriptEntry((string)row["Role"]!, (string)row["Text"]!, row["Image"] as byte[], DateTimeOffset.Parse((string)row["Time"]!)))
             .ToList();
-        state.Queue = _db.Query("SELECT Id, Text, Image, Time FROM PersonaBotQueue WHERE ThreadId = @Id ORDER BY Position", P("@Id", id))
-            .Select(row => new QueuedMessage((string)row["Id"]!, (string)row["Text"]!, row["Image"] as byte[], DateTimeOffset.Parse((string)row["Time"]!)))
+        state.Queue = _db.Query("SELECT Id, Text, Image, Time, Files FROM PersonaBotQueue WHERE ThreadId = @Id ORDER BY Position", P("@Id", id))
+            .Select(row => new QueuedMessage((string)row["Id"]!, (string)row["Text"]!, row["Image"] as byte[], DateTimeOffset.Parse((string)row["Time"]!),
+                row["Files"] is string files && files.Length > 0 ? JsonSerializer.Deserialize<List<ChatAttachment>>(files, Json) : null))
             .ToList();
         Trace.WriteLine($"ChatStore.Load exit: {state.History.Count} AI messages, {state.Transcript.Count} transcript entries, {state.Queue.Count} queued");
         return state;
@@ -176,8 +177,9 @@ public sealed class ChatStore
         var position = 0;
         foreach (var item in state.Queue)
         {
-            _db.Execute("INSERT INTO PersonaBotQueue (ThreadId, Position, Id, Text, Image, Time) VALUES (@Thread, @Position, @Id, @Text, @Image, @Time)",
-                P("@Thread", chat.Id), P("@Position", position++), P("@Id", item.Id), P("@Text", item.Text), P("@Image", item.Image), P("@Time", item.Time.ToString("O")));
+            _db.Execute("INSERT INTO PersonaBotQueue (ThreadId, Position, Id, Text, Image, Time, Files) VALUES (@Thread, @Position, @Id, @Text, @Image, @Time, @Files)",
+                P("@Thread", chat.Id), P("@Position", position++), P("@Id", item.Id), P("@Text", item.Text), P("@Image", item.Image), P("@Time", item.Time.ToString("O")),
+                P("@Files", item.Files is { Count: > 0 } ? JsonSerializer.Serialize(item.Files, Json) : null));
         }
         chat.Updated = now;
         Trace.WriteLine("ChatStore.SaveContent exit");

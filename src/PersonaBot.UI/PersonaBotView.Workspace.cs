@@ -49,6 +49,10 @@ public sealed partial class PersonaBotView
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
         var setup = Button("Settings", ShowSettingsPanel);
         DockPanel.SetDock(setup, Dock.Right); header.Children.Add(setup);
+        // Snapshots sit beside Settings (PERSONAS.md §2); the calendar joins them in a later phase.
+        var snapshots = Button("Snapshots", ShowSnapshotPanel);
+        snapshots.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(snapshots, Dock.Right); header.Children.Add(snapshots);
         var compact = _platform.PreferCompactLayout;
         var brand = new StackPanel { Spacing = 4 };
         brand.Children.Add(BrandMarks.HeaderMark(compact));
@@ -159,12 +163,13 @@ public sealed partial class PersonaBotView
         var progress = new ProgressBar { IsIndeterminate = true, Height = 8, MinWidth = 20, MaxWidth = 90, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(progress, 1); _busy.Children.Add(progress); Grid.SetColumn(_busy, 1); preferenceRow.Children.Add(_busy); composer.Children.Add(preferenceRow);
         composer.Children.Add(_attachmentPreview);
+        composer.Children.Add(_fileChips);
         composer.Children.Add(_queueStrip);
         foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) _prompt.Resources[key] = Brush("#182235");
         composer.Children.Add(new Border { Background = Brush("#182235"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 0), Child = _prompt });
         var actions = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
         var sendActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        sendActions.Children.Add(_stop); sendActions.Children.Add(_send); DockPanel.SetDock(sendActions, Dock.Right); actions.Children.Add(sendActions);
+        sendActions.Children.Add(_attachFiles); sendActions.Children.Add(_stop); sendActions.Children.Add(_send); DockPanel.SetDock(sendActions, Dock.Right); actions.Children.Add(sendActions);
         var inputOptions = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
         _multiline.IsChecked = _settings.MultilineInput; ApplyMultilineMode();
         ToolTip.SetTip(_multiline, "Multiline: Enter starts a new line; Send, Ctrl+Enter or Ctrl+S sends.");
@@ -177,6 +182,7 @@ public sealed partial class PersonaBotView
         resizeChat.Template = new FuncControlTemplate<Thumb>((_, _) => new Border { Background = Brushes.Transparent, Child = new TextBlock { Text = "◢", Foreground = Brush("#A9B5CC"), FontSize = 16, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom } });
         ToolTip.SetTip(resizeChat, "Resize floating chat"); chatLayer.Children.Add(resizeChat);
         var chatCard = Card(chatLayer);
+        EnableAttachmentDrop(chatCard);
         if (_platform.PreferCompactLayout)
         {
             // A phone shows one pane at a time: the desktop or the chat, a tab apart.
@@ -414,34 +420,42 @@ public sealed partial class PersonaBotView
     private async Task SendAsync()
     {
         if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0) return;
-        if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && !(_pauseReady && _screen.HasAnnotations)) return;
+        if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && _files.Count == 0 && !(_pauseReady && _screen.HasAnnotations)) return;
         if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
         var image = _attachment;
-        var text = string.IsNullOrWhiteSpace(_prompt.Text) ? "Please review the marked area in this screenshot." : _prompt.Text!;
+        var files = TakeFiles();
+        var text = !string.IsNullOrWhiteSpace(_prompt.Text) ? _prompt.Text!
+            : image != null ? "Please review the marked area in this screenshot." : "Please look at the attached file(s).";
         _prompt.Text = ""; ClearAttachment();
         _screen.ClearAnnotations();
         if (_run != null && _pauseReady)
         {
-            System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync: AI paused, message passed to the running instruction");
-            AppendMessage("You", text, image);
-            _chat.QueueInstruction(text, image); ResumeDesktop(); return;
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync: AI paused, message and {files.Count} file(s) passed to the running instruction");
+            AppendMessage("You", WithFileNames(text, files), image ?? FirstImage(files));
+            try
+            {
+                var (aiText, images) = files.Count == 0 || _vm == null ? (text, []) : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _lifetime.Token);
+                _chat.QueueInstruction(aiText, image, images);
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException) { AddMessage("Error", ex.Message); }
+            ResumeDesktop(); return;
         }
         if (_run != null)
         {
-            System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync: AI busy, message queued");
-            _queue.Enqueue(text, image);
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync: AI busy, message queued with {files.Count} file(s)");
+            _queue.Enqueue(text, image, files);
             return;
         }
-        await StartRunAsync(text, image);
+        await StartRunAsync(text, image, files);
     }
 
     /// <summary>Runs one instruction (typed or from the queue), then lets the queue continue.</summary>
-    private async Task StartRunAsync(string text, byte[]? image)
+    private async Task StartRunAsync(string text, byte[]? image, IReadOnlyList<Automaton.Core.Models.ChatAttachment>? files = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (_chat == null) return;
-        System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync enter: {text.Length} chars, image={image != null}, queued={_queue.Count}");
-        AppendMessage("You", text, image);
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync enter: {text.Length} chars, image={image != null}, files={files?.Count ?? 0}, queued={_queue.Count}");
+        AppendMessage("You", WithFileNames(text, files), image ?? FirstImage(files));
         ResumeDesktop();
         _queueHeld = false;
         _run = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -449,7 +463,13 @@ public sealed partial class PersonaBotView
         _pendingHover = null;
         UpdateBusyIndicator();
         _stop.IsEnabled = true; UpdateSendEnabled();
-        try { await Task.Run(() => _chat.RunAsync(text, AddMessage, _run.Token, image)); }
+        try
+        {
+            // Attached files land on the testing computer before the AI sees the message (GuestAttachments).
+            var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
+                : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _run.Token);
+            await Task.Run(() => _chat.RunAsync(aiText, AddMessage, _run.Token, image, images));
+        }
         catch (OperationCanceledException)
         {
             if (!_immediatePending) AddMessage("PersonaBot", "Stopped. Inspect the desktop or send another instruction when ready.");

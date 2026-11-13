@@ -120,6 +120,11 @@ public sealed class ProotRuntime : IGuestRuntime
 
     public Task DeleteCheckpointAsync(string tag) => Task.CompletedTask;
 
+    public Task<IReadOnlyList<GuestCheckpoint>> ListCheckpointsAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<GuestCheckpoint>>([]);
+
+    public Task RestoreCheckpointAsync(string tag, CancellationToken token) =>
+        throw new NotSupportedException("proot has no RAM checkpoint; there are no desktop snapshots on Android.");
+
     public ValueTask DisposeAsync()
     {
         PersonaBotLog.Info("ProotRuntime.DisposeAsync enter");

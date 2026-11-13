@@ -41,7 +41,7 @@ public sealed partial class PersonaBotView
     }
 
     /// <summary>Whether the composer can take a message now (to send, queue or pass as guidance).</summary>
-    private bool ComposerReady => !_preview && !_closing && !_switchingChat && _chat != null;
+    private bool ComposerReady => !_preview && !_closing && !_switchingChat && !_snapshotBusy && _chat != null;
 
     /// <summary>Send is "Queue" while the AI is busy and not paused; the hint says what Enter will do.</summary>
     private void UpdateSendEnabled()
@@ -98,7 +98,7 @@ public sealed partial class PersonaBotView
         row.Children.Add(new TextBlock { Text = number + ".", FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center });
         var preview = new TextBlock
         {
-            Text = (item.Image != null ? "🖼 " : "") + ChatQueue.Preview(item.Text),
+            Text = (item.Image != null ? "🖼 " : "") + (item.Files is { Count: > 0 } ? $"📎{item.Files.Count} " : "") + ChatQueue.Preview(item.Text),
             FontSize = 12, Foreground = Brush("#D7E0F0"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
         };
         ToolTip.SetTip(preview, item.Text);
@@ -170,7 +170,7 @@ public sealed partial class PersonaBotView
             Trace.WriteLine("PersonaBotView.RunNextQueuedAsync exit: nothing started");
             return;
         }
-        await StartRunAsync(item.Text, item.Image);
+        await StartRunAsync(item.Text, item.Image, item.Files);
         Trace.WriteLine("PersonaBotView.RunNextQueuedAsync exit");
     }
 

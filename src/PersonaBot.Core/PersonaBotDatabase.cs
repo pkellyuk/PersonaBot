@@ -103,7 +103,20 @@ public static class PersonaBotDatabase
                     Text TEXT NOT NULL,
                     Image BLOB,
                     Time TEXT NOT NULL,
+                    Files TEXT,
                     PRIMARY KEY (ThreadId, Position)
+                )");
+            // Databases created before queued messages could carry files.
+            if (!db.Query("PRAGMA table_info(PersonaBotQueue)").Any(column => (string?)column["name"] == "Files"))
+            {
+                db.Execute("ALTER TABLE PersonaBotQueue ADD COLUMN Files TEXT");
+            }
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotSnapshots (
+                    Tag TEXT PRIMARY KEY,
+                    Name TEXT NOT NULL,
+                    Note TEXT NOT NULL DEFAULT '',
+                    CreatedAt TEXT NOT NULL
                 )");
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotSession (

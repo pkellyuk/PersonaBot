@@ -209,6 +209,8 @@ public sealed class MacQemuRuntime : IGuestRuntime
     public Task SuspendAsync(string tag, CancellationToken token) => throw new NotSupportedException("HVF RAM checkpoints have not been verified.");
     public Task ResumeAsync() => throw new NotSupportedException("HVF RAM checkpoints have not been verified.");
     public Task DeleteCheckpointAsync(string tag) => throw new NotSupportedException("HVF RAM checkpoints have not been verified.");
+    public Task<IReadOnlyList<GuestCheckpoint>> ListCheckpointsAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<GuestCheckpoint>>([]);
+    public Task RestoreCheckpointAsync(string tag, CancellationToken token) => throw new NotSupportedException("HVF RAM checkpoints have not been verified.");
 
     public async ValueTask DisposeAsync()
     {

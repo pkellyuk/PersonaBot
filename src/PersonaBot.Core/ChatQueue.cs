@@ -1,9 +1,10 @@
 using System.Diagnostics;
+using Automaton.Core.Models;
 
 namespace PersonaBot;
 
-/// <summary>A message the operator sent while PersonaBot was busy, waiting its turn.</summary>
-public sealed record QueuedMessage(string Id, string Text, byte[]? Image, DateTimeOffset Time);
+/// <summary>A message the operator sent while PersonaBot was busy, waiting its turn, with any files attached to it.</summary>
+public sealed record QueuedMessage(string Id, string Text, byte[]? Image, DateTimeOffset Time, List<ChatAttachment>? Files = null);
 
 /// <summary>
 /// The chat's message queue, after Automaton's: messages sent while the AI is running wait here in
@@ -39,17 +40,17 @@ public sealed class ChatQueue
     }
 
     /// <summary>Adds a message at the back. Text must not be empty.</summary>
-    public QueuedMessage Enqueue(string text, byte[]? image = null)
+    public QueuedMessage Enqueue(string text, byte[]? image = null, IReadOnlyList<ChatAttachment>? files = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        var item = new QueuedMessage(Guid.NewGuid().ToString("N"), text, image, DateTimeOffset.Now);
+        var item = new QueuedMessage(Guid.NewGuid().ToString("N"), text, image, DateTimeOffset.Now, files is { Count: > 0 } ? files.ToList() : null);
         int count;
         lock (_gate)
         {
             _items.Add(item);
             count = _items.Count;
         }
-        Trace.WriteLine($"ChatQueue.Enqueue: {item.Id} added, {count} waiting, {text.Length} chars, image={(image != null)}");
+        Trace.WriteLine($"ChatQueue.Enqueue: {item.Id} added, {count} waiting, {text.Length} chars, image={(image != null)}, files={item.Files?.Count ?? 0}");
         Changed?.Invoke();
         return item;
     }

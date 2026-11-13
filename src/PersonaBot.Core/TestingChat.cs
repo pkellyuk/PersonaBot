@@ -32,21 +32,36 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         if (Volatile.Read(ref _operatorInteractionPending) != 0) state.PendingInstructions.Add(CreateInstruction(OperatorInteractionNote));
     }
     private readonly ConcurrentQueue<Message> _operatorMessages = new();
-    public void QueueInstruction(string text, byte[]? image = null) => _operatorMessages.Enqueue(CreateInstruction(text, image));
-    public static Message CreateInstruction(string text, byte[]? image = null) => new()
+    public void QueueInstruction(string text, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null) => _operatorMessages.Enqueue(CreateInstruction(text, image, images));
+    /// <summary>
+    /// An operator message. <paramref name="image"/> is the frozen, annotated guest screenshot;
+    /// <paramref name="images"/> are image files the operator attached (other attachments are already
+    /// described in <paramref name="text"/>, see <see cref="GuestAttachments"/>).
+    /// </summary>
+    public static Message CreateInstruction(string text, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null)
     {
-        Role = "user", Id = Guid.NewGuid().ToString(),
-        Content = text + (image == null ? "" : "\nAttached is the operator's frozen guest screenshot with pink annotations. Treat these marks as guidance. The live desktop may have changed; inspect it before acting."),
-        Attachments = image == null ? [] : [new ChatAttachment { FileName = "annotated-desktop.png", MediaType = "image/png", Kind = ChatAttachmentKind.Image, Base64Data = Convert.ToBase64String(image), ByteSize = image.Length }]
-    };
+        ArgumentNullException.ThrowIfNull(text);
+        var attachments = new List<ChatAttachment>();
+        if (image != null)
+        {
+            attachments.Add(new ChatAttachment { FileName = "annotated-desktop.png", MediaType = "image/png", Kind = ChatAttachmentKind.Image, Base64Data = Convert.ToBase64String(image), ByteSize = image.Length });
+        }
+        attachments.AddRange(images ?? []);
+        return new()
+        {
+            Role = "user", Id = Guid.NewGuid().ToString(),
+            Content = text + (image == null ? "" : "\nAttached is the operator's frozen guest screenshot with pink annotations. Treat these marks as guidance. The live desktop may have changed; inspect it before acting."),
+            Attachments = attachments
+        };
+    }
     private readonly ILoggerFactory _logs = LoggerFactory.Create(_ => { });
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(5) };
     private List<Message>? _historyStore;
     private List<Message> _history => _historyStore ??= [new() { Role = "system", Content = _profile.SystemPrompt }];
-    public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null)
+    public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null)
     {
         while (_operatorMessages.TryDequeue(out var earlierInstruction)) _history.Add(earlierInstruction);
-        _history.Add(CreateInstruction(prompt, image));
+        _history.Add(CreateInstruction(prompt, image, images));
         var maxTurns = Math.Clamp(settings.MaxModelTurns, 1, 10000);
         for (var turn = 0; turn < maxTurns; turn++)
         {

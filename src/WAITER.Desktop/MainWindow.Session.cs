@@ -1,0 +1,67 @@
+namespace Waiter;
+
+public sealed partial class MainWindow
+{
+    private readonly List<TranscriptEntry> _entries = [];
+    private SessionState? _savedSession;
+    private bool _transcriptRestored;
+    private Task? _bootTask;
+    private TaskCompletionSource? _runFinished;
+
+    private async Task RestoreSessionAsync()
+    {
+        if (_preview || _savedSession == null || _chat == null) return;
+        _chat.Restore(_savedSession);
+        if (!_transcriptRestored)
+        {
+            foreach (var entry in _savedSession.Transcript) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);
+            _transcriptRestored = true;
+        }
+        _prompt.Text = _savedSession.Draft;
+        if (_savedSession.Attachment != null) SetAttachment(_savedSession.Attachment);
+        if (_savedSession.FrozenFrame != null)
+        {
+            _screen.SetFrame(_savedSession.FrozenFrame);
+            await PauseDesktopAsync();
+        }
+        if (_savedSession.Interrupted && string.IsNullOrWhiteSpace(_prompt.Text))
+            _prompt.Text = "Continue the previous test from the restored desktop. Inspect the current screen first.";
+    }
+
+    private async Task SaveSessionAsync()
+    {
+        if (_preview || _chat == null || _vm == null) return;
+        var wasFrozen = _frozen;
+        var state = new SessionState
+        {
+            SnapshotTag = "waiter-" + Guid.NewGuid().ToString("N"), CpuCount = _vm.CpuCount, MemoryMb = _vm.MemoryMb,
+            Draft = _prompt.Text ?? "", Attachment = _attachment,
+            FrozenFrame = wasFrozen ? _screen.ExportAnnotatedPng() : null,
+            Interrupted = _run != null, Transcript = _entries.ToList()
+        };
+        if (_screen.HasAnnotations) state.Attachment = _screen.ExportAnnotatedPng();
+        _frozen = true; _pendingHover = null;
+        _run?.Cancel();
+        if (_runFinished != null) await _runFinished.Task;
+        await _manualInput.WaitAsync();
+        try
+        {
+            // Capture only after the provider/tool loop and operator input have settled.
+            _chat.Capture(state); state.Transcript = _entries.ToList();
+            SetStatus("Saving the QEMU desktop and chat. This can take a moment…");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+            await _vm.Shell.SynchronizeAsync(timeout.Token);
+            await _vm.SuspendAsync(state.SnapshotTag, timeout.Token);
+            try { SessionStore.Save(state); }
+            catch { await _vm.ResumeAsync(); throw; }
+            var previous = _savedSession?.SnapshotTag;
+            _savedSession = state;
+            if (previous != null && previous != state.SnapshotTag)
+            {
+                try { await _vm.DeleteCheckpointAsync(previous); } catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex); }
+            }
+        }
+        catch { _frozen = wasFrozen; throw; }
+        finally { _manualInput.Release(); }
+    }
+}

@@ -66,6 +66,26 @@ public sealed class GuestShell : IAsyncDisposable
         }
         finally { _gate.Release(); }
     }
+    public async Task SynchronizeAsync(CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            var marker = "WAITER_SYNC_" + Guid.NewGuid().ToString("N");
+            // Confirm the serial shell has handled a cancelled foreground command before
+            // checkpointing. The acknowledgement must come from the shell, not just QMP.
+            await _writer!.WriteAsync("\u0003\n".AsMemory(), timeout.Token);
+            await _writer.WriteLineAsync(("printf '\\n" + marker + "\\n'").AsMemory(), timeout.Token);
+            while (true)
+            {
+                var line = await _reader!.ReadLineAsync(timeout.Token) ?? throw new IOException("Guest disconnected while preparing its checkpoint.");
+                if (line.Trim() == marker) return;
+            }
+        }
+        finally { _gate.Release(); }
+    }
     public ValueTask DisposeAsync() { _socket.Dispose(); return ValueTask.CompletedTask; }
     public static string Quote(string text) => "'" + text.Replace("'", "'\"'\"'") + "'";
     public static string Octal(byte[] bytes) => string.Concat(bytes.Select(b => "\\0" + Convert.ToString(b, 8).PadLeft(3, '0')));

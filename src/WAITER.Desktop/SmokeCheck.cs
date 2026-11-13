@@ -20,6 +20,7 @@ public static class SmokeCheck
             await VmImage.PrepareAsync(settings, Write, timeout.Token);
             await using var vm = new QemuRuntime(Settings.VmDirectory);
             await vm.StartAsync(settings, timeout.Token);
+            await GuestDesktop.EnsureAsync(vm.Shell, Write, timeout.Token);
             Write("VM started; CPUs=" + (await vm.Qmp.ExecuteAsync("query-cpus-fast", null, timeout.Token)).GetArrayLength());
             var shell = await vm.Shell.ExecuteAsync("echo WAITER_SERIAL_OK; uname -s; df -h /mnt/sda1", timeout.Token);
             Write(shell);

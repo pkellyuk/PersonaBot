@@ -9,6 +9,11 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args.SequenceEqual(new[] { "--smoke-resume" }))
+        {
+            SessionSmokeCheck.RunAsync().GetAwaiter().GetResult();
+            return;
+        }
         if (args.SequenceEqual(new[] { "--smoke-vm" }))
         {
             SmokeCheck.RunAsync().GetAwaiter().GetResult();

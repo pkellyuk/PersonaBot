@@ -46,8 +46,12 @@ public sealed class IsolationTests
         session.End("test");
         Assert.Equal(1280, session.DesktopBounds.Width);
     }
-    [Fact]
-    public async Task GuestClickPublishesButtonDownAndUpInSeparateQmpUpdates()
+    [Theory]
+    [InlineData(100, 100)]
+    [InlineData(0, 0)]
+    [InlineData(1279, 799)]
+    [InlineData(1280, 800)]
+    public async Task GuestClickPublishesButtonDownAndUpInSeparateQmpUpdates(int x, int y)
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -72,7 +76,16 @@ public sealed class IsolationTests
             await using (var runtime = new QemuRuntime(Path.GetTempPath()))
             {
                 await runtime.Qmp.ConnectAsync(port, timeout.Token);
-                new GuestComputer(runtime).Click(new ScreenPoint(100, 100));
+                var ai = new GuestComputer(runtime);
+                var human = new GuestComputer(runtime);
+                ScreenPoint? click = null;
+                human.PointerClicked += point => click = point;
+                human.Click(new ScreenPoint(x, y));
+                Assert.Equal(GuestComputer.ClampPoint(new(x, y)), click);
+                Assert.Equal(new ScreenPoint(640, 400), ai.GetCursorPosition());
+                var position = requests.Last(r => r.GetProperty("execute").GetString() == "input-send-event" && r.GetProperty("arguments").GetProperty("events")[0].GetProperty("type").GetString() == "abs").GetProperty("arguments").GetProperty("events");
+                Assert.Equal(GuestComputer.AbsoluteCoordinate(x, 1280), position[0].GetProperty("data").GetProperty("value").GetInt32());
+                Assert.Equal(GuestComputer.AbsoluteCoordinate(y, 800), position[1].GetProperty("data").GetProperty("value").GetInt32());
                 var buttonUpdates = requests.Where(r => r.GetProperty("execute").GetString() == "input-send-event")
                     .Select(r => r.GetProperty("arguments").GetProperty("events"))
                     .Where(events => events.EnumerateArray().Any(e => e.GetProperty("type").GetString() == "btn")).ToArray();

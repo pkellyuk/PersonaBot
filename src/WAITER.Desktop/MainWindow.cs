@@ -1,17 +1,13 @@
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Threading;
-using Automaton.Core.Services.ComputerUse;
-using MouseButton = Automaton.Core.Services.ComputerUse.MouseButton;
 
 namespace Waiter;
 
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     private readonly bool _preview;
     private Settings _settings = new();
@@ -19,14 +15,15 @@ public sealed class MainWindow : Window
     private CancellationTokenSource? _run;
     private QemuRuntime? _vm;
     private GuestComputer? _computer;
+    private GuestComputer? _humanComputer;
     private GuestTools? _tools;
     private TestingChat? _chat;
     private readonly TextBlock _status = new() { Text = "Let's set up your testing computer", Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _error = new() { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
-    private readonly Image _screen = new() { Stretch = Stretch.Uniform, Focusable = true };
-    private readonly StackPanel _messages = new() { Spacing = 12, Margin = new Thickness(16) };
-    private readonly TextBox _prompt = new() { PlaceholderText = "Which website shall we test?", AcceptsReturn = true, MinHeight = 70, MaxHeight = 150, TextWrapping = TextWrapping.Wrap };
-    private readonly Button _send = new() { Content = "Start testing", IsEnabled = false };
+    private readonly DesktopSurface _screen = new();
+    private readonly StackPanel _messages = new() { Spacing = 8, Margin = new Thickness(12) };
+    private readonly TextBox _prompt = new() { PlaceholderText = "Message WAITER…", AcceptsReturn = true, MinHeight = 86, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, Background = Brush("#0F172A"), BorderThickness = new Thickness(0), Padding = new Thickness(12), FontSize = 14 };
+    private readonly Button _send = new() { Content = "Send ↑", IsEnabled = false, Background = Brush("#2C5EE8"), Foreground = Brushes.White };
     private readonly Button _stop = new() { Content = "Stop", IsEnabled = false };
     private readonly StringBuilder _transcript = new();
     private ScrollViewer? _scroll;
@@ -44,24 +41,30 @@ public sealed class MainWindow : Window
     private readonly NumericUpDown _cpus = new() { Minimum = 1, Maximum = 256 };
     private readonly NumericUpDown _ram = new() { Minimum = 1024, Maximum = 131072, Increment = 1024 };
     private readonly NumericUpDown _disk = new() { Minimum = 4, Maximum = 512 };
+    private readonly NumericUpDown _turnLimit = new() { Minimum = 1, Maximum = 10000, Increment = 50 };
 
     public MainWindow(bool preview = false)
     {
         _preview = preview;
         Title = "WAITER · Windows AI Tester";
         Width = 1440; Height = 940; MinWidth = 1000; MinHeight = 650;
-        Background = new SolidColorBrush(Color.Parse("#10151D"));
+        Background = Brush("#0B1020");
+        Foreground = Brush("#F3F7FF");
+        Resources["BgPrimaryBrush"] = Background;
+        Resources["BorderPrimaryBrush"] = Brush("#2A3853");
+        Resources["AccentPrimaryBrush"] = Brush("#4F8CFF");
         try { _settings = Settings.Load(); }
         catch (Exception ex) { _error.Text = "Settings could not be read: " + ex.Message; }
         if (preview) _settings = new Settings { Model = "preview-unused", SetupComplete = true };
         _url.Text = _settings.BaseUrl; _model.Text = _settings.Model; _qemu.Text = _settings.QemuPath;
         _cpus.Value = _settings.CpuCount; _ram.Value = _settings.MemoryMb; _disk.Value = _settings.DiskGb;
+        _turnLimit.Value = _settings.MaxModelTurns;
         _provider.SelectedIndex = _settings.ProviderType == "openai-responses" ? 1 : 0;
         _send.Click += async (_, _) => await SendAsync();
-        _stop.Click += (_, _) => { _run?.Cancel(); _tools?.Session.End("Stopped by the operator"); };
+        _stop.Click += (_, _) => { _run?.Cancel(); };
         Opened += async (_, _) =>
         {
-            if (_settings.SetupComplete) { ShowWorkspace(); await BootAsync(); }
+            if (_settings.SetupComplete) { ShowWorkspace(); _bootTask = BootAsync(); await _bootTask; }
             else ShowWizard();
         };
         Closing += (_, args) =>
@@ -71,6 +74,7 @@ public sealed class MainWindow : Window
             if (!_closing) { _closing = true; _ = CloseSafelyAsync(); }
         };
     }
+    private static SolidColorBrush Brush(string color) => new(Color.Parse(color));
     private static TextBlock Label(string text) => new() { Text = text, FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brushes.LightGray };
     private static Button Button(string text, Action action)
     {
@@ -91,6 +95,7 @@ public sealed class MainWindow : Window
             form.Children.Add(_provider); form.Children.Add(Label("API base URL")); form.Children.Add(_url);
             form.Children.Add(Label("Vision-capable model")); form.Children.Add(_model);
             form.Children.Add(Label("API key")); form.Children.Add(_apiKey);
+            form.Children.Add(Label("Model turns per instruction")); form.Children.Add(_turnLimit);
             form.Children.Add(new TextBlock { Text = "WAITER calls your provider from Windows. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
             form.Children.Add(Button("Continue →", () => { _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }));
         }
@@ -109,12 +114,13 @@ public sealed class MainWindow : Window
                 try
                 {
                     _settings.ProviderType = _provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
+                    _settings.MaxModelTurns = (int)(_turnLimit.Value ?? 300);
                     _settings.BaseUrl = _url.Text?.Trim() ?? ""; _settings.Model = _model.Text?.Trim() ?? "";
                     if (!string.IsNullOrEmpty(_apiKey.Text)) _settings.ApiKey = _apiKey.Text;
                     _settings.QemuPath = _qemu.Text?.Trim() ?? "";
                     _settings.CpuCount = (int)(_cpus.Value ?? 2); _settings.MemoryMb = (int)(_ram.Value ?? 4096); _settings.DiskGb = (int)(_disk.Value ?? 10);
                     _settings.Validate(); _settings.Save();
-                    Content = null; ShowWorkspace(); await BootAsync();
+                    Content = null; ShowWorkspace(); _bootTask = BootAsync(); await _bootTask;
                 }
                 catch (Exception ex) { _error.Text = ex.Message; }
             }));
@@ -123,70 +129,6 @@ public sealed class MainWindow : Window
         form.Children.Add(_error);
         Content = new ScrollViewer { Content = form, Padding = new Thickness(30) };
     }
-    private void ShowWorkspace()
-    {
-        _wizardForm?.Children.Clear();
-        if (_workspace != null) { Content = _workspace; return; }
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(16) };
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
-        var settingsButton = Button("Setup", async () =>
-        {
-            if (_booting || _run != null) { _status.Text = "Wait for setup or stop the current test before changing settings."; return; }
-            if (_vm != null)
-            {
-                await _vm.DisposeAsync(); _vm = null; _chat?.Dispose(); _chat = null;
-                _tools?.Session.Dispose(); _tools = null; _computer = null; _send.IsEnabled = false;
-            }
-            Content = null; ShowWizard();
-        });
-        DockPanel.SetDock(settingsButton, Dock.Right); header.Children.Add(settingsButton);
-        var brand = new StackPanel { Spacing = 3 };
-        brand.Children.Add(new TextBlock { Text = "WAITER  /  Windows AI Tester", FontSize = 23, FontWeight = FontWeight.SemiBold });
-        brand.Children.Add(_status); header.Children.Add(brand); root.Children.Add(header);
-        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,2*"), ColumnSpacing = 16 }; Grid.SetRow(body, 1);
-        var desktop = new Border { Background = Brushes.Black, CornerRadius = new CornerRadius(10), Child = _screen, ClipToBounds = true };
-        body.Children.Add(desktop);
-        var chat = new Grid { RowDefinitions = new RowDefinitions("*,Auto,Auto"), RowSpacing = 10 }; Grid.SetColumn(chat, 1);
-        _scroll = new ScrollViewer { Content = _messages }; chat.Children.Add(_scroll);
-        Grid.SetRow(_prompt, 1); chat.Children.Add(_prompt);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        actions.Children.Add(_send); actions.Children.Add(_stop);
-        actions.Children.Add(Button("Save report", () =>
-        {
-            var folder = Path.Combine(Settings.Root, "Reports"); Directory.CreateDirectory(folder);
-            var report = Path.Combine(folder, DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
-            File.WriteAllText(report, _transcript.ToString()); _status.Text = "Report saved: " + report;
-        }));
-        Grid.SetRow(actions, 2); chat.Children.Add(actions); body.Children.Add(chat); root.Children.Add(body); _workspace = root; Content = root;
-        _screen.PointerPressed += (_, e) =>
-        {
-            if (_computer == null || _run != null) return;
-            _screen.Focus(); var p = e.GetPosition(_screen);
-            var scale = Math.Min(_screen.Bounds.Width / 1280, _screen.Bounds.Height / 800);
-            var x = (p.X - (_screen.Bounds.Width - 1280 * scale) / 2) / scale;
-            var y = (p.Y - (_screen.Bounds.Height - 800 * scale) / 2) / scale;
-            var button = e.GetCurrentPoint(_screen).Properties.IsRightButtonPressed ? MouseButton.Right : MouseButton.Left;
-            if (x >= 0 && x < 1280 && y >= 0 && y < 800)
-                _ = Task.Run(() => _computer.Click(new ScreenPoint((int)x, (int)y), button));
-        };
-        _screen.TextInput += (_, e) => { if (_computer != null && _run == null && e.Text != null) _ = Task.Run(() => _computer.TypeText(e.Text)); };
-        _screen.KeyDown += (_, e) =>
-        {
-            if (_computer == null || _run != null) return;
-            var special = e.Key is Key.Return or Key.Escape or Key.Back or Key.Delete or Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageDown or Key.PageUp;
-            if (!special && !e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
-            var key = e.Key switch { Key.Return => "enter", Key.Escape => "esc", Key.Back => "backspace", Key.PageDown => "pagedown", Key.PageUp => "pageup", _ => e.Key.ToString().ToLowerInvariant() };
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Control)) key = "ctrl+" + key;
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Alt)) key = "alt+" + key;
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) key = "shift+" + key;
-            _ = Task.Run(() => { try { _computer.PressKeys(key); } catch { } }); e.Handled = true;
-        };
-        _screen.PointerWheelChanged += (_, e) =>
-        {
-            if (_computer != null && _run == null)
-                _ = Task.Run(() => _computer.Scroll(_computer.GetCursorPosition(), (int)Math.Round(e.Delta.Y)));
-        };
-    }
     private void SetStatus(string text) => Dispatcher.UIThread.Post(() => _status.Text = text);
     private async Task BootAsync()
     {
@@ -194,18 +136,27 @@ public sealed class MainWindow : Window
         try
         {
             _settings.Validate();
+            if (!_preview) _savedSession = SessionStore.Load();
+            _frozen = false; _pauseReady = false;
             await VmImage.PrepareAsync(_settings, SetStatus, _lifetime.Token);
             _vm = new QemuRuntime(Settings.VmDirectory);
             _vm.DisplayReady += () => _ = RefreshScreenAsync();
             SetStatus("Booting your Linux testing computer…");
-            await _vm.StartAsync(_settings, _lifetime.Token);
-            _computer = new GuestComputer(_vm); _tools = new GuestTools(_computer, _vm.Shell);
-            await GuestBrowser.EnsureAsync(_vm.Shell, SetStatus, _lifetime.Token);
+            await _vm.StartAsync(_settings, _lifetime.Token, _savedSession);
+            await GuestDesktop.EnsureAsync(_vm.Shell, SetStatus, _lifetime.Token);
+            if (!_vm.Restored) await GuestBrowser.EnsureAsync(_vm.Shell, SetStatus, _lifetime.Token);
+            _computer = new GuestComputer(_vm); _humanComputer = new GuestComputer(_vm); _tools = new GuestTools(_computer, _vm.Shell);
+            _computer.PointerMoved += point => Dispatcher.UIThread.Post(() => { if (!_frozen) _screen.SetAiPointer(point); });
+            _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: true));
+            _humanComputer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: false));
             _chat = new TestingChat(_settings, _tools);
+            await RestoreSessionAsync();
+            _transcriptRestored = true;
+            _pause.IsEnabled = true;
             _settings.SetupComplete = true;
             if (!_preview) _settings.Save();
             _send.IsEnabled = !_preview; SetStatus("Ready · Linux guest only · " + _settings.CpuCount + " CPUs · 1280 × 800" + (_preview ? " · Preview (AI disabled)" : ""));
-            AddMessage("WAITER", _preview ? "Desktop preview: no provider calls are made. Close and reopen normally to configure your AI provider." : "Let's go. Which website are we testing, and which journeys matter most?");
+            AddMessage("WAITER", _preview ? "Desktop preview: no provider calls are made. Close and reopen normally to configure your AI provider." : _savedSession != null ? "Your desktop and chat are restored. Send a message when you're ready to continue." : "Let's go. Which website are we testing, and which journeys matter most?");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception ex)
@@ -218,46 +169,41 @@ public sealed class MainWindow : Window
     }
     private async Task RefreshScreenAsync()
     {
+        var vm = _vm;
+        if (vm == null) return;
         try
         {
-            while (!_lifetime.IsCancellationRequested && _vm != null)
+            while (!_lifetime.IsCancellationRequested && ReferenceEquals(_vm, vm))
             {
-                var bytes = await _vm.CaptureAsync(_lifetime.Token);
-                await Dispatcher.UIThread.InvokeAsync(() =>
+                if (!_frozen)
                 {
-                    var old = _screen.Source as Bitmap;
-                    _screen.Source = new Bitmap(new MemoryStream(bytes)); old?.Dispose();
-                });
+                    var bytes = await vm.CaptureAsync(_lifetime.Token);
+                    await Dispatcher.UIThread.InvokeAsync(() => { if (!_frozen && ReferenceEquals(_vm, vm)) _screen.SetFrame(bytes); });
+                }
                 await Task.Delay(500, _lifetime.Token);
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { SetStatus("Desktop feed stopped: " + ex.Message); }
-    }
-    private void AddMessage(string role, string text) => Dispatcher.UIThread.Post(() =>
-    {
-        _transcript.AppendLine(role + ": " + text).AppendLine();
-        var panel = new StackPanel { Spacing = 4 };
-        panel.Children.Add(new TextBlock { Text = role, FontWeight = FontWeight.Bold, Foreground = role == "WAITER" ? Brushes.LightSkyBlue : Brushes.LightGray });
-        panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
-        _messages.Children.Add(panel); _scroll?.ScrollToEnd();
-    });
-    private async Task SendAsync()
-    {
-        if (_chat == null || _run != null || string.IsNullOrWhiteSpace(_prompt.Text)) return;
-        var text = _prompt.Text; _prompt.Text = ""; AddMessage("You", text);
-        _run = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _send.IsEnabled = false; _stop.IsEnabled = true;
-        try { await Task.Run(() => _chat.RunAsync(text, AddMessage, _run.Token)); }
-        catch (OperationCanceledException) { AddMessage("WAITER", "Stopped. You can inspect the desktop or send another instruction."); }
-        catch (Exception ex) { AddMessage("Error", ex.Message); }
-        finally { _run.Dispose(); _run = null; _send.IsEnabled = true; _stop.IsEnabled = false; }
+        catch (Exception ex) { if (ReferenceEquals(_vm, vm)) SetStatus("Desktop feed stopped: " + ex.Message); }
     }
     private async Task CloseSafelyAsync()
     {
+        IsEnabled = false; _hoverTimer.Stop();
+        try
+        {
+            if (_booting) { _lifetime.Cancel(); if (_bootTask != null) await _bootTask; }
+            else await SaveSessionAsync();
+        }
+        catch (Exception ex)
+        {
+            _closing = false; IsEnabled = true; _hoverTimer.Start();
+            _status.Text = "Session could not be saved: " + ex.Message + ". The window stayed open; close again to retry.";
+            return;
+        }
         _run?.Cancel(); _lifetime.Cancel(); _send.IsEnabled = false;
         if (_vm != null) await _vm.DisposeAsync();
         _tools?.Session.Dispose(); _chat?.Dispose();
+        _screen.Dispose();
         _allowClose = true;
         Close();
     }

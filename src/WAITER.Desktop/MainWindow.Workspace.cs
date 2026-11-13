@@ -1,0 +1,302 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Automaton.Core.Models;
+using Automaton.Core.Services.ComputerUse;
+
+namespace Waiter;
+
+public sealed partial class MainWindow
+{
+    private volatile bool _frozen;
+    private bool _pauseReady;
+    private bool _pausePending;
+    private TaskCompletionSource? _pauseCompletion;
+    private bool _manualChanged;
+    private byte[]? _attachment;
+    private readonly SemaphoreSlim _manualInput = new(1, 1);
+    private ScreenPoint? _pendingHover;
+    private readonly DispatcherTimer _hoverTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private readonly Button _pause = new() { Content = "Ⅱ Pause & freeze", IsEnabled = false };
+    private readonly ToggleButton _draw = new() { Content = "✎ Draw", IsEnabled = false };
+    private readonly Button _attach = new() { Content = "Attach screenshot", IsEnabled = false };
+    private readonly TextBlock _desktopState = new() { Text = "LIVE", Foreground = Brush("#34D399"), FontSize = 11, FontWeight = FontWeight.Bold };
+    private readonly TextBlock _hint = new() { Text = "Hover or click to interact · AI pauses when you take over", FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel _attachmentPreview = new() { IsVisible = false, Spacing = 8, Margin = new Thickness(12, 10, 12, 0) };
+    private readonly Grid _busy = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10, Margin = new Thickness(12, 10, 12, 0), IsVisible = false };
+    private readonly ComboBox _verbosity = new() { ItemsSource = ResponseVerbosity.Options, MinWidth = 110, FontSize = 12 };
+    private readonly Button _thinking = new() { Background = Brushes.Transparent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 6), FontSize = 12, MinWidth = 110 };
+
+    private static Border Card(Control child, string background = "#121A2B") => new()
+    {
+        Background = Brush(background), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = child, ClipToBounds = true
+    };
+    private void ShowWorkspace()
+    {
+        _wizardForm?.Children.Clear();
+        if (_workspace != null) { Content = _workspace; return; }
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(18) };
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
+        var setup = Button("Setup", async () =>
+        {
+            if (_booting || _run != null || _pausePending || _manualInput.CurrentCount == 0) { _status.Text = "Stop the current test before changing settings."; return; }
+            _pause.IsEnabled = false;
+            ResumeDesktop();
+            if (_vm != null)
+            {
+                try { await SaveSessionAsync(); }
+                catch (Exception ex) { _status.Text = "Session could not be saved: " + ex.Message; _pause.IsEnabled = true; return; }
+                await _vm.DisposeAsync(); _vm = null;
+            }
+            _chat?.Dispose(); _chat = null; _tools?.Session.Dispose(); _tools = null; _computer = null; _humanComputer = null; _send.IsEnabled = false;
+            ClearAttachment(); Content = null; ShowWizard();
+        });
+        DockPanel.SetDock(setup, Dock.Right); header.Children.Add(setup);
+        var brand = new StackPanel { Spacing = 4 };
+        brand.Children.Add(new TextBlock { Text = "WAITER", FontSize = 23, FontWeight = FontWeight.Bold, LetterSpacing = 2 });
+        brand.Children.Add(_status); header.Children.Add(brand); root.Children.Add(header);
+        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,Auto,2*"), ColumnSpacing = 10 }; Grid.SetRow(body, 1);
+        var desktop = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+        var desktopHeader = new DockPanel { Margin = new Thickness(14, 12) };
+        DockPanel.SetDock(_desktopState, Dock.Right); desktopHeader.Children.Add(_desktopState);
+        desktopHeader.Children.Add(new TextBlock { Text = "Testing computer", FontWeight = FontWeight.SemiBold }); desktop.Children.Add(desktopHeader);
+        Grid.SetRow(_screen, 1); desktop.Children.Add(_screen);
+        var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
+        var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var control in new Control[] { _pause, _draw, Button("Undo", () => _screen.UndoAnnotation()), Button("Clear", () => _screen.ClearAnnotations()), _attach })
+        { control.Margin = new Thickness(0, 0, 6, 6); toolbar.Children.Add(control); }
+        controls.Children.Add(toolbar);
+        controls.Children.Add(new TextBlock { Text = "↖ AI  ·  blue                 ↖ YOU  ·  amber                 Ink  ·  pink", Foreground = Brush("#A9B5CC"), FontSize = 11 });
+        controls.Children.Add(_hint); Grid.SetRow(controls, 2); desktop.Children.Add(controls); body.Children.Add(Card(desktop));
+        var splitter = new GridSplitter { Width = 4, ResizeDirection = GridResizeDirection.Columns, Background = Brush("#2A3853") }; Grid.SetColumn(splitter, 1); body.Children.Add(splitter);
+        var chat = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), MinWidth = 340 };
+        var chatHeader = new DockPanel { Margin = new Thickness(14, 12) };
+        var report = Button("Save report", () =>
+        {
+            var folder = Path.Combine(Settings.Root, "Reports"); Directory.CreateDirectory(folder);
+            var path = Path.Combine(folder, DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+            File.WriteAllText(path, _transcript.ToString()); _status.Text = "Report saved: " + path;
+        });
+        report.Padding = new Thickness(10, 4); DockPanel.SetDock(report, Dock.Right); chatHeader.Children.Add(report);
+        var title = new StackPanel { Spacing = 3 };
+        title.Children.Add(new TextBlock { Text = "Testing chat", FontWeight = FontWeight.SemiBold });
+        title.Children.Add(new TextBlock { Text = _preview ? "Preview · AI disabled" : _settings.Model, Foreground = Brush("#A9B5CC"), FontSize = 11 });
+        chatHeader.Children.Add(title); chat.Children.Add(chatHeader);
+        _scroll = new ScrollViewer { Content = _messages, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        Grid.SetRow(_scroll, 1); chat.Children.Add(_scroll);
+        var composer = new StackPanel { Spacing = 8 };
+        var preferences = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 10, 12, 0) };
+        preferences.Children.Add(new TextBlock { Text = "Verbosity", FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6) });
+        _verbosity.SelectedItem = ResponseVerbosity.Display(_settings.Verbosity);
+        _verbosity.Margin = new Thickness(0, 0, 10, 6); _thinking.Margin = new Thickness(0, 0, 0, 6);
+        ToolTip.SetTip(_verbosity, "Reply length: terse, normal or verbose. Applies to the next model request.");
+        UpdateThinkingButton();
+        _verbosity.SelectionChanged += (_, _) =>
+        {
+            _settings.Verbosity = ResponseVerbosity.Normalize(_verbosity.SelectedItem as string);
+            SaveChatPreferences();
+        };
+        _thinking.Click += (_, _) =>
+        {
+            var levels = ReasoningEffortSettings.ParseLevels(string.Join(',', _settings.ReasoningEffortLevels ?? []));
+            _settings.ReasoningEffort = ReasoningEffortSettings.Next(_settings.ReasoningEffort, levels ?? ReasoningEffortSettings.CycleOrder);
+            UpdateThinkingButton(); SaveChatPreferences();
+        };
+        preferences.Children.Add(_verbosity); preferences.Children.Add(_thinking); composer.Children.Add(preferences);
+        // Match Automaton dev's labelled indeterminate progress bar above the composer.
+        _busy.Children.Add(new TextBlock { Text = "AI Busy", FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center });
+        var progress = new ProgressBar { IsIndeterminate = true, Height = 8, MinWidth = 100, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(progress, 1); _busy.Children.Add(progress); composer.Children.Add(_busy);
+        composer.Children.Add(_attachmentPreview); composer.Children.Add(_prompt);
+        var actions = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
+        var sendActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        sendActions.Children.Add(_stop); sendActions.Children.Add(_send); DockPanel.SetDock(sendActions, Dock.Right); actions.Children.Add(sendActions);
+        actions.Children.Add(new TextBlock { Text = "Ctrl + Enter to send", VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Brush("#76839D") }); composer.Children.Add(actions);
+        var composerBorder = new Border { Background = Brush("#0F172A"), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(0, 1, 0, 0), Child = composer };
+        Grid.SetRow(composerBorder, 2); chat.Children.Add(composerBorder);
+        var chatCard = Card(chat); Grid.SetColumn(chatCard, 2); body.Children.Add(chatCard); root.Children.Add(body); _workspace = root; Content = root;
+
+        _pause.Click += async (_, _) => { if (_frozen) ResumeDesktop(); else await PauseDesktopAsync(); };
+        _draw.IsCheckedChanged += (_, _) => { _pendingHover = null; _screen.Annotating = _draw.IsChecked == true && _pauseReady; _hint.Text = _screen.Annotating ? "Draw on the frozen screen, then attach it to your message." : _frozen ? "Frozen frame · clicks go to the live guest. Resume to see changes." : "Hover or click to interact · AI pauses when you take over"; };
+        _attach.Click += (_, _) => StageScreenshot();
+        _screen.GuestHover += point => _pendingHover = point;
+        _hoverTimer.Tick += async (_, _) =>
+        {
+            if (_pendingHover is not { } point || _manualInput.CurrentCount == 0 || _pausePending || _screen.Annotating || _closing) return;
+            _pendingHover = null; await ManualAsync(c => c.MoveTo(point), hover: true);
+        };
+        _hoverTimer.Start();
+        _screen.GuestClick += async (point, button, count) => { _pendingHover = null; await ManualAsync(c => c.Click(point, button, count)); };
+        _screen.GuestScroll += async (point, notches) => await ManualAsync(c => c.Scroll(point, notches));
+        _screen.TextInput += async (_, e) => { if (e.Text is { } text && !_screen.Annotating) await ManualAsync(c => c.TypeText(text)); };
+        _screen.KeyDown += async (_, e) =>
+        {
+            if (_screen.Annotating) return;
+            var special = e.Key is Key.Return or Key.Escape or Key.Back or Key.Delete or Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageDown or Key.PageUp;
+            if (!special && !e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
+            var key = e.Key switch { Key.Return => "enter", Key.Escape => "esc", Key.Back => "backspace", Key.PageDown => "pagedown", Key.PageUp => "pageup", _ => e.Key.ToString().ToLowerInvariant() };
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control)) key = "ctrl+" + key;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Alt)) key = "alt+" + key;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) key = "shift+" + key;
+            e.Handled = true; await ManualAsync(c => c.PressKeys(key));
+        };
+        _prompt.KeyDown += async (_, e) => { if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { e.Handled = true; await SendAsync(); } };
+    }
+
+    private async Task PauseDesktopAsync()
+    {
+        if (_chat == null || _pausePending || _frozen) return;
+        _frozen = true; _pausePending = true; _pause.IsEnabled = false;
+        _pendingHover = null;
+        _pauseCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _desktopState.Text = "FREEZING"; _desktopState.Foreground = Brush("#FBBF24");
+        _hint.Text = "Frame frozen · waiting for the current AI action to finish…";
+        try
+        {
+            await _chat.Control.PauseAsync(_lifetime.Token);
+            _pauseReady = true; _draw.IsEnabled = true; _attach.IsEnabled = true;
+            UpdateBusyIndicator();
+            _desktopState.Text = "PAUSED"; _pause.Content = "▶ Resume";
+            _hint.Text = "AI paused · draw and attach a screenshot, or click to use the guest.";
+            if (_run != null) _send.IsEnabled = true;
+        }
+        catch (OperationCanceledException) { }
+        finally { _pausePending = false; _pause.IsEnabled = !_lifetime.IsCancellationRequested; _pauseCompletion.TrySetResult(); }
+    }
+
+    private void ResumeDesktop()
+    {
+        if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
+        _draw.IsChecked = false; _screen.Annotating = false;
+        _screen.ClearAnnotations(); _frozen = false; _pauseReady = false;
+        _draw.IsEnabled = false; _attach.IsEnabled = false; _pause.Content = "Ⅱ Pause & freeze";
+        _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
+        _hint.Text = "Hover or click to interact · AI pauses when you take over";
+        if (_computer != null) _screen.SetAiPointer(_computer.GetCursorPosition());
+        if (_manualChanged)
+        {
+            _chat?.QueueInstruction("The operator interacted with the guest desktop manually. Inspect the current screen before continuing.");
+            _manualChanged = false;
+        }
+        _chat?.Control.Resume(); _send.IsEnabled = _chat != null && !_preview && _run == null;
+        UpdateBusyIndicator();
+    }
+
+    private void UpdateBusyIndicator() => _busy.IsVisible = _run != null && !_pauseReady;
+
+    private void UpdateThinkingButton()
+    {
+        var effort = ReasoningEffortSettings.Normalize(_settings.ReasoningEffort);
+        _thinking.Content = "Effort " + (effort == "none" ? "off" : effort ?? "auto");
+        var color = effort switch { "low" => "#34D399", "medium" => "#FBBF24", "high" => "#F87171", "xhigh" or "max" => "#4F8CFF", _ => "#D7E0F0" };
+        _thinking.Foreground = Brush(color); _thinking.BorderBrush = Brush(color);
+        var levels = ReasoningEffortSettings.ParseLevels(string.Join(',', _settings.ReasoningEffortLevels ?? []));
+        ToolTip.SetTip(_thinking, "Thinking effort: " + (effort ?? "provider default") + ". Click to cycle " + string.Join(", ", levels ?? ReasoningEffortSettings.CycleOrder) + ". Applies to the next model request; supported levels depend on the model. Right-click to reset to auto.");
+        if (_thinking.ContextMenu == null)
+        {
+            var reset = new MenuItem { Header = "Use provider default (auto)" };
+            reset.Click += (_, _) => { _settings.ReasoningEffort = null; UpdateThinkingButton(); SaveChatPreferences(); };
+            _thinking.ContextMenu = new ContextMenu { ItemsSource = new[] { reset } };
+        }
+    }
+
+    private void SaveChatPreferences()
+    {
+        try { if (!_preview) _settings.Save(); }
+        catch (Exception ex) { SetStatus("Chat preferences apply now but could not be saved: " + ex.Message); }
+    }
+
+    private async Task ManualAsync(Action<GuestComputer> action, bool hover = false)
+    {
+        if (_humanComputer == null || _screen.Annotating || _closing) return;
+        if (hover) { if (!await _manualInput.WaitAsync(0)) return; }
+        else await _manualInput.WaitAsync();
+        try
+        {
+            if (_pausePending && _pauseCompletion != null) await _pauseCompletion.Task;
+            if (_closing) return;
+            if (_run != null && !_pauseReady) await PauseDesktopAsync();
+            _pause.IsEnabled = false; _send.IsEnabled = false;
+            await Task.Run(() => action(_humanComputer), _lifetime.Token);
+            _manualChanged = true;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { SetStatus("Guest input: " + ex.Message); }
+        finally { _manualInput.Release(); _pause.IsEnabled = _chat != null; _send.IsEnabled = !_preview && _chat != null && (_run == null || _pauseReady); }
+    }
+
+    private void StageScreenshot()
+    {
+        try
+        {
+            SetAttachment(_screen.ExportAnnotatedPng());
+            _prompt.Focus();
+        }
+        catch (Exception ex) { SetStatus(ex.Message); }
+    }
+    private void SetAttachment(byte[] image)
+    {
+            ClearAttachment(); _attachment = image;
+            _attachmentPreview.Children.Clear();
+            _attachmentPreview.Children.Add(new Image { Source = new Bitmap(new MemoryStream(_attachment)), Height = 100, HorizontalAlignment = HorizontalAlignment.Left });
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            line.Children.Add(new TextBlock { Text = "Frozen screenshot attached", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+            line.Children.Add(Button("Remove", () => { ClearAttachment(); _screen.ClearAnnotations(); })); _attachmentPreview.Children.Add(line); _attachmentPreview.IsVisible = true;
+    }
+    private void ClearAttachment()
+    {
+        foreach (var image in _attachmentPreview.Children.OfType<Image>()) (image.Source as Bitmap)?.Dispose();
+        _attachment = null; _attachmentPreview.Children.Clear(); _attachmentPreview.IsVisible = false;
+    }
+    private void AddMessage(string role, string text) => Dispatcher.UIThread.Post(() => AppendMessage(role, text));
+    private void AppendMessage(string role, string text, byte[]? image = null, DateTimeOffset? time = null)
+    {
+        var timestamp = time ?? DateTimeOffset.Now;
+        _entries.Add(new TranscriptEntry(role, text, image, timestamp));
+        _transcript.AppendLine(role + ": " + text).AppendLine();
+        var wasAtEnd = _scroll == null || _scroll.Offset.Y >= _scroll.Extent.Height - _scroll.Viewport.Height - 60;
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(new TextBlock { Text = role + "   ·   " + timestamp.ToLocalTime().ToString("HH:mm"), FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brush("#D7E0F0") });
+        if (role is "Tool" or "Result")
+            panel.Children.Add(new Expander { Header = role == "Tool" ? text : "Tool result", IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 12 } });
+        else panel.Children.Add(new MarkdownText { Text = text, FontSize = 14, Foreground = Brush("#F3F7FF") });
+        if (image != null) panel.Children.Add(new Image { Source = new Bitmap(new MemoryStream(image)), MaxHeight = 200, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left });
+        _messages.Children.Add(new Border { Background = Brush(role switch { "You" => "#2C5EE8", "Tool" or "Result" => "#17382E", "Error" => "#4A1F28", _ => "#1B263B" }), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), Padding = new Thickness(14, 10), Child = panel });
+        if (wasAtEnd || role == "You") Dispatcher.UIThread.Post(() => _scroll?.ScrollToEnd(), DispatcherPriority.Loaded);
+    }
+    private async Task SendAsync()
+    {
+        if (_chat == null || _preview || _pausePending || _manualInput.CurrentCount == 0 || (_run != null && !_pauseReady)) return;
+        if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && !(_pauseReady && _screen.HasAnnotations)) return;
+        if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
+        var image = _attachment;
+        var text = string.IsNullOrWhiteSpace(_prompt.Text) ? "Please review the marked area in this screenshot." : _prompt.Text!;
+        _prompt.Text = ""; AppendMessage("You", text, image); ClearAttachment();
+        _screen.ClearAnnotations();
+        if (_run != null)
+        {
+            _chat.QueueInstruction(text, image); ResumeDesktop(); return;
+        }
+        ResumeDesktop();
+        _run = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _runFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingHover = null;
+        UpdateBusyIndicator();
+        _send.IsEnabled = false; _stop.IsEnabled = true;
+        try { await Task.Run(() => _chat.RunAsync(text, AddMessage, _run.Token, image)); }
+        catch (OperationCanceledException) { AddMessage("WAITER", "Stopped. Inspect the desktop or send another instruction when ready."); }
+        catch (Exception ex) { AddMessage("Error", ex.Message); }
+        finally
+        {
+            _run.Dispose(); _run = null; _send.IsEnabled = !_preview; _stop.IsEnabled = false;
+            UpdateBusyIndicator();
+            _runFinished.TrySetResult();
+        }
+    }
+}

@@ -19,10 +19,10 @@ public sealed class QmpClient : IAsyncDisposable
         if (greeting is null || !greeting.Contains("QMP")) throw new IOException("QEMU did not send a QMP greeting.");
         await ExecuteAsync("qmp_capabilities", null, token);
     }
-    public async Task<JsonElement> ExecuteAsync(string operation, object? arguments = null, CancellationToken token = default)
+    public async Task<JsonElement> ExecuteAsync(string operation, object? arguments = null, CancellationToken token = default, TimeSpan? timeoutDuration = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        timeout.CancelAfter(timeoutDuration ?? TimeSpan.FromSeconds(15));
         await _gate.WaitAsync(timeout.Token);
         try
         {

@@ -6,7 +6,12 @@ namespace Waiter;
 
 public sealed class GuestComputer(QemuRuntime runtime) : IComputerScreen, IComputerInput
 {
-    private ScreenPoint _pointer = new(0, 0);
+    private ScreenPoint _pointer = new(640, 400);
+    private bool _pointerInitialized;
+    public event Action<ScreenPoint>? PointerMoved;
+    public event Action<ScreenPoint>? PointerClicked;
+    public static ScreenPoint ClampPoint(ScreenPoint point) => new(Math.Clamp(point.X, 0, 1279), Math.Clamp(point.Y, 0, 799));
+    public static int AbsoluteCoordinate(int coordinate, int pixels) => (int)Math.Round(Math.Clamp(coordinate, 0, pixels - 1) * 32767d / (pixels - 1));
     public ScreenRect GetVirtualDesktopBounds() => new(0, 0, 1280, 800);
     public IReadOnlyList<MonitorInfo> GetMonitors() => [new() { Index = 1, DeviceName = "WAITER Linux guest", Bounds = GetVirtualDesktopBounds(), WorkArea = GetVirtualDesktopBounds(), IsPrimary = true }];
     public Bitmap CaptureVirtualDesktop()
@@ -24,8 +29,20 @@ public sealed class GuestComputer(QemuRuntime runtime) : IComputerScreen, ICompu
     private void Events(params object[] events) => runtime.Qmp.Execute("input-send-event", new { events });
     public void MoveTo(ScreenPoint point)
     {
-        _pointer = new ScreenPoint(Math.Clamp(point.X, 0, 1279), Math.Clamp(point.Y, 0, 799));
-        Events(new { type = "abs", data = new { axis = "x", value = _pointer.X * 32767 / 1279 } }, new { type = "abs", data = new { axis = "y", value = _pointer.Y * 32767 / 799 } });
+        _pointer = ClampPoint(point);
+        if (!_pointerInitialized)
+        {
+            // A fresh USB tablet starts at (0,0), while X starts its cursor in the
+            // centre. A first (0,0) report can otherwise be suppressed as unchanged.
+            Events(new { type = "abs", data = new { axis = "x", value = AbsoluteCoordinate(_pointer.X == 0 ? 1 : _pointer.X - 1, 1280) } },
+                new { type = "abs", data = new { axis = "y", value = AbsoluteCoordinate(_pointer.Y == 0 ? 1 : _pointer.Y - 1, 800) } });
+            // Let the guest poll the initial USB report before publishing the target;
+            // otherwise QEMU can coalesce the two reports back into the unchanged zero.
+            Thread.Sleep(100);
+            _pointerInitialized = true;
+        }
+        Events(new { type = "abs", data = new { axis = "x", value = AbsoluteCoordinate(_pointer.X, 1280) } }, new { type = "abs", data = new { axis = "y", value = AbsoluteCoordinate(_pointer.Y, 800) } });
+        PointerMoved?.Invoke(_pointer);
     }
     public void Click(ScreenPoint point, MouseButton button = MouseButton.Left, int count = 1)
     {
@@ -34,6 +51,7 @@ public sealed class GuestComputer(QemuRuntime runtime) : IComputerScreen, ICompu
         for (var i = 0; i < Math.Clamp(count, 1, 3); i++)
         {
             Events(new { type = "btn", data = new { button = name, down = true } });
+            PointerClicked?.Invoke(_pointer);
             Thread.Sleep(40);
             Events(new { type = "btn", data = new { button = name, down = false } });
             Thread.Sleep(70);

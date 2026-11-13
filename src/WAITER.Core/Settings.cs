@@ -34,7 +34,9 @@ public sealed class Settings
     public int DiskGb { get; set; } = 10;
     public int MaxModelTurns { get; set; } = 300;
     public bool SetupComplete { get; set; }
-    [JsonIgnore] public static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WAITER");
+    /// <summary>Optional host-owned data directory; existing hosts retain their original default.</summary>
+    [JsonIgnore] public static string? DataDirectory { get; set; }
+    [JsonIgnore] public static string Root => DataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WAITER");
     [JsonIgnore] public static string VmDirectory => Path.Combine(Root, "Vm");
     [JsonIgnore] public string ApiKey
     {

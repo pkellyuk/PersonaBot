@@ -1,0 +1,131 @@
+using Avalonia.Controls;
+using Avalonia.Media;
+
+namespace Waiter.Mac;
+
+public sealed class MacPlatform : IWaiterPlatform
+{
+    private TextBox _qemu = new();
+    private NumericUpDown _cpus = new();
+    private NumericUpDown _ram = new();
+    private NumericUpDown _disk = new();
+
+    public string HostName => "macOS";
+    public bool PreferCompactLayout => false;
+    public string ApiKeyHint => "API key (stored in your macOS Keychain)";
+    public GuestProfile Profile { get; } = new()
+    {
+        MachineDescription = "macOS displays this conversation. Every tool targets a separate ARM64 Debian 13 VM in QEMU with Apple HVF, IceWM and Firefox ESR at 1280 × 800. No Mac folders, clipboard or host tools are shared. Keep files under /home/waiter. User-mode NAT reaches public and local development sites within the user's testing scope.",
+        ReopenNote = "PersonaBot on Mac reopened and restarted the Linux desktop. Guest files persist, but RAM and earlier browser tabs were not restored. Call cu_begin and inspect a fresh cu_grid before acting."
+    };
+
+    public static string FindQemu()
+    {
+        MacLog.Write("MacPlatform.FindQemu enter");
+        var paths = new[] { "/opt/homebrew/bin/qemu-system-aarch64", "/usr/local/bin/qemu-system-aarch64" }
+            .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+                .Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => Path.Combine(p, "qemu-system-aarch64")));
+        var result = paths.FirstOrDefault(File.Exists) ?? "/opt/homebrew/bin/qemu-system-aarch64";
+        MacLog.Write("MacPlatform.FindQemu exit: " + result);
+        return result;
+    }
+
+    public Task PrepareAsync(Settings settings, Action<string> status, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(status);
+        ValidateMachine(settings);
+        return MacVmImage.PrepareAsync(settings, status, token);
+    }
+
+    public IGuestRuntime CreateRuntime(Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        MacLog.Write("MacPlatform.CreateRuntime enter/exit");
+        return new MacQemuRuntime(Settings.VmDirectory);
+    }
+
+    public async Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(status);
+        MacLog.Write("MacPlatform.AfterStartAsync enter");
+        status("Checking the Debian desktop and Firefox…");
+        var result = await runtime.Shell.ExecuteAsync("test -f /opt/waiter/provisioned && DISPLAY=:0 xdotool search --onlyvisible --class firefox", token);
+        if (!result.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
+        {
+            throw new IOException("The Debian desktop is not ready. Check Vm/guest-boot.log and Vm/qemu.log.");
+        }
+        MacLog.Write("MacPlatform.AfterStartAsync exit");
+    }
+
+    public Control CreateMachineSettings(Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        MacLog.Write("MacPlatform.CreateMachineSettings enter");
+        NormalizeQemu(settings);
+        _qemu = new TextBox { Text = settings.QemuPath };
+        _cpus = new NumericUpDown { Minimum = 1, Maximum = 64, Value = Math.Min(settings.CpuCount, 4) };
+        _ram = new NumericUpDown { Minimum = 2048, Maximum = 131072, Increment = 1024, Value = settings.MemoryMb };
+        _disk = new NumericUpDown { Minimum = 10, Maximum = 512, Value = Math.Max(20, settings.DiskGb) };
+        var panel = new StackPanel { Spacing = 8 };
+        foreach (var (label, control) in new (string, Control)[]
+        {
+            ("QEMU executable", _qemu), ("Virtual CPUs", _cpus), ("RAM · MB", _ram), ("Persistent disk · GB", _disk)
+        })
+        {
+            panel.Children.Add(new TextBlock { Text = label });
+            panel.Children.Add(control);
+        }
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Apple Silicon · Debian 13 · 1280 × 800. Setup downloads Linux and installs Firefox; allow several minutes. No Mac folders are shared. Chat and guest files persist; the desktop restarts on reopening.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray
+        });
+        MacLog.Write("MacPlatform.CreateMachineSettings exit");
+        return panel;
+    }
+
+    public void ApplyMachineSettings(Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        MacLog.Write("MacPlatform.ApplyMachineSettings enter");
+        settings.QemuPath = _qemu.Text?.Trim() ?? "";
+        settings.CpuCount = (int)(_cpus.Value ?? 4);
+        settings.MemoryMb = (int)(_ram.Value ?? 4096);
+        settings.DiskGb = (int)(_disk.Value ?? 20);
+        ValidateMachine(settings);
+        MacLog.Write("MacPlatform.ApplyMachineSettings exit");
+    }
+
+    public void ValidateMachine(Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        MacLog.Write("MacPlatform.ValidateMachine enter");
+        NormalizeQemu(settings);
+        if (!File.Exists(settings.QemuPath) || Path.GetFileName(settings.QemuPath) != "qemu-system-aarch64")
+        {
+            throw new ArgumentException("Install QEMU with Homebrew and select qemu-system-aarch64.");
+        }
+        if (settings.CpuCount is < 1 or > 64 || settings.MemoryMb is < 2048 or > 131072 || settings.DiskGb is < 10 or > 512)
+        {
+            throw new ArgumentException("Use 1–64 CPUs, 2048–131072 MB RAM and 10–512 GB disk.");
+        }
+        MacLog.Write("MacPlatform.ValidateMachine exit");
+    }
+
+    private static void NormalizeQemu(Settings settings)
+    {
+        if (string.IsNullOrWhiteSpace(settings.QemuPath) || settings.QemuPath.EndsWith("qemu-system-x86_64.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.QemuPath = FindQemu();
+        }
+    }
+
+    public string MachineSummary(IGuestRuntime runtime)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        return $"{runtime.CpuCount} CPUs · {runtime.MemoryMb} MB · ARM64/HVF · 1280 × 800";
+    }
+}

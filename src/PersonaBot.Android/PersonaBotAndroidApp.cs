@@ -43,6 +43,8 @@ public sealed class PersonaBotAndroidApp : Avalonia.Application
     {
         PersonaBotLog.Info("PersonaBotAndroidApp.OnFrameworkInitializationCompleted");
         Settings.KeyStore = new AndroidKeyStore();
+        // Automaton's database and files go in PersonaBot's private folder.
+        PersonaBotDatabase.ConfigureAutomatonHome();
         base.OnFrameworkInitializationCompleted();
     }
 

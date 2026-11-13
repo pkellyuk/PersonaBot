@@ -24,6 +24,8 @@ internal static class Program
         {
             Settings.DataDirectory = Path.Combine(Settings.Root, "Smoke");
         }
+        // Automaton's database and files go in PersonaBot's folder, never ~/.automaton.
+        PersonaBotDatabase.ConfigureAutomatonHome();
         MacLog.Write("Program.Main enter");
         try
         {

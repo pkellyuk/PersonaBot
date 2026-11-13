@@ -1,4 +1,9 @@
+using System.Diagnostics;
 using System.Text.Json;
+using Automaton.Core.Interfaces;
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+using Microsoft.Data.Sqlite;
 
 namespace PersonaBot;
 
@@ -11,69 +16,289 @@ public sealed class SavedChat
     public DateTimeOffset Updated { get; set; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>Conversations share one desktop; their files never contain VM checkpoints.</summary>
+/// <summary>
+/// PersonaBot's chats, in Automaton's database and Automaton's shape: the app is one Automaton
+/// project ("personabot"), each chat is an Automaton thread, and each chat's AI history is an
+/// Automaton conversation saved through <see cref="ConversationPersistenceService"/>
+/// (ConversationState and ConversationMessages). What only PersonaBot has (the chat display with
+/// screenshots, the draft and attachment, the queue, pins, pending guidance) is in PersonaBot's own
+/// tables beside them, written in the same transaction. Conversations share one desktop; a chat
+/// never holds a VM checkpoint (see <see cref="SessionStore"/>).
+/// </summary>
 public sealed class ChatStore
 {
-    private sealed class Index
+    public const string DefaultProjectId = "personabot";
+    public const string Agent = "personabot";
+    private static readonly JsonSerializerOptions Json = new();
+    private readonly ConfigDatabase _db;
+    private readonly string _projectId;
+
+    /// <param name="projectId">The Automaton project that holds these chats; tests use their own.</param>
+    /// <param name="legacy">A pre-multichat session to turn into the first chat when the project has none.</param>
+    public ChatStore(string? projectId = null, SessionState? legacy = null)
     {
-        public string? ActiveId { get; set; }
-        public List<SavedChat> Chats { get; set; } = [];
+        _projectId = string.IsNullOrWhiteSpace(projectId) ? DefaultProjectId : projectId.Trim();
+        Trace.WriteLine($"ChatStore ctor enter: project={_projectId}");
+        _db = PersonaBotDatabase.EnsureReady();
+        // Creating the project and importing the old JSON chats commit together: a failed import
+        // leaves no project row, so it runs again next time instead of being skipped.
+        var fresh = false;
+        var imported = false;
+        _db.ExecuteInTransaction((_, _) =>
+        {
+            fresh = EnsureProject();
+            if (fresh && _projectId == DefaultProjectId)
+            {
+                imported = JsonChatImport.Import(this);
+            }
+        });
+        if (imported)
+        {
+            JsonChatImport.BackUpImportedFiles();
+        }
+        if (Chats.Count == 0)
+        {
+            Create(fresh ? legacy : null);
+        }
+        if (!Chats.Any(chat => chat.Id == ActiveId))
+        {
+            Activate(Chats[0].Id);
+        }
+        Trace.WriteLine($"ChatStore ctor exit: {Chats.Count} chats, active={ActiveId}");
     }
-    private readonly string _directory;
-    private readonly Index _index;
-    public ChatStore(string? directory = null, SessionState? legacy = null)
+
+    public string ProjectId => _projectId;
+
+    /// <summary>Pinned first, then most recently updated.</summary>
+    public IReadOnlyList<SavedChat> Chats => _db.Query(@"
+            SELECT t.Id, t.Name, t.LastModifiedAt, c.Pinned, c.Renamed
+            FROM Threads t JOIN PersonaBotChats c ON c.ThreadId = t.Id
+            WHERE t.ProjectId = @Project AND COALESCE(t.IsArchived, 0) = 0
+            ORDER BY c.Pinned DESC, t.LastModifiedAt DESC",
+            P("@Project", _projectId))
+        .Select(row => new SavedChat
+        {
+            Id = (string)row["Id"]!, Title = (string)row["Name"]!, Pinned = Convert.ToInt64(row["Pinned"]) != 0,
+            Renamed = Convert.ToInt64(row["Renamed"]) != 0, Updated = DateTimeOffset.Parse((string)row["LastModifiedAt"]!)
+        })
+        .ToList();
+
+    public string ActiveId => _db.ExecuteScalar<string>("SELECT ActiveThreadId FROM PersonaBotSession WHERE ProjectId = @Project", P("@Project", _projectId))
+        ?? throw new InvalidOperationException("No chat is active.");
+
+    /// <summary>Loads a chat's content (no VM checkpoint).</summary>
+    public SessionState Load(string id)
     {
-        _directory = directory ?? Path.Combine(Settings.Root, "Chats");
-        Directory.CreateDirectory(_directory);
-        var path = Path.Combine(_directory, "index.json");
-        var exists = File.Exists(path);
-        _index = exists ? JsonSerializer.Deserialize<Index>(File.ReadAllText(path)) ?? throw new IOException("Chat list is empty.") : new();
-        foreach (var chat in _index.Chats) _ = StatePath(chat.Id);
-        if (_index.Chats.Count == 0) Create(legacy: exists ? null : legacy);
-        if (!_index.Chats.Any(c => c.Id == _index.ActiveId)) Activate(Chats[0].Id);
+        Find(id);
+        Trace.WriteLine($"ChatStore.Load enter: {id}");
+        var state = new SessionState();
+        var conversation = new ConversationPersistenceService(StateId(id), _projectId).LoadStateAsync().GetAwaiter().GetResult();
+        state.History = conversation?.Messages?.ToList() ?? [];
+        var chat = _db.Query("SELECT * FROM PersonaBotChats WHERE ThreadId = @Id", P("@Id", id)).Single();
+        state.Draft = (string)chat["Draft"]!;
+        state.Attachment = chat["Attachment"] as byte[];
+        state.AiPaused = Convert.ToInt64(chat["AiPaused"]) != 0;
+        state.Interrupted = Convert.ToInt64(chat["Interrupted"]) != 0;
+        state.PendingInstructions = chat["PendingInstructions"] is string pending && pending.Length > 0
+            ? JsonSerializer.Deserialize<List<Message>>(pending, Json) ?? [] : [];
+        state.Transcript = _db.Query("SELECT Role, Text, Image, Time FROM PersonaBotTranscript WHERE ThreadId = @Id ORDER BY Position", P("@Id", id))
+            .Select(row => new TranscriptEntry((string)row["Role"]!, (string)row["Text"]!, row["Image"] as byte[], DateTimeOffset.Parse((string)row["Time"]!)))
+            .ToList();
+        state.Queue = _db.Query("SELECT Id, Text, Image, Time FROM PersonaBotQueue WHERE ThreadId = @Id ORDER BY Position", P("@Id", id))
+            .Select(row => new QueuedMessage((string)row["Id"]!, (string)row["Text"]!, row["Image"] as byte[], DateTimeOffset.Parse((string)row["Time"]!)))
+            .ToList();
+        Trace.WriteLine($"ChatStore.Load exit: {state.History.Count} AI messages, {state.Transcript.Count} transcript entries, {state.Queue.Count} queued");
+        return state;
     }
-    public IReadOnlyList<SavedChat> Chats => _index.Chats.OrderByDescending(c => c.Pinned).ThenByDescending(c => c.Updated).ToList();
-    public string ActiveId => _index.ActiveId!;
-    public SessionState Load(string id) { Find(id); return SessionStore.Load(StatePath(id)) ?? new(); }
+
     public SavedChat Create(SessionState? legacy = null)
     {
+        Trace.WriteLine("ChatStore.Create enter");
         var chat = new SavedChat();
-        _index.Chats.Add(chat); _index.ActiveId = chat.Id;
+        var now = DateTime.UtcNow;
+        _db.ExecuteInTransaction((_, _) =>
+        {
+            _db.SaveThread(chat.Id, _projectId, chat.Title, StateId(chat.Id), false, now, now);
+            _db.Execute("INSERT INTO PersonaBotChats (ThreadId, ProjectId, UpdatedAt) VALUES (@Id, @Project, @Now)",
+                P("@Id", chat.Id), P("@Project", _projectId), P("@Now", now.ToString("O")));
+            SetActive(chat.Id);
+        });
         Save(chat.Id, legacy ?? new());
+        Trace.WriteLine($"ChatStore.Create exit: {chat.Id}");
         return chat;
     }
+
+    /// <summary>Saves a chat's content. Any VM checkpoint on <paramref name="state"/> is ignored here.</summary>
     public void Save(string id, SessionState state)
     {
+        ArgumentNullException.ThrowIfNull(state);
         var chat = Find(id);
-        // Clone so saving a chat cannot modify the VM checkpoint held by the caller.
-        var copy = JsonSerializer.Deserialize<SessionState>(JsonSerializer.Serialize(state))!;
-        copy.SnapshotTag = null; copy.FrozenFrame = null;
-        SessionStore.Save(copy, StatePath(id));
-        chat.Updated = DateTimeOffset.UtcNow;
-        var first = state.Transcript.FirstOrDefault(e => e.Role == "You")?.Text;
-        if (!chat.Renamed && !string.IsNullOrWhiteSpace(first)) chat.Title = first.Replace('\r', ' ').Replace('\n', ' ')[..Math.Min(first.Length, 70)];
-        Persist();
+        _db.ExecuteInTransaction((_, _) => SaveContent(chat, state));
     }
-    public void Activate(string id) { Find(id); _index.ActiveId = id; Persist(); }
+
+    /// <summary>The body of <see cref="Save"/>; must run inside a database transaction.</summary>
+    internal void SaveContent(SavedChat chat, SessionState state)
+    {
+        ArgumentNullException.ThrowIfNull(chat);
+        ArgumentNullException.ThrowIfNull(state);
+        Trace.WriteLine($"ChatStore.SaveContent enter: {chat.Id}, {state.History.Count} AI messages, {state.Transcript.Count} transcript entries");
+        var now = DateTime.UtcNow;
+        var first = state.Transcript.FirstOrDefault(e => e.Role == "You")?.Text;
+        if (!chat.Renamed && !string.IsNullOrWhiteSpace(first))
+        {
+            chat.Title = first.Replace('\r', ' ').Replace('\n', ' ')[..Math.Min(first.Length, 70)];
+        }
+        // Automaton keys each stored message by its Id (ConversationMessages.MessageId, unique per chat).
+        // Automaton's own app always sets one; PersonaBot's provider replies and tool results may not, so
+        // give those a stable Id now: it sticks to the message object, and later saves reuse it.
+        foreach (var message in state.History.Where(m => string.IsNullOrWhiteSpace(m.Id)))
+        {
+            message.Id = Guid.NewGuid().ToString();
+        }
+        // The AI history, as an Automaton conversation. Saving joins this transaction.
+        var conversation = new ConversationState
+        {
+            SessionId = chat.Id, Agent = Agent, DisplayName = chat.Title, Messages = state.History.ToList()
+        };
+        if (!new ConversationPersistenceService(StateId(chat.Id), _projectId).SaveStateAsync(conversation).GetAwaiter().GetResult())
+        {
+            throw new IOException("The chat's conversation could not be saved to the database.");
+        }
+        _db.Execute("UPDATE Threads SET Name = @Name, LastModifiedAt = @Now WHERE Id = @Id",
+            P("@Name", chat.Title), P("@Now", now.ToString("O")), P("@Id", chat.Id));
+        _db.Execute(@"UPDATE PersonaBotChats SET Draft = @Draft, Attachment = @Attachment, AiPaused = @Paused, Interrupted = @Interrupted,
+                PendingInstructions = @Pending, UpdatedAt = @Now WHERE ThreadId = @Id",
+            P("@Draft", state.Draft ?? ""), P("@Attachment", state.Attachment), P("@Paused", state.AiPaused ? 1 : 0),
+            P("@Interrupted", state.Interrupted ? 1 : 0), P("@Pending", JsonSerializer.Serialize(state.PendingInstructions, Json)),
+            P("@Now", now.ToString("O")), P("@Id", chat.Id));
+        SaveTranscript(chat.Id, state.Transcript);
+        _db.Execute("DELETE FROM PersonaBotQueue WHERE ThreadId = @Id", P("@Id", chat.Id));
+        var position = 0;
+        foreach (var item in state.Queue)
+        {
+            _db.Execute("INSERT INTO PersonaBotQueue (ThreadId, Position, Id, Text, Image, Time) VALUES (@Thread, @Position, @Id, @Text, @Image, @Time)",
+                P("@Thread", chat.Id), P("@Position", position++), P("@Id", item.Id), P("@Text", item.Text), P("@Image", item.Image), P("@Time", item.Time.ToString("O")));
+        }
+        chat.Updated = now;
+        Trace.WriteLine("ChatStore.SaveContent exit");
+    }
+
+    /// <summary>
+    /// The transcript only grows, so only new entries are written (screenshots are stored once).
+    /// If the stored entries no longer match the start of the new transcript, it is rewritten.
+    /// </summary>
+    private void SaveTranscript(string id, IReadOnlyList<TranscriptEntry> transcript)
+    {
+        var stored = Convert.ToInt32(_db.ExecuteScalar<long>("SELECT COUNT(*) FROM PersonaBotTranscript WHERE ThreadId = @Id", P("@Id", id)));
+        var keep = stored;
+        if (stored > transcript.Count)
+        {
+            keep = 0;
+        }
+        else if (stored > 0)
+        {
+            var last = _db.Query("SELECT Role, Text, Time FROM PersonaBotTranscript WHERE ThreadId = @Id AND Position = @Position",
+                P("@Id", id), P("@Position", stored - 1)).SingleOrDefault();
+            var expected = transcript[stored - 1];
+            if (last == null || (string)last["Role"]! != expected.Role || (string)last["Text"]! != expected.Text
+                || (string)last["Time"]! != expected.Time.ToString("O"))
+            {
+                keep = 0;
+            }
+        }
+        if (keep == 0 && stored > 0)
+        {
+            _db.Execute("DELETE FROM PersonaBotTranscript WHERE ThreadId = @Id", P("@Id", id));
+        }
+        for (var position = keep; position < transcript.Count; position++)
+        {
+            var entry = transcript[position];
+            _db.Execute("INSERT INTO PersonaBotTranscript (ThreadId, Position, Role, Text, Image, Time) VALUES (@Id, @Position, @Role, @Text, @Image, @Time)",
+                P("@Id", id), P("@Position", position), P("@Role", entry.Role), P("@Text", entry.Text), P("@Image", entry.Image), P("@Time", entry.Time.ToString("O")));
+        }
+        Trace.WriteLine($"ChatStore.SaveTranscript: kept {keep}, wrote {transcript.Count - keep}");
+    }
+
+    public void Activate(string id)
+    {
+        Find(id);
+        _db.ExecuteInTransaction((_, _) => SetActive(id));
+    }
+
     public void Rename(string id, string title)
     {
         if (string.IsNullOrWhiteSpace(title)) throw new ArgumentException("Enter a chat name.");
-        var chat = Find(id); chat.Title = title.Trim(); chat.Renamed = true; Persist();
+        Find(id);
+        _db.ExecuteInTransaction((_, _) =>
+        {
+            _db.RenameThread(id, title.Trim());
+            _db.Execute("UPDATE PersonaBotChats SET Renamed = 1 WHERE ThreadId = @Id", P("@Id", id));
+        });
     }
-    public void Pin(string id, bool pinned) { Find(id).Pinned = pinned; Persist(); }
+
+    public void Pin(string id, bool pinned)
+    {
+        Find(id);
+        _db.Execute("UPDATE PersonaBotChats SET Pinned = @Pinned WHERE ThreadId = @Id", P("@Pinned", pinned ? 1 : 0), P("@Id", id));
+    }
+
     public void Delete(string id)
     {
-        var chat = Find(id); _index.Chats.Remove(chat);
-        if (_index.ActiveId == id) _index.ActiveId = Chats.FirstOrDefault()?.Id;
-        if (_index.Chats.Count == 0) Create(); else Persist();
-        File.Delete(StatePath(id));
+        Find(id);
+        Trace.WriteLine($"ChatStore.Delete enter: {id}");
+        _db.ExecuteInTransaction((_, _) =>
+        {
+            new ConversationPersistenceService(StateId(id), _projectId).DeleteStateAndArchives();
+            _db.Execute("DELETE FROM PersonaBotTranscript WHERE ThreadId = @Id", P("@Id", id));
+            _db.Execute("DELETE FROM PersonaBotQueue WHERE ThreadId = @Id", P("@Id", id));
+            _db.Execute("DELETE FROM PersonaBotChats WHERE ThreadId = @Id", P("@Id", id));
+            _db.DeleteThread(id);
+        });
+        var remaining = Chats;
+        if (remaining.Count == 0)
+        {
+            Create();
+        }
+        else if (CurrentActiveOrNull() == id)
+        {
+            Activate(remaining[0].Id);
+        }
+        Trace.WriteLine("ChatStore.Delete exit");
     }
-    private SavedChat Find(string id) => _index.Chats.FirstOrDefault(c => c.Id == id) ?? throw new ArgumentException("Chat does not exist.");
-    private string StatePath(string id) => Guid.TryParseExact(id, "N", out _) ? Path.Combine(_directory, id + ".json") : throw new IOException("Invalid chat identifier.");
-    private void Persist()
+
+    /// <summary>The Automaton conversation id of a chat: "{project}/{chat}".</summary>
+    public string StateId(string id) => _projectId + "/" + id;
+
+    internal SavedChat Find(string id)
     {
-        var path = Path.Combine(_directory, "index.json");
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(_index));
-        File.Move(path + ".tmp", path, true);
+        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParseExact(id, "N", out _)) throw new ArgumentException("Invalid chat identifier.");
+        return Chats.FirstOrDefault(c => c.Id == id) ?? throw new ArgumentException("Chat does not exist.");
     }
+
+    internal string? CurrentActiveOrNull() =>
+        _db.ExecuteScalar<string>("SELECT ActiveThreadId FROM PersonaBotSession WHERE ProjectId = @Project", P("@Project", _projectId));
+
+    /// <summary>Points the session at a chat; must run inside a database transaction.</summary>
+    internal void SetActive(string id)
+    {
+        _db.Execute(@"INSERT INTO PersonaBotSession (ProjectId, ActiveThreadId, UpdatedAt) VALUES (@Project, @Id, @Now)
+                ON CONFLICT(ProjectId) DO UPDATE SET ActiveThreadId = excluded.ActiveThreadId, UpdatedAt = excluded.UpdatedAt",
+            P("@Project", _projectId), P("@Id", id), P("@Now", DateTime.UtcNow.ToString("O")));
+    }
+
+    /// <summary>Creates the project row if missing. True when it was just created (a fresh database for this project).</summary>
+    private bool EnsureProject()
+    {
+        var exists = _db.ExecuteScalar<long>("SELECT COUNT(*) FROM Projects WHERE Id = @Id", P("@Id", _projectId)) > 0;
+        if (exists) return false;
+        var now = DateTime.UtcNow.ToString("O");
+        _db.Execute("INSERT INTO Projects (Id, Name, Path, CreatedAt, UpdatedAt) VALUES (@Id, @Name, @Path, @Now, @Now)",
+            P("@Id", _projectId), P("@Name", _projectId == DefaultProjectId ? "PersonaBot" : _projectId), P("@Path", Settings.Root), P("@Now", now));
+        Trace.WriteLine($"ChatStore.EnsureProject: created project {_projectId}");
+        return true;
+    }
+
+    internal ConfigDatabase Database => _db;
+
+    internal static SqliteParameter P(string name, object? value) => new(name, value ?? DBNull.Value);
 }

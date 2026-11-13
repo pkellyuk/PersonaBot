@@ -1,0 +1,122 @@
+using System.Diagnostics;
+using Automaton.Core.Services;
+
+namespace PersonaBot;
+
+/// <summary>
+/// PersonaBot keeps its data in Automaton's SQLite database (<see cref="ConfigDatabase"/>, config.db)
+/// so Automaton's infrastructure (conversations, threads, search, and later calendar, goals and the
+/// master/slave link) works over PersonaBot's data as it is.
+///
+/// The database lives in PersonaBot's own data folder (<see cref="Settings.Root"/>), never in the
+/// user's real Automaton home (%USERPROFILE%\.automaton): <see cref="ConfigureAutomatonHome"/> points
+/// <see cref="AutomatonPaths"/> there before anything opens the database, and <see cref="EnsureReady"/>
+/// refuses to continue if the database ended up anywhere else.
+///
+/// PersonaBot's own tables sit beside Automaton's (prefixed PersonaBot) instead of changing Automaton's
+/// schema: the chat display with its screenshots, the draft, the queue, pins, and the session's VM checkpoint.
+/// </summary>
+public static class PersonaBotDatabase
+{
+    public const string DatabaseFileName = "config.db";
+    private static readonly object Gate = new();
+    private static bool _ready;
+
+    /// <summary>
+    /// Points Automaton's data folder at PersonaBot's. Hosts call this at start-up, after the data
+    /// folder is final (after <see cref="Settings.MigrateLegacyData"/> and any host override) and
+    /// before anything else can touch <see cref="AutomatonPaths"/>. Safe to call again with the same folder.
+    /// </summary>
+    public static void ConfigureAutomatonHome()
+    {
+        var root = Path.GetFullPath(Settings.Root);
+        Trace.WriteLine($"PersonaBotDatabase.ConfigureAutomatonHome enter: {root}");
+        Directory.CreateDirectory(root);
+        AutomatonPaths.ConfigureHomeDirectory(root);
+        Trace.WriteLine("PersonaBotDatabase.ConfigureAutomatonHome exit");
+    }
+
+    /// <summary>
+    /// Opens the database (configuring the home folder if no host did), checks it is PersonaBot's own,
+    /// creates PersonaBot's tables and the PersonaBot project row, and imports the old JSON chat files once.
+    /// </summary>
+    public static ConfigDatabase EnsureReady()
+    {
+        lock (Gate)
+        {
+            if (_ready)
+            {
+                return ConfigDatabase.Instance;
+            }
+            Trace.WriteLine("PersonaBotDatabase.EnsureReady enter");
+            ConfigureAutomatonHome();
+            var db = ConfigDatabase.Instance;
+            var expected = Path.GetFullPath(Path.Combine(AutomatonPaths.HomeDirectory, DatabaseFileName));
+            var userAutomaton = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), AutomatonPaths.AutomatonDirectoryName));
+            if (!string.Equals(Path.GetFullPath(db.DatabasePath), expected, StringComparison.OrdinalIgnoreCase)
+                || Path.GetFullPath(db.DatabasePath).StartsWith(userAutomaton + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"PersonaBot's database resolved to '{db.DatabasePath}', not its own data folder. Refusing to use another Automaton installation's data.");
+            }
+            CreateTables(db);
+            _ready = true;
+            Trace.WriteLine($"PersonaBotDatabase.EnsureReady exit: {db.DatabasePath}");
+            return db;
+        }
+    }
+
+    private static void CreateTables(ConfigDatabase db)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        Trace.WriteLine("PersonaBotDatabase.CreateTables enter");
+        db.ExecuteInTransaction((_, _) =>
+        {
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotChats (
+                    ThreadId TEXT PRIMARY KEY,
+                    ProjectId TEXT NOT NULL,
+                    Pinned INTEGER NOT NULL DEFAULT 0,
+                    Renamed INTEGER NOT NULL DEFAULT 0,
+                    Draft TEXT NOT NULL DEFAULT '',
+                    Attachment BLOB,
+                    AiPaused INTEGER NOT NULL DEFAULT 0,
+                    Interrupted INTEGER NOT NULL DEFAULT 0,
+                    PendingInstructions TEXT,
+                    UpdatedAt TEXT NOT NULL
+                )");
+            db.Execute("CREATE INDEX IF NOT EXISTS idx_personabotchats_project ON PersonaBotChats(ProjectId)");
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotTranscript (
+                    ThreadId TEXT NOT NULL,
+                    Position INTEGER NOT NULL,
+                    Role TEXT NOT NULL,
+                    Text TEXT NOT NULL,
+                    Image BLOB,
+                    Time TEXT NOT NULL,
+                    PRIMARY KEY (ThreadId, Position)
+                )");
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotQueue (
+                    ThreadId TEXT NOT NULL,
+                    Position INTEGER NOT NULL,
+                    Id TEXT NOT NULL,
+                    Text TEXT NOT NULL,
+                    Image BLOB,
+                    Time TEXT NOT NULL,
+                    PRIMARY KEY (ThreadId, Position)
+                )");
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotSession (
+                    ProjectId TEXT PRIMARY KEY,
+                    ActiveThreadId TEXT,
+                    Saved INTEGER NOT NULL DEFAULT 0,
+                    SnapshotTag TEXT,
+                    CpuCount INTEGER NOT NULL DEFAULT 0,
+                    MemoryMb INTEGER NOT NULL DEFAULT 0,
+                    FrozenFrame BLOB,
+                    UpdatedAt TEXT NOT NULL
+                )");
+        });
+        Trace.WriteLine("PersonaBotDatabase.CreateTables exit");
+    }
+}

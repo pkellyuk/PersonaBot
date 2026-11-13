@@ -23,22 +23,36 @@ public sealed class SessionState
 
 public sealed record TranscriptEntry(string Role, string Text, byte[]? Image, DateTimeOffset Time);
 
+/// <summary>
+/// The app's session: the open chat plus the VM checkpoint that goes with it. Without a path it lives in
+/// PersonaBot's database (the PersonaBotSession row and the open chat), saved in one transaction so the
+/// checkpoint and the chat always match. With a path it reads or writes a JSON file (the pre-database
+/// format, used by the one-time import and by tests).
+/// </summary>
 public static class SessionStore
 {
-    public static string DefaultPath => Path.Combine(Settings.Root, "session.json");
+    /// <summary>Where the pre-database session file lived; imported once, then renamed session.json.imported.</summary>
+    public static string LegacyPath => Path.Combine(Settings.Root, "session.json");
+
     public static SessionState? Load(string? path = null)
     {
-        path ??= DefaultPath;
+        if (path == null)
+        {
+            return LoadFromDatabase();
+        }
         if (!File.Exists(path)) return null;
         var state = JsonSerializer.Deserialize<SessionState>(File.ReadAllText(path)) ?? throw new IOException("The saved session is empty.");
-        if (state.Version != 1) throw new IOException("This saved session needs a compatible PersonaBot version.");
-        if (state.SnapshotTag != null && (!GuestShellText.IsCheckpointTag(state.SnapshotTag) || state.CpuCount is < 1 or > 256 || state.MemoryMb is < 1024 or > 131072))
-            throw new IOException("The saved VM checkpoint configuration is invalid.");
-        return state;
+        return Validate(state);
     }
+
     public static void Save(SessionState state, string? path = null)
     {
-        path ??= DefaultPath;
+        ArgumentNullException.ThrowIfNull(state);
+        if (path == null)
+        {
+            SaveToDatabase(state);
+            return;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var temporary = path + ".tmp";
         using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -47,5 +61,59 @@ public static class SessionStore
             stream.Flush(flushToDisk: true);
         }
         File.Move(temporary, path, overwrite: true);
+    }
+
+    private static SessionState Validate(SessionState state)
+    {
+        if (state.Version != 1) throw new IOException("This saved session needs a compatible PersonaBot version.");
+        if (state.SnapshotTag != null && (!GuestShellText.IsCheckpointTag(state.SnapshotTag) || state.CpuCount is < 1 or > 256 || state.MemoryMb is < 1024 or > 131072))
+            throw new IOException("The saved VM checkpoint configuration is invalid.");
+        return state;
+    }
+
+    /// <summary>The open chat and its VM checkpoint, or null if the app has never saved a session.</summary>
+    private static SessionState? LoadFromDatabase()
+    {
+        System.Diagnostics.Trace.WriteLine("SessionStore.LoadFromDatabase enter");
+        var store = new ChatStore();
+        var row = store.Database.Query("SELECT * FROM PersonaBotSession WHERE ProjectId = @Project AND Saved = 1",
+            ChatStore.P("@Project", store.ProjectId)).SingleOrDefault();
+        if (row == null)
+        {
+            System.Diagnostics.Trace.WriteLine("SessionStore.LoadFromDatabase exit: no saved session");
+            return null;
+        }
+        var state = store.Load(store.ActiveId);
+        state.SnapshotTag = row["SnapshotTag"] as string;
+        state.CpuCount = Convert.ToInt32(row["CpuCount"]);
+        state.MemoryMb = Convert.ToInt32(row["MemoryMb"]);
+        state.FrozenFrame = row["FrozenFrame"] as byte[];
+        System.Diagnostics.Trace.WriteLine($"SessionStore.LoadFromDatabase exit: chat={store.ActiveId}, checkpoint={state.SnapshotTag ?? "none"}");
+        return Validate(state);
+    }
+
+    /// <summary>Saves the open chat's content and the session row (checkpoint) in one transaction.</summary>
+    private static void SaveToDatabase(SessionState state)
+    {
+        System.Diagnostics.Trace.WriteLine($"SessionStore.SaveToDatabase enter: checkpoint={state.SnapshotTag ?? "none"}");
+        var store = new ChatStore();
+        var active = store.Find(store.ActiveId);
+        store.Database.ExecuteInTransaction((_, _) =>
+        {
+            store.SaveContent(active, state);
+            WriteSessionRow(store, state);
+        });
+        System.Diagnostics.Trace.WriteLine("SessionStore.SaveToDatabase exit");
+    }
+
+    /// <summary>Writes the checkpoint fields of the session row; must run inside a database transaction.</summary>
+    internal static void WriteSessionRow(ChatStore store, SessionState state)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(state);
+        store.Database.Execute(@"UPDATE PersonaBotSession SET Saved = 1, SnapshotTag = @Tag, CpuCount = @Cpu, MemoryMb = @Memory,
+                FrozenFrame = @Frame, UpdatedAt = @Now WHERE ProjectId = @Project",
+            ChatStore.P("@Tag", state.SnapshotTag), ChatStore.P("@Cpu", state.CpuCount), ChatStore.P("@Memory", state.MemoryMb),
+            ChatStore.P("@Frame", state.FrozenFrame), ChatStore.P("@Now", DateTime.UtcNow.ToString("O")), ChatStore.P("@Project", store.ProjectId));
     }
 }

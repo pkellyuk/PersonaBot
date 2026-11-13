@@ -11,6 +11,8 @@ internal static class Program
     {
         // Before anything reads Settings.Root: carry a WAITER install's data over to PersonaBot.
         Settings.MigrateLegacyData(line => System.Diagnostics.Trace.WriteLine(line));
+        // Automaton's database and files go in PersonaBot's folder, never %USERPROFILE%\.automaton.
+        PersonaBotDatabase.ConfigureAutomatonHome();
         Settings.KeyStore = new DpapiKeyStore();
         if (args.SequenceEqual(new[] { "--smoke-resume" }))
         {

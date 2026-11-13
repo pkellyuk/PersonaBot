@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/PersonaBot.Mac/PersonaBot.Mac.csproj" />
+  <Project Path="src/PersonaBot.Mac.Tests/PersonaBot.Mac.Tests.csproj" />
+</Solution>

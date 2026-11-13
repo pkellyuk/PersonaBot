@@ -25,9 +25,9 @@ fi
 export AVALONIA_TELEMETRY_OPTOUT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
 echo "Building PersonaBot Mac with $dotnet"
 "$dotnet" --version
-"$dotnet" restore WAITER.Mac.slnx --runtime osx-arm64
-"$dotnet" test WAITER.Mac.slnx --no-restore --runtime osx-arm64 --disable-build-servers -m:1 --nologo
-"$dotnet" publish src/WAITER.Mac/WAITER.Mac.csproj -c Release -r osx-arm64 --self-contained true \
+"$dotnet" restore PersonaBot.Mac.slnx --runtime osx-arm64
+"$dotnet" test PersonaBot.Mac.slnx --no-restore --runtime osx-arm64 --disable-build-servers -m:1 --nologo
+"$dotnet" publish src/PersonaBot.Mac/PersonaBot.Mac.csproj -c Release -r osx-arm64 --self-contained true \
     --disable-build-servers -m:1 -p:PublishSingleFile=false -p:PublishReadyToRun=false -o artifacts/mac-publish
 
 app="$repo/artifacts/PersonaBot.app"
@@ -37,8 +37,8 @@ iconset="$repo/artifacts/PersonaBot.iconset"
 mkdir -p "$iconset"
 # The PersonaBot app icon (the Accountant), already padded to Apple's 824/1024 icon grid.
 # Frames up to 48 px use the head-only small icon; larger frames use the full icon.
-icon="$repo/src/WAITER.UI/Assets/personabot-icon-macos-1024.png"
-small_icon="$repo/src/WAITER.UI/Assets/personabot-icon-small-macos-512.png"
+icon="$repo/src/PersonaBot.UI/Assets/personabot-icon-macos-1024.png"
+small_icon="$repo/src/PersonaBot.UI/Assets/personabot-icon-small-macos-512.png"
 iconframe() {
     local pixels=$1 out=$2 source="$icon"
     if (( pixels <= 48 )); then

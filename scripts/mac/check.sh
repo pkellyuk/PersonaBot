@@ -8,4 +8,4 @@ if [[ ! -x "$dotnet" ]]; then
     dotnet=$(command -v dotnet || echo /opt/homebrew/bin/dotnet)
 fi
 export AVALONIA_TELEMETRY_OPTOUT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
-"$dotnet" test WAITER.Mac.slnx --runtime osx-arm64 --disable-build-servers -m:1 --nologo
+"$dotnet" test PersonaBot.Mac.slnx --runtime osx-arm64 --disable-build-servers -m:1 --nologo

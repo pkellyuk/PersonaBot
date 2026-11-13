@@ -1,4 +1,0 @@
-<Solution>
-  <Project Path="src/WAITER.Mac/WAITER.Mac.csproj" />
-  <Project Path="src/WAITER.Mac.Tests/WAITER.Mac.Tests.csproj" />
-</Solution>

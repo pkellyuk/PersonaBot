@@ -376,7 +376,7 @@ FodyWeavers.xsd
 /avd_screen*.png
 /demo-video
 
-# WAITER local runtime assets and validation logs
+# PersonaBot local runtime assets and validation logs
 *.qcow2
 *.iso
 waiter-*.log

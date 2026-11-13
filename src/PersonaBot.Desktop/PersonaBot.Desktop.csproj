@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>PersonaBot</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The .exe's icon in Explorer, Start and the taskbar: the PersonaBot app icon. -->
+    <ApplicationIcon>../PersonaBot.UI/Assets/personabot.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.0.2" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.7" />
+    <ProjectReference Include="../PersonaBot.UI/PersonaBot.UI.csproj" />
+  </ItemGroup>
+</Project>

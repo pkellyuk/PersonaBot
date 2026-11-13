@@ -102,6 +102,18 @@ public sealed class MacHostTests
     }
 
     [Fact]
+    public void ConcurrentKeyReadsUnlockOnlyOncePerSession()
+    {
+        var backend = new MemoryKeychain();
+        var reference = new KeychainKeyStore(backend).Protect("synthetic");
+        var session = new KeychainKeyStore(backend);
+        Parallel.For(0, 20, _ => Assert.Equal("synthetic", session.Unprotect(reference)));
+        Assert.Equal(1, backend.ReadCount);
+        Assert.Equal("synthetic", new KeychainKeyStore(backend).Unprotect(reference));
+        Assert.Equal(2, backend.ReadCount);
+    }
+
+    [Fact]
     public void KeychainFailureCannotFallBackToPlaintext()
     {
         var store = new KeychainKeyStore(new FailingKeychain());
@@ -125,7 +137,12 @@ public sealed class MacHostTests
     {
         private readonly Dictionary<string, byte[]> _items = [];
         public void Add(string account, byte[] value) => _items.Add(account, value.ToArray());
-        public byte[] Read(string account) => _items[account].ToArray();
+        public int ReadCount { get; private set; }
+        public byte[] Read(string account)
+        {
+            ReadCount++;
+            return _items[account].ToArray();
+        }
         public void Delete(string account) => _items.Remove(account);
     }
 

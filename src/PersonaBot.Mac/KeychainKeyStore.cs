@@ -16,6 +16,9 @@ public sealed class KeychainKeyStore : IKeyStore
 {
     private const string Prefix = "keychain:PersonaBot:";
     private readonly IKeychainBackend _backend;
+    private readonly object _gate = new();
+    // Keep successful unlocks in memory for this process, just like provider credentials.
+    private readonly Dictionary<string, string> _unlocked = new(StringComparer.Ordinal);
 
     public KeychainKeyStore() : this(new NativeKeychain()) { }
 
@@ -34,7 +37,9 @@ public sealed class KeychainKeyStore : IKeyStore
         {
             _backend.Add(account, bytes);
             MacLog.Write("KeychainKeyStore.Protect exit: stored in Keychain");
-            return Prefix + account;
+            var reference = Prefix + account;
+            lock (_gate) _unlocked[reference] = plain;
+            return reference;
         }
         finally
         {
@@ -50,17 +55,23 @@ public sealed class KeychainKeyStore : IKeyStore
         {
             throw new ArgumentException("Invalid PersonaBot Keychain reference.", nameof(protectedValue));
         }
-        MacLog.Write("KeychainKeyStore.Unprotect enter");
-        var bytes = _backend.Read(protectedValue[Prefix.Length..]);
-        try
+        // Serialize reads so concurrent callers cannot open duplicate authorization dialogs.
+        lock (_gate)
         {
-            var value = Encoding.UTF8.GetString(bytes);
-            MacLog.Write("KeychainKeyStore.Unprotect exit");
-            return value;
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(bytes);
+            if (_unlocked.TryGetValue(protectedValue, out var cached)) return cached;
+            MacLog.Write("KeychainKeyStore.Unprotect enter");
+            var bytes = _backend.Read(protectedValue[Prefix.Length..]);
+            try
+            {
+                var value = Encoding.UTF8.GetString(bytes);
+                _unlocked[protectedValue] = value;
+                MacLog.Write("KeychainKeyStore.Unprotect exit");
+                return value;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
         }
     }
 }

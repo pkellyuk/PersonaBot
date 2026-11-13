@@ -51,13 +51,12 @@ public sealed class Settings
     /// <summary>
     /// Moves data from the old WAITER folder to the PersonaBot folder the first time the renamed app
     /// starts: settings, chats, the VM disk and its RAM checkpoint all carry over. Hosts call this
-    /// before anything reads <see cref="Root"/>. It does nothing if a host set <see cref="DataDirectory"/>,
-    /// if the PersonaBot folder already exists, or if there is no WAITER folder. If the move fails
-    /// (for example, the old app is still running), this run keeps using the WAITER folder and the
-    /// move is tried again next time.
+    /// before anything reads <see cref="Root"/>. It does nothing if a host set <see cref="DataDirectory"/>.
+    /// If the move fails (for example, the old app is still running), this run keeps using the WAITER
+    /// folder and the move is tried again next time.
     /// </summary>
     /// <param name="log">Receives one line per step; must not be null.</param>
-    /// <returns>A short description of what happened.</returns>
+    /// <returns>What happened: see <see cref="MigrateData"/>.</returns>
     public static string MigrateLegacyData(Action<string> log)
     {
         ArgumentNullException.ThrowIfNull(log);
@@ -67,26 +66,74 @@ public sealed class Settings
             log("Settings.MigrateLegacyData exit: host-owned data directory, nothing to move");
             return "host data directory";
         }
-        if (Directory.Exists(DefaultRoot))
+        var result = MigrateData(LegacyRoot, DefaultRoot, log);
+        if (result.StartsWith("move failed", StringComparison.Ordinal))
         {
-            log("Settings.MigrateLegacyData exit: PersonaBot folder already exists");
-            return "already migrated";
+            DataDirectory = LegacyRoot;
+            log("Settings.MigrateLegacyData: using the WAITER folder for this run");
         }
-        if (!Directory.Exists(LegacyRoot))
+        log("Settings.MigrateLegacyData exit: " + result);
+        return result;
+    }
+
+    /// <summary>
+    /// Moves an old data folder into a new one. The new folder counts as already in use only if it
+    /// holds real data (settings.json or the Vm folder); a folder that only has stray files, such as a
+    /// log written before the first start, receives the old folder's entries beside them.
+    /// Returns "fresh install", "already migrated", "moved", "merged" or "move failed: reason".
+    /// </summary>
+    public static string MigrateData(string legacy, string target, Action<string> log)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(legacy);
+        ArgumentException.ThrowIfNullOrWhiteSpace(target);
+        ArgumentNullException.ThrowIfNull(log);
+        log($"Settings.MigrateData enter: '{legacy}' -> '{target}'");
+        if (!Directory.Exists(legacy))
         {
-            log("Settings.MigrateLegacyData exit: no WAITER folder, fresh install");
+            log("Settings.MigrateData exit: no old folder");
             return "fresh install";
+        }
+        if (File.Exists(Path.Combine(target, "settings.json")) || Directory.Exists(Path.Combine(target, "Vm")))
+        {
+            log("Settings.MigrateData exit: the new folder already holds settings or a VM; the old folder is left as it is");
+            return "already migrated";
         }
         try
         {
-            Directory.Move(LegacyRoot, DefaultRoot);
-            log("Settings.MigrateLegacyData exit: moved the WAITER folder to PersonaBot");
-            return "moved";
+            if (!Directory.Exists(target))
+            {
+                Directory.Move(legacy, target);
+                log("Settings.MigrateData exit: moved the whole folder");
+                return "moved";
+            }
+            foreach (var entry in Directory.EnumerateFileSystemEntries(legacy).ToList())
+            {
+                var destination = Path.Combine(target, Path.GetFileName(entry));
+                if (File.Exists(destination) || Directory.Exists(destination))
+                {
+                    log($"Settings.MigrateData: kept the new folder's '{Path.GetFileName(entry)}', the old one stays behind");
+                    continue;
+                }
+                if (Directory.Exists(entry))
+                {
+                    Directory.Move(entry, destination);
+                }
+                else
+                {
+                    File.Move(entry, destination);
+                }
+                log($"Settings.MigrateData: moved '{Path.GetFileName(entry)}'");
+            }
+            if (!Directory.EnumerateFileSystemEntries(legacy).Any())
+            {
+                Directory.Delete(legacy);
+            }
+            log("Settings.MigrateData exit: merged into the existing folder");
+            return "merged";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            DataDirectory = LegacyRoot;
-            log($"Settings.MigrateLegacyData exit: move failed ({ex.Message}); using the WAITER folder for this run");
+            log($"Settings.MigrateData exit: move failed ({ex.Message})");
             return "move failed: " + ex.Message;
         }
     }

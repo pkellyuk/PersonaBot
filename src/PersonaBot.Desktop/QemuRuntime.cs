@@ -68,8 +68,13 @@ public sealed class QemuRuntime : IGuestRuntime
         _ = Task.Run(async () => { var errors = await _process.StandardError.ReadToEndAsync(); await File.WriteAllTextAsync(Path.Combine(DirectoryPath, "qemu.log"), errors); });
         await Task.Delay(700, token);
         if (_process.HasExited) throw new IOException("QEMU stopped. Check Vm/qemu.log.");
-        await Qmp.ConnectAsync(qmpPort, token);
-        if (Restored) await Qmp.ExecuteAsync("cont", token: token);
+        // With -loadvm, QEMU reads the whole saved RAM image before it answers QMP. Under TCG with
+        // gigabytes of RAM that took longer than the default 15 s on a cold file cache, which
+        // cancelled the restore ("The operation was canceled").
+        var resumeWait = Restored ? TimeSpan.FromMinutes(10) : (TimeSpan?)null;
+        System.Diagnostics.Trace.WriteLine($"QemuRuntime.StartAsync: connecting QMP, restoring={Restored}, wait={resumeWait?.TotalMinutes ?? 0.25} min");
+        await Qmp.ConnectAsync(qmpPort, token, resumeWait);
+        if (Restored) await Qmp.ExecuteAsync("cont", token: token, timeoutDuration: TimeSpan.FromMinutes(2));
         DisplayReady?.Invoke();
         var bootLog = Path.Combine(DirectoryPath, "guest-boot.log");
         using var bootTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);

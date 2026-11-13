@@ -10,14 +10,25 @@ public sealed class QmpClient : IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1);
     private StreamReader? _reader;
     private StreamWriter? _writer;
-    public async Task ConnectAsync(int port, CancellationToken token)
+    /// <summary>
+    /// Connects and enters command mode. <paramref name="readyTimeout"/> bounds how long QEMU may take
+    /// to answer its first command (default 15 s). A VM started with -loadvm answers only after it has
+    /// read the whole saved RAM image, which can take minutes, so the resume path passes a longer one.
+    /// </summary>
+    public async Task ConnectAsync(int port, CancellationToken token, TimeSpan? readyTimeout = null)
     {
+        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), "Use a valid loopback port.");
+        if (readyTimeout is { } limit && limit <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(readyTimeout), "The ready timeout must be positive.");
+        System.Diagnostics.Trace.WriteLine($"QmpClient.ConnectAsync enter: port={port}, readyTimeout={readyTimeout?.TotalSeconds ?? 15}s");
         await _socket.ConnectAsync("127.0.0.1", port, token);
         _reader = new StreamReader(_socket.GetStream(), Encoding.UTF8, false, leaveOpen: true);
         _writer = new StreamWriter(_socket.GetStream(), new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
-        var greeting = await _reader.ReadLineAsync(token);
+        using var greetingTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        greetingTimeout.CancelAfter(readyTimeout ?? TimeSpan.FromSeconds(15));
+        var greeting = await _reader.ReadLineAsync(greetingTimeout.Token);
         if (greeting is null || !greeting.Contains("QMP")) throw new IOException("QEMU did not send a QMP greeting.");
-        await ExecuteAsync("qmp_capabilities", null, token);
+        await ExecuteAsync("qmp_capabilities", null, token, readyTimeout);
+        System.Diagnostics.Trace.WriteLine("QmpClient.ConnectAsync exit: QMP ready");
     }
     public async Task<JsonElement> ExecuteAsync(string operation, object? arguments = null, CancellationToken token = default, TimeSpan? timeoutDuration = null)
     {

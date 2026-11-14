@@ -37,7 +37,7 @@ public sealed partial class PersonaBotView
         };
         _floatChat.Padding = new Thickness(10, 5); _floatChat.FontSize = 12;
         bar.Children.Add(_floatChat); bar.Children.Add(_chatPosition);
-        ToolTip.SetTip(dragHandle, "In floating mode, drag this header to move the chat. Resize from its bottom-right corner.");
+        ToolTip.SetTip(dragHandle, "Drag to move the chat. Drag any edge or corner to resize it.");
         dragHandle.PointerPressed += (_, e) =>
         {
             if (!_settings.ChatFloating || _layoutBody == null || _chatCard == null || !e.GetCurrentPoint(dragHandle).Properties.IsLeftButtonPressed) return;
@@ -89,7 +89,7 @@ public sealed partial class PersonaBotView
         chat.ZIndex = 1;
         _chatResize!.IsVisible = _settings.ChatFloating;
         _floatChat!.Content = _settings.ChatFloating ? "Dock chat" : "Float chat";
-        _chatTitle!.Text = _settings.ChatFloating ? "⠿ Testing chat · drag to move" : "Testing chat";
+        ApplyChatWindowChrome(_settings.ChatFloating);
         _chatDragHandle!.Cursor = new Cursor(_settings.ChatFloating ? StandardCursorType.SizeAll : StandardCursorType.Arrow);
         _updatingChatPosition = true;
         _chatPosition!.SelectedItem = _settings.ChatDockPosition;

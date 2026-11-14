@@ -1,0 +1,360 @@
+using System.Diagnostics;
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace PersonaBot;
+
+/// <summary>
+/// The Calendar (PERSONAS.md §4): a week of every bot's bookings, beside Snapshots. Bookings are
+/// Automaton calendar tasks (see <see cref="PersonaCalendar"/>); a desktop booking that would overlap
+/// another is refused and the next free times are offered.
+/// </summary>
+public sealed partial class PersonaBotView
+{
+    private const double HourHeight = 44;
+    private DateTime _calendarWeek = StartOfWeek(DateTime.Today);
+    private PersonaCalendar? _calendar;
+    private readonly Grid _floatLayer = new();
+    private FloatingWindow? _calendarWindow;
+
+    /// <summary>
+    /// Shows the calendar, or a booking, in its floating window (a dialog on a phone, which has no room
+    /// to float one).
+    /// </summary>
+    private void ShowInCalendarWindow(string title, Control content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (_platform.PreferCompactLayout || _floatLayer.Parent == null)
+        {
+            ShowModal(title, content, 1100);
+            return;
+        }
+        _calendarWindow ??= new FloatingWindow(_floatLayer, title, _settings.CalendarWindowWidth, _settings.CalendarWindowHeight,
+            _settings.CalendarWindowX, _settings.CalendarWindowY, () =>
+            {
+                (_settings.CalendarWindowWidth, _settings.CalendarWindowHeight, _settings.CalendarWindowX, _settings.CalendarWindowY) =
+                    (_calendarWindow!.Width, _calendarWindow.Height, _calendarWindow.X, _calendarWindow.Y);
+                SaveChatPreferences();
+            });
+        _calendarWindow.Title = title;
+        _calendarWindow.Show(content);
+    }
+
+    private static DateTime StartOfWeek(DateTime day) => day.Date.AddDays(-(((int)day.DayOfWeek + 6) % 7));
+
+    private PersonaCalendar? Calendar => _calendar ??= _personas == null ? null : new PersonaCalendar(_personas);
+
+    private async void ShowCalendarPanel()
+    {
+        Trace.WriteLine($"PersonaBotView.ShowCalendarPanel enter: week of {_calendarWeek:yyyy-MM-dd}");
+        if (Calendar == null)
+        {
+            ShowInCalendarWindow("Calendar", new TextBlock { Text = "The calendar opens once PersonaBot has started.", TextWrapping = TextWrapping.Wrap });
+            return;
+        }
+        IReadOnlyList<Booking> bookings;
+        try
+        {
+            bookings = await Calendar.ListAsync(_calendarWeek, _calendarWeek.AddDays(7));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            ShowInCalendarWindow("Calendar", new TextBlock { Text = "The calendar could not be read: " + ex.Message, TextWrapping = TextWrapping.Wrap });
+            return;
+        }
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(CalendarToolbar());
+        content.Children.Add(PersonaLegend());
+        if (!_platform.PreferCompactLayout) content.Children.Add(WeekGrid(bookings));
+        content.Children.Add(Agenda(bookings));
+        content.Children.Add(new TextBlock
+        {
+            Text = "Bookings that need the desktop can't overlap, as with a meeting room. Bots don't start their bookings by themselves yet: the scheduler that runs them comes in the next step.",
+            TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#8E9AB3")
+        });
+        ShowInCalendarWindow("Calendar", content);
+        Trace.WriteLine($"PersonaBotView.ShowCalendarPanel exit: {bookings.Count} bookings");
+    }
+
+    private Control CalendarToolbar()
+    {
+        var bar = new DockPanel();
+        var book = Button("＋ Book time", () => ShowBookingEditor(null, NextHalfHour(DateTime.Now)));
+        book.Background = Brush("#2C5EE8"); book.Foreground = Brushes.White;
+        DockPanel.SetDock(book, Dock.Right); bar.Children.Add(book);
+        var nav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        nav.Children.Add(Button("‹", () => { _calendarWeek = _calendarWeek.AddDays(-7); ShowCalendarPanel(); }));
+        nav.Children.Add(Button("This week", () => { _calendarWeek = StartOfWeek(DateTime.Today); ShowCalendarPanel(); }));
+        nav.Children.Add(Button("›", () => { _calendarWeek = _calendarWeek.AddDays(7); ShowCalendarPanel(); }));
+        var end = _calendarWeek.AddDays(6);
+        nav.Children.Add(new TextBlock
+        {
+            Text = _calendarWeek.Month == end.Month ? $"{_calendarWeek:d} – {end:d MMMM yyyy}" : $"{_calendarWeek:d MMM} – {end:d MMM yyyy}",
+            FontSize = 16, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0)
+        });
+        bar.Children.Add(nav);
+        return bar;
+    }
+
+    private Control PersonaLegend()
+    {
+        var legend = new WrapPanel();
+        foreach (var persona in Household)
+        {
+            var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new Thickness(0, 0, 14, 4) };
+            item.Children.Add(AvatarImage(persona.Avatar, 20));
+            item.Children.Add(new TextBlock { Text = persona.Name, FontSize = 12, Foreground = Brush(persona.Colour), VerticalAlignment = VerticalAlignment.Center });
+            legend.Children.Add(item);
+        }
+        return legend;
+    }
+
+    /// <summary>Seven day columns of hour rows, each booking a block in its bot's colour. Clicking an empty hour books it.</summary>
+    private Control WeekGrid(IReadOnlyList<Booking> bookings)
+    {
+        var first = Math.Min(7, bookings.Count == 0 ? 7 : bookings.Min(b => b.Start.Date < _calendarWeek ? 0 : b.Start.Hour));
+        var last = Math.Max(22, bookings.Count == 0 ? 22 : bookings.Max(b => b.End.Date > b.Start.Date ? 24 : (int)Math.Ceiling(b.End.TimeOfDay.TotalHours)));
+        var hours = last - first;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("44," + string.Join(",", Enumerable.Repeat("*", 7))), RowDefinitions = new RowDefinitions("Auto,*") };
+        for (var day = 0; day < 7; day++)
+        {
+            var date = _calendarWeek.AddDays(day);
+            var heading = new TextBlock
+            {
+                Text = date.ToString("ddd d", CultureInfo.CurrentCulture), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 6),
+                FontWeight = date == DateTime.Today ? FontWeight.Bold : FontWeight.Normal, Foreground = Brush(date == DateTime.Today ? "#4F8CFF" : "#D7E0F0")
+            };
+            Grid.SetColumn(heading, day + 1); grid.Children.Add(heading);
+        }
+        var labels = new Canvas { Height = hours * HourHeight };
+        for (var hour = first; hour < last; hour++)
+        {
+            var label = new TextBlock { Text = $"{hour:00}:00", FontSize = 10, Foreground = Brush("#76839D") };
+            Canvas.SetTop(label, (hour - first) * HourHeight - 6); labels.Children.Add(label);
+        }
+        Grid.SetRow(labels, 1); grid.Children.Add(labels);
+        for (var day = 0; day < 7; day++)
+        {
+            var date = _calendarWeek.AddDays(day);
+            var column = new Canvas { Height = hours * HourHeight, Background = Brush(date == DateTime.Today ? "#16233A" : "#111827"), ClipToBounds = true, Margin = new Thickness(1, 0) };
+            for (var hour = first; hour < last; hour++)
+            {
+                var slot = new Border { Height = HourHeight, Background = Brushes.Transparent, BorderBrush = Brush("#1F2A40"), BorderThickness = new Thickness(0, 1, 0, 0), Cursor = new Cursor(StandardCursorType.Hand) };
+                var start = date.AddHours(hour);
+                ToolTip.SetTip(slot, $"Book {start:ddd HH:mm}");
+                slot.PointerPressed += (_, _) => ShowBookingEditor(null, start);
+                Canvas.SetTop(slot, (hour - first) * HourHeight);
+                column.SizeChanged += (_, e) => slot.Width = e.NewSize.Width;
+                column.Children.Add(slot);
+            }
+            var dayStart = date.AddHours(first);
+            var today = bookings.Where(b => b.End > date && b.Start < date.AddDays(1)).ToList();
+            foreach (var (booking, lane, lanes) in Lanes(today))
+            {
+                var top = Math.Max(0, (booking.Start - dayStart).TotalHours) * HourHeight;
+                var bottom = Math.Min(hours, (booking.End - dayStart).TotalHours) * HourHeight;
+                var block = BookingBlock(booking, Math.Max(18, bottom - top - 2));
+                Canvas.SetTop(block, top + 1);
+                column.SizeChanged += (_, e) =>
+                {
+                    var width = (e.NewSize.Width - 4) / lanes;
+                    block.Width = Math.Max(10, width - 2);
+                    Canvas.SetLeft(block, 2 + lane * width);
+                };
+                column.Children.Add(block);
+            }
+            Grid.SetRow(column, 1); Grid.SetColumn(column, day + 1); grid.Children.Add(column);
+        }
+        return grid;
+    }
+
+    /// <summary>Side-by-side lanes for bookings that overlap (only desktop-free work can).</summary>
+    private static IEnumerable<(Booking Booking, int Lane, int Lanes)> Lanes(IReadOnlyList<Booking> day)
+    {
+        var placed = new List<(Booking Booking, int Lane)>();
+        foreach (var booking in day.OrderBy(b => b.Start).ThenByDescending(b => b.DurationMinutes))
+        {
+            var lane = 0;
+            while (placed.Any(p => p.Lane == lane && p.Booking.Overlaps(booking))) lane++;
+            placed.Add((booking, lane));
+        }
+        foreach (var (booking, lane) in placed)
+        {
+            var lanes = placed.Where(p => p.Booking.Overlaps(booking)).Select(p => p.Lane).DefaultIfEmpty(0).Max() + 1;
+            yield return (booking, lane, lanes);
+        }
+    }
+
+    private Control BookingBlock(Booking booking, double height)
+    {
+        var persona = Household.FirstOrDefault(p => p.Id == booking.PersonaId);
+        var colour = persona?.Colour ?? "#76839D";
+        var text = new StackPanel { Spacing = 1 };
+        text.Children.Add(new TextBlock { Text = booking.Title, FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (height > 32)
+            text.Children.Add(new TextBlock { Text = $"{booking.Start:HH:mm}–{booking.End:HH:mm} · {persona?.Name ?? "?"}", FontSize = 10, Foreground = Brush("#E6ECF7"), TextTrimming = TextTrimming.CharacterEllipsis });
+        var block = new Border
+        {
+            Height = height, CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 3), Child = text, Cursor = new Cursor(StandardCursorType.Hand),
+            Background = new SolidColorBrush(Color.Parse(colour), booking.NeedsDesktop ? 0.85 : 0.35),
+            BorderBrush = Brush(colour), BorderThickness = new Thickness(booking.NeedsDesktop ? 0 : 1)
+        };
+        ToolTip.SetTip(block, $"{persona?.Name}: {booking.Title}\n{booking.Start:ddd d MMM HH:mm}–{booking.End:HH:mm}{(booking.NeedsDesktop ? " · uses the desktop" : " · no desktop")}{RepeatText(booking.Repeat)}\n{booking.Instructions}");
+        block.PointerPressed += (_, e) => { e.Handled = true; ShowBookingEditor(booking, booking.Start); };
+        return block;
+    }
+
+    /// <summary>The week as a list: the whole view on a phone, a summary under the grid elsewhere.</summary>
+    private Control Agenda(IReadOnlyList<Booking> bookings)
+    {
+        var list = new StackPanel { Spacing = 4 };
+        list.Children.Add(new TextBlock { Text = "This week's bookings", FontWeight = FontWeight.SemiBold });
+        if (bookings.Count == 0)
+        {
+            list.Children.Add(new TextBlock { Text = "Nothing booked. Click an hour above, or Book time, to give a bot some work.", Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
+            return list;
+        }
+        foreach (var booking in bookings)
+        {
+            var persona = Household.FirstOrDefault(p => p.Id == booking.PersonaId);
+            var row = new DockPanel();
+            var avatar = AvatarImage(persona?.Avatar ?? "your-own", 22); DockPanel.SetDock(avatar, Dock.Left); row.Children.Add(avatar);
+            row.Children.Add(new TextBlock
+            {
+                Text = $"{booking.Start:ddd d MMM HH:mm}–{booking.End:HH:mm}   {persona?.Name}: {booking.Title}{(booking.NeedsDesktop ? "" : "  (no desktop)")}{RepeatText(booking.Repeat)}",
+                Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 4), Background = Brush("#162136") };
+            var chosen = booking;
+            button.Click += (_, _) => ShowBookingEditor(chosen, chosen.Start);
+            list.Children.Add(button);
+        }
+        return list;
+    }
+
+    private static string RepeatText(BookingRepeat repeat) => repeat switch
+    {
+        BookingRepeat.Daily => " · every day",
+        BookingRepeat.Weekdays => " · weekdays",
+        BookingRepeat.Weekly => " · every week",
+        _ => ""
+    };
+
+    private static DateTime NextHalfHour(DateTime now)
+    {
+        var trimmed = now.Date.AddHours(now.Hour).AddMinutes(now.Minute >= 30 ? 30 : 0);
+        return trimmed.AddMinutes(30);
+    }
+
+    /// <summary>Books time (<paramref name="existing"/> null) or changes a booking. A refused clash offers the next free times.</summary>
+    private void ShowBookingEditor(Booking? existing, DateTime start)
+    {
+        if (Calendar == null) return;
+        Trace.WriteLine($"PersonaBotView.ShowBookingEditor: {existing?.TaskId ?? "new"} at {start:yyyy-MM-dd HH:mm}");
+        var personas = Household.ToList();
+        var persona = new ComboBox { ItemsSource = personas.Select(p => p.Name).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };
+        persona.SelectedIndex = Math.Max(0, personas.FindIndex(p => p.Id == (existing?.PersonaId ?? _persona.Id)));
+        var title = new TextBox { Text = existing?.Title ?? "", PlaceholderText = "e.g. Reconcile November" };
+        var instructions = new TextBox
+        {
+            Text = existing?.Instructions ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 110,
+            PlaceholderText = "What the bot should do in this time"
+        };
+        var date = new CalendarDatePicker { SelectedDate = start.Date, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var time = new TextBox { Text = start.ToString("HH:mm", CultureInfo.InvariantCulture), PlaceholderText = "HH:mm", Width = 90 };
+        int[] durations = [15, 30, 45, 60, 90, 120, 180, 240, 480];
+        var duration = new ComboBox { ItemsSource = durations.Select(DurationText).ToList(), Width = 140 };
+        var currentMinutes = existing?.DurationMinutes ?? PersonaCalendar.DefaultDurationMinutes;
+        duration.SelectedIndex = Array.IndexOf(durations, currentMinutes) is var index and >= 0 ? index : 1;
+        var desktop = new CheckBox { Content = "Needs the desktop (no other bot can book it at the same time)", IsChecked = existing?.NeedsDesktop ?? true };
+        var repeats = new[] { BookingRepeat.None, BookingRepeat.Daily, BookingRepeat.Weekdays, BookingRepeat.Weekly };
+        var repeat = new ComboBox { ItemsSource = new[] { "Doesn't repeat", "Every day", "Weekdays", "Every week" }, Width = 160 };
+        repeat.SelectedIndex = Array.IndexOf(repeats, existing?.Repeat ?? BookingRepeat.None);
+        var error = new TextBlock { Foreground = Brush("#F87171"), TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        var suggestions = new WrapPanel();
+
+        var form = new StackPanel { Spacing = 4 };
+        form.Children.Add(Label("Bot")); form.Children.Add(persona);
+        form.Children.Add(Label("What for")); form.Children.Add(title);
+        form.Children.Add(Label("Instructions")); form.Children.Add(instructions);
+        var when = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        when.Children.Add(date); when.Children.Add(time); when.Children.Add(duration); when.Children.Add(repeat);
+        form.Children.Add(Label("When")); form.Children.Add(when);
+        form.Children.Add(desktop);
+        form.Children.Add(error);
+        form.Children.Add(suggestions);
+        if (existing is { Repeat: not BookingRepeat.None })
+            form.Children.Add(new TextBlock { Text = "Changes apply to every repeat of this booking.", FontSize = 11, Foreground = Brush("#8E9AB3") });
+
+        Booking Read()
+        {
+            if (!TimeSpan.TryParseExact((time.Text ?? "").Trim(), @"h\:mm", CultureInfo.InvariantCulture, out var at) || at >= TimeSpan.FromDays(1))
+                throw new ArgumentException("Enter the start time as HH:mm, for example 14:30.");
+            if (date.SelectedDate is not { } day) throw new ArgumentException("Choose a date.");
+            return new Booking
+            {
+                TaskId = existing?.TaskId ?? "", PersonaId = personas[Math.Max(0, persona.SelectedIndex)].Id, Title = title.Text ?? "", Instructions = instructions.Text ?? "",
+                Start = day.Date + at, DurationMinutes = durations[Math.Max(0, duration.SelectedIndex)], NeedsDesktop = desktop.IsChecked == true,
+                Repeat = repeats[Math.Max(0, repeat.SelectedIndex)]
+            };
+        }
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 8, 0, 0) };
+        buttons.Children.Add(Button(existing == null ? "Book" : "Save booking", async () =>
+        {
+            error.IsVisible = false; suggestions.Children.Clear();
+            try
+            {
+                var booking = Read();
+                if (existing == null) await Calendar.CreateAsync(booking); else await Calendar.UpdateAsync(booking);
+                _calendarWeek = StartOfWeek(booking.Start);
+                ShowCalendarPanel();
+            }
+            catch (BookingClashException clash)
+            {
+                error.Text = clash.Message + (clash.FreeSlots.Count > 0 ? " The desktop is free at:" : " There's no free time in the next two weeks.");
+                error.IsVisible = true;
+                foreach (var free in clash.FreeSlots)
+                {
+                    var slot = free;
+                    var pick = Button(slot.ToString("ddd d MMM HH:mm", CultureInfo.CurrentCulture), () =>
+                    {
+                        date.SelectedDate = slot.Date; time.Text = slot.ToString("HH:mm", CultureInfo.InvariantCulture);
+                        error.IsVisible = false; suggestions.Children.Clear();
+                    });
+                    pick.Margin = new Thickness(0, 4, 8, 0);
+                    suggestions.Children.Add(pick);
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or TimeZoneNotFoundException)
+            {
+                error.Text = ex.Message; error.IsVisible = true;
+            }
+        }));
+        if (existing != null)
+        {
+            buttons.Children.Add(Button(existing.Repeat == BookingRepeat.None ? "Delete" : "Delete all repeats", async () =>
+            {
+                try
+                {
+                    await Calendar.DeleteAsync(existing.TaskId);
+                    ShowCalendarPanel();
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                {
+                    error.Text = ex.Message; error.IsVisible = true;
+                }
+            }));
+        }
+        buttons.Children.Add(Button("Back to calendar", ShowCalendarPanel));
+        form.Children.Add(buttons);
+        ShowInCalendarWindow(existing == null ? "Calendar · Book time" : "Calendar · Booking", form);
+        title.Focus();
+    }
+
+    private static string DurationText(int minutes) => minutes < 60 ? $"{minutes} minutes" : minutes % 60 == 0 ? $"{minutes / 60} hour{(minutes == 60 ? "" : "s")}" : $"{minutes / 60.0:0.#} hours";
+}

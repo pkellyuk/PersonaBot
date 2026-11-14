@@ -30,8 +30,9 @@ public static class GuestAttachments
     /// Automaton-format descriptions of every non-image attachment, and the image attachments to send as
     /// image parts. Files that are neither image nor text are copied into the guest first.
     /// </summary>
+    /// <param name="account">The persona the files are for: they land in its home folder ({home}/attachments), owned by it. Null uses <see cref="GuestFolder"/>.</param>
     public static async Task<(string Text, List<ChatAttachment> Images)> MaterializeAsync(
-        IGuestShell shell, IReadOnlyList<ChatAttachment> attachments, string text, Action<string> status, CancellationToken token)
+        IGuestShell shell, IReadOnlyList<ChatAttachment> attachments, string text, Action<string> status, CancellationToken token, GuestAccount? account = null)
     {
         ArgumentNullException.ThrowIfNull(shell);
         ArgumentNullException.ThrowIfNull(attachments);
@@ -43,7 +44,7 @@ public static class GuestAttachments
         var builder = new StringBuilder(AttachmentMaterializer.Materialize(local, text, workingDirectory: ""));
         foreach (var file in attachments.Where(a => !a.IsImage && a.Kind != ChatAttachmentKind.Text && string.IsNullOrEmpty(a.Error)))
         {
-            builder.Append("\n\n").Append(await StageInGuestAsync(shell, file, status, token));
+            builder.Append("\n\n").Append(await StageInGuestAsync(shell, file, status, token, account));
         }
         var images = local.Where(a => a.IsImage && string.IsNullOrEmpty(a.Error) && !string.IsNullOrEmpty(a.Base64Data)).ToList();
         Trace.WriteLine($"GuestAttachments.MaterializeAsync exit: {images.Count} image(s), text {text.Length} -> {builder.Length} chars");
@@ -51,7 +52,10 @@ public static class GuestAttachments
     }
 
     /// <summary>Copies one file into the guest and returns the description the AI is given.</summary>
-    private static async Task<string> StageInGuestAsync(IGuestShell shell, ChatAttachment file, Action<string> status, CancellationToken token)
+    /// <summary>The folder a persona's attachments land in.</summary>
+    public static string FolderFor(GuestAccount? account) => account == null ? GuestFolder : account.Home + "/attachments";
+
+    private static async Task<string> StageInGuestAsync(IGuestShell shell, ChatAttachment file, Action<string> status, CancellationToken token, GuestAccount? account)
     {
         if (string.IsNullOrEmpty(file.Base64Data))
         {
@@ -62,11 +66,17 @@ public static class GuestAttachments
         {
             return $"[Attachment '{file.FileName}' ({AttachmentPreparer.FormatSize(bytes.LongLength)}) is larger than the {AttachmentPreparer.FormatSize(MaxGuestFileBytes)} that can be copied into the testing computer, so it was not attached.]";
         }
-        var target = $"{GuestFolder}/{file.Id[..8]}-{SafeName(file.FileName)}";
+        var folder = FolderFor(account);
+        var target = $"{folder}/{file.Id[..8]}-{SafeName(file.FileName)}";
+        if (account != null)
+        {
+            // The persona's user has to exist before its files can be handed to it.
+            Require(await new AccountShell(shell, account).ExecuteAsync("true", token), file);
+        }
         Trace.WriteLine($"GuestAttachments.StageInGuestAsync enter: '{file.FileName}' ({bytes.Length} bytes) -> {target}");
         status($"Copying {file.FileName} ({AttachmentPreparer.FormatSize(bytes.LongLength)}) into the testing computer…");
         var quoted = GuestShellText.Quote(target);
-        Require(await shell.ExecuteAsync($"mkdir -p {GuestShellText.Quote(GuestFolder)} && chmod 755 {GuestShellText.Quote(GuestFolder)} && : > {quoted}.part", token), file);
+        Require(await shell.ExecuteAsync($"mkdir -p {GuestShellText.Quote(folder)} && chmod 755 {GuestShellText.Quote(folder)} && : > {quoted}.part", token), file);
         var useBase64 = (await shell.ExecuteAsync("command -v base64 >/dev/null 2>&1 && echo HAS_BASE64", token)).Contains("HAS_BASE64", StringComparison.Ordinal);
         var chunkSize = useBase64 ? Base64ChunkBytes : OctalChunkBytes;
         for (var offset = 0; offset < bytes.Length; offset += chunkSize)
@@ -79,13 +89,21 @@ public static class GuestAttachments
             Require(await shell.ExecuteAsync(script, token), file);
         }
         // Check the size before publishing the file under its real name.
-        var check = await shell.ExecuteAsync($"test \"$(wc -c < {quoted}.part | tr -d ' ')\" = {bytes.Length} && mv {quoted}.part {quoted} && chmod 644 {quoted}", token);
+        var check = await shell.ExecuteAsync($"test \"$(wc -c < {quoted}.part | tr -d ' ')\" = {bytes.Length} && mv {quoted}.part {quoted} && chmod 644 {quoted}{Owner(account, folder, quoted)}", token);
         Require(check, file);
         Trace.WriteLine($"GuestAttachments.StageInGuestAsync exit: copied with {(useBase64 ? "base64" : "octal")}");
         return $"<attachment name=\"{file.FileName}\" type=\"{file.MediaType}\" size=\"{AttachmentPreparer.FormatSize(file.ByteSize)}\" path=\"{target}\">\n"
              + "The operator attached this file. It has been copied into your Linux computer at the path shown; its contents are not inlined above. "
              + "Open or read it there, using whichever tool suits the format.\n"
              + "</attachment>";
+    }
+
+    /// <summary>Hands the folder and file to the persona's user where users are real (not proot or a root desktop user).</summary>
+    private static string Owner(GuestAccount? account, string folder, string quotedFile)
+    {
+        if (account == null || account.Style == GuestAccountStyle.SharedRoot || account.User == "root") return "";
+        var group = account.Style == GuestAccountStyle.TinyCore ? "staff" : account.User;
+        return $" && chown {account.User}:{group} {GuestShellText.Quote(folder)} {quotedFile}";
     }
 
     private static void Require(string output, ChatAttachment file)

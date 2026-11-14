@@ -9,9 +9,34 @@ using Microsoft.Extensions.Logging;
 
 namespace PersonaBot;
 
-public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider? suppliedProvider = null, GuestProfile? profile = null) : IDisposable
+/// <param name="persona">The bot this chat belongs to (PERSONAS.md §3); the Website Tester when omitted.</param>
+/// <param name="household">Every persona, so this one knows who else lives in the computer.</param>
+public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider? suppliedProvider = null, GuestProfile? profile = null,
+    Persona? persona = null, IReadOnlyList<Persona>? household = null) : IDisposable
 {
     private readonly GuestProfile _profile = profile ?? GuestProfile.QemuTinyCore;
+
+    public Persona Persona { get; private set; } = persona ?? DefaultPersonas.All[0];
+
+    /// <summary>The persona's Linux account: bash, read and write run as this user.</summary>
+    public GuestAccount Account => GuestAccount.For(Persona, _profile);
+
+    private IReadOnlyList<Persona> _household = household ?? (persona == null ? DefaultPersonas.All : [persona]);
+
+    /// <summary>
+    /// Takes up a persona's edited name and instructions, or a changed household, from the next request:
+    /// the system prompt is rebuilt. The persona itself (its project and Linux user) can't change.
+    /// </summary>
+    public void RefreshPersona(Persona updated, IReadOnlyList<Persona> household)
+    {
+        ArgumentNullException.ThrowIfNull(updated);
+        ArgumentNullException.ThrowIfNull(household);
+        if (updated.Id != Persona.Id) throw new ArgumentException($"This chat belongs to {Persona.Name}, not {updated.Name}.");
+        System.Diagnostics.Trace.WriteLine($"TestingChat.RefreshPersona: {updated.Id}, household of {household.Count}");
+        Persona = updated;
+        _household = household;
+        _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household) };
+    }
     public RunControl Control { get; } = new();
     private int _operatorInteractionPending;
     private const string OperatorInteractionNote = "The operator interacted with the guest desktop manually. Inspect the current screen before continuing.";
@@ -63,6 +88,15 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
 
     private void ReportContextUsage() => ContextUsageChanged?.Invoke(ContextUsage);
 
+    /// <summary>Raised with a short line (about ten words) saying what the persona is doing now; see <see cref="ActivityText"/>.</summary>
+    public event Action<string>? ActivityChanged;
+
+    private void ReportActivity(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        ActivityChanged?.Invoke(text);
+    }
+
     /// <summary>Compacts the conversation now, whatever its size (the indicator's "Compact now"). False if there was nothing to compact.</summary>
     public async Task<bool> CompactNowAsync(Action<string, string> emit, CancellationToken token)
     {
@@ -84,6 +118,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         if (!force && starting <= trigger) return false;
         System.Diagnostics.Trace.WriteLine($"TestingChat.CompactAsync enter: {starting} tokens, trigger {trigger}, limit {compression.ContextLimitTokens}, force={force}");
         emit("Context", $"Compacting the conversation: {starting:N0} tokens of {compression.ContextLimitTokens:N0}…");
+        ReportActivity("Tidying my notes to free up memory…");
         var context = new ToolContext { Messages = _history };
         var applied = false;
         var previous = int.MaxValue;
@@ -133,11 +168,12 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     private readonly ILoggerFactory _logs = LoggerFactory.Create(_ => { });
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(5) };
     private List<Message>? _historyStore;
-    private List<Message> _history => _historyStore ??= [new() { Role = "system", Content = _profile.SystemPrompt }];
+    private List<Message> _history => _historyStore ??= [new() { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household) }];
     public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null)
     {
         while (_operatorMessages.TryDequeue(out var earlierInstruction)) _history.Add(earlierInstruction);
         _history.Add(CreateInstruction(prompt, image, images));
+        ReportActivity("Thinking…");
         var maxTurns = Math.Clamp(settings.MaxModelTurns, 1, 10000);
         for (var turn = 0; turn < maxTurns; turn++)
         {
@@ -159,17 +195,22 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                     State = new ToolCallState { Status = "pending", Input = JsonSerializer.Deserialize<Dictionary<string, object>>(call.Arguments) ?? new() } });
             _history.Add(assistant);
             ReportContextUsage();
+            if (!string.IsNullOrWhiteSpace(response.Reasoning)) emit("Thinking", response.Reasoning.Trim());
+            // The persona's own words win; the tool it uses describes the step when it said nothing.
+            var narration = ActivityText.FromReply(response.Text);
+            if (narration != null) ReportActivity(narration);
             if (!string.IsNullOrWhiteSpace(response.Text)) emit("PersonaBot", response.Text);
             if (response.ToolCalls.Count == 0) { if (!_operatorMessages.IsEmpty) continue; return; }
             for (var index = 0; index < response.ToolCalls.Count; index++)
             {
                 var call = response.ToolCalls[index];
                 emit("Tool", call.Tool);
+                if (narration == null) ReportActivity(ActivityText.ForTool(call.Tool, call.Arguments));
                 ToolResult result;
                 try
                 {
                     result = await Control.ActAsync(() => _operatorMessages.IsEmpty
-                        ? tools.ExecuteAsync(call.Tool, call.Arguments, token)
+                        ? tools.ExecuteAsync(call.Tool, call.Arguments, token, Account)
                         : Task.FromResult(new ToolResult { Title = "Superseded", Output = "Operator guidance arrived while paused. This pending action was skipped; review the new instruction before acting." }), token);
                     await Control.WaitAsync(token);
                 }

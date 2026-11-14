@@ -1,0 +1,229 @@
+using System.Diagnostics;
+using System.Globalization;
+
+namespace PersonaBot;
+
+/// <summary>How a guest creates users and switches to them.</summary>
+public enum GuestAccountStyle
+{
+    /// <summary>Tiny Core Linux (Windows): busybox adduser; /etc/passwd lives in RAM, so users are recreated each boot with fixed ids.</summary>
+    TinyCore,
+
+    /// <summary>Debian in a full VM (Mac): useradd; users persist on disk.</summary>
+    Debian,
+
+    /// <summary>Debian under proot (Android): one app UID, so every persona really runs as root with its own home folder (organisational only).</summary>
+    SharedRoot
+}
+
+/// <summary>
+/// A persona's Linux account in the guest (PERSONAS.md §3, PRODUCT.md §1.4): its user, home folder and
+/// own Firefox profile. The bash, read and write tools run as this user, not root, so the bots' files
+/// and browser logins stay apart. The account is created on first use and again whenever the guest has
+/// forgotten it (a Tiny Core reboot or an older snapshot).
+/// </summary>
+public sealed class GuestAccount
+{
+    /// <summary>Printed, with exit code 97, by a wrapped command when the account still has to be set up.</summary>
+    public const string MissingMarker = "PERSONABOT_ACCOUNT_MISSING";
+
+    public const int MissingExitCode = 97;
+
+    /// <summary>Helper scripts on the guest's persistent disk.</summary>
+    public const string BinFolder = "/opt/personabot/bin";
+
+    public const string BrowserHelper = BinFolder + "/personabot-browser";
+
+    private GuestAccount(string user, int uid, string home, bool isDesktopUser, GuestProfile profile)
+    {
+        User = user;
+        Uid = uid;
+        Home = home;
+        IsDesktopUser = isDesktopUser;
+        Profile = profile;
+    }
+
+    public string User { get; }
+
+    public int Uid { get; }
+
+    public string Home { get; }
+
+    /// <summary>True for the guest's own desktop user (the Website Tester): nothing is created for it.</summary>
+    public bool IsDesktopUser { get; }
+
+    public GuestProfile Profile { get; }
+
+    public GuestAccountStyle Style => Profile.AccountStyle;
+
+    /// <summary>The Firefox profile this account's browser uses.</summary>
+    public string BrowserProfile => IsDesktopUser ? Profile.DesktopBrowserProfile : Home + "/.mozilla/firefox/persona";
+
+    /// <summary>The account a persona runs as on this guest.</summary>
+    public static GuestAccount For(Persona persona, GuestProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(persona);
+        ArgumentNullException.ThrowIfNull(profile);
+        if (persona.LinuxUser == null)
+        {
+            return new GuestAccount(profile.DesktopUser, 0, profile.DesktopHome, isDesktopUser: true, profile);
+        }
+        if (!System.Text.RegularExpressions.Regex.IsMatch(persona.LinuxUser, "^[a-z][a-z0-9]{1,23}$") || PersonaStore.ReservedUsers.Contains(persona.LinuxUser))
+        {
+            throw new ArgumentException($"'{persona.LinuxUser}' is not a usable Linux user name.");
+        }
+        if (persona.Uid is < 1000 or > 60000)
+        {
+            throw new ArgumentException($"{persona.Name}'s Linux user id {persona.Uid} is out of range.");
+        }
+        return new GuestAccount(persona.LinuxUser, persona.Uid, "/home/" + persona.LinuxUser, isDesktopUser: false, profile);
+    }
+
+    /// <summary>
+    /// A script run by the root guest shell that runs <paramref name="script"/> as this account, in its
+    /// home folder. It stops with <see cref="MissingMarker"/> and exit code 97, before running anything,
+    /// if the account or its helpers are missing, so <see cref="AccountShell"/> can set them up and retry.
+    /// </summary>
+    public string Wrap(string script)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        var home = GuestShellText.Quote(Home);
+        var check = $"if ! id -u {User} >/dev/null 2>&1 || ! test -d {home} || ! test -x {BrowserHelper}; then echo {MissingMarker}; exit {MissingExitCode}; fi\n";
+        var environment = $"export HOME={home} USER={User} LOGNAME={User} PATH={BinFolder}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
+                          $"PERSONABOT_BROWSER_PROFILE={GuestShellText.Quote(BrowserProfile)} PERSONABOT_BROWSER_SHARED={(IsDesktopUser ? 1 : 0)} DISPLAY=\"${{DISPLAY:-:0}}\"\n" +
+                          "cd \"$HOME\" || exit 1\n";
+        if (Style == GuestAccountStyle.SharedRoot || User == "root")
+        {
+            // proot has one real user: the persona keeps its own home folder, but runs as root.
+            return check + "(\n" + environment + script.Replace("\r\n", "\n") + "\n)";
+        }
+        return check + $"exec su -s /bin/sh {User} -c {GuestShellText.Quote(environment + script.Replace("\r\n", "\n"))}";
+    }
+
+    /// <summary>The root script that creates the account (idempotent) with its home, browser profile, helpers and display access.</summary>
+    public string ProvisionScript()
+    {
+        Trace.WriteLine($"GuestAccount.ProvisionScript: {User} ({Uid}) on {Style}, desktop user={IsDesktopUser}");
+        var user = User;
+        var uid = Uid.ToString(CultureInfo.InvariantCulture);
+        var home = GuestShellText.Quote(Home);
+        var lines = new List<string> { "set -e", $"mkdir -p {BinFolder}" };
+        lines.Add($"cat > {BrowserHelper} <<'PERSONABOT_END'\n{BrowserHelperScript}PERSONABOT_END");
+        lines.Add($"chmod 755 {BrowserHelper}");
+        if (Style == GuestAccountStyle.Debian)
+        {
+            // Packages, where the guest has sudo (the Mac's Debian image may not): apt only, nothing else as root.
+            lines.Add($"if command -v sudo >/dev/null 2>&1 && test -d /etc/sudoers.d; then printf '%s\\n' '{user} ALL=(root) NOPASSWD: /usr/bin/apt-get update, /usr/bin/apt-get install *' > /etc/sudoers.d/personabot-{user}; chmod 440 /etc/sudoers.d/personabot-{user}; fi");
+        }
+        if (!IsDesktopUser)
+        {
+            switch (Style)
+            {
+                case GuestAccountStyle.TinyCore:
+                    // /etc/passwd is in RAM: recreate the user each boot with the same id, keeping the home on disk.
+                    lines.Add($"id -u {user} >/dev/null 2>&1 || adduser -D -H -h {home} -s /bin/sh -G staff -u {uid} {user}");
+                    lines.Add($"mkdir -p {home} && chown {user}:staff {home} && chmod 750 {home}");
+                    // Packages: Tiny Core installs extensions as its own user, tc.
+                    lines.Add($"rule='{user} ALL=(tc) NOPASSWD: /usr/bin/tce-load'; grep -qxF \"$rule\" /etc/sudoers || echo \"$rule\" >> /etc/sudoers");
+                    lines.Add($"su tc -c 'DISPLAY=:0 xhost +si:localuser:{user}' >/dev/null 2>&1 || true");
+                    break;
+                case GuestAccountStyle.Debian:
+                    lines.Add($"id -u {user} >/dev/null 2>&1 || useradd -m -d {home} -u {uid} -U -s /bin/bash {user}");
+                    lines.Add($"mkdir -p {home} && chown {user}:{user} {home} && chmod 750 {home}");
+                    lines.Add($"(DISPLAY=:0 xhost +si:localuser:{user} || su {Profile.DesktopUser} -c 'DISPLAY=:0 xhost +si:localuser:{user}') >/dev/null 2>&1 || true");
+                    break;
+                case GuestAccountStyle.SharedRoot:
+                    lines.Add($"mkdir -p {home}");
+                    break;
+            }
+            var profile = GuestShellText.Quote(BrowserProfile);
+            lines.Add($"mkdir -p {profile}");
+            lines.Add($"test -f {profile}/user.js || printf '%s\\n' {string.Join(" ", BrowserPreferences.Select(GuestShellText.Quote))} > {profile}/user.js");
+            if (Style != GuestAccountStyle.SharedRoot)
+            {
+                var group = Style == GuestAccountStyle.TinyCore ? "staff" : user;
+                lines.Add($"chown -R {user}:{group} {GuestShellText.Quote(Home + "/.mozilla")}");
+            }
+        }
+        lines.Add("sync");
+        lines.Add("echo PERSONABOT_ACCOUNT_READY");
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>Opens the persona's own Firefox window (its own profile, so logins never mix between bots).</summary>
+    private const string BrowserHelperScript = """
+        #!/bin/sh
+        # personabot-browser [url]: opens this persona's own Firefox window on the shared desktop.
+        profile="${PERSONABOT_BROWSER_PROFILE:-$HOME/.mozilla/firefox/persona}"
+        browser=$(command -v firefox-esr || command -v firefox || true)
+        if [ -z "$browser" ]; then echo "Firefox is not installed in this computer."; exit 1; fi
+        mkdir -p "$profile"
+        if [ "${PERSONABOT_BROWSER_SHARED:-0}" = 1 ]; then
+            DISPLAY="${DISPLAY:-:0}" nohup "$browser" --profile "$profile" "${1:-about:blank}" >"$HOME/firefox.log" 2>&1 &
+        else
+            DISPLAY="${DISPLAY:-:0}" nohup "$browser" --no-remote --profile "$profile" "${1:-about:blank}" >"$HOME/firefox.log" 2>&1 &
+        fi
+        echo "Opened your Firefox window (profile $profile). Inspect the screen to find it."
+
+        """;
+
+    private static readonly string[] BrowserPreferences =
+    [
+        "user_pref(\"browser.shell.checkDefaultBrowser\", false);",
+        "user_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");",
+        "user_pref(\"browser.aboutwelcome.enabled\", false);",
+        "user_pref(\"datareporting.policy.dataSubmissionEnabled\", false);",
+        "user_pref(\"toolkit.telemetry.reportingpolicy.firstRun\", false);",
+        "user_pref(\"network.proxy.type\", 0);",
+        "user_pref(\"browser.sessionstore.resume_from_crash\", false);"
+    ];
+}
+
+/// <summary>
+/// The guest's root shell, seen through one persona's account: every script runs as that user in its
+/// home folder. A missing account is created (as root) and the script run again, once.
+/// </summary>
+public sealed class AccountShell(IGuestShell root, GuestAccount account) : IGuestShell
+{
+    public GuestAccount Account { get; } = account ?? throw new ArgumentNullException(nameof(account));
+
+    private readonly IGuestShell _root = root ?? throw new ArgumentNullException(nameof(root));
+
+    public async Task<string> ExecuteAsync(string script, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        Trace.WriteLine($"AccountShell.ExecuteAsync enter: as {Account.User}");
+        var output = await _root.ExecuteAsync(Account.Wrap(script), token);
+        if (!IsMissing(output))
+        {
+            Trace.WriteLine("AccountShell.ExecuteAsync exit");
+            return output;
+        }
+        Trace.WriteLine($"AccountShell.ExecuteAsync: setting up {Account.User}");
+        var setup = await _root.ExecuteAsync(Account.ProvisionScript(), token);
+        if (!setup.Contains("PERSONABOT_ACCOUNT_READY", StringComparison.Ordinal))
+        {
+            Trace.WriteLine("AccountShell.ExecuteAsync exit: setup failed: " + setup);
+            throw new IOException($"Could not set up the Linux user {Account.User}: {Tail(setup)}");
+        }
+        output = await _root.ExecuteAsync(Account.Wrap(script), token);
+        if (IsMissing(output))
+        {
+            throw new IOException($"The Linux user {Account.User} is still missing after setting it up.");
+        }
+        Trace.WriteLine("AccountShell.ExecuteAsync exit: after setup");
+        return output;
+    }
+
+    public Task SynchronizeAsync(CancellationToken token) => _root.SynchronizeAsync(token);
+
+    private static bool IsMissing(string output) =>
+        output.Contains(GuestAccount.MissingMarker, StringComparison.Ordinal)
+        && output.TrimEnd().EndsWith("Exit code: " + GuestAccount.MissingExitCode, StringComparison.Ordinal);
+
+    private static string Tail(string text)
+    {
+        var trimmed = text.Trim();
+        return trimmed.Length <= 400 ? trimmed : "…" + trimmed[^400..];
+    }
+}

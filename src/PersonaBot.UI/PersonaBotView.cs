@@ -175,6 +175,7 @@ public sealed partial class PersonaBotView : UserControl
     private async Task BootAsync()
     {
         _booting = true;
+        UpdateVmButtons(); // nothing to start or stop while it boots
         try
         {
             _settings.Validate();
@@ -198,9 +199,10 @@ public sealed partial class PersonaBotView : UserControl
             _computer.PointerMoved += point => Dispatcher.UIThread.Post(() => { if (!_frozen) _screen.SetAiPointer(point); });
             _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: true));
             _humanComputer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: false));
-            _chat = new TestingChat(_settings, _tools, null, _platform.Profile);
-            TrackContextUsage(_chat);
             InitializeChatList();
+            _chat = NewTestingChat();
+            TrackContextUsage(_chat);
+            TrackActivity(_chat);
             await RestoreSessionAsync();
             _transcriptRestored = true;
             _pause.IsEnabled = _freeze.IsEnabled = true;
@@ -213,7 +215,7 @@ public sealed partial class PersonaBotView : UserControl
             SetStatus("Ready · Linux guest only · " + _platform.MachineSummary(_vm) + (_preview ? " · Preview (AI disabled)" : ""));
             AddMessage("PersonaBot", _preview ? "Desktop preview: no provider calls are made. Close and reopen normally to configure your AI provider." : _savedSession != null ? (_vm.Restored
                 ? "Your desktop and chat are restored. Send a message when you're ready to continue."
-                : "Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.") : "Let's go. Which website are we testing, and which journeys matter most?");
+                : "Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.") : Greeting());
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -231,6 +233,7 @@ public sealed partial class PersonaBotView : UserControl
         finally
         {
             _booting = false;
+            UpdateVmButtons();
         }
     }
 
@@ -277,11 +280,13 @@ public sealed partial class PersonaBotView : UserControl
         }
         _closing = true;
         _pointerGesture?.Writer.TryComplete();
-        IsEnabled = false; _hoverTimer.Stop();
+        _hoverTimer.Stop();
+        ShowShutdownDialog();
         try
         {
             if (_booting)
             {
+                ShowShutdownStep("Stopping the Linux computer's start-up…");
                 _lifetime.Cancel();
                 if (_bootTask != null)
                 {
@@ -290,20 +295,24 @@ public sealed partial class PersonaBotView : UserControl
             }
             else
             {
+                ShowShutdownStep(_run != null ? "Stopping the current task and saving your chats…" : "Saving your chats…");
                 await SaveSessionAsync();
             }
         }
         catch (Exception ex)
         {
-            _closing = false; IsEnabled = true; _hoverTimer.Start();
+            HideShutdownDialog();
+            _closing = false; _hoverTimer.Start();
             _status.Text = "Session could not be saved: " + ex.Message + ". PersonaBot stayed open; close again to retry.";
             return false;
         }
         _run?.Cancel(); _lifetime.Cancel(); _send.IsEnabled = false;
         if (_vm != null)
         {
+            ShowShutdownStep("Powering off the Linux computer…");
             await _vm.DisposeAsync();
         }
+        ShowShutdownStep("Closing…");
         _tools?.Session.Dispose(); _chat?.Dispose();
         _screen.Dispose();
         ShutdownCompleted?.Invoke();

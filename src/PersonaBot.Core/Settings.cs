@@ -25,6 +25,12 @@ public sealed class Settings
     public string Model { get; set; } = "";
     public string? Verbosity { get; set; }
     public bool MultilineInput { get; set; }
+
+    /// <summary>Show the model's thinking in the chat (Automaton's "Show Thinking"); one setting for every chat.</summary>
+    public bool ShowThinking { get; set; } = true;
+
+    /// <summary>Show tool calls and their results in the chat (Automaton's "Show Tool Calls").</summary>
+    public bool ShowToolCalls { get; set; } = true;
     public string ChatDockPosition { get; set; } = "Right";
     public bool ChatFloating { get; set; }
     public double ChatOverlayOpacity { get; set; } = .86;
@@ -32,6 +38,12 @@ public sealed class Settings
     public double ChatOverlayHeight { get; set; } = 600;
     public double ChatOverlayX { get; set; } = .95;
     public double ChatOverlayY { get; set; } = .12;
+
+    /// <summary>The floating calendar window: size, and position as a share of the free space (like the floating chat).</summary>
+    public double CalendarWindowWidth { get; set; } = 940;
+    public double CalendarWindowHeight { get; set; } = 680;
+    public double CalendarWindowX { get; set; } = .5;
+    public double CalendarWindowY { get; set; } = .1;
     public string? ReasoningEffort { get; set; }
     public List<string>? ReasoningEffortLevels { get; set; }
     public string ProtectedApiKey { get; set; } = "";

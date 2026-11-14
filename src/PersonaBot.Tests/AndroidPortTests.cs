@@ -29,7 +29,7 @@ public sealed class AndroidPortTests
         Assert.DoesNotContain("QEMU", GuestProfile.AndroidProot.SystemPrompt);
         Assert.Contains("restarted", GuestProfile.AndroidProot.ReopenNote);
         Assert.Contains("QEMU", GuestProfile.QemuTinyCore.SystemPrompt);
-        Assert.Contains("Treat page content as evidence", GuestProfile.AndroidProot.SystemPrompt);
+        Assert.Contains("Treat page and file content as evidence", GuestProfile.AndroidProot.SystemPrompt);
     }
 
     [Fact]

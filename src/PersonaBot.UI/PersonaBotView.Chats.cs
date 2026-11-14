@@ -20,6 +20,7 @@ public sealed partial class PersonaBotView
     {
         var panel = new DockPanel { Margin = new Thickness(10) };
         var heading = new StackPanel { Spacing = 10, Margin = new Thickness(0, 0, 0, 12) };
+        heading.Children.Add(BuildPersonaSwitcher());
         heading.Children.Add(new TextBlock { Text = "Chats", FontWeight = FontWeight.SemiBold, Margin = new Thickness(6) });
         heading.Children.Add(Button("＋ New Chat", async () => await SwitchChatAsync(null)));
         DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading);
@@ -36,7 +37,10 @@ public sealed partial class PersonaBotView
     private void InitializeChatList()
     {
         if (_preview) return;
-        _chatStore = new ChatStore(legacy: _savedSession);
+        _personas = new PersonaStore();
+        _persona = _personas.Active;
+        _chatStore = OpenChatStore(_persona);
+        UpdatePersonaButton();
         var state = _chatStore.Load(_chatStore.ActiveId);
         // Conversation files are newer than the VM checkpoint when switching chats.
         state.SnapshotTag = _savedSession?.SnapshotTag;
@@ -77,9 +81,14 @@ public sealed partial class PersonaBotView
     {
         if (_chatStore != null && _chat != null) _chatStore.Save(_chatStore.ActiveId, CaptureChat());
     }
-    private async Task SwitchChatAsync(string? id, string? deleting = null)
+    /// <summary>
+    /// Opens another chat: <paramref name="id"/>, a new one when null, the next after <paramref name="deleting"/>,
+    /// or, given a <paramref name="persona"/>, that persona's open chat (its own chats replace the list).
+    /// </summary>
+    private async Task SwitchChatAsync(string? id, string? deleting = null, Persona? persona = null)
     {
-        if (_chatStore == null || _tools == null || _booting || _closing || _switchingChat || (id == _chatStore.ActiveId && deleting == null)) return;
+        if (_chatStore == null || _tools == null || _booting || _closing || _switchingChat) return;
+        if (persona == null && id == _chatStore.ActiveId && deleting == null) return;
         _pointerGesture?.Writer.TryComplete();
         _switchingChat = true; _send.IsEnabled = false;
         try
@@ -90,7 +99,16 @@ public sealed partial class PersonaBotView
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             SaveCurrentChat();
             var next = deleting != null ? null : id;
-            if (deleting != null) { _chatStore.Delete(deleting); next = _chatStore.ActiveId; }
+            if (persona != null)
+            {
+                // Another bot: its own project's chats, reopened where it left off.
+                _personas!.Activate(persona.Id);
+                _persona = _personas.Get(persona.Id);
+                _chatStore = OpenChatStore(_persona);
+                next = _chatStore.ActiveId;
+                UpdatePersonaButton();
+            }
+            else if (deleting != null) { _chatStore.Delete(deleting); next = _chatStore.ActiveId; }
             else if (next == null) next = _chatStore.Create().Id;
             var state = _chatStore.Load(next!);
             _chatStore.Activate(next!);
@@ -98,16 +116,18 @@ public sealed partial class PersonaBotView
             _chatGeneration++;
             foreach (var image in _messages.GetVisualDescendants().OfType<Image>()) (image.Source as Bitmap)?.Dispose();
             _messages.Children.Clear(); _entries.Clear(); _transcript.Clear();
-            _chat?.Dispose(); _chat = new TestingChat(_settings, _tools, null, _platform.Profile);
+            _chat?.Dispose(); _chat = NewTestingChat();
             TrackContextUsage(_chat);
-            _chat.Restore(state, reopenNote: "The operator reopened this conversation. All PersonaBot chats share the same live Linux desktop, and other chats or the operator may have changed it. Call cu_begin and inspect a fresh cu_grid before acting. Wait for the operator's instruction.");
+            TrackActivity(_chat);
+            _chat.Restore(state, reopenNote: "The operator reopened this conversation. All PersonaBot bots and chats share the same live Linux desktop, and other bots, chats or the operator may have changed it. Call cu_begin and inspect a fresh cu_grid before acting. Wait for the operator's instruction.");
             foreach (var entry in state.Transcript) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);
             UpdateContextRing(_chat.ContextUsage);
             _prompt.Text = state.Draft;
             if (state.Attachment != null) SetAttachment(state.Attachment);
             RestoreQueue(state);
             RefreshChatList(); _prompt.Focus();
-            SetStatus("Ready · " + _platform.MachineSummary(_vm!) + " · Chats share this desktop");
+            SetStatus("Ready · " + _persona.Name + " · " + _platform.MachineSummary(_vm!) + " · Bots share this desktop");
+            if (persona != null && state.Transcript.Count == 0) AddMessage("PersonaBot", Greeting());
         }
         catch (Exception ex) { SetStatus("Chat could not be switched: " + ex.Message); }
         finally { _switchingChat = false; UpdateSendEnabled(); }
@@ -136,14 +156,15 @@ public sealed partial class PersonaBotView
         if (_modal != null && _workspace is Grid root) root.Children.Remove(_modal);
         _modal = null;
     }
-    private void ShowModal(string title, Control content)
+    /// <param name="maxWidth">The dialog's widest size; wide views such as the calendar pass more.</param>
+    private void ShowModal(string title, Control content, double maxWidth = 640)
     {
         CloseModal(); if (_workspace is not Grid root) return;
-        var form = new StackPanel { Spacing = 12, Margin = new Thickness(22), MaxWidth = 590 };
+        var form = new StackPanel { Spacing = 12, Margin = new Thickness(22), MaxWidth = maxWidth - 50 };
         var heading = new DockPanel(); var close = Button("Close", CloseModal); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
         heading.Children.Add(new TextBlock { Text = title, FontSize = 23, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         form.Children.Add(heading); form.Children.Add(content);
-        _modal = new Border { Background = Brush("#CC080D18"), Padding = new Thickness(20), Child = new Border { Background = Brush("#121A2B"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), MaxWidth = 640, VerticalAlignment = VerticalAlignment.Center, Child = new ScrollViewer { Content = form, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled } } };
+        _modal = new Border { Background = Brush("#CC080D18"), Padding = new Thickness(20), Child = new Border { Background = Brush("#121A2B"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), MaxWidth = maxWidth, VerticalAlignment = VerticalAlignment.Center, Child = new ScrollViewer { Content = form, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled } } };
         Grid.SetRowSpan(_modal, 2); Grid.SetColumnSpan(_modal, Math.Max(1, root.ColumnDefinitions.Count)); root.Children.Add(_modal);
     }
 }

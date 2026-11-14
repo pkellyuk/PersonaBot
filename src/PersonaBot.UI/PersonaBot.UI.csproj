@@ -25,5 +25,7 @@
     <!-- The in-app logo (setup screen) and the header mark's head (see BrandMarks.cs). -->
     <AvaloniaResource Include="Assets/personabot-logo.png" />
     <AvaloniaResource Include="Assets/personabot-icon-small-512.png" />
+    <!-- Persona avatars for the switcher (rendered from the website's brand/avatar-*.svg). -->
+    <AvaloniaResource Include="Assets/avatars/*.png" />
   </ItemGroup>
 </Project>

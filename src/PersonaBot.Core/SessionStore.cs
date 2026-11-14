@@ -75,7 +75,7 @@ public static class SessionStore
     private static SessionState? LoadFromDatabase()
     {
         System.Diagnostics.Trace.WriteLine("SessionStore.LoadFromDatabase enter");
-        var store = new ChatStore();
+        var store = ActiveStore();
         var row = store.Database.Query("SELECT * FROM PersonaBotSession WHERE ProjectId = @Project AND Saved = 1",
             ChatStore.P("@Project", store.ProjectId)).SingleOrDefault();
         if (row == null)
@@ -96,7 +96,7 @@ public static class SessionStore
     private static void SaveToDatabase(SessionState state)
     {
         System.Diagnostics.Trace.WriteLine($"SessionStore.SaveToDatabase enter: checkpoint={state.SnapshotTag ?? "none"}");
-        var store = new ChatStore();
+        var store = ActiveStore();
         var active = store.Find(store.ActiveId);
         store.Database.ExecuteInTransaction((_, _) =>
         {
@@ -104,6 +104,17 @@ public static class SessionStore
             WriteSessionRow(store, state);
         });
         System.Diagnostics.Trace.WriteLine("SessionStore.SaveToDatabase exit");
+    }
+
+    /// <summary>
+    /// The open persona's chats: the session belongs to whichever persona was showing, so the open chat is
+    /// saved to, and reopened from, that persona's project.
+    /// </summary>
+    private static ChatStore ActiveStore()
+    {
+        var persona = new PersonaStore().Active;
+        System.Diagnostics.Trace.WriteLine($"SessionStore.ActiveStore: persona {persona.Id}, project {persona.ProjectId}");
+        return new ChatStore(persona.ProjectId, projectName: persona.Name);
     }
 
     /// <summary>Writes the checkpoint fields of the session row; must run inside a database transaction.</summary>

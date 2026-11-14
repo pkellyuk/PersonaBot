@@ -27,7 +27,7 @@ public sealed partial class PersonaBotView
     private readonly ToggleButton _draw = new() { Content = "✎ Draw", IsEnabled = false };
     private readonly Button _attach = new() { Content = "Attach screenshot", IsEnabled = false };
     private readonly TextBlock _desktopState = new() { Text = "LIVE", Foreground = Brush("#34D399"), FontSize = 11, FontWeight = FontWeight.Bold };
-    private readonly TextBlock _hint = new() { Text = "Hover, click, scroll or type · Pause AI when you want to take over", FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _hint = new() { Text = "", FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
     /// <summary>Typing into the guest on a touch screen, where the desktop view gets no keyboard.</summary>
     private readonly TextBox _guestKeys = new() { PlaceholderText = "Type into the desktop, then Enter", FontSize = 13 };
     private readonly StackPanel _attachmentPreview = new() { IsVisible = false, Spacing = 8, Margin = new Thickness(12, 10, 12, 0) };
@@ -49,10 +49,13 @@ public sealed partial class PersonaBotView
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
         var setup = Button("Settings", ShowSettingsPanel);
         DockPanel.SetDock(setup, Dock.Right); header.Children.Add(setup);
-        // Snapshots sit beside Settings (PERSONAS.md §2); the calendar joins them in a later phase.
+        // Snapshots sit beside Settings (PERSONAS.md §2), and the Calendar beside them (§4).
         var snapshots = Button("Snapshots", ShowSnapshotPanel);
         snapshots.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(snapshots, Dock.Right); header.Children.Add(snapshots);
+        var calendar = Button("Calendar", ShowCalendarPanel);
+        calendar.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(calendar, Dock.Right); header.Children.Add(calendar);
         var compact = _platform.PreferCompactLayout;
         var brand = new StackPanel { Spacing = 4 };
         brand.Children.Add(BrandMarks.HeaderMark(compact));
@@ -67,8 +70,14 @@ public sealed partial class PersonaBotView
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,Auto,2*"), ColumnSpacing = 10 }; Grid.SetRow(body, 1);
         var desktop = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         var desktopHeader = new DockPanel { Margin = new Thickness(14, 12) };
+        var vmControls = BuildVmControls();
+        DockPanel.SetDock(vmControls, Dock.Right); desktopHeader.Children.Add(vmControls);
         DockPanel.SetDock(_desktopState, Dock.Right); desktopHeader.Children.Add(_desktopState);
-        desktopHeader.Children.Add(new TextBlock { Text = "Testing computer", FontWeight = FontWeight.SemiBold }); desktop.Children.Add(desktopHeader);
+        _desktopState.VerticalAlignment = VerticalAlignment.Center;
+        // Only worth showing when the desktop isn't simply live: pausing, paused or frozen.
+        _desktopState.IsVisible = _desktopState.Text != "LIVE";
+        _desktopState.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _desktopState.IsVisible = (e.NewValue as string) != "LIVE"; };
+        desktopHeader.Children.Add(_activity); desktop.Children.Add(desktopHeader);
         Grid.SetRow(_screen, 1); desktop.Children.Add(_screen);
         var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -98,9 +107,11 @@ public sealed partial class PersonaBotView
         else
         {
             controls.Children.Add(toolbar);
-            controls.Children.Add(new TextBlock { Text = "↖ AI  ·  blue                 ↖ YOU  ·  amber                 Ink  ·  pink", Foreground = Brush("#A9B5CC"), FontSize = 11 });
             controls.Children.Add(_hint);
         }
+        // The hint only speaks when there's something to say (paused, frozen, drawing, waiting).
+        _hint.IsVisible = !string.IsNullOrEmpty(_hint.Text);
+        _hint.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _hint.IsVisible = !string.IsNullOrEmpty(e.NewValue as string); };
         Grid.SetRow(controls, 2); desktop.Children.Add(controls);
         Control desktopCard = Card(desktop);
         if (compact)
@@ -130,11 +141,26 @@ public sealed partial class PersonaBotView
         title.Children.Add(_modelLabel);
         var dragChat = new Border { Background = Brushes.Transparent, Child = title };
         chatHeader.Children.Add(dragChat);
-        var chatHeading = new StackPanel(); chatHeading.Children.Add(chatHeader);
-        if (!compact) chatHeading.Children.Add(BuildChatLayoutToolbar(dragChat));
+        var chatHeading = new StackPanel();
+        var titleBar = BuildChatTitleBar();
+        if (!compact) chatHeading.Children.Add(titleBar);
+        chatHeading.Children.Add(chatHeader);
+        var toggles = BuildChatVisibilityToggles();
+        if (!compact)
+        {
+            var chatToolbar = BuildChatLayoutToolbar(titleBar);
+            if (chatToolbar is Panel toolbarPanel) toolbarPanel.Children.Add(toggles);
+            chatHeading.Children.Add(chatToolbar);
+        }
+        else
+        {
+            toggles.Margin = new Thickness(12, 0, 12, 8);
+            chatHeading.Children.Add(toggles);
+        }
         chat.Children.Add(chatHeading);
         _scroll = new ScrollViewer { Content = _messages, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        Grid.SetRow(_scroll, 1); chat.Children.Add(_scroll);
+        var transcript = BuildTranscriptWithNavigation(_scroll);
+        Grid.SetRow(transcript, 1); chat.Children.Add(transcript);
         var composer = new StackPanel { Spacing = 8 };
         var preferenceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = new Thickness(12, 10, 12, 0), ColumnSpacing = 4 };
         var preferences = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -204,9 +230,12 @@ public sealed partial class PersonaBotView
         }
         else
         {
-            Grid.SetColumn(chatCard, 2); body.Children.Add(chatCard); root.Children.Add(body);
+            var chatFrame = BuildChatFrame(chatCard);
+            Grid.SetColumn(chatFrame, 2); body.Children.Add(chatFrame); root.Children.Add(body);
             AddChatSidebar(root, body);
-            InitializeChatLayout(body, desktopCard, chatCard, splitter, resizeChat);
+            InitializeChatLayout(body, desktopCard, chatFrame, splitter, resizeChat);
+            // Floating windows (the calendar) sit over the whole workspace below the header, above the chat.
+            Grid.SetRow(_floatLayer, 1); Grid.SetColumnSpan(_floatLayer, Math.Max(1, root.ColumnDefinitions.Count)); root.Children.Add(_floatLayer);
         }
         _workspace = root; Content = root;
 
@@ -309,7 +338,7 @@ public sealed partial class PersonaBotView
         ? "Draw on the frozen screen, then attach it to your message."
         : _frozen ? "Frozen frame · unfreeze to see your desktop interactions. AI stays paused."
         : _pauseReady ? "AI paused · desktop is live. Hover, click, scroll or type; resume AI when ready."
-        : "Hover, click, scroll or type · Pause AI when you want to take over";
+        : "";
 
     private void ResumeDesktop()
     {
@@ -403,13 +432,17 @@ public sealed partial class PersonaBotView
         _transcript.AppendLine(role + ": " + text).AppendLine();
         var wasAtEnd = _scroll == null || _scroll.Offset.Y >= _scroll.Extent.Height - _scroll.Viewport.Height - 60;
         var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(new TextBlock { Text = role + "   ·   " + timestamp.ToLocalTime().ToString("HH:mm"), FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brush("#D7E0F0") });
+        panel.Children.Add(new TextBlock { Text = (role == "PersonaBot" ? BotName : role) + "   ·   " + timestamp.ToLocalTime().ToString("HH:mm"), FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brush("#D7E0F0") });
         if (role is "Tool" or "Result")
             panel.Children.Add(new Expander { Header = role == "Tool" ? text : "Tool result", IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
                 Content = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 12 } });
+        else if (role == "Thinking")
+            panel.Children.Add(new Expander { Header = ActivityText.FromReply(text) ?? "Thinking", IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#D8CCFF") } });
         else panel.Children.Add(new MarkdownText { Text = text, FontSize = 14, Foreground = Brush("#F3F7FF") });
         if (image != null) panel.Children.Add(new Image { Source = new Bitmap(new MemoryStream(image)), MaxHeight = 200, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left });
-        _messages.Children.Add(new Border { Background = Brush(role switch { "You" => "#2C5EE8", "Tool" or "Result" => "#17382E", "Error" => "#4A1F28", _ => "#1B263B" }), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), Padding = new Thickness(14, 10), Child = panel });
+        // Tagged with its role: the ↑/↓ arrows find your messages, and the Thinking / Tool calls boxes hide theirs.
+        _messages.Children.Add(new Border { Tag = role, IsVisible = IsShown(role), Background = Brush(role switch { "You" => "#2C5EE8", "Tool" or "Result" => "#17382E", "Thinking" => "#221A3D", "Error" => "#4A1F28", _ => "#1B263B" }), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), Padding = new Thickness(14, 10), Child = panel });
         if (wasAtEnd || role == "You") Dispatcher.UIThread.Post(() => _scroll?.ScrollToEnd(), DispatcherPriority.Loaded);
     }
     /// <summary>
@@ -434,7 +467,7 @@ public sealed partial class PersonaBotView
             AppendMessage("You", WithFileNames(text, files), image ?? FirstImage(files));
             try
             {
-                var (aiText, images) = files.Count == 0 || _vm == null ? (text, []) : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _lifetime.Token);
+                var (aiText, images) = files.Count == 0 || _vm == null ? (text, []) : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _lifetime.Token, _chat.Account);
                 _chat.QueueInstruction(aiText, image, images);
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException) { AddMessage("Error", ex.Message); }
@@ -467,16 +500,18 @@ public sealed partial class PersonaBotView
         {
             // Attached files land on the testing computer before the AI sees the message (GuestAttachments).
             var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
-                : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _run.Token);
+                : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _run.Token, _chat.Account);
             await Task.Run(() => _chat.RunAsync(aiText, AddMessage, _run.Token, image, images));
         }
         catch (OperationCanceledException)
         {
             if (!_immediatePending) AddMessage("PersonaBot", "Stopped. Inspect the desktop or send another instruction when ready.");
+            ShowActivity("Stopped.");
         }
-        catch (Exception ex) { AddMessage("Error", ex.Message); }
+        catch (Exception ex) { AddMessage("Error", ex.Message); ShowActivity("Something went wrong; see the chat."); }
         finally
         {
+            if (_run.IsCancellationRequested == false) ShowActivity("Done. Waiting for your next message.");
             _run.Dispose(); _run = null; _stop.IsEnabled = false; UpdateSendEnabled();
             UpdateBusyIndicator();
             _runFinished.TrySetResult();

@@ -14,7 +14,7 @@ namespace PersonaBot;
 /// refuses to continue if the database ended up anywhere else.
 ///
 /// PersonaBot's own tables sit beside Automaton's (prefixed PersonaBot) instead of changing Automaton's
-/// schema: the chat display with its screenshots, the draft, the queue, pins, and the session's VM checkpoint.
+/// schema: the chat display with its screenshots, the draft, the queue, pins, the personas, and the session's VM checkpoint.
 /// </summary>
 public static class PersonaBotDatabase
 {
@@ -117,6 +117,35 @@ public static class PersonaBotDatabase
                     Name TEXT NOT NULL,
                     Note TEXT NOT NULL DEFAULT '',
                     CreatedAt TEXT NOT NULL
+                )");
+            // Personas (PERSONAS.md §3): each names its Automaton project and its Linux user in the guest.
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotPersonas (
+                    Id TEXT PRIMARY KEY,
+                    ProjectId TEXT NOT NULL UNIQUE,
+                    Name TEXT NOT NULL,
+                    LinuxUser TEXT UNIQUE,
+                    Uid INTEGER NOT NULL,
+                    Avatar TEXT NOT NULL,
+                    Colour TEXT NOT NULL,
+                    Tagline TEXT NOT NULL DEFAULT '',
+                    Instructions TEXT NOT NULL DEFAULT '',
+                    BuiltIn INTEGER NOT NULL DEFAULT 0,
+                    Position INTEGER NOT NULL DEFAULT 0,
+                    CreatedAt TEXT NOT NULL
+                )");
+            // What Automaton's CalendarTasks has no column for: whose booking it is, how long, and whether it needs the desktop.
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotBookings (
+                    TaskId TEXT PRIMARY KEY,
+                    PersonaId TEXT NOT NULL,
+                    DurationMinutes INTEGER NOT NULL,
+                    NeedsDesktop INTEGER NOT NULL DEFAULT 1
+                )");
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotPreferences (
+                    Key TEXT PRIMARY KEY,
+                    Value TEXT
                 )");
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotSession (

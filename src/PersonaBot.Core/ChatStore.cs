@@ -32,12 +32,15 @@ public sealed class ChatStore
     private static readonly JsonSerializerOptions Json = new();
     private readonly ConfigDatabase _db;
     private readonly string _projectId;
+    private readonly string? _projectName;
 
-    /// <param name="projectId">The Automaton project that holds these chats; tests use their own.</param>
+    /// <param name="projectId">The Automaton project that holds these chats: a persona's project (PersonaStore); tests use their own.</param>
     /// <param name="legacy">A pre-multichat session to turn into the first chat when the project has none.</param>
-    public ChatStore(string? projectId = null, SessionState? legacy = null)
+    /// <param name="projectName">The project's display name when it has to be created (the persona's name).</param>
+    public ChatStore(string? projectId = null, SessionState? legacy = null, string? projectName = null)
     {
         _projectId = string.IsNullOrWhiteSpace(projectId) ? DefaultProjectId : projectId.Trim();
+        _projectName = string.IsNullOrWhiteSpace(projectName) ? null : projectName.Trim();
         Trace.WriteLine($"ChatStore ctor enter: project={_projectId}");
         _db = PersonaBotDatabase.EnsureReady();
         // Creating the project and importing the old JSON chats commit together: a failed import
@@ -248,14 +251,7 @@ public sealed class ChatStore
     {
         Find(id);
         Trace.WriteLine($"ChatStore.Delete enter: {id}");
-        _db.ExecuteInTransaction((_, _) =>
-        {
-            new ConversationPersistenceService(StateId(id), _projectId).DeleteStateAndArchives();
-            _db.Execute("DELETE FROM PersonaBotTranscript WHERE ThreadId = @Id", P("@Id", id));
-            _db.Execute("DELETE FROM PersonaBotQueue WHERE ThreadId = @Id", P("@Id", id));
-            _db.Execute("DELETE FROM PersonaBotChats WHERE ThreadId = @Id", P("@Id", id));
-            _db.DeleteThread(id);
-        });
+        _db.ExecuteInTransaction((_, _) => DeleteContent(id));
         var remaining = Chats;
         if (remaining.Count == 0)
         {
@@ -266,6 +262,18 @@ public sealed class ChatStore
             Activate(remaining[0].Id);
         }
         Trace.WriteLine("ChatStore.Delete exit");
+    }
+
+    /// <summary>Removes a chat and its conversation; must run inside a database transaction.</summary>
+    internal void DeleteContent(string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        Trace.WriteLine($"ChatStore.DeleteContent: {id}");
+        new ConversationPersistenceService(StateId(id), _projectId).DeleteStateAndArchives();
+        _db.Execute("DELETE FROM PersonaBotTranscript WHERE ThreadId = @Id", P("@Id", id));
+        _db.Execute("DELETE FROM PersonaBotQueue WHERE ThreadId = @Id", P("@Id", id));
+        _db.Execute("DELETE FROM PersonaBotChats WHERE ThreadId = @Id", P("@Id", id));
+        _db.DeleteThread(id);
     }
 
     /// <summary>The Automaton conversation id of a chat: "{project}/{chat}".</summary>
@@ -295,7 +303,7 @@ public sealed class ChatStore
         if (exists) return false;
         var now = DateTime.UtcNow.ToString("O");
         _db.Execute("INSERT INTO Projects (Id, Name, Path, CreatedAt, UpdatedAt) VALUES (@Id, @Name, @Path, @Now, @Now)",
-            P("@Id", _projectId), P("@Name", _projectId == DefaultProjectId ? "PersonaBot" : _projectId), P("@Path", Settings.Root), P("@Now", now));
+            P("@Id", _projectId), P("@Name", _projectName ?? (_projectId == DefaultProjectId ? "Website Tester" : _projectId)), P("@Path", Settings.Root), P("@Now", now));
         Trace.WriteLine($"ChatStore.EnsureProject: created project {_projectId}");
         return true;
     }

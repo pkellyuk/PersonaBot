@@ -9,11 +9,13 @@ namespace PersonaBot;
 public sealed class GuestTools
 {
     private readonly Dictionary<string, ITool> _tools;
+    private readonly IGuestShell _shell;
     public IReadOnlyCollection<string> Ids => _tools.Keys;
     public GuestTools(GuestComputer computer, IGuestShell shell, ITextRecognizer? recognizer = null)
     {
         ArgumentNullException.ThrowIfNull(computer);
         ArgumentNullException.ThrowIfNull(shell);
+        _shell = shell;
         Session = new ComputerUseSession((IComputerScreen)computer, new GridOverlayRenderer(), computer, recognizer);
         ITool[] tools = [new BeginGuest(Session), new ComputerUseEndTool(Session), new ComputerUseScreensTool(Session),
             new ComputerUseGridTool(Session), new ComputerUseZoomOutTool(Session), new ComputerUseScreenshotTool(Session),
@@ -25,13 +27,25 @@ public sealed class GuestTools
     }
     public ComputerUseSession Session { get; }
     public Dictionary<string, JsonSchema> Schemas => _tools.ToDictionary(p => p.Key, p => { p.Value.Parameters.Description = p.Value.Description; return p.Value.Parameters; });
-    public async Task<ToolResult> ExecuteAsync(string id, string arguments, CancellationToken token)
+    /// <summary>
+    /// Runs one tool. With an <paramref name="account"/> (a persona's), bash, read and write run as that
+    /// Linux user in its home folder; without one they run as root (the platform smoke checks).
+    /// </summary>
+    public async Task<ToolResult> ExecuteAsync(string id, string arguments, CancellationToken token, GuestAccount? account = null)
     {
         token.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(arguments);
         using var doc = JsonDocument.Parse(arguments);
         ValidateArguments(doc.RootElement);
         if (!_tools.TryGetValue(id, out var tool)) throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
-        return await Task.Run(() => tool.ExecuteAsync(arguments, new ToolContext { Directory = "/home/tc", Worktree = "/home/tc", CancellationToken = token }), token);
+        if (account != null && tool is ShellTool or ReadTool or WriteTool)
+        {
+            System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync: {id} as {account.User}");
+            var shell = new AccountShell(_shell, account);
+            tool = tool switch { ShellTool => new ShellTool(shell), ReadTool => new ReadTool(shell), _ => new WriteTool(shell) };
+        }
+        var home = account?.Home ?? "/home/tc";
+        return await Task.Run(() => tool.ExecuteAsync(arguments, new ToolContext { Directory = home, Worktree = home, CancellationToken = token }), token);
     }
     public static void ValidateArguments(JsonElement args)
     {
@@ -64,7 +78,7 @@ public sealed class GuestTools
     private sealed class ShellTool(IGuestShell shell) : SimpleTool
     {
         public override string Id => "bash";
-        public override string Description => "Execute a Linux shell script inside the separate Linux testing guest as root. Supports commands, search, edits, downloads, package installation and test scripts. No Windows commands or paths are available. Commands are bounded to 150 seconds.";
+        public override string Description => "Execute a Linux shell script inside the separate Linux guest, as your own Linux user in your home folder. Supports commands, search, edits, downloads, package installation and test scripts. No Windows commands or paths are available. Commands are bounded to 150 seconds.";
         public override JsonSchema Parameters { get; } = Schema("command");
         public override async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {
@@ -86,7 +100,7 @@ public sealed class GuestTools
     private sealed class WriteTool(IGuestShell shell) : SimpleTool
     {
         public override string Id => "write";
-        public override string Description => "Write a UTF-8 text file inside the Linux guest, replacing its existing contents. Use /home/tc for persistent files.";
+        public override string Description => "Write a UTF-8 text file inside the Linux guest, replacing its existing contents. Relative paths are in your home folder, which persists.";
         public override JsonSchema Parameters { get; } = Schema("path", "content");
         public override async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {

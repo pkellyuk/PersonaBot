@@ -1,0 +1,101 @@
+using Automaton.Core.Services;
+using PersonaBot;
+using Xunit;
+
+/// <summary>
+/// The personas' calendar over Automaton's CalendarTasks: bookings per bot, and desktop bookings that
+/// never overlap (PERSONAS.md §5). Each test books in its own far-future week so tests can't collide.
+/// </summary>
+public sealed class CalendarTests
+{
+    private static readonly PersonaStore Personas = new();
+
+    private static DateTime Week(int n) => new DateTime(2031, 1, 6, 0, 0, 0, DateTimeKind.Local).AddDays(7 * n); // Mondays
+
+    private static Booking At(string persona, DateTime start, int minutes = 30, bool desktop = true, BookingRepeat repeat = BookingRepeat.None, string title = "Work") =>
+        new() { PersonaId = persona, Title = title, Instructions = "Do the work.", Start = start, DurationMinutes = minutes, NeedsDesktop = desktop, Repeat = repeat };
+
+    [Fact]
+    public async Task ABookingIsAnAutomatonCalendarTaskForThePersonasChat()
+    {
+        var calendar = new PersonaCalendar(Personas);
+        var start = Week(0).AddHours(9);
+        var booking = await calendar.CreateAsync(At("accountant", start, 90, title: "Reconcile November"));
+        var task = await new CalendarService().GetTaskAsync(booking.TaskId);
+        Assert.NotNull(task);
+        Assert.Equal("Reconcile November", task!.Title);
+        Assert.Equal("Do the work.", task.Description);
+        Assert.Equal("09:00", task.DueTime);
+        Assert.StartsWith("persona-accountant/", task.Schedule.TargetSessionId);
+        Assert.Contains("persona:accountant", task.Tags);
+        var listed = Assert.Single(await calendar.ListAsync(Week(0), Week(1)));
+        Assert.Equal((start, 90, "accountant"), (listed.Start, listed.DurationMinutes, listed.PersonaId));
+        await calendar.DeleteAsync(booking.TaskId);
+        Assert.Empty(await calendar.ListAsync(Week(0), Week(1)));
+    }
+
+    [Fact]
+    public async Task OverlappingDesktopBookingsAreRefusedWithFreeTimes()
+    {
+        var calendar = new PersonaCalendar(Personas);
+        var nine = Week(1).AddHours(9);
+        await calendar.CreateAsync(At("accountant", nine, 60, title: "Reconcile"));
+        await calendar.CreateAsync(At("coder", nine.AddHours(1), 30));
+        var clash = await Assert.ThrowsAsync<BookingClashException>(() => calendar.CreateAsync(At("researcher", nine.AddMinutes(30), 60)));
+        Assert.Equal("Accountant", clash.Holder);
+        Assert.Contains("Reconcile", clash.Message);
+        // 10:00 to 10:30 is the Coder's, so the first hour free from 09:30 starts at 10:30.
+        Assert.Equal([nine.AddMinutes(90), nine.AddMinutes(150), nine.AddMinutes(210)], clash.FreeSlots);
+        // Work that doesn't need the desktop can overlap; back to back is fine too.
+        await calendar.CreateAsync(At("researcher", nine.AddMinutes(30), 60, desktop: false));
+        await calendar.CreateAsync(At("researcher", nine.AddMinutes(90), 30));
+        Assert.Equal(4, (await calendar.ListAsync(Week(1), Week(2))).Count);
+    }
+
+    [Fact]
+    public async Task RepeatingBookingsClashOnAnyRepeat()
+    {
+        var calendar = new PersonaCalendar(Personas);
+        var thursday = Week(3).AddDays(3).AddHours(14);
+        await calendar.CreateAsync(At("coder", thursday, 60));
+        // Weekdays at 14:30 from Monday reaches Thursday's booking.
+        await Assert.ThrowsAsync<BookingClashException>(() => calendar.CreateAsync(At("admin-helper", Week(3).AddHours(14.5), 30, repeat: BookingRepeat.Weekdays)));
+        var daily = await calendar.CreateAsync(At("admin-helper", Week(3).AddHours(16), 30, repeat: BookingRepeat.Weekdays));
+        var week = await calendar.ListAsync(Week(3), Week(4));
+        Assert.Equal(5, week.Count(b => b.TaskId == daily.TaskId));
+        Assert.All(week.Where(b => b.TaskId == daily.TaskId), b => Assert.Equal(BookingRepeat.Weekdays, b.Repeat));
+    }
+
+    [Fact]
+    public async Task MovingABookingIgnoresItselfButNotOthers()
+    {
+        var calendar = new PersonaCalendar(Personas);
+        var ten = Week(5).AddHours(10);
+        var mine = await calendar.CreateAsync(At("researcher", ten, 60));
+        await calendar.CreateAsync(At("accountant", ten.AddHours(2), 60));
+        var moved = await calendar.UpdateAsync(mine with { Start = ten.AddMinutes(30) });
+        Assert.Equal(ten.AddMinutes(30), Assert.Single(await calendar.ListAsync(ten, ten.AddHours(1.5)), b => b.TaskId == mine.TaskId).Start);
+        await Assert.ThrowsAsync<BookingClashException>(() => calendar.UpdateAsync(moved with { Start = ten.AddHours(2.5) }));
+    }
+
+    [Fact]
+    public async Task BookingsNeedATitleInstructionsAndASensibleLength()
+    {
+        var calendar = new PersonaCalendar(Personas);
+        var start = Week(7).AddHours(9);
+        await Assert.ThrowsAsync<ArgumentException>(() => calendar.CreateAsync(At("coder", start) with { Title = " " }));
+        await Assert.ThrowsAsync<ArgumentException>(() => calendar.CreateAsync(At("coder", start) with { Instructions = "" }));
+        await Assert.ThrowsAsync<ArgumentException>(() => calendar.CreateAsync(At("coder", start, 2)));
+        await Assert.ThrowsAsync<ArgumentException>(() => calendar.CreateAsync(At("nobody", start)));
+    }
+
+    [Fact]
+    public void OccurrencesFollowTheRepeat()
+    {
+        var monday = Week(9).AddHours(8);
+        Assert.Equal(5, PersonaCalendar.Occurrences(At("coder", monday, repeat: BookingRepeat.Weekdays), monday.AddDays(7)).Count());
+        Assert.Equal(7, PersonaCalendar.Occurrences(At("coder", monday, repeat: BookingRepeat.Daily), monday.AddDays(7)).Count());
+        Assert.Equal(2, PersonaCalendar.Occurrences(At("coder", monday, repeat: BookingRepeat.Weekly), monday.AddDays(14)).Count());
+        Assert.Single(PersonaCalendar.Occurrences(At("coder", monday), monday.AddDays(14)));
+    }
+}

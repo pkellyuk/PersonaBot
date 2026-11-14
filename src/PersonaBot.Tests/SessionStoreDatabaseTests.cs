@@ -7,6 +7,7 @@ using Xunit;
 /// of the old JSON chat files, then saving and loading the session with its VM checkpoint. This is the
 /// only test that uses the default project, so the import runs exactly once, here.
 /// </summary>
+[Collection(SessionCollection.Name)]
 public sealed class SessionStoreDatabaseTests
 {
     [Fact]

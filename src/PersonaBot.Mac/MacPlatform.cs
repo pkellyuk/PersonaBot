@@ -15,7 +15,9 @@ public sealed class MacPlatform : IPersonaBotPlatform
     public string ApiKeyHint => "API key (stored in your macOS Keychain)";
     public GuestProfile Profile { get; } = new()
     {
-        MachineDescription = "macOS displays this conversation. Every tool targets a separate ARM64 Debian 13 VM in QEMU with Apple HVF, IceWM and Firefox ESR at 1280 × 800. No Mac folders, clipboard or host tools are shared. Keep files under /home/waiter. User-mode NAT reaches public and local development sites within the user's testing scope.",
+        MachineDescription = "macOS displays this conversation. Every tool targets a separate ARM64 Debian 13 VM in QEMU with Apple HVF, IceWM and Firefox ESR at 1280 × 800. No Mac folders, clipboard or host tools are shared. Home folders under /home persist. User-mode NAT reaches public and local development sites within the user's testing scope.",
+        AccountStyle = GuestAccountStyle.Debian, DesktopUser = "waiter", DesktopHome = "/home/waiter", DesktopBrowserProfile = "/home/waiter/.mozilla/firefox/waiter",
+        PackageHint = "If `sudo` is available, install software with `sudo apt-get update` and `sudo apt-get install -y <package>`; if it is not, ask the operator.",
         ReopenNote = "PersonaBot on Mac reopened and restarted the Linux desktop. Guest files persist, but RAM and earlier browser tabs were not restored. Call cu_begin and inspect a fresh cu_grid before acting."
     };
 

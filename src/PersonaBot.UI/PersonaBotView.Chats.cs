@@ -112,7 +112,7 @@ public sealed partial class PersonaBotView
             else if (next == null) next = _chatStore.Create().Id;
             var state = _chatStore.Load(next!);
             _chatStore.Activate(next!);
-            ResumeDesktop(); _screen.ClearAnnotations(); ClearAttachment();
+            ResumeDesktop(); _screen.ClearAnnotations(); _screen.ClearAiMarks(); ClearAttachment();
             _chatGeneration++;
             foreach (var image in _messages.GetVisualDescendants().OfType<Image>()) (image.Source as Bitmap)?.Dispose();
             _messages.Children.Clear(); _entries.Clear(); _transcript.Clear();

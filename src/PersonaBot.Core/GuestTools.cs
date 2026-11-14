@@ -22,10 +22,14 @@ public sealed class GuestTools
             new ComputerUseClickTool(Session), new ComputerUseClickAtTool(Session), new ComputerUseMoveTool(Session),
             new ComputerUseDragTool(Session), new ComputerUseScrollTool(Session), new ComputerUseTypeTool(Session),
             new ComputerUseKeyTool(Session), new ComputerUseFindTextTool(Session), new ComputerUsePeekTool(Session),
-            new ShellTool(shell), new ReadTool(shell), new WriteTool(shell)];
+            new ShellTool(shell), new ReadTool(shell), new WriteTool(shell),
+            new MarkTool(computer.GetVirtualDesktopBounds, (marks, replace) => MarksChanged?.Invoke(marks, replace))];
         _tools = tools.ToDictionary(t => t.Id, StringComparer.Ordinal);
     }
     public ComputerUseSession Session { get; }
+
+    /// <summary>Raised when a bot draws on the person's view with cu_mark: the marks, and whether they replace those shown.</summary>
+    public event Action<IReadOnlyList<ScreenMark>, bool>? MarksChanged;
     public Dictionary<string, JsonSchema> Schemas => _tools.ToDictionary(p => p.Key, p => { p.Value.Parameters.Description = p.Value.Description; return p.Value.Parameters; });
     /// <summary>
     /// Runs one tool. With an <paramref name="account"/> (a persona's), bash, read and write run as that

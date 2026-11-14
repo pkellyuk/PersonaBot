@@ -72,6 +72,12 @@ public sealed partial class PersonaBotView
         var desktopHeader = new DockPanel { Margin = new Thickness(14, 12) };
         var vmControls = BuildVmControls();
         DockPanel.SetDock(vmControls, Dock.Right); desktopHeader.Children.Add(vmControls);
+        // The bots' marks stay until cleared here, or until the person sends a message.
+        var clearMarks = new Button { Content = "✕ Clear marks", FontSize = 11, Padding = new Thickness(8, 3), Margin = new Thickness(10, 0, 0, 0), IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(clearMarks, "Remove what the bot drew over the desktop");
+        clearMarks.Click += (_, _) => _screen.ClearAiMarks();
+        _screen.AiMarksChanged += () => clearMarks.IsVisible = _screen.HasAiMarks;
+        DockPanel.SetDock(clearMarks, Dock.Right); desktopHeader.Children.Add(clearMarks);
         DockPanel.SetDock(_desktopState, Dock.Right); desktopHeader.Children.Add(_desktopState);
         _desktopState.VerticalAlignment = VerticalAlignment.Center;
         // Only worth showing when the desktop isn't simply live: pausing, paused or frozen.
@@ -455,6 +461,7 @@ public sealed partial class PersonaBotView
         if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0) return;
         if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && _files.Count == 0 && !(_pauseReady && _screen.HasAnnotations)) return;
         if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
+        _screen.ClearAiMarks();
         var image = _attachment;
         var files = TakeFiles();
         var text = !string.IsNullOrWhiteSpace(_prompt.Text) ? _prompt.Text!

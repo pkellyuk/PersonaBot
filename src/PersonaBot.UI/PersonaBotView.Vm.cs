@@ -120,6 +120,7 @@ public sealed partial class PersonaBotView
             var vm = _vm;
             _vm = null; _computer = null; _humanComputer = null;
             _tools?.Session.Dispose(); _tools = null;
+            _screen.ClearAiMarks();
             _chat?.Dispose(); _chat = null;
             await vm.DisposeAsync();
             // ▶ and ↻ bring back the machine that was running, unless a switch chose another.

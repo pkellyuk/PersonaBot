@@ -23,6 +23,28 @@ public sealed class DesktopSurface : Control, IDisposable
     public static readonly Size DefaultGuestSize = new(1280, 800);
 
     private Size _guestSize = DefaultGuestSize;
+    private readonly List<ScreenMark> _aiMarks = [];
+
+    /// <summary>Raised when the bots' marks appear or are cleared, so the view can offer to clear them.</summary>
+    public event Action? AiMarksChanged;
+
+    public bool HasAiMarks => _aiMarks.Count > 0;
+
+    /// <summary>Shows a bot's cu_mark shapes over the desktop (they never reach the guest).</summary>
+    public void ShowAiMarks(IReadOnlyList<ScreenMark> marks, bool replace)
+    {
+        ArgumentNullException.ThrowIfNull(marks);
+        if (replace) _aiMarks.Clear();
+        _aiMarks.AddRange(marks);
+        AiMarksChanged?.Invoke(); InvalidateVisual();
+    }
+
+    public void ClearAiMarks()
+    {
+        if (_aiMarks.Count == 0) return;
+        _aiMarks.Clear();
+        AiMarksChanged?.Invoke(); InvalidateVisual();
+    }
 
     /// <summary>The running machine's screen size (DISTROS.md: configurable per machine); drawing and input scale to it.</summary>
     public Size GuestSize
@@ -212,6 +234,8 @@ public sealed class DesktopSurface : Control, IDisposable
         using (context.PushClip(rect))
         using (context.PushTransform(Matrix.CreateScale(rect.Width / _guestSize.Width, rect.Height / _guestSize.Height) * Matrix.CreateTranslation(rect.X, rect.Y)))
         {
+            var scale = Math.Max(0.0001, rect.Width / _guestSize.Width);
+            foreach (var mark in _aiMarks) DrawMark(context, mark, scale);
             var pen = new Pen(Brushes.HotPink, 4, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
             foreach (var stroke in _strokes)
             {
@@ -229,6 +253,78 @@ public sealed class DesktopSurface : Control, IDisposable
         Pointer(context, ToView(_ai, Bounds.Size, _guestSize), "AI", "#4F8CFF", rect);
         Pointer(context, ToView(_human, Bounds.Size, _guestSize), "YOU", "#FBBF24", rect);
     }
+    /// <summary>
+    /// One bot mark, in guest pixels. Line widths are divided by the view's scale so marks stay as bold on
+    /// a small view as on a large one.
+    /// </summary>
+    private static void DrawMark(DrawingContext context, ScreenMark mark, double scale)
+    {
+        var colour = Color.Parse(mark.Colour);
+        var brush = new SolidColorBrush(colour);
+        var pen = new Pen(brush, 3.5 / scale, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        var halo = new Pen(new SolidColorBrush(Colors.Black, 0.45), 6.5 / scale, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        Point P(int i) => new(mark.Points[i].X, mark.Points[i].Y);
+        Rect Box() => new Rect(P(0), P(1)).Normalize();
+        switch (mark.Kind)
+        {
+            case ScreenMarkKind.Box:
+                context.DrawRectangle(null, halo, new RoundedRect(Box(), 6 / scale));
+                context.DrawRectangle(null, pen, new RoundedRect(Box(), 6 / scale));
+                break;
+            case ScreenMarkKind.Circle:
+                var c = Box();
+                context.DrawEllipse(null, halo, c.Center, c.Width / 2 + 4 / scale, c.Height / 2 + 4 / scale);
+                context.DrawEllipse(null, pen, c.Center, c.Width / 2 + 4 / scale, c.Height / 2 + 4 / scale);
+                break;
+            case ScreenMarkKind.Highlight:
+                context.DrawRectangle(new SolidColorBrush(colour, 0.32), null, new RoundedRect(Box(), 3 / scale));
+                break;
+            case ScreenMarkKind.Underline:
+                var u = Box();
+                context.DrawLine(new Pen(brush, 4.5 / scale, lineCap: PenLineCap.Round), u.BottomLeft, u.BottomRight);
+                break;
+            case ScreenMarkKind.Arrow:
+                var tail = P(0); var tip = P(1);
+                var direction = tip - tail;
+                var length = Math.Max(1e-6, Math.Sqrt(direction.X * direction.X + direction.Y * direction.Y));
+                var unit = direction / length;
+                var normal = new Vector(-unit.Y, unit.X);
+                var head = 16 / scale;
+                var geometry = new StreamGeometry();
+                using (var g = geometry.Open())
+                {
+                    g.BeginFigure(tip, true);
+                    g.LineTo(tip - unit * head + normal * head * 0.55);
+                    g.LineTo(tip - unit * head - normal * head * 0.55);
+                    g.EndFigure(true);
+                }
+                context.DrawLine(halo, tail, tip - unit * head * 0.6);
+                context.DrawLine(pen, tail, tip - unit * head * 0.6);
+                context.DrawGeometry(brush, new Pen(new SolidColorBrush(Colors.Black, 0.45), 1.5 / scale), geometry);
+                break;
+            case ScreenMarkKind.Pen:
+                for (var i = 1; i < mark.Points.Count; i++) { context.DrawLine(halo, P(i - 1), P(i)); }
+                for (var i = 1; i < mark.Points.Count; i++) { context.DrawLine(pen, P(i - 1), P(i)); }
+                break;
+        }
+        if (mark.Text is { Length: > 0 } caption)
+        {
+            // Labels sit at their point; other marks put theirs just below the shape (or the arrow's tail).
+            var anchor = mark.Kind switch
+            {
+                ScreenMarkKind.Label => P(0),
+                ScreenMarkKind.Arrow => P(0),
+                ScreenMarkKind.Pen => P(mark.Points.Count - 1),
+                _ => new Rect(P(0), P(1)).Normalize().BottomLeft + new Vector(0, 6 / scale)
+            };
+            var text = new FormattedText(caption, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), 13 / scale, Brushes.White);
+            var pad = 5 / scale;
+            var bubble = new Rect(anchor.X, anchor.Y, text.Width + pad * 2, text.Height + pad * 1.4);
+            context.DrawRectangle(brush, new Pen(new SolidColorBrush(Colors.Black, 0.35), 1 / scale), new RoundedRect(bubble, 5 / scale));
+            context.DrawText(text, new Point(anchor.X + pad, anchor.Y + pad * 0.7));
+        }
+    }
+
     private static void Pointer(DrawingContext context, Point point, string label, string color, Rect bounds)
     {
         // The tip stays at the exact pixel. Like a native cursor, the upright body

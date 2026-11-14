@@ -201,6 +201,8 @@ public sealed partial class PersonaBotView : UserControl
             _computer = new GuestComputer(_vm);
             _humanComputer = new GuestComputer(_vm);
             _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer);
+            // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
+            _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => _screen.ShowAiMarks(marks, replace));
             _computer.PointerMoved += point => Dispatcher.UIThread.Post(() => { if (!_frozen) _screen.SetAiPointer(point); });
             _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: true));
             _humanComputer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: false));

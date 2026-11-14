@@ -112,6 +112,9 @@ public sealed class GuestProfile
             run it in a terminal window on the desktop so its output can be watched (install a terminal
             such as xterm first if there is none), and keep that window in view while it runs. Keep
             quick, silent bash calls for small checks.
+            When you want the person to look at something (a result, an error, a field, a button, where
+            something went wrong), point it out with cu_mark: a box or circle round it, an arrow to it,
+            a highlight over text, with a short label. Clear your marks when they no longer apply.
 
             """);
         builder.Append($"Your Linux account: user {account.User}, home folder {account.Home}. The bash, read and write tools run as {account.User} in that folder; keep your work there. ");

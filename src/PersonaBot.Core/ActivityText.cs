@@ -55,6 +55,7 @@ public static class ActivityText
             "cu_type" => "Typing on the desktop",
             "cu_key" => "Pressing " + (Arg("keys") ?? Arg("key") ?? "keys"),
             "cu_scroll" => "Scrolling",
+            "cu_mark" => "Pointing something out on the screen",
             "cu_drag" => "Dragging on the screen",
             "cu_move" => "Moving the pointer",
             "cu_find" or "cu_find_text" => Arg("text") is { Length: > 0 } find ? $"Looking for “{find}”" : "Looking for text on screen",

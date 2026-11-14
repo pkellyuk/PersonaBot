@@ -122,6 +122,10 @@ public sealed partial class PersonaBotView : UserControl
         };
         _wizardForm = form;
         form.Children.Add(BrandMarks.Logo(480));
+        var build = BrandMarks.BuildLabel(12);
+        build.HorizontalAlignment = HorizontalAlignment.Right;
+        build.Margin = new Thickness(0, -10, 0, 0);
+        form.Children.Add(build);
         form.Children.Add(new TextBlock { Text = _wizardPage == 0 ? "Your AI website tester, ready to work." : "Your own separate Linux testing computer.", FontSize = 22, TextWrapping = TextWrapping.Wrap });
         if (_wizardPage == 0)
         {

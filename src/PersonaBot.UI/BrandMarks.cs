@@ -63,8 +63,33 @@ public static class BrandMarks
         var word = Wordmark(compact ? 18 : 23);
         word.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(word);
+        var build = BuildLabel(compact ? 10 : 12);
+        build.Margin = new Thickness(compact ? 2 : 4, 0, 0, 0);
+        row.Children.Add(build);
         Trace.WriteLine($"BrandMarks.HeaderMark exit: head image {(bitmap != null ? "shown" : "missing")}");
         return row;
+    }
+
+    /// <summary>
+    /// Which build this is, as Automaton shows it: the commit it was built from and that commit's date
+    /// ("4f17838-2026-11-14"), with the full commit in the tooltip. The repository's
+    /// Directory.Build.targets stamps every assembly from git; Automaton.Core.BuildInfo reads it back.
+    /// </summary>
+    public static TextBlock BuildLabel(double fontSize)
+    {
+        if (fontSize <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(fontSize), "The font size must be positive.");
+        }
+        var id = Automaton.Core.BuildInfo.Id;
+        Trace.WriteLine($"BrandMarks.BuildLabel: {id} ({Automaton.Core.BuildInfo.Detail})");
+        var label = new TextBlock
+        {
+            Text = id, FontSize = fontSize, FontStyle = FontStyle.Italic, Foreground = new SolidColorBrush(Color.Parse("#8C9AB3")),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(label, "PersonaBot build: " + Automaton.Core.BuildInfo.Detail);
+        return label;
     }
 
     /// <summary>"Persona" in white and "Bot" in the brand gradient.</summary>

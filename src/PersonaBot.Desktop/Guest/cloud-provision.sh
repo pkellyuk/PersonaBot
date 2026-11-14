@@ -130,6 +130,16 @@ StandardError=journal+console
 [Install]
 WantedBy=graphical.target
 EOF
+# Display :0 is PersonaBot's: a login screen a later package brings in (SDDM, GDM, LightDM...) would
+# take it first and the desktop would never start. Mask them now, and again before every desktop start
+# (CloudGuestRepair in the app writes the same drop-in into machines made before this).
+for u in sddm gdm gdm3 lightdm lxdm xdm slim nodm; do systemctl mask "$u.service" >/dev/null 2>&1; done
+mkdir -p /etc/systemd/system/personabot-desktop.service.d
+cat > /etc/systemd/system/personabot-desktop.service.d/one-display.conf <<'EOF'
+[Service]
+# PersonaBot's desktop owns display :0: any login screen a package brings in is masked and stopped.
+ExecStartPre=-/bin/sh -c 'for u in sddm gdm gdm3 lightdm lxdm xdm slim nodm; do systemctl mask "$$u.service" >/dev/null 2>&1; systemctl --no-block stop "$$u.service" >/dev/null 2>&1; done; true'
+EOF
 systemctl daemon-reload
 systemctl enable personabot-desktop.service
 systemctl set-default graphical.target

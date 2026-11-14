@@ -69,7 +69,9 @@ public sealed class GuestProfile
                 "Standard VM networking reaches public websites and local development sites within the user's scope. No host folders or tools are shared.",
             ReopenNote = $"The operator reopened PersonaBot and {machineName} started afresh: files remain, but open windows and anything in memory are gone. Call cu_begin and inspect a fresh cu_grid before acting.",
             AccountStyle = GuestAccountStyle.Debian, DesktopUser = "waiter", DesktopHome = "/home/waiter", DesktopBrowserProfile = "/home/waiter/.mozilla/firefox/waiter",
-            PackageHint = "Install software with `sudo apt-get update` and `sudo apt-get install -y <package>`, in a terminal window on the desktop so the person can watch."
+            PackageHint = "Install software with `sudo apt-get update` and `sudo apt-get install -y --no-install-recommends <package>`, in a terminal window on the desktop so the person can watch. " +
+                "Never install another desktop environment or login screen (KDE Plasma, GNOME, Xfce, sddm, gdm3, lightdm): the IceWM desktop on display :0 is the one the person watches. " +
+                "PersonaBot switches other login screens off; if a package insists on one, choose a lighter alternative."
         };
     }
 

@@ -378,6 +378,8 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
             using var bootTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             bootTimeout.CancelAfter(firstBoot ? TimeSpan.FromHours(_machine.Architecture == MachineCatalog.HostArchitecture ? 2 : 4) : TimeSpan.FromMinutes(20));
             var how = Accelerator == QemuAcceleration.Whpx ? "with the Windows hypervisor" : "installing under emulation is slow";
+            var shellConnected = false;
+            var displayRepaired = false;
             var watch = Stopwatch.StartNew();
             var lastProgress = "";
             while (true)
@@ -387,6 +389,22 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
                 if (output.Contains("WAITER_PROVISION_FAILED", StringComparison.Ordinal))
                     throw new IOException($"Setting up {_machine.Name}'s desktop failed. See {Path.Combine(_machine.Folder, "guest-boot.log")} (WAITER_PROVISION_FAILED) for the package error.");
                 if (output.Contains("WAITER_BOOT_READY", StringComparison.Ordinal)) break;
+                if (!displayRepaired && output.Contains(CloudGuestRepair.DisplayTakenMarker, StringComparison.Ordinal))
+                {
+                    // Another login screen has display :0 (a package brought it in): switch it off over the root console.
+                    displayRepaired = true;
+                    Trace.WriteLine($"CloudRuntime.StartAsync: display :0 is taken on {_machine.Id}; repairing");
+                    _progress($"Starting {_machine.Name}: another login screen took the display; switching it off…");
+                    if (!shellConnected)
+                    {
+                        await Transport.ConnectAsync(shellPort, bootTimeout.Token);
+                        shellConnected = true;
+                    }
+                    var repair = await Transport.ExecuteAsync(CloudGuestRepair.DisplayManagerScript, bootTimeout.Token);
+                    Trace.WriteLine($"CloudRuntime.StartAsync: repair said: {repair.Trim()}");
+                    // Start the clock afresh: the desktop can only start from now.
+                    bootTimeout.CancelAfter(TimeSpan.FromMinutes(20));
+                }
                 var progress = LatestProgress(output);
                 var line = firstBoot
                     ? $"First start of {_machine.Name}: {progress ?? "booting"} ({watch.Elapsed:h\\:mm\\:ss}; {how})…"
@@ -394,7 +412,17 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
                 if (line != lastProgress) { _progress(line); lastProgress = line; }
                 await Task.Delay(2000, bootTimeout.Token);
             }
-            await Transport.ConnectAsync(shellPort, bootTimeout.Token);
+            if (!shellConnected) await Transport.ConnectAsync(shellPort, bootTimeout.Token);
+            // Keep display :0 PersonaBot's on later starts too, in machines made before the first-boot masks.
+            try
+            {
+                var ensured = await Transport.ExecuteAsync(CloudGuestRepair.EnsureScript, bootTimeout.Token);
+                Trace.WriteLine($"CloudRuntime.StartAsync: {ensured.Trim()}");
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException && !token.IsCancellationRequested)
+            {
+                Trace.WriteLine($"CloudRuntime.StartAsync: couldn't check the login screens: {ex.Message}");
+            }
             if (firstBoot) await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "provisioned.txt"), DateTimeOffset.Now.ToString("O") + "\n", token);
             DisplayReady?.Invoke();
             Trace.WriteLine($"CloudRuntime.StartAsync exit: ready after {watch.Elapsed.TotalSeconds:F0}s");

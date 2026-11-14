@@ -49,8 +49,8 @@ public sealed partial class PersonaBotView
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
         var setup = Button("Settings", ShowSettingsPanel);
         DockPanel.SetDock(setup, Dock.Right); header.Children.Add(setup);
-        // Snapshots sit beside Settings (PERSONAS.md §2), and the Calendar beside them (§4).
-        var snapshots = Button("Snapshots", ShowSnapshotPanel);
+        // The VM window (machines and snapshots, DISTROS.md §5) sits beside Settings, and the Calendar beside it.
+        var snapshots = Button("VM", ShowVmWindow);
         snapshots.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(snapshots, Dock.Right); header.Children.Add(snapshots);
         var calendar = Button("Calendar", ShowCalendarPanel);
@@ -119,7 +119,7 @@ public sealed partial class PersonaBotView
             // The guest screen keeps its 1280 × 800 shape at full width; the card scrolls if the
             // controls need more room than is left.
             desktop.RowDefinitions = new RowDefinitions("Auto,Auto,Auto");
-            desktop.SizeChanged += (_, e) => _screen.Height = Math.Max(120, e.NewSize.Width * 800 / 1280);
+            desktop.SizeChanged += (_, e) => _screen.Height = Math.Max(120, e.NewSize.Width * _screen.GuestSize.Height / _screen.GuestSize.Width);
             desktopHeader.Margin = new Thickness(10, 6);
             desktopCard = new ScrollViewer { Content = desktopCard, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         }

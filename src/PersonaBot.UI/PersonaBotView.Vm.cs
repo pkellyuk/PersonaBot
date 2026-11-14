@@ -122,6 +122,8 @@ public sealed partial class PersonaBotView
             _tools?.Session.Dispose(); _tools = null;
             _chat?.Dispose(); _chat = null;
             await vm.DisposeAsync();
+            // ▶ and ↻ bring back the machine that was running, unless a switch chose another.
+            _nextMachineId ??= _machine?.Id;
             _desktopState.Text = "STOPPED"; _desktopState.Foreground = Brush("#F87171");
             ShowActivity("The Linux computer is off.");
             SetStatus("The Linux computer is off. Your chats are saved; press ▶ to start it again.");

@@ -23,7 +23,7 @@ public static class MacSmokeCheck
             var platform = new MacPlatform();
             var settings = new Settings { Model = "offline-fixture", QemuPath = MacPlatform.FindQemu(), CpuCount = 4, MemoryMb = 4096, DiskGb = 20 };
             await platform.PrepareAsync(settings, Report, timeout.Token);
-            await using var runtime = platform.CreateRuntime(settings);
+            await using var runtime = platform.CreateRuntime(settings, new Machine { Id = Machine.OriginalId, Name = platform.OriginalMachine.Name, Distribution = platform.OriginalMachine.Distribution, Architecture = platform.OriginalMachine.Architecture, Folder = Settings.VmDirectory });
             await runtime.StartAsync(settings, timeout.Token);
             await platform.AfterStartAsync(runtime, settings, Report, timeout.Token);
             Report("VM desktop ready: " + platform.MachineSummary(runtime));

@@ -142,6 +142,18 @@ public static class PersonaBotDatabase
                     DurationMinutes INTEGER NOT NULL,
                     NeedsDesktop INTEGER NOT NULL DEFAULT 1
                 )");
+            // Machines (DISTROS.md §3): each distribution and architecture installed, with its folder and screen size.
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotMachines (
+                    Id TEXT PRIMARY KEY,
+                    Name TEXT NOT NULL,
+                    Distribution TEXT NOT NULL,
+                    Architecture TEXT NOT NULL,
+                    Folder TEXT NOT NULL,
+                    ScreenWidth INTEGER NOT NULL DEFAULT 1280,
+                    ScreenHeight INTEGER NOT NULL DEFAULT 800,
+                    CreatedAt TEXT NOT NULL
+                )");
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotPreferences (
                     Key TEXT PRIMARY KEY,

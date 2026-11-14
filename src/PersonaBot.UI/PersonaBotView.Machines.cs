@@ -1,0 +1,253 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace PersonaBot;
+
+/// <summary>
+/// The VM window (DISTROS.md §5): the machines PersonaBot can run, which one starts by default, switching
+/// between them, each one's screen size, adding a machine, and the running machine's snapshots. It floats
+/// like the Calendar.
+/// </summary>
+public sealed partial class PersonaBotView
+{
+    private MachineStore? _machines;
+    private Machine? _machine;
+    private string? _nextMachineId;
+    private FloatingWindow? _vmWindow;
+
+    /// <summary>The machine to boot: one chosen by a switch, else the default. Preview mode has no database, so it uses the original install.</summary>
+    private Machine MachineToBoot()
+    {
+        if (_preview)
+        {
+            var original = _platform.OriginalMachine;
+            return new Machine { Id = Machine.OriginalId, Name = original.Name, Distribution = original.Distribution, Architecture = original.Architecture, Folder = Settings.VmDirectory };
+        }
+        _machines ??= new MachineStore(_platform.OriginalMachine);
+        var id = _nextMachineId ?? _machines.DefaultId;
+        _nextMachineId = null;
+        var machine = _machines.Get(id);
+        Trace.WriteLine($"PersonaBotView.MachineToBoot: {machine.Id} ({machine.Name}) at {machine.Resolution}");
+        return machine;
+    }
+
+    private void ShowVmWindow()
+    {
+        Trace.WriteLine("PersonaBotView.ShowVmWindow enter");
+        var content = new StackPanel { Spacing = 14 };
+        content.Children.Add(Heading("Machines"));
+        content.Children.Add(MachinesSection());
+        content.Children.Add(Heading("Snapshots" + (_machine != null ? " · " + _machine.Name : "")));
+        content.Children.Add(BuildSnapshotSection());
+        ShowInVmWindow("VM", content);
+        Trace.WriteLine("PersonaBotView.ShowVmWindow exit");
+    }
+
+    private static TextBlock Heading(string text) => new() { Text = text, FontSize = 16, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 4, 0, 0) };
+
+    /// <summary>Shows the VM window's content, floating (a dialog on a phone).</summary>
+    private void ShowInVmWindow(string title, Control content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (_platform.PreferCompactLayout || _floatLayer.Parent == null)
+        {
+            ShowModal(title, content, 900);
+            return;
+        }
+        _vmWindow ??= new FloatingWindow(_floatLayer, title, _settings.VmWindowWidth, _settings.VmWindowHeight, _settings.VmWindowX, _settings.VmWindowY, () =>
+        {
+            (_settings.VmWindowWidth, _settings.VmWindowHeight, _settings.VmWindowX, _settings.VmWindowY) = (_vmWindow!.Width, _vmWindow.Height, _vmWindow.X, _vmWindow.Y);
+            SaveChatPreferences();
+        });
+        _vmWindow.Title = title;
+        _vmWindow.Show(content);
+    }
+
+    private Control MachinesSection()
+    {
+        var list = new StackPanel { Spacing = 8 };
+        if (_machines == null)
+        {
+            list.Children.Add(new TextBlock { Text = _preview ? "Preview mode runs the original install only." : "The machines list appears once PersonaBot has started.", Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
+            return list;
+        }
+        var defaultId = _machines.DefaultId;
+        foreach (var machine in _machines.All) list.Children.Add(MachineRow(machine, machine.Id == defaultId));
+        var add = Button("＋ Add a machine…", ShowAddMachine);
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        list.Children.Add(add);
+        return list;
+    }
+
+    private Control MachineRow(Machine machine, bool isDefault)
+    {
+        var running = _vm != null && _machine?.Id == machine.Id;
+        var details = new StackPanel { Spacing = 3 };
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        title.Children.Add(new TextBlock { Text = machine.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        if (isDefault) title.Children.Add(Badge("DEFAULT", "#4F8CFF"));
+        title.Children.Add(Badge(running ? "RUNNING" : _machine?.Id == machine.Id && (_booting || _vmChanging) ? "STARTING" : "OFF", running ? "#34D399" : "#76839D"));
+        details.Children.Add(title);
+        var entry = MachineCatalog.Find(machine.Distribution, machine.Architecture);
+        var disk = MachineStore.DiskBytes(machine);
+        details.Children.Add(new TextBlock
+        {
+            Text = $"{machine.ArchitectureName} · {entry?.PackageManager ?? "?"} · {MachineCatalog.SpeedHint(machine.Architecture, MachineCatalog.HostArchitecture, _platform.HasHypervisor)} · disk {FormatBytes(disk)}",
+            FontSize = 12, Foreground = Brush("#A9B5CC")
+        });
+        var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var cannot = _platform.CannotRun(machine);
+        if (!running)
+        {
+            var start = Button(_vm != null ? "Switch to this" : "Start", async () => await SwitchMachineAsync(machine));
+            start.IsEnabled = cannot == null && !_booting && !_closing && !_vmChanging;
+            if (cannot != null) ToolTip.SetTip(start, cannot);
+            actions.Children.Add(Spaced(start));
+        }
+        if (!isDefault)
+        {
+            actions.Children.Add(Spaced(Button("Set as default", () =>
+            {
+                _machines!.SetDefault(machine.Id);
+                ShowVmWindow();
+            })));
+        }
+        if (_platform.SupportsResolutions)
+        {
+            var sizes = new ComboBox { ItemsSource = GuestResolution.Offered.Select(r => r.ToString()).ToList(), MinWidth = 130, VerticalAlignment = VerticalAlignment.Center };
+            sizes.SelectedIndex = GuestResolution.Offered.ToList().FindIndex(r => r.Width == machine.ScreenWidth && r.Height == machine.ScreenHeight);
+            ToolTip.SetTip(sizes, running ? "Screen size: applies when this machine next starts (use ↻ to restart it now)" : "Screen size");
+            sizes.SelectionChanged += (_, _) =>
+            {
+                if (sizes.SelectedIndex < 0) return;
+                var chosen = GuestResolution.Offered[sizes.SelectedIndex];
+                if (chosen.Width == machine.ScreenWidth && chosen.Height == machine.ScreenHeight) return;
+                _machines!.SetResolution(machine.Id, chosen);
+                machine.ScreenWidth = chosen.Width; machine.ScreenHeight = chosen.Height;
+                SetStatus(running ? $"{machine.Name} will use {chosen} after a restart (↻)." : $"{machine.Name} will start at {chosen}.");
+            };
+            actions.Children.Add(Spaced(sizes));
+        }
+        if (_machines!.All.Count > 1)
+        {
+            var remove = Button("Remove…", () => ConfirmRemoveMachine(machine));
+            remove.IsEnabled = !running;
+            if (running) ToolTip.SetTip(remove, "Switch to another machine before removing this one.");
+            actions.Children.Add(Spaced(remove));
+        }
+        details.Children.Add(actions);
+        if (cannot != null && !running)
+            details.Children.Add(new TextBlock { Text = cannot, FontSize = 11, Foreground = Brush("#FBBF24"), TextWrapping = TextWrapping.Wrap });
+        return new Border
+        {
+            Background = Brush(running ? "#16233A" : "#1B263B"), BorderBrush = Brush(running ? "#34D399" : "#2A3853"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10), Child = details
+        };
+    }
+
+    private static Control Spaced(Control control)
+    {
+        control.Margin = new Thickness(0, 0, 8, 6);
+        return control;
+    }
+
+    private static Border Badge(string text, string colour) => new()
+    {
+        Child = new TextBlock { Text = text, FontSize = 9, FontWeight = FontWeight.Bold, Foreground = Brush(colour) },
+        BorderBrush = Brush(colour), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 1), VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private static string FormatBytes(long bytes) => bytes switch
+    {
+        <= 0 => "not installed",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0} MB",
+        _ => $"{bytes / (1024.0 * 1024 * 1024):0.0} GB"
+    };
+
+    /// <summary>Shuts the running machine down cleanly (saving the chat) and boots another.</summary>
+    private async Task SwitchMachineAsync(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (_platform.CannotRun(machine) is { } reason) { SetStatus(reason); return; }
+        Trace.WriteLine($"PersonaBotView.SwitchMachineAsync enter: to {machine.Id}");
+        _nextMachineId = machine.Id;
+        if (_vm != null && !await StopVmAsync())
+        {
+            _nextMachineId = null;
+            return;
+        }
+        await StartVmAsync();
+        _chat?.QueueInstruction($"The operator switched the Linux computer to {machine.Name}. It is a different machine with its own disk: files and windows from before may not be here. Call cu_begin and inspect a fresh cu_grid before acting.");
+        if (_vmWindow?.IsOpen == true) ShowVmWindow();
+        Trace.WriteLine($"PersonaBotView.SwitchMachineAsync exit: running {_machine?.Id}");
+    }
+
+    private void ConfirmRemoveMachine(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        var form = new StackPanel { Spacing = 12 };
+        form.Children.Add(new TextBlock
+        {
+            Text = $"Remove {machine.Name} and delete its disk ({FormatBytes(MachineStore.DiskBytes(machine))})? Files the bots kept on it, and its snapshots, are deleted. Chats stay.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        var remove = Button("Remove and delete", () =>
+        {
+            CloseModal();
+            try
+            {
+                _machines!.Remove(machine.Id, _vm != null ? _machine?.Id : null);
+                SetStatus($"Removed {machine.Name}.");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                SetStatus($"{machine.Name} could not be removed: {ex.Message}");
+            }
+            ShowVmWindow();
+        });
+        remove.Background = Brush("#B4232F"); remove.Foreground = Brushes.White;
+        buttons.Children.Add(remove);
+        buttons.Children.Add(Button("Cancel", CloseModal));
+        form.Children.Add(buttons);
+        ShowModal($"Remove {machine.Name}?", form);
+    }
+
+    /// <summary>The catalogue (DISTROS.md §7): Debian 13 and Ubuntu 24.04 minimal on x86-64 and ARM64. Installing them is phase 2.</summary>
+    private void ShowAddMachine()
+    {
+        var content = new StackPanel { Spacing = 10 };
+        content.Children.Add(new TextBlock
+        {
+            Text = "Choose a Linux distribution and processor. Each machine gets its own disk; your chats carry over when you switch, but files stay on the machine they were made on.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC")
+        });
+        foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered))
+        {
+            var row = new DockPanel();
+            var install = Button("Install", () => { });
+            install.IsEnabled = false;
+            ToolTip.SetTip(install, "Installing new machines arrives in the next update (DISTROS.md phase 2).");
+            DockPanel.SetDock(install, Dock.Right); row.Children.Add(install);
+            var words = new StackPanel { Spacing = 2 };
+            words.Children.Add(new TextBlock { Text = $"{entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", FontWeight = FontWeight.SemiBold });
+            words.Children.Add(new TextBlock
+            {
+                Text = $"{entry.PackageManager} · about {entry.DownloadMb} MB to download · {MachineCatalog.SpeedHint(entry.Architecture, MachineCatalog.HostArchitecture, _platform.HasHypervisor)}",
+                FontSize = 12, Foreground = Brush("#A9B5CC")
+            });
+            row.Children.Add(words);
+            content.Children.Add(new Border { Background = Brush("#1B263B"), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8), Child = row });
+        }
+        content.Children.Add(new TextBlock
+        {
+            Text = "Installing these comes in the next update: PersonaBot will download the image, check it, and set up the desktop on first boot.",
+            TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#FBBF24")
+        });
+        content.Children.Add(Button("Back to machines", ShowVmWindow));
+        ShowInVmWindow("VM · Add a machine", content);
+    }
+}

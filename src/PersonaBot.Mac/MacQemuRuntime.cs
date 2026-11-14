@@ -18,7 +18,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
     public IGuestShell Shell { get; }
     public ITextRecognizer TextRecognizer { get; }
     public string Description => "QEMU/HVF · Debian ARM64";
-    public ScreenRect ScreenBounds { get; } = new(0, 0, 1280, 800);
+    public ScreenRect ScreenBounds { get; }
     public bool Restored => false;
     // Enable only after savevm/loadvm is verified with this virtual hardware and HVF.
     public bool SupportsCheckpoints => false;
@@ -26,16 +26,20 @@ public sealed class MacQemuRuntime : IGuestRuntime
     public int MemoryMb { get; private set; }
     public event Action? DisplayReady;
 
-    public MacQemuRuntime(string directory)
+    /// <param name="resolution">The machine's screen size; 1280 × 800 when not given.</param>
+    public MacQemuRuntime(string directory, GuestResolution? resolution = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         _directory = Path.GetFullPath(directory);
+        var screen = resolution ?? GuestResolution.Default;
+        ScreenBounds = new ScreenRect(0, 0, screen.Width, screen.Height);
         Shell = new DesktopShell(Transport);
         TextRecognizer = new GuestTesseractRecognizer(Shell);
     }
 
-    public static IReadOnlyList<string> BuildArguments(Settings settings, string firmwareDirectory, int qmpPort, int shellPort)
+    public static IReadOnlyList<string> BuildArguments(Settings settings, string firmwareDirectory, int qmpPort, int shellPort, GuestResolution? resolution = null)
     {
+        var screen = resolution ?? GuestResolution.Default;
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentException.ThrowIfNullOrWhiteSpace(firmwareDirectory);
         if (qmpPort is < 1 or > 65535 || shellPort is < 1 or > 65535 || qmpPort == shellPort)
@@ -54,7 +58,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
             "-drive", "if=pflash,format=raw,file=uefi-vars.fd",
             "-drive", "file=desktop.qcow2,format=qcow2,if=virtio",
             "-drive", "file=seed.iso,format=raw,if=virtio,readonly=on",
-            "-device", "virtio-gpu-pci,xres=1280,yres=800", "-display", "none",
+            "-device", $"virtio-gpu-pci,xres={screen.Width},yres={screen.Height}", "-display", "none",
             "-device", "qemu-xhci", "-device", "usb-tablet", "-device", "usb-kbd",
             "-device", "virtio-rng-pci", "-nic", "user,model=virtio-net-pci",
             "-qmp", $"tcp:127.0.0.1:{qmpPort},server=on,wait=off", "-monitor", "none",
@@ -97,7 +101,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
         {
             WorkingDirectory = _directory, UseShellExecute = false, RedirectStandardError = true
         };
-        foreach (var arg in BuildArguments(settings, MacVmImage.FirmwareDirectory(settings.QemuPath), qmpPort, shellPort))
+        foreach (var arg in BuildArguments(settings, MacVmImage.FirmwareDirectory(settings.QemuPath), qmpPort, shellPort, new GuestResolution(ScreenBounds.Width, ScreenBounds.Height)))
         {
             info.ArgumentList.Add(arg);
         }

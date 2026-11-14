@@ -32,7 +32,7 @@ public static class AndroidSmokeCheck
             var settings = new Settings { Model = "unused-smoke-model" };
             await platform.PrepareAsync(settings, Write, timeout.Token);
             Write("Guest installed");
-            await using var runtime = platform.CreateRuntime(settings);
+            await using var runtime = platform.CreateRuntime(settings, new Machine { Id = Machine.OriginalId, Name = platform.OriginalMachine.Name, Distribution = platform.OriginalMachine.Distribution, Architecture = platform.OriginalMachine.Architecture, Folder = Settings.VmDirectory });
             await runtime.StartAsync(settings, timeout.Token);
             Write("Desktop started: " + platform.MachineSummary(runtime));
 

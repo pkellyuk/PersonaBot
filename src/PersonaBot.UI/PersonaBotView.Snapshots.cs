@@ -18,9 +18,10 @@ public sealed partial class PersonaBotView
     private StackPanel? _snapshotList;
     private TextBlock? _snapshotMessage;
 
-    private void ShowSnapshotPanel()
+    /// <summary>The running machine's snapshots, for the VM window.</summary>
+    private Control BuildSnapshotSection()
     {
-        Trace.WriteLine("PersonaBotView.ShowSnapshotPanel enter");
+        Trace.WriteLine("PersonaBotView.BuildSnapshotSection enter");
         var content = new StackPanel { Spacing = 12 };
         content.Children.Add(new TextBlock
         {
@@ -32,11 +33,10 @@ public sealed partial class PersonaBotView
         {
             content.Children.Add(new TextBlock
             {
-                Text = _vm == null ? "The testing computer isn't running yet." : $"Snapshots aren't available on this testing computer ({_vm.Description}).",
+                Text = _vm == null ? "Start a machine to see its snapshots." : $"Snapshots aren't available on this machine ({_vm.Description}).",
                 TextWrapping = TextWrapping.Wrap
             });
-            ShowModal("Snapshots", content);
-            return;
+            return content;
         }
         var name = new TextBox { PlaceholderText = "Name, e.g. Logged in with a full basket", HorizontalAlignment = HorizontalAlignment.Stretch };
         var take = Button("Take snapshot", async () => await TakeSnapshotAsync(name));
@@ -48,9 +48,9 @@ public sealed partial class PersonaBotView
         content.Children.Add(_snapshotMessage);
         _snapshotList = new StackPanel { Spacing = 8 };
         content.Children.Add(_snapshotList);
-        ShowModal("Snapshots", content);
         _ = RefreshSnapshotListAsync();
-        Trace.WriteLine("PersonaBotView.ShowSnapshotPanel exit");
+        Trace.WriteLine("PersonaBotView.BuildSnapshotSection exit");
+        return content;
     }
 
     /// <summary>Taking or restoring a snapshot changes the desktop under the AI, so the AI must be stopped first.</summary>

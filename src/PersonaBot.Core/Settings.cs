@@ -44,6 +44,12 @@ public sealed class Settings
     public double CalendarWindowHeight { get; set; } = 680;
     public double CalendarWindowX { get; set; } = .5;
     public double CalendarWindowY { get; set; } = .1;
+
+    /// <summary>The floating VM window (machines and snapshots).</summary>
+    public double VmWindowWidth { get; set; } = 720;
+    public double VmWindowHeight { get; set; } = 640;
+    public double VmWindowX { get; set; } = .9;
+    public double VmWindowY { get; set; } = .08;
     public string? ReasoningEffort { get; set; }
     public List<string>? ReasoningEffortLevels { get; set; }
     public string ProtectedApiKey { get; set; } = "";

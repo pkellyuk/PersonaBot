@@ -21,13 +21,33 @@ public sealed class QemuRuntime : IGuestRuntime
     public GuestShell Shell { get; } = new();
     IGuestShell IGuestRuntime.Shell => Shell;
     public string Description => "QEMU/TCG";
-    public ScreenRect ScreenBounds { get; } = new(0, 0, 1280, 800);
+    public ScreenRect ScreenBounds { get; private set; }
+
+    /// <summary>
+    /// Follows the size the guest's screen really came up at, when its display couldn't do the one asked
+    /// for: drawing and pointer input must match the real framebuffer.
+    /// </summary>
+    public void AdoptScreenSize(int width, int height)
+    {
+        if (width < 320 || height < 200) throw new ArgumentException($"{width} × {height} is not a usable screen size.");
+        System.Diagnostics.Trace.WriteLine($"QemuRuntime.AdoptScreenSize: {ScreenBounds.Width}x{ScreenBounds.Height} -> {width}x{height}");
+        ScreenBounds = new ScreenRect(0, 0, width, height);
+    }
     public ITextRecognizer? TextRecognizer => null;
     public bool SupportsCheckpoints => true;
     public IGuestInput CreateInput() => new QemuInput(this);
     public event Action? DisplayReady;
     public string DirectoryPath { get; }
-    public QemuRuntime(string directory, bool startFresh = false) { DirectoryPath = directory; _startFresh = startFresh; }
+    /// <param name="resolution">The guest screen size (the machine's); 1280 × 800 when not given.</param>
+    public QemuRuntime(string directory, bool startFresh = false, GuestResolution? resolution = null)
+    {
+        DirectoryPath = directory;
+        _startFresh = startFresh;
+        var screen = resolution ?? GuestResolution.Default;
+        ScreenBounds = new ScreenRect(0, 0, screen.Width, screen.Height);
+    }
+
+    public GuestResolution Resolution => new(ScreenBounds.Width, ScreenBounds.Height);
     private static int Port()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);

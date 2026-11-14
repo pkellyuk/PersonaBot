@@ -40,12 +40,26 @@ public sealed class MacPlatform : IPersonaBotPlatform
         return MacVmImage.PrepareAsync(settings, status, token);
     }
 
-    public IGuestRuntime CreateRuntime(Settings settings)
+    public IGuestRuntime CreateRuntime(Settings settings, Machine machine)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        MacLog.Write("MacPlatform.CreateRuntime enter/exit");
-        return new MacQemuRuntime(Settings.VmDirectory);
+        ArgumentNullException.ThrowIfNull(machine);
+        MacLog.Write($"MacPlatform.CreateRuntime enter/exit: {machine.Id} at {machine.Resolution}");
+        if (CannotRun(machine) is { } reason) throw new InvalidOperationException(reason);
+        return new MacQemuRuntime(machine.Folder, machine.Resolution);
     }
+
+    public (string Distribution, string Architecture, string Name) OriginalMachine => ("debian-13", "aarch64", "Debian 13 · ARM64");
+
+    public string? CannotRun(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        return machine.IsOriginal ? null : $"{machine.Name} can't run on the Mac yet: adding machines comes in the next update.";
+    }
+
+    public bool HasHypervisor => true;
+
+    public bool SupportsResolutions => true;
 
     public async Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token)
     {
@@ -58,6 +72,17 @@ public sealed class MacPlatform : IPersonaBotPlatform
         if (!result.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
         {
             throw new IOException("The Debian desktop is not ready. Check Vm/guest-boot.log and Vm/qemu.log.");
+        }
+        // The session sets 1280 × 800 at boot; any other machine size is applied here.
+        var mode = $"{runtime.ScreenBounds.Width}x{runtime.ScreenBounds.Height}";
+        if (mode != "1280x800")
+        {
+            status($"Setting the desktop to {runtime.ScreenBounds.Width} × {runtime.ScreenBounds.Height}…");
+            var resize = await runtime.Shell.ExecuteAsync($"output=$(DISPLAY=:0 xrandr --query | awk '/ connected/{{print $1; exit}}'); test -n \"$output\" && DISPLAY=:0 xrandr --output \"$output\" --mode {mode}", token);
+            if (!resize.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
+            {
+                throw new IOException($"The desktop could not be set to {mode}: " + resize);
+            }
         }
         MacLog.Write("MacPlatform.AfterStartAsync exit");
     }
@@ -128,6 +153,6 @@ public sealed class MacPlatform : IPersonaBotPlatform
     public string MachineSummary(IGuestRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        return $"{runtime.CpuCount} CPUs · {runtime.MemoryMb} MB · ARM64/HVF · 1280 × 800";
+        return $"{runtime.CpuCount} CPUs · {runtime.MemoryMb} MB · ARM64/HVF · {runtime.ScreenBounds.Width} × {runtime.ScreenBounds.Height}";
     }
 }

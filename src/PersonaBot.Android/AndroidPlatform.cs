@@ -37,7 +37,26 @@ public sealed class AndroidPlatform : IPersonaBotPlatform
 
     public Task PrepareAsync(Settings settings, Action<string> status, CancellationToken token) => Installer.EnsureAsync(status, token);
 
-    public IGuestRuntime CreateRuntime(Settings settings) => new ProotRuntime(Host, Installer, DnsServers, MemoryMb());
+    public IGuestRuntime CreateRuntime(Settings settings, Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (CannotRun(machine) is { } reason) throw new InvalidOperationException(reason);
+        return new ProotRuntime(Host, Installer, DnsServers, MemoryMb());
+    }
+
+    /// <summary>Android has one built-in Debian under proot, on the phone's own CPU; there is nothing to switch to.</summary>
+    public (string Distribution, string Architecture, string Name) OriginalMachine => ("debian-13-proot", MachineCatalog.HostArchitecture, "Debian 13 (built in)");
+
+    public string? CannotRun(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        return machine.IsOriginal ? null : "Android runs only its built-in Debian.";
+    }
+
+    public bool HasHypervisor => true;
+
+    /// <summary>The proot desktop is a fixed 1280 × 800 Xvfb screen.</summary>
+    public bool SupportsResolutions => false;
 
     public Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token) => Task.CompletedTask;
 

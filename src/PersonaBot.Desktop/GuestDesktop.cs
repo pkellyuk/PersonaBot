@@ -2,11 +2,38 @@ namespace PersonaBot;
 
 public static class GuestDesktop
 {
-    public static async Task EnsureAsync(GuestShell shell, Action<string> status, CancellationToken token)
+    public static async Task EnsureAsync(GuestShell shell, Action<string> status, CancellationToken token, GuestResolution? resolution = null)
     {
+        ArgumentNullException.ThrowIfNull(shell);
+        ArgumentNullException.ThrowIfNull(status);
+        var screen = resolution ?? GuestResolution.Default;
+        System.Diagnostics.Trace.WriteLine($"GuestDesktop.EnsureAsync enter: {screen}");
         status("Preparing the JWM desktop…");
-        var output = await shell.ExecuteAsync(InstallScript, token);
+        var output = await shell.ExecuteAsync(ScriptFor(screen), token);
         if (!output.EndsWith("Exit code: 0")) throw new IOException("JWM setup failed: " + output);
+        System.Diagnostics.Trace.WriteLine("GuestDesktop.EnsureAsync exit");
+    }
+
+    /// <summary>
+    /// The setup script at a screen size: a new X configuration gets that mode, and an existing one is
+    /// switched to it (restarting X) when the machine's resolution has changed.
+    /// </summary>
+    public static string ScriptFor(GuestResolution resolution)
+    {
+        ArgumentNullException.ThrowIfNull(resolution);
+        if (!GuestResolution.IsOffered(resolution.Width, resolution.Height)) throw new ArgumentException($"{resolution} isn't an offered screen size.");
+        var mode = $"{resolution.Width}x{resolution.Height}";
+        var change = $$"""
+            if test -f /opt/waiter/xorg.conf && ! grep -q 'Modes "{{mode}}"' /opt/waiter/xorg.conf; then
+                sed -i 's/Modes "[0-9]*x[0-9]*"/Modes "{{mode}}"/' /opt/waiter/xorg.conf
+                killall Xorg 2>/dev/null || true
+                sleep 2
+            fi
+
+            """;
+        return InstallScript
+            .Replace("Modes \"1280x800\"", $"Modes \"{mode}\"", StringComparison.Ordinal)
+            .Replace("# startx can still be starting", change + "# startx can still be starting", StringComparison.Ordinal);
     }
 
     public const string InstallScript = """

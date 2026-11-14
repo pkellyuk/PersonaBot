@@ -18,6 +18,22 @@ public sealed class DesktopSurface : Control, IDisposable
     private readonly List<List<Point>> _strokes = [];
     private List<Point>? _stroke;
     private Point _ai = new(640, 400), _human = new(700, 400);
+
+    /// <summary>The standard guest screen, used when no machine size is given.</summary>
+    public static readonly Size DefaultGuestSize = new(1280, 800);
+
+    private Size _guestSize = DefaultGuestSize;
+
+    /// <summary>The running machine's screen size (DISTROS.md: configurable per machine); drawing and input scale to it.</summary>
+    public Size GuestSize
+    {
+        get => _guestSize;
+        set
+        {
+            if (value.Width < 1 || value.Height < 1) throw new ArgumentException("The guest screen needs a size.");
+            _guestSize = value; InvalidateVisual();
+        }
+    }
     private readonly List<(Point Point, bool Ai, long Started)> _ripples = [];
     private readonly DispatcherTimer _animation = new() { Interval = TimeSpan.FromMilliseconds(16) };
 
@@ -57,29 +73,34 @@ public sealed class DesktopSurface : Control, IDisposable
     public void SetAiPointer(ScreenPoint point) { _ai = new Point(point.X, point.Y); InvalidateVisual(); }
     public void ClearAnnotations() { _strokes.Clear(); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
     public void UndoAnnotation() { if (_strokes.Count > 0) _strokes.RemoveAt(_strokes.Count - 1); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
-    public static Rect ImageRect(Size size)
+    public static Rect ImageRect(Size size, Size? guest = null)
     {
-        var scale = Math.Min(size.Width / 1280, size.Height / 800);
-        return new Rect((size.Width - 1280 * scale) / 2, (size.Height - 800 * scale) / 2, 1280 * scale, 800 * scale);
+        var g = guest ?? DefaultGuestSize;
+        var scale = Math.Min(size.Width / g.Width, size.Height / g.Height);
+        return new Rect((size.Width - g.Width * scale) / 2, (size.Height - g.Height * scale) / 2, g.Width * scale, g.Height * scale);
     }
-    public static Point? ToGuest(Point point, Size size)
+    public static Point? ToGuest(Point point, Size size, Size? guest = null)
     {
-        var rect = ImageRect(size);
+        var g = guest ?? DefaultGuestSize;
+        var rect = ImageRect(size, g);
         if (rect.Width <= 0 || !rect.Contains(point)) return null;
-        return new Point(Math.Clamp(Math.Round((point.X - rect.X) * 1279 / Math.Max(1, rect.Width - 1)), 0, 1279), Math.Clamp(Math.Round((point.Y - rect.Y) * 799 / Math.Max(1, rect.Height - 1)), 0, 799));
+        var maxX = g.Width - 1; var maxY = g.Height - 1;
+        return new Point(Math.Clamp(Math.Round((point.X - rect.X) * maxX / Math.Max(1, rect.Width - 1)), 0, maxX), Math.Clamp(Math.Round((point.Y - rect.Y) * maxY / Math.Max(1, rect.Height - 1)), 0, maxY));
     }
-    public static Point ToView(Point point, Size size)
+    public static Point ToView(Point point, Size size, Size? guest = null)
     {
-        var rect = ImageRect(size);
-        return new Point(rect.X + Math.Clamp(point.X, 0, 1279) * Math.Max(0, rect.Width - 1) / 1279, rect.Y + Math.Clamp(point.Y, 0, 799) * Math.Max(0, rect.Height - 1) / 799);
+        var g = guest ?? DefaultGuestSize;
+        var rect = ImageRect(size, g);
+        var maxX = g.Width - 1; var maxY = g.Height - 1;
+        return new Point(rect.X + Math.Clamp(point.X, 0, maxX) * Math.Max(0, rect.Width - 1) / maxX, rect.Y + Math.Clamp(point.Y, 0, maxY) * Math.Max(0, rect.Height - 1) / maxY);
     }
-    private Point? GuestPoint(PointerEventArgs e) => ToGuest(e.GetPosition(this), Bounds.Size);
+    private Point? GuestPoint(PointerEventArgs e) => ToGuest(e.GetPosition(this), Bounds.Size, _guestSize);
     private Point? DragPoint(PointerEventArgs e)
     {
-        var rect = ImageRect(Bounds.Size);
+        var rect = ImageRect(Bounds.Size, _guestSize);
         if (rect.Width <= 0 || rect.Height <= 0) return null;
         var point = e.GetPosition(this);
-        return ToGuest(new Point(Math.Clamp(point.X, rect.Left, rect.Right - .001), Math.Clamp(point.Y, rect.Top, rect.Bottom - .001)), Bounds.Size);
+        return ToGuest(new Point(Math.Clamp(point.X, rect.Left, rect.Right - .001), Math.Clamp(point.Y, rect.Top, rect.Bottom - .001)), Bounds.Size, _guestSize);
     }
     protected override void OnPointerMoved(PointerEventArgs e)
     {
@@ -185,11 +206,11 @@ public sealed class DesktopSurface : Control, IDisposable
     {
         base.Render(context);
         context.FillRectangle(Brushes.Black, new Rect(Bounds.Size));
-        var rect = ImageRect(Bounds.Size);
+        var rect = ImageRect(Bounds.Size, _guestSize);
         if (_frame != null) context.DrawImage(_frame, rect);
         if (rect.Width <= 0) return;
         using (context.PushClip(rect))
-        using (context.PushTransform(Matrix.CreateScale(rect.Width / 1280, rect.Height / 800) * Matrix.CreateTranslation(rect.X, rect.Y)))
+        using (context.PushTransform(Matrix.CreateScale(rect.Width / _guestSize.Width, rect.Height / _guestSize.Height) * Matrix.CreateTranslation(rect.X, rect.Y)))
         {
             var pen = new Pen(Brushes.HotPink, 4, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
             foreach (var stroke in _strokes)
@@ -203,10 +224,10 @@ public sealed class DesktopSurface : Control, IDisposable
         {
             var progress = Math.Clamp(Stopwatch.GetElapsedTime(ripple.Started).TotalMilliseconds / 500, 0, 1);
             var color = Color.Parse(ripple.Ai ? "#4F8CFF" : "#FBBF24");
-            using (context.PushOpacity(1 - progress)) context.DrawEllipse(null, new Pen(new SolidColorBrush(color), 2.5), ToView(ripple.Point, Bounds.Size), 5 + progress * 28, 5 + progress * 28);
+            using (context.PushOpacity(1 - progress)) context.DrawEllipse(null, new Pen(new SolidColorBrush(color), 2.5), ToView(ripple.Point, Bounds.Size, _guestSize), 5 + progress * 28, 5 + progress * 28);
         }
-        Pointer(context, ToView(_ai, Bounds.Size), "AI", "#4F8CFF", rect);
-        Pointer(context, ToView(_human, Bounds.Size), "YOU", "#FBBF24", rect);
+        Pointer(context, ToView(_ai, Bounds.Size, _guestSize), "AI", "#4F8CFF", rect);
+        Pointer(context, ToView(_human, Bounds.Size, _guestSize), "YOU", "#FBBF24", rect);
     }
     private static void Pointer(DrawingContext context, Point point, string label, string color, Rect bounds)
     {
@@ -231,9 +252,10 @@ public sealed class DesktopSurface : Control, IDisposable
     public byte[] ExportAnnotatedPng()
     {
         if (_bytes == null) throw new InvalidOperationException("Wait for the desktop to appear.");
-        return RenderAnnotatedPng(_bytes, _strokes);
+        return RenderAnnotatedPng(_bytes, _strokes, _guestSize);
     }
-    public static byte[] RenderAnnotatedPng(byte[] bytes, IEnumerable<IReadOnlyList<Point>> strokes)
+    /// <param name="guest">The guest screen size the strokes are in; the default 1280 × 800 when not given.</param>
+    public static byte[] RenderAnnotatedPng(byte[] bytes, IEnumerable<IReadOnlyList<Point>> strokes, Size? guest = null)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         ArgumentNullException.ThrowIfNull(strokes);
@@ -241,7 +263,8 @@ public sealed class DesktopSurface : Control, IDisposable
         using var image = SkiaImages.Decode(bytes);
         using (var canvas = new SKCanvas(image))
         {
-            canvas.Scale(image.Width / 1280f, image.Height / 800f);
+            var g = guest ?? DefaultGuestSize;
+            canvas.Scale(image.Width / (float)g.Width, image.Height / (float)g.Height);
             var hotPink = new SKColor(255, 105, 180);
             using var pen = new SKPaint { Color = hotPink, StrokeWidth = 4, Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round, IsAntialias = true };
             using var dot = new SKPaint { Color = hotPink, Style = SKPaintStyle.Fill, IsAntialias = true };

@@ -186,13 +186,18 @@ public sealed partial class PersonaBotView : UserControl
             }
             _frozen = false; _pauseReady = false;
             await _platform.PrepareAsync(_settings, SetStatus, _lifetime.Token);
-            _vm = _platform.CreateRuntime(_settings);
+            _machine = MachineToBoot();
+            if (_platform.CannotRun(_machine) is { } cannot) throw new InvalidOperationException(cannot);
+            _vm = _platform.CreateRuntime(_settings, _machine);
+            _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _vm.DisplayReady += () => _ = RefreshScreenAsync();
             SetStatus(_savedSession?.SnapshotTag != null && _vm.SupportsCheckpoints
                 ? "Restoring your saved desktop… loading its memory can take a few minutes."
                 : "Booting your Linux testing computer…");
             await _vm.StartAsync(_settings, _lifetime.Token, _savedSession);
             await _platform.AfterStartAsync(_vm, _settings, SetStatus, _lifetime.Token);
+            // The desktop may have come up at another size than asked (a mode the guest's display lacks).
+            _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _computer = new GuestComputer(_vm);
             _humanComputer = new GuestComputer(_vm);
             _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer);
@@ -212,7 +217,7 @@ public sealed partial class PersonaBotView : UserControl
                 _settings.Save();
             }
             UpdateSendEnabled();
-            SetStatus("Ready · Linux guest only · " + _platform.MachineSummary(_vm) + (_preview ? " · Preview (AI disabled)" : ""));
+            SetStatus("Ready · " + _machine.Name + " · " + _platform.MachineSummary(_vm) + (_preview ? " · Preview (AI disabled)" : ""));
             AddMessage("PersonaBot", _preview ? "Desktop preview: no provider calls are made. Close and reopen normally to configure your AI provider." : _savedSession != null ? (_vm.Restored
                 ? "Your desktop and chat are restored. Send a message when you're ready to continue."
                 : "Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.") : Greeting());

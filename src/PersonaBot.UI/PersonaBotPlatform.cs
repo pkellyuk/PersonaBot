@@ -22,7 +22,20 @@ public interface IPersonaBotPlatform
     /// <summary>Downloads and installs the guest the first time; quick when already prepared.</summary>
     Task PrepareAsync(Settings settings, Action<string> status, CancellationToken token);
 
-    IGuestRuntime CreateRuntime(Settings settings);
+    /// <summary>Starts nothing: makes the runtime for <paramref name="machine"/>, in its folder and at its screen size.</summary>
+    IGuestRuntime CreateRuntime(Settings settings, Machine machine);
+
+    /// <summary>What this platform's existing install is, registered as the "original" machine (DISTROS.md §3).</summary>
+    (string Distribution, string Architecture, string Name) OriginalMachine { get; }
+
+    /// <summary>Whether this platform can run <paramref name="machine"/> yet; null when it can, else why not.</summary>
+    string? CannotRun(Machine machine);
+
+    /// <summary>Whether a hypervisor is available here (HVF, WHPX), so the host's own architecture runs at full speed.</summary>
+    bool HasHypervisor { get; }
+
+    /// <summary>Whether the guest's screen size can be chosen (not on Android's fixed proot desktop).</summary>
+    bool SupportsResolutions { get; }
 
     /// <summary>Brings up the desktop and browser inside a started guest.</summary>
     Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token);

@@ -43,12 +43,30 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
 
     public Task PrepareAsync(Settings settings, Action<string> status, CancellationToken token) => VmImage.PrepareAsync(settings, status, token);
 
-    public IGuestRuntime CreateRuntime(Settings settings)
+    public IGuestRuntime CreateRuntime(Settings settings, Machine machine)
     {
-        var runtime = new QemuRuntime(Settings.VmDirectory, _restartVm);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(machine);
+        if (CannotRun(machine) is { } reason) throw new InvalidOperationException(reason);
+        var runtime = new QemuRuntime(machine.Folder, _restartVm, machine.Resolution);
         _restartVm = false;
         return runtime;
     }
+
+    public (string Distribution, string Architecture, string Name) OriginalMachine => ("tinycore-17", "x86_64", "Tiny Core 17.1 · x86-64");
+
+    /// <summary>Phase 1 of DISTROS.md runs the Tiny Core install; Debian and Ubuntu arrive with phase 2.</summary>
+    public string? CannotRun(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        return machine.Distribution == "tinycore-17" && machine.Architecture == "x86_64" ? null
+            : $"{machine.Name} can't run on Windows yet: installing Debian and Ubuntu comes in the next update.";
+    }
+
+    /// <summary>Not yet detected: Windows guests run in software emulation (TCG) until WHPX support lands (DISTROS.md phase 3).</summary>
+    public bool HasHypervisor => false;
+
+    public bool SupportsResolutions => true;
 
     public async Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token)
     {
@@ -56,7 +74,15 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         {
             throw new ArgumentException("The Windows platform runs only its QEMU guest.", nameof(runtime));
         }
-        await GuestDesktop.EnsureAsync(vm.Shell, status, token);
+        var asked = vm.Resolution;
+        await GuestDesktop.EnsureAsync(vm.Shell, status, token, asked);
+        // VESA offers only the modes the virtual graphics card's BIOS lists; check what X really chose.
+        var (width, height) = PngSize(await vm.CaptureAsync(token));
+        if (width != asked.Width || height != asked.Height)
+        {
+            vm.AdoptScreenSize(width, height);
+            status($"The desktop started at {width} × {height}: {asked} isn't available on this machine's display.");
+        }
         if (!vm.Restored)
         {
             await GuestBrowser.EnsureAsync(vm.Shell, status, token);
@@ -79,7 +105,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         panel.Children.Add(Label("Virtual CPUs")); panel.Children.Add(_cpus);
         panel.Children.Add(Label("RAM · MB")); panel.Children.Add(_ram);
         panel.Children.Add(Label("Persistent disk · GB")); panel.Children.Add(_disk);
-        panel.Children.Add(new TextBlock { Text = "1280 × 800 desktop · software emulation · no Hyper-V changes. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+        panel.Children.Add(new TextBlock { Text = "Desktop size is set per machine in the VM window · software emulation · no Hyper-V changes. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
         return panel;
     }
 
@@ -106,7 +132,15 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         }
     }
 
-    public string MachineSummary(IGuestRuntime runtime) => runtime.CpuCount + " CPUs · 1280 × 800";
+    /// <summary>A PNG's width and height, from its IHDR chunk.</summary>
+    public static (int Width, int Height) PngSize(byte[] png)
+    {
+        ArgumentNullException.ThrowIfNull(png);
+        if (png.Length < 24 || png[0] != 0x89 || png[1] != (byte)'P' || png[12] != (byte)'I' || png[13] != (byte)'H') throw new IOException("The desktop capture isn't a PNG image.");
+        return (System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)), System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)));
+    }
+
+    public string MachineSummary(IGuestRuntime runtime) => $"{runtime.CpuCount} CPUs · {runtime.ScreenBounds.Width} × {runtime.ScreenBounds.Height}";
 
     private static TextBlock Label(string text) => new() { Text = text, FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brushes.LightGray };
 }

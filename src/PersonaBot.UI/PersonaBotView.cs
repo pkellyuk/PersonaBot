@@ -199,6 +199,7 @@ public sealed partial class PersonaBotView : UserControl
             _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: true));
             _humanComputer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: false));
             _chat = new TestingChat(_settings, _tools, null, _platform.Profile);
+            TrackContextUsage(_chat);
             InitializeChatList();
             await RestoreSessionAsync();
             _transcriptRestored = true;

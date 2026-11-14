@@ -17,6 +17,7 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.0.2" />
     <PackageReference Include="Markdig" Version="1.4.0" />
     <ProjectReference Include="../PersonaBot.Core/PersonaBot.Core.csproj" />
+    <InternalsVisibleTo Include="PersonaBot.Tests" />
   </ItemGroup>
   <ItemGroup>
     <!-- The PersonaBot app icon (see AppIcon.cs). The PNGs beside it feed the macOS .icns. -->

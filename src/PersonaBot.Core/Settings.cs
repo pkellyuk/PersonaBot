@@ -40,6 +40,20 @@ public sealed class Settings
     public int MemoryMb { get; set; } = 4096;
     public int DiskGb { get; set; } = 10;
     public int MaxModelTurns { get; set; } = 300;
+    /// <summary>Automaton's "Max Context Tokens": how much the model can read. Blank uses Automaton's default.</summary>
+    public int? MaxContextTokens { get; set; }
+    /// <summary>Automaton's "Max Output Tokens": the cap on one reply. Blank uses Automaton's default.</summary>
+    public int? MaxOutputTokens { get; set; }
+    /// <summary>Automaton's defaults when the two are left blank (LlmConfig.ContextLimitTokens and MaxTokens).</summary>
+    public const int DefaultContextTokens = 90000;
+    public const int DefaultOutputTokens = 8192;
+    [JsonIgnore] public int EffectiveContextTokens => MaxContextTokens ?? DefaultContextTokens;
+    [JsonIgnore] public int EffectiveOutputTokens => MaxOutputTokens ?? DefaultOutputTokens;
+    /// <summary>The compaction settings Automaton builds from the same values (MainWindowViewModel.BuildCompressionSettings).</summary>
+    public Automaton.Core.Services.ConversationCompressionSettings CreateCompressionSettings() => new()
+    {
+        ContextLimitTokens = EffectiveContextTokens, RecentMessagesToKeep = 12, SummaryMaxCharacters = 6000
+    };
     public bool SetupComplete { get; set; }
     /// <summary>Optional host-owned data directory; existing hosts retain their original default.</summary>
     [JsonIgnore] public static string? DataDirectory { get; set; }
@@ -153,6 +167,7 @@ public sealed class Settings
     public ProviderConfig CreateProviderConfig() => ReasoningEffortSettings.ApplyTo(new ProviderConfig
     {
         Type = ProviderType, BaseUrl = BaseUrl, ApiKey = ApiKey, DefaultModel = Model,
+        MaxContextTokens = MaxContextTokens, MaxOutputTokens = MaxOutputTokens,
         ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(string.Join(',', ReasoningEffortLevels ?? []))
     }, ReasoningEffort);
     public void Save()
@@ -169,6 +184,9 @@ public sealed class Settings
     public void Validate()
     {
         if (MaxModelTurns is < 1 or > 10000) throw new ArgumentException("Use 1–10000 model turns per instruction.");
+        if (MaxContextTokens is < 4096 or > 10_000_000) throw new ArgumentException("Use 4,096–10,000,000 max context tokens, or leave it blank.");
+        if (MaxOutputTokens is < 64 or > 1_000_000) throw new ArgumentException("Use 64–1,000,000 max output tokens, or leave it blank.");
+        if (MaxOutputTokens >= EffectiveContextTokens) throw new ArgumentException("Max output tokens must be smaller than max context tokens.");
         if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)))
             throw new ArgumentException("Use an HTTPS provider URL, or HTTP for a loopback provider.");
         if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Enter your provider's vision-capable model ID.");

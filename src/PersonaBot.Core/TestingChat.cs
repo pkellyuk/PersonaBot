@@ -54,6 +54,82 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             Attachments = attachments
         };
     }
+
+    /// <summary>Raised with Automaton's context text ("Context: n tokens\nMax: m  p%") whenever the history changes size.</summary>
+    public event Action<string>? ContextUsageChanged;
+
+    /// <summary>How much of the model's context the conversation uses, in Automaton's format (RemoteConversationTranscript.BuildContextUsage).</summary>
+    public string ContextUsage => RemoteConversationTranscript.BuildContextUsage(_history, settings.CreateCompressionSettings());
+
+    private void ReportContextUsage() => ContextUsageChanged?.Invoke(ContextUsage);
+
+    /// <summary>Compacts the conversation now, whatever its size (the indicator's "Compact now"). False if there was nothing to compact.</summary>
+    public async Task<bool> CompactNowAsync(Action<string, string> emit, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(emit);
+        var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter", settings.CreateProviderConfig());
+        return await CompactAsync(provider, emit, force: true, token);
+    }
+
+    /// <summary>
+    /// Automaton's compaction (MainWindowViewModel.CompactContextToFitIfNeededAsync): once the history passes
+    /// the trigger (about 80-90% of Max Context Tokens) the oldest messages are replaced by an AI-written
+    /// working-memory summary, up to 8 passes, keeping the most recent messages as they are.
+    /// </summary>
+    private async Task<bool> CompactAsync(IAIProvider provider, Action<string, string> emit, bool force, CancellationToken token)
+    {
+        var compression = settings.CreateCompressionSettings();
+        var starting = ConversationContextCompressor.EstimateTokens(_history);
+        var trigger = compression.GetCompressionTriggerTokens();
+        if (!force && starting <= trigger) return false;
+        System.Diagnostics.Trace.WriteLine($"TestingChat.CompactAsync enter: {starting} tokens, trigger {trigger}, limit {compression.ContextLimitTokens}, force={force}");
+        emit("Context", $"Compacting the conversation: {starting:N0} tokens of {compression.ContextLimitTokens:N0}…");
+        var context = new ToolContext { Messages = _history };
+        var applied = false;
+        var previous = int.MaxValue;
+        Func<IReadOnlyList<Message>, ConversationCompressionSettings, int, int, CancellationToken, Task<string?>> summarise =
+            (messages, s, estimated, triggerTokens, t) => SummariseForCompactionAsync(provider, messages, s, estimated, triggerTokens, t);
+        for (var pass = 0; pass < 8; pass++)
+        {
+            var result = force
+                ? await ConversationContextCompressor.ForceCompactAsync(context, compression, summarise, token)
+                : await ConversationContextCompressor.CompressIfNeededAsync(context, compression, summarise, token);
+            if (!result.Applied) break;
+            applied = true;
+            // The compressor may hand back a new list; the chat continues from whichever it is.
+            if (!ReferenceEquals(context.Messages, _historyStore)) _historyStore = context.Messages;
+            var now = ConversationContextCompressor.EstimateTokens(_history);
+            if (now <= result.TriggerTokens || now >= previous) break;
+            previous = now;
+            force = false;
+        }
+        ToolImageMessages.KeepToolResultsTogether(_history);
+        var final = ConversationContextCompressor.EstimateTokens(_history);
+        emit("Context", applied
+            ? $"Compacted the conversation from {starting:N0} to {final:N0} tokens (limit {compression.ContextLimitTokens:N0}). Older messages are now a summary."
+            : "There was nothing to compact yet.");
+        ReportContextUsage();
+        System.Diagnostics.Trace.WriteLine($"TestingChat.CompactAsync exit: applied={applied}, {starting} -> {final}");
+        return applied;
+    }
+
+    /// <summary>Automaton's compaction summary request (MainWindowViewModel.GenerateCompactionSummaryAsync), word for word.</summary>
+    private async Task<string?> SummariseForCompactionAsync(IAIProvider provider, IReadOnlyList<Message> messages, ConversationCompressionSettings compression, int estimatedTokens, int triggerTokens, CancellationToken token)
+    {
+        if (messages.Count == 0) return null;
+        var transcript = CompressionSupport.BuildCompressionTranscript(messages, compression);
+        if (string.IsNullOrWhiteSpace(transcript)) return null;
+        var prompt = new List<Message>
+        {
+            new() { Id = Guid.NewGuid().ToString(), Role = "system", Content = "You are compacting older conversation history for continued agentic work. Summarize the provided transcript into a dense working-memory note. Preserve user goals, constraints, decisions, file paths, code changes, bugs, TODOs, open questions, tool results, and any unresolved threads. Prefer precise facts over prose. Use short sections with compact bullets. Do not invent details." },
+            new() { Id = Guid.NewGuid().ToString(), Role = "user", Content =
+                $"The conversation reached about {estimatedTokens} estimated tokens and should be compacted below the safe threshold of {triggerTokens}.\n\n" +
+                $"Produce a compact summary that will help continue the work accurately. Keep it under {compression.GetAdaptiveSummaryCharacterLimit()} characters.\n\n" +
+                $"Transcript to compact:\n{transcript}" }
+        };
+        var response = await provider.GenerateResponseAsync(prompt, new Dictionary<string, JsonSchema>(), settings.Model, temperature: 0.2, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+        return response.Text;
+    }
     private readonly ILoggerFactory _logs = LoggerFactory.Create(_ => { });
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(5) };
     private List<Message>? _historyStore;
@@ -70,17 +146,19 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             while (_operatorMessages.TryDequeue(out var instruction)) _history.Add(instruction);
             // Re-read preferences each request, including during a multi-tool run.
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter", settings.CreateProviderConfig());
+            await CompactAsync(provider, emit, force: false, token);
             var messages = _history.ToList();
             var verbosityInstruction = ResponseVerbosity.InstructionFor(settings.Verbosity);
             if (verbosityInstruction != null)
                 messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + verbosityInstruction };
-            var response = await provider.GenerateResponseAsync(messages, tools.Schemas, settings.Model, cancellationToken: token);
+            var response = await provider.GenerateResponseAsync(messages, tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
             await Control.WaitAsync(token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
             foreach (var call in response.ToolCalls)
                 assistant.Parts.Add(new MessagePart { Type = "tool", Tool = call.Tool, CallId = call.Id,
                     State = new ToolCallState { Status = "pending", Input = JsonSerializer.Deserialize<Dictionary<string, object>>(call.Arguments) ?? new() } });
             _history.Add(assistant);
+            ReportContextUsage();
             if (!string.IsNullOrWhiteSpace(response.Text)) emit("PersonaBot", response.Text);
             if (response.ToolCalls.Count == 0) { if (!_operatorMessages.IsEmpty) continue; return; }
             for (var index = 0; index < response.ToolCalls.Count; index++)
@@ -111,6 +189,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             }
             ToolImageMessages.KeepToolResultsTogether(_history);
             ToolImageMessages.Prune(_history);
+            ReportContextUsage();
         }
         emit("PersonaBot", $"Paused after {maxTurns} model turns. Review progress and send another message to continue. You can increase this limit in Setup.");
     }

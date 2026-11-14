@@ -32,6 +32,13 @@ public sealed partial class PersonaBotView
         form.Children.Add(Label("Model")); form.Children.Add(model);
         form.Children.Add(Label("API key")); form.Children.Add(key);
         form.Children.Add(Label("Model turns per instruction")); form.Children.Add(turns);
+        // Automaton's per-model "Max Context Tokens" and "Max Output Tokens"; blank uses Automaton's defaults.
+        var maxContext = new TextBox { Text = candidate.MaxContextTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = $"Blank uses {Settings.DefaultContextTokens:N0}" };
+        var maxOutput = new TextBox { Text = candidate.MaxOutputTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = $"Blank uses {Settings.DefaultOutputTokens:N0}" };
+        form.Children.Add(Label("Max context tokens")); form.Children.Add(maxContext);
+        form.Children.Add(new TextBlock { Text = "How much the model can read. The chat is compacted (older messages summarised) as it nears this.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.LightGray });
+        form.Children.Add(Label("Max output tokens")); form.Children.Add(maxOutput);
+        form.Children.Add(new TextBlock { Text = "The longest reply the model may write in one go. Raise it for reasoning models that think before answering.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.LightGray });
         form.Children.Add(_platform.CreateMachineSettings(candidate));
         form.Children.Add(new TextBlock { Text = "Provider changes apply to the next instruction. CPU and RAM changes apply to a fresh VM boot; a saved RAM checkpoint keeps its original size. Disk size applies when creating a new disk.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
         form.Children.Add(error);
@@ -45,16 +52,29 @@ public sealed partial class PersonaBotView
                 candidate.ProviderType = provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
                 candidate.BaseUrl = url.Text?.Trim() ?? ""; candidate.Model = model.Text?.Trim() ?? "";
                 candidate.MaxModelTurns = (int)(turns.Value ?? 300);
+                candidate.MaxContextTokens = ParseOptionalTokens(maxContext.Text, "Max context tokens");
+                candidate.MaxOutputTokens = ParseOptionalTokens(maxOutput.Text, "Max output tokens");
                 if (!string.IsNullOrEmpty(key.Text)) candidate.ApiKey = key.Text;
                 _platform.ApplyMachineSettings(candidate); candidate.Validate();
                 if (!_preview) candidate.Save();
                 // TestingChat holds this settings instance; update it after validation and saving.
                 foreach (var property in typeof(Settings).GetProperties().Where(p => p.CanWrite && p.GetMethod?.IsStatic == false && p.Name != nameof(Settings.ApiKey))) property.SetValue(_settings, property.GetValue(candidate));
                 _modelLabel.Text = _settings.Model; ApplyChatLayout();
+                if (_chat != null) UpdateContextRing(_chat.ContextUsage);
                 CloseModal(); SetStatus("Settings saved · Desktop is still running");
             }
             catch (Exception ex) { error.Text = ex.Message; }
         }));
         ShowModal("Settings", form);
+    }
+
+    /// <summary>A whole number of tokens typed in Settings (commas and spaces allowed), or null when blank.</summary>
+    internal static int? ParseOptionalTokens(string? text, string label)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(label);
+        var cleaned = (text ?? "").Replace(",", "").Replace(" ", "").Replace("_", "").Trim();
+        if (cleaned.Length == 0) return null;
+        return int.TryParse(cleaned, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value)
+            ? value : throw new ArgumentException($"{label} must be a whole number of tokens, or blank.");
     }
 }

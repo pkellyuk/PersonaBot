@@ -12,6 +12,7 @@ public sealed partial class PersonaBotView
     {
         if (_preview || _savedSession == null || _chat == null) return;
         _chat.Restore(_savedSession, desktopRestarted: _vm?.Restored == false);
+        UpdateContextRing(_chat.ContextUsage);
         if (!_transcriptRestored)
         {
             foreach (var entry in _savedSession.Transcript) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);

@@ -169,7 +169,7 @@ public sealed partial class PersonaBotView
         composer.Children.Add(new Border { Background = Brush("#182235"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 0), Child = _prompt });
         var actions = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
         var sendActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        sendActions.Children.Add(_attachFiles); sendActions.Children.Add(_stop); sendActions.Children.Add(_send); DockPanel.SetDock(sendActions, Dock.Right); actions.Children.Add(sendActions);
+        sendActions.Children.Add(BuildContextRing()); sendActions.Children.Add(_attachFiles); sendActions.Children.Add(_stop); sendActions.Children.Add(_send); DockPanel.SetDock(sendActions, Dock.Right); actions.Children.Add(sendActions);
         var inputOptions = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
         _multiline.IsChecked = _settings.MultilineInput; ApplyMultilineMode();
         ToolTip.SetTip(_multiline, "Multiline: Enter starts a new line; Send, Ctrl+Enter or Ctrl+S sends.");

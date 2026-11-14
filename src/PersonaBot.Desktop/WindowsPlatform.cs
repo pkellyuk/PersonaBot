@@ -23,7 +23,10 @@ public sealed class DpapiKeyStore : IKeyStore
     }
 }
 
-/// <summary>PersonaBot on Windows: Tiny Core Linux in QEMU, with the QEMU path and VM size in the wizard.</summary>
+/// <summary>
+/// PersonaBot on Windows: Debian and Ubuntu machines (and an existing Tiny Core install) in QEMU, with the
+/// Windows Hypervisor Platform when it is switched on, else software emulation.
+/// </summary>
 public sealed class WindowsPlatform : IPersonaBotPlatform
 {
     private bool _restartVm;
@@ -32,6 +35,10 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     private NumericUpDown _cpus = new() { Minimum = 1, Maximum = 256 };
     private NumericUpDown _ram = new() { Minimum = 1024, Maximum = 131072, Increment = 1024 };
     private NumericUpDown _disk = new() { Minimum = 4, Maximum = 512 };
+    private CheckBox _useHypervisor = new();
+
+    /// <summary>The accelerator each machine was last started with, so its bots are told the truth about its speed.</summary>
+    private readonly Dictionary<string, string> _accelerators = [];
 
     public string HostName => "Windows";
 
@@ -56,8 +63,12 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     public GuestProfile ProfileFor(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        return machine.IsOriginal ? GuestProfile.QemuTinyCore
-            : GuestProfile.ForCloudMachine(machine.Name, machine.ArchitectureName, "Windows", emulated: !HasHypervisor || machine.Architecture != MachineCatalog.HostArchitecture);
+        // What the machine is really running with when it has started (after any fallback); else what CreateRuntime would choose.
+        var emulated = _accelerators.TryGetValue(machine.Id, out var running)
+            ? running != QemuAcceleration.Whpx
+            : !UsesHypervisor(Settings.Load()) || machine.Architecture != MachineCatalog.HostArchitecture;
+        return machine.IsOriginal ? (emulated ? GuestProfile.QemuTinyCore : GuestProfile.QemuTinyCoreHypervisor)
+            : GuestProfile.ForCloudMachine(machine.Name, machine.ArchitectureName, "Windows", emulated);
     }
 
     public IGuestRuntime CreateRuntime(Settings settings, Machine machine)
@@ -65,8 +76,11 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(machine);
         if (CannotRun(machine) is { } reason) throw new InvalidOperationException(reason);
-        if (!machine.IsOriginal) return new CloudRuntime(machine, text => _status?.Invoke(text));
-        var runtime = new QemuRuntime(machine.Folder, _restartVm, machine.Resolution);
+        var accelerator = QemuAcceleration.Choose(machine.Architecture, MachineCatalog.HostArchitecture, HasHypervisor, settings.UseHypervisor);
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateRuntime: {machine.Id} with {accelerator}");
+        _accelerators[machine.Id] = accelerator;
+        if (!machine.IsOriginal) return new CloudRuntime(machine, text => _status?.Invoke(text), accelerator);
+        var runtime = new QemuRuntime(machine.Folder, _restartVm, machine.Resolution, accelerator);
         _restartVm = false;
         return runtime;
     }
@@ -90,8 +104,31 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         return null;
     }
 
-    /// <summary>Not yet detected: Windows guests run in software emulation (TCG) until WHPX support lands (DISTROS.md phase 3).</summary>
-    public bool HasHypervisor => false;
+    /// <summary>The Windows Hypervisor Platform, detected with its own API; false after QEMU failed with it this session.</summary>
+    public bool HasHypervisor => WindowsHypervisor.IsAvailable;
+
+    public bool UsesHypervisor(Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return HasHypervisor && settings.UseHypervisor;
+    }
+
+    public string? HypervisorName => WindowsHypervisor.Name;
+
+    public bool CanChooseVmFolder => true;
+
+    public string? HypervisorAdvice => WindowsHypervisor.Failure is { } failure
+        ? $"QEMU couldn't use the {WindowsHypervisor.Name} ({failure}), so machines use software emulation until PersonaBot restarts."
+        : WindowsHypervisor.IsPresent ? null : WindowsHypervisor.Advice;
+
+    /// <summary>Debian and Ubuntu cloud images, on either architecture (ARM64 is emulated on a PC).</summary>
+    public bool CanInstall(CatalogueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (!entry.Offered) return false;
+        var candidate = new Machine { Id = "candidate", Name = entry.Name, Distribution = entry.Distribution, Architecture = entry.Architecture, Folder = Settings.VmDirectory };
+        return CloudImages.For(candidate) != null;
+    }
 
     public bool SupportsResolutions => true;
 
@@ -111,6 +148,12 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         if (runtime is not QemuRuntime vm)
         {
             throw new ArgumentException("The Windows platform runs only its QEMU guests.", nameof(runtime));
+        }
+        _accelerators[Machine.OriginalId] = vm.Accelerator;
+        if (vm.AcceleratorFallback is { } fallback)
+        {
+            WindowsHypervisor.MarkFailed(fallback);
+            status($"The {WindowsHypervisor.Name} didn't work for this machine ({fallback}); using software emulation.");
         }
         var asked = vm.Resolution;
         await GuestDesktop.EnsureAsync(vm.Shell, status, token, asked);
@@ -134,6 +177,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         _cpus = new NumericUpDown { Minimum = 1, Maximum = 256 };
         _ram = new NumericUpDown { Minimum = 1024, Maximum = 131072, Increment = 1024 };
         _disk = new NumericUpDown { Minimum = 4, Maximum = 512 };
+        _useHypervisor = new CheckBox { Content = $"Use the {WindowsHypervisor.Name} when it's switched on", IsChecked = settings.UseHypervisor };
         _qemu.Text = settings.QemuPath;
         _cpus.Value = settings.CpuCount;
         _ram.Value = settings.MemoryMb;
@@ -143,7 +187,15 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         panel.Children.Add(Label("Virtual CPUs")); panel.Children.Add(_cpus);
         panel.Children.Add(Label("RAM · MB")); panel.Children.Add(_ram);
         panel.Children.Add(Label("Persistent disk · GB")); panel.Children.Add(_disk);
-        panel.Children.Add(new TextBlock { Text = "Desktop size is set per machine in the VM window · software emulation · no Hyper-V changes. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+        panel.Children.Add(Label("Speed")); panel.Children.Add(_useHypervisor);
+        panel.Children.Add(new TextBlock
+        {
+            Text = WindowsHypervisor.IsPresent
+                ? $"The {WindowsHypervisor.Name} is on: x86-64 machines run at close to full speed. ARM64 machines are always emulated on a PC."
+                : "The " + WindowsHypervisor.Name + " is off, so machines run in software emulation (slower, especially the first start). " + WindowsHypervisor.Advice,
+            TextWrapping = TextWrapping.Wrap, Foreground = WindowsHypervisor.IsPresent ? Brushes.LightGreen : Brushes.Khaki
+        });
+        panel.Children.Add(new TextBlock { Text = "The screen size is set per machine in the VM window. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
         return panel;
     }
 
@@ -154,6 +206,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         settings.CpuCount = (int)(_cpus.Value ?? 2);
         settings.MemoryMb = (int)(_ram.Value ?? 4096);
         settings.DiskGb = (int)(_disk.Value ?? 10);
+        settings.UseHypervisor = _useHypervisor.IsChecked != false;
         ValidateMachine(settings);
     }
 
@@ -174,8 +227,10 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     /// A Debian or Ubuntu machine is ready when Firefox shows on its desktop. The virtio GPU starts at the
     /// machine's size; if the guest came up at another, the app follows the real one.
     /// </summary>
-    private static async Task AfterCloudStartAsync(CloudRuntime cloud, Action<string> status, CancellationToken token)
+    private async Task AfterCloudStartAsync(CloudRuntime cloud, Action<string> status, CancellationToken token)
     {
+        _accelerators[cloud.MachineId] = cloud.Accelerator;
+        if (cloud.AcceleratorFallback is { } fallback) WindowsHypervisor.MarkFailed(fallback);
         status("Checking the desktop and Firefox…");
         var check = await cloud.Shell.ExecuteAsync("test -f /opt/waiter/provisioned && xdotool search --onlyvisible --class firefox >/dev/null", token);
         if (!check.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal)) throw new IOException("The desktop isn't ready: " + check.Trim());

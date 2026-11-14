@@ -9,6 +9,22 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        // "--data-dir <folder>": a separate PersonaBot with its own settings, chats and machines, e.g. to
+        // try the setup wizard without touching the normal install.
+        var dataAt = Array.IndexOf(args, "--data-dir");
+        if (dataAt >= 0)
+        {
+            if (dataAt + 1 >= args.Length || string.IsNullOrWhiteSpace(args[dataAt + 1]))
+            {
+                Console.Error.WriteLine("--data-dir needs a folder.");
+                Environment.ExitCode = 2;
+                return;
+            }
+            Settings.DataDirectory = Path.GetFullPath(args[dataAt + 1]);
+            Directory.CreateDirectory(Settings.DataDirectory);
+            System.Diagnostics.Trace.WriteLine($"Program.Main: data directory {Settings.DataDirectory}");
+            args = args.Where((_, i) => i != dataAt && i != dataAt + 1).ToArray();
+        }
         // Before anything reads Settings.Root: carry a WAITER install's data over to PersonaBot.
         Settings.MigrateLegacyData(line => System.Diagnostics.Trace.WriteLine(line));
         // Automaton's database and files go in PersonaBot's folder, never %USERPROFILE%\.automaton.

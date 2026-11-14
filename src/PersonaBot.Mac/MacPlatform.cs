@@ -66,6 +66,26 @@ public sealed class MacPlatform : IPersonaBotPlatform
 
     public bool HasHypervisor => true;
 
+    /// <summary>The Mac's machine always runs under HVF; there is nothing to turn off.</summary>
+    public bool UsesHypervisor(Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return true;
+    }
+
+    public string? HypervisorName => null;
+
+    public bool CanChooseVmFolder => true;
+
+    public string? HypervisorAdvice => null;
+
+    /// <summary>The Mac runs only its built-in Debian until its cloud runtime is shared (DISTROS.md §4).</summary>
+    public bool CanInstall(CatalogueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return false;
+    }
+
     public bool SupportsResolutions => true;
 
     public bool IsInstalled(Machine machine)

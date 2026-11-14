@@ -57,6 +57,27 @@ public sealed class AndroidPlatform : IPersonaBotPlatform
 
     public bool HasHypervisor => true;
 
+    /// <summary>proot runs on the phone's own CPU: nothing is emulated.</summary>
+    public bool UsesHypervisor(Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return true;
+    }
+
+    public string? HypervisorName => null;
+
+    public string? HypervisorAdvice => null;
+
+    /// <summary>The built-in Debian lives in the app's private storage.</summary>
+    public bool CanChooseVmFolder => false;
+
+    /// <summary>Android has one built-in Debian (DISTROS.md §5): the choice is fixed.</summary>
+    public bool CanInstall(CatalogueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return false;
+    }
+
     /// <summary>The proot desktop is a fixed 1280 × 800 Xvfb screen.</summary>
     public bool SupportsResolutions => false;
 

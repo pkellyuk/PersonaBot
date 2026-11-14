@@ -37,6 +37,21 @@ public interface IPersonaBotPlatform
     /// <summary>Whether a hypervisor is available here (HVF, WHPX), so the host's own architecture runs at full speed.</summary>
     bool HasHypervisor { get; }
 
+    /// <summary>Whether machines of the host's architecture will start with the hypervisor: it is available and, where it can be turned off, <see cref="Settings.UseHypervisor"/> allows it.</summary>
+    bool UsesHypervisor(Settings settings);
+
+    /// <summary>The hypervisor's name when the person can choose whether to use it (Windows); null where it isn't optional.</summary>
+    string? HypervisorName { get; }
+
+    /// <summary>How to turn the hypervisor on when it is missing, or why it was given up; null when there is nothing to say.</summary>
+    string? HypervisorAdvice { get; }
+
+    /// <summary>Whether the person can choose where the virtual machines' files go (not Android, whose guest lives in the app's own storage).</summary>
+    bool CanChooseVmFolder { get; }
+
+    /// <summary>Whether this platform can install <paramref name="entry"/> as a new machine (the setup wizard's and Add a machine's choices).</summary>
+    bool CanInstall(CatalogueEntry entry);
+
     /// <summary>Whether the guest's screen size can be chosen (not on Android's fixed proot desktop).</summary>
     bool SupportsResolutions { get; }
 

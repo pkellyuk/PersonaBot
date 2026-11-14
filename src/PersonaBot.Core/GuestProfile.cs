@@ -25,12 +25,25 @@ public sealed class GuestProfile
     public string PackageHint { get; init; } = "";
 
     /// <summary>Windows: Tiny Core Linux in QEMU with TCG software emulation.</summary>
-    public static GuestProfile QemuTinyCore { get; } = new()
+    public static GuestProfile QemuTinyCore { get; } = TinyCore(emulated: true);
+
+    /// <summary>Windows: Tiny Core Linux in QEMU with the Windows Hypervisor Platform (DISTROS.md phase 3).</summary>
+    public static GuestProfile QemuTinyCoreHypervisor { get; } = TinyCore(emulated: false);
+
+    private static GuestProfile TinyCore(bool emulated) => new()
     {
-        MachineDescription = """
+        MachineDescription = (emulated
+            ? """
             Windows displays this conversation; every tool targets your separate Linux QEMU testing
             computer. This is QEMU with TCG software emulation, not a native desktop. Rendering and
-            screen updates can take several seconds. The guest is Tiny Core Linux with JWM, Firefox
+            screen updates can take several seconds.
+            """
+            : """
+            Windows displays this conversation; every tool targets your separate Linux QEMU testing
+            computer. This is QEMU with the Windows hypervisor, not a native desktop; screen updates can
+            still take a moment.
+            """) + """
+             The guest is Tiny Core Linux with JWM, Firefox
             and persistent home folders under /home. Standard VM networking supports both public websites
             and local development sites within the user's testing scope.
             """,

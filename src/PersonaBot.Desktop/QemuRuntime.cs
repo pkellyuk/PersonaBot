@@ -10,6 +10,7 @@ namespace PersonaBot;
 public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
 {
     private Process? _process;
+    private Task? _errors;
     private readonly SemaphoreSlim _captureGate = new(1);
     private bool _suspended;
     private readonly bool _startFresh;
@@ -20,7 +21,13 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
     public QmpClient Qmp { get; } = new();
     public GuestShell Shell { get; } = new();
     IGuestShell IGuestRuntime.Shell => Shell;
-    public string Description => "QEMU/TCG";
+    public string Description => Accelerator == QemuAcceleration.Whpx ? "QEMU/WHPX" : "QEMU/TCG";
+
+    /// <summary>The accelerator QEMU is running with: "whpx" or "tcg".</summary>
+    public string Accelerator { get; private set; }
+
+    /// <summary>Why WHPX was given up for this start, when it was; null otherwise.</summary>
+    public string? AcceleratorFallback { get; private set; }
     public ScreenRect ScreenBounds { get; private set; }
 
     /// <summary>
@@ -39,9 +46,13 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
     public event Action? DisplayReady;
     public string DirectoryPath { get; }
     /// <param name="resolution">The guest screen size (the machine's); 1280 × 800 when not given.</param>
-    public QemuRuntime(string directory, bool startFresh = false, GuestResolution? resolution = null)
+    /// <param name="accelerator">QemuAcceleration.Whpx or .Tcg; WHPX falls back to TCG when QEMU can't start with it.</param>
+    public QemuRuntime(string directory, bool startFresh = false, GuestResolution? resolution = null, string accelerator = QemuAcceleration.Tcg)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(accelerator);
         DirectoryPath = directory;
+        Accelerator = accelerator;
         _startFresh = startFresh;
         var screen = resolution ?? GuestResolution.Default;
         ScreenBounds = new ScreenRect(0, 0, screen.Width, screen.Height);
@@ -56,9 +67,10 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
         listener.Stop();
         return port;
     }
-    public static IReadOnlyList<string> BuildArguments(Settings settings, int qmpPort, int serialPort)
+    public static IReadOnlyList<string> BuildArguments(Settings settings, int qmpPort, int serialPort, string accelerator = QemuAcceleration.Tcg)
     {
-        return ["-name", "PersonaBot testing desktop", "-accel", "tcg,thread=multi", "-cpu", "max",
+        ArgumentNullException.ThrowIfNull(settings);
+        return ["-name", "PersonaBot testing desktop", .. QemuAcceleration.Arguments(accelerator, "x86_64"),
             "-smp", settings.CpuCount.ToString(), "-m", settings.MemoryMb.ToString(),
             "-drive", "file=desktop.qcow2,format=qcow2,if=ide", "-kernel", "system/boot/vmlinuz64", "-initrd", "guest.gz",
             "-append", "loglevel=3 tce=sda1 home=sda1 opt=sda1 vga=normal nomodeset",
@@ -73,21 +85,35 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
         var qmpPort = Port();
         var serialPort = Port();
         while (serialPort == qmpPort) serialPort = Port();
-        var info = new ProcessStartInfo(settings.QemuPath) { WorkingDirectory = DirectoryPath, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
         CpuCount = resume?.SnapshotTag != null ? resume.CpuCount : settings.CpuCount;
         MemoryMb = resume?.SnapshotTag != null ? resume.MemoryMb : settings.MemoryMb;
         var launch = new Settings { CpuCount = CpuCount, MemoryMb = MemoryMb };
-        foreach (var arg in BuildArguments(launch, qmpPort, serialPort)) info.ArgumentList.Add(arg);
-        if (resume?.SnapshotTag is { } tag)
+        if (resume?.SnapshotTag is { } checkpoint && !IsCheckpointTag(checkpoint)) throw new IOException("Invalid VM checkpoint name.");
+        Restored = resume?.SnapshotTag != null;
+        var qemuLog = Path.Combine(DirectoryPath, "qemu.log");
+        async Task<bool> LaunchAsync()
         {
-            if (!IsCheckpointTag(tag)) throw new IOException("Invalid VM checkpoint name.");
-            info.ArgumentList.Add("-loadvm"); info.ArgumentList.Add(tag);
-            Restored = true;
+            var info = new ProcessStartInfo(settings.QemuPath) { WorkingDirectory = DirectoryPath, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+            foreach (var arg in BuildArguments(launch, qmpPort, serialPort, Accelerator)) info.ArgumentList.Add(arg);
+            if (resume?.SnapshotTag is { } tag) { info.ArgumentList.Add("-loadvm"); info.ArgumentList.Add(tag); }
+            System.Diagnostics.Trace.WriteLine($"QemuRuntime.StartAsync: launching with {Accelerator}, restoring={Restored}");
+            var process = Process.Start(info) ?? throw new IOException("QEMU could not start.");
+            _process = process;
+            _errors = Task.Run(async () => { var errors = await process.StandardError.ReadToEndAsync(); await File.WriteAllTextAsync(qemuLog, errors); });
+            await Task.Delay(700, token);
+            if (!process.HasExited) return true;
+            await _errors;
+            return false;
         }
-        _process = Process.Start(info) ?? throw new IOException("QEMU could not start.");
-        _ = Task.Run(async () => { var errors = await _process.StandardError.ReadToEndAsync(); await File.WriteAllTextAsync(Path.Combine(DirectoryPath, "qemu.log"), errors); });
-        await Task.Delay(700, token);
-        if (_process.HasExited) throw new IOException("QEMU stopped. Check Vm/qemu.log.");
+        if (!await LaunchAsync())
+        {
+            if (Accelerator != QemuAcceleration.Whpx) throw new IOException("QEMU stopped" + (QemuLog.LastLine(qemuLog) is { Length: > 0 } why ? ": " + why : "") + ". Check Vm/qemu.log.");
+            // QEMU couldn't run the guest with the hypervisor: say why, and carry on under emulation.
+            AcceleratorFallback = QemuLog.LastLine(qemuLog) is { Length: > 0 } reason ? reason : "QEMU stopped at once";
+            System.Diagnostics.Trace.WriteLine($"QemuRuntime.StartAsync: WHPX failed ({AcceleratorFallback}); retrying with TCG");
+            Accelerator = QemuAcceleration.Tcg;
+            if (!await LaunchAsync()) throw new IOException("QEMU stopped" + (QemuLog.LastLine(qemuLog) is { Length: > 0 } why ? ": " + why : "") + ". Check Vm/qemu.log.");
+        }
         // With -loadvm, QEMU reads the whole saved RAM image before it answers QMP. Under TCG with
         // gigabytes of RAM that took longer than the default 15 s on a cold file cache, which
         // cancelled the restore ("The operation was canceled").
@@ -143,7 +169,12 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
         if (!IsCheckpointTag(tag)) throw new ArgumentException("Invalid checkpoint tag.");
         System.Diagnostics.Trace.WriteLine($"QemuRuntime.RestoreCheckpointAsync enter: {tag}");
         var result = await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "loadvm " + tag }, token, TimeSpan.FromMinutes(10));
-        if (!string.IsNullOrWhiteSpace(result.GetString())) throw new IOException("QEMU restore: " + result.GetString());
+        if (!string.IsNullOrWhiteSpace(result.GetString()))
+        {
+            // A snapshot keeps the CPU it was taken on: one saved under emulation may not load under the hypervisor.
+            var hint = Accelerator == QemuAcceleration.Whpx ? $" If this snapshot was saved before the {WindowsHypervisor.Name} was used, untick \"Use the {WindowsHypervisor.Name}\" in the VM window, restart the machine (↻) and restore it again." : "";
+            throw new IOException("QEMU restore: " + result.GetString() + hint);
+        }
         var status = await Qmp.ExecuteAsync("query-status", token: token);
         if (!status.GetProperty("running").GetBoolean()) await Qmp.ExecuteAsync("cont", token: token);
         _suspended = false;

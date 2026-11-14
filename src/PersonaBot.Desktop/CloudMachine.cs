@@ -237,15 +237,26 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
     private Task? _errorPump;
     private bool _disposed;
 
-    public CloudRuntime(Machine machine, Action<string>? progress = null)
+    /// <param name="accelerator">QemuAcceleration.Whpx or .Tcg; WHPX falls back to TCG when QEMU can't start with it.</param>
+    public CloudRuntime(Machine machine, Action<string>? progress = null, string accelerator = QemuAcceleration.Tcg)
     {
         _machine = machine ?? throw new ArgumentNullException(nameof(machine));
+        ArgumentException.ThrowIfNullOrWhiteSpace(accelerator);
         _progress = progress ?? (_ => { });
+        Accelerator = accelerator;
         ScreenBounds = new ScreenRect(0, 0, machine.ScreenWidth, machine.ScreenHeight);
         Shell = new ConsoleShell(Transport);
     }
 
-    public string Description => $"{_machine.Name} · QEMU/TCG";
+    public string MachineId => _machine.Id;
+
+    /// <summary>The accelerator QEMU is running with: "whpx" or "tcg".</summary>
+    public string Accelerator { get; private set; }
+
+    /// <summary>Why WHPX was given up for this start, when it was; null otherwise.</summary>
+    public string? AcceleratorFallback { get; private set; }
+
+    public string Description => $"{_machine.Name} · QEMU/{(Accelerator == QemuAcceleration.Whpx ? "WHPX" : "TCG")}";
     public bool Restored => false;
     public ScreenRect ScreenBounds { get; private set; }
     public QmpClient Qmp { get; } = new();
@@ -283,21 +294,24 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         return Path.Combine(folder, name);
     }
 
-    public static IReadOnlyList<string> BuildArguments(Machine machine, int cpus, int memoryMb, string firmwareDirectory, int qmpPort, int shellPort)
+    public static IReadOnlyList<string> BuildArguments(Machine machine, int cpus, int memoryMb, string firmwareDirectory, int qmpPort, int shellPort, string accelerator = QemuAcceleration.Tcg)
     {
         ArgumentNullException.ThrowIfNull(machine);
+        var acceleration = QemuAcceleration.Arguments(accelerator, machine.Architecture);
         if (qmpPort is < 1 or > 65535 || shellPort is < 1 or > 65535 || qmpPort == shellPort) throw new ArgumentOutOfRangeException(nameof(qmpPort), "Use two different valid loopback ports.");
         var arm = machine.Architecture == "aarch64";
         var args = new List<string> { "-name", "PersonaBot " + machine.Name, "-nodefaults" };
         if (arm)
         {
             var code = Path.Combine(firmwareDirectory, "edk2-aarch64-code.fd").Replace(",", ",,", StringComparison.Ordinal);
-            args.AddRange(["-machine", "virt", "-accel", "tcg,thread=multi", "-cpu", "max",
-                "-drive", $"if=pflash,format=raw,readonly=on,file={code}", "-drive", "if=pflash,format=raw,file=uefi-vars.fd"]);
+            args.AddRange(["-machine", "virt"]);
+            args.AddRange(acceleration);
+            args.AddRange(["-drive", $"if=pflash,format=raw,readonly=on,file={code}", "-drive", "if=pflash,format=raw,file=uefi-vars.fd"]);
         }
         else
         {
-            args.AddRange(["-machine", "q35", "-accel", "tcg,thread=multi", "-cpu", "max"]);
+            args.AddRange(["-machine", "q35"]);
+            args.AddRange(acceleration);
         }
         args.AddRange(["-smp", cpus.ToString(System.Globalization.CultureInfo.InvariantCulture), "-m", memoryMb.ToString(System.Globalization.CultureInfo.InvariantCulture),
             "-drive", $"file={CloudInstaller.DiskName},format=qcow2,if=virtio",
@@ -324,17 +338,35 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         CpuCount = settings.CpuCount;
         // Desktop Linux with Firefox needs about 2 GB; QEMU on Windows reserves all of it up front.
         MemoryMb = Math.Max(settings.MemoryMb, 2048);
-        var info = new ProcessStartInfo(QemuFor(settings.QemuPath, _machine.Architecture)) { WorkingDirectory = _machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
         var firmware = _machine.Architecture == "aarch64" ? FirmwareDirectory(settings.QemuPath) : "";
-        foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort)) info.ArgumentList.Add(arg);
+        ProcessStartInfo Launch()
+        {
+            var info = new ProcessStartInfo(QemuFor(settings.QemuPath, _machine.Architecture)) { WorkingDirectory = _machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+            foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort, Accelerator)) info.ArgumentList.Add(arg);
+            Trace.WriteLine($"CloudRuntime.StartAsync: launching with {Accelerator}");
+            return info;
+        }
         var bootLog = Path.Combine(_machine.Folder, "guest-boot.log");
         await File.WriteAllTextAsync(bootLog, "", token);
         var firstBoot = !File.Exists(Path.Combine(_machine.Folder, "provisioned.txt"));
         try
         {
-            _process = Process.Start(info) ?? throw new IOException("QEMU could not start.");
+            _process = Process.Start(Launch()) ?? throw new IOException("QEMU could not start.");
             _errorPump = RecordErrorsAsync(_process);
             await Task.Delay(1000, token);
+            if (_process.HasExited && Accelerator == QemuAcceleration.Whpx)
+            {
+                // QEMU couldn't run this machine with the hypervisor: say why, and carry on under emulation.
+                if (_errorPump != null) await _errorPump;
+                AcceleratorFallback = QemuLog.LastLine(Path.Combine(_machine.Folder, "qemu.log")) is { Length: > 0 } why ? why : $"QEMU stopped with code {_process.ExitCode}";
+                Trace.WriteLine($"CloudRuntime.StartAsync: WHPX failed ({AcceleratorFallback}); retrying with TCG");
+                _progress($"The {WindowsHypervisor.Name} didn't work for {_machine.Name} ({AcceleratorFallback}); using software emulation.");
+                Accelerator = QemuAcceleration.Tcg;
+                _process.Dispose();
+                _process = Process.Start(Launch()) ?? throw new IOException("QEMU could not start.");
+                _errorPump = RecordErrorsAsync(_process);
+                await Task.Delay(1000, token);
+            }
             ThrowIfExited();
             for (var attempt = 0; ; attempt++)
             {
@@ -345,6 +377,7 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
             // First boot installs the desktop under emulation: allow hours on an emulated ARM machine.
             using var bootTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             bootTimeout.CancelAfter(firstBoot ? TimeSpan.FromHours(_machine.Architecture == MachineCatalog.HostArchitecture ? 2 : 4) : TimeSpan.FromMinutes(20));
+            var how = Accelerator == QemuAcceleration.Whpx ? "with the Windows hypervisor" : "installing under emulation is slow";
             var watch = Stopwatch.StartNew();
             var lastProgress = "";
             while (true)
@@ -356,7 +389,7 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
                 if (output.Contains("WAITER_BOOT_READY", StringComparison.Ordinal)) break;
                 var progress = LatestProgress(output);
                 var line = firstBoot
-                    ? $"First start of {_machine.Name}: {progress ?? "booting"} ({watch.Elapsed:h\\:mm\\:ss}; installing under emulation is slow)…"
+                    ? $"First start of {_machine.Name}: {progress ?? "booting"} ({watch.Elapsed:h\\:mm\\:ss}; {how})…"
                     : $"Starting {_machine.Name}… {watch.Elapsed:m\\:ss}";
                 if (line != lastProgress) { _progress(line); lastProgress = line; }
                 await Task.Delay(2000, bootTimeout.Token);
@@ -425,14 +458,7 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
     {
         if (_process is not { HasExited: true }) return;
         var log = Path.Combine(_machine.Folder, "qemu.log");
-        var reason = "";
-        try
-        {
-            using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var reader = new StreamReader(stream);
-            reason = reader.ReadToEnd().Trim().Split('\n').LastOrDefault()?.Trim() ?? "";
-        }
-        catch (IOException) { }
+        var reason = QemuLog.LastLine(log);
         if (reason.Contains("cannot set up guest memory", StringComparison.Ordinal))
             throw new IOException($"QEMU couldn't reserve {MemoryMb} MB for {_machine.Name}: Windows is short of free memory. Close other programs, or lower the machine's memory in Settings, then try again. ({reason})");
         throw new IOException($"QEMU stopped with code {_process.ExitCode}{(reason.Length > 0 ? ": " + reason : "")}. See {log}.");

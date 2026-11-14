@@ -40,6 +40,16 @@ public sealed partial class PersonaBotView
         var content = new StackPanel { Spacing = 14 };
         content.Children.Add(Heading("Machines"));
         content.Children.Add(MachinesSection());
+        if (VmFolderSection() is { } files)
+        {
+            content.Children.Add(Heading("Files"));
+            content.Children.Add(files);
+        }
+        if (SpeedSection() is { } speed)
+        {
+            content.Children.Add(Heading("Speed"));
+            content.Children.Add(speed);
+        }
         content.Children.Add(Heading("Snapshots" + (_machine != null ? " · " + _machine.Name : "")));
         content.Children.Add(BuildSnapshotSection());
         ShowInVmWindow("VM", content);
@@ -95,7 +105,7 @@ public sealed partial class PersonaBotView
         var disk = MachineStore.DiskBytes(machine);
         details.Children.Add(new TextBlock
         {
-            Text = $"{machine.ArchitectureName} · {entry?.PackageManager ?? "?"} · {MachineCatalog.SpeedHint(machine.Architecture, MachineCatalog.HostArchitecture, _platform.HasHypervisor)} · disk {FormatBytes(disk)}",
+            Text = $"{machine.ArchitectureName} · {entry?.PackageManager ?? "?"} · {SpeedHint(machine.Architecture)} · disk {FormatBytes(disk)}",
             FontSize = 12, Foreground = Brush("#A9B5CC")
         });
         var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -153,6 +163,42 @@ public sealed partial class PersonaBotView
             Background = Brush(running ? "#16233A" : "#1B263B"), BorderBrush = Brush(running ? "#34D399" : "#2A3853"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10), Child = details
         };
+    }
+
+    /// <summary>How fast a machine of this architecture runs here, with the hypervisor setting applied.</summary>
+    private string SpeedHint(string architecture) => MachineCatalog.SpeedHint(architecture, MachineCatalog.HostArchitecture, _platform.UsesHypervisor(_settings));
+
+    /// <summary>
+    /// The hypervisor, where the person can choose (Windows): whether it is on, a switch to stop using it,
+    /// and how to turn it on when it is off (DISTROS.md §1). Null where there is nothing to choose.
+    /// </summary>
+    private Control? SpeedSection()
+    {
+        if (_platform.HypervisorName is not { } name) return null;
+        var panel = new StackPanel { Spacing = 6 };
+        if (_platform.HasHypervisor)
+        {
+            var use = new CheckBox { Content = $"Use the {name} for {MachineCatalog.ArchitectureName(MachineCatalog.HostArchitecture)} machines", IsChecked = _settings.UseHypervisor };
+            use.IsCheckedChanged += (_, _) =>
+            {
+                _settings.UseHypervisor = use.IsChecked == true;
+                Trace.WriteLine($"PersonaBotView.SpeedSection: UseHypervisor = {_settings.UseHypervisor}");
+                SaveChatPreferences();
+                SetStatus(_settings.UseHypervisor
+                    ? $"The {name} will be used from the next start (↻)."
+                    : "Machines will use software emulation from the next start (↻).");
+                ShowVmWindow();
+            };
+            panel.Children.Add(use);
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"The {name} is on: machines of this PC's own architecture run at close to full speed. Other architectures are always emulated. A change applies when a machine next starts.",
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC")
+            });
+        }
+        if (_platform.HypervisorAdvice is { } advice)
+            panel.Children.Add(new TextBlock { Text = advice, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#FBBF24") });
+        return panel.Children.Count == 0 ? null : panel;
     }
 
     private static Control Spaced(Control control)
@@ -232,7 +278,7 @@ public sealed partial class PersonaBotView
             Text = "Choose a Linux distribution and processor. Each machine gets its own disk; your chats carry over when you switch, but files stay on the machine they were made on.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC")
         });
-        foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered))
+        foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered && _platform.CanInstall(e)))
         {
             var row = new DockPanel();
             var chosen = entry;
@@ -246,7 +292,7 @@ public sealed partial class PersonaBotView
             words.Children.Add(new TextBlock { Text = $"{entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", FontWeight = FontWeight.SemiBold });
             words.Children.Add(new TextBlock
             {
-                Text = $"{entry.PackageManager} · about {entry.DownloadMb} MB to download · {MachineCatalog.SpeedHint(entry.Architecture, MachineCatalog.HostArchitecture, _platform.HasHypervisor)}",
+                Text = $"{entry.PackageManager} · about {entry.DownloadMb} MB to download · {SpeedHint(entry.Architecture)}",
                 FontSize = 12, Foreground = Brush("#A9B5CC")
             });
             row.Children.Add(words);
@@ -255,7 +301,8 @@ public sealed partial class PersonaBotView
         content.Children.Add(new TextBlock
         {
             Text = "Installing downloads the image and checks it against the distribution's published checksum while your current machine keeps running. "
-                 + "The new machine's first start then installs its desktop and Firefox; under emulation that takes a while (longer still for ARM64 on a PC).",
+                 + "The new machine's first start then installs its desktop and Firefox; under emulation that takes a while (longer still for another architecture)."
+                 + (_platform.HypervisorAdvice is { } advice ? " " + advice : ""),
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#A9B5CC")
         });
         content.Children.Add(Button("Back to machines", ShowVmWindow));

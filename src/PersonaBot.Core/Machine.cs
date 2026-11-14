@@ -74,6 +74,22 @@ public static class MachineCatalog
     public static CatalogueEntry? Find(string distribution, string architecture) =>
         Entries.FirstOrDefault(e => e.Distribution == distribution && e.Architecture == architecture);
 
+    /// <summary>The distribution new installs default to (DISTROS.md §7, decision 1).</summary>
+    public const string RecommendedDistribution = "ubuntu-24.04";
+
+    /// <summary>
+    /// The choice to preselect among <paramref name="choices"/>: Ubuntu 24.04 minimal on the host's own
+    /// architecture, else any machine of the host's architecture, else the first; null when there are none.
+    /// </summary>
+    public static CatalogueEntry? Recommended(IReadOnlyList<CatalogueEntry> choices, string hostArchitecture)
+    {
+        ArgumentNullException.ThrowIfNull(choices);
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostArchitecture);
+        return choices.FirstOrDefault(e => e.Distribution == RecommendedDistribution && e.Architecture == hostArchitecture)
+            ?? choices.FirstOrDefault(e => e.Architecture == hostArchitecture)
+            ?? choices.FirstOrDefault();
+    }
+
     /// <summary>
     /// How fast a guest architecture runs on this host: native speed needs the host's own architecture
     /// and a hypervisor (HVF on the Mac, WHPX on Windows when switched on); anything else is emulated.
@@ -103,22 +119,37 @@ public sealed class MachineStore
     private readonly Automaton.Core.Services.ConfigDatabase _db;
 
     /// <param name="original">What the platform's existing install is (distribution and architecture), registered when there are no machines yet.</param>
-    public MachineStore((string Distribution, string Architecture, string Name) original)
+    /// <param name="registerOriginal">
+    /// False when the setup wizard is about to add the machine the person chose instead, so a fresh install
+    /// doesn't also list an original install that was never made.
+    /// </param>
+    public MachineStore((string Distribution, string Architecture, string Name) original, bool registerOriginal = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(original.Distribution);
         ArgumentException.ThrowIfNullOrWhiteSpace(original.Architecture);
-        Trace.WriteLine($"MachineStore ctor enter: original is {original.Distribution}/{original.Architecture}");
+        Trace.WriteLine($"MachineStore ctor enter: original is {original.Distribution}/{original.Architecture}, register {registerOriginal}");
         _db = PersonaBotDatabase.EnsureReady();
-        if (_db.ExecuteScalar<long>("SELECT COUNT(*) FROM PersonaBotMachines") == 0)
+        if (registerOriginal && IsEmpty) RegisterOriginal(original);
+        Trace.WriteLine($"MachineStore ctor exit: {All.Count} machines");
+    }
+
+    /// <summary>True before any machine is registered (a fresh install, before the wizard's choice is added).</summary>
+    public bool IsEmpty => _db.ExecuteScalar<long>("SELECT COUNT(*) FROM PersonaBotMachines") == 0;
+
+    /// <summary>Registers the platform's existing install as the original machine, unless it is already registered.</summary>
+    public Machine RegisterOriginal((string Distribution, string Architecture, string Name) original)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(original.Distribution);
+        ArgumentException.ThrowIfNullOrWhiteSpace(original.Architecture);
+        if (All.FirstOrDefault(m => m.IsOriginal) is { } existing) return existing;
+        var machine = new Machine
         {
-            Insert(new Machine
-            {
-                Id = Machine.OriginalId, Name = original.Name, Distribution = original.Distribution, Architecture = original.Architecture,
-                Folder = Settings.VmDirectory
-            });
-            Trace.WriteLine("MachineStore: registered the original install");
-        }
-        Trace.WriteLine($"MachineStore ctor exit: {All.Count} machines, default {DefaultId}");
+            Id = Machine.OriginalId, Name = original.Name, Distribution = original.Distribution, Architecture = original.Architecture,
+            Folder = Settings.VmDirectory
+        };
+        Insert(machine);
+        Trace.WriteLine("MachineStore.RegisterOriginal: registered the original install");
+        return machine;
     }
 
     public IReadOnlyList<Machine> All => _db.Query("SELECT * FROM PersonaBotMachines ORDER BY CreatedAt").Select(Read).ToList();
@@ -136,6 +167,7 @@ public sealed class MachineStore
         {
             var id = _db.ExecuteScalar<string>("SELECT Value FROM PersonaBotPreferences WHERE Key = 'DefaultMachine'");
             var all = All;
+            if (all.Count == 0) throw new InvalidOperationException("There are no machines yet.");
             return id != null && all.Any(m => m.Id == id) ? id : all[0].Id;
         }
     }
@@ -244,13 +276,51 @@ public sealed class MachineStore
         foreach (var sub in OriginalSubfolders.Select(s => Path.Combine(machine.Folder, s)).Where(Directory.Exists)) Directory.Delete(sub, recursive: true);
     }
 
+    /// <summary>
+    /// Points every machine kept under <paramref name="from"/> at the same place under <paramref name="to"/>,
+    /// after their files were moved there. Machines elsewhere are left alone. Returns how many moved.
+    /// </summary>
+    public int Relocate(string from, string to)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(from);
+        ArgumentException.ThrowIfNullOrWhiteSpace(to);
+        var oldRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(from));
+        var newRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(to));
+        Trace.WriteLine($"MachineStore.Relocate enter: {oldRoot} -> {newRoot}");
+        var moved = 0;
+        _db.ExecuteInTransaction((_, _) =>
+        {
+            foreach (var machine in All)
+            {
+                var folder = Path.TrimEndingDirectorySeparator(machine.Folder);
+                string? rest = string.Equals(folder, oldRoot, StringComparison.OrdinalIgnoreCase) ? ""
+                    : folder.StartsWith(oldRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? folder[(oldRoot.Length + 1)..] : null;
+                if (rest == null) continue;
+                var target = rest.Length == 0 ? newRoot : Path.Combine(newRoot, rest);
+                _db.Execute("UPDATE PersonaBotMachines SET Folder = @Folder WHERE Id = @Id", ChatStore.P("@Folder", StoredFolder(target)), ChatStore.P("@Id", machine.Id));
+                Trace.WriteLine($"MachineStore.Relocate: {machine.Id} -> {target}");
+                moved++;
+            }
+        });
+        Trace.WriteLine($"MachineStore.Relocate exit: {moved} machine(s)");
+        return moved;
+    }
+
+    /// <summary>How a folder is stored: relative to the data folder when inside it (so moving PersonaBot's data keeps it), else in full.</summary>
+    private static string StoredFolder(string folder)
+    {
+        var full = Path.GetFullPath(folder);
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Settings.Root));
+        return full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || string.Equals(full, root, StringComparison.OrdinalIgnoreCase)
+            ? Path.GetRelativePath(root, full) : full;
+    }
+
     private void Insert(Machine machine)
     {
         _db.Execute(@"INSERT INTO PersonaBotMachines (Id, Name, Distribution, Architecture, Folder, ScreenWidth, ScreenHeight, CreatedAt)
                 VALUES (@Id, @Name, @Distribution, @Architecture, @Folder, @W, @H, @Created)",
             ChatStore.P("@Id", machine.Id), ChatStore.P("@Name", machine.Name), ChatStore.P("@Distribution", machine.Distribution),
-            // Kept relative to the data folder, so moving PersonaBot's data keeps every machine.
-            ChatStore.P("@Architecture", machine.Architecture), ChatStore.P("@Folder", Path.GetRelativePath(Settings.Root, machine.Folder)), ChatStore.P("@W", machine.ScreenWidth),
+            ChatStore.P("@Architecture", machine.Architecture), ChatStore.P("@Folder", StoredFolder(machine.Folder)), ChatStore.P("@W", machine.ScreenWidth),
             ChatStore.P("@H", machine.ScreenHeight), ChatStore.P("@Created", machine.CreatedAt.ToString("O", CultureInfo.InvariantCulture)));
     }
 

@@ -56,6 +56,9 @@ public sealed class Settings
     public string QemuPath { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "qemu", "qemu-system-x86_64.exe");
     public int CpuCount { get; set; } = Environment.ProcessorCount;
     public int MemoryMb { get; set; } = 4096;
+
+    /// <summary>Use the host's hypervisor (WHPX on Windows) for machines of its own architecture, when it is switched on. Applies at the next start.</summary>
+    public bool UseHypervisor { get; set; } = true;
     public int DiskGb { get; set; } = 10;
     public int MaxModelTurns { get; set; } = 300;
     /// <summary>Automaton's "Max Context Tokens": how much the model can read. Blank uses Automaton's default.</summary>
@@ -169,7 +172,53 @@ public sealed class Settings
             return "move failed: " + ex.Message;
         }
     }
-    [JsonIgnore] public static string VmDirectory => Path.Combine(Root, "Vm");
+    /// <summary>
+    /// Where the virtual machines' files go (their disks, seeds and snapshots), as the person chose it;
+    /// null for the default, <see cref="DefaultVmDirectory"/>. Changing it on its own moves nothing: the
+    /// VM window moves the machines with <see cref="MachineFiles.MoveAsync"/> and then saves it.
+    /// </summary>
+    public string? VmFolder { get; set; }
+
+    /// <summary>The saved VM folder; a settings file that can't be read means the default.</summary>
+    private static string? SavedVmFolder()
+    {
+        try
+        {
+            return Load().VmFolder;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            System.Diagnostics.Trace.WriteLine($"Settings.SavedVmFolder: settings unreadable ({ex.Message}); using the default VM folder");
+            return null;
+        }
+    }
+
+    /// <summary>The default VM folder: Vm in PersonaBot's data folder.</summary>
+    [JsonIgnore] public static string DefaultVmDirectory => Path.Combine(Root, "Vm");
+
+    private static readonly object VmFolderGate = new();
+    private static string? _savedVmFolder;
+    private static string? _savedVmFolderRoot;
+
+    /// <summary>
+    /// The VM folder in use: the saved <see cref="VmFolder"/>, else <see cref="DefaultVmDirectory"/>. Read
+    /// from settings.json once per data folder and kept current by <see cref="Save"/>.
+    /// </summary>
+    [JsonIgnore] public static string VmDirectory
+    {
+        get
+        {
+            lock (VmFolderGate)
+            {
+                if (_savedVmFolderRoot != Root)
+                {
+                    _savedVmFolderRoot = Root;
+                    _savedVmFolder = SavedVmFolder();
+                }
+                return string.IsNullOrWhiteSpace(_savedVmFolder) ? DefaultVmDirectory : Path.GetFullPath(_savedVmFolder);
+            }
+        }
+    }
     [JsonIgnore] public string ApiKey
     {
         get => ProtectedApiKey.Length == 0 ? "" : RequireKeyStore().Unprotect(ProtectedApiKey);
@@ -194,6 +243,11 @@ public sealed class Settings
         var path = Path.Combine(Root, "settings.json");
         File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(path + ".tmp", path, true);
+        lock (VmFolderGate)
+        {
+            _savedVmFolderRoot = Root;
+            _savedVmFolder = VmFolder;
+        }
     }
     /// <summary>
     /// Checks the provider and chat settings every platform shares. The testing computer's own

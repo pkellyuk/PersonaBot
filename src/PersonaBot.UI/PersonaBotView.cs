@@ -113,7 +113,13 @@ public sealed partial class PersonaBotView : UserControl
     private void ShowWizard()
     {
         _wizardForm?.Children.Clear();
-        var form = new StackPanel { MaxWidth = 560, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch };
+        // The margin is the page's padding; it sits inside the scrolled content so the last line and the
+        // buttons can always scroll fully into view.
+        var form = new StackPanel
+        {
+            MaxWidth = 560, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = _platform.PreferCompactLayout ? new Thickness(16, 16, 24, 24) : new Thickness(30, 30, 30, 40)
+        };
         _wizardForm = form;
         form.Children.Add(BrandMarks.Logo(480));
         form.Children.Add(new TextBlock { Text = _wizardPage == 0 ? "Your AI website tester, ready to work." : "Your own separate Linux testing computer.", FontSize = 22, TextWrapping = TextWrapping.Wrap });
@@ -129,7 +135,9 @@ public sealed partial class PersonaBotView : UserControl
         }
         else
         {
-            form.Children.Add(Label("2 / 2 · Testing computer"));
+            form.Children.Add(Label("2 / 2 · Linux computer"));
+            form.Children.Add(LinuxComputerChoice());
+            form.Children.Add(Label("Virtual machine"));
             form.Children.Add(_platform.CreateMachineSettings(_settings));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
             buttons.Children.Add(Button("← Provider", () => { _wizardPage = 0; Content = null; ShowWizard(); }));
@@ -146,8 +154,11 @@ public sealed partial class PersonaBotView : UserControl
                         _settings.ApiKey = _apiKey.Text;
                     }
                     _platform.ApplyMachineSettings(_settings);
+                    ApplyWizardVmFolder();
                     _settings.Validate();
                     _settings.Save();
+                    // After the save, so the machine check sees the QEMU path just chosen.
+                    ApplyWizardMachine();
                     Content = null;
                     ShowWorkspace();
                     _bootTask = BootAsync();
@@ -165,8 +176,7 @@ public sealed partial class PersonaBotView : UserControl
         Content = new ScrollViewer
         {
             Content = form,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Padding = _platform.PreferCompactLayout ? new Thickness(16, 16, 24, 16) : new Thickness(30)
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
         };
     }
 

@@ -66,5 +66,12 @@ public sealed class ActivityTests
         }
         Assert.Equal(["Thinking…", "I'm checking tax year 2026.", "Running: cat totals.csv", "All receipts reconcile."], seen);
         Assert.Contains("status line above the desktop", GuestProfile.QemuTinyCore.SystemPrompt);
+        // Every bot is told to work where the person can see it.
+        foreach (var persona in DefaultPersonas.All)
+        {
+            var prompt = GuestProfile.QemuTinyCore.BuildSystemPrompt(persona, DefaultPersonas.All);
+            Assert.Contains("Work visibly.", prompt);
+            Assert.Contains("run it in a terminal window on the desktop", prompt);
+        }
     }
 }

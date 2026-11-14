@@ -30,7 +30,7 @@ public sealed partial class PersonaBotView
     {
         if (_tools == null) throw new InvalidOperationException("The Linux computer is not ready yet.");
         Trace.WriteLine($"PersonaBotView.NewTestingChat: persona {_persona.Id}");
-        return new TestingChat(_settings, _tools, null, _platform.Profile, _persona, Household);
+        return new TestingChat(_settings, _tools, null, CurrentProfile, _persona, Household);
     }
 
     /// <summary>The persona's chats; the Website Tester's project also takes any pre-multichat session.</summary>
@@ -76,7 +76,10 @@ public sealed partial class PersonaBotView
         UpdateChatTitle();
     }
 
-    private string AccountLine(Persona persona) => persona.LinuxUser == null ? $"Linux user {_platform.Profile.DesktopUser}" : $"Linux user {persona.LinuxUser}";
+    private string AccountLine(Persona persona) => persona.LinuxUser == null ? $"Linux user {CurrentProfile.DesktopUser}" : $"Linux user {persona.LinuxUser}";
+
+    /// <summary>What the bots are told about the machine that is running (or will run): Tiny Core, Debian, Ubuntu, or the built-in guest.</summary>
+    private GuestProfile CurrentProfile => _machine != null ? _platform.ProfileFor(_machine) : _platform.Profile;
 
     private void ShowPersonaMenu()
     {
@@ -151,7 +154,7 @@ public sealed partial class PersonaBotView
             if (existing != null)
             {
                 user.Text = existing.LinuxUser == null
-                    ? $"Linux user: {_platform.Profile.DesktopUser}, the desktop's own user (home {_platform.Profile.DesktopHome})."
+                    ? $"Linux user: {CurrentProfile.DesktopUser}, the desktop's own user (home {CurrentProfile.DesktopHome})."
                     : $"Linux user: {existing.LinuxUser} (home /home/{existing.LinuxUser}). The Linux user doesn't change when you rename the persona.";
                 return;
             }

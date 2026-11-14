@@ -7,7 +7,7 @@ using Automaton.Core.Services.ComputerUse;
 namespace PersonaBot;
 
 /// <summary>PersonaBot's Windows guest: Tiny Core Linux in QEMU with TCG, driven over QMP and a serial shell.</summary>
-public sealed class QemuRuntime : IGuestRuntime
+public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
 {
     private Process? _process;
     private readonly SemaphoreSlim _captureGate = new(1);

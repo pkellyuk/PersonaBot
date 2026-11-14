@@ -30,9 +30,10 @@ public static class AndroidSmokeCheck
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(60));
             var settings = new Settings { Model = "unused-smoke-model" };
-            await platform.PrepareAsync(settings, Write, timeout.Token);
+            var machine = new Machine { Id = Machine.OriginalId, Name = platform.OriginalMachine.Name, Distribution = platform.OriginalMachine.Distribution, Architecture = platform.OriginalMachine.Architecture, Folder = Settings.VmDirectory };
+            await platform.PrepareAsync(settings, machine, Write, timeout.Token);
             Write("Guest installed");
-            await using var runtime = platform.CreateRuntime(settings, new Machine { Id = Machine.OriginalId, Name = platform.OriginalMachine.Name, Distribution = platform.OriginalMachine.Distribution, Architecture = platform.OriginalMachine.Architecture, Folder = Settings.VmDirectory });
+            await using var runtime = platform.CreateRuntime(settings, machine);
             await runtime.StartAsync(settings, timeout.Token);
             Write("Desktop started: " + platform.MachineSummary(runtime));
 

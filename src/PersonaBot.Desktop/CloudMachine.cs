@@ -1,0 +1,506 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using Automaton.Core.Services.ComputerUse;
+using DiscUtils.Iso9660;
+
+namespace PersonaBot;
+
+/// <summary>A QEMU runtime driven over QMP, for the shared input code.</summary>
+public interface IQmpRuntime
+{
+    QmpClient Qmp { get; }
+    ScreenRect ScreenBounds { get; }
+}
+
+/// <summary>Where a distribution's cloud image comes from and how its checksum is published (DISTROS.md §2).</summary>
+public sealed record CloudImage(string Distribution, string Architecture, string BaseUrl, string FileName, string ChecksumFile, HashAlgorithmName Hash);
+
+public static class CloudImages
+{
+    public static IReadOnlyList<CloudImage> All { get; } =
+    [
+        new("ubuntu-24.04", "x86_64", "https://cloud-images.ubuntu.com/minimal/releases/noble/release/", "ubuntu-24.04-minimal-cloudimg-amd64.img", "SHA256SUMS", HashAlgorithmName.SHA256),
+        new("ubuntu-24.04", "aarch64", "https://cloud-images.ubuntu.com/minimal/releases/noble/release/", "ubuntu-24.04-minimal-cloudimg-arm64.img", "SHA256SUMS", HashAlgorithmName.SHA256),
+        new("debian-13", "x86_64", "https://cloud.debian.org/images/cloud/trixie/latest/", "debian-13-genericcloud-amd64.qcow2", "SHA512SUMS", HashAlgorithmName.SHA512),
+        new("debian-13", "aarch64", "https://cloud.debian.org/images/cloud/trixie/latest/", "debian-13-genericcloud-arm64.qcow2", "SHA512SUMS", HashAlgorithmName.SHA512)
+    ];
+
+    public static CloudImage? For(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        return All.FirstOrDefault(i => i.Distribution == machine.Distribution && i.Architecture == machine.Architecture);
+    }
+
+    /// <summary>
+    /// The checksum of <paramref name="fileName"/> in a published list: Debian writes "hash  name",
+    /// Ubuntu "hash *name".
+    /// </summary>
+    public static string ReadChecksum(string manifest, string fileName)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        foreach (var line in manifest.Split('\n'))
+        {
+            var parts = line.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 2 && parts[1].Trim().TrimStart('*') == fileName && parts[0].All(Uri.IsHexDigit)) return parts[0].ToLowerInvariant();
+        }
+        throw new IOException($"The published checksums don't list {fileName}.");
+    }
+
+    /// <summary>The first-boot cloud-config: the desktop user, the packages, and the provisioning script.</summary>
+    public static string BuildCloudConfig(string distribution)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("PersonaBot.Guest.cloud-provision.sh")
+            ?? throw new IOException("PersonaBot's guest provisioning script is missing from the app.");
+        using var reader = new StreamReader(stream);
+        var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(reader.ReadToEnd().Replace("\r\n", "\n")));
+        // Firefox ESR is a Debian package; Ubuntu's comes from Mozilla's repository in the script.
+        var browser = distribution.StartsWith("debian", StringComparison.Ordinal) ? "\n  - firefox-esr" : "";
+        return $"""
+            #cloud-config
+            users:
+              - name: waiter
+                shell: /bin/bash
+                lock_passwd: true
+                groups: [video, render]
+            ssh_pwauth: false
+            disable_root: true
+            package_update: true
+            packages:
+              - xserver-xorg
+              - xserver-xorg-video-all
+              - xinit
+              - x11-xserver-utils
+              - x11-utils
+              - xterm
+              - icewm
+              - xdotool
+              - tesseract-ocr
+              - tesseract-ocr-eng
+              - fonts-dejavu-core
+              - fontconfig
+              - ca-certificates
+              - curl
+              - sudo{browser}
+            write_files:
+              - path: /usr/local/sbin/personabot-provision
+                permissions: '0700'
+                encoding: b64
+                content: {script}
+            runcmd:
+              - [/bin/bash, /usr/local/sbin/personabot-provision]
+            power_state:
+              mode: reboot
+              delay: now
+              timeout: 120
+              condition: test -f /opt/waiter/provisioned
+            """ + "\n";
+    }
+}
+
+/// <summary>
+/// Installs a Debian or Ubuntu machine from its cloud image (DISTROS.md phase 2): downloads the image,
+/// checks it against the distribution's published checksums, copies it to the machine's own disk at the
+/// chosen size, and writes the cloud-init seed that sets up the desktop on first boot.
+/// </summary>
+public static class CloudInstaller
+{
+    public const string DiskName = "desktop.qcow2";
+    public const string ReadyName = "image-ready.txt";
+
+    public static bool IsInstalled(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        return File.Exists(Path.Combine(machine.Folder, DiskName)) && File.Exists(Path.Combine(machine.Folder, ReadyName));
+    }
+
+    public static async Task PrepareAsync(Machine machine, Settings settings, Action<string> status, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(status);
+        var image = CloudImages.For(machine) ?? throw new InvalidOperationException($"{machine.Name} has no cloud image to install from.");
+        Trace.WriteLine($"CloudInstaller.PrepareAsync enter: {machine.Id} from {image.FileName}");
+        Directory.CreateDirectory(machine.Folder);
+        var disk = Path.Combine(machine.Folder, DiskName);
+        if (!IsInstalled(machine))
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(60) };
+            status($"Downloading {image.ChecksumFile} for {machine.Name}…");
+            var checksum = CloudImages.ReadChecksum(await client.GetStringAsync(image.BaseUrl + image.ChecksumFile, token), image.FileName);
+            var source = Path.Combine(machine.Folder, image.FileName);
+            if (!File.Exists(source) || !await MatchesAsync(source, checksum, image.Hash, token))
+            {
+                await DownloadAsync(client, image.BaseUrl + image.FileName, source, machine.Name, status, token);
+                if (!await MatchesAsync(source, checksum, image.Hash, token))
+                {
+                    File.Delete(source);
+                    throw new IOException($"The {machine.Name} download didn't match its published {image.Hash.Name} checksum, so it was deleted. Try again.");
+                }
+            }
+            status($"Creating {machine.Name}'s disk ({settings.DiskGb} GB)…");
+            var qemuImg = Path.Combine(Path.GetDirectoryName(settings.QemuPath)!, OperatingSystem.IsWindows() ? "qemu-img.exe" : "qemu-img");
+            var partial = disk + ".partial";
+            if (File.Exists(partial)) File.Delete(partial);
+            await VmImage.RunAsync(qemuImg, machine.Folder, token, "convert", "-f", "qcow2", "-O", "qcow2", source, partial);
+            await VmImage.RunAsync(qemuImg, machine.Folder, token, "resize", partial, settings.DiskGb + "G");
+            File.Move(partial, disk, overwrite: true);
+            // The verified image is only a source; the machine's disk is the copy.
+            File.Delete(source);
+            await File.WriteAllTextAsync(Path.Combine(machine.Folder, ReadyName), $"{image.FileName} {image.Hash.Name} {checksum}\n", token);
+        }
+        if (machine.Architecture == "aarch64")
+        {
+            var variables = Path.Combine(machine.Folder, "uefi-vars.fd");
+            if (!File.Exists(variables))
+            {
+                File.Copy(Path.Combine(CloudRuntime.FirmwareDirectory(settings.QemuPath), "edk2-arm-vars.fd"), variables + ".partial", true);
+                File.Move(variables + ".partial", variables, true);
+            }
+        }
+        WriteSeed(machine);
+        status($"{machine.Name} is ready to start. Its first start installs the desktop and Firefox, which takes a while under emulation.");
+        Trace.WriteLine("CloudInstaller.PrepareAsync exit");
+    }
+
+    /// <summary>The cloud-init NoCloud seed: an ISO 9660 volume labelled "cidata" with meta-data and user-data.</summary>
+    public static void WriteSeed(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        var config = CloudImages.BuildCloudConfig(machine.Distribution);
+        var revision = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config))).ToLowerInvariant()[..16];
+        var seed = Path.Combine(machine.Folder, "seed.iso");
+        var revisionFile = Path.Combine(machine.Folder, "seed.revision");
+        if (File.Exists(seed) && File.Exists(revisionFile) && File.ReadAllText(revisionFile).Trim() == revision) return;
+        Trace.WriteLine($"CloudInstaller.WriteSeed: {machine.Id} revision {revision}");
+        var builder = new CDBuilder { UseJoliet = true, VolumeIdentifier = "cidata" };
+        builder.AddFile("meta-data", Encoding.UTF8.GetBytes($"instance-id: personabot-{machine.Id}-{revision}\nlocal-hostname: personabot\n"));
+        builder.AddFile("user-data", Encoding.UTF8.GetBytes(config));
+        var partial = seed + ".partial";
+        builder.Build(partial);
+        File.Move(partial, seed, true);
+        File.WriteAllText(revisionFile, revision + "\n");
+    }
+
+    private static async Task DownloadAsync(HttpClient client, string url, string destination, string name, Action<string> status, CancellationToken token)
+    {
+        var partial = destination + ".partial";
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+        response.EnsureSuccessStatusCode();
+        var total = response.Content.Headers.ContentLength;
+        await using (var from = await response.Content.ReadAsStreamAsync(token))
+        await using (var to = File.Create(partial))
+        {
+            var buffer = new byte[1 << 20];
+            long done = 0;
+            var lastReport = Stopwatch.StartNew();
+            int read;
+            while ((read = await from.ReadAsync(buffer, token)) > 0)
+            {
+                await to.WriteAsync(buffer.AsMemory(0, read), token);
+                done += read;
+                if (lastReport.ElapsedMilliseconds > 500)
+                {
+                    status(total is > 0 ? $"Downloading {name}: {done / 1048576} of {total.Value / 1048576} MB ({100 * done / total.Value}%)…" : $"Downloading {name}: {done / 1048576} MB…");
+                    lastReport.Restart();
+                }
+            }
+        }
+        File.Move(partial, destination, true);
+    }
+
+    private static async Task<bool> MatchesAsync(string path, string expected, HashAlgorithmName hash, CancellationToken token)
+    {
+        await using var stream = File.OpenRead(path);
+        var actual = hash == HashAlgorithmName.SHA512 ? await SHA512.HashDataAsync(stream, token) : await SHA256.HashDataAsync(stream, token);
+        return Convert.ToHexString(actual).Equals(expected, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+/// <summary>
+/// A Debian or Ubuntu machine in QEMU (DISTROS.md §4), on x86-64 or ARM64, from the Mac's Debian runtime
+/// made general: virtio disk, GPU and network, a root shell on the virtio console, QMP for the screen and
+/// input. x86-64 uses q35 with SeaBIOS; ARM64 uses the virt machine with UEFI. Both run in software
+/// emulation (TCG) on Windows until WHPX is supported.
+/// </summary>
+public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
+{
+    private readonly Machine _machine;
+    private readonly Action<string> _progress;
+    private readonly SemaphoreSlim _captureGate = new(1);
+    private Process? _process;
+    private Task? _errorPump;
+    private bool _disposed;
+
+    public CloudRuntime(Machine machine, Action<string>? progress = null)
+    {
+        _machine = machine ?? throw new ArgumentNullException(nameof(machine));
+        _progress = progress ?? (_ => { });
+        ScreenBounds = new ScreenRect(0, 0, machine.ScreenWidth, machine.ScreenHeight);
+        Shell = new ConsoleShell(Transport);
+    }
+
+    public string Description => $"{_machine.Name} · QEMU/TCG";
+    public bool Restored => false;
+    public ScreenRect ScreenBounds { get; private set; }
+    public QmpClient Qmp { get; } = new();
+    public GuestShell Transport { get; } = new();
+    public IGuestShell Shell { get; }
+    public ITextRecognizer? TextRecognizer => null;
+    public bool SupportsCheckpoints => false;
+    public int CpuCount { get; private set; }
+    public int MemoryMb { get; private set; }
+    public event Action? DisplayReady;
+
+    /// <summary>Follows the size the guest's screen really came up at (see QemuRuntime.AdoptScreenSize).</summary>
+    public void AdoptScreenSize(int width, int height)
+    {
+        if (width < 320 || height < 200) throw new ArgumentException($"{width} × {height} is not a usable screen size.");
+        ScreenBounds = new ScreenRect(0, 0, width, height);
+    }
+
+    public static string FirmwareDirectory(string qemuPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(qemuPath);
+        foreach (var candidate in new[] { Path.Combine(Path.GetDirectoryName(qemuPath)!, "share"), Path.Combine(Path.GetDirectoryName(qemuPath)!, "..", "share", "qemu") })
+        {
+            if (File.Exists(Path.Combine(candidate, "edk2-aarch64-code.fd"))) return Path.GetFullPath(candidate);
+        }
+        throw new FileNotFoundException("QEMU's ARM64 UEFI firmware (edk2-aarch64-code.fd) wasn't found beside " + qemuPath);
+    }
+
+    /// <summary>The QEMU program for an architecture, beside the configured x86-64 one.</summary>
+    public static string QemuFor(string qemuPath, string architecture)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(qemuPath);
+        var folder = Path.GetDirectoryName(qemuPath)!;
+        var name = (architecture == "aarch64" ? "qemu-system-aarch64" : "qemu-system-x86_64") + (OperatingSystem.IsWindows() ? ".exe" : "");
+        return Path.Combine(folder, name);
+    }
+
+    public static IReadOnlyList<string> BuildArguments(Machine machine, int cpus, int memoryMb, string firmwareDirectory, int qmpPort, int shellPort)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (qmpPort is < 1 or > 65535 || shellPort is < 1 or > 65535 || qmpPort == shellPort) throw new ArgumentOutOfRangeException(nameof(qmpPort), "Use two different valid loopback ports.");
+        var arm = machine.Architecture == "aarch64";
+        var args = new List<string> { "-name", "PersonaBot " + machine.Name, "-nodefaults" };
+        if (arm)
+        {
+            var code = Path.Combine(firmwareDirectory, "edk2-aarch64-code.fd").Replace(",", ",,", StringComparison.Ordinal);
+            args.AddRange(["-machine", "virt", "-accel", "tcg,thread=multi", "-cpu", "max",
+                "-drive", $"if=pflash,format=raw,readonly=on,file={code}", "-drive", "if=pflash,format=raw,file=uefi-vars.fd"]);
+        }
+        else
+        {
+            args.AddRange(["-machine", "q35", "-accel", "tcg,thread=multi", "-cpu", "max"]);
+        }
+        args.AddRange(["-smp", cpus.ToString(System.Globalization.CultureInfo.InvariantCulture), "-m", memoryMb.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-drive", $"file={CloudInstaller.DiskName},format=qcow2,if=virtio",
+            "-drive", "file=seed.iso,format=raw,if=virtio,readonly=on",
+            "-device", $"virtio-gpu-pci,xres={machine.ScreenWidth},yres={machine.ScreenHeight}", "-display", "none",
+            "-device", "qemu-xhci", "-device", "usb-tablet", "-device", "usb-kbd",
+            "-device", "virtio-rng-pci", "-nic", "user,model=virtio-net-pci",
+            "-qmp", $"tcp:127.0.0.1:{qmpPort},server=on,wait=off", "-monitor", "none",
+            "-serial", "file:guest-boot.log", "-device", "virtio-serial-pci",
+            "-chardev", $"socket,id=shell,host=127.0.0.1,port={shellPort},server=on,wait=off",
+            "-device", "virtconsole,chardev=shell"]);
+        return args;
+    }
+
+    public async Task StartAsync(Settings settings, CancellationToken token, SessionState? resume = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_process != null) throw new InvalidOperationException("This machine was already started.");
+        Trace.WriteLine($"CloudRuntime.StartAsync enter: {_machine.Id}");
+        var qmpPort = Port();
+        var shellPort = Port();
+        while (shellPort == qmpPort) shellPort = Port();
+        CpuCount = settings.CpuCount;
+        // Desktop Linux with Firefox needs about 2 GB; QEMU on Windows reserves all of it up front.
+        MemoryMb = Math.Max(settings.MemoryMb, 2048);
+        var info = new ProcessStartInfo(QemuFor(settings.QemuPath, _machine.Architecture)) { WorkingDirectory = _machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+        var firmware = _machine.Architecture == "aarch64" ? FirmwareDirectory(settings.QemuPath) : "";
+        foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort)) info.ArgumentList.Add(arg);
+        var bootLog = Path.Combine(_machine.Folder, "guest-boot.log");
+        await File.WriteAllTextAsync(bootLog, "", token);
+        var firstBoot = !File.Exists(Path.Combine(_machine.Folder, "provisioned.txt"));
+        try
+        {
+            _process = Process.Start(info) ?? throw new IOException("QEMU could not start.");
+            _errorPump = RecordErrorsAsync(_process);
+            await Task.Delay(1000, token);
+            ThrowIfExited();
+            for (var attempt = 0; ; attempt++)
+            {
+                try { await Qmp.ConnectAsync(qmpPort, token); break; }
+                catch (SocketException) when (attempt < 40) { ThrowIfExited(); await Task.Delay(250, token); }
+                catch (IOException) when (_process.HasExited || WaitedForExit(_process)) { ThrowIfExited(); throw; }
+            }
+            // First boot installs the desktop under emulation: allow hours on an emulated ARM machine.
+            using var bootTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            bootTimeout.CancelAfter(firstBoot ? TimeSpan.FromHours(_machine.Architecture == MachineCatalog.HostArchitecture ? 2 : 4) : TimeSpan.FromMinutes(20));
+            var watch = Stopwatch.StartNew();
+            var lastProgress = "";
+            while (true)
+            {
+                ThrowIfExited();
+                var output = ReadShared(bootLog);
+                if (output.Contains("WAITER_PROVISION_FAILED", StringComparison.Ordinal))
+                    throw new IOException($"Setting up {_machine.Name}'s desktop failed. See {Path.Combine(_machine.Folder, "guest-boot.log")} (WAITER_PROVISION_FAILED) for the package error.");
+                if (output.Contains("WAITER_BOOT_READY", StringComparison.Ordinal)) break;
+                var progress = LatestProgress(output);
+                var line = firstBoot
+                    ? $"First start of {_machine.Name}: {progress ?? "booting"} ({watch.Elapsed:h\\:mm\\:ss}; installing under emulation is slow)…"
+                    : $"Starting {_machine.Name}… {watch.Elapsed:m\\:ss}";
+                if (line != lastProgress) { _progress(line); lastProgress = line; }
+                await Task.Delay(2000, bootTimeout.Token);
+            }
+            await Transport.ConnectAsync(shellPort, bootTimeout.Token);
+            if (firstBoot) await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "provisioned.txt"), DateTimeOffset.Now.ToString("O") + "\n", token);
+            DisplayReady?.Invoke();
+            Trace.WriteLine($"CloudRuntime.StartAsync exit: ready after {watch.Elapsed.TotalSeconds:F0}s");
+        }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            await DisposeAsync();
+            throw new TimeoutException($"{_machine.Name} didn't become ready in time. See {bootLog}.", ex);
+        }
+        catch
+        {
+            await DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>The newest "PERSONABOT_PROGRESS …" line, or the newest cloud-init line, for the status bar.</summary>
+    public static string? LatestProgress(string bootLog)
+    {
+        ArgumentNullException.ThrowIfNull(bootLog);
+        var lines = bootLog.Split('\n');
+        for (var i = lines.Length - 1; i >= 0; i--)
+        {
+            var line = lines[i].Trim();
+            var at = line.IndexOf("PERSONABOT_PROGRESS ", StringComparison.Ordinal);
+            if (at >= 0) return line[(at + "PERSONABOT_PROGRESS ".Length)..].Trim();
+        }
+        for (var i = lines.Length - 1; i >= 0; i--)
+        {
+            var line = lines[i].Trim();
+            if (line.Contains("cloud-init", StringComparison.OrdinalIgnoreCase) && line.Length < 160) return line;
+        }
+        return null;
+    }
+
+    private static string ReadShared(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private static int Port()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private async Task RecordErrorsAsync(Process process)
+    {
+        await using var writer = new StreamWriter(Path.Combine(_machine.Folder, "qemu.log")) { AutoFlush = true };
+        while (await process.StandardError.ReadLineAsync() is { } line) await writer.WriteLineAsync(line);
+    }
+
+    /// <summary>QEMU closing its control connection usually means it is exiting; give it a moment to finish.</summary>
+    private static bool WaitedForExit(Process process) => process.WaitForExit(2000);
+
+    /// <summary>When QEMU has stopped, says why in its own words (the last line of qemu.log), e.g. not enough memory.</summary>
+    private void ThrowIfExited()
+    {
+        if (_process is not { HasExited: true }) return;
+        var log = Path.Combine(_machine.Folder, "qemu.log");
+        var reason = "";
+        try
+        {
+            using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(stream);
+            reason = reader.ReadToEnd().Trim().Split('\n').LastOrDefault()?.Trim() ?? "";
+        }
+        catch (IOException) { }
+        if (reason.Contains("cannot set up guest memory", StringComparison.Ordinal))
+            throw new IOException($"QEMU couldn't reserve {MemoryMb} MB for {_machine.Name}: Windows is short of free memory. Close other programs, or lower the machine's memory in Settings, then try again. ({reason})");
+        throw new IOException($"QEMU stopped with code {_process.ExitCode}{(reason.Length > 0 ? ": " + reason : "")}. See {log}.");
+    }
+
+    public async Task<byte[]> CaptureAsync(CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _captureGate.WaitAsync(token);
+        try
+        {
+            var path = Path.Combine(_machine.Folder, "screen.png");
+            await Qmp.ExecuteAsync("screendump", new { filename = path, format = "png" }, token);
+            return await File.ReadAllBytesAsync(path, token);
+        }
+        finally { _captureGate.Release(); }
+    }
+
+    public IGuestInput CreateInput() => new QemuInput(this);
+
+    public Task SuspendAsync(string tag, CancellationToken token) => throw new NotSupportedException("Snapshots of this machine aren't supported yet.");
+    public Task ResumeAsync() => throw new NotSupportedException("Snapshots of this machine aren't supported yet.");
+    public Task DeleteCheckpointAsync(string tag) => throw new NotSupportedException("Snapshots of this machine aren't supported yet.");
+    public Task<IReadOnlyList<GuestCheckpoint>> ListCheckpointsAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<GuestCheckpoint>>([]);
+    public Task RestoreCheckpointAsync(string tag, CancellationToken token) => throw new NotSupportedException("Snapshots of this machine aren't supported yet.");
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Trace.WriteLine($"CloudRuntime.DisposeAsync enter: {_machine.Id}");
+        try
+        {
+            if (_process is { HasExited: false })
+            {
+                // A clean shutdown, so the disk is never cut off mid-write; QEMU is stopped only if it hangs.
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                try
+                {
+                    await Shell.ExecuteAsync("sync; systemctl poweroff --no-block", timeout.Token);
+                    await _process.WaitForExitAsync(timeout.Token);
+                }
+                catch (Exception ex) when (ex is IOException or OperationCanceledException or NullReferenceException or InvalidOperationException)
+                {
+                    Trace.WriteLine("CloudRuntime.DisposeAsync: clean shutdown unavailable, stopping QEMU: " + ex.Message);
+                    if (!_process.HasExited) { _process.Kill(entireProcessTree: true); await _process.WaitForExitAsync(); }
+                }
+            }
+            await Transport.DisposeAsync();
+            await Qmp.DisposeAsync();
+            if (_errorPump != null) await _errorPump;
+        }
+        finally
+        {
+            _process?.Dispose();
+            Trace.WriteLine("CloudRuntime.DisposeAsync exit");
+        }
+    }
+
+    /// <summary>The root console, with the desktop's display and a UTF-8 locale.</summary>
+    private sealed class ConsoleShell(GuestShell transport) : IGuestShell
+    {
+        public Task<string> ExecuteAsync(string script, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(script);
+            return transport.ExecuteAsync("export DISPLAY=:0 LANG=C.UTF-8 LC_ALL=C.UTF-8\n" + script, token);
+        }
+
+        public Task SynchronizeAsync(CancellationToken token) => transport.SynchronizeAsync(token);
+    }
+}

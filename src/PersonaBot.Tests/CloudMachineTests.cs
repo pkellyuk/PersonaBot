@@ -1,0 +1,130 @@
+using System.Text;
+using DiscUtils.Iso9660;
+using PersonaBot;
+using Xunit;
+
+/// <summary>Debian and Ubuntu machines (DISTROS.md phase 2): images, checksums, first-boot seed, QEMU arguments and progress.</summary>
+public sealed class CloudMachineTests
+{
+    private static Machine Make(string distribution, string architecture, string folder) => new()
+    {
+        Id = $"{distribution}-{architecture}", Name = $"{distribution} {architecture}", Distribution = distribution, Architecture = architecture,
+        Folder = folder, ScreenWidth = 1600, ScreenHeight = 900
+    };
+
+    [Fact]
+    public void EveryOfferedMachineHasAnImage()
+    {
+        foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered))
+        {
+            var image = CloudImages.For(Make(entry.Distribution, entry.Architecture, Path.GetTempPath()));
+            Assert.NotNull(image);
+            Assert.StartsWith("https://", image!.BaseUrl);
+            Assert.Contains(entry.Architecture == "x86_64" ? "amd64" : "arm64", image.FileName);
+        }
+    }
+
+    [Fact]
+    public void ChecksumsReadInBothPublishedFormats()
+    {
+        var debian = "aa11  debian-13-genericcloud-arm64.qcow2\nBB22  debian-13-genericcloud-amd64.qcow2\n";
+        var ubuntu = "cc33 *ubuntu-24.04-minimal-cloudimg-amd64.img\ndd44 *ubuntu-24.04-minimal-cloudimg-arm64.img\n";
+        Assert.Equal("bb22", CloudImages.ReadChecksum(debian, "debian-13-genericcloud-amd64.qcow2"));
+        Assert.Equal("dd44", CloudImages.ReadChecksum(ubuntu, "ubuntu-24.04-minimal-cloudimg-arm64.img"));
+        Assert.Throws<IOException>(() => CloudImages.ReadChecksum(debian, "missing.img"));
+    }
+
+    [Fact]
+    public void TheCloudConfigCarriesTheScriptAndTheRightBrowser()
+    {
+        var debian = CloudImages.BuildCloudConfig("debian-13");
+        var ubuntu = CloudImages.BuildCloudConfig("ubuntu-24.04");
+        Assert.StartsWith("#cloud-config\n", debian);
+        Assert.Contains("  - firefox-esr", debian);
+        Assert.DoesNotContain("firefox-esr", ubuntu);
+        Assert.Contains("  - xterm", ubuntu);
+        var encoded = ubuntu.Split('\n').Single(l => l.TrimStart().StartsWith("content: ", StringComparison.Ordinal)).Trim()["content: ".Length..];
+        var script = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+        Assert.StartsWith("#!/bin/bash", script);
+        Assert.Contains("packages.mozilla.org", script);
+        Assert.Contains("WAITER_BOOT_READY", script);
+        Assert.DoesNotContain("\r", script);
+    }
+
+    [Fact]
+    public void TheSeedIsACidataIso()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "personabot-seed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var machine = Make("ubuntu-24.04", "x86_64", folder);
+            CloudInstaller.WriteSeed(machine);
+            using var stream = File.OpenRead(Path.Combine(folder, "seed.iso"));
+            using var iso = new CDReader(stream, joliet: true);
+            Assert.Equal("cidata", iso.VolumeLabel, ignoreCase: true);
+            using var meta = new StreamReader(iso.OpenFile("meta-data", FileMode.Open));
+            Assert.Contains("instance-id: personabot-ubuntu-24.04-x86_64-", meta.ReadToEnd());
+            using var user = new StreamReader(iso.OpenFile("user-data", FileMode.Open));
+            Assert.Equal(CloudImages.BuildCloudConfig("ubuntu-24.04"), user.ReadToEnd());
+            var written = File.GetLastWriteTimeUtc(Path.Combine(folder, "seed.iso"));
+            CloudInstaller.WriteSeed(machine); // unchanged config: left alone
+            Assert.Equal(written, File.GetLastWriteTimeUtc(Path.Combine(folder, "seed.iso")));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void QemuArgumentsSuitEachArchitecture()
+    {
+        var x86 = CloudRuntime.BuildArguments(Make("ubuntu-24.04", "x86_64", "."), 2, 4096, "", 1111, 2222);
+        Assert.Contains("q35", x86);
+        Assert.Contains("virtio-gpu-pci,xres=1600,yres=900", x86);
+        Assert.DoesNotContain(x86, a => a.Contains("pflash", StringComparison.Ordinal));
+        var arm = CloudRuntime.BuildArguments(Make("debian-13", "aarch64", "."), 2, 4096, @"C:\qemu\share", 1111, 2222);
+        Assert.Contains("virt", arm);
+        Assert.Contains(arm, a => a.StartsWith("if=pflash,format=raw,readonly=on,file=", StringComparison.Ordinal) && a.EndsWith("edk2-aarch64-code.fd", StringComparison.Ordinal));
+        Assert.Contains("tcg,thread=multi", arm);
+        Assert.Throws<ArgumentOutOfRangeException>(() => CloudRuntime.BuildArguments(Make("debian-13", "aarch64", "."), 2, 4096, "", 5, 5));
+        Assert.EndsWith("qemu-system-aarch64.exe", CloudRuntime.QemuFor(@"C:\Program Files\qemu\qemu-system-x86_64.exe", "aarch64"));
+    }
+
+    [Theory]
+    [InlineData("boot\nPERSONABOT_PROGRESS Installing Firefox\n[  12.3] cloud-init[812]: x\n", "Installing Firefox")]
+    [InlineData("[  5.0] cloud-init[1]: Cloud-init v. 24.1 running 'init'\n", "[  5.0] cloud-init[1]: Cloud-init v. 24.1 running 'init'")]
+    [InlineData("nothing yet\n", null)]
+    public void ProgressComesFromTheBootLog(string log, string? expected)
+    {
+        Assert.Equal(expected, CloudRuntime.LatestProgress(log));
+    }
+
+    [Fact]
+    public void CloudMachinesUseDebianAccountsAndApt()
+    {
+        var profile = GuestProfile.ForCloudMachine("Ubuntu 24.04 minimal · x86-64", "x86-64", "Windows", emulated: true);
+        Assert.Equal((GuestAccountStyle.Debian, "waiter", "/home/waiter"), (profile.AccountStyle, profile.DesktopUser, profile.DesktopHome));
+        Assert.Contains("apt-get", profile.PackageHint);
+        Assert.Contains("software emulation", profile.MachineDescription);
+        var researcher = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == "researcher"), profile);
+        Assert.Contains("useradd", researcher.ProvisionScript());
+        var prompt = profile.BuildSystemPrompt(DefaultPersonas.All[0], DefaultPersonas.All);
+        Assert.Contains("Ubuntu 24.04 minimal", prompt);
+        Assert.Contains("user waiter, home folder /home/waiter", prompt);
+    }
+
+    [Fact]
+    public void WindowsRunsTinyCoreAndTheCatalogue()
+    {
+        var platform = new WindowsPlatform();
+        var original = new Machine { Id = Machine.OriginalId, Name = "Tiny Core", Distribution = "tinycore-17", Architecture = "x86_64", Folder = Settings.VmDirectory };
+        Assert.Null(platform.CannotRun(original));
+        Assert.Same(GuestProfile.QemuTinyCore, platform.ProfileFor(original));
+        var ubuntu = Make("ubuntu-24.04", "x86_64", Path.GetTempPath());
+        Assert.Equal(GuestAccountStyle.Debian, platform.ProfileFor(ubuntu).AccountStyle);
+        Assert.NotNull(platform.CannotRun(Make("gentoo", "x86_64", Path.GetTempPath())));
+        Assert.False(platform.IsInstalled(Make("ubuntu-24.04", "x86_64", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")))));
+    }
+}

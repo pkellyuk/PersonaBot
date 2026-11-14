@@ -185,9 +185,9 @@ public sealed partial class PersonaBotView : UserControl
                 _savedSession = SessionStore.Load();
             }
             _frozen = false; _pauseReady = false;
-            await _platform.PrepareAsync(_settings, SetStatus, _lifetime.Token);
             _machine = MachineToBoot();
             if (_platform.CannotRun(_machine) is { } cannot) throw new InvalidOperationException(cannot);
+            await _platform.PrepareAsync(_settings, _machine, SetStatus, _lifetime.Token);
             _vm = _platform.CreateRuntime(_settings, _machine);
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _vm.DisplayReady += () => _ = RefreshScreenAsync();

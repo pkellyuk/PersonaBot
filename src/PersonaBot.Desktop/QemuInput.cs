@@ -8,10 +8,10 @@ namespace PersonaBot;
 /// </summary>
 public sealed class QemuInput : IGuestInput
 {
-    private readonly QemuRuntime _runtime;
+    private readonly IQmpRuntime _runtime;
     private bool _pointerInitialized;
 
-    public QemuInput(QemuRuntime runtime)
+    public QemuInput(IQmpRuntime runtime)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
     }

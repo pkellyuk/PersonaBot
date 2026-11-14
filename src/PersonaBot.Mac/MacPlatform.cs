@@ -32,8 +32,15 @@ public sealed class MacPlatform : IPersonaBotPlatform
         return result;
     }
 
-    public Task PrepareAsync(Settings settings, Action<string> status, CancellationToken token)
+    public GuestProfile ProfileFor(Machine machine)
     {
+        ArgumentNullException.ThrowIfNull(machine);
+        return Profile;
+    }
+
+    public Task PrepareAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
         ValidateMachine(settings);
@@ -60,6 +67,12 @@ public sealed class MacPlatform : IPersonaBotPlatform
     public bool HasHypervisor => true;
 
     public bool SupportsResolutions => true;
+
+    public bool IsInstalled(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        return File.Exists(Path.Combine(machine.Folder, "desktop.qcow2"));
+    }
 
     public async Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token)
     {

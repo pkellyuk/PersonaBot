@@ -19,6 +19,11 @@ internal static class Program
             SessionSmokeCheck.RunAsync().GetAwaiter().GetResult();
             return;
         }
+        if (args.Length == 4 && args[0] == "--smoke-cloud")
+        {
+            Environment.ExitCode = CloudSmokeCheck.RunAsync(args[1], args[2], args[3]).GetAwaiter().GetResult();
+            return;
+        }
         if (args.SequenceEqual(new[] { "--smoke-vm" }))
         {
             SmokeCheck.RunAsync().GetAwaiter().GetResult();

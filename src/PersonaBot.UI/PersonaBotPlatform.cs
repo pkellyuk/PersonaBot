@@ -13,6 +13,9 @@ public interface IPersonaBotPlatform
 
     GuestProfile Profile { get; }
 
+    /// <summary>What the model is told about <paramref name="machine"/>: Tiny Core, a Debian or Ubuntu machine, or the built-in guest.</summary>
+    GuestProfile ProfileFor(Machine machine);
+
     /// <summary>Placeholder text for the API key field, saying how the key is protected.</summary>
     string ApiKeyHint { get; }
 
@@ -20,7 +23,7 @@ public interface IPersonaBotPlatform
     bool PreferCompactLayout { get; }
 
     /// <summary>Downloads and installs the guest the first time; quick when already prepared.</summary>
-    Task PrepareAsync(Settings settings, Action<string> status, CancellationToken token);
+    Task PrepareAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token);
 
     /// <summary>Starts nothing: makes the runtime for <paramref name="machine"/>, in its folder and at its screen size.</summary>
     IGuestRuntime CreateRuntime(Settings settings, Machine machine);
@@ -36,6 +39,9 @@ public interface IPersonaBotPlatform
 
     /// <summary>Whether the guest's screen size can be chosen (not on Android's fixed proot desktop).</summary>
     bool SupportsResolutions { get; }
+
+    /// <summary>Whether <paramref name="machine"/>'s disk is ready to boot (the first start may still set up its desktop).</summary>
+    bool IsInstalled(Machine machine);
 
     /// <summary>Brings up the desktop and browser inside a started guest.</summary>
     Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token);

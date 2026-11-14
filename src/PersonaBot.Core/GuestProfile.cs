@@ -39,6 +39,27 @@ public sealed class GuestProfile
         ReopenNote = "The operator reopened PersonaBot. The QEMU desktop has resumed, but computer-use grids and labels are no longer cached. Call cu_begin and inspect a fresh cu_grid before acting. Continue within the user's existing scope when asked."
     };
 
+    /// <summary>
+    /// A Debian or Ubuntu machine installed from its cloud image (DISTROS.md phase 2): IceWM and Firefox,
+    /// the desktop user "waiter", apt for packages, in QEMU on the host named.
+    /// </summary>
+    public static GuestProfile ForCloudMachine(string machineName, string architectureName, string hostName, bool emulated)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(machineName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(architectureName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostName);
+        return new GuestProfile
+        {
+            MachineDescription = $"{hostName} displays this conversation; every tool targets your separate {machineName} computer, an {architectureName} Linux " +
+                $"virtual machine in QEMU{(emulated ? " running in software emulation, so the screen and programs respond more slowly than a real PC; wait for things to appear" : "")}. " +
+                "It has the IceWM desktop and Firefox, apt for installing software, and persistent home folders under /home. " +
+                "Standard VM networking reaches public websites and local development sites within the user's scope. No host folders or tools are shared.",
+            ReopenNote = $"The operator reopened PersonaBot and {machineName} started afresh: files remain, but open windows and anything in memory are gone. Call cu_begin and inspect a fresh cu_grid before acting.",
+            AccountStyle = GuestAccountStyle.Debian, DesktopUser = "waiter", DesktopHome = "/home/waiter", DesktopBrowserProfile = "/home/waiter/.mozilla/firefox/waiter",
+            PackageHint = "Install software with `sudo apt-get update` and `sudo apt-get install -y <package>`, in a terminal window on the desktop so the person can watch."
+        };
+    }
+
     /// <summary>Android: Debian in a proot userland inside the PersonaBot app.</summary>
     public static GuestProfile AndroidProot { get; } = new()
     {
@@ -83,6 +104,14 @@ public sealed class GuestProfile
             Whenever you are about to use tools, begin your reply with one short first-person sentence
             of at most ten words saying what you are doing, such as "I'm checking the November receipts."
             The user sees it as your status line above the desktop.
+            Work visibly. The person is watching the desktop and judges your progress by what happens
+            on screen; work done only in the background looks to them as if nothing is happening.
+            Wherever it makes sense, do the work on the desktop: browse in Firefox rather than fetching
+            pages with curl, open files in a window to read or edit them, and show results on screen.
+            When a job really belongs in a shell (installing packages, builds, scripts, long downloads),
+            run it in a terminal window on the desktop so its output can be watched (install a terminal
+            such as xterm first if there is none), and keep that window in view while it runs. Keep
+            quick, silent bash calls for small checks.
 
             """);
         builder.Append($"Your Linux account: user {account.User}, home folder {account.Home}. The bash, read and write tools run as {account.User} in that folder; keep your work there. ");

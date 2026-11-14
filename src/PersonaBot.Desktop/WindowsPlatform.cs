@@ -41,13 +41,31 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
 
     public bool PreferCompactLayout => false;
 
-    public Task PrepareAsync(Settings settings, Action<string> status, CancellationToken token) => VmImage.PrepareAsync(settings, status, token);
+    private Action<string>? _status;
+
+    /// <summary>The original install is Tiny Core (VmImage); Debian and Ubuntu machines come from their cloud images (CloudInstaller).</summary>
+    public Task PrepareAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(machine);
+        ArgumentNullException.ThrowIfNull(status);
+        _status = status;
+        return machine.IsOriginal ? VmImage.PrepareAsync(settings, status, token) : CloudInstaller.PrepareAsync(machine, settings, status, token);
+    }
+
+    public GuestProfile ProfileFor(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        return machine.IsOriginal ? GuestProfile.QemuTinyCore
+            : GuestProfile.ForCloudMachine(machine.Name, machine.ArchitectureName, "Windows", emulated: !HasHypervisor || machine.Architecture != MachineCatalog.HostArchitecture);
+    }
 
     public IGuestRuntime CreateRuntime(Settings settings, Machine machine)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(machine);
         if (CannotRun(machine) is { } reason) throw new InvalidOperationException(reason);
+        if (!machine.IsOriginal) return new CloudRuntime(machine, text => _status?.Invoke(text));
         var runtime = new QemuRuntime(machine.Folder, _restartVm, machine.Resolution);
         _restartVm = false;
         return runtime;
@@ -55,12 +73,21 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
 
     public (string Distribution, string Architecture, string Name) OriginalMachine => ("tinycore-17", "x86_64", "Tiny Core 17.1 · x86-64");
 
-    /// <summary>Phase 1 of DISTROS.md runs the Tiny Core install; Debian and Ubuntu arrive with phase 2.</summary>
+    /// <summary>The Tiny Core install, and Debian and Ubuntu machines on x86-64 or ARM64 when QEMU has the program (and, for ARM64, the UEFI firmware).</summary>
     public string? CannotRun(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        return machine.Distribution == "tinycore-17" && machine.Architecture == "x86_64" ? null
-            : $"{machine.Name} can't run on Windows yet: installing Debian and Ubuntu comes in the next update.";
+        if (machine.IsOriginal) return machine.Distribution == "tinycore-17" ? null : $"{machine.Name} isn't a Windows install.";
+        if (CloudImages.For(machine) == null) return $"{machine.Name} can't be installed on Windows.";
+        var qemuPath = Settings.Load().QemuPath;
+        var qemu = CloudRuntime.QemuFor(qemuPath, machine.Architecture);
+        if (!File.Exists(qemu)) return $"QEMU's {Path.GetFileName(qemu)} isn't installed beside {qemuPath}.";
+        if (machine.Architecture == "aarch64")
+        {
+            try { CloudRuntime.FirmwareDirectory(qemuPath); }
+            catch (FileNotFoundException ex) { return ex.Message; }
+        }
+        return null;
     }
 
     /// <summary>Not yet detected: Windows guests run in software emulation (TCG) until WHPX support lands (DISTROS.md phase 3).</summary>
@@ -68,11 +95,22 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
 
     public bool SupportsResolutions => true;
 
+    public bool IsInstalled(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        return machine.IsOriginal ? File.Exists(Path.Combine(machine.Folder, "ready.txt")) : CloudInstaller.IsInstalled(machine);
+    }
+
     public async Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token)
     {
+        if (runtime is CloudRuntime cloud)
+        {
+            await AfterCloudStartAsync(cloud, status, token);
+            return;
+        }
         if (runtime is not QemuRuntime vm)
         {
-            throw new ArgumentException("The Windows platform runs only its QEMU guest.", nameof(runtime));
+            throw new ArgumentException("The Windows platform runs only its QEMU guests.", nameof(runtime));
         }
         var asked = vm.Resolution;
         await GuestDesktop.EnsureAsync(vm.Shell, status, token, asked);
@@ -129,6 +167,26 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         if (settings.CpuCount < 1 || settings.CpuCount > 256 || settings.MemoryMb < 1024 || settings.MemoryMb > 131072 || settings.DiskGb < 4 || settings.DiskGb > 512)
         {
             throw new ArgumentException("Use 1–256 CPUs, 1024–131072 MB RAM and 4–512 GB disk.");
+        }
+    }
+
+    /// <summary>
+    /// A Debian or Ubuntu machine is ready when Firefox shows on its desktop. The virtio GPU starts at the
+    /// machine's size; if the guest came up at another, the app follows the real one.
+    /// </summary>
+    private static async Task AfterCloudStartAsync(CloudRuntime cloud, Action<string> status, CancellationToken token)
+    {
+        status("Checking the desktop and Firefox…");
+        var check = await cloud.Shell.ExecuteAsync("test -f /opt/waiter/provisioned && xdotool search --onlyvisible --class firefox >/dev/null", token);
+        if (!check.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal)) throw new IOException("The desktop isn't ready: " + check.Trim());
+        var asked = new GuestResolution(cloud.ScreenBounds.Width, cloud.ScreenBounds.Height);
+        var mode = $"{asked.Width}x{asked.Height}";
+        await cloud.Shell.ExecuteAsync($"output=$(xrandr --query | awk '/ connected/{{print $1; exit}}'); test -n \"$output\" && xrandr --output \"$output\" --mode {mode}", token);
+        var (width, height) = PngSize(await cloud.CaptureAsync(token));
+        if (width != asked.Width || height != asked.Height)
+        {
+            cloud.AdoptScreenSize(width, height);
+            status($"The desktop started at {width} × {height}: {asked} isn't available on this machine's display.");
         }
     }
 

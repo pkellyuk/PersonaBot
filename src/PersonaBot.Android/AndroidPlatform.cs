@@ -35,7 +35,9 @@ public sealed class AndroidPlatform : IPersonaBotPlatform
     /// <summary>Phones get tabs; tablets (600dp and wider on the short side) get the side-by-side workspace.</summary>
     public bool PreferCompactLayout => (_context.Resources?.Configuration?.SmallestScreenWidthDp ?? 0) < 600;
 
-    public Task PrepareAsync(Settings settings, Action<string> status, CancellationToken token) => Installer.EnsureAsync(status, token);
+    public Task PrepareAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token) => Installer.EnsureAsync(status, token);
+
+    public GuestProfile ProfileFor(Machine machine) => Profile;
 
     public IGuestRuntime CreateRuntime(Settings settings, Machine machine)
     {
@@ -57,6 +59,8 @@ public sealed class AndroidPlatform : IPersonaBotPlatform
 
     /// <summary>The proot desktop is a fixed 1280 × 800 Xvfb screen.</summary>
     public bool SupportsResolutions => false;
+
+    public bool IsInstalled(Machine machine) => true;
 
     public Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token) => Task.CompletedTask;
 

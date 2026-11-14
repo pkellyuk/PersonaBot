@@ -100,6 +100,13 @@ public sealed partial class PersonaBotView
         });
         var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         var cannot = _platform.CannotRun(machine);
+        var installed = _platform.IsInstalled(machine);
+        if (!installed && cannot == null)
+        {
+            var install = Button(_installing ? "Installing…" : "Install", async () => await PrepareMachineAsync(machine));
+            install.IsEnabled = !_installing;
+            actions.Children.Add(Spaced(install));
+        }
         if (!running)
         {
             var start = Button(_vm != null ? "Switch to this" : "Start", async () => await SwitchMachineAsync(machine));
@@ -228,9 +235,12 @@ public sealed partial class PersonaBotView
         foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered))
         {
             var row = new DockPanel();
-            var install = Button("Install", () => { });
-            install.IsEnabled = false;
-            ToolTip.SetTip(install, "Installing new machines arrives in the next update (DISTROS.md phase 2).");
+            var chosen = entry;
+            var candidate = new Machine { Id = "candidate", Name = $"{entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", Distribution = entry.Distribution, Architecture = entry.Architecture, Folder = Settings.VmDirectory };
+            var cannot = _platform.CannotRun(candidate);
+            var install = Button("Install", async () => await InstallMachineAsync(chosen));
+            install.IsEnabled = cannot == null && _machines != null && !_installing;
+            if (cannot != null) ToolTip.SetTip(install, cannot);
             DockPanel.SetDock(install, Dock.Right); row.Children.Add(install);
             var words = new StackPanel { Spacing = 2 };
             words.Children.Add(new TextBlock { Text = $"{entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", FontWeight = FontWeight.SemiBold });
@@ -244,10 +254,73 @@ public sealed partial class PersonaBotView
         }
         content.Children.Add(new TextBlock
         {
-            Text = "Installing these comes in the next update: PersonaBot will download the image, check it, and set up the desktop on first boot.",
-            TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#FBBF24")
+            Text = "Installing downloads the image and checks it against the distribution's published checksum while your current machine keeps running. "
+                 + "The new machine's first start then installs its desktop and Firefox; under emulation that takes a while (longer still for ARM64 on a PC).",
+            TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#A9B5CC")
         });
         content.Children.Add(Button("Back to machines", ShowVmWindow));
         ShowInVmWindow("VM · Add a machine", content);
+    }
+
+    private bool _installing;
+
+    /// <summary>
+    /// Adds the machine and prepares its disk (download, checksum, copy, cloud-init seed) while the running
+    /// machine carries on; then offers to switch to it. A failed install leaves the machine listed to retry.
+    /// </summary>
+    private async Task InstallMachineAsync(CatalogueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (_machines == null || _installing) return;
+        Trace.WriteLine($"PersonaBotView.InstallMachineAsync enter: {entry.Distribution}/{entry.Architecture}");
+        var machine = _machines.Add(entry.Distribution, entry.Architecture);
+        await PrepareMachineAsync(machine);
+    }
+
+    private async Task PrepareMachineAsync(Machine machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (_installing) return;
+        _installing = true;
+        var progressText = new TextBlock { Text = "Starting…", TextWrapping = TextWrapping.Wrap };
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(new TextBlock { Text = $"Installing {machine.Name}", FontSize = 16, FontWeight = FontWeight.SemiBold });
+        content.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 8, Foreground = Brush("#4F8CFF") });
+        content.Children.Add(progressText);
+        ShowInVmWindow("VM · Installing", content);
+        void Report(string text) => Avalonia.Threading.Dispatcher.UIThread.Post(() => progressText.Text = text);
+        try
+        {
+            await Task.Run(() => _platform.PrepareAsync(_settings, machine, Report, _lifetime.Token));
+            Trace.WriteLine($"PersonaBotView.PrepareMachineAsync: {machine.Id} prepared");
+            var done = new StackPanel { Spacing = 12 };
+            done.Children.Add(new TextBlock { Text = $"{machine.Name} is installed.", FontSize = 16, FontWeight = FontWeight.SemiBold });
+            done.Children.Add(new TextBlock
+            {
+                Text = "Its first start sets up the desktop and Firefox inside it. The status line shows the progress; your chats carry over.",
+                TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC")
+            });
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            var start = Button(_vm != null ? "Switch to it now" : "Start it now", async () => await SwitchMachineAsync(machine));
+            start.Background = Brush("#2C5EE8"); start.Foreground = Brushes.White;
+            buttons.Children.Add(start);
+            buttons.Children.Add(Button("Later", ShowVmWindow));
+            done.Children.Add(buttons);
+            ShowInVmWindow("VM · Installed", done);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
+        {
+            Trace.WriteLine($"PersonaBotView.PrepareMachineAsync failed: {ex}");
+            var failed = new StackPanel { Spacing = 12 };
+            failed.Children.Add(new TextBlock { Text = $"{machine.Name} couldn't be installed", FontSize = 16, FontWeight = FontWeight.SemiBold });
+            failed.Children.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap, Foreground = Brush("#F87171") });
+            failed.Children.Add(new TextBlock { Text = "It stays in the list: use Install there to try again, or Remove it.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC") });
+            failed.Children.Add(Button("Back to machines", ShowVmWindow));
+            ShowInVmWindow("VM · Install failed", failed);
+        }
+        finally
+        {
+            _installing = false;
+        }
     }
 }

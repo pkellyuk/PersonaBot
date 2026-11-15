@@ -62,7 +62,14 @@ public sealed class DesktopSurface : Control, IDisposable
     public bool ShowPersonPointer
     {
         get => _showPersonPointer;
-        set { if (_showPersonPointer == value) return; _showPersonPointer = value; InvalidateVisual(); }
+        set
+        {
+            if (_showPersonPointer == value) return;
+            _showPersonPointer = value;
+            // With control, the yellow pointer stands in for the PC's own (hidden over the desktop); without it, the PC's arrow stays.
+            Cursor = new Cursor(value ? StandardCursorType.None : StandardCursorType.Arrow);
+            InvalidateVisual();
+        }
     }
 
     public void ClearAiMarks()
@@ -105,7 +112,7 @@ public sealed class DesktopSurface : Control, IDisposable
     public event Action? AnnotationsChanged;
     public DesktopSurface()
     {
-        Focusable = true; ClipToBounds = true; Cursor = new Cursor(StandardCursorType.None);
+        Focusable = true; ClipToBounds = true; Cursor = new Cursor(StandardCursorType.Arrow);
         _animation.Tick += (_, _) => { _ripples.RemoveAll(r => Stopwatch.GetElapsedTime(r.Started).TotalMilliseconds >= 500); if (_ripples.Count == 0) _animation.Stop(); InvalidateVisual(); };
     }
     public void ShowClick(ScreenPoint point, bool ai)

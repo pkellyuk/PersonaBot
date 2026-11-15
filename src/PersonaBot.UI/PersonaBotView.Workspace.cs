@@ -271,7 +271,9 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(_freeze, "Pause AI and freeze a frame for annotation. Unfreeze keeps AI paused and restores the live view.");
         _draw.IsCheckedChanged += (_, _) => { _pendingHover = null; _screen.Annotating = _draw.IsChecked == true && _pauseReady && _frozen; UpdateDesktopHint(); };
         _attach.Click += (_, _) => StageScreenshot();
-        _screen.GuestHover += point => { if (_pointerGesture != null) _pointerGesture.Writer.TryWrite(point); else _pendingHover = point; };
+        // Movements go to the machine as they happen (the newest one, while the last is still being sent), so its
+        // cursor follows smoothly; the timer below only catches a move that arrived while other input was busy.
+        _screen.GuestHover += point => { if (_pointerGesture != null) _pointerGesture.Writer.TryWrite(point); else { _pendingHover = point; _ = PumpHoverAsync(); } };
         _screen.GuestPointerPressed += async (point, button) => await BeginPointerAsync(point, button);
         _screen.GuestPointerReleased += () => _pointerGesture?.Writer.TryComplete();
         _hoverTimer.Tick += async (_, _) =>
@@ -404,6 +406,27 @@ public sealed partial class PersonaBotView
     {
         try { if (!_preview) _settings.Save(); }
         catch (Exception ex) { SetStatus("Chat preferences apply now but could not be saved: " + ex.Message); }
+    }
+
+    private bool _hoverPumping;
+
+    /// <summary>Sends the newest pointer movement, then any that arrived meanwhile, one at a time and never queued up.</summary>
+    private async Task PumpHoverAsync()
+    {
+        if (_hoverPumping) return;
+        _hoverPumping = true;
+        try
+        {
+            while (_pendingHover is { } point && _manualInput.CurrentCount > 0 && !_pausePending && !_screen.Annotating && !_closing)
+            {
+                _pendingHover = null;
+                await ManualAsync(c => c.MoveTo(point), hover: true);
+            }
+        }
+        finally
+        {
+            _hoverPumping = false;
+        }
     }
 
     private async Task ManualAsync(Action<GuestComputer> action, bool hover = false)

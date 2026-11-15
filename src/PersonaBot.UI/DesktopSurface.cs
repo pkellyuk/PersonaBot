@@ -56,6 +56,18 @@ public sealed class DesktopSurface : Control, IDisposable
         InvalidateVisual();
     }
 
+    private bool _showAiPointer;
+
+    /// <summary>
+    /// The blue "AI" pointer: shown only while the person has control. With control off the bots have the desktop and
+    /// the machine's own cursor (drawn into the screen) shows where they point, so the marker would only repeat it.
+    /// </summary>
+    public bool ShowAiPointer
+    {
+        get => _showAiPointer;
+        set { if (_showAiPointer == value) return; _showAiPointer = value; InvalidateVisual(); }
+    }
+
     public void ClearAiMarks()
     {
         if (_aiMarks.Count == 0) return;
@@ -311,7 +323,7 @@ public sealed class DesktopSurface : Control, IDisposable
             context.DrawRectangle(new SolidColorBrush(Colors.Black, 0.6), null, new RoundedRect(new Rect(rect.X + 8, rect.Y + 8, line.Width + 14, line.Height + 8), 5));
             context.DrawText(line, new Point(rect.X + 15, rect.Y + 12));
         }
-        Pointer(context, ToView(_ai, Bounds.Size, _guestSize), "AI", "#4F8CFF", rect);
+        if (ShowAiPointer) Pointer(context, ToView(_ai, Bounds.Size, _guestSize), "AI", "#4F8CFF", rect);
     }
     /// <summary>
     /// One bot mark, in guest pixels. Line widths are divided by the view's scale so marks stay as bold on
@@ -447,7 +459,7 @@ public sealed class DesktopSurface : Control, IDisposable
                 if (stroke.Count == 1) context.DrawEllipse(Brushes.HotPink, null, stroke[0], 2, 2);
                 for (var i = 1; i < stroke.Count; i++) context.DrawLine(pen, stroke[i - 1], stroke[i]);
             }
-            Pointer(context, _ai, "AI", "#4F8CFF", rect);
+            if (ShowAiPointer) Pointer(context, _ai, "AI", "#4F8CFF", rect);
         }
         var stride = width * 4;
         var pixels = new byte[stride * height];

@@ -213,18 +213,23 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.SendQuickAsync: {text.Length} characters");
         var draft = _prompt.Text;
         _prompt.Text = text;
-        await SendAsync();
+        // SendAsync takes the text from the composer before it first awaits; when the bot is idle it then runs the
+        // whole task, so the bubble must not wait for it: it clears and closes as soon as the message is handed over.
+        var sending = SendAsync();
         if (!string.IsNullOrEmpty(_prompt.Text) && _prompt.Text == text)
         {
-            // Not sent (the desktop is starting, or another chat is opening): keep it in the bubble.
+            // Not taken (the desktop is starting, or another chat is opening): keep it in the bubble.
             _prompt.Text = draft;
             ShowSpeech("You", "Not sent yet: wait a moment and try again.");
+            await sending;
             return;
         }
         _prompt.Text = draft;
         _quickPrompt.Text = "";
         CloseQuickInput();
         ShowSpeech("You", text);
+        try { await sending; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Trace.WriteLine($"PersonaBotView.SendQuickAsync: {ex.Message}"); }
     }
 
     /// <summary>A reply (or the person's own message) as a speech bubble beside the bot, for a while.</summary>

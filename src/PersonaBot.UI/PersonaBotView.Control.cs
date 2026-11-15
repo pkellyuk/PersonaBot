@@ -98,6 +98,8 @@ public sealed partial class PersonaBotView
     private void UpdateDesktopCursor()
     {
         var own = _personHasControl && _vm?.DrawsOwnCursor == true;
+        // Without control the machine's own cursor is the bots'; a machine that draws none keeps the blue marker.
+        _screen.ShowAiPointer = _personHasControl || _vm?.DrawsOwnCursor != true;
         _screen.Cursor = new Avalonia.Input.Cursor(own ? Avalonia.Input.StandardCursorType.None : Avalonia.Input.StandardCursorType.Arrow);
     }
 

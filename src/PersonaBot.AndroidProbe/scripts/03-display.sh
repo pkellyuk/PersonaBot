@@ -1,7 +1,7 @@
 #!/bin/sh
 # Phase 0 checks 3 and 4: Xvfb + IceWM + Firefox, screenshot timing, and xdotool input.
 export DISPLAY=:0
-out=/waiter-scripts
+out=/personabot-scripts
 ms() { date +%s%3N; }
 
 echo "== start Xvfb"

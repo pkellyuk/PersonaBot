@@ -125,7 +125,7 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
         var bootLog = Path.Combine(DirectoryPath, "guest-boot.log");
         using var bootTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         bootTimeout.CancelAfter(TimeSpan.FromMinutes(4));
-        while (!Restored && (!File.Exists(bootLog) || !ReadShared(bootLog).Contains("WAITER_BOOT_READY")))
+        while (!Restored && (!File.Exists(bootLog) || !GuestNames.SaysBootReady(ReadShared(bootLog))))
             await Task.Delay(500, bootTimeout.Token);
         await Task.Delay(1000, token);
         await Shell.ConnectAsync(serialPort, token);

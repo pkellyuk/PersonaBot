@@ -57,7 +57,7 @@ public sealed class ProotRuntime : IGuestRuntime
         _capture = new ProotControl(_host, "capture");
         _ocr = new ProotControl(_host, "ocr");
 
-        _desktop = Process.Start(_host.StartInfo("/bin/sh", "/opt/waiter/desktop.sh")) ?? throw new IOException("proot could not start the desktop.");
+        _desktop = Process.Start(_host.StartInfo("/bin/sh", GuestNames.StateFolder + "/desktop.sh")) ?? throw new IOException("proot could not start the desktop.");
         _desktop.StandardInput.Close();
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = Task.Run(async () =>
@@ -65,11 +65,11 @@ public sealed class ProotRuntime : IGuestRuntime
             while (await _desktop.StandardOutput.ReadLineAsync() is { } line)
             {
                 PersonaBotLog.Info("desktop: " + line);
-                if (line.Contains("WAITER_DESKTOP_READY", StringComparison.Ordinal))
+                if (line.Contains("PERSONABOT_DESKTOP_READY", StringComparison.Ordinal))
                 {
                     ready.TrySetResult();
                 }
-                if (line.Contains("WAITER_DESKTOP_FAILED", StringComparison.Ordinal))
+                if (line.Contains("PERSONABOT_DESKTOP_FAILED", StringComparison.Ordinal))
                 {
                     ready.TrySetException(new IOException("The Linux desktop could not start: " + line));
                 }
@@ -94,7 +94,7 @@ public sealed class ProotRuntime : IGuestRuntime
     public async Task<byte[]> CaptureAsync(CancellationToken token)
     {
         var capture = _capture ?? throw new InvalidOperationException("The desktop has not started.");
-        var name = "/tmp/waiter-frame-" + Guid.NewGuid().ToString("N") + ".png";
+        var name = "/tmp/personabot-frame-" + Guid.NewGuid().ToString("N") + ".png";
         var (code, output) = await capture.RunAsync("xwd -root -silent -display :0 | convert xwd:- png:" + name, TimeSpan.FromSeconds(20), token);
         var path = _host.HostPath(name);
         try

@@ -28,13 +28,13 @@ public static class MacSmokeCheck
             await runtime.StartAsync(settings, timeout.Token);
             await platform.AfterStartAsync(runtime, settings, Report, timeout.Token);
             Report("VM desktop ready: " + platform.MachineSummary(runtime));
-            var shell = await runtime.Shell.ExecuteAsync("echo WAITER_SHELL_OK; uname -sm; id -u", timeout.Token);
-            Require(shell.Contains("WAITER_SHELL_OK") && shell.Contains("aarch64") && Success(shell), "ARM64 guest shell");
+            var shell = await runtime.Shell.ExecuteAsync("echo PERSONABOT_SHELL_OK; uname -sm; id -u", timeout.Token);
+            Require(shell.Contains("PERSONABOT_SHELL_OK") && shell.Contains("aarch64") && Success(shell), "ARM64 guest shell");
             var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell, runtime.TextRecognizer);
             using var session = tools.Session;
-            await tools.ExecuteAsync("write", JsonSerializer.Serialize(new { path = "/home/waiter/evidence/personabot-smoke.txt", content = "WAITER_FILE_OK ✓" }), timeout.Token);
-            var read = await tools.ExecuteAsync("read", "{\"path\":\"/home/waiter/evidence/personabot-smoke.txt\"}", timeout.Token);
-            Require(read.Output.Contains("WAITER_FILE_OK ✓"), "guest read/write");
+            await tools.ExecuteAsync("write", JsonSerializer.Serialize(new { path = GuestNames.DesktopHome + "/evidence/personabot-smoke.txt", content = "PERSONABOT_FILE_OK ✓" }), timeout.Token);
+            var read = await tools.ExecuteAsync("read", JsonSerializer.Serialize(new { path = GuestNames.DesktopHome + "/evidence/personabot-smoke.txt" }), timeout.Token);
+            Require(read.Output.Contains("PERSONABOT_FILE_OK ✓"), "guest read/write");
             Report("Shell and Unicode file round-trip passed");
             var boundary = await runtime.Shell.ExecuteAsync("test -z \"$(findmnt -rn -t 9p,virtiofs,cifs)\" && test ! -e /Users && test ! -e /Volumes", timeout.Token);
             Require(Success(boundary), "no host mount paths");

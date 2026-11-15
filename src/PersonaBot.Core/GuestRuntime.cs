@@ -68,11 +68,11 @@ public static class GuestCheckpoints
 {
     // ID  TAG  VM SIZE  DATE  VM CLOCK [ICOUNT]; the size is a number and a unit ("1.68 GiB", "0 B").
     private static readonly System.Text.RegularExpressions.Regex Row = new(
-        @"^\s*(?<id>\S+)\s+(?<tag>waiter-[a-f0-9]{32})\s+(?<size>[\d.]+\s*[KMGT]?i?B)\s+(?<date>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})",
+        @"^\s*(?<id>\S+)\s+(?<tag>personabot-[a-f0-9]{32})\s+(?<size>[\d.]+\s*[KMGT]?i?B)\s+(?<date>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})",
         System.Text.RegularExpressions.RegexOptions.Multiline);
 
     /// <summary>
-    /// Reads QEMU's "info snapshots" table. Only PersonaBot's own tags (waiter-…) are listed; QEMU prints
+    /// Reads QEMU's "info snapshots" table. Only PersonaBot's own tags (personabot-…) are listed; QEMU prints
     /// the date in the host's local time.
     /// </summary>
     public static IReadOnlyList<GuestCheckpoint> ParseQemuInfoSnapshots(string output)
@@ -130,7 +130,7 @@ public static class GuestShellText
         return string.Concat(bytes.Select(b => "\\0" + Convert.ToString(b, 8).PadLeft(3, '0')));
     }
 
-    /// <summary>The checkpoint tags PersonaBot writes: "waiter-" and 32 hex digits.</summary>
+    /// <summary>The checkpoint tags PersonaBot writes (<see cref="GuestNames.CheckpointTagPrefix"/> and 32 hex digits).</summary>
     public static bool IsCheckpointTag(string tag) =>
-        tag != null && System.Text.RegularExpressions.Regex.IsMatch(tag, "^waiter-[a-f0-9]{32}$");
+        GuestNames.IsCheckpointTag(tag);
 }

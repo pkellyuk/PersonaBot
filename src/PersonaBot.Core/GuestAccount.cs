@@ -37,8 +37,9 @@ public sealed class GuestAccount
 
     public const string BrowserHelper = BinFolder + "/personabot-browser";
 
-    private GuestAccount(string user, int uid, string home, bool isDesktopUser, GuestProfile profile, string displayName)
+    private GuestAccount(string user, int uid, string home, bool isDesktopUser, GuestProfile profile, string displayName, bool fullSudo = false)
     {
+        FullSudo = fullSudo;
         DisplayName = displayName;
         User = user;
         Uid = uid;
@@ -61,6 +62,17 @@ public sealed class GuestAccount
 
     public GuestProfile Profile { get; }
 
+    /// <summary>Whether the persona may run anything as root with sudo (its editor's "Full sudo"); otherwise only apt.</summary>
+    public bool FullSudo { get; }
+
+    /// <summary>The sudo rule a Debian account gets (in /etc/sudoers.d/personabot-{user}).</summary>
+    public string SudoRule => FullSudo
+        ? $"{User} ALL=(ALL:ALL) NOPASSWD: ALL"
+        : $"{User} ALL=(root) NOPASSWD: /usr/bin/apt-get update, /usr/bin/apt-get install *";
+
+    /// <summary>The file that holds <see cref="SudoRule"/>.</summary>
+    public string SudoFile => "/etc/sudoers.d/personabot-" + User;
+
     public GuestAccountStyle Style => Profile.AccountStyle;
 
     /// <summary>The Firefox profile this account's browser uses.</summary>
@@ -75,7 +87,7 @@ public sealed class GuestAccount
             return new GuestAccount("root", 0, "/data/local/tmp/personabot/" + persona.Id, isDesktopUser: true, profile, persona.Name);
         if (persona.LinuxUser == null)
         {
-            return new GuestAccount(profile.DesktopUser, 0, profile.DesktopHome, isDesktopUser: true, profile, persona.Name);
+            return new GuestAccount(profile.DesktopUser, 0, profile.DesktopHome, isDesktopUser: true, profile, persona.Name, persona.FullSudo);
         }
         if (!System.Text.RegularExpressions.Regex.IsMatch(persona.LinuxUser, "^[a-z][a-z0-9]{1,23}$") || PersonaStore.ReservedUsers.Contains(persona.LinuxUser))
         {
@@ -85,7 +97,7 @@ public sealed class GuestAccount
         {
             throw new ArgumentException($"{persona.Name}'s Linux user id {persona.Uid} is out of range.");
         }
-        return new GuestAccount(persona.LinuxUser, persona.Uid, "/home/" + persona.LinuxUser, isDesktopUser: false, profile, persona.Name);
+        return new GuestAccount(persona.LinuxUser, persona.Uid, "/home/" + persona.LinuxUser, isDesktopUser: false, profile, persona.Name, persona.FullSudo);
     }
 
     /// <summary>
@@ -99,7 +111,11 @@ public sealed class GuestAccount
         var home = GuestShellText.Quote(Home);
         if (Style == GuestAccountStyle.Android)
             return $"mkdir -p {home} && cd {home} && HOME={home} /system/bin/sh -c {GuestShellText.Quote(script.Replace("\r\n", "\n"))}";
-        var check = $"if ! id -u {User} >/dev/null 2>&1 || ! test -d {home} || ! test -x {BrowserHelper} || ! test -x {BotTerminal.Helper}; then echo {MissingMarker}; exit {MissingExitCode}; fi\n";
+        // A bot's sudo rule that no longer matches its editor's "Full sudo" counts as missing too, so it is rewritten.
+        var sudo = Style == GuestAccountStyle.Debian && !IsDesktopUser
+            ? $" || {{ command -v sudo >/dev/null 2>&1 && test -d /etc/sudoers.d && ! grep -qxF {GuestShellText.Quote(SudoRule)} {SudoFile} 2>/dev/null; }}"
+            : "";
+        var check = $"if ! id -u {User} >/dev/null 2>&1 || ! test -d {home} || ! test -x {BrowserHelper} || ! test -x {BotTerminal.Helper}{sudo}; then echo {MissingMarker}; exit {MissingExitCode}; fi\n";
         var environment = $"export HOME={home} USER={User} LOGNAME={User} PATH={BinFolder}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
                           $"PERSONABOT_BROWSER_PROFILE={GuestShellText.Quote(BrowserProfile)} PERSONABOT_BROWSER_SHARED={(IsDesktopUser ? 1 : 0)} DISPLAY=\"${{DISPLAY:-:0}}\"\n" +
                           "cd \"$HOME\" || exit 1\n";
@@ -131,8 +147,8 @@ public sealed class GuestAccount
         }
         if (Style == GuestAccountStyle.Debian)
         {
-            // Packages, where the guest has sudo (the Mac's Debian image may not): apt only, nothing else as root.
-            lines.Add($"if command -v sudo >/dev/null 2>&1 && test -d /etc/sudoers.d; then printf '%s\\n' '{user} ALL=(root) NOPASSWD: /usr/bin/apt-get update, /usr/bin/apt-get install *' > /etc/sudoers.d/personabot-{user}; chmod 440 /etc/sudoers.d/personabot-{user}; fi");
+            // Where the guest has sudo (the Mac's Debian image may not): apt only, or everything with "Full sudo".
+            lines.Add($"if command -v sudo >/dev/null 2>&1 && test -d /etc/sudoers.d; then printf '%s\\n' {GuestShellText.Quote(SudoRule)} > {SudoFile}; chmod 440 {SudoFile}; fi");
         }
         if (!IsDesktopUser)
         {

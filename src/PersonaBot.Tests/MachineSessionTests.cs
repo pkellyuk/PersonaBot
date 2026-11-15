@@ -15,7 +15,7 @@ public sealed class MachineSessionTests
         var b = new ChatStore(MachineSessions.ProjectId(machineB, persona));
         Assert.NotEqual(a.ProjectId, b.ProjectId);
         Assert.NotEqual(a.ActiveId, b.ActiveId);
-        var tag = "waiter-" + Guid.NewGuid().ToString("N");
+        var tag = GuestNames.NewCheckpointTag();
         SessionStore.SaveFor(a, new SessionState { Draft = "A draft", CpuCount = 2, MemoryMb = 2048, SnapshotTag = tag,
             Queue = [new QueuedMessage("a", "A next", null, DateTimeOffset.UtcNow)] });
         SessionStore.SaveFor(b, new SessionState { Draft = "B draft", CpuCount = 4, MemoryMb = 4096 });

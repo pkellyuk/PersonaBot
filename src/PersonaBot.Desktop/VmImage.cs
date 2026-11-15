@@ -53,7 +53,7 @@ public static class VmImage
         provisionTimeout.CancelAfter(TimeSpan.FromMinutes(3));
         try { await process.WaitForExitAsync(provisionTimeout.Token); }
         catch { if (!process.HasExited) process.Kill(true); throw; }
-        if (process.ExitCode != 0 || !File.ReadAllText(Path.Combine(root, "provision.log")).Contains("WAITER_PROVISION_SUCCESS"))
+        if (process.ExitCode != 0 || !File.ReadAllText(Path.Combine(root, "provision.log")).Contains(GuestNames.ProvisionSucceeded))
             throw new IOException("Linux disk setup failed. See Vm/provision.log.");
         await File.WriteAllTextAsync(Path.Combine(root, "ready.txt"), "Tiny Core 17.1; PersonaBot guest disk v1", token);
     }
@@ -116,7 +116,7 @@ public static class VmImage
         ::shutdown:/etc/init.d/rc.shutdown
 
         """;
-    private const string ProvisionScript = """
+    private static string ProvisionScript => $$"""
         #!/bin/sh
         exec >/dev/ttyS0 2>&1
         set -e
@@ -132,23 +132,23 @@ public static class VmImage
         chown -R tc:staff /mnt/sda1/home /mnt/sda1/tce
         chmod -R u+rwX /mnt/sda1/tce
         printf 'etc/hostname\n' >/mnt/sda1/opt/.filetool.lst
-        printf '#!/bin/sh\necho WAITER_BOOT_READY > /dev/ttyS0\n' >/mnt/sda1/opt/bootlocal.sh
-        mkdir -p /mnt/sda1/home/tc/.mozilla/firefox/waiter
+        printf '#!/bin/sh\necho {{GuestNames.BootReady}} > /dev/ttyS0\n' >/mnt/sda1/opt/bootlocal.sh
+        mkdir -p /mnt/sda1{{GuestNames.BrowserProfile("/home/tc")}}
         cat >/mnt/sda1/home/tc/.mozilla/firefox/profiles.ini <<'END'
         [Profile0]
         Name=PersonaBot
         IsRelative=1
-        Path=waiter
+        Path={{GuestNames.BrowserProfileName}}
         Default=1
         [General]
         StartWithLastProfile=1
         END
-        cat >/mnt/sda1/home/tc/.mozilla/firefox/waiter/user.js <<'END'
+        cat >/mnt/sda1{{GuestNames.BrowserProfile("/home/tc")}}/user.js <<'END'
         user_pref("network.proxy.type", 0);
         END
         chown -R tc:staff /mnt/sda1/home
         sync
-        echo WAITER_PROVISION_SUCCESS
+        echo {{GuestNames.ProvisionSucceeded}}
         poweroff
 
         """;

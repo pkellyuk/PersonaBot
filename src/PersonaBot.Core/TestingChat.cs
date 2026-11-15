@@ -99,7 +99,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         var request = ReplySuggestions.BuildRequest(BuildRequestMessages());
         var config = settings.CreateProviderConfig();
         var thinkingOff = ReplySuggestions.CanTurnThinkingOff(config, settings.ReasoningEffort);
-        var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter",
+        var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot",
             thinkingOff ? ReasoningEffortSettings.ApplyTo(config, ReasoningEffortSettings.None) : config);
         var budget = ReplySuggestions.OutputBudget(thinkingOff, settings.EffectiveOutputTokens);
         var watch = Stopwatch.StartNew();
@@ -177,7 +177,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     public async Task<bool> CompactNowAsync(Action<string, string> emit, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(emit);
-        var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter", settings.CreateProviderConfig());
+        var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
         return await CompactAsync(provider, emit, force: true, token);
     }
 
@@ -257,7 +257,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             if (Interlocked.Exchange(ref _operatorInteractionPending, 0) != 0) _history.Add(CreateInstruction(OperatorInteractionNote));
             while (_operatorMessages.TryDequeue(out var instruction)) _history.Add(instruction);
             // Re-read preferences each request, including during a multi-tool run.
-            var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter", settings.CreateProviderConfig());
+            var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
             var messages = BuildRequestMessages();
             var response = await provider.GenerateResponseAsync(messages, tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
@@ -328,7 +328,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         _history.Add(CreateInstruction(TurnLimitInstruction(maxTurns)));
         try
         {
-            var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter", settings.CreateProviderConfig());
+            var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
             var response = await provider.GenerateResponseAsync(BuildRequestMessages(), tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };

@@ -15,7 +15,7 @@ public sealed class ChatStoreTests
     public void MigratesLegacyOnceAndKeepsConversationsSeparateFromCheckpoint()
     {
         var project = NewProject();
-        var legacy = new SessionState { SnapshotTag = "waiter-test", Draft = "original draft", Transcript = [new("You", "Test checkout", null, DateTimeOffset.Now)] };
+        var legacy = new SessionState { SnapshotTag = "personabot-test", Draft = "original draft", Transcript = [new("You", "Test checkout", null, DateTimeOffset.Now)] };
         var store = new ChatStore(project, legacy);
         var first = store.ActiveId;
         Assert.Null(store.Load(first).SnapshotTag);

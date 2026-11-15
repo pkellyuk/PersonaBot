@@ -8,6 +8,6 @@ namespace PersonaBot;
 public static class Brand
 {
     public const string Name = "PersonaBot";
-    public const string Tagline = "Website tester";
-    public const string WindowTitle = Name + " · " + Tagline;
+    /// <summary>The window's title: the name alone (the bots do more than test websites now).</summary>
+    public const string WindowTitle = Name;
 }

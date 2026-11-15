@@ -53,7 +53,10 @@ public static class CloudGuestRepair
     /// waiting for the failure would leave it able to win next time. Idempotent.
     /// </summary>
     /// <remarks>It runs inside the console's own shell, so it must never call exit.</remarks>
-    public static string EnsureScript => DesktopScripts + "\n" + $$"""
+    public static string EnsureScript => EnsureScriptFor(GuestNames.DesktopUser);
+
+    /// <summary><see cref="EnsureScript"/> for a machine whose desktop runs as <paramref name="user"/>.</summary>
+    public static string EnsureScriptFor(string user) => DesktopScriptsFor(user) + "\n" + $$"""
         if test -f /etc/systemd/system/personabot-desktop.service.d/one-display.conf; then
         echo "PersonaBot one-display: already in place"
         else
@@ -135,7 +138,14 @@ public static class CloudGuestRepair
     /// its target and moved into place: personabot-session is running while this runs, and bash reads a
     /// running script as it goes, so it must never be rewritten in place.
     /// </summary>
-    public static string DesktopScripts => $$"""
+    public static string DesktopScripts => DesktopScriptsFor(GuestNames.DesktopUser);
+
+    /// <summary><see cref="DesktopScripts"/> for a machine whose desktop runs as <paramref name="user"/> (its <see cref="Machine.DesktopUser"/>).</summary>
+    public static string DesktopScriptsFor(string user)
+    {
+        GuestNames.CheckUser(user);
+        var home = "/home/" + user;
+        return $$"""
         mkdir -p /etc/personabot
         test -s {{DesktopFile}} || echo icewm > {{DesktopFile}}
         cat > /usr/local/bin/personabot-desktop.new <<'PERSONABOT_EOF'
@@ -153,7 +163,7 @@ public static class CloudGuestRepair
             # with GDM): after a few restarts gnome-session gives up and shows "Oh no! Something has gone wrong"
             # (15 Nov 2026). PersonaBot's copy of the session, made afresh from GNOME's own each start, leaves
             # it out, and it isn't autostarted. Both are the desktop user's files; GNOME's stay untouched.
-            config="${HOME:-/home/waiter}/.config"
+            config="${HOME:-{{home}}}/.config"
             mkdir -p "$config/gnome-session/sessions" "$config/autostart"
             if sed -e 's/org\.gnome\.SettingsDaemon\.UsbProtection;//' {{GnomeSystemSession}} > "$config/gnome-session/sessions/{{GnomeSessionName}}.session.new" \
                 && mv -f "$config/gnome-session/sessions/{{GnomeSessionName}}.session.new" "$config/gnome-session/sessions/{{GnomeSessionName}}.session"; then
@@ -169,7 +179,7 @@ public static class CloudGuestRepair
             # settings daemon then unloads them from every GTK app a few seconds after it starts, and Firefox
             # crashes in a signal handler they left behind (15 Nov 2026). They belong to Plasma only, and Plasma
             # writes them again when it next starts.
-            for settings in "${HOME:-/home/waiter}/.config/gtk-3.0/settings.ini" "${HOME:-/home/waiter}/.config/gtk-4.0/settings.ini"; do
+            for settings in "${HOME:-{{home}}}/.config/gtk-3.0/settings.ini" "${HOME:-{{home}}}/.config/gtk-4.0/settings.ini"; do
                 if grep -q -E '^gtk-modules=.*(colorreload|window-decorations)-gtk-module' "$settings" 2>/dev/null; then
                     sed -i '/^gtk-modules=/d' "$settings"
                     echo "{{KdeGtkModulesMarker}}: removed Plasma's GTK modules from $settings for $desktop" >&2
@@ -204,7 +214,7 @@ public static class CloudGuestRepair
             quick=0
             while true; do
                 opened=$(date +%s)
-                "$browser" --no-remote --profile /home/waiter/.mozilla/firefox/waiter about:blank
+                "$browser" --no-remote --profile {{GuestNames.BrowserProfile(home)}} about:blank
                 code=$?
                 ran=$(( $(date +%s) - opened ))
                 [ "$code" = 0 ] && break
@@ -246,10 +256,10 @@ public static class CloudGuestRepair
             sleep 1
         done
         # Plasma and Xfce need a runtime folder; without a login session nothing else makes one.
-        install -d -m 700 -o waiter -g waiter "/run/user/$(id -u waiter)"
+        install -d -m 700 -o {{user}} -g {{user}} "/run/user/$(id -u {{user}})"
         # The desktop's sound server puts the socket every account uses here (CloudSound).
-        install -d -m 755 -o waiter -g waiter {{CloudSound.SharedFolder}}
-        /usr/sbin/runuser -u waiter -- /usr/local/bin/personabot-desktop &
+        install -d -m 755 -o {{user}} -g {{user}} {{CloudSound.SharedFolder}}
+        /usr/sbin/runuser -u {{user}} -- /usr/local/bin/personabot-desktop &
         desktop=$!
         ready=0
         for n in $(seq 1 300); do
@@ -259,7 +269,7 @@ public static class CloudGuestRepair
         if [ "$ready" = 1 ]; then
             if [ ! -e /run/personabot-desktop-ready ]; then
                 touch /run/personabot-desktop-ready
-                echo WAITER_BOOT_READY > "$console"
+                echo {{GuestNames.BootReady}} > "$console"
             fi
             wait "$desktop"
         else
@@ -331,6 +341,7 @@ public static class CloudGuestRepair
         fi
         echo "PersonaBot desktop: $(cat {{DesktopFile}}), switcher ready"
         """;
+    }
 
     /// <summary>Run as root on the machine's console: switch the login screens off, install the drop-in, restart the desktop.</summary>
     public static string DisplayManagerScript => $$"""

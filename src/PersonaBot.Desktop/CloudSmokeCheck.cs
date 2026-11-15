@@ -73,8 +73,8 @@ public static class CloudSmokeCheck
 
     private static async Task VerifyAnimationAsync(IGuestRuntime runtime, string folder, Action<string> write, CancellationToken token)
     {
-        var output = await runtime.Shell.ExecuteAsync("""
-            runuser -u waiter -- sh -c 'nohup timeout 12s glxgears -info -geometry 400x300+40+40 > /tmp/personabot-gpu-smoke.log 2>&1 < /dev/null &'
+        var output = await runtime.Shell.ExecuteAsync($$"""
+            runuser -u {{GuestNames.DesktopUser}} -- sh -c 'nohup timeout 12s glxgears -info -geometry 400x300+40+40 > /tmp/personabot-gpu-smoke.log 2>&1 < /dev/null &'
             for n in $(seq 1 20); do
                 window=$(xdotool search --onlyvisible --name '^glxgears$' 2>/dev/null | head -1)
                 if test -n "$window"; then

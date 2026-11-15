@@ -7,15 +7,15 @@ xvfb=$!
 i=0
 until xdpyinfo >/dev/null 2>&1; do
     i=$((i + 1))
-    if [ "$i" -gt 120 ]; then echo "WAITER_DESKTOP_FAILED Xvfb"; cat /tmp/xvfb.log; exit 3; fi
+    if [ "$i" -gt 120 ]; then echo "PERSONABOT_DESKTOP_FAILED Xvfb"; cat /tmp/xvfb.log; exit 3; fi
     sleep 0.5
 done
 icewm >/tmp/icewm.log 2>&1 &
-profile=/root/.mozilla/firefox/waiter
+profile=/root/.mozilla/firefox/personabot
 rm -f "$profile/lock" "$profile/.parentlock"
 # Android can kill the app without warning; reopening should not show Firefox's crash-restore tab.
 grep -q resume_from_crash "$profile/user.js" 2>/dev/null || echo 'user_pref("browser.sessionstore.resume_from_crash", false);' >> "$profile/user.js"
-firefox-esr --no-remote --profile /root/.mozilla/firefox/waiter about:blank >/tmp/firefox.log 2>&1 &
-echo WAITER_DESKTOP_READY
+firefox-esr --no-remote --profile /root/.mozilla/firefox/personabot about:blank >/tmp/firefox.log 2>&1 &
+echo PERSONABOT_DESKTOP_READY
 wait "$xvfb"
-echo "WAITER_DESKTOP_STOPPED $?"
+echo "PERSONABOT_DESKTOP_STOPPED $?"

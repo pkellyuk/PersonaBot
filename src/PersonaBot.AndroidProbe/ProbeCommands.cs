@@ -179,8 +179,8 @@ public sealed class ProbeCommands
             return -5;
         }
         var env = ProotEnvironment();
-        env["WAITER_FILES"] = FilesDir;
-        env["WAITER_NATIVE"] = NativeDir;
+        env["PERSONABOT_FILES"] = FilesDir;
+        env["PERSONABOT_NATIVE"] = NativeDir;
         var outcome = await ProcessRunner.RunAsync("/system/bin/sh", [path], env, FilesDir, timeout);
         ProbeLog.Info("ShellAsync exit");
         return outcome.ExitCode;
@@ -209,12 +209,12 @@ public sealed class ProbeCommands
             "-r", RootfsDir,
             "-b", "/dev", "-b", "/proc", "-b", "/sys",
             "-b", Path.Combine(RootfsDir, "tmp") + ":/dev/shm",
-            "-b", ScriptsDir + ":/waiter-scripts",
+            "-b", ScriptsDir + ":/personabot-scripts",
             "-w", "/root",
             "/usr/bin/env", "-i",
             "HOME=/root", "USER=root", "TERM=xterm", "LANG=C.UTF-8",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "/bin/sh", "/waiter-scripts/" + Path.GetFileName(path)
+            "/bin/sh", "/personabot-scripts/" + Path.GetFileName(path)
         ];
         var outcome = await ProcessRunner.RunAsync(Path.Combine(NativeDir, "libproot.so"), arguments, ProotEnvironment(), FilesDir, timeout);
         ProbeLog.Info("ProotAsync exit");

@@ -4,8 +4,8 @@ using Xunit;
 /// <summary>The snapshot manager's data: QEMU's "info snapshots" table, and PersonaBot's names for snapshots.</summary>
 public sealed class SnapshotTests
 {
-    private const string TagA = "waiter-84663bbbc78141c6830525309e4dba0c";
-    private const string TagB = "waiter-0123456789abcdef0123456789abcdef";
+    private const string TagA = "personabot-84663bbbc78141c6830525309e4dba0c";
+    private const string TagB = "personabot-0123456789abcdef0123456789abcdef";
 
     [Fact]
     public void ReadsQemusSnapshotTable()
@@ -31,7 +31,7 @@ public sealed class SnapshotTests
             + "2         someone-elses-tag      512 MiB 2026-11-13 18:06:00   00:00:10.000\n";
         var checkpoints = GuestCheckpoints.ParseQemuInfoSnapshots(output);
         // "1.2G" has no "iB"/"B" unit in this old layout, so only well-formed PersonaBot rows count.
-        Assert.All(checkpoints, c => Assert.StartsWith("waiter-", c.Tag));
+        Assert.All(checkpoints, c => Assert.StartsWith(GuestNames.CheckpointTagPrefix, c.Tag));
     }
 
     [Fact]
@@ -43,9 +43,9 @@ public sealed class SnapshotTests
     [Fact]
     public void NamesAreKeptForExistingSnapshotsAndDroppedForMissingOnes()
     {
-        var named = "waiter-" + Guid.NewGuid().ToString("N");
-        var gone = "waiter-" + Guid.NewGuid().ToString("N");
-        var unnamed = "waiter-" + Guid.NewGuid().ToString("N");
+        var named = GuestNames.NewCheckpointTag();
+        var gone = GuestNames.NewCheckpointTag();
+        var unnamed = GuestNames.NewCheckpointTag();
         SnapshotStore.Name(named, "Logged in", "basket full");
         SnapshotStore.Name(gone, "Old one");
         var now = DateTimeOffset.Now;
@@ -65,6 +65,6 @@ public sealed class SnapshotTests
     {
         Assert.Throws<ArgumentException>(() => SnapshotStore.Name("not-a-tag", "x"));
         Assert.Throws<ArgumentException>(() => SnapshotStore.Name(SnapshotStore.NewTag(), "  "));
-        Assert.Matches("^waiter-[a-f0-9]{32}$", SnapshotStore.NewTag());
+        Assert.Matches("^personabot-[a-f0-9]{32}$", SnapshotStore.NewTag());
     }
 }

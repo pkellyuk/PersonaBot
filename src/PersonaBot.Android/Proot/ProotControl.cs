@@ -45,7 +45,7 @@ public sealed class ProotControl : IDisposable
         try
         {
             var process = Ensure();
-            var marker = "WAITER_DONE_" + Guid.NewGuid().ToString("N");
+            var marker = "PERSONABOT_DONE_" + Guid.NewGuid().ToString("N");
             await process.StandardInput.WriteLineAsync(command + "\nprintf '\\n" + marker + ":%s\\n' \"$?\"");
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
             limit.CancelAfter(timeout);

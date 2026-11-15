@@ -32,7 +32,7 @@ public sealed class SessionStoreDatabaseTests
         SessionStore.Save(new SessionState { Draft = "stale copy" }, Path.Combine(chats, open + ".json"));
         SessionStore.Save(new SessionState
         {
-            SnapshotTag = "waiter-" + Guid.NewGuid().ToString("N"), CpuCount = 4, MemoryMb = 4096, Draft = "newest open draft",
+            SnapshotTag = GuestNames.NewCheckpointTag(), CpuCount = 4, MemoryMb = 4096, Draft = "newest open draft",
             Transcript = [new("You", "Login test", null, time.AddHours(1))], Queue = [new QueuedMessage("q", "then logout", null, time)]
         }, Path.Combine(root, "session.json"));
 
@@ -40,7 +40,7 @@ public sealed class SessionStoreDatabaseTests
 
         // session.json's copy of the open chat wins, and its checkpoint comes with it.
         Assert.Equal("newest open draft", loaded.Draft);
-        Assert.StartsWith("waiter-", loaded.SnapshotTag);
+        Assert.StartsWith(GuestNames.CheckpointTagPrefix, loaded.SnapshotTag);
         Assert.Equal(4, loaded.CpuCount);
         Assert.Equal("then logout", loaded.Queue.Single().Text);
         var store = new ChatStore();
@@ -56,7 +56,7 @@ public sealed class SessionStoreDatabaseTests
 
         // Saving the session writes the open chat and the new checkpoint together.
         loaded.Draft = "after restart";
-        loaded.SnapshotTag = "waiter-" + Guid.NewGuid().ToString("N");
+        loaded.SnapshotTag = GuestNames.NewCheckpointTag();
         SessionStore.Save(loaded);
         var again = SessionStore.Load()!;
         Assert.Equal("after restart", again.Draft);

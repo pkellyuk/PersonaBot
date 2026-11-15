@@ -16,7 +16,7 @@ public static class SessionSmokeCheck
             var settings = Settings.Load();
             settings.CpuCount = 4; settings.MemoryMb = 4096;
             var pointerPassed = true;
-            var state = new SessionState { SnapshotTag = "waiter-" + Guid.NewGuid().ToString("N"), CpuCount = 4, MemoryMb = 4096 };
+            var state = new SessionState { SnapshotTag = GuestNames.NewCheckpointTag(), CpuCount = 4, MemoryMb = 4096 };
             await using (var vm = new QemuRuntime(Settings.VmDirectory))
             {
                 await vm.StartAsync(settings, timeout.Token);
@@ -27,14 +27,14 @@ public static class SessionSmokeCheck
                     Write(await vm.Shell.ExecuteAsync("cat /home/tc/jwm.log /home/tc/startx.log /home/tc/Xorg.log /home/tc/xserver.log /tmp/wm_errors; cat /home/tc/.xsession /home/tc/.desktop; ps | grep -E 'Xorg|Xfbdev|jwm|flwm'", timeout.Token));
                     throw;
                 }
-                Write(await vm.Shell.ExecuteAsync("pidof jwm; cat /home/tc/.desktop; echo WAITER_RAM_RESUME_OK > /tmp/waiter-resume-proof", timeout.Token));
-                Write(await vm.Shell.ExecuteAsync("cat > /tmp/waiter-pointer.pl <<'PERL'\n" + PointerProbe + "\nPERL", timeout.Token));
+                Write(await vm.Shell.ExecuteAsync("pidof jwm; cat /home/tc/.desktop; echo PERSONABOT_RAM_RESUME_OK > /tmp/personabot-resume-proof", timeout.Token));
+                Write(await vm.Shell.ExecuteAsync("cat > /tmp/personabot-pointer.pl <<'PERL'\n" + PointerProbe + "\nPERL", timeout.Token));
                 var computer = new GuestComputer(vm);
                 foreach (var point in new[] { new ScreenPoint(0, 0), new ScreenPoint(1279, 0), new ScreenPoint(0, 799), new ScreenPoint(1279, 799), new ScreenPoint(640, 400), new ScreenPoint(100, 100), new ScreenPoint(1278, 798) })
                 {
                     computer.MoveTo(point);
                     await Task.Delay(250, timeout.Token);
-                    var position = await vm.Shell.ExecuteAsync("su tc -c 'perl /tmp/waiter-pointer.pl'", timeout.Token);
+                    var position = await vm.Shell.ExecuteAsync("su tc -c 'perl /tmp/personabot-pointer.pl'", timeout.Token);
                     Write("Pointer " + point + ": " + position);
                     var lines = position.Split('\n').Select(line => line.Trim()).ToArray();
                     if (!lines.Contains("X=" + point.X) || !lines.Contains("Y=" + point.Y)) pointerPassed = false;
@@ -46,9 +46,9 @@ public static class SessionSmokeCheck
             await using (var resumed = new QemuRuntime(Settings.VmDirectory))
             {
                 await resumed.StartAsync(settings, timeout.Token, state);
-                var proof = await resumed.Shell.ExecuteAsync("cat /tmp/waiter-resume-proof; pidof jwm", timeout.Token);
+                var proof = await resumed.Shell.ExecuteAsync("cat /tmp/personabot-resume-proof; pidof jwm", timeout.Token);
                 Write(proof);
-                if (!proof.Contains("WAITER_RAM_RESUME_OK") || !proof.EndsWith("Exit code: 0")) throw new IOException("RAM and window-manager state did not resume.");
+                if (!proof.Contains("PERSONABOT_RAM_RESUME_OK") || !proof.EndsWith("Exit code: 0")) throw new IOException("RAM and window-manager state did not resume.");
                 await resumed.DeleteCheckpointAsync(state.SnapshotTag);
             }
             if (!pointerPassed) throw new IOException("A guest pointer position did not match its requested coordinates. See the position log above; the checkpoint round trip completed.");

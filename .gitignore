@@ -379,7 +379,7 @@ FodyWeavers.xsd
 # PersonaBot local runtime assets and validation logs
 *.qcow2
 *.iso
-waiter-*.log
+personabot-*.log
 
 # macOS host publish output and Finder metadata
 /artifacts/

@@ -19,7 +19,7 @@ public sealed class GuestProfile
     public string DesktopHome { get; init; } = "/home/tc";
 
     /// <summary>The Firefox profile the desktop's own browser uses.</summary>
-    public string DesktopBrowserProfile { get; init; } = "/home/tc/.mozilla/firefox/waiter";
+    public string DesktopBrowserProfile { get; init; } = GuestNames.BrowserProfile("/home/tc");
 
     /// <summary>How a persona installs software on this guest, for its prompt.</summary>
     public string PackageHint { get; init; } = "";
@@ -47,16 +47,16 @@ public sealed class GuestProfile
             and persistent home folders under /home. Standard VM networking supports both public websites
             and local development sites within the user's testing scope.
             """,
-        AccountStyle = GuestAccountStyle.TinyCore, DesktopUser = "tc", DesktopHome = "/home/tc", DesktopBrowserProfile = "/home/tc/.mozilla/firefox/waiter",
+        AccountStyle = GuestAccountStyle.TinyCore, DesktopUser = "tc", DesktopHome = "/home/tc", DesktopBrowserProfile = GuestNames.BrowserProfile("/home/tc"),
         PackageHint = "Tiny Core installs software as its own user tc: run `sudo -u tc tce-load -wi <extension>` (for example `sudo -u tc tce-load -wi python3.9`). The desktop user tc can also run any command with sudo.",
         ReopenNote = "The operator reopened PersonaBot. The QEMU desktop has resumed, but computer-use grids and labels are no longer cached. Call cu_begin and inspect a fresh cu_grid before acting. Continue within the user's existing scope when asked."
     };
 
     /// <summary>
     /// A Debian or Ubuntu machine installed from its cloud image (DISTROS.md phase 2): IceWM and Firefox,
-    /// the desktop user "waiter", apt for packages, in QEMU on the host named.
+    /// the desktop user "personabot", apt for packages, in QEMU on the host named.
     /// </summary>
-    public static GuestProfile ForCloudMachine(string machineName, string architectureName, string hostName, bool emulated)
+    public static GuestProfile ForCloudMachine(string machineName, string architectureName, string hostName, bool emulated, string? desktopUser = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(machineName);
         ArgumentException.ThrowIfNullOrWhiteSpace(architectureName);
@@ -68,7 +68,7 @@ public sealed class GuestProfile
                 "It has Firefox on the IceWM desktop (unless the person had it switched to KDE Plasma, Xfce or GNOME), apt for installing software, and persistent home folders under /home. " +
                 "Standard VM networking reaches public websites and local development sites within the user's scope. No host folders or tools are shared.",
             ReopenNote = $"The operator reopened PersonaBot and {machineName} started afresh: files remain, but open windows and anything in memory are gone. Call cu_begin and inspect a fresh cu_grid before acting.",
-            AccountStyle = GuestAccountStyle.Debian, DesktopUser = "waiter", DesktopHome = "/home/waiter", DesktopBrowserProfile = "/home/waiter/.mozilla/firefox/waiter",
+            AccountStyle = GuestAccountStyle.Debian, DesktopUser = GuestNames.CheckUser(desktopUser ?? GuestNames.DesktopUser), DesktopHome = "/home/" + (desktopUser ?? GuestNames.DesktopUser), DesktopBrowserProfile = GuestNames.BrowserProfile("/home/" + (desktopUser ?? GuestNames.DesktopUser)),
             PackageHint = "Install software with `sudo apt-get update` and `sudo apt-get install -y --no-install-recommends <package>`, in a terminal window on the desktop so the person can watch. " +
                 "The desktop the person watches is display :0, and PersonaBot starts it. When the person asks for a different desktop, switch it in a terminal window: " +
                 "`sudo personabot-set-desktop` shows the one in use and the choices (icewm, kde for KDE Plasma, xfce, gnome), with the packages each needs; install those with --no-install-recommends, " +
@@ -87,7 +87,7 @@ public sealed class GuestProfile
             pages can render more slowly than on a desktop PC. Files under /root and /home persist. The phone's
             network reaches public websites and local development sites within the user's testing scope.
             """,
-        AccountStyle = GuestAccountStyle.SharedRoot, DesktopUser = "root", DesktopHome = "/root", DesktopBrowserProfile = "/root/.mozilla/firefox/waiter",
+        AccountStyle = GuestAccountStyle.SharedRoot, DesktopUser = "root", DesktopHome = "/root", DesktopBrowserProfile = GuestNames.BrowserProfile("/root"),
         PackageHint = "Install software with `apt-get install -y <package>`. On Android every bot really runs as root (one app user); keep to your own home folder anyway.",
         ReopenNote = "The operator reopened PersonaBot on Android. The Linux desktop was restarted rather than resumed, so open tabs, Firefox state and anything in memory are gone; files under /root remain. Call cu_begin and inspect a fresh cu_grid before acting. Continue within the user's existing scope when asked."
     };
@@ -170,7 +170,16 @@ public sealed class GuestProfile
         builder.Append(account.IsDesktopUser
             ? "You are the desktop's own user, so the Firefox already on the desktop is yours. "
             : "Your browser logins are your own: open your Firefox window with `personabot-browser [url]` in bash rather than using another bot's window. ");
-        builder.Append(PackageHint).Append('\n');
+        builder.Append(PackageHint).Append(' ');
+        if (account.Style == GuestAccountStyle.Debian)
+        {
+            // The desktop user is the person's own account on machines installed after they made it, with their sudo.
+            var fullSudo = account.FullSudo || account.IsDesktopUser && account.User != GuestNames.DesktopUser;
+            builder.Append(fullSudo
+                ? "You have full sudo: `sudo <command>` runs anything as root without a password. Use it only when the task needs it, and say what you changed. "
+                : "Your sudo is for installing packages with apt only; for anything else that needs root, ask the person. ");
+        }
+        builder.Append('\n');
         if (others.Count > 0)
         {
             builder.Append("You share this computer and its one desktop with other bots, each with its own Linux user, chats and files. Leave their windows, files and work alone:\n");

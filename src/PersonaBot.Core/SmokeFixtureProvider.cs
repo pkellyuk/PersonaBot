@@ -11,7 +11,7 @@ namespace PersonaBot;
 /// </summary>
 public sealed class SmokeFixtureProvider : IAIProvider
 {
-    public const string ShellMarker = "WAITER_MODEL_TOOL_LOOP_OK";
+    public const string ShellMarker = "PERSONABOT_MODEL_TOOL_LOOP_OK";
     private bool _called;
 
     public string Id => "offline-fixture";

@@ -43,13 +43,13 @@ public sealed class MacHostTests
         var encoded = config.Split("content: ")[1].Split('\n')[0].Trim();
         var script = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
         Assert.Contains("--autologin root", script);
-        Assert.Contains("WAITER_BOOT_READY", script);
+        Assert.Contains(GuestNames.BootReady, script);
         Assert.Contains("-nolisten tcp", script);
         Assert.Contains("apt-get install -y --no-install-recommends linux-image-arm64", script);
         Assert.Contains("GRUB_TOP_LEVEL", script);
         Assert.DoesNotContain("WantedBy=multi-user.target", script);
         Assert.Contains("WantedBy=graphical.target", script);
-        Assert.Contains("WAITER_PROVISION_FAILED", script);
+        Assert.Contains(GuestNames.ProvisionFailed, script);
         Assert.DoesNotContain("MOZ_DISABLE", script);
         Assert.DoesNotContain("security.sandbox.content.level", script);
     }

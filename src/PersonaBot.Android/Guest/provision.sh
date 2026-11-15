@@ -5,7 +5,7 @@ set -e
 export DEBIAN_FRONTEND=noninteractive
 
 # apt drops privileges to _apt, which proot's fake root cannot really do.
-echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/01-waiter-proot
+echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/01-personabot-proot
 # Firefox and D-Bus expect a machine id; the container rootfs ships an empty one.
 test -s /etc/machine-id || cat /proc/sys/kernel/random/uuid | tr -d - > /etc/machine-id
 
@@ -17,17 +17,17 @@ apt-get clean
 
 # Firefox profile: no first-run pages, no telemetry, direct connections. Its own sandbox is off
 # (see ProotHost.GuestEnvironment); the pref keeps it from warning on every start.
-mkdir -p /root/.mozilla/firefox/waiter
+mkdir -p /root/.mozilla/firefox/personabot
 cat > /root/.mozilla/firefox/profiles.ini <<'END'
 [Profile0]
 Name=PersonaBot
 IsRelative=1
-Path=waiter
+Path=personabot
 Default=1
 [General]
 StartWithLastProfile=1
 END
-cat > /root/.mozilla/firefox/waiter/user.js <<'END'
+cat > /root/.mozilla/firefox/personabot/user.js <<'END'
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.aboutwelcome.enabled", false);
@@ -40,9 +40,9 @@ END
 # IceWM as on the Windows guest: a taskbar, a Firefox launcher, one workspace.
 mkdir -p /root/.icewm
 printf 'TaskBarAutoHide=0\nTaskBarShowCPUStatus=0\nTaskBarShowNetStatus=0\nWorkspaceNames=" Desktop "\n' > /root/.icewm/preferences
-printf 'prog "Firefox" firefox firefox-esr --profile /root/.mozilla/firefox/waiter\n' > /root/.icewm/menu
-printf 'prog "Firefox" firefox firefox-esr --profile /root/.mozilla/firefox/waiter\n' > /root/.icewm/toolbar
+printf 'prog "Firefox" firefox firefox-esr --profile /root/.mozilla/firefox/personabot\n' > /root/.icewm/menu
+printf 'prog "Firefox" firefox firefox-esr --profile /root/.mozilla/firefox/personabot\n' > /root/.icewm/toolbar
 
 mkdir -p /root/evidence
-echo WAITER_PROVISION_OK > /opt/waiter/provisioned
-echo WAITER_PROVISION_OK
+echo PERSONABOT_PROVISION_OK > /opt/personabot/provisioned
+echo PERSONABOT_PROVISION_OK

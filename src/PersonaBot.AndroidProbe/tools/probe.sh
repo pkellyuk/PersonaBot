@@ -13,7 +13,7 @@ ADB=(adb ${ADB_SERIAL:+-s "$ADB_SERIAL"})
 
 copy_in() {
     local source="$1" target="$2"
-    local staged="/data/local/tmp/waiter-probe-$(basename "$target")"
+    local staged="/data/local/tmp/personabot-probe-$(basename "$target")"
     if command -v cygpath >/dev/null; then source="$(cygpath -w "$source")"; fi
     "${ADB[@]}" push "$source" "$staged" >/dev/null
     "${ADB[@]}" shell chmod 644 "$staged"

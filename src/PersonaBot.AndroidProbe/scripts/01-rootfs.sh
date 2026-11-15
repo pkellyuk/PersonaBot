@@ -12,7 +12,7 @@ printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > /etc/resolv.conf
 getent hosts deb.debian.org || echo "DNS lookup failed"
 echo "== apt"
 # apt drops privileges to _apt, which proot's fake root cannot really do.
-echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/01-waiter-proot
+echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/01-personabot-proot
 export DEBIAN_FRONTEND=noninteractive
 start=$(date +%s)
 apt-get update

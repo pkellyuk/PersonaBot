@@ -1,10 +1,10 @@
 #!/bin/bash
 # Runs inside Debian only, from cloud-init. The Mac's filesystem is never mounted here.
 set -Eeuo pipefail
-trap 'result=$?; echo "WAITER_PROVISION_FAILED line=$LINENO exit=$result" > /dev/ttyAMA0; exit "$result"' ERR
+trap 'result=$?; echo "PERSONABOT_PROVISION_FAILED line=$LINENO exit=$result" > /dev/ttyAMA0; exit "$result"' ERR
 echo 'PersonaBot provisioning enter' > /dev/ttyAMA0
-mkdir -p /opt/waiter /etc/systemd/system/serial-getty@hvc0.service.d
-rm -f /opt/waiter/provisioned
+mkdir -p /opt/personabot /etc/systemd/system/serial-getty@hvc0.service.d
+rm -f /opt/personabot/provisioned
 cat > /etc/systemd/system/serial-getty@hvc0.service.d/personabot.conf <<'EOF'
 [Service]
 ExecStart=
@@ -25,17 +25,17 @@ mkdir -p /etc/default/grub.d
 printf 'GRUB_TOP_LEVEL="%s"\nGRUB_DEFAULT=0\n' "$kernel" > /etc/default/grub.d/90-personabot-graphics.cfg
 update-grub
 
-mkdir -p /home/waiter/.mozilla/firefox/waiter /home/waiter/.icewm /home/waiter/evidence
-cat > /home/waiter/.mozilla/firefox/profiles.ini <<'EOF'
+mkdir -p /home/personabot/.mozilla/firefox/personabot /home/personabot/.icewm /home/personabot/evidence
+cat > /home/personabot/.mozilla/firefox/profiles.ini <<'EOF'
 [Profile0]
 Name=PersonaBot
 IsRelative=1
-Path=waiter
+Path=personabot
 Default=1
 [General]
 StartWithLastProfile=1
 EOF
-cat > /home/waiter/.mozilla/firefox/waiter/user.js <<'EOF'
+cat > /home/personabot/.mozilla/firefox/personabot/user.js <<'EOF'
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.aboutwelcome.enabled", false);
@@ -45,17 +45,17 @@ user_pref("network.proxy.type", 0);
 user_pref("browser.sessionstore.resume_from_crash", false);
 EOF
 # Firefox's normal process sandbox remains enabled inside this full VM.
-printf 'TaskBarAutoHide=0\nTaskBarShowCPUStatus=0\nTaskBarShowNetStatus=0\nWorkspaceNames=" Desktop "\n' > /home/waiter/.icewm/preferences
-printf 'prog "Firefox" firefox firefox-esr --profile /home/waiter/.mozilla/firefox/waiter\n' > /home/waiter/.icewm/menu
-cp /home/waiter/.icewm/menu /home/waiter/.icewm/toolbar
-chown -R waiter:waiter /home/waiter
+printf 'TaskBarAutoHide=0\nTaskBarShowCPUStatus=0\nTaskBarShowNetStatus=0\nWorkspaceNames=" Desktop "\n' > /home/personabot/.icewm/preferences
+printf 'prog "Firefox" firefox firefox-esr --profile /home/personabot/.mozilla/firefox/personabot\n' > /home/personabot/.icewm/menu
+cp /home/personabot/.icewm/menu /home/personabot/.icewm/toolbar
+chown -R personabot:personabot /home/personabot
 
 cat > /usr/local/bin/personabot-desktop <<'EOF'
 #!/bin/bash
 set -euo pipefail
 export DISPLAY=:0 LANG=C.UTF-8
 icewm-session &
-firefox-esr --no-remote --profile /home/waiter/.mozilla/firefox/waiter about:blank &
+firefox-esr --no-remote --profile /home/personabot/.mozilla/firefox/personabot about:blank &
 wait
 EOF
 cat > /usr/local/bin/personabot-session <<'EOF'
@@ -69,11 +69,11 @@ done
 output=$(xrandr --query | awk '/ connected/{print $1; exit}')
 test -n "$output"
 xrandr --output "$output" --mode 1280x800
-/usr/sbin/runuser -u waiter -- /usr/local/bin/personabot-desktop &
+/usr/sbin/runuser -u personabot -- /usr/local/bin/personabot-desktop &
 desktop=$!
 for n in $(seq 1 120); do
     if xdotool search --onlyvisible --class firefox >/dev/null 2>&1; then
-        echo WAITER_BOOT_READY > /dev/ttyAMA0
+        echo PERSONABOT_BOOT_READY > /dev/ttyAMA0
         wait "$desktop"
         exit $?
     fi
@@ -88,7 +88,7 @@ cat > /etc/systemd/system/personabot-desktop.service <<'EOF'
 Description=PersonaBot isolated Linux testing desktop
 After=network-online.target cloud-final.service
 Wants=network-online.target
-ConditionPathExists=/opt/waiter/provisioned
+ConditionPathExists=/opt/personabot/provisioned
 [Service]
 Type=simple
 Environment=DISPLAY=:0
@@ -103,5 +103,5 @@ WantedBy=graphical.target
 EOF
 systemctl daemon-reload
 systemctl enable personabot-desktop.service
-touch /opt/waiter/provisioned
+touch /opt/personabot/provisioned
 echo 'PersonaBot provisioning exit; cloud-init will reboot into the desktop kernel' > /dev/ttyAMA0

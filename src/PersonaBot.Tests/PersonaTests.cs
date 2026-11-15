@@ -182,7 +182,7 @@ public sealed class PersonaTests
         var tester = DefaultPersonas.All[0];
         var windows = GuestAccount.For(tester, GuestProfile.QemuTinyCore);
         Assert.True(windows.IsDesktopUser);
-        Assert.Equal(("tc", "/home/tc", "/home/tc/.mozilla/firefox/waiter"), (windows.User, windows.Home, windows.BrowserProfile));
+        Assert.Equal(("tc", "/home/tc", "/home/tc/.mozilla/firefox/personabot"), (windows.User, windows.Home, windows.BrowserProfile));
         Assert.Contains("exec su -s /bin/sh tc -c", windows.Wrap("ls"));
         Assert.DoesNotContain("adduser", windows.ProvisionScript());
         var android = GuestAccount.For(tester, GuestProfile.AndroidProot);
@@ -193,7 +193,7 @@ public sealed class PersonaTests
     [Fact]
     public void DebianAndProotAccounts()
     {
-        var debian = new GuestProfile { MachineDescription = "Debian", ReopenNote = "Reopened", AccountStyle = GuestAccountStyle.Debian, DesktopUser = "waiter", DesktopHome = "/home/waiter" };
+        var debian = new GuestProfile { MachineDescription = "Debian", ReopenNote = "Reopened", AccountStyle = GuestAccountStyle.Debian, DesktopUser = "personabot", DesktopHome = "/home/personabot" };
         var setup = GuestAccount.For(Researcher, debian).ProvisionScript();
         Assert.Contains("useradd -m -d '/home/researcher' -u 2001 -U -s /bin/bash researcher", setup);
         Assert.Contains("/etc/sudoers.d/personabot-researcher", setup);

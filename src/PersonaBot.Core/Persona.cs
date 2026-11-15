@@ -20,7 +20,7 @@ public sealed class Persona
 
     /// <summary>
     /// The persona's Linux user. Null for the Website Tester, which keeps the guest's existing desktop
-    /// user (tc on Windows, waiter on the Mac, root on Android) so its earlier chats, files and browser
+    /// user (tc on Tiny Core, personabot on Debian and Ubuntu, root on Android) so its earlier chats, files and browser
     /// logins carry on as they were.
     /// </summary>
     public string? LinuxUser { get; init; }
@@ -41,6 +41,12 @@ public sealed class Persona
     public string Instructions { get; set; } = "";
 
     public bool BuiltIn { get; init; }
+
+    /// <summary>
+    /// Whether the bot may run anything as root with sudo, without a password. Off by default: then sudo is only
+    /// for installing packages with apt. Set in the bot's editor.
+    /// </summary>
+    public bool FullSudo { get; set; }
 
     public int Position { get; set; }
 }
@@ -130,7 +136,7 @@ public sealed class PersonaStore
     /// <summary>Linux names a persona may never take: system accounts and the guests' desktop users.</summary>
     public static IReadOnlySet<string> ReservedUsers { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        "root", "tc", "waiter", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy",
+        "root", "tc", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy",
         "www-data", "backup", "list", "irc", "gnats", "nobody", "nogroup", "staff", "admin", "sudo", "wheel", "users",
         "messagebus", "systemd-network", "systemd-resolve", "systemd-timesync", "sshd", "polkitd", "avahi", "ftp",
         "operator", "shutdown", "halt", "adm", "video", "render", "audio", "input", "tty", "disk", "kmem", "dialout",
@@ -208,7 +214,7 @@ public sealed class PersonaStore
         {
             throw new ArgumentException($"There is already a persona called {cleanName}.");
         }
-        var user = SuggestLinuxUser(cleanName, existing);
+        var user = SuggestLinuxUser(cleanName, existing, PersonAccounts.Load()?.LinuxUser);
         var persona = new Persona
         {
             Id = user, ProjectId = "persona-" + user, Name = cleanName, LinuxUser = user,
@@ -240,8 +246,8 @@ public sealed class PersonaStore
         var colour = HexColour.IsMatch(persona.Colour ?? "") ? persona.Colour! : current.Colour;
         _db.ExecuteInTransaction((_, _) =>
         {
-            _db.Execute("UPDATE PersonaBotPersonas SET Name = @Name, Avatar = @Avatar, Colour = @Colour, Tagline = @Tagline, Instructions = @Instructions WHERE Id = @Id",
-                ChatStore.P("@Name", name), ChatStore.P("@Avatar", persona.Avatar), ChatStore.P("@Colour", colour),
+            _db.Execute("UPDATE PersonaBotPersonas SET Name = @Name, Avatar = @Avatar, Colour = @Colour, Tagline = @Tagline, Instructions = @Instructions, FullSudo = @Sudo WHERE Id = @Id",
+                ChatStore.P("@Sudo", persona.FullSudo ? 1 : 0), ChatStore.P("@Name", name), ChatStore.P("@Avatar", persona.Avatar), ChatStore.P("@Colour", colour),
                 ChatStore.P("@Tagline", (persona.Tagline ?? "").Trim()), ChatStore.P("@Instructions", (persona.Instructions ?? "").Trim()), ChatStore.P("@Id", persona.Id));
             _db.Execute("UPDATE Projects SET Name = @Name, UpdatedAt = @Now WHERE Id = @Project",
                 ChatStore.P("@Name", name), ChatStore.P("@Now", DateTime.UtcNow.ToString("O")), ChatStore.P("@Project", current.ProjectId));
@@ -286,7 +292,8 @@ public sealed class PersonaStore
     /// The Linux name for a new persona: its name in lower-case letters and digits, never a reserved or
     /// existing user, with a number added on a clash.
     /// </summary>
-    public static string SuggestLinuxUser(string name, IReadOnlyList<Persona> existing)
+    /// <param name="person">The person's own Linux user (PersonAccounts), which no bot may take.</param>
+    public static string SuggestLinuxUser(string name, IReadOnlyList<Persona> existing, string? person = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(existing);
@@ -297,7 +304,7 @@ public sealed class PersonaStore
             letters = "bot" + letters;
         }
         letters = letters[..Math.Min(letters.Length, 20)];
-        var taken = existing.Select(p => p.LinuxUser).Concat(existing.Select(p => p.Id)).Where(u => u != null).ToHashSet(StringComparer.Ordinal);
+        var taken = existing.Select(p => p.LinuxUser).Concat(existing.Select(p => p.Id)).Append(person).Where(u => u != null).ToHashSet(StringComparer.Ordinal);
         var candidate = letters;
         for (var n = 2; ReservedUsers.Contains(candidate) || taken.Contains(candidate); n++)
         {
@@ -328,8 +335,9 @@ public sealed class PersonaStore
 
     private void Insert(Persona persona)
     {
-        _db.Execute(@"INSERT INTO PersonaBotPersonas (Id, ProjectId, Name, LinuxUser, Uid, Avatar, Colour, Tagline, Instructions, BuiltIn, Position, CreatedAt)
-                VALUES (@Id, @Project, @Name, @User, @Uid, @Avatar, @Colour, @Tagline, @Instructions, @BuiltIn, @Position, @Now)",
+        _db.Execute(@"INSERT INTO PersonaBotPersonas (Id, ProjectId, Name, LinuxUser, Uid, Avatar, Colour, Tagline, Instructions, BuiltIn, Position, CreatedAt, FullSudo)
+                VALUES (@Id, @Project, @Name, @User, @Uid, @Avatar, @Colour, @Tagline, @Instructions, @BuiltIn, @Position, @Now, @Sudo)",
+            ChatStore.P("@Sudo", persona.FullSudo ? 1 : 0),
             ChatStore.P("@Id", persona.Id), ChatStore.P("@Project", persona.ProjectId), ChatStore.P("@Name", persona.Name),
             ChatStore.P("@User", persona.LinuxUser), ChatStore.P("@Uid", persona.Uid), ChatStore.P("@Avatar", persona.Avatar),
             ChatStore.P("@Colour", persona.Colour), ChatStore.P("@Tagline", persona.Tagline), ChatStore.P("@Instructions", persona.Instructions),
@@ -369,6 +377,7 @@ public sealed class PersonaStore
     {
         Id = (string)row["Id"]!, ProjectId = (string)row["ProjectId"]!, Name = (string)row["Name"]!, LinuxUser = row["LinuxUser"] as string,
         Uid = Convert.ToInt32(row["Uid"]), Avatar = (string)row["Avatar"]!, Colour = (string)row["Colour"]!, Tagline = (string)row["Tagline"]!,
-        Instructions = (string)row["Instructions"]!, BuiltIn = Convert.ToInt64(row["BuiltIn"]) != 0, Position = Convert.ToInt32(row["Position"])
+        Instructions = (string)row["Instructions"]!, BuiltIn = Convert.ToInt64(row["BuiltIn"]) != 0, Position = Convert.ToInt32(row["Position"]),
+        FullSudo = row.TryGetValue("FullSudo", out var sudo) && sudo != null && Convert.ToInt64(sudo) != 0
     };
 }

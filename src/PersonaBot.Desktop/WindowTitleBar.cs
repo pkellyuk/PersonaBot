@@ -76,7 +76,7 @@ public sealed class WindowTitleBar : Grid
 
     private static IBrush Brush(string colour) => new SolidColorBrush(Color.Parse(colour));
 
-    /// <summary>"PersonaBot · Website tester": the name bold, the rest quieter.</summary>
+    /// <summary>The title's name in bold; anything after a " · " (none today) quieter.</summary>
     private void UpdateTitle()
     {
         var title = _window.Title ?? Brand.Name;

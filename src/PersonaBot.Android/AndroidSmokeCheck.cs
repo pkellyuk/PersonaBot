@@ -37,9 +37,9 @@ public static class AndroidSmokeCheck
             await runtime.StartAsync(settings, timeout.Token);
             Write("Desktop started: " + platform.MachineSummary(runtime));
 
-            var shell = await runtime.Shell.ExecuteAsync("echo WAITER_SHELL_OK; uname -sm; id -u; . /etc/os-release; echo $PRETTY_NAME", timeout.Token);
+            var shell = await runtime.Shell.ExecuteAsync("echo PERSONABOT_SHELL_OK; uname -sm; id -u; . /etc/os-release; echo $PRETTY_NAME", timeout.Token);
             Write(shell);
-            Require(shell.Contains("WAITER_SHELL_OK") && shell.Contains("Linux") && shell.EndsWith("Exit code: 0"), "guest shell");
+            Require(shell.Contains("PERSONABOT_SHELL_OK") && shell.Contains("Linux") && shell.EndsWith("Exit code: 0"), "guest shell");
 
             var boundary = await runtime.Shell.ExecuteAsync("ls /sdcard /storage/emulated/0 2>&1; ls /data/data 2>&1 | head -3; cat /proc/self/status | grep -i ^uid", timeout.Token);
             Write("Boundary: " + boundary);
@@ -48,9 +48,9 @@ public static class AndroidSmokeCheck
             var computer = new GuestComputer(runtime);
             var tools = new GuestTools(computer, runtime.Shell, runtime.TextRecognizer);
             using var session = tools.Session;
-            await tools.ExecuteAsync("write", JsonSerializer.Serialize(new { path = "/root/waiter-smoke.txt", content = "WAITER_FILE_OK ✓" }), timeout.Token);
-            var read = await tools.ExecuteAsync("read", "{\"path\":\"/root/waiter-smoke.txt\"}", timeout.Token);
-            Require(read.Output.Contains("WAITER_FILE_OK ✓"), "guest read/write");
+            await tools.ExecuteAsync("write", JsonSerializer.Serialize(new { path = "/root/personabot-smoke.txt", content = "PERSONABOT_FILE_OK ✓" }), timeout.Token);
+            var read = await tools.ExecuteAsync("read", "{\"path\":\"/root/personabot-smoke.txt\"}", timeout.Token);
+            Require(read.Output.Contains("PERSONABOT_FILE_OK ✓"), "guest read/write");
             Write("Guest read/write passed");
 
             var web = await runtime.Shell.ExecuteAsync("curl -s -m 20 https://example.com | grep -o '<title>.*</title>'", timeout.Token);

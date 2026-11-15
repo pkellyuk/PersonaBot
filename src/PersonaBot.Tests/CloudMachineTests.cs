@@ -73,7 +73,7 @@ public sealed class CloudMachineTests
         var script = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
         Assert.StartsWith("#!/bin/bash", script);
         Assert.Contains("packages.mozilla.org", script);
-        Assert.Contains("WAITER_BOOT_READY", script);
+        Assert.Contains(GuestNames.BootReady, script);
         Assert.DoesNotContain("\r", script);
     }
 
@@ -124,7 +124,7 @@ public sealed class CloudMachineTests
     [InlineData("[\u001b[0;32m OK \u001b[0m] Reached target \u001b[0;1;39mcloud-init.target\u001b[0m - Cloud-init target.\n", "Starting the desktop and Firefox")]
     [InlineData("PERSONABOT_PROGRESS \u001b[32mInstalling Firefox\u001b[0m\r\n", "Installing Firefox")]
     [InlineData("PERSONABOT_PROGRESS Preparing the desktop user\n[76.4] reboot: Restarting system\n", "Restarting into the desktop")]
-    [InlineData("[20] cloud-init[1]: finished at time\nWAITER_BOOT_READY\n", "Desktop ready")]
+    [InlineData("[20] cloud-init[1]: finished at time\nPERSONABOT_BOOT_READY\n", "Desktop ready")]
     [InlineData("nothing yet\n", null)]
     public void ProgressComesFromTheBootLog(string log, string? expected)
     {
@@ -135,14 +135,14 @@ public sealed class CloudMachineTests
     public void CloudMachinesUseDebianAccountsAndApt()
     {
         var profile = GuestProfile.ForCloudMachine("Ubuntu 24.04 minimal · x86-64", "x86-64", "Windows", emulated: true);
-        Assert.Equal((GuestAccountStyle.Debian, "waiter", "/home/waiter"), (profile.AccountStyle, profile.DesktopUser, profile.DesktopHome));
+        Assert.Equal((GuestAccountStyle.Debian, "personabot", "/home/personabot"), (profile.AccountStyle, profile.DesktopUser, profile.DesktopHome));
         Assert.Contains("apt-get", profile.PackageHint);
         Assert.Contains("software emulation", profile.MachineDescription);
         var researcher = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == "researcher"), profile);
         Assert.Contains("useradd", researcher.ProvisionScript());
         var prompt = profile.BuildSystemPrompt(DefaultPersonas.All[0], DefaultPersonas.All);
         Assert.Contains("Ubuntu 24.04 minimal", prompt);
-        Assert.Contains("user waiter, home folder /home/waiter", prompt);
+        Assert.Contains("user personabot, home folder /home/personabot", prompt);
     }
 
     [Fact]

@@ -24,7 +24,7 @@ public static class PersonaBotDatabase
 
     /// <summary>
     /// Points Automaton's data folder at PersonaBot's. Hosts call this at start-up, after the data
-    /// folder is final (after <see cref="Settings.MigrateLegacyData"/> and any host override) and
+    /// folder is final (after any host override) and
     /// before anything else can touch <see cref="AutomatonPaths"/>. Safe to call again with the same folder.
     /// </summary>
     public static void ConfigureAutomatonHome()
@@ -154,6 +154,16 @@ public static class PersonaBotDatabase
                     ScreenHeight INTEGER NOT NULL DEFAULT 800,
                     CreatedAt TEXT NOT NULL
                 )");
+            // Databases from before each machine recorded its desktop user (the person's own account on newer machines).
+            if (!db.Query("PRAGMA table_info(PersonaBotMachines)").Any(column => (string?)column["name"] == "DesktopUser"))
+            {
+                db.Execute("ALTER TABLE PersonaBotMachines ADD COLUMN DesktopUser TEXT");
+            }
+            // Whether a persona has full sudo (otherwise only apt), set in its editor.
+            if (!db.Query("PRAGMA table_info(PersonaBotPersonas)").Any(column => (string?)column["name"] == "FullSudo"))
+            {
+                db.Execute("ALTER TABLE PersonaBotPersonas ADD COLUMN FullSudo INTEGER NOT NULL DEFAULT 0");
+            }
             // Screenshots and recordings on the person's timeline (RECORDINGS.md): who made them and why.
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotRecordings (

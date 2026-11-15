@@ -109,14 +109,14 @@ public sealed class WorkspaceTests
     [Fact]
     public async Task SessionRoundTripRestoresConversationImagesDraftAndPendingGuidance()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "waiter-session-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(Path.GetTempPath(), "personabot-session-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(folder, "session.json");
         await using var runtime = new QemuRuntime(Path.GetTempPath());
         var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
         using var session = tools.Session;
         var state = new SessionState
         {
-            SnapshotTag = "waiter-" + Guid.NewGuid().ToString("N"), CpuCount = 4, MemoryMb = 4096, Draft = "Draft to keep", Attachment = [1, 2, 3],
+            SnapshotTag = GuestNames.NewCheckpointTag(), CpuCount = 4, MemoryMb = 4096, Draft = "Draft to keep", Attachment = [1, 2, 3],
             History = [new Message { Role = "user", Content = "Original task" }, new Message { Role = "assistant", Content = "Original answer" }],
             PendingInstructions = [TestingChat.CreateInstruction("Keep this guidance", [1, 2, 3])],
             Transcript = [new TranscriptEntry("You", "Original task", null, DateTimeOffset.Now)], Interrupted = true, AiPaused = true

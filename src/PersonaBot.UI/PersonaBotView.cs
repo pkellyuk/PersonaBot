@@ -94,6 +94,7 @@ public sealed partial class PersonaBotView : UserControl
             if (_settings.SetupComplete)
             {
                 ShowWorkspace();
+                AskForPersonAccountOnce();
                 _bootTask = BootAsync();
                 await _bootTask;
             }
@@ -146,10 +147,10 @@ public sealed partial class PersonaBotView : UserControl
         build.HorizontalAlignment = HorizontalAlignment.Right;
         build.Margin = new Thickness(0, -10, 0, 0);
         form.Children.Add(build);
-        form.Children.Add(new TextBlock { Text = _wizardPage == 0 ? "Your AI website tester, ready to work." : "Your own separate Linux testing computer.", FontSize = 22, TextWrapping = TextWrapping.Wrap });
+        form.Children.Add(new TextBlock { Text = _wizardPage switch { 0 => "Your AI bots, ready to work.", 1 => "Your own account on its Linux computers.", _ => "Your own separate Linux computer." }, FontSize = 22, TextWrapping = TextWrapping.Wrap });
         if (_wizardPage == 0)
         {
-            form.Children.Add(Label("1 / 2 · Connect your AI provider"));
+            form.Children.Add(Label("1 / 3 · Connect your AI provider"));
             form.Children.Add(_provider); form.Children.Add(Label("API base URL")); form.Children.Add(_url);
             form.Children.Add(Label("Vision-capable model")); form.Children.Add(_model);
             form.Children.Add(Label("API key")); form.Children.Add(_apiKey);
@@ -157,14 +158,32 @@ public sealed partial class PersonaBotView : UserControl
             form.Children.Add(new TextBlock { Text = $"PersonaBot calls your provider from {_platform.HostName}. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
             form.Children.Add(Button("Continue →", () => { _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }, ButtonKind.Primary));
         }
+        else if (_wizardPage == 1)
+        {
+            form.Children.Add(Label("2 / 3 · You"));
+            form.Children.Add(BuildPersonAccountForm(changing: false));
+            var you = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            you.Children.Add(Button("← Provider", () => { _wizardPage = 0; _error.Text = ""; Content = null; ShowWizard(); }));
+            you.Children.Add(Button("Continue →", () =>
+            {
+                try
+                {
+                    // Saved now, so the machine made on the next page runs its desktop as this account.
+                    SavePersonAccountFromForm();
+                    _wizardPage = 2; _error.Text = ""; Content = null; ShowWizard();
+                }
+                catch (ArgumentException ex) { _error.Text = ex.Message; }
+            }, ButtonKind.Primary));
+            form.Children.Add(you);
+        }
         else
         {
-            form.Children.Add(Label("2 / 2 · Linux computer"));
+            form.Children.Add(Label("3 / 3 · Linux computer"));
             form.Children.Add(LinuxComputerChoice());
             form.Children.Add(Label("Virtual machine"));
             form.Children.Add(_platform.CreateMachineSettings(_settings));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            buttons.Children.Add(Button("← Provider", () => { _wizardPage = 0; Content = null; ShowWizard(); }));
+            buttons.Children.Add(Button("← You", () => { _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }));
             buttons.Children.Add(Button("Let's go →", async () =>
             {
                 try
@@ -217,12 +236,23 @@ public sealed partial class PersonaBotView : UserControl
             _machine = MachineToBoot();
             if (!_preview)
             {
+                // The chosen bot and its chats show at once, while the machine boots, not only after it: until then
+                // the view held its placeholder (the first built-in, Website Tester) and an empty chat list.
                 if (_machineTabs)
                 {
                     _personas ??= new PersonaStore(_machine.Id);
                     _persona = _personas.Active;
                     _chatStore = OpenChatStore(_persona);
+                    RefreshChatList();
                 }
+                else
+                {
+                    // The chat store opens after the saved session loads (it may import it), in InitializeChatList.
+                    _personas ??= new PersonaStore();
+                    _persona = _personas.Active;
+                }
+                UpdatePersonaButton();
+                System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: {_persona.Id} on {_machine.Id} before booting");
                 _savedSession = LoadVmSession();
                 _machineLease = MachineLease.Acquire(_machine.Folder);
             }
@@ -237,6 +267,7 @@ public sealed partial class PersonaBotView : UserControl
                 : "Booting your Linux testing computer…");
             await _vm.StartAsync(_settings, _lifetime.Token, _savedSession);
             await _platform.AfterStartAsync(_vm, _settings, SetStatus, _lifetime.Token);
+            await ApplyPersonAccountAsync(_lifetime.Token);
             // The desktop may have come up at another size than asked (a mode the guest's display lacks).
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _computer = new GuestComputer(_vm);

@@ -73,7 +73,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
             ? running != QemuAcceleration.Whpx
             : !UsesHypervisor(Settings.Load()) || machine.Architecture != MachineCatalog.HostArchitecture;
         return machine.IsOriginal ? (emulated ? GuestProfile.QemuTinyCore : GuestProfile.QemuTinyCoreHypervisor)
-            : GuestProfile.ForCloudMachine(machine.Name, machine.ArchitectureName, "Windows", emulated);
+            : GuestProfile.ForCloudMachine(machine.Name, machine.ArchitectureName, "Windows", emulated, machine.DesktopUser);
     }
 
     public IGuestRuntime CreateRuntime(Settings settings, Machine machine)
@@ -262,7 +262,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         if (cloud.AcceleratorFallback is { } fallback) WindowsHypervisor.MarkFailed(fallback);
         if (cloud.GraphicsFallback is { } graphicsFallback) status($"{cloud.GraphicsSummary}: {graphicsFallback}");
         status("Checking the desktop and Firefox…");
-        var check = await cloud.Shell.ExecuteAsync("test -f /opt/waiter/provisioned && xdotool search --onlyvisible --classname Navigator >/dev/null", token);
+        var check = await cloud.Shell.ExecuteAsync($"test -f {GuestNames.ProvisionedMarker} && xdotool search --onlyvisible --classname Navigator >/dev/null", token);
         if (!check.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal)) throw new IOException("The desktop isn't ready: " + check.Trim());
         var asked = new GuestResolution(cloud.ScreenBounds.Width, cloud.ScreenBounds.Height);
         var mode = $"{asked.Width}x{asked.Height}";

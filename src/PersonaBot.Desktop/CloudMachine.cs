@@ -54,23 +54,33 @@ public static class CloudImages
     /// <summary>The marker in cloud-provision.sh where the desktop launchers and switcher go.</summary>
     public const string DesktopScriptsMarker = "#PERSONABOT_DESKTOP_SCRIPTS#";
 
-    /// <summary>The first-boot script as the guest runs it: Unix line endings, with <see cref="CloudGuestRepair.DesktopScripts"/> in place.</summary>
-    public static string ProvisionScript(string template)
+    /// <summary>The marker in cloud-provision.sh where the desktop user's name goes.</summary>
+    public const string DesktopUserMarker = "#PERSONABOT_DESKTOP_USER#";
+
+    /// <summary>
+    /// The first-boot script as the guest runs it: Unix line endings, with the desktop user's name and
+    /// <see cref="CloudGuestRepair.DesktopScripts"/> for that user in place.
+    /// </summary>
+    public static string ProvisionScript(string template, string? desktopUser = null)
     {
         ArgumentNullException.ThrowIfNull(template);
+        var user = GuestNames.CheckUser(desktopUser ?? GuestNames.DesktopUser);
         var script = template.Replace("\r\n", "\n");
         if (!script.Contains(DesktopScriptsMarker, StringComparison.Ordinal)) throw new InvalidDataException("The provisioning script has no place for the desktop scripts.");
-        return script.Replace(DesktopScriptsMarker, CloudGuestRepair.DesktopScripts.Replace("\r\n", "\n"));
+        if (!script.Contains(DesktopUserMarker, StringComparison.Ordinal)) throw new InvalidDataException("The provisioning script has no place for the desktop user.");
+        return script.Replace(DesktopUserMarker, user).Replace(DesktopScriptsMarker, CloudGuestRepair.DesktopScriptsFor(user).Replace("\r\n", "\n"));
     }
 
     /// <summary>The first-boot cloud-config: the desktop user, the packages, and the provisioning script.</summary>
-    public static string BuildCloudConfig(string distribution)
+    /// <param name="desktopUser">The machine's <see cref="Machine.DesktopUser"/>; <see cref="GuestNames.DesktopUser"/> when null.</param>
+    public static string BuildCloudConfig(string distribution, string? desktopUser = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
+        var user = GuestNames.CheckUser(desktopUser ?? GuestNames.DesktopUser);
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("PersonaBot.Guest.cloud-provision.sh")
             ?? throw new IOException("PersonaBot's guest provisioning script is missing from the app.");
         using var reader = new StreamReader(stream);
-        var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(ProvisionScript(reader.ReadToEnd())));
+        var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(ProvisionScript(reader.ReadToEnd(), user)));
         // Firefox ESR is a Debian package; Ubuntu's comes from Mozilla's repository in the script.
         var browser = distribution.StartsWith("debian", StringComparison.Ordinal) ? "\n  - firefox-esr" : "";
         // Sound (CloudSound): installed with the desktop whether or not it is switched on now.
@@ -78,7 +88,7 @@ public static class CloudImages
         return $"""
             #cloud-config
             users:
-              - name: waiter
+              - name: {user}
                 shell: /bin/bash
                 lock_passwd: true
                 groups: [video, render, audio]
@@ -115,7 +125,7 @@ public static class CloudImages
               mode: reboot
               delay: now
               timeout: 120
-              condition: test -f /opt/waiter/provisioned
+              condition: test -f {GuestNames.ProvisionedMarker}
             """.Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
         // Unix line endings whatever git checked this file out with (core.autocrlf gives CRLF on Windows).
     }
@@ -190,7 +200,7 @@ public static class CloudInstaller
     public static void WriteSeed(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        var config = CloudImages.BuildCloudConfig(machine.Distribution);
+        var config = CloudImages.BuildCloudConfig(machine.Distribution, machine.DesktopUser);
         var revision = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config))).ToLowerInvariant()[..16];
         var seed = Path.Combine(machine.Folder, "seed.iso");
         var revisionFile = Path.Combine(machine.Folder, "seed.revision");
@@ -547,9 +557,9 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                 }
                 ThrowIfExited();
                 var output = ReadShared(bootLog);
-                if (output.Contains("WAITER_PROVISION_FAILED", StringComparison.Ordinal))
-                    throw new IOException($"Setting up {_machine.Name}'s desktop failed. See {Path.Combine(_machine.Folder, "guest-boot.log")} (WAITER_PROVISION_FAILED) for the package error.");
-                if (output.Contains("WAITER_BOOT_READY", StringComparison.Ordinal)) break;
+                if (GuestNames.SaysProvisionFailed(output))
+                    throw new IOException($"Setting up {_machine.Name}'s desktop failed. See {Path.Combine(_machine.Folder, "guest-boot.log")} ({GuestNames.ProvisionFailed}) for the package error.");
+                if (GuestNames.SaysBootReady(output)) break;
                 if (!displayRepaired && output.Contains(CloudGuestRepair.DisplayTakenMarker, StringComparison.Ordinal))
                 {
                     // Another login screen has display :0 (a package brought it in): switch it off over the root console.
@@ -577,7 +587,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             // Keep display :0 PersonaBot's on later starts too, in machines made before the first-boot masks.
             try
             {
-                var ensured = await Transport.ExecuteAsync(CloudGuestRepair.EnsureScript, bootTimeout.Token);
+                var ensured = await Transport.ExecuteAsync(CloudGuestRepair.EnsureScriptFor(_machine.DesktopUser), bootTimeout.Token);
                 Trace.WriteLine($"CloudRuntime.StartAsync: {ensured.Trim()}");
                 if (ensured.Contains(CloudGuestRepair.CursorMarker, StringComparison.Ordinal))
                 {
@@ -593,7 +603,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException && !token.IsCancellationRequested)
             {
-                Trace.WriteLine($"CloudRuntime.StartAsync: couldn't check the login screens: {ex.Message}");
+                Trace.WriteLine($"CloudRuntime.StartAsync: couldn't run the start-up repairs: {ex.Message}");
             }
             if (SoundEnabled) await CheckSoundAsync(bootTimeout.Token);
             if (firstBoot) await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "provisioned.txt"), DateTimeOffset.Now.ToString("O") + "\n", token);
@@ -660,7 +670,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         _progress("Checking sound…");
         try
         {
-            var output = await Shell.ExecuteAsync(CloudSound.GuestScript, token);
+            var output = await Shell.ExecuteAsync(CloudSound.GuestScriptFor(_machine.DesktopUser), token);
             await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "guest-sound.log"), output, token);
             SoundStatus = output.Contains(CloudSound.ReadyMarker, StringComparison.Ordinal)
                 ? "Sound on"
@@ -680,7 +690,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         _progress("Checking the guest's shared GPU renderer…");
         try
         {
-            var output = await Shell.ExecuteAsync(SharedGraphicsScript, token);
+            var output = await Shell.ExecuteAsync(SharedGraphicsScriptFor(_machine.DesktopUser), token);
             GraphicsRenderer = output;
             SharedGpuVerified = output.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal) && QemuGraphics.IsHardwareVirgl(output);
             if (!SharedGpuVerified)
@@ -698,7 +708,13 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     }
 
     /// <summary>Also upgrades existing cloud machines; never forces Firefox's driver blocklist off.</summary>
-    public const string SharedGraphicsScript = """
+    public static string SharedGraphicsScript => SharedGraphicsScriptFor(GuestNames.DesktopUser);
+
+    /// <summary><see cref="SharedGraphicsScript"/> for a machine whose desktop runs as <paramref name="user"/>.</summary>
+    public static string SharedGraphicsScriptFor(string user)
+    {
+        GuestNames.CheckUser(user);
+        return $$"""
         set -e
         missing=0
         for package in libgl1-mesa-dri libegl-mesa0 mesa-utils; do
@@ -710,15 +726,16 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             apt-get install -y --no-install-recommends libgl1-mesa-dri libegl-mesa0 mesa-utils
             systemctl restart personabot-desktop.service
         fi
-        usermod -a -G video,render waiter
+        usermod -a -G video,render {{user}}
         for n in $(seq 1 30); do
             if xdotool search --onlyvisible --class firefox >/dev/null 2>&1; then
-                runuser -u waiter -- env DISPLAY=:0 glxinfo -B
+                runuser -u {{user}} -- env DISPLAY=:0 glxinfo -B
                 break
             fi
             sleep 1
         done
         """;
+    }
 
     private static readonly System.Text.RegularExpressions.Regex TerminalFormatting = new(
         @"\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\))|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]",
@@ -738,7 +755,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                 var progress = System.Text.RegularExpressions.Regex.Replace(line[(at + "PERSONABOT_PROGRESS ".Length)..], @"\s+", " ").Trim();
                 if (progress.Length > 0) return progress.Length > 120 ? progress[..117] + "…" : progress;
             }
-            if (line.Contains("WAITER_BOOT_READY", StringComparison.Ordinal)) return "Desktop ready";
+            if (GuestNames.SaysBootReady(line)) return "Desktop ready";
             if (line.Contains("reboot: Restarting system", StringComparison.Ordinal)
                 || line.Contains("provisioning done; restarting into the desktop", StringComparison.OrdinalIgnoreCase)) return "Restarting into the desktop";
             if (line.Contains("personabot-desktop.service", StringComparison.Ordinal)

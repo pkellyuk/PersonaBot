@@ -13,7 +13,7 @@ namespace PersonaBot.Android;
 public sealed class AndroidKeyStore : IKeyStore
 {
     private const string Provider = "AndroidKeyStore";
-    private const string Alias = "waiter-api-key";
+    private const string Alias = "personabot-api-key";
     private const string Transformation = "AES/GCM/NoPadding";
 
     public string Protect(string plain)

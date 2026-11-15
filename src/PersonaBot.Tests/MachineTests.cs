@@ -105,7 +105,7 @@ public sealed class MachineTests
         var script = GuestDesktop.ScriptFor(new GuestResolution(1920, 1080));
         Assert.Contains("Modes \"1920x1080\"", script);
         Assert.DoesNotContain("Modes \"1280x800\"", script);
-        Assert.Contains("! grep -q 'Modes \"1920x1080\"' /opt/waiter/xorg.conf", script);
+        Assert.Contains("! grep -q 'Modes \"1920x1080\"' /opt/personabot/xorg.conf", script);
         Assert.True(script.IndexOf("killall Xorg", StringComparison.Ordinal) < script.IndexOf("# startx can still be starting", StringComparison.Ordinal));
         Assert.Throws<ArgumentException>(() => GuestDesktop.ScriptFor(new GuestResolution(1000, 700)));
     }

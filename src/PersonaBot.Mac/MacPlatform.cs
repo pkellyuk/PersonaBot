@@ -16,7 +16,7 @@ public sealed class MacPlatform : IPersonaBotPlatform
     public GuestProfile Profile { get; } = new()
     {
         MachineDescription = "macOS displays this conversation. Every tool targets a separate ARM64 Debian 13 VM in QEMU with Apple HVF, IceWM and Firefox ESR at 1280 × 800. No Mac folders, clipboard or host tools are shared. Home folders under /home persist. User-mode NAT reaches public and local development sites within the user's testing scope.",
-        AccountStyle = GuestAccountStyle.Debian, DesktopUser = "waiter", DesktopHome = "/home/waiter", DesktopBrowserProfile = "/home/waiter/.mozilla/firefox/waiter",
+        AccountStyle = GuestAccountStyle.Debian, DesktopUser = GuestNames.DesktopUser, DesktopHome = GuestNames.DesktopHome, DesktopBrowserProfile = GuestNames.BrowserProfile(GuestNames.DesktopHome),
         PackageHint = "If `sudo` is available, install software with `sudo apt-get update` and `sudo apt-get install -y <package>`; if it is not, ask the operator.",
         ReopenNote = "PersonaBot on Mac reopened and restarted the Linux desktop. Guest files persist, but RAM and earlier browser tabs were not restored. Call cu_begin and inspect a fresh cu_grid before acting."
     };
@@ -101,7 +101,7 @@ public sealed class MacPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(status);
         MacLog.Write("MacPlatform.AfterStartAsync enter");
         status("Checking the Debian desktop and Firefox…");
-        var result = await runtime.Shell.ExecuteAsync("test -f /opt/waiter/provisioned && DISPLAY=:0 xdotool search --onlyvisible --class firefox", token);
+        var result = await runtime.Shell.ExecuteAsync($"test -f {GuestNames.ProvisionedMarker} && DISPLAY=:0 xdotool search --onlyvisible --class firefox", token);
         if (!result.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
         {
             throw new IOException("The Debian desktop is not ready. Check Vm/guest-boot.log and Vm/qemu.log.");

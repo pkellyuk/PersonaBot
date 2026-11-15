@@ -26,8 +26,6 @@ internal static class Program
             System.Diagnostics.Trace.WriteLine($"Program.Main: data directory {Settings.DataDirectory}");
             args = args.Where((_, i) => i != dataAt && i != dataAt + 1).ToArray();
         }
-        // Before anything reads Settings.Root: carry a WAITER install's data over to PersonaBot.
-        Settings.MigrateLegacyData(line => System.Diagnostics.Trace.WriteLine(line));
         // Automaton's database and files go in PersonaBot's folder, never %USERPROFILE%\.automaton.
         PersonaBotDatabase.ConfigureAutomatonHome();
         Settings.KeyStore = new DpapiKeyStore();

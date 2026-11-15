@@ -59,7 +59,13 @@ public static class CloudSound
     /// group, loads the driver, and restarts the desktop once if anything changed so PipeWire starts with it.
     /// Then reports the sound server and its outputs, ending with <see cref="ReadyMarker"/> when there is one.
     /// </summary>
-    public static string GuestScript => $$"""
+    public static string GuestScript => GuestScriptFor(GuestNames.DesktopUser);
+
+    /// <summary><see cref="GuestScript"/> for a machine whose desktop runs as <paramref name="user"/>.</summary>
+    public static string GuestScriptFor(string user)
+    {
+        GuestNames.CheckUser(user);
+        return $$"""
         export DEBIAN_FRONTEND=noninteractive
         changed=0
         missing=""
@@ -76,8 +82,8 @@ public static class CloudSound
             apt-get install -y -q --no-install-recommends $missing >/dev/null 2>&1 || apt-get install -y -q --no-install-recommends $missing 2>&1 | tail -5
             changed=1
         fi
-        if ! id -nG waiter | tr ' ' '\n' | grep -qx audio; then
-            usermod -a -G audio waiter
+        if ! id -nG {{user}} | tr ' ' '\n' | grep -qx audio; then
+            usermod -a -G audio {{user}}
             changed=1
         fi
         if [ ! -d /proc/asound/card0 ]; then
@@ -102,4 +108,5 @@ public static class CloudSound
         pactl list short sinks 2>&1
         if pactl list short sinks 2>/dev/null | grep -q alsa_output; then echo {{ReadyMarker}}; fi
         """;
+    }
 }

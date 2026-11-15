@@ -90,7 +90,7 @@ function Set-TallocDependency([string]$Path)
 }
 
 Write-Step "Destination: $Destination"
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("waiter-proot-" + [Guid]::NewGuid().ToString('N'))
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ("personabot-proot-" + [Guid]::NewGuid().ToString('N'))
 try
 {
     $roots = @{}

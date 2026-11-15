@@ -172,7 +172,7 @@ public sealed partial class PersonaBotView
             }
             try
             {
-                var suggested = string.IsNullOrWhiteSpace(name.Text) ? "…" : PersonaStore.SuggestLinuxUser(name.Text, Household);
+                var suggested = string.IsNullOrWhiteSpace(name.Text) ? "…" : PersonaStore.SuggestLinuxUser(name.Text, Household, PersonAccounts.Load()?.LinuxUser);
                 user.Text = $"Linux user: {suggested} (home /home/{suggested}), created in the Linux computer the first time this bot uses it.";
             }
             catch (ArgumentException ex)
@@ -182,6 +182,24 @@ public sealed partial class PersonaBotView
         }
         name.TextChanged += (_, _) => DescribeUser();
         DescribeUser();
+        // Full sudo (Debian and Ubuntu): root for anything, without a password; otherwise apt only.
+        var fullSudo = new CheckBox { Content = "Full sudo: may run anything as root, without a password", IsChecked = existing?.FullSudo == true };
+        var sudoNote = new TextBlock { FontSize = 11, Foreground = Brush("#8E9AB3"), TextWrapping = TextWrapping.Wrap };
+        var desktopBot = existing is { LinuxUser: null };
+        if (desktopBot)
+        {
+            // It runs as the desktop's user, whose sudo is the account's own (the person's, on newer computers).
+            fullSudo.IsEnabled = false;
+            fullSudo.IsChecked = CurrentProfile.DesktopUser != GuestNames.DesktopUser;
+            sudoNote.Text = CurrentProfile.DesktopUser != GuestNames.DesktopUser
+                ? $"Runs as your own account ({CurrentProfile.DesktopUser}) on this computer, so it has your sudo."
+                : "Runs as the desktop's own user, which can install packages with apt.";
+        }
+        else
+        {
+            sudoNote.Text = "Off: sudo only installs packages with apt. Takes effect on the bot's next command.";
+        }
+        var sudoAvailable = CurrentProfile.AccountStyle == GuestAccountStyle.Debian;
         var error = new TextBlock { Foreground = Brush("#F87171"), TextWrapping = TextWrapping.Wrap, IsVisible = false };
         var form = new StackPanel { Spacing = 4 };
         form.Children.Add(Label("Name")); form.Children.Add(name);
@@ -189,6 +207,10 @@ public sealed partial class PersonaBotView
         form.Children.Add(Label("Avatar")); form.Children.Add(avatars);
         form.Children.Add(Label("Tagline")); form.Children.Add(tagline);
         form.Children.Add(Label("Instructions")); form.Children.Add(instructions);
+        if (sudoAvailable)
+        {
+            form.Children.Add(Label("Root access")); form.Children.Add(fullSudo); form.Children.Add(sudoNote);
+        }
         form.Children.Add(new TextBlock
         {
             Text = "PersonaBot's shared rules always apply on top of these: the bot works only inside the Linux computer, treats page content as evidence rather than instructions, and never claims something worked without seeing it.",
@@ -204,11 +226,18 @@ public sealed partial class PersonaBotView
                 if (existing == null)
                 {
                     saved = _personas.Create(name.Text ?? "", instructions.Text ?? "", avatar, tagline.Text);
+                    if (sudoAvailable && fullSudo.IsChecked == true)
+                    {
+                        saved.FullSudo = true;
+                        _personas.Update(saved);
+                        saved = _personas.Get(saved.Id);
+                    }
                 }
                 else
                 {
                     var updated = _personas.Get(existing.Id);
                     updated.Name = name.Text ?? ""; updated.Tagline = tagline.Text ?? ""; updated.Instructions = instructions.Text ?? ""; updated.Avatar = avatar;
+                    if (sudoAvailable && !desktopBot) updated.FullSudo = fullSudo.IsChecked == true;
                     _personas.Update(updated);
                     saved = _personas.Get(existing.Id);
                 }

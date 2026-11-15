@@ -28,6 +28,15 @@ public sealed partial class PersonaBotView
             form.Children.Add(Label("Floating chat opacity · 40–100%")); form.Children.Add(opacity);
         }
         form.Children.Add(new TextBlock { Text = _vm == null ? "Testing computer is starting." : $"Running: {_vm.CpuCount} cores · {_vm.MemoryMb} MB RAM · {_settings.Model}", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+        // The person's own Linux account: its own dialog, as it is saved apart from the settings file.
+        var account = PersonAccounts.Load();
+        form.Children.Add(Label("Your Linux account"));
+        form.Children.Add(new TextBlock
+        {
+            Text = account == null ? "Not made yet: your own user, with sudo, on every Linux computer." : $"{account.Name} · user {account.LinuxUser} · sudo without a password",
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC")
+        });
+        form.Children.Add(Button(account == null ? "Make your account…" : "Change your account…", () => ShowPersonAccountDialog(firstTime: false)));
         form.Children.Add(Label("LLM provider")); form.Children.Add(provider);
         form.Children.Add(Label("API base URL")); form.Children.Add(url);
         form.Children.Add(Label("Model")); form.Children.Add(model);

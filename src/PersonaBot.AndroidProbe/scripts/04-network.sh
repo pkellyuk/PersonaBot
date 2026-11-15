@@ -8,5 +8,5 @@ check() {
 }
 check https://example.com
 check https://deb.debian.org/debian/
-check "$(cat /waiter-scripts/lan-url 2>/dev/null || echo http://10.0.2.2:8765/)"
+check "$(cat /personabot-scripts/lan-url 2>/dev/null || echo http://10.0.2.2:8765/)"
 ip -brief address 2>/dev/null || cat /proc/net/if_inet6 2>/dev/null | head -3

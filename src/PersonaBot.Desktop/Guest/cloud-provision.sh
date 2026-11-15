@@ -8,12 +8,12 @@ for candidate in /dev/ttyAMA0 /dev/ttyS0; do
     if [ -w "$candidate" ]; then CONSOLE=$candidate; break; fi
 done
 say() { echo "PERSONABOT_PROGRESS $*" > "$CONSOLE"; }
-trap 'result=$?; echo "WAITER_PROVISION_FAILED line=$LINENO exit=$result" > "$CONSOLE"; exit "$result"' ERR
+trap 'result=$?; echo "PERSONABOT_PROVISION_FAILED line=$LINENO exit=$result" > "$CONSOLE"; exit "$result"' ERR
 . /etc/os-release
 arch=$(dpkg --print-architecture)
 say "Setting up $PRETTY_NAME ($arch)"
-mkdir -p /opt/waiter /etc/systemd/system/serial-getty@hvc0.service.d
-rm -f /opt/waiter/provisioned
+mkdir -p /opt/personabot /etc/systemd/system/serial-getty@hvc0.service.d
+rm -f /opt/personabot/provisioned
 # PersonaBot's shell: a root console on the virtio console (hvc0), never a network service.
 cat > /etc/systemd/system/serial-getty@hvc0.service.d/personabot.conf <<'EOF'
 [Service]
@@ -57,18 +57,21 @@ fi
 browser=$(command -v firefox-esr || command -v firefox)
 test -n "$browser"
 
+# The desktop user: the person's own account, or "personabot" (the app puts the name here).
+desktop_user=#PERSONABOT_DESKTOP_USER#
+desktop_home=/home/$desktop_user
 say "Preparing the desktop user"
-mkdir -p /home/waiter/.mozilla/firefox/waiter /home/waiter/.icewm /home/waiter/evidence
-cat > /home/waiter/.mozilla/firefox/profiles.ini <<'EOF'
+mkdir -p $desktop_home/.mozilla/firefox/personabot $desktop_home/.icewm $desktop_home/evidence
+cat > $desktop_home/.mozilla/firefox/profiles.ini <<'EOF'
 [Profile0]
 Name=PersonaBot
 IsRelative=1
-Path=waiter
+Path=personabot
 Default=1
 [General]
 StartWithLastProfile=1
 EOF
-cat > /home/waiter/.mozilla/firefox/waiter/user.js <<'EOF'
+cat > $desktop_home/.mozilla/firefox/personabot/user.js <<'EOF'
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.aboutwelcome.enabled", false);
@@ -77,10 +80,10 @@ user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("network.proxy.type", 0);
 user_pref("browser.sessionstore.resume_from_crash", false);
 EOF
-printf 'TaskBarAutoHide=0\nTaskBarShowCPUStatus=0\nTaskBarShowNetStatus=0\nWorkspaceNames=" Desktop "\n' > /home/waiter/.icewm/preferences
-printf 'prog "Firefox" firefox %s --profile /home/waiter/.mozilla/firefox/waiter\nprog "Terminal" utilities-terminal xterm\n' "$browser" > /home/waiter/.icewm/menu
-cp /home/waiter/.icewm/menu /home/waiter/.icewm/toolbar
-chown -R waiter:waiter /home/waiter
+printf 'TaskBarAutoHide=0\nTaskBarShowCPUStatus=0\nTaskBarShowNetStatus=0\nWorkspaceNames=" Desktop "\n' > $desktop_home/.icewm/preferences
+printf 'prog "Firefox" firefox %s --profile %s\nprog "Terminal" utilities-terminal xterm\n' "$browser" "$desktop_home/.mozilla/firefox/personabot" > "$desktop_home/.icewm/menu"
+cp $desktop_home/.icewm/menu $desktop_home/.icewm/toolbar
+chown -R "$desktop_user:$desktop_user" "$desktop_home"
 
 # The desktop launchers and the desktop switcher: the app puts CloudGuestRepair.DesktopScripts here, the
 # same script that keeps machines made before it up to date on every start.
@@ -90,7 +93,7 @@ cat > /etc/systemd/system/personabot-desktop.service <<'EOF'
 Description=PersonaBot isolated Linux desktop
 After=network-online.target cloud-final.service
 Wants=network-online.target
-ConditionPathExists=/opt/waiter/provisioned
+ConditionPathExists=/opt/personabot/provisioned
 [Service]
 Type=simple
 Environment=DISPLAY=:0
@@ -116,5 +119,5 @@ EOF
 systemctl daemon-reload
 systemctl enable personabot-desktop.service
 systemctl set-default graphical.target
-touch /opt/waiter/provisioned
+touch /opt/personabot/provisioned
 echo 'PersonaBot provisioning done; restarting into the desktop' > "$CONSOLE"

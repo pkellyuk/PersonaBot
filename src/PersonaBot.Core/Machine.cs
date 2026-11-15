@@ -38,6 +38,15 @@ public sealed class Machine
     /// <summary>The machine's folder: its disk, seed, firmware variables and logs.</summary>
     public required string Folder { get; init; }
 
+    /// <summary>
+    /// The user the desktop runs as on a Debian or Ubuntu machine, fixed when it is installed: the person's own account
+    /// if they had made one then (PersonAccounts), otherwise <see cref="GuestNames.DesktopUser"/>.
+    /// </summary>
+    public string DesktopUser { get; init; } = GuestNames.DesktopUser;
+
+    /// <summary>That user's home folder.</summary>
+    public string DesktopHome => "/home/" + DesktopUser;
+
     public int ScreenWidth { get; set; } = GuestResolution.Default.Width;
     public int ScreenHeight { get; set; } = GuestResolution.Default.Height;
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
@@ -241,7 +250,9 @@ public sealed class MachineStore
         var machine = new Machine
         {
             Id = id, Name = name, Distribution = distribution, Architecture = architecture, Folder = FolderFor(id),
-            ScreenWidth = screen.Width, ScreenHeight = screen.Height
+            ScreenWidth = screen.Width, ScreenHeight = screen.Height,
+            // The desktop is the person's own account when they have one (it can't change once the machine is installed).
+            DesktopUser = PersonAccounts.Load()?.LinuxUser ?? GuestNames.DesktopUser
         };
         Insert(machine);
         Trace.WriteLine($"MachineStore.Add: {id} in {machine.Folder}");
@@ -318,17 +329,19 @@ public sealed class MachineStore
 
     private void Insert(Machine machine)
     {
-        _db.Execute(@"INSERT INTO PersonaBotMachines (Id, Name, Distribution, Architecture, Folder, ScreenWidth, ScreenHeight, CreatedAt)
-                VALUES (@Id, @Name, @Distribution, @Architecture, @Folder, @W, @H, @Created)",
+        _db.Execute(@"INSERT INTO PersonaBotMachines (Id, Name, Distribution, Architecture, Folder, ScreenWidth, ScreenHeight, CreatedAt, DesktopUser)
+                VALUES (@Id, @Name, @Distribution, @Architecture, @Folder, @W, @H, @Created, @User)",
             ChatStore.P("@Id", machine.Id), ChatStore.P("@Name", machine.Name), ChatStore.P("@Distribution", machine.Distribution),
             ChatStore.P("@Architecture", machine.Architecture), ChatStore.P("@Folder", StoredFolder(machine.Folder)), ChatStore.P("@W", machine.ScreenWidth),
-            ChatStore.P("@H", machine.ScreenHeight), ChatStore.P("@Created", machine.CreatedAt.ToString("O", CultureInfo.InvariantCulture)));
+            ChatStore.P("@H", machine.ScreenHeight), ChatStore.P("@Created", machine.CreatedAt.ToString("O", CultureInfo.InvariantCulture)),
+            ChatStore.P("@User", machine.DesktopUser));
     }
 
     private static Machine Read(Dictionary<string, object?> row) => new()
     {
         Id = (string)row["Id"]!, Name = (string)row["Name"]!, Distribution = (string)row["Distribution"]!, Architecture = (string)row["Architecture"]!,
         Folder = Path.GetFullPath(Path.Combine(Settings.Root, (string)row["Folder"]!)), ScreenWidth = Convert.ToInt32(row["ScreenWidth"]), ScreenHeight = Convert.ToInt32(row["ScreenHeight"]),
-        CreatedAt = DateTimeOffset.Parse((string)row["CreatedAt"]!, CultureInfo.InvariantCulture)
+        CreatedAt = DateTimeOffset.Parse((string)row["CreatedAt"]!, CultureInfo.InvariantCulture),
+        DesktopUser = row.TryGetValue("DesktopUser", out var user) && user is string { Length: > 0 } named ? named : GuestNames.DesktopUser
     };
 }

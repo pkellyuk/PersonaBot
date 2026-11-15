@@ -64,9 +64,9 @@ public sealed class RootfsInstaller
         await InstallScriptsAsync(token);
         WriteResolver(["8.8.8.8", "1.1.1.1"]);
         status("Installing the desktop and Firefox inside Linux. This takes a few minutes…");
-        var (code, output) = await _host.RunAsync("sh /opt/waiter/provision.sh", TimeSpan.FromMinutes(45), token);
+        var (code, output) = await _host.RunAsync("sh " + GuestNames.StateFolder + "/provision.sh", TimeSpan.FromMinutes(45), token);
         PersonaBotLog.Info("RootfsInstaller: provision output tail: " + Tail(output, 1500));
-        var marker = Path.Combine(_host.RootfsDirectory, "opt", "waiter", "provisioned");
+        var marker = HostPath(GuestNames.ProvisionedMarker);
         if (code != 0 || !File.Exists(marker))
         {
             throw new IOException("Installing the Linux desktop failed (exit " + code + "): " + Tail(output, 600));
@@ -74,6 +74,9 @@ public sealed class RootfsInstaller
         await File.WriteAllTextAsync(_host.ReadyMarker, "Debian 13 " + DebianArchitecture + "; PersonaBot guest v1", token);
         PersonaBotLog.Info("RootfsInstaller.EnsureAsync exit: installed");
     }
+
+    /// <summary>A path inside the Linux tree as a path on the device.</summary>
+    private string HostPath(string guestPath) => Path.Combine(_host.RootfsDirectory, guestPath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
 
     /// <summary>Writes the guest's DNS servers; Android has no resolv.conf to share.</summary>
     public void WriteResolver(IReadOnlyList<string> servers)
@@ -93,7 +96,7 @@ public sealed class RootfsInstaller
 
     private async Task InstallScriptsAsync(CancellationToken token)
     {
-        var target = Path.Combine(_host.RootfsDirectory, "opt", "waiter");
+        var target = HostPath(GuestNames.StateFolder);
         Directory.CreateDirectory(target);
         foreach (var name in new[] { "provision.sh", "desktop.sh" })
         {

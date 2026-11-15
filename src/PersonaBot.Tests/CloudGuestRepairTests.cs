@@ -445,8 +445,8 @@ public sealed class CloudGuestRepairTests
         Assert.Contains("pcm.!default { type pulse fallback \"sysdefault\" }", scripts);
         // The session (root) makes the socket's folder, the desktop user's, before the desktop starts.
         var session = FileWritten(scripts, "/usr/local/bin/personabot-session.new");
-        Assert.True(session.IndexOf($"install -d -m 755 -o waiter -g waiter {CloudSound.SharedFolder}", StringComparison.Ordinal)
-            < session.IndexOf("/usr/sbin/runuser -u waiter -- /usr/local/bin/personabot-desktop", StringComparison.Ordinal));
+        Assert.True(session.IndexOf($"install -d -m 755 -o {GuestNames.DesktopUser} -g {GuestNames.DesktopUser} {CloudSound.SharedFolder}", StringComparison.Ordinal)
+            < session.IndexOf($"/usr/sbin/runuser -u {GuestNames.DesktopUser} -- /usr/local/bin/personabot-desktop", StringComparison.Ordinal));
         if (Bash() is not null) Assert.Equal(0, RunBash(scripts, syntaxOnly: true).Code);
     }
 
@@ -457,7 +457,7 @@ public sealed class CloudGuestRepairTests
         Assert.Contains("for package in " + CloudSound.Packages + "; do", script);
         // Ubuntu keeps snd-hda-intel in the kernel's extra modules.
         Assert.Contains("missing=\"$missing linux-modules-extra-$(uname -r)\"", script);
-        Assert.Contains("usermod -a -G audio waiter", script);
+        Assert.Contains($"usermod -a -G audio {GuestNames.DesktopUser}", script);
         Assert.Contains("modprobe snd_hda_intel", script);
         // A machine that changed restarts its desktop once so PipeWire starts, and waits for Firefox again.
         Assert.Contains("systemctl restart personabot-desktop.service", script);

@@ -24,8 +24,8 @@ public static class GuestDesktop
         if (!GuestResolution.IsOffered(resolution.Width, resolution.Height)) throw new ArgumentException($"{resolution} isn't an offered screen size.");
         var mode = $"{resolution.Width}x{resolution.Height}";
         var change = $$"""
-            if test -f /opt/waiter/xorg.conf && ! grep -q 'Modes "{{mode}}"' /opt/waiter/xorg.conf; then
-                sed -i 's/Modes "[0-9]*x[0-9]*"/Modes "{{mode}}"/' /opt/waiter/xorg.conf
+            if test -f {{GuestNames.StateFolder}}/xorg.conf && ! grep -q 'Modes "{{mode}}"' {{GuestNames.StateFolder}}/xorg.conf; then
+                sed -i 's/Modes "[0-9]*x[0-9]*"/Modes "{{mode}}"/' {{GuestNames.StateFolder}}/xorg.conf
                 killall Xorg 2>/dev/null || true
                 sleep 2
             fi
@@ -36,7 +36,8 @@ public static class GuestDesktop
             .Replace("# startx can still be starting", change + "# startx can still be starting", StringComparison.Ordinal);
     }
 
-    public const string InstallScript = """
+    /// <summary>The setup script at the default size.</summary>
+    public static string InstallScript => $$"""
         set -e
         if ! test -x /usr/local/bin/jwm; then
             su tc -c 'tce-load -wi jwm'
@@ -48,13 +49,13 @@ public static class GuestDesktop
         # unused node; keep real kernel framebuffers intact.
         if ! test -d /sys/class/graphics/fb0; then rm -f /dev/fb0; fi
         mkdir -p /home/tc/.icewm
-        if ! test -f /home/tc/.icewm/waiter-config-v4 && ! test -f /opt/waiter/display-v1; then
-            test -f /home/tc/.desktop.before-waiter || cp /home/tc/.desktop /home/tc/.desktop.before-waiter
-            test -f /home/tc/.xsession.before-waiter || cp /home/tc/.xsession /home/tc/.xsession.before-waiter
+        if ! test -f /home/tc/.icewm/personabot-config-v4 && ! test -f {{GuestNames.StateFolder}}/display-v1; then
+            test -f /home/tc/.desktop.before-personabot || cp /home/tc/.desktop /home/tc/.desktop.before-personabot
+            test -f /home/tc/.xsession.before-personabot || cp /home/tc/.xsession /home/tc/.xsession.before-personabot
             sed -i '/^\[ -d \/sys\/class\/graphics\/fb0 \]/d' /home/tc/.xsession
             sed -i '1c\sudo /usr/local/bin/Xorg :0 -nolisten tcp -auth /home/tc/.Xauthority -logfile /home/tc/Xorg.log >/home/tc/xserver.log 2>\&1 \&' /home/tc/.xsession
-            mkdir -p /opt/waiter
-            cat > /opt/waiter/xorg.conf <<'END'
+            mkdir -p {{GuestNames.StateFolder}}
+            cat > {{GuestNames.StateFolder}}/xorg.conf <<'END'
         Section "Device"
             Identifier "PersonaBot display"
             Driver "vesa"
@@ -79,7 +80,7 @@ public static class GuestDesktop
         EndSection
         END
             # /home and /opt persist, including this framebuffer configuration.
-            sed -i '1s|-nolisten tcp|-config /opt/waiter/xorg.conf -nolisten tcp|' /home/tc/.xsession
+            sed -i '1s|-nolisten tcp|-config {{GuestNames.StateFolder}}/xorg.conf -nolisten tcp|' /home/tc/.xsession
             sed -i '1i\[ -d /sys/class/graphics/fb0 ] || sudo rm -f /dev/fb0' /home/tc/.xsession
             chown -R tc:staff /home/tc/.icewm /home/tc/.desktop
             killall Xfbdev Xvesa Xorg 2>/dev/null || true
@@ -87,7 +88,6 @@ public static class GuestDesktop
         fi
         sed -i 's/^ICONS=.*/ICONS=none/' /home/tc/.desktop
         sed -i '/^wbar.tcz$/d' /mnt/sda1/tce/onboot.lst
-        rm -f /home/tc/.X.d/00-waiter-xorg-config
         # startx can still be starting after the serial boot-ready signal.
         if ! pidof Xfbdev Xvesa Xorg >/dev/null; then
             su tc -c 'DESKTOP=jwm ICONS=none startx > /home/tc/startx.log 2>&1 &'
@@ -97,16 +97,16 @@ public static class GuestDesktop
             i=$((i + 1)); test "$i" -lt 45
             sleep 1
         done
-        mkdir -p /opt/waiter
-        touch /opt/waiter/display-v1
+        mkdir -p {{GuestNames.StateFolder}}
+        touch {{GuestNames.StateFolder}}/display-v1
         config_changed=0
-        if ! test -f /home/tc/.waiter-jwm-v1; then
-            test ! -f /home/tc/.jwmrc || cp /home/tc/.jwmrc /home/tc/.jwmrc.before-waiter
+        if ! test -f /home/tc/.personabot-jwm-v1; then
+            test ! -f /home/tc/.jwmrc || cp /home/tc/.jwmrc /home/tc/.jwmrc.before-personabot
             cat > /home/tc/.jwmrc <<'END'
         <?xml version="1.0"?>
         <JWM>
           <RootMenu onroot="3">
-            <Program label="Firefox">firefox -profile /home/tc/.mozilla/firefox/waiter</Program>
+            <Program label="Firefox">firefox -profile {{GuestNames.BrowserProfile("/home/tc")}}</Program>
             <Program label="Terminal">aterm</Program>
           </RootMenu>
           <WindowStyle><Font>sans-10</Font><Width>3</Width><Height>26</Height>
@@ -122,10 +122,10 @@ public static class GuestDesktop
             chown tc:staff /home/tc/.jwmrc
             su tc -c 'DISPLAY=:0 jwm -p'
             config_changed=1
-            touch /home/tc/.waiter-jwm-v1
+            touch /home/tc/.personabot-jwm-v1
         fi
         printf 'DESKTOP=jwm\nICONS=none\n' > /home/tc/.desktop
-        chown tc:staff /home/tc/.desktop /home/tc/.waiter-jwm-v1
+        chown tc:staff /home/tc/.desktop /home/tc/.personabot-jwm-v1
         sed -i '/^icewm.tcz$/d' /mnt/sda1/tce/onboot.lst
         if ! pidof jwm >/dev/null; then
             killall icewm icewm-session icewmbg flwm_topside wbar 2>/dev/null || true

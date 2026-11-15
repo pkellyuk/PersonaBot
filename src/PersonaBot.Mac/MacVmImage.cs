@@ -151,7 +151,7 @@ public static class MacVmImage
         var result = """
             #cloud-config
             users:
-              - name: waiter
+              - name: DESKTOP_USER
                 shell: /bin/bash
                 lock_passwd: true
                 groups: [video, render]
@@ -184,8 +184,9 @@ public static class MacVmImage
               mode: reboot
               delay: now
               timeout: 120
-              condition: test -f /opt/waiter/provisioned
-            """.Replace("ENCODED_SCRIPT", encoded, StringComparison.Ordinal) + "\n";
+              condition: test -f PROVISIONED_MARKER
+            """.Replace("ENCODED_SCRIPT", encoded, StringComparison.Ordinal).Replace("DESKTOP_USER", GuestNames.DesktopUser, StringComparison.Ordinal)
+            .Replace("PROVISIONED_MARKER", GuestNames.ProvisionedMarker, StringComparison.Ordinal) + "\n";
         MacLog.Write("MacVmImage.BuildCloudConfig exit");
         return result;
     }

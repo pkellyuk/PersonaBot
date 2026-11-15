@@ -134,11 +134,11 @@ public sealed class MacQemuRuntime : IGuestRuntime
             {
                 ThrowIfExited();
                 var bootOutput = ReadBootLog(bootLog);
-                if (bootOutput.Contains("WAITER_PROVISION_FAILED", StringComparison.Ordinal))
+                if (GuestNames.SaysProvisionFailed(bootOutput))
                 {
-                    throw new IOException("Debian desktop provisioning failed. Check Vm/guest-boot.log for WAITER_PROVISION_FAILED and the preceding package error.");
+                    throw new IOException($"Debian desktop provisioning failed. Check Vm/guest-boot.log for {GuestNames.ProvisionFailed} and the preceding package error.");
                 }
-                if (bootOutput.Contains("WAITER_BOOT_READY", StringComparison.Ordinal))
+                if (GuestNames.SaysBootReady(bootOutput))
                 {
                     break;
                 }

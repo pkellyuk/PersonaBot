@@ -29,7 +29,7 @@ public sealed class GuestShell : IGuestShell, IAsyncDisposable
         }
         finally { _gate.Release(); }
         await _writer.WriteLineAsync("stty -echo; export PS1=''\n".AsMemory(), token);
-        await ExecuteAsync("echo WAITER_GUEST_READY", token);
+        await ExecuteAsync("echo PERSONABOT_GUEST_READY", token);
     }
     public async Task<string> ExecuteAsync(string script, CancellationToken token = default)
     {
@@ -51,12 +51,12 @@ public sealed class GuestShell : IGuestShell, IAsyncDisposable
                     if (response.Trim() == ack) break;
                 }
             }
-            await TransferLine($": > /tmp/waiter-{id}.sh");
+            await TransferLine($": > /tmp/personabot-{id}.sh");
             foreach (var chunk in bytes.Chunk(128))
             {
-                await TransferLine($"printf '%b' '{Octal(chunk)}' >> /tmp/waiter-{id}.sh");
+                await TransferLine($"printf '%b' '{Octal(chunk)}' >> /tmp/personabot-{id}.sh");
             }
-            var line = $"printf '\\nSTART_{id}\\n'; timeout -s KILL 150 sh /tmp/waiter-{id}.sh 2>&1; r=$?; printf '\\nEND_{id}:%s\\n' \"$r\"; rm -f /tmp/waiter-{id}.sh";
+            var line = $"printf '\\nSTART_{id}\\n'; timeout -s KILL 150 sh /tmp/personabot-{id}.sh 2>&1; r=$?; printf '\\nEND_{id}:%s\\n' \"$r\"; rm -f /tmp/personabot-{id}.sh";
             await _writer!.WriteLineAsync(line.AsMemory(), timeout.Token);
             var result = new StringBuilder();
             var started = false;
@@ -86,7 +86,7 @@ public sealed class GuestShell : IGuestShell, IAsyncDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            var marker = "WAITER_SYNC_" + Guid.NewGuid().ToString("N");
+            var marker = "PERSONABOT_SYNC_" + Guid.NewGuid().ToString("N");
             // Confirm the serial shell has handled a cancelled foreground command before
             // checkpointing. The acknowledgement must come from the shell, not just QMP.
             await _writer!.WriteAsync("\u0003\n".AsMemory(), timeout.Token);

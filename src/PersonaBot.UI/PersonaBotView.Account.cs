@@ -1,0 +1,156 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace PersonaBot;
+
+/// <summary>
+/// The person's own Linux account (PersonAccounts): their name, user name and password, asked for in the setup
+/// wizard, once at the next start on installs made before it, and in Settings. It is made in every Debian and
+/// Ubuntu machine after it starts, with sudo that never asks for the password; machines installed after it run
+/// their desktop as this account.
+/// </summary>
+public sealed partial class PersonaBotView
+{
+    private readonly TextBox _personName = new() { PlaceholderText = "Your name" };
+    private readonly TextBox _personUser = new() { PlaceholderText = "Linux user name, e.g. alex" };
+    private readonly TextBox _personPassword = new() { PasswordChar = '●', PlaceholderText = $"At least {PersonAccounts.MinimumPasswordLength} characters" };
+    private readonly TextBox _personPasswordAgain = new() { PasswordChar = '●', PlaceholderText = "The same password again" };
+    private bool _personUserEdited;
+    private bool _personFormWired;
+
+    /// <summary>Asked once per run of the app, however many machine tabs are open.</summary>
+    private static bool _personPromptShown;
+
+    /// <summary>The Linux users the bots already have, which the person's may not take.</summary>
+    private IEnumerable<string?> PersonaUsers => (_personas ?? new PersonaStore()).All.Select(p => p.LinuxUser);
+
+    /// <summary>The name, user name and password fields, filled from the saved account when there is one.</summary>
+    private Control BuildPersonAccountForm(bool changing)
+    {
+        Trace.WriteLine($"PersonaBotView.BuildPersonAccountForm enter: changing={changing}");
+        var current = PersonAccounts.Load();
+        if (!_personFormWired)
+        {
+            _personFormWired = true;
+            // The user name follows the name until the person edits it themselves.
+            _personName.TextChanged += (_, _) =>
+            {
+                if (_personUserEdited) return;
+                var name = _personName.Text ?? "";
+                _personUser.Text = name.Trim().Length == 0 ? "" : PersonAccounts.SuggestUser(name, PersonaUsers);
+            };
+            _personUser.TextChanged += (_, _) =>
+            {
+                if (_personUser.IsFocused) _personUserEdited = true;
+            };
+        }
+        if (current != null)
+        {
+            _personUserEdited = true;
+            _personName.Text = current.Name;
+            _personUser.Text = current.LinuxUser;
+        }
+        _personPassword.Text = ""; _personPasswordAgain.Text = "";
+        if (current != null) _personPassword.PlaceholderText = "Leave blank to keep your password";
+        var form = new StackPanel { Spacing = 8 };
+        form.Children.Add(Label("Your name")); form.Children.Add(_personName);
+        form.Children.Add(Label("Your Linux user name")); form.Children.Add(_personUser);
+        form.Children.Add(Label(current == null ? "Choose a password" : "New password")); form.Children.Add(_personPassword);
+        form.Children.Add(Label("Password again")); form.Children.Add(_personPasswordAgain);
+        form.Children.Add(new TextBlock
+        {
+            Text = "Your own account on every Linux computer, with sudo: `sudo bash` never asks for your password. The password is "
+                 + "for logging in (and unlocking the screen). PersonaBot keeps only Linux's one-way hash of it, never the password itself."
+                 + (changing && current != null ? " Computers installed before you made this account keep their own desktop user; your account is added beside it." : ""),
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC")
+        });
+        Trace.WriteLine("PersonaBotView.BuildPersonAccountForm exit");
+        return form;
+    }
+
+    /// <summary>Checks the form and saves the account; throws <see cref="ArgumentException"/> with a message for the person.</summary>
+    private PersonAccount SavePersonAccountFromForm()
+    {
+        Trace.WriteLine("PersonaBotView.SavePersonAccountFromForm enter");
+        var password = _personPassword.Text ?? "";
+        var again = _personPasswordAgain.Text ?? "";
+        var keep = password.Length == 0 && again.Length == 0 && PersonAccounts.Load() != null;
+        if (!keep && password != again) throw new ArgumentException("The two passwords are different.");
+        var account = PersonAccounts.Save(_personName.Text ?? "", _personUser.Text ?? "", keep ? null : password, PersonaUsers);
+        _personPassword.Text = ""; _personPasswordAgain.Text = "";
+        Trace.WriteLine($"PersonaBotView.SavePersonAccountFromForm exit: {account.LinuxUser}");
+        return account;
+    }
+
+    /// <summary>The account dialog, from Settings or once at start-up; saving applies it to the running computer.</summary>
+    private void ShowPersonAccountDialog(bool firstTime)
+    {
+        Trace.WriteLine($"PersonaBotView.ShowPersonAccountDialog: firstTime={firstTime}");
+        var error = new TextBlock { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
+        var form = new StackPanel { Spacing = 12 };
+        if (firstTime)
+        {
+            form.Children.Add(new TextBlock { Text = "PersonaBot now gives you your own account on its Linux computers. Choose your user name and a password.", TextWrapping = TextWrapping.Wrap });
+        }
+        form.Children.Add(BuildPersonAccountForm(changing: true));
+        form.Children.Add(error);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        buttons.Children.Add(Button("Save account", async () =>
+        {
+            try
+            {
+                SavePersonAccountFromForm();
+                CloseModal();
+                SetStatus("Your Linux account is saved.");
+                await ApplyPersonAccountAsync(_lifetime.Token);
+            }
+            catch (ArgumentException ex) { error.Text = ex.Message; }
+        }, ButtonKind.Primary));
+        buttons.Children.Add(Button(firstTime ? "Later" : "Cancel", () =>
+        {
+            if (firstTime) PersonAccounts.MarkAsked();
+            CloseModal();
+        }));
+        form.Children.Add(buttons);
+        ShowModal("Your Linux account", form);
+        _personName.Focus();
+    }
+
+    /// <summary>On an install made before accounts, asks once (per install) for the person's account.</summary>
+    private void AskForPersonAccountOnce()
+    {
+        if (_preview || _personPromptShown || PersonAccounts.Asked) return;
+        _personPromptShown = true;
+        ShowPersonAccountDialog(firstTime: true);
+    }
+
+    /// <summary>
+    /// Makes or updates the person's account on the running Debian or Ubuntu computer: password, sudo without a
+    /// password, desktop groups. Never fatal: a failure is said on the status line and tried again next start.
+    /// </summary>
+    private async Task ApplyPersonAccountAsync(CancellationToken token)
+    {
+        var account = PersonAccounts.Load();
+        if (account == null || _vm == null || CurrentProfile.AccountStyle != GuestAccountStyle.Debian)
+        {
+            Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync: nothing to do (account={account != null}, vm={_vm != null}, style={CurrentProfile.AccountStyle})");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync enter: {account.LinuxUser}");
+        try
+        {
+            var output = await _vm.Shell.ExecuteAsync(PersonAccounts.GuestScript(account), token);
+            Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync exit: {output.Trim()}");
+            if (!output.Contains($"PERSONABOT_PERSON_ACCOUNT {account.LinuxUser} ready", StringComparison.Ordinal))
+                SetStatus($"Your Linux account {account.LinuxUser} couldn't be set up on this computer: {output.Trim()}");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException || ex is OperationCanceledException && !token.IsCancellationRequested)
+        {
+            Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync failed: {ex}");
+            SetStatus($"Your Linux account {account.LinuxUser} couldn't be set up on this computer: {ex.Message}");
+        }
+    }
+}

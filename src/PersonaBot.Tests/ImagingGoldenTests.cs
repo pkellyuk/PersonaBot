@@ -6,7 +6,7 @@ namespace PersonaBot.Tests;
 
 /// <summary>
 /// Records what the GDI+ renderer produced from a real guest frame, before the move to
-/// SkiaSharp (ANDROID.md §5 Phase 1). Set WAITER_WRITE_GOLDENS=1 to (re)write the goldens.
+/// SkiaSharp (ANDROID.md §5 Phase 1). Set PERSONABOT_WRITE_GOLDENS=1 to (re)write the goldens.
 /// </summary>
 public sealed class ImagingGoldenTests
 {
@@ -84,7 +84,7 @@ public sealed class ImagingGoldenTests
         var share = (double)changed / pixels;
         var mean = (double)total / (pixels * 3);
         Console.WriteLine($"{golden}: changed={share:P2} mean={mean:0.00}");
-        if (Environment.GetEnvironmentVariable("WAITER_WRITE_GOLDENS") == "1")
+        if (Environment.GetEnvironmentVariable("PERSONABOT_WRITE_GOLDENS") == "1")
         {
             File.WriteAllBytes(Path.Combine(GoldenDirectory, "skia-" + golden), actualBytes);
         }
@@ -95,7 +95,7 @@ public sealed class ImagingGoldenTests
     [Fact]
     public void WriteGdiGoldens()
     {
-        if (Environment.GetEnvironmentVariable("WAITER_WRITE_GOLDENS") != "1")
+        if (Environment.GetEnvironmentVariable("PERSONABOT_WRITE_GOLDENS") != "1")
         {
             return;
         }

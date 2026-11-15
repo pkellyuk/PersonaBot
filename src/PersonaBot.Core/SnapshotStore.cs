@@ -7,7 +7,7 @@ public sealed record DesktopSnapshot(string Tag, string Name, string Note, strin
 
 /// <summary>
 /// Names and notes for desktop snapshots (PERSONAS.md §2). The snapshots themselves live in the VM's
-/// disk (QEMU internal checkpoints, tags "waiter-…"); this keeps what people call them in PersonaBot's
+/// disk (QEMU internal checkpoints, tags "personabot-…"); this keeps what people call them in PersonaBot's
 /// database, so a rename never touches QEMU.
 /// </summary>
 public static class SnapshotStore
@@ -53,5 +53,5 @@ public static class SnapshotStore
     }
 
     /// <summary>A new QEMU checkpoint tag.</summary>
-    public static string NewTag() => "waiter-" + Guid.NewGuid().ToString("N");
+    public static string NewTag() => GuestNames.NewCheckpointTag();
 }

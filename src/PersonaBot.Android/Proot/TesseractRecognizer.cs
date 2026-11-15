@@ -24,7 +24,7 @@ public sealed class TesseractRecognizer : ITextRecognizer
     {
         ArgumentNullException.ThrowIfNull(image);
         PersonaBotLog.Info($"TesseractRecognizer.Recognize enter: {image.Width}x{image.Height}");
-        var name = "/tmp/waiter-ocr-" + Guid.NewGuid().ToString("N") + ".png";
+        var name = "/tmp/personabot-ocr-" + Guid.NewGuid().ToString("N") + ".png";
         var path = _host.HostPath(name);
         File.WriteAllBytes(path, SkiaImages.EncodePng(image));
         try

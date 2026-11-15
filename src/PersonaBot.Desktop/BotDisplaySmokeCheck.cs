@@ -122,6 +122,7 @@ public static class BotDisplaySmokeCheck
             Write($"Main display still captures: {WindowsPlatform.PngSize(main)}; saved vps-main.png");
 
             await CheckToolsAsync(cloud, bots[1], screens[1], folder, Write, token);
+            await CheckTesterAsync(cloud, profile, Write, token);
 
             await cloud.StopBotDisplayAsync(2, token);
             await Task.Delay(1500, token);
@@ -224,6 +225,30 @@ public static class BotDisplaySmokeCheck
         await Task.Delay(3000, token);
         await File.WriteAllBytesAsync(Path.Combine(folder, $"vps-{screen.Number}-tools.png"), await screen.CaptureAsync(token), token);
         write($"Saved vps-{screen.Number}-tools.png");
+    }
+
+    /// <summary>
+    /// The Website Tester has a Linux user of its own on this machine: making its account copies the desktop user's
+    /// files and browser profile in, leaving the originals, and it gets a screen of its own.
+    /// </summary>
+    private static async Task CheckTesterAsync(CloudRuntime cloud, GuestProfile profile, Action<string> write, CancellationToken token)
+    {
+        var tester = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == DefaultPersonas.WebsiteTesterId), profile);
+        if (tester.User != "tester" || tester.IsDesktopUser) throw new IOException("The Website Tester should have its own Linux user on this machine.");
+        var first = !(await cloud.Shell.ExecuteAsync($"test -e {tester.CarriedMarker} && echo CARRIED", token)).Contains("CARRIED", StringComparison.Ordinal);
+        // Something of the desktop user's to find afterwards (only matters the first time on this machine).
+        await cloud.Shell.ExecuteAsync($"echo evidence > {profile.DesktopHome}/vps-smoke-evidence.txt; chown {profile.DesktopUser}: {profile.DesktopHome}/vps-smoke-evidence.txt", token);
+        var seen = await new AccountShell(cloud.Shell, tester).ExecuteAsync(
+            "whoami; pwd; cat ~/vps-smoke-evidence.txt 2>&1; ls ~/.mozilla/firefox/persona 2>/dev/null | grep -c -e cookies.sqlite -e prefs.js; test -e ~/.mozilla/firefox/persona/lock && echo LOCK_COPIED; cat ~/.personabot/from-desktop-user", token);
+        write($"Website Tester ({(first ? "first account on this machine" : "account already made")}): " + seen.ReplaceLineEndings(" | "));
+        if (!seen.Contains("tester", StringComparison.Ordinal) || !seen.Contains("/home/tester", StringComparison.Ordinal)) throw new IOException("The Website Tester isn't running as its own user.");
+        if (first && !seen.Contains("evidence", StringComparison.Ordinal)) throw new IOException("The desktop user's files weren't copied to the Website Tester.");
+        if (seen.Contains("LOCK_COPIED", StringComparison.Ordinal)) throw new IOException("Firefox's profile lock was copied with the profile.");
+        var originals = await cloud.Shell.ExecuteAsync($"cat {profile.DesktopHome}/vps-smoke-evidence.txt; test -e {profile.DesktopBrowserProfile}/prefs.js && echo ORIGINAL_PROFILE_KEPT", token);
+        if (!originals.Contains("evidence", StringComparison.Ordinal) || !originals.Contains("ORIGINAL_PROFILE_KEPT", StringComparison.Ordinal)) throw new IOException("The desktop user's originals were disturbed: " + originals);
+        var screen = (BotDisplayScreen)await cloud.OpenBotDisplayAsync(tester, write, token);
+        write($"Website Tester's own screen: display :{screen.Number}; the desktop user's originals are untouched");
+        await cloud.StopBotDisplayAsync(screen.Number, token);
     }
 
     private static int Colours(byte[] png)

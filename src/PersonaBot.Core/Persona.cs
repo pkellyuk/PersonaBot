@@ -19,9 +19,9 @@ public sealed class Persona
     public required string Name { get; set; }
 
     /// <summary>
-    /// The persona's Linux user. Null for the Website Tester, which keeps the guest's existing desktop
-    /// user (tc on Windows, waiter on the Mac, root on Android) so its earlier chats, files and browser
-    /// logins carry on as they were.
+    /// The persona's Linux user. Null for the Website Tester, whose user depends on the guest: its own
+    /// ("tester") on Windows' Debian and Ubuntu machines, where it has a screen of its own; elsewhere the
+    /// guest's desktop user (tc on Tiny Core, waiter on the Mac, root on Android). See <see cref="GuestAccount.For"/>.
     /// </summary>
     public string? LinuxUser { get; init; }
 
@@ -134,7 +134,7 @@ public sealed class PersonaStore
         "www-data", "backup", "list", "irc", "gnats", "nobody", "nogroup", "staff", "admin", "sudo", "wheel", "users",
         "messagebus", "systemd-network", "systemd-resolve", "systemd-timesync", "sshd", "polkitd", "avahi", "ftp",
         "operator", "shutdown", "halt", "adm", "video", "render", "audio", "input", "tty", "disk", "kmem", "dialout",
-        "personabot", "guest", "user", "home"
+        "personabot", "guest", "user", "home", "tester"
     };
 
     private const int FirstCustomUid = 2100;

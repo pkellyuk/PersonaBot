@@ -73,7 +73,38 @@ public sealed class GuestAccount
     public GuestAccount OnDisplay(int number)
     {
         if (number is < 1 or > 99) throw new ArgumentOutOfRangeException(nameof(number));
-        return new GuestAccount(User, Uid, Home, IsDesktopUser, Profile, DisplayName) { Display = number };
+        return new GuestAccount(User, Uid, Home, IsDesktopUser, Profile, DisplayName) { Display = number, CarriesDesktopUser = CarriesDesktopUser };
+    }
+
+    /// <summary>
+    /// True for the Website Tester where it has a Linux user of its own: it used to be the desktop's own user,
+    /// so when its account is first made on a machine, the desktop user's files and browser logins are copied in.
+    /// </summary>
+    public bool CarriesDesktopUser { get; private init; }
+
+    /// <summary>Written in the account's home once the desktop user's files and logins have been copied in.</summary>
+    public string CarriedMarker => Home + "/.personabot/from-desktop-user";
+
+    /// <summary>
+    /// Run as root, once per machine: copies the desktop user's visible files, and its Firefox profile (cookies and
+    /// saved logins), into this account, never over anything already there. The originals stay where they are.
+    /// The marker is only written when the files copied in time, so a large home is finished on a later run.
+    /// </summary>
+    private string CarryDesktopUserScript()
+    {
+        var from = GuestShellText.Quote(Profile.DesktopHome);
+        var fromBrowser = GuestShellText.Quote(Profile.DesktopBrowserProfile);
+        var home = GuestShellText.Quote(Home);
+        var browser = GuestShellText.Quote(BrowserProfile);
+        var marker = GuestShellText.Quote(CarriedMarker);
+        return $"if [ ! -e {marker} ] && [ -d {from} ]; then\n" +
+               $"  mkdir -p {home}/.personabot\n" +
+               $"  carried=1\n" +
+               $"  for item in {from}/*; do [ -e \"$item\" ] || continue; timeout 120 cp -a -n \"$item\" {home}/ >/dev/null 2>&1 || carried=0; done\n" +
+               $"  if [ -d {fromBrowser} ] && [ ! -e {browser}/cookies.sqlite ]; then mkdir -p {browser} && (timeout 60 cp -a -n {fromBrowser}/. {browser}/ >/dev/null 2>&1 || carried=0); rm -f {browser}/lock {browser}/.parentlock; fi\n" +
+               $"  chown -R {User}:{User} {home} >/dev/null 2>&1 || true\n" +
+               $"  if [ \"$carried\" = 1 ]; then date > {marker}; echo \"PERSONABOT_ACCOUNT_CARRIED: {Profile.DesktopUser}'s files and browser logins copied to {User}\"; fi\n" +
+               "fi";
     }
 
     /// <summary>The X authority file for this account's own display: only its user may open windows there.</summary>
@@ -91,7 +122,10 @@ public sealed class GuestAccount
             return new GuestAccount("root", 0, "/data/local/tmp/personabot/" + persona.Id, isDesktopUser: true, profile, persona.Name);
         if (persona.LinuxUser == null)
         {
-            return new GuestAccount(profile.DesktopUser, 0, profile.DesktopHome, isDesktopUser: true, profile, persona.Name);
+            // The Website Tester: a Linux user of its own where the guest gives it one, else the desktop's own user.
+            return profile.TesterUser is { } tester
+                ? new GuestAccount(tester, GuestProfile.TesterUid, "/home/" + tester, isDesktopUser: false, profile, persona.Name) { CarriesDesktopUser = true }
+                : new GuestAccount(profile.DesktopUser, 0, profile.DesktopHome, isDesktopUser: true, profile, persona.Name);
         }
         if (!System.Text.RegularExpressions.Regex.IsMatch(persona.LinuxUser, "^[a-z][a-z0-9]{1,23}$") || PersonaStore.ReservedUsers.Contains(persona.LinuxUser))
         {
@@ -172,6 +206,7 @@ public sealed class GuestAccount
                     lines.Add($"mkdir -p {home}");
                     break;
             }
+            if (CarriesDesktopUser && Style == GuestAccountStyle.Debian) lines.Add(CarryDesktopUserScript());
             var profile = GuestShellText.Quote(BrowserProfile);
             lines.Add($"mkdir -p {profile}");
             lines.Add($"test -f {profile}/user.js || printf '%s\\n' {string.Join(" ", BrowserPreferences.Select(GuestShellText.Quote))} > {profile}/user.js");

@@ -49,12 +49,57 @@ public sealed class OwnScreenTests
     }
 
     [Fact]
-    public async Task TheDesktopsOwnUserStaysOnTheMainDisplay()
+    public async Task TheWebsiteTesterHasItsOwnUserAndScreenLikeTheOtherBots()
     {
         var (tools, main, own, shell, asked) = Build();
         using var _d = tools;
         var tester = Account("website-tester");
+        Assert.Equal(("tester", GuestProfile.TesterUid, "/home/tester", false), (tester.User, tester.Uid, tester.Home, tester.IsDesktopUser));
+        Assert.True(tools.UsesOwnScreen(tester));
+
+        await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, tester);
+        await tools.ExecuteAsync("cu_key", """{"keys":"enter"}""", CancellationToken.None, tester);
+        await tools.ExecuteAsync("bash", """{"command":"true"}""", CancellationToken.None, tester);
+
+        Assert.Contains("keys:enter", own.Input.Events);
+        Assert.DoesNotContain("keys:enter", main.Input.Events);
+        Assert.All(asked, user => Assert.Equal("tester", user));
+        Assert.Contains("DISPLAY=:3", shell.Scripts.Last());
+    }
+
+    [Fact]
+    public void TheTestersFirstAccountCopiesTheDesktopUsersFilesAndLoginsOnceAndLeavesTheOriginals()
+    {
+        var tester = Account("website-tester");
+        Assert.True(tester.CarriesDesktopUser);
+        Assert.True(tester.OnDisplay(2).CarriesDesktopUser);
+        var script = tester.ProvisionScript();
+        Assert.Contains("useradd -m -d '/home/tester' -u 2005 -U -s /bin/bash tester", script);
+        Assert.Contains("if [ ! -e '/home/tester/.personabot/from-desktop-user' ] && [ -d '/home/waiter' ]; then", script);
+        Assert.Contains("cp -a -n \"$item\" '/home/tester'/", script);
+        Assert.Contains("cp -a -n '/home/waiter/.mozilla/firefox/waiter'/. '/home/tester/.mozilla/firefox/persona'/", script);
+        Assert.Contains("chown -R tester:tester '/home/tester'", script);
+        // Copies only: nothing of the desktop user's is moved or deleted.
+        Assert.DoesNotContain("rm -rf", script);
+        Assert.DoesNotContain("mv ", script);
+        // The copy comes before the profile's own preferences are written, so a copied profile keeps its own.
+        Assert.True(script.IndexOf("from-desktop-user", StringComparison.Ordinal) < script.IndexOf("user.js", StringComparison.Ordinal));
+
+        Assert.False(Account("researcher").CarriesDesktopUser);
+        Assert.DoesNotContain("from-desktop-user", Account("researcher").ProvisionScript());
+    }
+
+    [Fact]
+    public async Task WhereTheTesterIsTheDesktopsOwnUserItStaysOnTheMainDisplay()
+    {
+        var (tools, main, own, shell, asked) = Build();
+        using var _d = tools;
+        // The Mac's Debian guest, for one: no user of its own for the Tester there.
+        var profile = new GuestProfile { MachineDescription = "A Debian test guest.", ReopenNote = "", AccountStyle = GuestAccountStyle.Debian, DesktopUser = "waiter", DesktopHome = "/home/waiter", DesktopBrowserProfile = "/home/waiter/.mozilla/firefox/waiter" };
+        var tester = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == "website-tester"), profile);
+        Assert.Equal("waiter", tester.User);
         Assert.True(tester.IsDesktopUser);
+        Assert.False(tester.CarriesDesktopUser);
         Assert.False(tools.UsesOwnScreen(tester));
 
         await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, tester);
@@ -134,7 +179,7 @@ public sealed class OwnScreenTests
     }
 
     [Fact]
-    public void ABotWithItsOwnScreenIsToldSoAndTheDesktopsOwnUserIsNot()
+    public void ABotWithItsOwnScreenIsToldSoAndADesktopsOwnUserIsNot()
     {
         var all = DefaultPersonas.All;
         var researcher = all.Single(p => p.Id == "researcher");
@@ -146,9 +191,15 @@ public sealed class OwnScreenTests
         Assert.DoesNotContain("its one desktop", own);
 
         Assert.Contains("its one desktop", Ubuntu.BuildSystemPrompt(researcher, all));
+        // The Website Tester has its own user on this machine, so its own screen too.
         var testerPrompt = Ubuntu.BuildSystemPrompt(tester, all, ownScreen: true);
-        Assert.Contains("its one desktop", testerPrompt);
-        Assert.DoesNotContain("You have a screen of your own", testerPrompt);
+        Assert.Contains("You have a screen of your own", testerPrompt);
+        Assert.Contains("user tester, home folder /home/tester", testerPrompt);
+        Assert.DoesNotContain("You are the desktop's own user", testerPrompt);
+        // Where it is still the desktop's own user (Tiny Core), it is told the desktop is shared.
+        var tinyCore = GuestProfile.QemuTinyCore.BuildSystemPrompt(tester, all, ownScreen: true);
+        Assert.Contains("its one desktop", tinyCore);
+        Assert.DoesNotContain("You have a screen of your own", tinyCore);
     }
 
     private sealed class Input : IGuestInput

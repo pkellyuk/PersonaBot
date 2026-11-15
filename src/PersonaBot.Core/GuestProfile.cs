@@ -21,6 +21,15 @@ public sealed class GuestProfile
     /// <summary>The Firefox profile the desktop's own browser uses.</summary>
     public string DesktopBrowserProfile { get; init; } = "/home/tc/.mozilla/firefox/waiter";
 
+    /// <summary>
+    /// The Linux user the Website Tester has on this guest, so it has a home and a screen of its own like the
+    /// other bots (XMEETING.md §3). Null where it stays the desktop's own user.
+    /// </summary>
+    public string? TesterUser { get; init; }
+
+    /// <summary>The Website Tester's Linux user id where it has its own user: after the other built-in bots' (2001 to 2004).</summary>
+    public const int TesterUid = 2005;
+
     /// <summary>How a persona installs software on this guest, for its prompt.</summary>
     public string PackageHint { get; init; } = "";
 
@@ -69,6 +78,7 @@ public sealed class GuestProfile
                 "Standard VM networking reaches public websites and local development sites within the user's scope. No host folders or tools are shared.",
             ReopenNote = $"The operator reopened PersonaBot and {machineName} started afresh: files remain, but open windows and anything in memory are gone. Call cu_begin and inspect a fresh cu_grid before acting.",
             AccountStyle = GuestAccountStyle.Debian, DesktopUser = "waiter", DesktopHome = "/home/waiter", DesktopBrowserProfile = "/home/waiter/.mozilla/firefox/waiter",
+            TesterUser = "tester",
             PackageHint = "Install software with `sudo apt-get update` and `sudo apt-get install -y --no-install-recommends <package>`, in a terminal window on the desktop so the person can watch. " +
                 "The desktop the person watches is display :0, and PersonaBot starts it. When the person asks for a different desktop, switch it in a terminal window: " +
                 "`sudo personabot-set-desktop` shows the one in use and the choices (icewm, kde for KDE Plasma, xfce, gnome), with the packages each needs; install those with --no-install-recommends, " +

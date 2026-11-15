@@ -301,6 +301,15 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         if (!output.Contains(BotDisplays.ReadyMarker, StringComparison.Ordinal) || output.Contains(BotDisplays.FailedMarker, StringComparison.Ordinal))
             throw new IOException($"{account.DisplayName}'s display didn't start: {output.Trim()}");
         var screen = new BotDisplayScreen(account, number, _botDisplayPorts[number - 1], size);
+        // If its server stops (a bot restarted it, or it crashed), the next connection starts it again on the same
+        // display, so the screen the app and the tools hold keeps working.
+        screen.Revive = async reviveToken =>
+        {
+            Trace.WriteLine($"CloudRuntime: starting {account.User}'s display :{number} again");
+            var again = await Shell.ExecuteAsync(BotDisplays.StartScript(account, number, size, desktop), reviveToken);
+            if (!again.Contains(BotDisplays.ReadyMarker, StringComparison.Ordinal) || again.Contains(BotDisplays.FailedMarker, StringComparison.Ordinal))
+                throw new IOException($"{account.DisplayName}'s display couldn't be started again: {again.Trim()}");
+        };
         lock (_botDisplays) _botDisplays[number] = screen;
         Trace.WriteLine($"CloudRuntime.StartBotDisplayAsync exit: :{number} on loopback port {_botDisplayPorts[number - 1]}");
         return screen;

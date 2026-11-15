@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Automaton.Core.Services.ComputerUse;
 
@@ -244,19 +245,59 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
 
     public ScreenRect ScreenBounds { get; }
 
+    /// <summary>
+    /// Starts the display again if its server has stopped (set by <see cref="CloudRuntime"/>); null where nothing
+    /// can. Used when a connection to the display can't be opened.
+    /// </summary>
+    public Func<CancellationToken, Task>? Revive { get; set; }
+
+    private readonly SemaphoreSlim _reviveGate = new(1);
+    private long _revivedAt;
+
+    /// <summary>How many times in a row the picture stream reconnects before it gives up.</summary>
+    private const int StreamRetries = 6;
+
+    /// <summary>
+    /// Opens and negotiates a new RFB connection to the display. If that fails, the display's server is started
+    /// again (once at a time, and at most every few seconds) and the connection tried once more.
+    /// </summary>
+    internal async Task<QemuFramebuffer> ConnectAsync(CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        try { return await OpenAsync(token); }
+        catch (Exception ex) when (Revive != null && ex is IOException or System.Net.Sockets.SocketException or EndOfStreamException)
+        {
+            Trace.WriteLine($"BotDisplayScreen.ConnectAsync: :{Number} didn't answer ({ex.Message}); starting it again");
+        }
+        await _reviveGate.WaitAsync(token);
+        try
+        {
+            // Another connection may just have revived it.
+            if (Environment.TickCount64 - Interlocked.Read(ref _revivedAt) > 5000)
+            {
+                await Revive!(token);
+                Interlocked.Exchange(ref _revivedAt, Environment.TickCount64);
+            }
+        }
+        finally { _reviveGate.Release(); }
+        return await OpenAsync(token);
+    }
+
+    private async Task<QemuFramebuffer> OpenAsync(CancellationToken token)
+    {
+        var connection = new QemuFramebuffer();
+        try { await connection.ConnectAsync(_port, token); }
+        catch { await connection.DisposeAsync(); throw; }
+        return connection;
+    }
+
     public async Task<byte[]> CaptureAsync(CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _captureGate.WaitAsync(token);
         try
         {
-            if (_capture == null)
-            {
-                var connection = new QemuFramebuffer();
-                try { await connection.ConnectAsync(_port, token); }
-                catch { await connection.DisposeAsync(); throw; }
-                _capture = connection;
-            }
+            _capture ??= await ConnectAsync(token);
             try { return await _capture.CaptureAsync(token); }
             catch
             {
@@ -269,16 +310,37 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
         finally { _captureGate.Release(); }
     }
 
+    /// <summary>
+    /// The live picture. A dropped connection (the display's server restarted, or QEMU's forward closed) is opened
+    /// again, starting the server if need be, so the view carries on; it gives up after several failures in a row.
+    /// </summary>
     public async IAsyncEnumerable<GuestDisplayFrame> StreamDisplayAsync([EnumeratorCancellation] CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        await using var display = new QemuFramebuffer();
-        await display.ConnectAsync(_port, token);
-        var incremental = false;
+        var failures = 0;
         while (!token.IsCancellationRequested)
         {
-            yield return await display.ReadFrameAsync(incremental, token);
-            incremental = true;
+            var display = await ConnectAsync(token);
+            try
+            {
+                var incremental = false;
+                while (!token.IsCancellationRequested)
+                {
+                    GuestDisplayFrame frame;
+                    try { frame = await display.ReadFrameAsync(incremental, token); }
+                    catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or EndOfStreamException or ObjectDisposedException)
+                    {
+                        if (++failures > StreamRetries) throw new IOException($"Display :{Number} keeps dropping its connection: {ex.Message}", ex);
+                        Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync: :{Number} dropped ({ex.Message}); reconnecting ({failures}/{StreamRetries})");
+                        break;
+                    }
+                    failures = 0;
+                    yield return frame;
+                    incremental = true;
+                }
+            }
+            finally { await display.DisposeAsync(); }
+            if (!token.IsCancellationRequested) await Task.Delay(TimeSpan.FromMilliseconds(300 * failures), token);
         }
     }
 
@@ -287,7 +349,12 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var token = timeout.Token;
-        var input = Task.Run(() => RfbInput.ConnectAsync(_port, token), token).GetAwaiter().GetResult();
+        async Task<(Stream, IAsyncDisposable?)> Open(CancellationToken t)
+        {
+            var connection = await ConnectAsync(t);
+            return (connection.Stream, connection);
+        }
+        var input = Task.Run(() => RfbInput.ConnectAsync(Open, token), token).GetAwaiter().GetResult();
         lock (_inputs) _inputs.Add(input);
         return input;
     }

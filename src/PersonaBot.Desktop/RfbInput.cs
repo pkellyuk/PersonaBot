@@ -11,33 +11,121 @@ namespace PersonaBot;
 /// </summary>
 internal sealed class RfbInput : IGuestInput, IAsyncDisposable
 {
-    private readonly Stream _stream;
-    private readonly IAsyncDisposable? _connection;
+    /// <summary>Opens a new negotiated connection: its stream, and what closes it.</summary>
+    internal delegate Task<(Stream Stream, IAsyncDisposable? Connection)> Connector(CancellationToken token);
+
+    /// <summary>How long a reconnection may take before the input gives up on this message.</summary>
+    private static readonly TimeSpan ReconnectWait = TimeSpan.FromSeconds(30);
+
+    private Stream _stream;
+    private IAsyncDisposable? _connection;
+    private readonly Connector? _connector;
     private readonly object _gate = new();
     private int _buttons;
     private ScreenPoint _pointer;
+    private bool _broken;
+    private bool _disposed;
 
-    /// <summary>Writes to an already negotiated RFB connection.</summary>
-    internal RfbInput(Stream stream, IAsyncDisposable? connection = null)
+    /// <summary>
+    /// Writes to an already negotiated RFB connection. With <paramref name="connector"/>, a connection that breaks
+    /// (the display server restarted, or QEMU's forward dropped it) is opened again and the message sent again.
+    /// </summary>
+    internal RfbInput(Stream stream, IAsyncDisposable? connection = null, Connector? connector = null)
     {
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
         _connection = connection;
+        _connector = connector;
+        if (connector != null) Drain(stream);
     }
 
     /// <summary>Opens a connection of its own to a loopback RFB server.</summary>
     public static async Task<RfbInput> ConnectAsync(int port, CancellationToken token)
     {
-        var connection = new QemuFramebuffer();
+        async Task<(Stream, IAsyncDisposable?)> Open(CancellationToken t)
+        {
+            var connection = new QemuFramebuffer();
+            try
+            {
+                await connection.ConnectAsync(port, t);
+                return (connection.Stream, connection);
+            }
+            catch
+            {
+                await connection.DisposeAsync();
+                throw;
+            }
+        }
+        return await ConnectAsync(Open, token);
+    }
+
+    /// <summary>Opens a connection through <paramref name="connector"/>, which is used again whenever it breaks.</summary>
+    internal static async Task<RfbInput> ConnectAsync(Connector connector, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(connector);
+        var (stream, connection) = await connector(token);
+        return new RfbInput(stream, connection, connector);
+    }
+
+    /// <summary>
+    /// Reads and drops what the server sends (a bell, the clipboard), so nothing waits unread on this input-only
+    /// connection; when the server closes it, the next message opens it again first.
+    /// </summary>
+    private void Drain(Stream stream)
+    {
+        _ = Task.Run(async () =>
+        {
+            var buffer = new byte[4096];
+            try
+            {
+                while (await stream.ReadAsync(buffer) > 0) { }
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or System.Net.Sockets.SocketException) { }
+            lock (_gate)
+            {
+                if (ReferenceEquals(stream, _stream) && !_disposed)
+                {
+                    _broken = true;
+                    System.Diagnostics.Trace.WriteLine("RfbInput: the server closed the connection; the next message reconnects");
+                }
+            }
+        });
+    }
+
+    /// <summary>Sends one message, reconnecting once if the connection is broken. Called with the gate held.</summary>
+    private void Send(ReadOnlySpan<byte> message)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_broken) Reconnect();
         try
         {
-            await connection.ConnectAsync(port, token);
-            return new RfbInput(connection.Stream, connection);
+            _stream.Write(message);
+            _stream.Flush();
+            return;
         }
-        catch
+        catch (Exception ex) when (_connector != null && ex is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
         {
-            await connection.DisposeAsync();
-            throw;
+            System.Diagnostics.Trace.WriteLine($"RfbInput.Send: the connection broke ({ex.Message}); reconnecting");
         }
+        var copy = message.ToArray();
+        Reconnect();
+        _stream.Write(copy);
+        _stream.Flush();
+    }
+
+    /// <summary>Replaces the connection with a new one (the connector may restart the display server). Called with the gate held.</summary>
+    private void Reconnect()
+    {
+        if (_connector == null) throw new IOException("The connection to the display was lost.");
+        var old = _connection;
+        using var timeout = new CancellationTokenSource(ReconnectWait);
+        var (stream, connection) = Task.Run(() => _connector(timeout.Token)).GetAwaiter().GetResult();
+        _stream = stream;
+        _connection = connection;
+        _broken = false;
+        Drain(stream);
+        if (old != null) _ = Task.Run(async () => { try { await old.DisposeAsync(); } catch (Exception ex) { System.Diagnostics.Trace.WriteLine("RfbInput: closing the old connection: " + ex.Message); } });
+        // The server forgets held buttons with the connection; the next pointer message restates them.
+        System.Diagnostics.Trace.WriteLine("RfbInput.Reconnect: connected again");
     }
 
     public void MoveTo(ScreenPoint point)
@@ -145,8 +233,7 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
         message[1] = (byte)_buttons;
         BinaryPrimitives.WriteUInt16BigEndian(message[2..], (ushort)Math.Clamp(_pointer.X, 0, ushort.MaxValue));
         BinaryPrimitives.WriteUInt16BigEndian(message[4..], (ushort)Math.Clamp(_pointer.Y, 0, ushort.MaxValue));
-        _stream.Write(message);
-        _stream.Flush();
+        Send(message);
     }
 
     private void SendKey(uint symbol, bool down)
@@ -155,9 +242,18 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
         message[0] = 4;
         message[1] = down ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteUInt32BigEndian(message[4..], symbol);
-        _stream.Write(message);
-        _stream.Flush();
+        Send(message);
     }
 
-    public ValueTask DisposeAsync() => _connection?.DisposeAsync() ?? ValueTask.CompletedTask;
+    public ValueTask DisposeAsync()
+    {
+        IAsyncDisposable? connection;
+        lock (_gate)
+        {
+            _disposed = true;
+            connection = _connection;
+            _connection = null;
+        }
+        return connection?.DisposeAsync() ?? ValueTask.CompletedTask;
+    }
 }

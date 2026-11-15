@@ -25,6 +25,63 @@ public sealed class RfbInputTests
         Assert.Equal(new[] { (0, 300, 200), (1, 300, 200), (1, 301, 200), (5, 301, 200), (4, 301, 200), (0, 301, 200) }, Pointers(sent));
     }
 
+    /// <summary>A connection that stays open (reads wait) until it is told to break, then refuses writes.</summary>
+    private sealed class Connection : MemoryStream
+    {
+        private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Broken { get; private set; }
+        public void Break() { Broken = true; _closed.TrySetResult(); }
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            await _closed.Task.WaitAsync(token);
+            return 0;
+        }
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (Broken) throw new IOException("An established connection was aborted by the software in your host machine.");
+            base.Write(buffer);
+        }
+    }
+
+    [Fact]
+    public async Task ABrokenConnectionIsOpenedAgainAndTheMessageSent()
+    {
+        var connections = new List<Connection>();
+        Task<(Stream, IAsyncDisposable?)> Open(CancellationToken _)
+        {
+            var connection = new Connection();
+            connections.Add(connection);
+            return Task.FromResult<(Stream, IAsyncDisposable?)>((connection, null));
+        }
+        var input = await RfbInput.ConnectAsync(Open, CancellationToken.None);
+        input.MoveTo(new(10, 20));
+        // The display's server restarted: the write fails, so the input connects again and sends it there.
+        connections[0].Break();
+        input.Button(MouseButton.Left, true);
+        Assert.Equal(2, connections.Count);
+        Assert.Equal(new[] { (0, 10, 20) }, Pointers(connections[0]));
+        Assert.Equal(new[] { (1, 10, 20) }, Pointers(connections[1]));
+        // The server closing its end is noticed by the reader, so the next message goes straight to a new connection.
+        connections[1].Break();
+        for (var i = 0; i < 50 && connections.Count < 3; i++)
+        {
+            await Task.Delay(20);
+            input.Button(MouseButton.Left, false);
+        }
+        Assert.Equal(3, connections.Count);
+        await input.DisposeAsync();
+        Assert.Throws<ObjectDisposedException>(() => input.MoveTo(new(1, 1)));
+    }
+
+    [Fact]
+    public void WithoutAWayToReconnectABrokenConnectionIsAnError()
+    {
+        var connection = new Connection();
+        var input = new RfbInput(connection);
+        connection.Break();
+        Assert.Throws<IOException>(() => input.MoveTo(new(1, 1)));
+    }
+
     [Fact]
     public void TheWheelIsAPressAndReleaseOfItsOwnButtonWithoutDroppingAHeldOne()
     {
